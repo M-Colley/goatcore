@@ -95,6 +95,9 @@ export COMPLIANCE_PROXY_OIDC_CLIENT_SECRET=""  # SECRET
 # ops/identity/backfill-console-rows.py
 export CONSOLE_API_KEY=""  # SECRET
 
+# ops/simple-bn/bn_monitor.py
+export CREDENTIALS_DIRECTORY=""  # SECRET
+
 # ops/compose/mgmt-host/docker-compose.relay-health.yml, ops/compose/relay-health-standalone/docker-compose.public.yml …
 export CROSS_FLEET_TOKEN=""  # SECRET
 
@@ -1451,6 +1454,9 @@ export FEEDS_VERSION_PREV=""
 
 # ops/federation-e2e/units/forwarder-gb-two.sh
 export FG2_FWD_UP=""
+
+# ops/simple-bn/fips-probe/probe.sh
+export FIPS_MODULE_CNF=""
 
 # ops/rpi-base-image/05-enable-fips.sh
 export FIPS_PURGE_DROPBEAR=""
@@ -2841,7 +2847,7 @@ export PLANE=""
 # ops/loadtest/rca-throughput-decomposition.sh
 export PLUGIN_DIR=""
 
-# ops/upstream/candidate/zenoh/mixed-version.sh
+# ops/simple-bn/fips-probe/probe.sh, ops/upstream/candidate/zenoh/mixed-version.sh
 export PORT=""
 
 # ops/ci/check-topic-decode-health.py
@@ -3296,6 +3302,9 @@ export SITE_ZONE=""
 
 # ops/scripts/deploy-component.sh
 export SKIP_ACK=""
+
+# ops/simple-bn/fips-probe/probe.sh
+export SKIP_CHARON=""
 
 # ops/scripts/deploy-component.sh
 export SKIP_REASON=""

@@ -178,6 +178,18 @@ Ubuntu Pro FIPS on the host first. Ubuntu 26.04 has no FIPS packages
 host with Ubuntu Pro FIPS. Each interconnection is recorded in the private overlay before real data crosses it
 (ADR 1263, decision 9).
 
+**The role's FIPS switch (`simple_bn_fips`, built, off by default).** With it on, the role refuses to go on unless the
+host's OpenSSL FIPS provider is active with `fips=yes` as the default property and its CMVP certificate number is set
+(`simple_bn_fips_cmvp_certificate`). It points charon at that provider (`fips_mode = 1`, with every plugin that would
+register a cipher, hasher, PRF, XOF, DRBG or RNG ahead of `openssl` not loaded), refuses any IKE or ESP proposal token
+outside the FIPS Approved list, and checks that the running charon has the module loaded and takes every algorithm it
+registers from the `openssl` plugin. That covers IKE, the key exchange and the keys it derives. The ESP packets
+themselves are encrypted by the Linux kernel (XFRM), not by charon, so the data path is not validated until a
+certified kernel is offered for the release. The probe is
+[`ops/simple-bn/fips-probe/probe.sh`](../../ops/simple-bn/fips-probe/probe.sh)
+([validated-encryption-every-hop.md](validated-encryption-every-hop.md), row 2). Turning it on for a goatnet is a
+deployment step that follows goatbuilder 1.0.
+
 **Detail, stage 1.**
 
 - **Tunnel.** The simple-bn runs one WireGuard interface (`sbn-<receiver>`) with one peer, the receiver. It uses the
@@ -331,6 +343,12 @@ documents for the node it runs on, visible only from inside the goatnet.
   - `GET /api/status`: the documents as JSON.
   - `GET /healthz`.
 - **Binding:** the node's mesh address only (`wt0`), never `0.0.0.0`, on port 8740.
+- **TLS (`simple_bn_monitor_tls`, built, off by default).** Both monitors serve TLS 1.3 only and refuse a client
+  without a certificate from `simple_bn_monitor_tls_client_ca`. The certificate, key and CA reach the monitor as systemd
+  credentials. With `simple_bn_fips` the monitor also starts only when its OpenSSL runs on the FIPS provider, and logs
+  `goat FIPS: OpenSSL FIPS provider active`. The role's health check is
+  [`ops/simple-bn/bn_monitor_check.py`](../../ops/simple-bn/bn_monitor_check.py). Turned on with the deployment that
+  follows goatbuilder 1.0.
 - **The receiver's view (`monitor.receiver: true`, built).** A second unit, `bn-monitor-receiver`, serves the same
   read-only page and status API on our tunnel address (stage 1: `wireguard.peer.address`; stage 2 route mode:
   `tunnel_local`), port 8740. The tunnel has one peer, the receiver, so only they reach it, and only through the tunnel;

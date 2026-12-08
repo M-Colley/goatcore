@@ -25,3 +25,30 @@ simple_bn_packages_ipsec:
   - strongswan-swanctl
 simple_bn_packages_fabric:
   - python3-venv
+
+# Validated cryptography on this host (docs/design/validated-encryption-every-hop.md, row 2; ADR 1263
+# decision 8). Off by default; deployment follows goatbuilder 1.0. When on, the host's OpenSSL FIPS
+# provider (Ubuntu Pro FIPS, or OpenSSL's validated release built from source) must already be
+# installed: the role points strongSwan's openssl plugin and the monitors at it through
+# simple_bn_fips_openssl_conf, refuses to go on unless the provider is active with fips=yes as the
+# default property, and records the module's CMVP certificate number. A kernel reporting
+# fips_enabled is not a certificate.
+simple_bn_fips: false
+simple_bn_fips_cmvp_certificate: ""
+simple_bn_fips_module_cnf: /usr/lib/ssl/fipsmodule.cnf
+simple_bn_fips_openssl_conf: "{{ simple_bn_etc }}/openssl-fips.cnf"
+# Proposal tokens on the FIPS Approved list (ADR 1263 decision 6). Every token of every IKE and ESP
+# proposal must match; anything else (chacha20poly1305, curve25519, sha1, modp1024 ...) is refused.
+simple_bn_fips_proposal_token: '^(aes(128|192|256)(gcm(8|12|16))?|prfsha(256|384|512)|sha(256|384|512)|ecp(256|384|521)|modp(2048|3072|4096|6144|8192)|esn|noesn)$'
+
+# TLS on both monitors: TLS 1.3 only, a client certificate from simple_bn_monitor_tls_client_ca
+# required. The three files must already be on the host (made or issued for it); systemd hands them
+# to the monitor as credentials. With simple_bn_fips the monitor also starts only on the FIPS provider.
+# The role's health check presents simple_bn_monitor_tls_check_cert/_key when set; without them it
+# proves the TLS listener verifies against the CA and refuses a client with no certificate.
+simple_bn_monitor_tls: false
+simple_bn_monitor_tls_cert: /etc/simple-bn/tls/monitor.crt
+simple_bn_monitor_tls_key: /etc/simple-bn/tls/monitor.key
+simple_bn_monitor_tls_client_ca: /etc/simple-bn/tls/monitor-ca.crt
+simple_bn_monitor_tls_check_cert: ""
+simple_bn_monitor_tls_check_key: ""

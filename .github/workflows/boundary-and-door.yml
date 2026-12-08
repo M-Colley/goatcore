@@ -4,6 +4,8 @@ name: simple-bn and door-admit unit tests
 # and proxy (ADR 1253, ADR 1254). Standard-library tests; the rule expansion and the simple-bn
 # role's template tests need PyYAML and Jinja2. The ipsec job loads the role's rendered swanctl
 # connection into a real charon on the runner (encryption stage 2).
+# The fips job runs ops/simple-bn/fips-probe/probe.sh: the monitor's TLS hop and charon on an
+# OpenSSL FIPS provider built from OpenSSL's FIPS 140-3 validated release (every-hop design, row 2).
 on:
   pull_request:
     paths:
@@ -79,3 +81,52 @@ jobs:
             if [ "$kind" = responder ] || [ "$kind" = route ]; then echo "$conns" | grep -q "%any" || exit 1; fi
             if [ "$kind" = route ]; then echo "$conns" | grep -q "0.0.0.0/0" || exit 1; fi
           done
+
+  fips:
+    name: boundary host on the OpenSSL FIPS provider (monitor TLS, charon)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # OpenSSL's FIPS 140-3 validated release (CMVP certificate 4985), held to its sha256.
+      OSSL_FIPS_VERSION: "3.1.2"
+      OSSL_FIPS_SHA256: a0ce69b8b97ea6a35b96875235aa453b966ba3cba8af2de23657d8b6767d6539
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: strongSwan (the packages the role installs)
+        timeout-minutes: 5
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+            install -y -qq charon-systemd strongswan-swanctl
+          # The probe runs its own charon; the packaged service would hold the VICI socket.
+          sudo systemctl stop strongswan || true
+      - name: Cache the FIPS provider build
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ossl-fips
+          key: ossl-fips-${{ env.OSSL_FIPS_VERSION }}-${{ env.OSSL_FIPS_SHA256 }}-ubuntu-24.04-x64
+      - name: Build the FIPS provider (enable-fips, make install_fips)
+        if: steps.cache.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: |
+          set -euo pipefail
+          src=$(mktemp -d)
+          curl -fsSL --retry 3 -o "$src/o.tgz" \
+            "https://github.com/openssl/openssl/releases/download/openssl-${OSSL_FIPS_VERSION}/openssl-${OSSL_FIPS_VERSION}.tar.gz"
+          echo "${OSSL_FIPS_SHA256}  $src/o.tgz" | sha256sum -c -
+          tar -xzf "$src/o.tgz" -C "$src"
+          cd "$src/openssl-${OSSL_FIPS_VERSION}"
+          ./Configure enable-fips --libdir=lib --prefix="$src/install" >/dev/null
+          make -j"$(nproc)" >/dev/null
+          make install_fips >/dev/null
+          mkdir -p "$GITHUB_WORKSPACE/ossl-fips"
+          cp "$src/install/lib/ossl-modules/fips.so" "$src/install/ssl/fipsmodule.cnf" "$GITHUB_WORKSPACE/ossl-fips/"
+      - name: Install the provider beside the system OpenSSL
+        run: |
+          set -euo pipefail
+          mods=$(openssl version -m | sed -E 's/^MODULESDIR: "(.*)"$/\1/')
+          sudo install -m 0644 ossl-fips/fips.so "$mods/fips.so"
+          sudo install -m 0644 ossl-fips/fipsmodule.cnf /usr/lib/ssl/fipsmodule.cnf
+      - name: Probe
+        run: sudo FIPS_MODULE_CNF=/usr/lib/ssl/fipsmodule.cnf bash ops/simple-bn/fips-probe/probe.sh

@@ -95,6 +95,9 @@
     - {path: "{{ simple_bn_root }}", mode: "0755"}
     - {path: "{{ simple_bn_etc }}", mode: "0755"}
     - {path: /etc/systemd/system/simple-bn-sender.service.d, mode: "0755"}
+    - {path: /etc/systemd/system/bn-monitor.service.d, mode: "0755"}
+    - {path: /etc/systemd/system/bn-monitor-receiver.service.d, mode: "0755"}
+    - {path: /etc/systemd/system/strongswan.service.d, mode: "0755"}
   become: true
   when: simple_bn_state == 'present'
 
@@ -105,7 +108,7 @@
     owner: root
     group: root
     mode: "0644"
-  loop: [simple_bn_sender.py, scene.py, bn_monitor.py, asterix_inspect.py]
+  loop: [simple_bn_sender.py, scene.py, bn_monitor.py, bn_monitor_check.py, asterix_inspect.py]
   become: true
   notify: [restart simple-bn, restart bn-monitor-receiver]
   when: simple_bn_state == 'present'
@@ -288,6 +291,71 @@
   no_log: true
   when: simple_bn_state == 'present'
 
+- name: simple-bn | fips - validated cryptography (before the tunnel and the monitors start)
+  ansible.builtin.include_tasks: fips.yml
+  when: simple_bn_state == 'present' and (simple_bn_fips | bool)
+
+# TLS on both monitors (simple_bn_monitor_tls): the certificate, key and client CA reach the
+# monitor as systemd credentials, and BN_MONITOR_ARGS turns TLS on (and, with simple_bn_fips, the
+# FIPS check). One drop-in per unit; the receiver's unit gets it only when it is declared.
+- name: simple-bn | monitor TLS - the files are on the host
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: ["{{ simple_bn_monitor_tls_cert }}", "{{ simple_bn_monitor_tls_key }}", "{{ simple_bn_monitor_tls_client_ca }}"]
+  register: _sbn_tls_files
+  become: true
+  when: simple_bn_state == 'present' and (simple_bn_monitor_tls | bool)
+
+- name: simple-bn | monitor TLS - refuse without them
+  ansible.builtin.assert:
+    that: "{{ _sbn_tls_files.results | map(attribute='stat.exists') | list | min }}"
+    fail_msg: >-
+      simple_bn_monitor_tls: true needs simple_bn_monitor_tls_cert, simple_bn_monitor_tls_key and
+      simple_bn_monitor_tls_client_ca on the host; missing:
+      {{ _sbn_tls_files.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}
+    quiet: true
+  when: simple_bn_state == 'present' and (simple_bn_monitor_tls | bool)
+
+- name: simple-bn | monitor TLS - drop-ins
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.service.d/goat-tls.conf"
+    content: |
+      [Service]
+      LoadCredential=monitor.crt:{{ simple_bn_monitor_tls_cert }}
+      LoadCredential=monitor.key:{{ simple_bn_monitor_tls_key }}
+      LoadCredential=monitor-ca.crt:{{ simple_bn_monitor_tls_client_ca }}
+      Environment="BN_MONITOR_ARGS=--tls-credentials{{ ' --require-fips' if (simple_bn_fips | bool) else '' }}"
+      {% if simple_bn_fips | bool %}
+      Environment=OPENSSL_CONF={{ simple_bn_fips_openssl_conf }}
+      {% endif %}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ ['bn-monitor'] + (['bn-monitor-receiver'] if (simple_bn.monitor.receiver | default(false) | bool) else []) }}"
+  become: true
+  notify: [restart simple-bn, restart bn-monitor-receiver]
+  when: simple_bn_state == 'present' and (simple_bn_monitor_tls | bool)
+
+- name: simple-bn | monitor TLS - drop-ins removed (TLS off, or absent)
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d/goat-tls.conf"
+    state: absent
+  loop: [bn-monitor, bn-monitor-receiver]
+  become: true
+  notify: [restart simple-bn, restart bn-monitor-receiver]
+  when: simple_bn_state == 'absent' or not (simple_bn_monitor_tls | bool)
+
+- name: simple-bn | fips - its files removed (simple_bn_fips off, or absent)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/strongswan.d/goat-fips.conf
+    - /etc/systemd/system/strongswan.service.d/goat-fips.conf
+    - "{{ simple_bn_fips_openssl_conf }}"
+  become: true
+  when: simple_bn_state == 'absent' or not (simple_bn_fips | bool)
+
 - name: simple-bn | ipsec - the tunnel (before the sender, which binds its source address there)
   ansible.builtin.include_tasks: ipsec.yml
   when: simple_bn_state == 'present' and (_sbn_ipsec.wanted | bool)
@@ -412,7 +480,31 @@
   delay: 5
   until: _simple_bn_monitor.rc == 0 and _simple_bn_monitor.stdout == 'ok'
   changed_when: false
-  when: simple_bn_state == 'present'
+  when: simple_bn_state == 'present' and not (simple_bn_monitor_tls | bool)
+
+# With TLS: the server's certificate verifies against the client CA (no name check: the monitor is
+# reached by address), and the request succeeds with the check certificate when one is set, or is
+# refused without a client certificate when none is.
+- name: simple-bn | the monitor answers on the mesh address over TLS
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      ip=$(ip -4 -o addr show wt0 | awk '{print $4}' | cut -d/ -f1);
+      python3 {{ (simple_bn_root ~ '/bn_monitor_check.py') | quote }} "$ip" {{ simple_bn_monitor_port | string | quote }}
+      {{ simple_bn_monitor_tls_client_ca | quote }}
+      {{ ((simple_bn_monitor_tls_check_cert | quote) ~ ' ' ~ (simple_bn_monitor_tls_check_key | quote))
+         if (simple_bn_monitor_tls_check_cert | length > 0) else '' }}
+    executable: /bin/bash
+  environment: "{{ {'OPENSSL_CONF': simple_bn_fips_openssl_conf} if (simple_bn_fips | bool) else {} }}"
+  register: _simple_bn_monitor_tls
+  retries: 6
+  delay: 5
+  until: >-
+    _simple_bn_monitor_tls.rc == 0 and
+    _simple_bn_monitor_tls.stdout in ['ok', 'ok: refused without a client certificate']
+  changed_when: false
+  become: true
+  when: simple_bn_state == 'present' and (simple_bn_monitor_tls | bool)
 
 - name: simple-bn | summary
   ansible.builtin.debug:

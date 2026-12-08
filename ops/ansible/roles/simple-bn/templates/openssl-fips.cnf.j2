@@ -1,0 +1,21 @@
+# {{ ansible_managed | default('Managed by the simple-bn role') }}
+# OpenSSL configuration for strongSwan and the boundary monitors on this host: the FIPS provider
+# and the base provider only, with fips=yes as the default property, so no algorithm can be
+# fetched from the default provider. Module: CMVP certificate {{ simple_bn_fips_cmvp_certificate }}.
+openssl_conf = openssl_init
+
+.include {{ simple_bn_fips_module_cnf }}
+
+[openssl_init]
+providers = provider_sect
+alg_section = algorithm_sect
+
+[provider_sect]
+fips = fips_sect
+base = base_sect
+
+[base_sect]
+activate = 1
+
+[algorithm_sect]
+default_properties = fips=yes
