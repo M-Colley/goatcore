@@ -14,9 +14,9 @@ identity (K1) are class 4, approve, claim and result (C4, C7, C8) and the
 portal's enrolment (P9) class 2, the runner's setup key (N1) class 1.
 
     partition-drill.py preflight --vars <goatnet group_vars file> --drill FILE --record DIR [--g3 FILE]
-    partition-drill.py teardown  --record DIR --checkout DIR --goatnet NET --email E --out FILE
-                                 --kratos-admin URL --kratos-public URL
-    partition-drill.py run       --vars FILE --record DIR [--g3 FILE] --drill FILE and teardown's arguments
+    partition-drill.py teardown  --record DIR [--checkout DIR --goatnet NET --email E --out FILE
+                                 --kratos-admin URL --kratos-public URL]
+    partition-drill.py run       --vars FILE --record DIR [--g3 FILE] --drill FILE [teardown's arguments]
 
 preflight reads the classes the drill file names, the goatnet's
 `island_write_classes` and the gate G3 record (default
@@ -30,7 +30,12 @@ or on a usage error.
 teardown removes the drill's synthetic platform administrator and its secrets
 file (ops/e2e/vm/seed-platform-admin.py remove --out FILE) and records the
 result as the last step of DIR/drill.json; it exits non-zero when the removal
-fails. It runs whether or not the drill got past preflight.
+fails. It runs whether or not the drill got past preflight. The six seed
+arguments (--checkout to --kratos-public) go together: a run on a goatnet the
+VM harness did not build has no synthetic administrator (seed-platform-admin.py
+runs on no other goatnet, and the drill's steps never use it), so it gives none
+of them, and teardown records "not needed" and exits 0. Some but not all of them
+is a usage error, before any host is touched.
 
 run is the drill whole: preflight, then the steps it allows, with teardown in a
 finally, so the administrator is removed however the drill ends. It exits with
@@ -406,16 +411,39 @@ def preflight(vars_file, g3_file, named):
     return None
 
 
+SEED_ARGS = ("checkout", "goatnet", "email", "out", "kratos_admin", "kratos_public")
+
+
+def seeded(a):
+    """True when the run names a synthetic administrator to remove, False when it names
+    none; SystemExit(2) when it names only some of the six seed arguments."""
+    given = [k for k in SEED_ARGS if getattr(a, k) is not None]
+    if given and len(given) < len(SEED_ARGS):
+        missing = ", ".join("--" + k.replace("_", "-") for k in SEED_ARGS if getattr(a, k) is None)
+        print(f"partition-drill: the seed arguments go together; missing {missing}", file=sys.stderr)
+        raise SystemExit(2)
+    return bool(given)
+
+
 def teardown(a):
+    if not seeded(a):
+        return record_teardown(a, "not needed", 0)
     args = ["remove", "--checkout", a.checkout, "--goatnet", a.goatnet, "--email", a.email, "--out", a.out,
             "--kratos-admin", a.kratos_admin, "--kratos-public", a.kratos_public]
     rc = subprocess.run([sys.executable, a.seed_tool, *args]).returncode
+    return record_teardown(a, "ok" if rc == 0 else "failed", rc)
+
+
+def record_teardown(a, result, rc):
     path = Path(a.record) / "drill.json"
     rec = json.loads(path.read_text()) if path.is_file() else {"goatcore": None, "stopped_at": None, "steps": []}
     rec["steps"] = [s for s in rec["steps"] if s["step"] != "teardown"]
-    rec["steps"].append({"step": "teardown", "result": "ok" if rc == 0 else "failed"})
+    rec["steps"].append({"step": "teardown", "result": result})
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(json.dumps(rec, indent=2) + "\n")
+    if result == "not needed":
+        print("partition-drill: teardown: no synthetic administrator was named, nothing to remove", file=sys.stderr)
+        return 0
     if rc != 0:
         print(f"partition-drill: teardown failed: seed-platform-admin.py remove exited {rc}; "
               f"the administrator {a.email} or {a.out} may remain", file=sys.stderr)
@@ -474,6 +502,7 @@ def drill_steps(a):
 
 
 def run_drill(a):
+    seeded(a)
     rc = None
     try:
         rc = preflight_step(a)
@@ -527,7 +556,7 @@ def main(argv):
     def teardown_args(p):
         p.add_argument("--seed-tool", default=str(SEED_TOOL), help="default: ops/e2e/vm/seed-platform-admin.py")
         for flag in ("--checkout", "--goatnet", "--email", "--out", "--kratos-admin", "--kratos-public"):
-            p.add_argument(flag, required=True)
+            p.add_argument(flag, help="a seed argument: give all six or none (no synthetic administrator)")
 
     td = sub.add_parser("teardown", help="remove the drill's synthetic administrator and its secrets file")
     td.add_argument("--record", required=True, help="directory of drill.json")

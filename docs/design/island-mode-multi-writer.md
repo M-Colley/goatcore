@@ -1063,7 +1063,7 @@ Gates G2 to G4 are rows of the goatbuilder 1.0 gate, group I ([goatbuilder-v1-ga
 
 ### 8.1 The drill on a standing goatnet
 
-**Plain:** the drill that closed gate G4 ran on a two-site goatnet the VM harness built for it. The same drill on a standing two-site goatnet follows goatbuilder 1.0, on the development goatnet first. Every step that touches that goatnet is live and is run from the operator's laptop; the goatnet's own values (hosts, addresses, token files, the drill file) live in its private configuration repository, not in this document. Status: designed, not run; S4 and S5 below are designed, not built.
+**Plain:** the drill that closed gate G4 ran on a two-site goatnet the VM harness built for it. The same drill on a standing two-site goatnet follows goatbuilder 1.0, on the development goatnet first. Every step that touches that goatnet is live and is run from the operator's laptop; the goatnet's own values (hosts, addresses, token files, the drill file) live in its private configuration repository, not in this document. Status: designed, not run; S4 below is designed, not built.
 
 **What the goatnet needs first.** In this order; each row names what does it.
 
@@ -1073,7 +1073,7 @@ Gates G2 to G4 are rows of the goatbuilder 1.0 gate, group I ([goatbuilder-v1-ga
 | S2 | `goat_admin` in the goatnet's Spock replication between the two drill sites (§9.1 P3; ADR 1296 rollout step 5) | built in `spock-mesh-peering` (`spock_mesh_databases`, schema floors per store) | the operator, `spock-mesh-peering` at each site |
 | S3 | The goatcore commit the laptop runs from has a G3 record (`ops/ansible/files/island-write-class-g3.json`) that passes classes 1, 2 and 4 | built; preflight checks it | CI on main |
 | S4 | `assert-admin-write-host.yml` compares `island_write_classes` and the hub only among hosts that name the same `goatnet_hub_site` as the host it runs for. The inventory goatbuilder loads (`inventory/mgmt-hosts.ini`) holds every goatnet's hosts, and the guard compares over `groups['all']`: with classes set for one goatnet only, every guarded play of every goatnet refuses (`hosts that disagree`) | designed, not built | a goatcore change, tested on an inventory of two goatnets |
-| S5 | `partition-drill.py run` and `teardown` without the synthetic administrator: given no seed arguments, teardown has nothing to remove and records that. The drill's steps use each site's portal operator key and never the administrator, whose tool (`ops/e2e/vm/seed-platform-admin.py`) runs only on a goatnet the VM harness built (GB-556) | designed, not built | a goatcore change, tested in `tests/test_partition_drill.py` |
+| S5 | `partition-drill.py run` and `teardown` without the synthetic administrator: given none of the six seed arguments, teardown runs no tool and records `not needed`; some but not all of them is a usage error before any host is touched. The drill's steps use each site's portal operator key and never the administrator, whose tool (`ops/e2e/vm/seed-platform-admin.py`) runs only on a goatnet the VM harness built (GB-556) | built, tested against stand-in sites (`tests/test_partition_drill.py`) | goatcore |
 | S6 | In the goatnet's group_vars: `island_write_classes: [1, 2, 4]` at every host that names the goatnet's hub, a Spock member the drill leaves out included (setting it in the repository changes nothing on that member until a deploy reaches it); `goatnet_site` on each site's admin writer (§9.1 P5); `goatnet_slot_ranges`, each site's range of machine slots | `goatnet_hub_site` set; the rest not set | a change to the private repository |
 | S7 | The portal, the id console and the onboard-runner at each drill site, the hub first | built (`goatbuilder deploy`; at a joining site, gate row I3) | the operator |
 | S8 | The custodian's machine grant at the hub (`POST /api/machines/grant`, inventory P12) | built | the operator |
@@ -1087,7 +1087,7 @@ python3 ops/e2e/partition-drill.py preflight --vars <private>/ops/ansible/group_
 python3 ops/e2e/partition-drill.py run --vars <private>/ops/ansible/group_vars/<a>_hosts/vars.yml --drill <dir>/drill.yml --record <dir>/record
 ```
 
-Preflight exits 0 when the classes are open and have passed G3, and 3 otherwise, touching no host. `run` (with S5) exits 0 when every step passed. `<dir>/record/drill.json` is the record: each step's result, the step that stopped the drill, and the two people and two machines the drill leaves on the goatnet (`left_on_goatnet`). The record goes to the goatnet's private records, and the gate document's "Fast follow after 1.0" row cites it.
+Preflight exits 0 when the classes are open and have passed G3, 3 when they are not, and 2 when the drill file is not usable, touching no host in each case. `run` exits 0 when every step passed. `<dir>/record/drill.json` is the record: each step's result, the step that stopped the drill, and the two people and two machines the drill leaves on the goatnet (`left_on_goatnet`). The record goes to the goatnet's private records, and the gate document's "Fast follow after 1.0" row cites it.
 
 ## 9. Turning on a write class (program step 6)
 

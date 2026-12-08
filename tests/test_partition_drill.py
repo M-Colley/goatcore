@@ -209,6 +209,37 @@ class Teardown(unittest.TestCase):
         rec = json.loads((d / "rec/drill.json").read_text())
         self.assertEqual(rec["steps"][-1], {"step": "teardown", "result": "failed"})
 
+    def test_with_no_seed_arguments_teardown_runs_no_tool_and_records_not_needed(self):
+        # A standing goatnet has no synthetic administrator: seed-platform-admin.py runs only
+        # on a goatnet the VM harness built (GB-556), and the drill's steps never use it.
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        called = d / "called"
+        stub = d / "seed-stub.py"
+        stub.write_text(f"open({str(called)!r}, 'w').write('x')\n")
+        (d / "rec").mkdir()
+        (d / "rec/drill.json").write_text(json.dumps({"goatcore": "x", "stopped_at": None,
+                                                       "steps": [{"step": "teardown", "result": "not run"}]}))
+        p = subprocess.run([sys.executable, str(DRILL), "teardown", "--record", str(d / "rec"), "--seed-tool", str(stub)],
+                           capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertFalse(called.exists(), "no seed tool runs when no administrator was named")
+        rec = json.loads((d / "rec/drill.json").read_text())
+        self.assertEqual(rec["steps"], [{"step": "teardown", "result": "not needed"}])
+
+    def test_some_seed_arguments_but_not_all_is_a_usage_error_before_any_step(self):
+        d = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        (d / "vars.yml").write_text("island_write_classes: [1, 2, 4]\n")
+        (d / "drill.yml").write_text(yaml.safe_dump({"write_classes": DRILL_CLASSES}))
+        for cmd in ("run", "teardown"):
+            args = [sys.executable, str(DRILL), cmd, "--record", str(d / cmd), "--email", "e@example.org", "--out", "f"]
+            if cmd == "run":
+                args += ["--vars", str(d / "vars.yml"), "--drill", str(d / "drill.yml")]
+            p = subprocess.run(args, capture_output=True, text=True, cwd=ROOT)
+            self.assertEqual(p.returncode, 2, (cmd, p.stderr))
+            self.assertIn("--checkout", p.stderr)
+            self.assertIn("--kratos-public", p.stderr)
+            self.assertFalse((d / cmd / "drill.json").exists(), f"{cmd} wrote a record before refusing")
+
     def test_the_default_seed_tool_is_the_one_beside_the_drill(self):
         p = subprocess.run([sys.executable, str(DRILL), "teardown", "--help"], capture_output=True, text=True, cwd=ROOT)
         self.assertIn("ops/e2e/vm/seed-platform-admin.py", p.stdout)
@@ -411,17 +442,17 @@ class Steps(unittest.TestCase):
     each through that site's own console and portal, heal, and check every site holds what
     every site wrote. Against stand-in sites whose replication follows the link."""
 
-    def drill(self, world, drill_file=None):
+    def drill(self, world, drill_file=None, seed=True):
         d = world.d
         (d / "vars.yml").write_text("island_write_classes: [1, 2, 3, 4, 5]\n")
         (d / "g3.json").write_text(json.dumps(passed(*EVERY_CLASS)))
         stub = d / "seed-stub.py"
         stub.write_text("import sys\n")
+        seed_args = ["--seed-tool", str(stub), "--checkout", "c", "--goatnet", "zagros",
+                     "--email", "drill-admin@example.org", "--out", "f",
+                     "--kratos-admin", "http://127.0.0.1:1", "--kratos-public", "http://127.0.0.1:2"] if seed else []
         p = subprocess.run([sys.executable, str(DRILL), "run", "--vars", str(d / "vars.yml"), "--g3", str(d / "g3.json"),
-                            "--record", str(d / "rec"), "--drill", str(drill_file or world.drill_file()),
-                            "--seed-tool", str(stub), "--checkout", "c", "--goatnet", "zagros",
-                            "--email", "drill-admin@example.org", "--out", "f",
-                            "--kratos-admin", "http://127.0.0.1:1", "--kratos-public", "http://127.0.0.1:2"],
+                            "--record", str(d / "rec"), "--drill", str(drill_file or world.drill_file()), *seed_args],
                            capture_output=True, text=True, cwd=ROOT, timeout=120)
         rec = json.loads((d / "rec/drill.json").read_text())
         return p, rec, {s["step"]: s for s in rec["steps"]}
@@ -449,6 +480,14 @@ class Steps(unittest.TestCase):
             self.assertEqual(len(w.stores[s]["machines"]), 2)
         self.assertEqual(len(st["agree"]["checked"]), 8, st["agree"])
         # The link is back: no drill rule left on either host.
+        self.assertTrue(w.link_up())
+
+    def test_on_a_goatnet_with_no_synthetic_administrator_a_passing_drill_exits_0(self):
+        w = self.world()
+        p, rec, st = self.drill(w, seed=False)
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertIsNone(rec["stopped_at"])
+        self.assertEqual([s["result"] for s in rec["steps"]], ["ok"] * 8 + ["not needed"], rec["steps"])
         self.assertTrue(w.link_up())
 
     def test_the_cut_names_every_peer_address_and_is_tagged_for_the_heal(self):
