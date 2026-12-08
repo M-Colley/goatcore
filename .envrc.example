@@ -476,6 +476,9 @@ export SYNTHETIC_TOKEN=""  # SECRET
 # ops/ansible/roles/oci-substrate-t2-sync/templates/oci-goat-sync.sh.j2
 export T1_R2_TOKEN=""  # SECRET
 
+# ops/ansible/templates/traefik-acme/docker-compose.acme.yml.j2
+export TRAEFIK_ACME_AZURE_CLIENT_SECRET=""  # SECRET
+
 # ops/relay/setup-vps.sh
 export TURN_SECRET=""  # SECRET
 

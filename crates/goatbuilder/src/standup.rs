@@ -130,6 +130,9 @@ pub(crate) struct Site {
     pub(crate) join_founder_group: String,
     pub(crate) acl_site: String,
     pub(crate) mgmt_fqdn: String,
+    /// `traefik_acme_dns_provider` (the script's ACME_DNS_PROVIDER): `azure`
+    /// changes the phase-7 ACME command; anything else is the Cloudflare path.
+    pub(crate) acme_dns_provider: String,
     pub(crate) intra_pair: bool,
     /// The site's group_vars turn on a dashboard fence
     /// (dashboard_oauth2_proxy_enabled or netbird_dashboard_split_enabled), so
@@ -525,6 +528,7 @@ fn read_site_in(repo: &Path, o: &Options, env: &SiteEnv) -> Result<Site> {
         join_founder_group,
         acl_site,
         mgmt_fqdn: mgmt_fqdn(&gv, lite_cfg.as_ref().and_then(|c| c.lite.as_ref())),
+        acme_dns_provider: gv_first(&gv, "traefik_acme_dns_provider"),
         site_dns_zone: gv_first(&gv, "site_dns_zone"),
         spock_peers,
         intra_pair: gv_matches(&gv, "intra_site_pair", "true"),
@@ -908,8 +912,16 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
         // A joiner's certificate is under its founder's zone: the token is the
         // one its own group_vars declare as cloudflare_api_token, which
         // traefik-acme.yml reads when no -e names another.
-        let cf = if s.joiner { String::new() } else { format!(" -e 'cf_api_token={{{{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_{u}\") }}}}'") };
-        ev.push(p(7, "A", "[internet] public TLS certificate (traefik-acme)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} traefik-acme.yml -e target={g}{cf}")));
+        // An Azure DNS site's play reads the service principal from the
+        // group's own env lookups, so the command passes no credential; the
+        // `test -n` lets standup-phase-run name an empty client secret.
+        if s.acme_dns_provider == "azure" {
+            let need = if s.joiner { String::new() } else { format!("test -n \"$(printenv AZURE_DNS_CLIENT_SECRET_{u})\" && ") };
+            ev.push(p(7, "A", "[internet] public TLS certificate (traefik-acme)".into(), format!("cd '{r}/ops/ansible' && {need}{pre} {inv} traefik-acme.yml -e target={g}")));
+        } else {
+            let cf = if s.joiner { String::new() } else { format!(" -e 'cf_api_token={{{{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_{u}\") }}}}'") };
+            ev.push(p(7, "A", "[internet] public TLS certificate (traefik-acme)".into(), format!("cd '{r}/ops/ansible' && {pre} {inv} traefik-acme.yml -e target={g}{cf}")));
+        }
     }
     if internet && !s.joiner {
         // The relay's renewal proof (a full ACME round trip, minutes) runs
@@ -4200,7 +4212,7 @@ mod tests {
             state_dir: t.display().to_string(), ansible_pre: String::new(), inv: "", profile: "lan".into(), joiner: false,
             join_founder_site: String::new(), join_founder_group: String::new(), acl_site: "zagros".into(), mgmt_fqdn: String::new(),
             intra_pair: false, fenced: false, obs: false, obs_why: String::new(), group_vars_exists: true, lite: false, nb_token_available: false, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None, site_dns_zone: String::new(), spock_peers: Vec::new(),
-            owner_email: "$OWNER_EMAIL".to_string(),
+            acme_dns_provider: String::new(), owner_email: "$OWNER_EMAIL".to_string(),
         };
         let mk = |id: &str, needs: &[&str], cmd: &str| Queued { id: id.into(), needs: needs.iter().map(|x| x.to_string()).collect(), label: id.into(), cmd: cmd.into() };
         // The repository root: a step runs through its ops/scripts/standup-phase-run.
@@ -4248,7 +4260,7 @@ mod tests {
             state_dir: "/s".into(), ansible_pre: "PRE".into(), inv: "INV", profile: "lan".into(), joiner,
             join_founder_site: if joiner { "alpha".into() } else { String::new() }, join_founder_group: if joiner { "alpha_hosts".into() } else { String::new() },
             acl_site: "zagros".into(), mgmt_fqdn: String::new(), intra_pair: false, fenced: false, obs: false, obs_why: String::new(),
-            group_vars_exists: true, lite: false, nb_token_available: false, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None, site_dns_zone: String::new(), spock_peers: Vec::new(), owner_email: "$OWNER_EMAIL".to_string(),
+            group_vars_exists: true, lite: false, nb_token_available: false, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None, site_dns_zone: String::new(), spock_peers: Vec::new(), acme_dns_provider: String::new(), owner_email: "$OWNER_EMAIL".to_string(),
         }
     }
 
@@ -4316,6 +4328,33 @@ mod tests {
 
     fn dry_run_options(from: u32, to: u32) -> Options<'static> {
         Options { ack: "", env: "e", site: "zagros", profile: None, from, to, skip_obs: true, obs_only: false, dry_run: true, parallel: false, graph: GraphView::Main, bundle: None, check: false }
+    }
+
+    /// traefik_acme_dns_provider: azure: phase 7 passes no credential on the
+    /// command line and first tests the client secret is set, so the runner
+    /// names it; a joiner's group_vars name its own, so it gets no test. The
+    /// default stays the Cloudflare row.
+    #[test]
+    fn an_azure_dns_site_asks_for_the_client_secret_not_a_cloudflare_token() {
+        let o = dry_run_options(1, 14);
+        for joiner in [false, true] {
+            let mut s = test_site(joiner);
+            s.profile = "internet".into();
+            if joiner {
+                s.mesh_dns = Some(test_mesh_dns());
+            }
+            s.acme_dns_provider = "azure".into();
+            let lines = phase_lines(&s, &o);
+            let tls = lines.iter().find(|l| l.0 == 7 && l.1.contains("public TLS certificate")).expect("phase 7 TLS row");
+            assert!(!tls.2.contains("cf_api_token") && !tls.2.contains("CLOUDFLARE"), "{}", tls.2);
+            assert!(tls.2.ends_with("traefik-acme.yml -e target=zagros_hosts"), "{}", tls.2);
+            assert_eq!(tls.2.contains("test -n \"$(printenv AZURE_DNS_CLIENT_SECRET_ZAGROS)\" && "), !joiner, "{}", tls.2);
+        }
+        let mut f = test_site(false);
+        f.profile = "internet".into();
+        let lines = phase_lines(&f, &o);
+        let tls = lines.iter().find(|l| l.0 == 7 && l.1.contains("public TLS certificate")).expect("phase 7 TLS row");
+        assert!(tls.2.contains("CLOUDFLARE_API_TOKEN_ZAGROS") && !tls.2.contains("AZURE"), "{}", tls.2);
     }
 
     /// A joining internet site shares its founder's relay fleet (ADR 1085): it
@@ -5320,6 +5359,7 @@ mod tests {
             state_dir: "/h/.goat/state".into(), ansible_pre: "PRE".into(), inv: INV, profile: "lan".into(), joiner: false,
             join_founder_site: String::new(), join_founder_group: String::new(), acl_site: "pasture".into(), mgmt_fqdn: "mgmt.pasture.lan".into(),
             intra_pair: false, fenced: false, obs: false, obs_why: String::new(), group_vars_exists: false, lite, nb_token_available, phase11_mint: false, mesh_dns: None, mesh_dns_hub: None, site_dns_zone: String::new(), spock_peers: Vec::new(),
+            acme_dns_provider: String::new(),
             owner_email: if lite { "a.learner@example.org".to_string() } else { "$OWNER_EMAIL".to_string() },
         }
     }

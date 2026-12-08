@@ -619,6 +619,7 @@ mod tests {
                 "zagros-b".into()
             },
             mgmt_fqdn: "mgmt.zagros-b.example.org".into(),
+            acme_dns_provider: String::new(),
             intra_pair,
             fenced: false,
             obs,
