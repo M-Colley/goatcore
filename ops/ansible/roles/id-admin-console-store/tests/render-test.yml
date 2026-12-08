@@ -97,8 +97,66 @@
         idrt_dsn: >-
           {{ ((idrt_out.results[1].content | b64decode) | regex_search('(?m)^ONBOARD_DB_DSN=(.*)$', '\1') | first) }}
 
+    # ADR 1302 row 5: id_admin_console_db_tls false is the default, byte for
+    # byte; true, both DSNs take sslmode=verify-full and the console's SVID
+    # files, in either database layout, and nothing else in the file changes.
+    - name: Render postgres with id_admin_console_db_tls false, true, and true in the shared database
+      ansible.builtin.template:
+        src: "{{ playbook_dir }}/../../id-admin-console/templates/id-admin-console.env.j2"
+        dest: "{{ idrt_dir }}/idrt-{{ item.name }}.env"
+        mode: "0600"
+      vars:
+        id_admin_console_store: postgres
+        id_admin_console_db_password: "{{ idrt_password }}"
+        id_admin_console_db_tls: "{{ item.tls }}"
+        admin_stores_shared_database: "{{ item.shared }}"
+      loop:
+        - {name: tls-false, tls: false, shared: false}
+        - {name: tls-true, tls: true, shared: false}
+        - {name: tls-true-shared, tls: true, shared: true}
+
+    - name: Read the TLS renders
+      ansible.builtin.slurp:
+        src: "{{ idrt_dir }}/idrt-{{ item }}.env"
+      loop: [tls-false, tls-true, tls-true-shared]
+      register: idrt_tls
+
+    - name: id_admin_console_db_tls false renders byte-identical to the default; true sets verify-full and the SVID files
+      ansible.builtin.assert:
+        that:
+          - idrt_tls.results[0].content == idrt_out.results[1].content
+          - idrt_tls_onboard is match('^postgres://id_console:[A-Za-z0-9%._~-]+@postgres-a:5432/id_console_onboard[?]' ~ idrt_ssl ~ '$')
+          - idrt_tls_org is match('^postgres://id_console:[A-Za-z0-9%._~-]+@postgres-a:5432/id_console_orgs[?]' ~ idrt_ssl ~ '$')
+          - idrt_tls_shared is match('^postgres://id_console:[A-Za-z0-9%._~-]+@postgres-a:5432/goat_admin[?]' ~ idrt_ssl ~ '&search_path=id_console_onboard$')
+          - (idrt_tls_onboard | urlsplit('password') | urldecode) == idrt_password
+          - >-
+            (idrt_tls.results[1].content | b64decode | regex_replace('(?m)^(ONBOARD|ORG)_DB_DSN=.*$', ''))
+            == (idrt_out.results[1].content | b64decode | regex_replace('(?m)^(ONBOARD|ORG)_DB_DSN=.*$', ''))
+        fail_msg: "ONBOARD_DB_DSN={{ idrt_tls_onboard }} ORG_DB_DSN={{ idrt_tls_org }} shared={{ idrt_tls_shared }}, or another line changed"
+      vars:
+        idrt_ssl: 'sslmode=verify-full&sslcert=/svid/goat-id-console-cert[.]pem&sslkey=/svid/goat-id-console-key[.]pem&sslrootcert=/svid/spire-bundle[.]pem'
+        idrt_tls_onboard: >-
+          {{ ((idrt_tls.results[1].content | b64decode) | regex_search('(?m)^ONBOARD_DB_DSN=(.*)$', '\1') | first) }}
+        idrt_tls_org: >-
+          {{ ((idrt_tls.results[1].content | b64decode) | regex_search('(?m)^ORG_DB_DSN=(.*)$', '\1') | first) }}
+        idrt_tls_shared: >-
+          {{ ((idrt_tls.results[2].content | b64decode) | regex_search('(?m)^ONBOARD_DB_DSN=(.*)$', '\1') | first) }}
+
+    # The console's SVID comes from its spiffe-helper sidecar, which the role
+    # and the compose overlay run when any leg needs it.
+    - name: id_admin_console_svid_enabled is true when mTLS onboarding, the front-door listener or database TLS is on
+      ansible.builtin.include_tasks: svid-case.yml
+      loop:
+        - {mtls: false, fd: false, tls: false, want: false}
+        - {mtls: true, fd: false, tls: false, want: true}
+        - {mtls: false, fd: true, tls: false, want: true}
+        - {mtls: false, fd: false, tls: true, want: true}
+        - {mtls: true, fd: true, tls: true, want: true}
+      loop_control:
+        loop_var: idrt_case
+
     - name: Remove the renders
       ansible.builtin.file:
         path: "{{ idrt_dir }}/idrt-{{ item }}.env"
         state: absent
-      loop: [sqlite, postgres, shared-false, shared-true]
+      loop: [sqlite, postgres, shared-false, shared-true, tls-false, tls-true, tls-true-shared]

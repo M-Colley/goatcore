@@ -283,7 +283,7 @@
     mode: "0600"
   notify: reload id-admin-console compose
 
-# --- SPIFFE mTLS sidecar (default OFF) ---
+# --- SPIFFE sidecar (default OFF; mTLS onboarding or database TLS) ---
 - name: SVID bind dir owned by the console UID (spiffe-helper writes here)
   # The spiffe-helper (run as this UID) writes the 0600 SVID key here; the console
   # (same UID) reads it via the /svid mount. A host bind dir chowned to the UID,
@@ -295,7 +295,7 @@
     owner: "{{ id_admin_console_spire_uid }}"
     group: "{{ id_admin_console_spire_uid }}"
     mode: "0700"
-  when: id_admin_console_mtls_onboard_enabled | default(false) | bool
+  when: id_admin_console_svid_enabled | bool
 
 - name: Render the console spiffe-helper.conf
   ansible.builtin.template:
@@ -303,7 +303,7 @@
     dest: "{{ id_admin_console_compose_dir }}/id-admin-console-spiffe-helper.conf"
     owner: root
     mode: "0644"
-  when: id_admin_console_mtls_onboard_enabled | default(false) | bool
+  when: id_admin_console_svid_enabled | bool
   notify: reload id-admin-console compose
 
 - name: Lay down compose overlay

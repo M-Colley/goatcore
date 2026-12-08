@@ -305,6 +305,11 @@ id_admin_console_mtls_onboard_enabled: false
 # id_admin_console_mtls_onboard_enabled; the role refuses the switch without it.
 id_admin_console_frontdoor_tls_enabled: false
 id_admin_console_frontdoor_tls_addr: ":8443"
+# The spiffe-helper sidecar and the /svid mount run when any leg uses the
+# console's SVID: the mTLS onboarding listener, the front-door listener, or the
+# database connection with sslmode=verify-full (id_admin_console_db_tls,
+# id-admin-console-store).
+id_admin_console_svid_enabled: "{{ (id_admin_console_mtls_onboard_enabled | default(false) | bool) or (id_admin_console_frontdoor_tls_enabled | default(false) | bool) or (id_admin_console_db_tls | default(false) | bool) }}"
 # spiffe-helper sidecar wiring (mirrors the fabric-health role). The helper runs
 # as the console's UID so the 0600 SVID key it writes is readable by the console.
 # The sidecar image is the digest-pinned fabric_health_spiffe_helper_image from

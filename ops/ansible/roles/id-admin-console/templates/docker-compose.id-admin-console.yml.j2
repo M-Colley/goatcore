@@ -88,10 +88,12 @@ services:
       # SQLite store (onboard.db, ADR 1062/1071 — the console owns onboarding
       # now). Both live under /var/lib/goat-id-console.
       - /var/lib/goat-id-console:/var/lib/goat-id-console
-{% if id_admin_console_mtls_onboard_enabled | default(false) %}
+{% if id_admin_console_svid_enabled | default(false) | bool %}
       # SVID cert+key+bundle written by the spiffe-helper sidecar below (SPIRE
       # Phase A). The console's :9443 mTLS onboarding listener reads these to
-      # authenticate the onboard-runner by SPIFFE ID (docs/design/runner-console-mtls.md).
+      # authenticate the onboard-runner by SPIFFE ID (docs/design/runner-console-mtls.md);
+      # with id_admin_console_db_tls, its database connections present the
+      # certificate and verify postgres-a against the bundle.
       - {{ id_admin_console_svid_dir }}:/svid:ro
 {% endif %}
     # Loopback-only diagnostic port. Production traffic comes via Traefik
@@ -116,7 +118,7 @@ services:
     labels:
       - "site_id=${SITE_ID:-unknown}"
       - "adr=0860"
-{% if id_admin_console_mtls_onboard_enabled | default(false) %}
+{% if id_admin_console_svid_enabled | default(false) | bool %}
 
   # SPIRE Phase A: fetch + rotate the console's X509-SVID from the SPIRE agent
   # Workload API and write cert+key+bundle into the shared svid volume the

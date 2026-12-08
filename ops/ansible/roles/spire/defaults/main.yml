@@ -249,6 +249,9 @@ spire_registration_entries:
     cn_dns_name: "onboard-runner"
     selector: "docker:label:com.docker.compose.service:onboard-runner-spiffe-helper"
     x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
+  # The console's CN is also its database identity: with
+  # id_admin_console_db_tls, postgres-a's `cert map=spiffe` line and the
+  # `spiffe` map in pg_ident.conf give it the console's login.
   - spiffe_id: "goat-id-console"
     cn_dns_name: "goat-id-console"
     selector: "docker:label:com.docker.compose.service:goat-id-console-spiffe-helper"
