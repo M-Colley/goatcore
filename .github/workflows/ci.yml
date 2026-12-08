@@ -142,7 +142,7 @@ jobs:
                 while IFS= read -r f; do
                   [ -z "$f" ] && continue
                   case "$f" in
-                    ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|ops/ci/test-rpi-tang-linux.sh|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
+                    ops/rpi-base-image/*|ops/ci/test-rpi-flash-linux.sh|ops/ci/test-rpi-tang-linux.sh|ops/ci/test-rpi-dracut-tang-linux.sh|tests/test_rpi_flash.py|tests/test_rpi_verify_image.py|.github/workflows/ci.yml) rpi=true ;;
                   esac
                   case "$f" in
                     ops/goat-zenoh-portal/*|.github/workflows/goat-zenoh-portal-test.yml) portal=true ;;
@@ -431,6 +431,7 @@ jobs:
         if: needs.changes.outputs.rpi == 'true'
         run: |
           shellcheck ops/rpi-base-image/00-prerequisites.sh ops/rpi-base-image/01-flash.sh ops/rpi-base-image/04-bind-tang.sh ops/ci/test-rpi-flash-linux.sh ops/ci/test-rpi-tang-linux.sh
+          shellcheck ops/rpi-base-image/dracut/04-bind-tang.sh ops/rpi-base-image/dracut/lib/boot-files.sh ops/ci/test-rpi-dracut-tang-linux.sh
           shellcheck -S warning ops/rpi-base-image/*.sh ops/rpi-base-image/helper-scripts/*.sh
       # A scsi_debug RAM disk stands in for the SD card; the runner's own disks
       # are only ever passed to --dry-run, which must refuse them.
@@ -454,6 +455,14 @@ jobs:
           # The package starts its own tangd on port 80; the test runs its own.
           sudo systemctl disable --now tangd.socket 2>/dev/null || true
           bash ops/ci/test-rpi-tang-linux.sh
+      # Ubuntu 26.04's initramfs is dracut's: an ubuntu:26.04 container installs dracut,
+      # clevis-dracut and a kernel, builds an initramfs with the 26.04 Tang step's
+      # configuration and reads clevis, its Tang pin, curl, the network and the
+      # askpass agent back from it. Nothing on the runner changes.
+      - name: Pi 26.04 Tang step builds a dracut initramfs that holds the unlock
+        if: needs.changes.outputs.rpi == 'true'
+        timeout-minutes: 10
+        run: bash ops/ci/test-rpi-dracut-tang-linux.sh
 
   # The repository's pytest run, apart from python-and-ansible: it was 22 to 23
   # of that job's minutes, and the job reached its 30-minute cap on slower
