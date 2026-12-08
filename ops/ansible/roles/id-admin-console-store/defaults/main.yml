@@ -63,14 +63,27 @@ id_admin_console_org_db_name: id_console_orgs
 # ops/postgres/admin-stores-merge/drive.sh, after its stores are merged; until
 # then tasks/main.yml refuses it (GB-593). The console applies its own
 # migrations at start, so its login owns its two schemas there, as it owns its
-# two databases otherwise, and holds no right in the database beyond CONNECT.
+# two databases otherwise, and holds no right in the database beyond CONNECT
+# and, where it replicates, SELECT on spock.replication_set_table.
 admin_stores_shared_database: false
 admin_stores_database: goat_admin
 # Whether the shared database replicates: spock_mesh_databases names it while
 # the flag is true, on a goatnet born on goat_admin (ADR 1296 step 5 names
 # goat_admin as island mode's replicated database). Only then may it carry the
-# spock extension; a store's own database never may (GB-538).
+# spock extension; a store's own database never may (GB-538). While it is true,
+# every deploy makes the extension there and sets the spock schema's
+# privileges, least privilege: PUBLIC has no EXECUTE on spock functions, and
+# the console's login and the replicator each hold what they call
+# (tasks/shared-schemas.yml). A goatnet that names goat_admin in
+# spock_mesh_databases after the console's store was deployed runs the
+# id-admin-console deploy (which runs this role) again before spock-mesh-peering
+# wires goat_admin; otherwise the console fails its next start with
+# "permission denied for schema spock".
 admin_stores_replicated: "{{ (admin_stores_shared_database | bool) and (admin_stores_database in (spock_mesh_databases | default([]) | map(attribute='name') | list)) }}"
+# The replicator (spock-mesh-peering's login), which holds EXECUTE on every
+# spock routine in the replicated shared database; skipped while the role does
+# not exist.
+id_admin_console_spock_replicator_user: "{{ spock_mesh_replicator_user | default('replicator') }}"
 # Each store's schema in the shared database (its old database's name, ADR
 # 1296 D1), and the database each store's DSN names.
 id_admin_console_onboard_db_schema: id_console_onboard

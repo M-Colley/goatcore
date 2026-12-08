@@ -11,8 +11,9 @@
 # ops/postgres/admin-stores-merge/merge.sh left with the bootstrap role or
 # pg_database_owner is given to it, one another role holds, or holding an
 # object the login does not own, is refused. The login may connect to the
-# shared database and nothing more there; it has no right in another store's
-# schema.
+# shared database and, where it replicates, use what the task at the end
+# grants in the spock schema; nothing more there, and no right in another
+# store's schema.
 
 - name: id-admin-console-store | shared — the schemas' names
   ansible.builtin.assert:
@@ -47,3 +48,28 @@
     - "{{ id_admin_console_org_db_schema }}"
   register: idac_shared_schema
   changed_when: (idac_shared_schema.stdout | trim | length) > 0
+
+# The spock schema where the shared database replicates, least privilege:
+# PUBLIC has no EXECUTE on spock functions, and each login holds only what it
+# calls (files/admin-stores-shared-database.sh spock-access):
+#   - the console's login: USAGE on schema spock and SELECT on
+#     spock.replication_set_table, which it reads at every start
+#     (ops/goat-id-console/internal/pgstore/pgstore.go Replicated), and EXECUTE
+#     on spock.sub_show_status, which the org registry's cut-off check calls
+#     before a merge or unmerge (internal/orgstore/cutoff.go). The
+#     sub_show_status grant is interim: it is removed once that check reads
+#     Spock's tables instead;
+#   - the replicator: EXECUTE on every spock routine, as spock-mesh-peering
+#     grants it.
+# Run on every deploy, so a routine an extension update adds loses PUBLIC
+# EXECUTE at the next one. The extension is made here when absent, so the
+# grants hold whether this runs before or after spock-mesh-peering wires the
+# database.
+- name: id-admin-console-store | shared — the spock schema's privileges (least privilege)
+  ansible.builtin.command:
+    argv: ["docker", "exec", "-i", "{{ id_admin_console_db_container }}", "sh", "/tmp/goat-admin-stores-shared-database.sh",
+           "spock-access", "{{ admin_stores_database }}", "{{ id_admin_console_db_user }}",
+           "{{ id_admin_console_spock_replicator_user }}"]
+  register: idac_shared_spock_access
+  changed_when: idac_shared_spock_access.stdout is search('granted')
+  when: admin_stores_replicated | bool

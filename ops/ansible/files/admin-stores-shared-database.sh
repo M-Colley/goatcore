@@ -35,6 +35,22 @@
 #       to <login> when the bootstrap role or pg_database_owner holds it (as
 #       ops/postgres/admin-stores-merge/merge.sh leaves it), refused when
 #       another role holds it or anything in it, and closed to PUBLIC.
+#   spock-access <database> <login> <replicator>
+#       the spock schema of a replicated shared database, least privilege:
+#       PUBLIC has no EXECUTE on spock functions, and each login holds only
+#       what it calls. Makes the spock extension in <database> when absent;
+#       takes EXECUTE on every spock routine from PUBLIC; gives <replicator>
+#       EXECUTE on every spock routine (the grant spock-mesh-peering gives it,
+#       kept here so a routine an extension update adds is covered at the next
+#       deploy); gives <login> (the ID console's) USAGE on schema spock, SELECT
+#       on spock.replication_set_table and EXECUTE on spock.sub_show_status
+#       (interim, for the org registry's cut-off check, until that check reads
+#       Spock's tables instead). A <replicator> role that does not exist is
+#       skipped. One transaction; prints "granted" when that changed anything.
+#       Run only where
+#       spock_mesh_databases names <database>, so the extension is the one
+#       spock-mesh-peering would make there: made first, the grants stand
+#       before spock-mesh-peering reaches the database.
 #
 # Every session runs as the bootstrap role whatever role a setting names (role
 # none), starts with search_path pg_catalog, pg_temp, no non-system view or
@@ -156,6 +172,48 @@ case $mode in
        WHERE pg_catalog.pg_get_userbyid(o) <> '$login'")
     [ -z "$held" ] || refuse "$db.$schema holds objects $login does not own ($held); the store's service could not migrate them"
     q "$db" "REVOKE ALL ON SCHEMA $schema FROM PUBLIC"
+    ;;
+
+  spock-access)
+    login=${1:-} repl=${2:-}
+    name_ok "$login"; name_ok "$repl"
+    [ "$(q postgres "SELECT count(*) FROM pg_catalog.pg_roles WHERE rolname = '$login'")" = 1 ] ||
+      refuse "the login $login does not exist; run the store role with postgres_superuser_password, which creates it"
+    # One line per privilege this mode sets, to tell whether a run changed any.
+    held() {
+      q "$db" "SELECT CASE WHEN pg_catalog.to_regnamespace('spock') IS NULL THEN 'none' ELSE pg_catalog.concat_ws('|',
+          (SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc p WHERE p.pronamespace = 'spock'::regnamespace
+              AND (p.proacl IS NULL OR EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a
+                                               WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'))),
+          (SELECT pg_catalog.count(*) FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_roles r ON r.rolname = '$repl'
+            WHERE p.pronamespace = 'spock'::regnamespace AND NOT pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE')),
+          pg_catalog.has_schema_privilege('$login', 'spock', 'USAGE'),
+          CASE WHEN pg_catalog.to_regclass('spock.replication_set_table') IS NULL THEN NULL
+               ELSE pg_catalog.has_table_privilege('$login', 'spock.replication_set_table', 'SELECT') END,
+          (SELECT pg_catalog.string_agg(pg_catalog.has_function_privilege(r.oid, p.oid, 'EXECUTE')::text, ',' ORDER BY r.rolname)
+             FROM pg_catalog.pg_proc p JOIN pg_catalog.pg_roles r ON r.rolname = '$login'
+            WHERE p.pronamespace = 'spock'::regnamespace AND p.proname = 'sub_show_status')) END"
+    }
+    q "$db" "CREATE EXTENSION IF NOT EXISTS spock"
+    had=$(held)
+    q "$db" "DO \$\$
+    DECLARE f pg_catalog.regprocedure;
+    BEGIN
+      IF pg_catalog.to_regnamespace('spock') IS NULL THEN RETURN; END IF;
+      EXECUTE 'REVOKE EXECUTE ON ALL ROUTINES IN SCHEMA spock FROM PUBLIC';
+      IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = '$repl') THEN
+        EXECUTE 'GRANT EXECUTE ON ALL ROUTINES IN SCHEMA spock TO $repl';
+      END IF;
+      EXECUTE 'GRANT USAGE ON SCHEMA spock TO $login';
+      IF pg_catalog.to_regclass('spock.replication_set_table') IS NOT NULL THEN
+        EXECUTE 'GRANT SELECT ON spock.replication_set_table TO $login';
+      END IF;
+      FOR f IN SELECT p.oid::pg_catalog.regprocedure FROM pg_catalog.pg_proc p
+                WHERE p.pronamespace = 'spock'::regnamespace AND p.proname = 'sub_show_status' LOOP
+        EXECUTE pg_catalog.format('GRANT EXECUTE ON FUNCTION %s TO %I', f, '$login');
+      END LOOP;
+    END \$\$"
+    [ "$had" = "$(held)" ] || echo granted
     ;;
 
   *) echo "admin-stores-shared-database: no mode '$mode'" >&2; exit 2 ;;

@@ -192,6 +192,14 @@
             EXECUTE 'GRANT USAGE ON SCHEMA spock TO {{ pg_monitoring_role }}';
             EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA spock TO {{ pg_monitoring_role }}';
             EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA spock GRANT SELECT ON TABLES TO {{ pg_monitoring_role }}';
+            -- Interim, in the admin stores' shared database only, where PUBLIC has
+            -- no EXECUTE on spock functions (id-admin-console-store): the one
+            -- function the exporter's subscription queries call. Removed when
+            -- those queries read Spock's tables.
+            IF current_database() = '{{ admin_stores_database | default('goat_admin') }}'
+               AND to_regprocedure('spock.sub_show_status(name)') IS NOT NULL THEN
+              EXECUTE 'GRANT EXECUTE ON FUNCTION spock.sub_show_status(name) TO {{ pg_monitoring_role }}';
+            END IF;
           END IF;
         END
         $$;

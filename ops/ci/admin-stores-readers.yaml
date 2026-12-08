@@ -37,6 +37,9 @@ files:
   - path: ops/ansible/roles/id-admin-console-store/tests/shared-database/run.sh
     class: follows-flag
     why: the role with the flag true, on a new host, a refused site and one merge.sh moved; one run with it false
+  - path: ops/ansible/roles/id-admin-console-store/tests/spock-access/run.sh
+    class: schema
+    why: names the console's two schemas in goat_admin, where Spock replicates it, in the console's DSNs and its replication set; opens no old database
   - path: ops/goat-zenoh-portal/installer/hub.sql
     class: follows-flag
     why: installed into the registry's database, goat_admin when the flag is true; finds the re-seed table in schema portal_registry there, in public otherwise
