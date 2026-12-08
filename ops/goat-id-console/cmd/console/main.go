@@ -20,6 +20,7 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/audit"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/config"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/enrollwatch"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/fipsmode"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/handlers"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/hydra"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/kratos"
@@ -36,6 +37,7 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	})))
+	fipsmode.Log(slog.Default())
 	if err := run(); err != nil {
 		slog.Error("fatal", slog.String("err", err.Error()))
 		os.Exit(1)

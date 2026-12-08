@@ -91,11 +91,34 @@ jobs:
         working-directory: ops/goat-id-console
         run: go test -race -count=1 ./...
 
+  # The module and the mTLS listener (docs/design/validated-encryption-every-hop.md
+  # row 8, §2): the image boots against Postgres under GODEBUG=fips140=only, and
+  # ops/goat-id-console/tests/fips-probe.sh checks the module, an approved
+  # handshake, the refusals and the key-exchange group, on both architectures.
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs-on: ubuntu-24.04
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    name: probe (${{ matrix.arch }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: docker build -t goat-id-console:probe ops/goat-id-console
+      - name: Probe the module, the mTLS listener and its key-exchange group
+        run: bash ops/goat-id-console/tests/fips-probe.sh goat-id-console:probe
+
   image:
     # Gate the image on its tests. Previously the build job had no
     # `needs`, so a main push published the image whether or not the Go tests
     # and the schema-sync check passed (guard-cull review, item 12).
-    needs: [schema-sync, test]
+    needs: [schema-sync, test, probe]
     uses: ./.github/workflows/_image-build.yml
     permissions:
       contents: read

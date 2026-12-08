@@ -24,6 +24,25 @@ import (
 	"strings"
 )
 
+// Key exchange (ADR 1305 decision 5, step 1 on the server, step 2 on the
+// client). SecP256r1MLKEM768 is ECDH P-256 with ML-KEM-768, both approved and
+// inside the Go Cryptographic Module.
+//
+// serverGroups keeps the groups the listener accepted before beside
+// SecP256r1MLKEM768: X25519MLKEM768 and P-256. X25519 alone is not an approved
+// key exchange and is left out. Go 1.26 picks the group by its own order
+// (X25519MLKEM768 before SecP256r1MLKEM768), not by this list, so a client
+// that offers both ends on X25519MLKEM768 and a client that offers
+// SecP256r1MLKEM768 without X25519MLKEM768 ends on it. Dropping X25519MLKEM768
+// and P-256 is step 3, after every client offers SecP256r1MLKEM768 first.
+//
+// clientGroups offers SecP256r1MLKEM768 and then P-256, without
+// X25519MLKEM768, so a Go server picks SecP256r1MLKEM768.
+var (
+	serverGroups = []tls.CurveID{tls.SecP256r1MLKEM768, tls.X25519MLKEM768, tls.CurveP256}
+	clientGroups = []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256}
+)
+
 // ServerConfig builds the tls.Config for the console's mint-capable mTLS
 // listener. It presents the console's own SVID (certFile/keyFile) and requires
 // a client SVID whose SPIFFE ID (URI-SAN) is one of allowedClientIDs, chained
@@ -54,6 +73,9 @@ func ServerConfig(certFile, keyFile, bundleFile string, allowedClientIDs []strin
 			ClientCAs:    pool,
 			ClientAuth:   tls.RequireAndVerifyClientCert,
 			MinVersion:   tls.VersionTLS13,
+			// Also on each per-connection config: GetConfigForClient's result
+			// replaces this one whole.
+			CurvePreferences: serverGroups,
 			// The stdlib chain verification (against ClientCAs) already ran by the
 			// time this fires, so verifiedChains is populated; we add the SPIFFE-ID
 			// authorization check on top of it.
@@ -96,6 +118,7 @@ func ClientConfig(certFile, keyFile, bundleFile string, expectedServerIDs []stri
 		},
 		InsecureSkipVerify:    true, //nolint:gosec // DNS check only; replaced by the verifier below
 		MinVersion:            tls.VersionTLS13,
+		CurvePreferences:      clientGroups,
 		VerifyPeerCertificate: peerSPIFFEIDVerifier(bundleFile, expectedServerIDs), //nolint:gosec // custom SPIFFE-ID verifier enforces SPIFFE ID and bundle chain
 	}, nil
 }
