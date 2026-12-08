@@ -1,6 +1,6 @@
 # Contract compatibility gates
 
-**Status:** designed, not built. Five gates, one pull request each, for goatcore 1.2. The decision is [ADR 1315](../adr/1315-every-contract-is-checked-against-the-last-release-and-a-break-ships-only-as-a-new-major-version.md).
+**Status:** designed, being built. Five gates, one pull request each, for goatcore 1.2. Gate 2, the JSON Schema gate, is built and measured; gates 3 to 6 are designed, not built. The decision is [ADR 1315](../adr/1315-every-contract-is-checked-against-the-last-release-and-a-break-ships-only-as-a-new-major-version.md).
 
 A contract here is a format that one released binary writes and another, released separately, reads. CI compares each contract with its version in the last release and fails a pull request whose change would stop a reader at HEAD from reading what the release wrote. For the formats exchanged between machines that upgrade separately (the enrollment bundle, the event protobufs and the signal RPCs), it also fails one that would stop the released reader from reading what HEAD writes. The rules are [ADR 0506](../adr/0506-fabric-schema-evolution.md)'s: a new reader reads old data, an old reader ignores new fields, new fields are optional, a field is deprecated before it is removed, and a type never changes in place.
 
@@ -11,7 +11,7 @@ goatbuilder's own configuration, commands, output documents and error codes are 
 | # | Gate | Contracts | Checked against | State |
 |---|---|---|---|---|
 | 1 | This document and ADR 1315 | all below | — | written |
-| 2 | JSON Schema | IntentV1; goatbuilder configuration, platform families, target types | `goatbuilder/v<x.y.z>` | designed |
+| 2 | JSON Schema | IntentV1; goatbuilder configuration, platform families, target types | `goatbuilder/v<x.y.z>` | built, measured |
 | 3 | Pin table | `ops/pins/fleet-pins.yaml`, `ops/pins/parity-capabilities.yaml` | `goatbuilder/v<x.y.z>` | designed |
 | 4 | Enrollment bundle | `EnrollmentBundle` in `ops/enrollment/bundle/bundle.go` | `goatcore/v<x.y.z>` | designed |
 | 5 | Event protobufs | `EnvHealthV1`, `FabricHealthV1`, `OperatorActionV1`, `CryptoPostureV1` | `goat-cli-v<x.y.z>` | designed |
@@ -29,25 +29,28 @@ A contract that did not exist at the last release is new: the gate records that 
 
 ### 3.1 JSON Schema (gate 2)
 
-Each schema passes two checks, and a change must pass both.
+Built: `ops/ci/check-schema-compat.py`, run by `.github/workflows/contract-gates.yml` on every pull request that changes one of the four schemas, a replayed document or the script, and on every push to main and every `goatbuilder/v*` tag. Each schema passes two checks, and a change must pass both.
 
-**Rule check.** The script compares the schema at the release with the schema at HEAD, after resolving every `$ref`, and refuses:
+**Rule check.** The script compares the schema at the release with the schema at HEAD, after resolving every local `$ref`, and refuses:
 
 - a property added to `required`;
-- an enum value removed;
+- an enum value removed, or an enum added where there was none;
 - a `type` changed, a widening included ([ADR 0506](../adr/0506-fabric-schema-evolution.md): a type never changes in place, since a reader decodes the old type);
 - `additionalProperties` closed, or a property removed where `additionalProperties` is `false`;
-- a `const` or `pattern` changed, or a bound (`minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`) tightened;
+- a `const` changed, a `pattern` added, or a bound (`minimum`, `maximum`, `minLength`, `maxLength`, `minItems`, `maxItems`, `minProperties`, `maxProperties`) tightened;
 - a branch removed from `anyOf` or `oneOf`, or a branch added to `oneOf` (a document could then match two branches) or to `allOf`;
-- any change to an `if` or a `not`.
+- an `anyOf` or `oneOf` added where none of its branches accepts everything the release's schema accepted, so a property that becomes "the old form or a new one" passes. For a `oneOf`, every other branch must also declare only types the release's schema did not, since a document matching two branches is refused; when that cannot be shown, the change is undecided (below);
+- an `if`, a `not`, a `multipleOf`, a `dependencies` or a `contains` added, or `uniqueItems` set.
 
-Branches of `anyOf`, `oneOf` and `allOf` are compared in order, and `then`, `else` and `propertyNames` are compared like any other subschema, with the same rules. Adding a branch to `anyOf` is allowed.
+Branches of `anyOf`, `oneOf` and `allOf` are compared in order. `then`, `else`, `items`, `propertyNames` and `additionalProperties` are compared like any other subschema, with the same rules. A property new to HEAD is compared with every release `patternProperties` schema whose key matches its name, or, when none matches, with the release's `additionalProperties`. A `$ref` is followed wherever it points, the schema root included. A comparison stops where a side has followed a `$ref` back to a pair of nodes already on the current path: a recursive schema meets either itself or the same release node again, such as the `{}` that stands for an absent `additionalProperties` or `items`. Adding a branch to `anyOf` is allowed. Removing a property from a closed object is refused; for the contracts goatbuilder reads, a removal lands only in a major version (ADR 1228), as a new schema file.
+
+**A change the rules cannot decide.** Whether a changed `pattern`, `if`, `not`, `multipleOf`, `dependencies` or `contains`, changed `patternProperties` keys, a changed tuple `items` or `additionalItems`, or a change to a keyword the rules do not judge only widens what the schema accepts cannot be decided mechanically. The script refuses such a change until `ops/contracts/widenings.yaml` records it: the contract, the JSON path, the keyword, the old value, the new value and the reason. The record matches only that exact change, so it never covers a later one, and the reviewer checks the reason. A type, a `required` list, an enum or a bound cannot be recorded this way.
 
 **Replay.** Every committed document of the contract present at the release is validated against the HEAD schema. The documents present at HEAD are not validated against the release schema: every object with named properties in these four schemas sets `additionalProperties: false`, goatbuilder compiles three of them into its binary, and goatbuilder promises a newer build reads an older file, not the reverse ([goatbuilder-v1-gate.md](goatbuilder-v1-gate.md), "What 1.0 promises"). The documents are the fixtures that already exist for these readers, mapped to a schema by path: `ops/consistency/testdata/generations/*.intent.json` (IntentV1); every `goatbuilder.yaml` under `ops/goatbuilder/compat/documents/fixtures/` and `ops/goatbuilder/fixtures/`, and the files `crates/goatbuilder/tests/compat/configs/manifest.yaml` marks `expect: valid` (the goatbuilder configuration); `ops/goatbuilder/families/*.yaml` (platform families); `ops/goatbuilder/targets/*.yaml` (target types). A document the manifest marks `refused` or `error` is not replayed.
 
-The rule check catches a break that no fixture exercises. The replay catches what the rule check cannot follow through `$ref`, `oneOf` and `if`/`then`/`else`.
+The rule check catches a break that no fixture exercises. The replay catches what the rule check cannot follow, such as a document matching two `oneOf` branches.
 
-The script is `ops/ci/check-schema-compat.py`, in Python like the other gates. CI runs it from `.github/workflows/goatbuilder-pr.yml` when a schema, a fixture or a reader changes.
+**Measured.** At HEAD against `goatbuilder/v0.18.9`, all four contracts pass, replaying 3, 181, 4 and 15 documents. Run over every pair of consecutive goatbuilder releases, the rules refuse one change: `goatbuilder/v0.11.1` turned `os.golden_image.file` in the platform family schema from a string into an object. They report the two `pattern` changes in the target type schema at `goatbuilder/v0.9.0` as undecided, which a record accepts. They pass the platform family's `models` at `goatbuilder/v0.9.0`, which became a `oneOf` of the old array form and a new map form. The self-test (`--self-test`) holds 27 rule cases and 7 repository cases.
 
 ### 3.2 Pin table (gate 3)
 
@@ -87,4 +90,4 @@ A field or a whole contract is removed only after it is deprecated. `ops/contrac
 
 ## 5. Where the gates run
 
-Each gate is a script under `ops/ci/` that runs locally with the same result. CI runs it on every pull request that changes the contract, one of its fixtures or one of its readers, as a required status. A tag push runs all five before the release is published.
+Each gate is a script under `ops/ci/` that runs locally with the same result. CI runs it on every pull request that changes the contract, one of its fixtures or one of its readers, and a tag push runs all five before the release is published. The `contract-gates` checks become a required status once all five gates run on main and have stayed green across several merges.
