@@ -1631,13 +1631,16 @@ mod tests {
 
     #[test]
     fn the_shipped_types_load_with_and_without_a_checkout_that_has_them() {
-        let want = ["billie", "breakglass", "core", "federation-boundary", "first-bite", "goat-processors", "goatrope", "network-jump", "network-tap", "obs", "octo-pod", "phone", "scapegoat", "simple-boundary", "vendor-gateway"];
+        let want = ["billie", "breakglass", "core", "federation-boundary", "first-bite", "goat-processors", "goatrope", "network-jump", "network-tap", "obs", "octo-pod", "phone", "phone-peer", "scapegoat", "simple-boundary", "vendor-gateway"];
         assert_eq!(load(&repo()).unwrap().names(), want);
         let empty = tempfile::tempdir().unwrap();
         let t = load(empty.path()).unwrap();
         assert_eq!(t.names(), want);
         assert_eq!(t.require("core").unwrap().group("zagros-b"), "zagros_b_hosts");
         assert_eq!(t.require("phone").unwrap().converges_as(), "core");
+        // A phone peer runs its own phases, not core's (docs/design/phone-peer-profile.md).
+        assert_eq!(t.require("phone-peer").unwrap().converges_as(), "phone-peer");
+        assert_eq!(t.require("phone-peer").unwrap().group("zagros-b"), "zagros_b_phone_peer_hosts");
         assert_eq!(t.require("obs").unwrap().group("zagros-b"), "zagros_b_obs_hosts");
         assert_eq!(t.require("network-jump").unwrap().group("zagros-prod"), "zagros_prod_network_jump_hosts");
         assert_eq!(code(&t.require("toaster").unwrap_err()), "GB-247");

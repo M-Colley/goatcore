@@ -94,7 +94,7 @@ fn each_machine_of_the_type_is_held_to_its_families() {
 fn an_unknown_type_is_refused_and_target_needs_a_site() {
     let t = checkout();
     let (rc, out) = doctor(t.path(), &["--target", "toaster", "--site", "zagros"]);
-    assert!(rc != 0 && out.contains("GB-247") && out.contains("known: billie, breakglass, core, federation-boundary, first-bite, goat-processors, goatrope, network-jump, network-tap, obs, octo-pod, phone, scapegoat, simple-boundary, vendor-gateway"), "{out}");
+    assert!(rc != 0 && out.contains("GB-247") && out.contains("known: billie, breakglass, core, federation-boundary, first-bite, goat-processors, goatrope, network-jump, network-tap, obs, octo-pod, phone, phone-peer, scapegoat, simple-boundary, vendor-gateway"), "{out}");
     let (rc, out) = doctor(t.path(), &["--target", "core"]);
     assert!(rc == 2 && out.contains("--site"), "{rc} {out}");
 }

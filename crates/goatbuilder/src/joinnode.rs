@@ -240,6 +240,14 @@ fn door_open_cmd(repo: &Path, env: &str) -> String {
     format!("'{}/ops/scripts/door-open.sh' {env}", repo.display())
 }
 
+/// A machine class whose node is the Linux VM on an Android phone: `phone`,
+/// the full core joiner, and `phone-peer`, a mesh peer of a site that is not a
+/// replication member (docs/design/phone-peer-profile.md). Both are reached
+/// over USB until enrolled, and phase 2 prepares the VM for both.
+pub(crate) fn on_phone(class: &str) -> bool {
+    matches!(class, "phone" | "phone-peer")
+}
+
 /// Where a `--via usb` run keeps what it writes for the node, in the state
 /// directory: `<base>.ssh` (the SSH configuration), `<base>.ini` (the Ansible
 /// inventory line) and `<base>.known_hosts`.
@@ -3156,7 +3164,7 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     // apply to an obs host), and a rescue node's site is its core group's.
     // A phone node's site is judged with its class's declarations under its
     // own (`--class phone`, gate row H5). The type's file says which.
-    let phone = o.class == "phone";
+    let phone = on_phone(o.class);
     let usb = o.via == "usb";
     let node = o.node;
     let aws = crate::settings::aws_profile(repo);
@@ -3322,7 +3330,9 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     // An obs node joins INFRA only through its own type file's declaration
     // (ADR 1275), never with the founder peer's other groups. Until a class
     // declares its own groups, its enrolment is refused (GB-430), and so is
-    // its run, at its first phase, before the node changes.
+    // its run, at its first phase, before the node changes. A phone peer runs
+    // no management service, so it is not given the founder peer's groups
+    // either (docs/design/phone-peer-profile.md, "Its NetBird group").
     let groups_from_founder = matches!(o.class, "core" | "phone");
     // A type that declares its own groups (`mesh_groups:`) is enrolled with
     // exactly those, named under the taxonomy prefix of the account it enrols
@@ -4450,8 +4460,8 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
     // A phone node and the USB transport go together: the VM has no address
     // another machine can reach until it is enrolled, and only a phone's VM
     // answers over the Android debug bridge.
-    if (o.class == "phone") != (o.via == "usb") {
-        return Err(goat_errors::coded("GB-242", format!("--class {} with --via {}: a phone node is reached over USB until it is enrolled, and --via usb reaches nothing else. Pass --class phone --via usb together (docs/design/phone-node.md)", o.class, o.via)).into());
+    if on_phone(o.class) != (o.via == "usb") {
+        return Err(goat_errors::coded("GB-242", format!("--class {} with --via {}: a phone node is reached over USB until it is enrolled, and --via usb reaches nothing else. Pass --class phone (or phone-peer) and --via usb together (docs/design/phone-node.md)", o.class, o.via)).into());
     }
     if o.via == "usb" && o.address.is_some() {
         return Err(goat_errors::coded("GB-242", "--address with --via usb: a phone node has no LAN address; the run finds its VM over the Android debug bridge. Leave --address out").into());
@@ -5909,7 +5919,7 @@ mod tests {
         std::fs::create_dir_all(repo.join("ops/ansible/inventory")).unwrap();
         let path = format!("{}:/usr/bin:/bin", bin.display());
         let mut ran = 0;
-        for (class, vias) in [("core", &["mesh", "door"][..]), ("obs", &["mesh", "door"]), ("phone", &["usb"])] {
+        for (class, vias) in [("core", &["mesh", "door"][..]), ("obs", &["mesh", "door"]), ("phone", &["usb"]), ("phone-peer", &["usb"])] {
             for via in vias.iter().copied() {
                 let o = Options { ack: "", env: "zagros", site: "zagros-b", node: "node-x", class, address: (via != "usb").then_some("192.0.2.30"), pass_var: None, via, from: 1, to: 15, dry_run: true, parallel: false, graph: crate::standup::GraphView::Main, bundle: None };
                 for ph in plan(&repo, &o).unwrap().into_iter().filter(|p| p.kind != "MANUAL") {
@@ -6001,6 +6011,59 @@ mod tests {
         std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\n").unwrap();
         let founder = refusal(&Options { via: "usb", ..opts("zagros", "phone", "zagros") });
         assert!(founder.contains("GB-301") || founder.contains("a phone node joins a goatnet"), "{founder}");
+    }
+
+    /// A phone peer (docs/design/phone-peer-profile.md): reached over USB and
+    /// its VM prepared and checked in phase 2, as a phone node is; then a node
+    /// in its own group that converges no core joiner set (no Spock, no SPIRE
+    /// server, no front door, no identity service, no admission audit) and
+    /// runs only its own data router and node exporter in phase 13. Its
+    /// NetBird group is not declared yet, so its enrolment is refused (GB-430)
+    /// at its first phase. The site is judged from its core group, without the
+    /// phone class's declarations, which are the full member's.
+    #[test]
+    fn a_phone_peer_is_prepared_over_usb_and_converges_no_replication_member() {
+        let t = joiner_checkout();
+        let o = Options { via: "usb", ..opts("zagros-b", "phone-peer", "zagros") };
+        let ph = plan1(t.path(), &o).unwrap();
+        let base = usb_base(t.path(), "zagros-b", "node-x");
+        let group = targets::load(t.path()).unwrap().require("phone-peer").unwrap().group("zagros-b");
+        assert_eq!(group, "zagros_b_phone_peer_hosts");
+        assert!(ph.iter().any(|p| p.n == 1 && p.kind == "GATE" && p.cmd.ends_with("/ops/scripts/join-node-reach.sh' usb")));
+        let p2: Vec<&Phase> = ph.iter().filter(|p| p.n == 2).collect();
+        assert_eq!(p2.iter().map(|p| p.kind).collect::<Vec<_>>(), vec!["T", "GATE"]);
+        let script = format!("/ops/scripts/phone-node-provision.sh' --node node-x --user <deploy.ssh_user> --base '{base}' ");
+        assert!(p2[0].cmd.contains(&script) && p2[0].cmd.ends_with("--prepare"), "{}", p2[0].cmd);
+        assert!(p2[1].cmd.contains(&script) && p2[1].cmd.ends_with("--check"), "{}", p2[1].cmd);
+        assert!(ph.iter().any(|p| p.n == 1 && p.cmd.contains("GB-430")), "no NetBird group is declared for a phone peer yet");
+        for n in [3, 7, 12] {
+            let gate = &ph.iter().find(|p| p.n == n && p.cmd.contains("standup-config-preflight.py")).unwrap().cmd;
+            assert!(gate.contains("standup-config-preflight.py' zagros_b_hosts ") && !gate.contains("--class phone"), "phase {n}: {gate}");
+        }
+        for not in ["spock", "seed-and-replicate", "site-spire", "front-door", "kratos", "hydra", "admit-audit", "netbird-mgmt", "mesh_enroll_groups_from_peer"] {
+            assert!(ph.iter().all(|p| !p.cmd.contains(not)), "a phone peer plans no {not}");
+        }
+        assert!(ph.iter().all(|p| !p.label.contains("[core")), "a phone peer converges no core joiner set");
+        let p13: Vec<&str> = ph.iter().filter(|p| p.n == 13 && p.cmd.contains("ansible-preflight.sh")).map(|p| p.cmd.as_str()).collect();
+        assert_eq!(p13.len(), 2, "{p13:#?}");
+        assert!(p13[0].contains("zenoh-deploy.yml -e target=zagros_b_phone_peer_hosts"), "{}", p13[0]);
+        assert!(p13[1].contains("node-exporter-deploy.yml -e target=zagros_b_phone_peer_hosts -e node_exporter_listen_on_mesh=true"), "{}", p13[1]);
+    }
+
+    /// A phone peer is taken with the USB transport and no --address, as a
+    /// phone node is; unlike a phone node it is not a site's core, so a
+    /// founder site is not refused for it (GB-301 is the full member's).
+    #[test]
+    fn a_phone_peer_is_refused_without_usb_or_with_an_address_and_not_at_a_founder() {
+        let t = joiner_checkout();
+        let refusal = |o: &Options| execute(t.path(), o).err().map(|e| e.to_string()).unwrap_or_default();
+        assert!(refusal(&opts("zagros-b", "phone-peer", "zagros")).contains("--class phone-peer with --via mesh"));
+        assert!(refusal(&Options { via: "usb", address: Some("192.0.2.9"), ..opts("zagros-b", "phone-peer", "zagros") }).contains("a phone node has no LAN address"));
+        let gvf = t.path().join("ops/ansible/group_vars/zagros_hosts");
+        std::fs::create_dir_all(&gvf).unwrap();
+        std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\n").unwrap();
+        let founder = refusal(&Options { via: "usb", ..opts("zagros", "phone-peer", "zagros") });
+        assert!(!founder.contains("GB-301"), "{founder}");
     }
 
     /// A run without --address is refused with GB-242 only when a phase in

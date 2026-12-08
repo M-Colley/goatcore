@@ -86,9 +86,10 @@ seeded again are measured on lab containers, and the re-seed is built as
 `goatbuilder join-node ... --reseed`, its helper measured on the same containers
 ([goatbuilder-hardware-measurement.md](goatbuilder-hardware-measurement.md),
 "How long a phone may be off"). A goatnet's own WAL rate, which sets the
-budget, is measured during gate row H8's week, in the same section. A lighter profile, a mesh peer with its own
-router and local services that is not a replication member, is a later class
-value: [phone-peer-profile.md](phone-peer-profile.md), designed, not built.
+budget, is measured during gate row H8's week, in the same section. A lighter kind, a mesh peer with its own
+router and local services that is not a replication member, is its own type,
+`--class phone-peer`: [phone-peer-profile.md](phone-peer-profile.md), built as
+a plan, not measured.
 
 ## Staying up
 

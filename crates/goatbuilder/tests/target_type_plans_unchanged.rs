@@ -204,6 +204,7 @@ fn plans_with(add: &dyn Fn(&Path)) -> serde_json::Map<String, serde_json::Value>
     // A type with no plan from before its file: its plans are recorded from the file.
     for site in ["zagros", "zagros-b"] {
         join(z.path(), "zagros", site, "simple-boundary", "mesh");
+        join(z.path(), "zagros", site, "phone-peer", "usb");
     }
     let t = third_site();
     add(t.path());

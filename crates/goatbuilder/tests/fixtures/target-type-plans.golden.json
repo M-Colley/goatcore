@@ -13640,6 +13640,662 @@
       "detail": "PLAN complete. Remove --dry-run to execute (needs --address). Phase 1 checks that the node answers over SSH at --address, and the run goes on to phase 15 with no operator step; a node that does not answer stops the run at phase 1 with GB-314: resume with --from 1. docs/tutorials/02-first-federated-node.md walks through it."
     }
   ],
+  "join-node zagros/zagros phone-peer usb": [
+    {
+      "name": "banner",
+      "ok": true,
+      "detail": "join-node: site=zagros  node=node-x  class=phone-peer  via=usb  (DRY RUN — nothing executes)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import sys; sys.path.pop(0); import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_PG_PASS ZAGROS_NB_ENCKEY ZAGROS_BKP_KEY OWNER_EMAIL"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_PG_PASS"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_NB_ENCKEY"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_BKP_KEY"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class phone-peer: its enrolment's NetBird groups are..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the phone answers over USB (`adb get-state`: device) -..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  prepare the phone's Linux VM: Debian's kernel with the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  the VM's integrity checks: Debian's kernel booted, nam..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class phone-peer (GB-430)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (mesh i..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [data router] the phone's own Zenoh router (zenoh-depl..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [node exporter] the node's own node_exporter (node-exp..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "usb",
+      "ok": true,
+      "detail": "=== Before phase 1: write the SSH configuration and the inventory line that reach node-x over the Android debug bridge (phases 1 to 11; from phase 12 it is reached at its mesh address) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/phone-node-ssh.sh' --write '<home>/.goat/state/join-node-zagros-node-x-usb' --node node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros --node node-x --converge phone-peer --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] --class phone-peer: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-430) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo 'GB-430: join-node enrols a --class phone-peer node only once its class declares the NetBird groups its node joins (mesh_groups: in its type file); today only a core node and a phone node take the groups of the founder'\\''s own peer (the site'\\''s INFRA group), and that is not this class'\\''s to take. Nothing was changed.' >&2; exit 1"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] the phone answers over USB (`adb get-state`: device) — attached, USB debugging allowed from this machine, unlocked; ANDROID_SERIAL picks one of several ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/join-node-reach.sh' usb"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 2 [T] prepare the phone's Linux VM: Debian's kernel with the boot settings, Docker Engine, the deploy user with key auth and NOPASSWD sudo — a VM already prepared goes straight to the checks ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/phone-node-provision.sh' --node node-x --user operator --base '<home>/.goat/state/join-node-zagros-node-x-usb' --prepare"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 2 [GATE] the VM's integrity checks: Debian's kernel booted, namespaces, the same bytes on every read, a write read back, installed packages verified, no I/O error in the kernel log, WireGuard, a container run — nothing is built on a VM that fails one (GB-300) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/phone-node-provision.sh' --node node-x --user operator --base '<home>/.goat/state/join-node-zagros-node-x-usb' --check"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 3 [GATE] repo work first: group, inventory, pins, exclusions — the config preflight passes (the mesh-address placeholder is allowed until phase 12) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/standup-config-preflight.py' zagros_hosts --before-enrolment"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 3 [GATE] the node's clock, read-only, before anything on it changes: synchronized to an outside reference and within the offset budget (JOIN_NODE_CLOCK_BUDGET_MS, default 250 ms of the router's 500 ms limit) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/join-node-clock-check.py' -F '<home>/.goat/state/join-node-zagros-node-x-usb.ssh' node-x operator@node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 4 [T] quiet apt on the node (the baseline stalls on the dpkg lock otherwise; unmasked in phase 14) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "ssh -F '<home>/.goat/state/join-node-zagros-node-x-usb.ssh' operator@node-x 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [A] host baseline, narrowed to the node — run detached if the session may drop: it apt-upgrades and reboot-waves ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -i '<home>/.goat/state/join-node-zagros-node-x-usb.ini' mgmt-host-baseline.yml -e target=zagros_phone_peer_hosts -e site_id=zagros -l node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 6 [A] WireGuard kernel modules, first pass — its wt0 check fails before enrolment (wt0 absent); expected, phase 11 re-runs it. Any other failure stops the run ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && log=$(mktemp) && if OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -i '<home>/.goat/state/join-node-zagros-node-x-usb.ini' wireguard-kmod.yml -e target=zagros_phone_peer_hosts -l node-x 2>&1 | tee \"$log\"; then rm -f \"$log\"; elif awk '/^TASK \\[/{t=$0} /^fatal:/{n++; if (t !~ /verify wt0 is kernelspace wireguard/) bad=1} END{exit !(n>0 && !bad)}' \"$log\" && grep -q 'wt0.*does not exist' \"$log\"; then rm -f \"$log\"; echo '>> wireguard-kmod: the wt0 check failed before enrolment (wt0 absent) — expected; phase 11 re-runs it for changed=0'; else echo \"!! wireguard-kmod failed on something other than the pre-enrolment wt0 check — output kept in $log\"; exit 1; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [GATE] the CA this site trusts is its own, not the shared dev root (silence puts a production node on the dev CA) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/standup-config-preflight.py' zagros_hosts --before-enrolment && ! grep -rqE 'ca_id:[[:space:]]*\"?[a-z]+-goat-ca-' '<repo>/ops/ansible/group_vars/zagros_phone_peer_hosts/' || { echo 'group_vars/zagros_phone_peer_hosts names the unnamed default CA (<mode>-goat-ca-<date>); a site node trusts its goatnet CA'; exit 1; }"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 8 [GATE] the site declares where its nodes enrol (mesh_enrollment_url): phase 10 mints the setup key and enrols the node, and refuses before any key exists without it ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "grep -rqsE '^mesh_enrollment_url:[[:space:]]*\\\"?https://' '<repo>/ops/ansible/group_vars/zagros_phone_peer_hosts/' '<repo>/ops/ansible/group_vars/zagros_hosts/' || { echo 'set mesh_enrollment_url in group_vars/zagros_hosts/vars.yml: https://<the enrolment name of zagros>:443 (it resolves to the relays) or :8443 (it resolves to the host itself)'; exit 1; }"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 9 [GATE] enrollment preflight on the node (clock skew, a stale wt0, an unreachable apex — each turns enrolment into a hang); no setup key is sent: phase 10 mints it where it is used ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "{ printf 'export NETBIRD_MANAGEMENT_URL=%q\\n' 'https://netbird.example.net'; cat '<repo>/ops/preflight-enrollment.sh'; } | ssh -F '<home>/.goat/state/join-node-zagros-node-x-usb.ssh' operator@node-x 'bash -s -- --key-at-enrolment'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 10 [GATE] enrol the node: refused for --class phone-peer (GB-430) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo 'GB-430: join-node enrols a --class phone-peer node only once its class declares the NetBird groups its node joins (mesh_groups: in its type file); today only a core node and a phone node take the groups of the founder'\\''s own peer (the site'\\''s INFRA group), and that is not this class'\\''s to take. Nothing was changed.' >&2; exit 1"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 10 [GATE] the node is on the kernel ACL plane, not only \"Connected\": netbird's interface is the kernel's, and `table ip netbird` is loaded ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "ssh -F '<home>/.goat/state/join-node-zagros-node-x-usb.ssh' operator@node-x 'sudo netbird status | grep -q \"Interface type: Kernel\" && sudo nft list tables | grep -qx \"table ip netbird\"'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 10 [T] record the node's mesh address in the checkout (mesh inventory, and mesh_ip_a/b where group_vars/zagros_phone_peer_hosts/vars.yml declares them) for phase 12; the router certificate is left as it is ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/standup-mesh-record.py' zagros --ips '<home>/.goat/state/join-node-zagros-node-x-mesh-ips.json' --group zagros_phone_peer_hosts --add-missing --no-mint"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 11 [A] WireGuard kernel modules again — changed=0 proves the kmod took, now that wt0 exists ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -i '<home>/.goat/state/join-node-zagros-node-x-usb.ini' wireguard-kmod.yml -e target=zagros_phone_peer_hosts -l node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [GATE] mesh_ip + the mesh inventory filled in one change (mesh IPs are not stable across re-enrolment) — preflight passes with no TBD_ ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/standup-config-preflight.py' zagros_hosts && ! grep -rnE '^[^#]*TBD_' '<repo>/ops/ansible/group_vars/zagros_phone_peer_hosts/' >&2 && ! grep -n 'TBD_' '<repo>/ops/ansible/inventory/mgmt-hosts-mesh.ini' | grep -qw node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [data router] the phone's own Zenoh router (zenoh-deploy.yml), limited to the node: it carries fabric data with no local database, and again when the phone returns ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini zenoh-deploy.yml -e target=zagros_phone_peer_hosts -l node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [node exporter] the node's own node_exporter (node-exporter-deploy.yml), limited to the node and bound to its mesh address only ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini node-exporter-deploy.yml -e target=zagros_phone_peer_hosts -e node_exporter_listen_on_mesh=true -l node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] unmask and start the apt timers now that the node is finished (over the mesh: the node's address is the one phase 10 recorded) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_phone_peer_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_phone_peer_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros --from-config; else echo 'assay_probe_enabled not true for zagros_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 15 [GATE] done means proven: every applicable acceptance row PASS, never UNKNOWN (a joiner adds the replicating-both-ways evidence) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/goatbuilder/endstate/endstate.py' model zagros > '<home>/.goat/state/endstate-zagros.json' && python3 '<repo>/ops/validation/generate-values.py' zagros && python3 '<repo>/ops/validation/run-acceptance.py' --env zagros --values '<repo>/ops/validation/values-zagros.yaml' --endstate '<home>/.goat/state/endstate-zagros.json' --all-eligible --by-layer"
+    },
+    {
+      "name": "not-run-heading",
+      "ok": true,
+      "detail": "What zagros does not run yet: each gap the end-state model names, with the gate row that closes it, each service the site turns off, and each declared service this run does not build (ops/goatbuilder/endstate/endstate.py model zagros)"
+    },
+    {
+      "name": "not-run",
+      "ok": true,
+      "detail": "not read: ops/goatbuilder/endstate/endstate.py is not in this checkout; this list of what the site does not run yet is left out"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "environment=zagros  argument <environment>"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "site=zagros  argument --site"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "node=node-x  argument --node"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "class=phone-peer  argument --class"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "via=usb  argument --via (default mesh)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "repo=<repo>  argument -C, else the current directory"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "usb_base=<home>/.goat/state/join-node-zagros-node-x-usb  derived from the project's state directory (deploy.state_dir, else ~/.goat/state) by join-node-<site>-<node>-usb: what phone-node-ssh.sh writes for the node is named from it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "usb_ssh_config=<home>/.goat/state/join-node-zagros-node-x-usb.ssh  derived from usb_base (above) by <usb_base>.ssh, the SSH configuration that reaches the node over the Android debug bridge"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "inventory usb=<home>/.goat/state/join-node-zagros-node-x-usb.ini  derived from usb_base (above) by <usb_base>.ini, the node's inventory line for the phases before it has a mesh address"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "site_group=zagros_hosts  derived from the site 'zagros' by <site, - as _>_hosts, the group that carries the site's facts"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "group=zagros_phone_peer_hosts  derived from the site 'zagros' and the class 'phone-peer' by <site>_hosts for core and phone, else <site>_<class>_hosts"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "inventory inventory/mgmt-hosts.ini=inventory/mgmt-hosts.ini  derived from --via usb by the base inventory and exactly one transport override"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "inventory inventory/mgmt-hosts-mesh.ini=inventory/mgmt-hosts-mesh.ini  derived from --via usb by the base inventory and exactly one transport override"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ssh_user=operator  derived from settings::ssh_user by the project's SSH user"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ssh_target=operator@node-x  derived from ssh_user and node (above) by <ssh_user>@<node>, through usb_ssh_config"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "aws_profile=default  default: default, the profile the AWS tools themselves fall back to"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES  default: set on every play, so Ansible's forked workers run on macOS; it changes nothing elsewhere"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "intra_site_pair=true  ops/ansible/group_vars/zagros_hosts/vars.yml:2 intra_site_pair"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "site_enrollment_dns=netbird.example.net  ops/ansible/group_vars/zagros_hosts/vars.yml:6 site_enrollment_dns"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "NETBIRD_MANAGEMENT_URL=https://netbird.example.net  derived from site_enrollment_dns (above) by https://<site_enrollment_dns>"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "mesh_ips_out=<home>/.goat/state/join-node-zagros-node-x-mesh-ips.json  derived from the project's state directory (deploy.state_dir, else ~/.goat/state) by join-node-<site>-<node>-mesh-ips.json: phase 10 writes the node's mesh address there, and standup-mesh-record.py reads it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "seed_play=site-seed-from-peer.yml  derived from the site 'zagros' by <site>-seed-from-peer.yml when it keeps one, else site-seed-from-peer.yml"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "acceptance_values=<repo>/ops/validation/values-zagros.yaml  derived from the site 'zagros' by ops/validation/values-<site>.yaml, written by generate-values.py"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags after-ory=after-ory  default: standup phase 5 runs site-bootstrap's stack plays; the account seed waits for Ory"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags stack=stack  default: standup phase 6 runs the rest of site-bootstrap, after Ory"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "participates_in_spock=false  default: a joiner's first bootstrap pass runs without Spock; pass 3 turns it on"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "has_durable_independent_state=true  default: a joiner that is not an intra-site pair keeps its own durable state"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ory_spock_wire_subscriptions=false  default: pass 3 wires the Ory node and repset only; the subscriptions come after the founder's half"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_enabled=true  default: the SPIRE server runs on the founder"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "lan_tags=lan-dns,traefik,stun  default: the LAN service surface (standup phase 10)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "mode=enforce  default: the declared NetBird ACL is applied in enforce mode (standup phase 12)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "confirm_cutover=YES  default: the ACL cutover is confirmed by running the phase (standup phase 12)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "target_site=zagros  default: the site itself"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "seed_check_phase after=after  default: phase 13 compares them again once the subscriptions from the founder have caught up"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "JOIN_NODE_CLOCK_BUDGET_MS=250  default: phase 3's clock offset budget in ms, half the router's 500 ms limit; export JOIN_NODE_CLOCK_BUDGET_MS (1 to 500) to change it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_PG_PASS (secret) not set now  environment $ZAGROS_PG_PASS (read by phase 13 (core); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (core); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_NB_ENCKEY (secret) not set now  environment $ZAGROS_NB_ENCKEY (read by phase 13 (core); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (core); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_BKP_KEY (secret) not set now  environment $ZAGROS_BKP_KEY (read by phase 13 (core); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (core); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "OWNER_EMAIL not set now  environment $OWNER_EMAIL (read by phase 13 (core): the bootstrap administrator's address; export OWNER_EMAIL)",
+      "fix": "read by phase 13 (core): the bootstrap administrator's address; export OWNER_EMAIL"
+    },
+    {
+      "name": "footer",
+      "ok": true,
+      "detail": "PLAN complete. Remove --dry-run to execute (takes no --address: the phone is found over USB). Phase 1 checks that the phone answers over USB, and the run goes on to phase 15 with no operator step; a node that does not answer stops the run at phase 1 with GB-314: resume with --from 1. docs/tutorials/02-first-federated-node.md walks through it."
+    }
+  ],
   "join-node zagros/zagros-b simple-boundary mesh": [
     {
       "name": "banner",
@@ -14290,6 +14946,744 @@
       "name": "footer",
       "ok": true,
       "detail": "PLAN complete. Remove --dry-run to execute (needs --address). Phase 1 checks that the node answers over SSH at --address, and the run goes on to phase 15 with no operator step; a node that does not answer stops the run at phase 1 with GB-314: resume with --from 1. docs/tutorials/02-first-federated-node.md walks through it."
+    }
+  ],
+  "join-node zagros/zagros-b phone-peer usb": [
+    {
+      "name": "banner",
+      "ok": true,
+      "detail": "join-node: site=zagros-b  node=node-x  class=phone-peer  via=usb  (DRY RUN — nothing executes)"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 -c 'import sys; sys.path.pop(0); import yaml'"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py available ZAGROS_B_PG_PASS ZAGROS_B_NB_ENCKEY ZAGROS_B_BKP_KEY OWNER_EMAIL ZAGROS_NB_API_TOKEN ZAGROS_B_SPIRE_DB_PASS"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_PG_PASS"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_NB_ENCKEY"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_BKP_KEY"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_NB_API_TOKEN"
+    },
+    {
+      "name": "probe-ran",
+      "ok": true,
+      "detail": "python3 <repo>/ops/secrets/posture.py hint ZAGROS_B_SPIRE_DB_PASS"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "graph: join-node node-x, mode sequential, detailed"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  0  the goatnet is ready to take this node: the secrets th..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  --class phone-peer: its enrolment's NetBird groups are..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  1  the phone answers over USB (`adb get-state`: device) -..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  prepare the phone's Linux VM: Debian's kernel with the..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  2  the VM's integrity checks: Debian's kernel booted, nam..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  repo work first: group, inventory, pins, exclusions - ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  3  the node's clock, read-only, before anything on it cha..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  4  quiet apt on the node (the baseline stalls on the dpkg..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  the node's disk encryption"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  5  host baseline, narrowed to the node - run detached if ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  6  WireGuard kernel modules, first pass - its wt0 check f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  7  the CA this site trusts is its own, not the shared dev..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  8  the site declares where its nodes enrol (mesh_enrollme..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": "  9  enrollment preflight on the node (clock skew, a stale ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  enrol the node: refused for --class phone-peer (GB-430)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  the node is on the kernel ACL plane, not only \"Connect..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 10  record the node's mesh address in the checkout (mesh i..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 11  WireGuard kernel modules again - changed=0 proves the ..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  mesh_ip + the mesh inventory filled in one change (mes..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [data router] the phone's own Zenoh router (zenoh-depl..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [node exporter] the node's own node_exporter (node-exp..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  unmask and start the apt timers now that the node is f..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 14  the acceptance probe identity on the site's first mana..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 15  done means proven: every applicable acceptance row PAS..."
+    },
+    {
+      "name": "probe",
+      "ok": true,
+      "detail": "<repo>/ops/scripts/fresh-source.sh --repo <repo>"
+    },
+    {
+      "name": "usb",
+      "ok": true,
+      "detail": "=== Before phase 1: write the SSH configuration and the inventory line that reach node-x over the Android debug bridge (phases 1 to 11; from phase 12 it is reached at its mesh address) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/phone-node-ssh.sh' --write '<home>/.goat/state/join-node-zagros-b-node-x-usb' --node node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge phone-peer --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] --class phone-peer: its enrolment's NetBird groups are not declared, or not usable at this site: refused before the node changes (GB-430) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo 'GB-430: join-node enrols a --class phone-peer node only once its class declares the NetBird groups its node joins (mesh_groups: in its type file); today only a core node and a phone node take the groups of the founder'\\''s own peer (the site'\\''s INFRA group), and that is not this class'\\''s to take. Nothing was changed.' >&2; exit 1"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 1 [GATE] the phone answers over USB (`adb get-state`: device) — attached, USB debugging allowed from this machine, unlocked; ANDROID_SERIAL picks one of several ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/join-node-reach.sh' usb"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 2 [T] prepare the phone's Linux VM: Debian's kernel with the boot settings, Docker Engine, the deploy user with key auth and NOPASSWD sudo — a VM already prepared goes straight to the checks ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/phone-node-provision.sh' --node node-x --user operator --base '<home>/.goat/state/join-node-zagros-b-node-x-usb' --prepare"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 2 [GATE] the VM's integrity checks: Debian's kernel booted, namespaces, the same bytes on every read, a write read back, installed packages verified, no I/O error in the kernel log, WireGuard, a container run — nothing is built on a VM that fails one (GB-300) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "'<repo>/ops/scripts/phone-node-provision.sh' --node node-x --user operator --base '<home>/.goat/state/join-node-zagros-b-node-x-usb' --check"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 3 [GATE] repo work first: group, inventory, pins, exclusions — the config preflight passes (the mesh-address placeholder is allowed until phase 12) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/standup-config-preflight.py' zagros_b_hosts --before-enrolment"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 3 [GATE] the node's clock, read-only, before anything on it changes: synchronized to an outside reference and within the offset budget (JOIN_NODE_CLOCK_BUDGET_MS, default 250 ms of the router's 500 ms limit) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/join-node-clock-check.py' -F '<home>/.goat/state/join-node-zagros-b-node-x-usb.ssh' node-x operator@node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 4 [T] quiet apt on the node (the baseline stalls on the dpkg lock otherwise; unmasked in phase 14) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "ssh -F '<home>/.goat/state/join-node-zagros-b-node-x-usb.ssh' operator@node-x 'sudo systemctl mask --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [SKIP] the node's disk encryption ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo '>> node-x declares no LUKS entry (luks_installer_partitions, luks_encrypted_lvs, luks_volumes_mgmt_host)'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 5 [A] host baseline, narrowed to the node — run detached if the session may drop: it apt-upgrades and reboot-waves ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -i '<home>/.goat/state/join-node-zagros-b-node-x-usb.ini' mgmt-host-baseline.yml -e target=zagros_b_phone_peer_hosts -e site_id=zagros-b -l node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 6 [A] WireGuard kernel modules, first pass — its wt0 check fails before enrolment (wt0 absent); expected, phase 11 re-runs it. Any other failure stops the run ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && log=$(mktemp) && if OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -i '<home>/.goat/state/join-node-zagros-b-node-x-usb.ini' wireguard-kmod.yml -e target=zagros_b_phone_peer_hosts -l node-x 2>&1 | tee \"$log\"; then rm -f \"$log\"; elif awk '/^TASK \\[/{t=$0} /^fatal:/{n++; if (t !~ /verify wt0 is kernelspace wireguard/) bad=1} END{exit !(n>0 && !bad)}' \"$log\" && grep -q 'wt0.*does not exist' \"$log\"; then rm -f \"$log\"; echo '>> wireguard-kmod: the wt0 check failed before enrolment (wt0 absent) — expected; phase 11 re-runs it for changed=0'; else echo \"!! wireguard-kmod failed on something other than the pre-enrolment wt0 check — output kept in $log\"; exit 1; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 7 [GATE] the CA this site trusts is its own, not the shared dev root (silence puts a production node on the dev CA) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/standup-config-preflight.py' zagros_b_hosts --before-enrolment && ! grep -rqE 'ca_id:[[:space:]]*\"?[a-z]+-goat-ca-' '<repo>/ops/ansible/group_vars/zagros_b_phone_peer_hosts/' || { echo 'group_vars/zagros_b_phone_peer_hosts names the unnamed default CA (<mode>-goat-ca-<date>); a site node trusts its goatnet CA'; exit 1; }"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 8 [GATE] the site declares where its nodes enrol (mesh_enrollment_url): phase 10 mints the setup key and enrols the node, and refuses before any key exists without it ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "grep -rqsE '^mesh_enrollment_url:[[:space:]]*\\\"?https://' '<repo>/ops/ansible/group_vars/zagros_b_phone_peer_hosts/' '<repo>/ops/ansible/group_vars/zagros_b_hosts/' || { echo 'set mesh_enrollment_url in group_vars/zagros_b_hosts/vars.yml: https://<the enrolment name of zagros>:443 (it resolves to the relays) or :8443 (it resolves to the host itself)'; exit 1; }"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 9 [GATE] enrollment preflight on the node (clock skew, a stale wt0, an unreachable apex — each turns enrolment into a hang); no setup key is sent: phase 10 mints it where it is used ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "{ printf 'export NETBIRD_MANAGEMENT_URL=%q\\n' 'https://netbird.example.net'; cat '<repo>/ops/preflight-enrollment.sh'; } | ssh -F '<home>/.goat/state/join-node-zagros-b-node-x-usb.ssh' operator@node-x 'bash -s -- --key-at-enrolment'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 10 [GATE] enrol the node: refused for --class phone-peer (GB-430) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "echo 'GB-430: join-node enrols a --class phone-peer node only once its class declares the NetBird groups its node joins (mesh_groups: in its type file); today only a core node and a phone node take the groups of the founder'\\''s own peer (the site'\\''s INFRA group), and that is not this class'\\''s to take. Nothing was changed.' >&2; exit 1"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 10 [GATE] the node is on the kernel ACL plane, not only \"Connected\": netbird's interface is the kernel's, and `table ip netbird` is loaded ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "ssh -F '<home>/.goat/state/join-node-zagros-b-node-x-usb.ssh' operator@node-x 'sudo netbird status | grep -q \"Interface type: Kernel\" && sudo nft list tables | grep -qx \"table ip netbird\"'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 10 [T] record the node's mesh address in the checkout (mesh inventory, and mesh_ip_a/b where group_vars/zagros_b_phone_peer_hosts/vars.yml declares them) for phase 12; the router certificate is left as it is ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/standup-mesh-record.py' zagros-b --ips '<home>/.goat/state/join-node-zagros-b-node-x-mesh-ips.json' --group zagros_b_phone_peer_hosts --add-missing --no-mint"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 11 [A] WireGuard kernel modules again — changed=0 proves the kmod took, now that wt0 exists ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini -i '<home>/.goat/state/join-node-zagros-b-node-x-usb.ini' wireguard-kmod.yml -e target=zagros_b_phone_peer_hosts -l node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [GATE] mesh_ip + the mesh inventory filled in one change (mesh IPs are not stable across re-enrolment) — preflight passes with no TBD_ ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/scripts/standup-config-preflight.py' zagros_b_hosts && ! grep -rnE '^[^#]*TBD_' '<repo>/ops/ansible/group_vars/zagros_b_phone_peer_hosts/' >&2 && ! grep -n 'TBD_' '<repo>/ops/ansible/inventory/mgmt-hosts-mesh.ini' | grep -qw node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [data router] the phone's own Zenoh router (zenoh-deploy.yml), limited to the node: it carries fabric data with no local database, and again when the phone returns ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini zenoh-deploy.yml -e target=zagros_b_phone_peer_hosts -l node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [node exporter] the node's own node_exporter (node-exporter-deploy.yml), limited to the node and bound to its mesh address only ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini node-exporter-deploy.yml -e target=zagros_b_phone_peer_hosts -e node_exporter_listen_on_mesh=true -l node-x"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] unmask and start the apt timers now that the node is finished (over the mesh: the node's address is the one phase 10 recorded) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && t=$(python3 ../scripts/inventory-hosts.py zagros_b_phone_peer_hosts --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user operator --host node-x) && [ -n \"$t\" ] || { echo 'inventory/mgmt-hosts-mesh.ini gives node-x no mesh address under [zagros_b_phone_peer_hosts]; phase 10 records it'; exit 1; }; ssh \"$t\" 'sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 14 [T] the acceptance probe identity on the site's first management machine, where phase 15's goat rows run (only where the site declares assay_probe_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '<repo>/ops/ansible/group_vars/zagros_b_hosts/vars.yml' 2>/dev/null; then '<repo>/ops/scripts/create-assay-probe-identity.sh' zagros-b --from-config; else echo 'assay_probe_enabled not true for zagros_b_hosts — no probe identity requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 15 [GATE] done means proven: every applicable acceptance row PASS, never UNKNOWN (a joiner adds the replicating-both-ways evidence) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "python3 '<repo>/ops/goatbuilder/endstate/endstate.py' model zagros-b > '<home>/.goat/state/endstate-zagros-b.json' && python3 '<repo>/ops/validation/generate-values.py' zagros-b && python3 '<repo>/ops/validation/run-acceptance.py' --env zagros-b --values '<repo>/ops/validation/values-zagros-b.yaml' --endstate '<home>/.goat/state/endstate-zagros-b.json' --all-eligible --by-layer"
+    },
+    {
+      "name": "not-run-heading",
+      "ok": true,
+      "detail": "What zagros-b does not run yet: each gap the end-state model names, with the gate row that closes it, each service the site turns off, and each declared service this run does not build (ops/goatbuilder/endstate/endstate.py model zagros-b)"
+    },
+    {
+      "name": "not-run",
+      "ok": true,
+      "detail": "not read: ops/goatbuilder/endstate/endstate.py is not in this checkout; this list of what the site does not run yet is left out"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "environment=zagros  argument <environment>"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "site=zagros-b  argument --site"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "node=node-x  argument --node"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "class=phone-peer  argument --class"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "via=usb  argument --via (default mesh)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "repo=<repo>  argument -C, else the current directory"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "usb_base=<home>/.goat/state/join-node-zagros-b-node-x-usb  derived from the project's state directory (deploy.state_dir, else ~/.goat/state) by join-node-<site>-<node>-usb: what phone-node-ssh.sh writes for the node is named from it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "usb_ssh_config=<home>/.goat/state/join-node-zagros-b-node-x-usb.ssh  derived from usb_base (above) by <usb_base>.ssh, the SSH configuration that reaches the node over the Android debug bridge"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "inventory usb=<home>/.goat/state/join-node-zagros-b-node-x-usb.ini  derived from usb_base (above) by <usb_base>.ini, the node's inventory line for the phases before it has a mesh address"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "site_group=zagros_b_hosts  derived from the site 'zagros-b' by <site, - as _>_hosts, the group that carries the site's facts"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "group=zagros_b_phone_peer_hosts  derived from the site 'zagros-b' and the class 'phone-peer' by <site>_hosts for core and phone, else <site>_<class>_hosts"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "inventory inventory/mgmt-hosts.ini=inventory/mgmt-hosts.ini  derived from --via usb by the base inventory and exactly one transport override"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "inventory inventory/mgmt-hosts-mesh.ini=inventory/mgmt-hosts-mesh.ini  derived from --via usb by the base inventory and exactly one transport override"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ssh_user=operator  derived from settings::ssh_user by the project's SSH user"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ssh_target=operator@node-x  derived from ssh_user and node (above) by <ssh_user>@<node>, through usb_ssh_config"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "aws_profile=default  default: default, the profile the AWS tools themselves fall back to"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES  default: set on every play, so Ansible's forked workers run on macOS; it changes nothing elsewhere"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goatnet_founder=false  ops/ansible/group_vars/zagros_b_hosts/vars.yml:1 goatnet_founder"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "join_founder_site=zagros  ops/ansible/group_vars/zagros_b_hosts/vars.yml:2 join_founder_site"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "founder_group=zagros_hosts  derived from join_founder_site (above) by <founder, - as _>_hosts"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "founder_relay_inventory=inventory/hosts-zagros.ini  derived from join_founder_site (above) by inventory/hosts-<founder>.ini"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "founder_relay_alias_inventory=inventory/zagros-goat-relay-alias.ini  derived from join_founder_site (above) by inventory/<founder>-goat-relay-alias.ini"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "founder_rathole_play=site-rathole-client.yml  derived from join_founder_site (above) by <founder>-rathole-client.yml when it keeps one, else site-rathole-client.yml"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "leaf_src_dir=/s/zagros-b-leaves  derived from ops/enrollment/manifests/zagros-b-certs.yaml by its out_dir, else <state dir>/<site>-leaves: where mint-site-certs.sh writes the site's leaves"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "mesh_dns_zone_dir_name=zagros  derived from site_dns_zone zagros.example.org (this site's, else the founder's) by the ops/dns/<dir>/mesh-hosts whose records carry the zone, as generate-mesh-hosts.py finds it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "mesh_coredns_smoke_test_name=isitup.zagros.zagros.example.org  derived from site_dns_zone zagros.example.org (this site's, else the founder's) by the ops/dns/<dir>/mesh-hosts whose records carry the zone, as generate-mesh-hosts.py finds it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "netbird_nameserver_group_name=zagros-b-mesh-dns  derived from the site 'zagros-b' by <site>-mesh-dns, the site's own nameserver group (ADR 1235)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "netbird_api=https://zagros.example.org/api  derived from public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars by https://<that name>/api, the founder's management: the one writer"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "mesh_dns_api_token_var=ZAGROS_NB_API_TOKEN  derived from join_founder_site (above) by <FOUNDER, - as _, upper>_NB_API_TOKEN, resolved through with-secrets in phase 13"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "mesh_dns_peer_replica_group=zagros_hosts  derived from join_founder_site (above) by <founder, - as _>_hosts: its first host is the second replica"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "site_enrollment_dns=netbird.example.net  ops/ansible/group_vars/zagros_b_hosts/vars.yml:6 site_enrollment_dns"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "NETBIRD_MANAGEMENT_URL=https://netbird.example.net  derived from site_enrollment_dns (above) by https://<site_enrollment_dns>"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "mesh_ips_out=<home>/.goat/state/join-node-zagros-b-node-x-mesh-ips.json  derived from the project's state directory (deploy.state_dir, else ~/.goat/state) by join-node-<site>-<node>-mesh-ips.json: phase 10 writes the node's mesh address there, and standup-mesh-record.py reads it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "seed_play=site-seed-from-peer.yml  derived from the site 'zagros-b' by <site>-seed-from-peer.yml when it keeps one, else site-seed-from-peer.yml"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "acceptance_values=<repo>/ops/validation/values-zagros-b.yaml  derived from the site 'zagros-b' by ops/validation/values-<site>.yaml, written by generate-values.py"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags after-ory=after-ory  default: standup phase 5 runs site-bootstrap's stack plays; the account seed waits for Ory"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags stack=stack  default: standup phase 6 runs the rest of site-bootstrap, after Ory"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "participates_in_spock=false  default: a joiner's first bootstrap pass runs without Spock; pass 3 turns it on"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "has_durable_independent_state=true  default: a joiner that is not an intra-site pair keeps its own durable state"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ory_spock_wire_subscriptions=false  default: pass 3 wires the Ory node and repset only; the subscriptions come after the founder's half"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "spire_enabled=true  default: the SPIRE server runs on the founder"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "lan_tags=lan-dns,traefik,stun  default: the LAN service surface (standup phase 10)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "mode=enforce  default: the declared NetBird ACL is applied in enforce mode (standup phase 12)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "confirm_cutover=YES  default: the ACL cutover is confirmed by running the phase (standup phase 12)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "relay_target=goat_relay_hosts  default: the relay ingress group a joiner is wired into"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "skip_tags archive_load=archive_load  default: standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "goat_relay_le_http01=true  default: standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "deploy_coturn=true  default: standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "target_site=zagros-b  default: the site itself"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "seed_check_phase after=after  default: phase 13 compares them again once the subscriptions from the founder have caught up"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "JOIN_NODE_CLOCK_BUDGET_MS=250  default: phase 3's clock offset budget in ms, half the router's 500 ms limit; export JOIN_NODE_CLOCK_BUDGET_MS (1 to 500) to change it"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_B_PG_PASS (secret) not set now  environment $ZAGROS_B_PG_PASS (read by phase 13 (core); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (core); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_B_NB_ENCKEY (secret) not set now  environment $ZAGROS_B_NB_ENCKEY (read by phase 13 (core); taken from the founder's in phase 3 (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (core); taken from the founder's in phase 3 (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_B_BKP_KEY (secret) not set now  environment $ZAGROS_B_BKP_KEY (read by phase 13 (core); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (core); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "OWNER_EMAIL not set now  environment $OWNER_EMAIL (read by phase 13 (core): the bootstrap administrator's address; export OWNER_EMAIL)",
+      "fix": "read by phase 13 (core): the bootstrap administrator's address; export OWNER_EMAIL"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_NB_API_TOKEN (secret) not set now  environment $ZAGROS_NB_API_TOKEN (read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group; supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "ZAGROS_B_SPIRE_DB_PASS (secret) not set now  environment $ZAGROS_B_SPIRE_DB_PASS (read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?))",
+      "fix": "read by phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py); supply those variables in the environment (ops/secrets/posture.py could not run: is python3 installed?)"
+    },
+    {
+      "name": "footer",
+      "ok": true,
+      "detail": "PLAN complete. Remove --dry-run to execute (takes no --address: the phone is found over USB). Phase 1 checks that the phone answers over USB, and the run goes on to phase 15 with no operator step; a node that does not answer stops the run at phase 1 with GB-314: resume with --from 1. docs/tutorials/02-first-federated-node.md walks through it."
     }
   ],
   "join-node zagros/gamma core mesh": [

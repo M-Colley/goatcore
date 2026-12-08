@@ -13,7 +13,7 @@ One tool builds every machine in a goatnet. A machine is one **platform family**
 | Concept | What it is | Examples |
 |---|---|---|
 | **Platform family** | Hardware that can play the same roles, and its preparation: firmware, boot media, the OS image, disk encryption and how it unlocks. The golden path lives here. A model joins a family; no target type names a model | host-class, cloud, small computer, ruggedized mobile edge |
-| **Target type** | The role the machine plays in a goatnet: its plays, services and acceptance checks | core, obs, break-glass, network-gear jump box, octo-pod, Billie node, vendor gateway, first-bite, network tap, federation boundary, simple boundary, goat-processors, phone |
+| **Target type** | The role the machine plays in a goatnet: its plays, services and acceptance checks | core, obs, break-glass, network-gear jump box, octo-pod, Billie node, vendor gateway, first-bite, network tap, federation boundary, simple boundary, goat-processors, phone, phone peer |
 | **Service** | Software placed on a machine that already exists. It has a version, a play and a health check, and no OS, encryption or enrolment of its own. `goatbuilder deploy` places it; it is not a type (section 3.9) | the portal, goat-map, goat-feeds, the goat-processors runner |
 
 ## 2. What exists today (measured on `main`, 2026-11-23)
@@ -57,6 +57,7 @@ Today a person installs Ubuntu and sets up LUKS by hand, or runs these scripts, 
 | first-bite | Not built in goatcore; its own repository | none in goatcore |
 | network tap | Not built. Two capture services exist in first-bite (`deployment/tap`, `deployment/capture-node`); the port setup gets a public repository of its own, not yet created (section 3.8) | none in goatcore |
 | phone | Built: `join-node --class phone` ([phone-node.md](phone-node.md)) | gate group H |
+| phone peer | Built in part: the type file `phone-peer.yaml` and its `join-node --class phone-peer` plan; its NetBird group is designed, so a run is refused at phase 1 (GB-430) ([phone-peer-profile.md](phone-peer-profile.md)) | unit tests |
 
 ### 2.4 What builds or deploys each service today
 
@@ -112,7 +113,7 @@ One data file per family, under `ops/goatbuilder/families/`. A model joins a fam
 | cloud | AWS EC2 | `build-image-ec2.sh` | supported |
 | cloud | Azure Virtual Machines, Google Compute Engine | none | listed, not built |
 | small computer | Raspberry Pi 5 today; a smaller OnLogic model later | the Pi base-image builder, `ops/rpi-base-image/` | proposed; the OnLogic model joins when the hardware is in hand |
-| phone | none yet | none | built as data (`phone.yaml`), with no model entry |
+| phone | none yet | none | built as data (`phone.yaml`, `phone-peer.yaml`), with no model entry |
 | ruggedized mobile edge | TSI V3, TSI V3 mini | none: their own baseline | listed, not planned; goatbuilder only checks their end state |
 
 **Each model's entry. Built:** the family schema (`ops/goatbuilder/schema/platform-family-v1.schema.json`) takes, for each model, its name and architecture, `firmware`, `boot_media`, `os` (the image, the state of each Ubuntu release on the model: measured, built, designed, not built, not supported or unknown, with 24.04 and 26.04 always stated, and for a model goatbuilder builds, the golden image pinned for each release in `golden_image`), `encryption` (`scope`: root, data, none or unknown; `unlock` and `recovery`), `extras` and `builder` (a path in this repository, or `none: ` and the reason), with `directions` where written directions exist. A family may still list bare model names, as an overlay's may; such a model delivers nothing that is known. goatbuilder reads the entries (`crates/goatbuilder/src/targets.rs`). Every value below is from the source the row names; a value no source gives is written unknown.
@@ -172,6 +173,7 @@ proof:
 | boundary | simple boundary | sends selected data out to a partner receiver | small computer or host-class |
 | processing | goat-processors | correlation, fusion, filtering and quality on translated data | host-class |
 | (existing) | phone | a phone as a full core joiner ([phone-node.md](phone-node.md)) | phone |
+| edge | phone peer | a phone as a mesh peer of a site, with its own data router, and not a replication member ([phone-peer-profile.md](phone-peer-profile.md)) | phone |
 
 Two kinds of machine have no type:
 
@@ -447,6 +449,7 @@ proof: {ci: vm, hardware: required}
 | break-glass | type | Built as a type file; its acceptance rows not built | Built (`standup` phase 14, `join-node`) |
 | network-gear jump box | type | Built as a type file, its play from goatstuff; its acceptance rows not built | Built (`join-node`) |
 | phone | type | Built as a type file that converges as core | Built (`join-node --class phone`) |
+| phone peer | type | Built in part: the type file, with its own phases (its Zenoh router and node exporter) and no `converges_as`; its NetBird group (`PHONE-PEER`) and health publishers designed, not built | Built as a plan (`join-node --class phone-peer --dry-run`); a run is refused at phase 1 (GB-430) until the type declares its group |
 | federation boundary | type | Built in part: the type file, whose node is placed in PEERING-EDGE by the membership declaration after enrolling with no group (`mesh_groups: [PEERING-EDGE]`, ADR 1275 Decision 4, GB-456); `join-node` builds the machine, and `federate` makes each peering on it | Measured in a VM to `doctor --target` (`ops/e2e/vm/types/federation-boundary.sh`, in CI), and a peering's strict acceptance over two such VMs (`ops/e2e/vm/fed-peering.sh`, the `fed-peering (amd64)` job of `vm-types.yml`, on main at 751cf70e, 33 of 33 steps); measured on bench hardware to `doctor --target` (gate J9) |
 | simple boundary | type | Built in part: the type file, whose node joins its account's SIMPLE-BOUNDARY group alone (`mesh_groups: [SIMPLE-BOUNDARY]`, ADR 1275 2a); `join-node` builds the machine and runs `simple-bn.yml` on it; `doctor --target simple-boundary --live` reads the sender, the monitor, the receiver file and the declared stage's tunnel on each machine (`checks: [simple-boundary]`); its acceptance rows built and measured in a join to a goatnet (on `main` at `05d827bc`) | Measured in a VM at encryption stages 0, 1 and 2 with notional input, `doctor --target simple-boundary --live` read at each (`ops/e2e/vm/types/simple-boundary.sh`, on `main` at `758ae577`, amd64, KVM, 26 of 26 steps); not on hardware |
 | goat-processors | type | Built in part: the type file (`goat-processors.yaml`, host-class), whose node joins its account's FUSION group alone (`mesh_groups: [FUSION]`, ADR 1275 2d), at a site whose rule intents let PLATFORM-ADMIN and INFRA reach FUSION on tcp 22 (GB-431 otherwise, before the machine changes; phase 15's row `goat-processors-reached-by-infra-on-ssh` reads INFRA's reach on the applied ACL); phase 13 names the runner's release component `goat-processors-runner` and skips with the reason where the pins have no pin of it; the founder harness's `--then goat-processors` leg runs the runner as a TLS client of its site's own router with a leaf from the goatnet's CA, measured on `main` at `b61450db` on amd64, with the VM type measured on arm64 at the same commit (gate J11) | Not built: the runner's component and play (J24) |

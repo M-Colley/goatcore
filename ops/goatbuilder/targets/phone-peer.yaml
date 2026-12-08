@@ -1,0 +1,21 @@
+# A phone peer (docs/design/phone-peer-profile.md): the Linux VM on an Android
+# phone as a mesh peer of a site, with its own data router, and not a
+# replication member. It is a node at a site, as an obs machine is, not a site
+# of its own: no Postgres or slot on any replicating site, no NetBird
+# management or signal, no Kratos or Hydra, no admission audit. Reaching it
+# over USB (--via usb) and preparing its Linux VM (phase 2) are goatbuilder's
+# own steps, as for `phone`, which stays the full member.
+# Its NetBird group is not declared yet: until the type declares its own
+# (mesh_groups), join-node refuses its enrolment (GB-430) at the first phase.
+schema: goatbuilder-target/v1
+type: phone-peer
+families: [phone]
+phases:
+  - tag: data router
+    label: "the phone's own Zenoh router (zenoh-deploy.yml), limited to the node: it carries fabric data with no local database, and again when the phone returns"
+    plays:
+      - {play: zenoh-deploy.yml, args: "-e target={group}"}
+  - tag: node exporter
+    label: "the node's own node_exporter (node-exporter-deploy.yml), limited to the node and bound to its mesh address only"
+    plays:
+      - {play: node-exporter-deploy.yml, args: "-e target={group} -e node_exporter_listen_on_mesh=true"}

@@ -52,7 +52,7 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
         Source::arg("-C, else the current directory"),
     ));
     let usb = o.via == "usb";
-    let phone = o.class == "phone";
+    let phone = joinnode::on_phone(o.class);
     match o.address {
         Some(a) => v.push(Input::new("address", a, Source::arg("--address"))),
         // A node reached over USB has no LAN address, and the run takes none.

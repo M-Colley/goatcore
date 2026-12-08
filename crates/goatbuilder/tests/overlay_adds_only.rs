@@ -35,8 +35,12 @@ fn public_files() -> Vec<(String, String)> {
 }
 
 /// Every public type's name, from its file's.
+/// Sorted by type name, as goatbuilder lists them: by path, `phone-peer.yaml`
+/// would come before `phone.yaml`.
 fn public_types() -> Vec<String> {
-    public_files().iter().filter_map(|(p, _)| p.strip_prefix("ops/goatbuilder/targets/")?.strip_suffix(".yaml").map(String::from)).collect()
+    let mut v: Vec<String> = public_files().iter().filter_map(|(p, _)| p.strip_prefix("ops/goatbuilder/targets/")?.strip_suffix(".yaml").map(String::from)).collect();
+    v.sort();
+    v
 }
 
 /// A checkout of goatnet `zagros` with the public type and family files.
