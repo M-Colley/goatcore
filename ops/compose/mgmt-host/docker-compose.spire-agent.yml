@@ -24,7 +24,7 @@ services:
   spire-agent:
     # Tag-only dev default; the deploy overrides SPIRE_AGENT_IMAGE with the
     # digest from the generated pins, same as the co-located overlay.
-    image: ${SPIRE_AGENT_IMAGE:-ghcr.io/usareur-af/goat-spire-agent-fips@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148}
+    image: ${SPIRE_AGENT_IMAGE:-ghcr.io/spiffe/spire-agent:1.11.2}
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
