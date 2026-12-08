@@ -11,6 +11,7 @@ import (
 // TestXWingMatchesStdlibHPKE: the Go standard library's MLKEM768-X25519 KEM
 // (crypto/hpke, Go 1.26) derives the same public key from the same seed.
 func TestXWingMatchesStdlibHPKE(t *testing.T) {
+	requireX25519(t)
 	for i := 0; i < 8; i++ {
 		k, err := GenerateHybridKey()
 		if err != nil {

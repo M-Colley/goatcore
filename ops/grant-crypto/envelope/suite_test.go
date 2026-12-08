@@ -71,6 +71,7 @@ func TestUnwrapRejectsUnsupportedSuite(t *testing.T) {
 // additional data, so relabeling a v1 artifact as v2 (both supported) fails
 // authentication rather than being read under the other suite.
 func TestSuiteRelabelFailsAuthentication(t *testing.T) {
+	requireX25519(t)
 	dek := mustDEK(t)
 	env, err := Seal(dek, "rs", 1, []byte("hello"), nil)
 	if err != nil {

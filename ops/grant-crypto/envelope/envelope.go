@@ -122,12 +122,44 @@ func aad(suite Suite, releaseSet string, gen Generation, additional []byte) []by
 	return b
 }
 
-func gcm(dek DEK) (cipher.AEAD, error) {
-	block, err := aes.NewCipher(dek[:])
+// gcm returns AES-256-GCM under key that draws its own 96-bit nonce and
+// writes it ahead of the ciphertext (cipher.NewGCMWithRandomNonce). In the Go
+// Cryptographic Module this is the approved GCM construction: it is the one
+// GODEBUG=fips140=only allows, and cipher.NewGCM with a caller-chosen nonce is
+// refused there. sealGCM and openGCM keep the nonce in its own wire field, so
+// the bytes on the wire are those of WIRE-FORMAT.md.
+func gcm(key DEK) (cipher.AEAD, error) {
+	block, err := aes.NewCipher(key[:])
 	if err != nil {
 		return nil, ErrBadKey
 	}
-	return cipher.NewGCM(block)
+	return cipher.NewGCMWithRandomNonce(block)
+}
+
+// sealGCM encrypts plaintext under key with a fresh random nonce and returns
+// the nonce and the ciphertext (with its tag) separately.
+func sealGCM(key DEK, plaintext, ad []byte) (nonce, ciphertext []byte, err error) {
+	aead, err := gcm(key)
+	if err != nil {
+		return nil, nil, err
+	}
+	out := aead.Seal(nil, nil, plaintext, ad)
+	return out[:nonceLen:nonceLen], out[nonceLen:], nil
+}
+
+// openGCM authenticates and decrypts ciphertext sealed by sealGCM (or by any
+// AES-256-GCM writer using a 96-bit nonce).
+func openGCM(key DEK, nonce, ciphertext, ad []byte) ([]byte, error) {
+	if len(nonce) != nonceLen {
+		return nil, ErrDecrypt
+	}
+	aead, err := gcm(key)
+	if err != nil {
+		return nil, err
+	}
+	in := make([]byte, 0, len(nonce)+len(ciphertext))
+	in = append(append(in, nonce...), ciphertext...)
+	return aead.Open(nil, nil, in, ad)
 }
 
 // Seal encrypts plaintext under dek and binds it to (releaseSet, generation).
@@ -135,16 +167,11 @@ func gcm(dek DEK) (cipher.AEAD, error) {
 // consumer must supply identically to Open — pass nil if unused. A fresh random
 // nonce is generated per call.
 func Seal(dek DEK, releaseSet string, gen Generation, plaintext, additional []byte) (Envelope, error) {
-	aead, err := gcm(dek)
+	suite := SuiteV1ECDHP256
+	nonce, ct, err := sealGCM(dek, plaintext, aad(suite, releaseSet, gen, additional))
 	if err != nil {
 		return Envelope{}, err
 	}
-	nonce := make([]byte, nonceLen)
-	if _, err := rand.Read(nonce); err != nil {
-		return Envelope{}, fmt.Errorf("envelope: generating nonce: %w", err)
-	}
-	suite := SuiteV1ECDHP256
-	ct := aead.Seal(nil, nonce, plaintext, aad(suite, releaseSet, gen, additional))
 	return Envelope{
 		Suite:      suite,
 		ReleaseSet: releaseSet,
@@ -163,14 +190,10 @@ func Open(dek DEK, env Envelope, additional []byte) ([]byte, error) {
 	if !env.Suite.supported() {
 		return nil, ErrUnsupportedSuite
 	}
-	aead, err := gcm(dek)
-	if err != nil {
-		return nil, err
-	}
 	if len(env.Nonce) != nonceLen {
 		return nil, ErrDecrypt
 	}
-	pt, err := aead.Open(nil, env.Nonce, env.Ciphertext, aad(env.Suite, env.ReleaseSet, env.Generation, additional))
+	pt, err := openGCM(dek, env.Nonce, env.Ciphertext, aad(env.Suite, env.ReleaseSet, env.Generation, additional))
 	if err != nil {
 		return nil, ErrDecrypt
 	}

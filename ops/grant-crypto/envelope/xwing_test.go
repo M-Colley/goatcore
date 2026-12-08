@@ -44,6 +44,7 @@ func unhex(t *testing.T, s string) []byte {
 // TestXWingKAT checks key expansion and decapsulation against the published
 // X-Wing test vectors (draft-ietf-hpke-pq, KEM 0x647a).
 func TestXWingKAT(t *testing.T) {
+	requireX25519(t)
 	for i, v := range loadXWingKAT(t) {
 		k, err := NewHybridPrivateKey(unhex(t, v.SK))
 		if err != nil {
@@ -63,6 +64,7 @@ func TestXWingKAT(t *testing.T) {
 }
 
 func TestHybridPublicKeyRoundTrip(t *testing.T) {
+	requireX25519(t)
 	k, err := GenerateHybridKey()
 	if err != nil {
 		t.Fatal(err)
@@ -87,6 +89,7 @@ func TestHybridPublicKeyRoundTrip(t *testing.T) {
 }
 
 func TestWrapUnwrapHybrid(t *testing.T) {
+	requireX25519(t)
 	dek := mustDEK(t)
 	k, err := GenerateHybridKey()
 	if err != nil {
@@ -134,6 +137,7 @@ func TestWrapUnwrapHybrid(t *testing.T) {
 // wrap for a P-256 member and a v2 wrap for a hybrid member; each opens its own
 // slot, the signature covers both, and envelopes of either suite open.
 func TestMixedBundleV1AndV2(t *testing.T) {
+	requireX25519(t)
 	dek := mustDEK(t)
 	ec := echKey(t)
 	hk, err := GenerateHybridKey()
@@ -210,14 +214,9 @@ func TestOpenAcceptsV2Envelope(t *testing.T) {
 // (this package's Seal labels v1; the Rust datapath labels by the bundle's suite).
 func sealSuite(t *testing.T, dek DEK, suite Suite, rs string, gen Generation, pt, additional []byte) Envelope {
 	t.Helper()
-	aead, err := gcm(dek)
+	nonce, ct, err := sealGCM(dek, pt, aad(suite, rs, gen, additional))
 	if err != nil {
 		t.Fatal(err)
 	}
-	nonce := make([]byte, nonceLen)
-	if _, err := rand.Read(nonce); err != nil {
-		t.Fatal(err)
-	}
-	return Envelope{Suite: suite, ReleaseSet: rs, Generation: gen, Nonce: nonce,
-		Ciphertext: aead.Seal(nil, nonce, pt, aad(suite, rs, gen, additional))}
+	return Envelope{Suite: suite, ReleaseSet: rs, Generation: gen, Nonce: nonce, Ciphertext: ct}
 }

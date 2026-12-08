@@ -1974,6 +1974,9 @@ export GOAT_XSITE_WAIT=""
 # ops/e2e/hermetic.sh
 export GOCACHE_DARWIN=""
 
+# ops/grant-crypto/envelope/fips140_pre126_test.go
+export GODEBUG=""
+
 # ops/e2e/feeds-release.sh, ops/e2e/hermetic.sh …
 export GOMODCACHE=""
 
@@ -2000,6 +2003,9 @@ export GRAFANA_SERVER_DOMAIN=""
 
 # ops/grant-crypto/sdk/bindings/python/grant_crypto/_ffi.py
 export GRANT_CRYPTO_CAPI_LIB=""
+
+# ops/grant-crypto/envelope/fips140_test.go
+export GRANT_CRYPTO_EXPECT_FIPS140=""
 
 # ops/ci/check-mesh-reach-overgrant.sh
 export GROUP_PREFIXES=""

@@ -86,17 +86,12 @@ func WrapDEK(dek DEK, recipient *ecdh.PublicKey) (WrappedDEK, error) {
 	if err != nil {
 		return WrappedDEK{}, err
 	}
-	aead, err := gcm(kk)
+	suite := SuiteV1ECDHP256
+	ephPub := eph.PublicKey().Bytes()
+	nonce, ct, err := sealGCM(kk, dek[:], wrapAAD(suite, ephPub, recipient.Bytes()))
 	if err != nil {
 		return WrappedDEK{}, err
 	}
-	nonce := make([]byte, nonceLen)
-	if _, err := rand.Read(nonce); err != nil {
-		return WrappedDEK{}, fmt.Errorf("envelope: nonce: %w", err)
-	}
-	suite := SuiteV1ECDHP256
-	ephPub := eph.PublicKey().Bytes()
-	ct := aead.Seal(nil, nonce, dek[:], wrapAAD(suite, ephPub, recipient.Bytes()))
 	return WrappedDEK{Suite: suite, EphemeralPub: ephPub, Nonce: nonce, Ciphertext: ct}, nil
 }
 
@@ -126,11 +121,7 @@ func UnwrapDEK(w WrappedDEK, recipient *ecdh.PrivateKey) (DEK, error) {
 	if err != nil {
 		return DEK{}, err
 	}
-	aead, err := gcm(kk)
-	if err != nil {
-		return DEK{}, err
-	}
-	pt, err := aead.Open(nil, w.Nonce, w.Ciphertext, wrapAAD(w.Suite, w.EphemeralPub, recipient.PublicKey().Bytes()))
+	pt, err := openGCM(kk, w.Nonce, w.Ciphertext, wrapAAD(w.Suite, w.EphemeralPub, recipient.PublicKey().Bytes()))
 	if err != nil || len(pt) != KeyLen {
 		return DEK{}, ErrUnwrap
 	}
@@ -155,16 +146,11 @@ func WrapDEKHybrid(dek DEK, recipient *HybridPublicKey) (WrappedDEK, error) {
 	if err != nil {
 		return WrappedDEK{}, err
 	}
-	aead, err := gcm(kk)
+	suite := SuiteV2X25519MLKEM768
+	nonce, wct, err := sealGCM(kk, dek[:], wrapAAD(suite, ct, recipient.Bytes()))
 	if err != nil {
 		return WrappedDEK{}, err
 	}
-	nonce := make([]byte, nonceLen)
-	if _, err := rand.Read(nonce); err != nil {
-		return WrappedDEK{}, fmt.Errorf("envelope: nonce: %w", err)
-	}
-	suite := SuiteV2X25519MLKEM768
-	wct := aead.Seal(nil, nonce, dek[:], wrapAAD(suite, ct, recipient.Bytes()))
 	return WrappedDEK{Suite: suite, EphemeralPub: ct, Nonce: nonce, Ciphertext: wct}, nil
 }
 
@@ -189,11 +175,7 @@ func UnwrapDEKHybrid(w WrappedDEK, recipient *HybridPrivateKey) (DEK, error) {
 	if err != nil {
 		return DEK{}, err
 	}
-	aead, err := gcm(kk)
-	if err != nil {
-		return DEK{}, err
-	}
-	pt, err := aead.Open(nil, w.Nonce, w.Ciphertext, wrapAAD(w.Suite, w.EphemeralPub, recipient.PublicKey().Bytes()))
+	pt, err := openGCM(kk, w.Nonce, w.Ciphertext, wrapAAD(w.Suite, w.EphemeralPub, recipient.PublicKey().Bytes()))
 	if err != nil || len(pt) != KeyLen {
 		return DEK{}, ErrUnwrap
 	}

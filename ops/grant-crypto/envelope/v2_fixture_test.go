@@ -32,6 +32,7 @@ type v2Fixture struct {
 }
 
 func TestV2Fixture(t *testing.T) {
+	requireX25519(t)
 	if *writeV2 {
 		writeV2Fixture(t)
 	}
