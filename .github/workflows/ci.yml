@@ -33,8 +33,10 @@ jobs:
   #
   # pull_request: a change of documents only skips rust, go,
   # python-and-ansible and the other build jobs; a job skipped by its `if:`
-  # reports success, so its check name still appears. go, rpi and portal are
-  # narrower and decided per file (below).
+  # reports success, so its check name still appears. go, rpi, portal,
+  # federation, peering and firewall are narrower and decided per file
+  # (below): on a pull request, a job whose inputs the change does not touch
+  # is skipped, and the merge queue runs it on the entry's commit.
   #
   # merge_group: the entry's own diff, from the merge group's base to its
   # head. An entry of documents only runs no build job; any other entry runs
@@ -68,6 +70,9 @@ jobs:
       rpi: ${{ steps.classify.outputs.rpi }}
       go: ${{ steps.classify.outputs.go }}
       portal: ${{ steps.classify.outputs.portal }}
+      federation: ${{ steps.classify.outputs.federation }}
+      peering: ${{ steps.classify.outputs.peering }}
+      firewall: ${{ steps.classify.outputs.firewall }}
     steps:
       # A pull_request checkout is the test merge commit; its first parent is
       # the base, so depth 2 is enough to diff the pull request's own changes.
@@ -92,6 +97,7 @@ jobs:
           everything() {
             echo "running everything: $1"
             code=true; rust=full; bats=true; rpi=true; go=true; portal=true
+            federation=true; peering=true; firewall=true
           }
           # The files changed between a base commit and HEAD.
           changed_since() {
@@ -125,6 +131,7 @@ jobs:
             if [ "$code" = true ]; then rust=full; else rust=none; fi
           }
           code=false; rust=none; bats=false; rpi=false; go=false; portal=false
+          federation=false; peering=false; firewall=false
           case "$EVENT" in
             pull_request)
               if ! files=$(git diff --name-only HEAD^1 HEAD); then
@@ -140,10 +147,42 @@ jobs:
                   case "$f" in
                     ops/goat-zenoh-portal/*|.github/workflows/goat-zenoh-portal-test.yml) portal=true ;;
                   esac
+                  # The Ansible files every play run reads, whichever role it holds.
+                  case "$f" in
+                    ops/ansible/ansible.cfg|ops/ansible/callback_plugins/*|ops/ansible/filter_plugins/*|ops/ansible/group_vars/*|ops/ansible/inventory/*|ops/ansible/tasks/*|ops/ansible/templates/*|ops/ansible/vars/*|ops/ansible/files/*|ops/ansible/requirements.txt)
+                      federation=true; peering=true; firewall=true ;;
+                  esac
+                  # federation-standup-python: ops/federation/standup's tests read the
+                  # federation tree, the fabric's acceptance files, the peering, Zenoh
+                  # and republisher roles and plays, goatbuilder.yaml, its end-state
+                  # model, the error catalog, four scripts, goatbuilder's peering files and the goat-federation crate.
+                  case "$f" in
+                    ops/federation/*|ops/fabric/*|ops/goatbuilder/goatbuilder.yaml|ops/goatbuilder/endstate/*|ops/errors/*|\
+                    ops/scripts/with-aws|ops/scripts/sync-slot-anchors.py|ops/scripts/create-founder-identity.sh|ops/scripts/join-node-clock-check.py|\
+                    ops/ansible/roles/goat-zenoh*|ops/ansible/roles/goat-peering-*|ops/ansible/roles/goat-fed-*|ops/ansible/roles/rollback-ledger/*|\
+                    ops/ansible/peering-*.yml|ops/ansible/federation-*.yml|crates/goatbuilder/src/federate/*|crates/goat-federation/*|.github/workflows/ci.yml) federation=true ;;
+                  esac
+                  # peering-forwarder: the peering roles and plays (with rollback-ledger,
+                  # a meta dependency), their fixture images and tests, the partner-file
+                  # validator and goatbuilder's forwarder file.
+                  case "$f" in
+                    ops/ansible/roles/goat-peering-*|ops/ansible/roles/rollback-ledger/*|ops/ansible/peering-*.yml|\
+                    ops/ci/peering-fixtures*|ops/ci/test_peering*|ops/ci/test-peering*|ops/ci/test_validate_partners*|\
+                    ops/ci/check-peering-forwarder-holds-nothing.py|ops/ci/fixtures/peering-forwarder*|ops/ci/docker-build-mirror-fallback.sh|\
+                    ops/federation/validate-partners.py|crates/goatbuilder/src/federate/*|.github/workflows/ci.yml) peering=true ;;
+                  esac
+                  # peering-host-firewall: the goat-host-firewall role and its test
+                  # harness on the peering fixture images.
+                  case "$f" in
+                    ops/ansible/roles/goat-host-firewall/*|ops/ci/test-host-firewall-role.sh|ops/ci/peering-fixtures*|\
+                    ops/ci/docker-build-mirror-fallback.sh|.github/workflows/ci.yml) firewall=true ;;
+                  esac
                   for d in $go_inputs; do
                     case "$f" in "$d"|"$d"/*) go=true ;; esac
                   done
                 done <<< "$files"
+                # A document under one of those paths (a role's README) runs none of them.
+                if [ "$code" = false ]; then federation=false; peering=false; firewall=false; fi
               fi
               ;;
             merge_group)
@@ -177,7 +216,8 @@ jobs:
               ;;
             *) everything "event $EVENT" ;;
           esac
-          printf '%s\n' "code=$code" "rust=$rust" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "code=$code" "rust=$rust" "bats=$bats" "rpi=$rpi" "go=$go" "portal=$portal" \
+            "federation=$federation" "peering=$peering" "firewall=$firewall" | tee -a "$GITHUB_OUTPUT"
 
   rust:
     needs: changes
@@ -503,7 +543,7 @@ jobs:
   # (2026-11-26); each shard is about a third of that.
   federation-standup-python:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.federation == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -545,7 +585,7 @@ jobs:
 
   peering-forwarder:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.peering == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -602,7 +642,7 @@ jobs:
 
   peering-host-firewall:
     needs: changes
-    if: needs.changes.outputs.code == 'true'
+    if: needs.changes.outputs.firewall == 'true'
     runs-on: ubuntu-24.04
     permissions:
       contents: read

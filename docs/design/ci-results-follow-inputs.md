@@ -162,6 +162,30 @@ the job would have run on 6 and been skipped on 54.
 `go-vuln` is not gated: a new advisory can affect code that did not change, so
 it runs on every pull request until it has a schedule of its own.
 
+## Third instance: the federation and peering jobs in `ci.yml`
+
+Status: built. On a pull request, three jobs run only when the change touches
+what they read; the `changes` job lists each set next to its rule. In the merge
+queue they run for every entry that changes more than documents, as `go` does.
+
+| Job | Runs on a pull request that changes |
+|---|---|
+| `federation-standup-python` (three shards) | `ops/federation/`, `ops/fabric/`, `ops/goatbuilder/goatbuilder.yaml`, `ops/goatbuilder/endstate/`, `ops/errors/`, the four scripts its tests call (`with-aws`, `sync-slot-anchors.py`, `create-founder-identity.sh`, `join-node-clock-check.py`), the roles `goat-zenoh*`, `goat-peering-*`, `goat-fed-*` and `rollback-ledger`, the `peering-*.yml` and `federation-*.yml` plays, `crates/goatbuilder/src/federate/`, `crates/goat-federation/`, `crates/goat-federation/` |
+| `peering-forwarder` | the `goat-peering-*` and `rollback-ledger` roles, the `peering-*.yml` plays, `ops/ci/peering-fixtures*`, the peering and partner-file tests in `ops/ci/`, `ops/ci/fixtures/peering-forwarder*`, `ops/ci/docker-build-mirror-fallback.sh`, `ops/federation/validate-partners.py`, `crates/goatbuilder/src/federate/` |
+| `peering-host-firewall` | `ops/ansible/roles/goat-host-firewall/`, `ops/ci/test-host-firewall-role.sh`, `ops/ci/peering-fixtures*`, `ops/ci/docker-build-mirror-fallback.sh` |
+
+All three also run when the change touches `ci.yml` or the Ansible files every
+play reads (`ansible.cfg`, `callback_plugins/`, `filter_plugins/`,
+`group_vars/`, `inventory/`, `tasks/`, `templates/`, `vars/`, `files/`,
+`requirements.txt` under `ops/ansible/`). The sets come from the paths each
+job's tests and scripts name (strings under `ops/`, `parents[N]` joins, the
+roles' meta dependencies). No guard keeps them complete yet; a path a test
+starts reading that the set misses is caught by the merge queue's run.
+Replayed over 40 pull requests merged from 3 to 6 December 2026, the change
+removes 64 runner-minutes per merged pull request on average from its
+pull-request runs: 38 from `federation-standup-python`, 19 from
+`peering-forwarder`, 7 from `peering-host-firewall`.
+
 ## Not decided here
 
 - Where the records are kept. The store must be readable from every branch,
