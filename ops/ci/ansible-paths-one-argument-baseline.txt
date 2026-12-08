@@ -5,9 +5,6 @@
 # these to argv: (command, script) or | quote (shell, raw) is follow-up work; each
 # removes its line here.
 ops/ansible/roles/admit-audit/tasks/deploy.yml :: Package admit-audit source into base64 tarball
-ops/ansible/roles/ca-signing-host/tasks/main.yml :: Build bundle-create binary
-ops/ansible/roles/ca-signing-host/tasks/main.yml :: Build bundle-extract binary
-ops/ansible/roles/ca-signing-host/tasks/main.yml :: Configure git safe.directory for the shared repo
 ops/ansible/roles/compliance-proxy/handlers/main.yml :: reload compliance-proxy compose
 ops/ansible/roles/compliance-proxy/tasks/main.yml :: Bring up compliance-proxy sidecars (idempotent)
 ops/ansible/roles/e2e-canary/tasks/main.yml :: e2e-canary | docker compose up -d (recreate when the file changed)
@@ -64,4 +61,3 @@ ops/ansible/roles/wg-cp0-client/tasks/main.yml :: Generate fresh wg-cp0 keypair 
 ops/ansible/roles/wg-cp0-client/tasks/main.yml :: Read on-disk privkey
 ops/ansible/roles/wg-cp0-server/tasks/main.yml :: Generate fresh wg-cp0 keypair (when no on-disk key exists)
 ops/ansible/roles/wg-cp0-server/tasks/main.yml :: Read on-disk privkey + derive pubkey
-ops/ansible/roles/zenoh/tasks/main.yml :: Start zenoh router

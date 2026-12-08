@@ -24,12 +24,6 @@ clusters:
       netbird_events: made by postgres (ops/postgres/spock/init/01-databases.sql); only NetBird management, as postgres, connects to it.
       kratos: made by postgres (01-databases.sql, or ops/ansible/roles/ory/tasks/main.yml on an older host); Kratos connects as postgres.
       hydra: made by postgres (01-databases.sql, or ops/ansible/roles/ory/tasks/main.yml on an older host); Hydra connects as postgres.
-  operator-idp-postgres:
-    containers: [operator-idp, operator_idp]
-    # None. Its kratos and hydra databases are owned by the operator_idp login by design
-    # (roles/operator-idp-postgres/templates/init-databases.sh.j2), so a psql run as postgres
-    # into either carries the option.
-    databases: {}
 
 # Files with a psql run as postgres that reads a pg_restore or pg_dump stream. The
 # stream sets its own search_path in each database it creates. Each entry names what

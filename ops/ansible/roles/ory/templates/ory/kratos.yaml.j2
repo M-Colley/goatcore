@@ -212,7 +212,7 @@ selfservice:
     # Every toggle mode (upstream_oidc / mtls_proxy / keycloak_frontend) presents
     # HERE as one upstream OIDC provider — this block is mode-UNIFORM; the mode only
     # decides what backs issuer_url (external IdP / local mTLS proxy / local Keycloak).
-    # SITE IdP only — the operator IdP (operator-idp-kratos) stays native (break-glass).
+    # SITE IdP only.
     # Secrets policy: client_secret is left empty here (0644 world-readable file) and
     # injected at runtime via Kratos env-override from ory/kratos-icam.env (0600, the
     # compose env_file of the kratos service):

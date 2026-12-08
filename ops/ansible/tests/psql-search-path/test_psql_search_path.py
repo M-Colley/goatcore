@@ -272,9 +272,6 @@ def main() -> int:
         ("ops/ansible/roles/admit-audit/tasks/pg-role.yml",
          "Grant SELECT on public.peers to 'admit_audit' (best-effort)",
          {"admit_audit_pg_env": {"path": env_file}, "pg_admit_audit_db": DB, "pg_admit_audit_role": "admit_audit"}),
-        ("ops/ansible/roles/operator-idp-postgres/tasks/main.yml", "Smoke — verify operator_idp app user can connect",
-         {"operator_idp_pg_env": {"path": env_file}, "operator_idp_pg_container_name": CONTAINER,
-          "operator_idp_pg_app_user": "postgres"}),
     ]
     portal_vars = {"portal_db_container": CONTAINER, "portal_db_name": DB, "portal_db_user": LOGIN, "item": "vendors"}
     console_vars = {"id_admin_console_db_container": CONTAINER, "id_admin_console_db_user": LOGIN, "item": {"db": DB, "table": "vendors"}}

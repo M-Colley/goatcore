@@ -63,7 +63,8 @@ class TraefikUpdateCheck(unittest.TestCase):
 
     def test_every_traefik_static_file_turns_both_off(self):
         files = static_files()
-        self.assertGreaterEqual(len(files), 2, 'no Traefik static file found; the guard reads the wrong files')
+        # One static file remains (goat-public-mtls-crutch); finding none means the guard reads the wrong files.
+        self.assertGreaterEqual(len(files), 1, 'no Traefik static file found; the guard reads the wrong files')
         for path in files:
             self.assertEqual(static_file_problems(path.read_text()), [], path.relative_to(ROOT))
 

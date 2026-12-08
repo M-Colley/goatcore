@@ -136,15 +136,15 @@ rules:
   # Ansible role defaults: rocksdb plugin version and per-arch checksums.
   - kind: text
     what: rocksdb plugin version in role defaults
-    paths: [ops/ansible/roles/zenoh/defaults/main.yml, ops/ansible/roles/goat-zenoh/defaults/main.yml]
+    paths: [ops/ansible/roles/goat-zenoh/defaults/main.yml]
     pattern: 'rocksdb_backend_version:\s*"(?P<v>[^"]+)"'
   - kind: text
     what: rocksdb plugin aarch64 checksum
-    paths: [ops/ansible/roles/zenoh/defaults/main.yml, ops/ansible/roles/goat-zenoh/defaults/main.yml]
+    paths: [ops/ansible/roles/goat-zenoh/defaults/main.yml]
     pattern: '^\s+aarch64:\s*"(?P<rocksdb_sha256_aarch64>[0-9a-f]{64})"'
   - kind: text
     what: rocksdb plugin x86_64 checksum
-    paths: [ops/ansible/roles/zenoh/defaults/main.yml, ops/ansible/roles/goat-zenoh/defaults/main.yml]
+    paths: [ops/ansible/roles/goat-zenoh/defaults/main.yml]
     pattern: '^\s+x86_64:\s*"(?P<rocksdb_sha256_x86_64>[0-9a-f]{64})"'
   - kind: regex
     what: default Python client version in a test rig (the candidate suite overrides it)

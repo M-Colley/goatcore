@@ -96,15 +96,11 @@ SCAN_GLOBS=(
 # amnesty: the list is append-never. Anything NEW in defaults/vars fails, and
 # each entry below is a triage owed by that component's owner, not a blessing.
 #
-# Keyed on file + variable name (line numbers drift). Two of these are worse
-# than the rest and should be fixed first: the operator-idp roles default
-# `site_dns_zone` ITSELF, which every other per-site derivation keys off.
+# Keyed on file + variable name (line numbers drift).
 PREEXISTING_WAIVERS=(
   'ops/ansible/roles/budget-notify/defaults/main.yml|budget_notify_smtp_from'
   'ops/ansible/roles/host-net-publish/defaults/main.yml|host_net_ingest_urls'
   'ops/ansible/roles/onboard-runner/defaults/main.yml|onboard_runner_collab_kanidm_url'
-  'ops/ansible/roles/operator-idp-hydra/defaults/main.yml|site_dns_zone'
-  'ops/ansible/roles/operator-idp-kratos/defaults/main.yml|site_dns_zone'
   'ops/ansible/roles/relay-health/defaults/main.yml|relay_health_public_oidc_issuer'
 )
 

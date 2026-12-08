@@ -38,3 +38,6 @@ jobs:
         run: python3 ops/upstream/upstream.py self-test
       - name: Every place agrees with its manifest
         run: python3 ops/upstream/upstream.py check
+      # The entry point the zenoh docs name (ADR 1262).
+      - name: The documented zenoh entry point runs
+        run: bash ops/ci/check-zenoh-pinning.sh

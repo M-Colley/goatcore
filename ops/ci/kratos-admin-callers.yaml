@@ -29,9 +29,6 @@ callers:
   - path: ops/ansible/roles/netbird-admin-reconcile/files/netbird-admin-reconcile.sh
     count: 1
     check: "reads only"
-  - path: ops/ansible/roles/operator-idp-kratos/templates/kratos.yaml.j2
-    count: 1
-    check: "a comment naming the endpoint operator-idp-enroll.sh calls; no call"
   - path: ops/ansible/roles/ory/tasks/bootstrap-admin.yml
     count: 2
     check: "reads, and a create: the store stamps the creating site as the new identity's owner (goat_owner_stamp)"

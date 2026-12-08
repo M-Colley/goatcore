@@ -94,14 +94,13 @@ Router and backend come from the same upstream release tag, so the plugin ABI is
 
 ### Which role deploys a goatnet's router
 
-Two Ansible roles can start a `zenohd`. Only one deploys a goatnet's router:
+One Ansible role deploys a goatnet's router (status: built):
 
 | Role | Container | Transport / authz | Deployed by | Scope |
 |---|---|---|---|---|
 | `roles/goat-zenoh` | `{{ zenoh_stack }}-router` | mTLS, offline-CA root, slot-pool ACL, mesh-IP bind | `zenoh-deploy.yml -e target=<site>_hosts` (standup phase 9) | **every goatnet** |
-| `roles/zenoh` | `zenoh-router` | plain TCP on `0.0.0.0:7447`, no mTLS, no ACL | lab bootstrap plays only | a lab, never a goatnet |
 
-**Standing rule for a new goatnet:** the router comes from `zenoh-deploy.yml` after the phase-5 certificates exist. Do not wire `roles/zenoh` into any goatnet playbook, and do not reintroduce `zenoh_enabled`: on a goatnet host the two roles collide on `:7447`. `site-bootstrap.yml` fails closed if a site still carries `zenoh_enabled`, and points at `zenoh-deploy.yml`.
+**Standing rule for a new goatnet:** the router comes from `zenoh-deploy.yml` after the phase-5 certificates exist. Do not reintroduce `zenoh_enabled`: it gated a plain-TCP lab router (no mTLS, no ACL, published on `0.0.0.0:7447`) whose role is no longer in the tree. `site-bootstrap.yml` fails closed if a site still carries `zenoh_enabled`, and points at `zenoh-deploy.yml`.
 
 **Redeploy hazard.** Re-running `zenoh-deploy.yml` re-renders `config.json5`. On a goatnet whose live ACL is hybrid (an Ansible seed plus runtime rules appended by the portal), a full re-render would drop the runtime rules; the role's pre-flight fails closed on that case (`roles/goat-zenoh/tasks/acl-migrate.yml`), and an image-only bump is the surgical path.
 

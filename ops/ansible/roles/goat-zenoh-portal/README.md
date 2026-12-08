@@ -108,7 +108,7 @@ Zenoh trial fabric onto a single host. Per design at
 
 ## What this role does NOT do
 
-- Deploy `zenohd` itself (Track A / `roles/zenoh/`).
+- Deploy `zenohd` itself (`roles/goat-zenoh/`).
 - Mint the goatnet's CA root or seed the age identity (an operator
   ceremony).
 - Provision a public DNS record. Trial fabric is mesh-only.

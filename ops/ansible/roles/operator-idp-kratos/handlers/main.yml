@@ -1,6 +1,0 @@
----
-- name: restart operator-idp-kratos
-  ansible.builtin.command:
-    cmd: docker compose restart kratos
-    chdir: "{{ operator_idp_kratos_compose_dir }}"
-  changed_when: true

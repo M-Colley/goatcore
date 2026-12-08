@@ -1,6 +1,0 @@
----
-- name: restart operator-idp-postgres
-  ansible.builtin.command:
-    cmd: docker compose restart postgres
-    chdir: "{{ operator_idp_compose_dir }}"
-  changed_when: true

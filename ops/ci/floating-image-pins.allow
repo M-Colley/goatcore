@@ -29,9 +29,6 @@ ops/ansible/roles/obs-host/defaults/main.yml alertmanager_image   # 2026-09-22 s
 ops/ansible/roles/obs-host/defaults/main.yml grafana_image   # 2026-09-22 seed
 ops/ansible/roles/obs-host/defaults/main.yml node_exporter_image   # 2026-09-22 seed
 ops/ansible/roles/obs-host/defaults/main.yml prometheus_image   # 2026-09-22 seed
-ops/ansible/roles/operator-idp-hydra/defaults/main.yml operator_idp_hydra_image   # 2026-09-22 seed
-ops/ansible/roles/operator-idp-kratos/defaults/main.yml operator_idp_kratos_image   # 2026-09-22 seed
-ops/ansible/roles/operator-idp-postgres/defaults/main.yml operator_idp_pg_image   # 2026-09-22 seed
 ops/ansible/roles/otel-collector/defaults/main.yml otel_image   # 2026-09-22 seed
 ops/ansible/roles/postgres-streaming-replication/defaults/main.yml postgres_basebackup_client_image   # 2026-09-22 seed
 ops/bootstrap/first-boot/integration-test/Dockerfile ubuntu:24.04   # 2026-09-22 seed

@@ -278,10 +278,10 @@ export JETSON_FLASH_USER_PASS=""  # SECRET
 # ops/zenoh/docker-compose.yml, ops/zenoh/loadgen/main.go
 export KEY_PREFIX=""  # SECRET
 
-# ops/ansible/roles/operator-idp-kratos/templates/docker-compose.yml.j2, ops/compose/mgmt-host/docker-compose.ory.yml
+# ops/compose/mgmt-host/docker-compose.ory.yml
 export KRATOS_SECRETS_CIPHER=""  # SECRET
 
-# ops/ansible/roles/operator-idp-kratos/templates/docker-compose.yml.j2, ops/compose/mgmt-host/docker-compose.ory.yml
+# ops/compose/mgmt-host/docker-compose.ory.yml
 export KRATOS_SECRETS_COOKIE=""  # SECRET
 
 # ops/ansible/zenoh-loadtest.yml

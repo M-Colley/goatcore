@@ -422,7 +422,7 @@ Steps (to be authored as part of this drill — that's the point):
 
 **Setup:**
 
-1. Add a `docker-compose.zenoh.yml` overlay to `ops/compose/mgmt-host/` that adds a single service `zenoh-router-a` running upstream `eclipse/zenoh:1.9.0` pinned by content digest per [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md). The rocksdb backend `.so` is downloaded by the Ansible role from the matching upstream `zenoh-backend-rocksdb` 1.9.0 release and bind-mounted via the host plugin dir — same pattern as `ops/ansible/roles/zenoh/`. Bind `:7447` on `0.0.0.0` (intra-host SG gate only). Mesh-IP dial for the PEER router.
+1. Add a `docker-compose.zenoh.yml` overlay to `ops/compose/mgmt-host/` that adds a single service `zenoh-router-a` running upstream `eclipse/zenoh:1.9.0` pinned by content digest per [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md). The rocksdb backend `.so` is downloaded by the Ansible role from the matching upstream `zenoh-backend-rocksdb` 1.9.0 release and bind-mounted via the host plugin dir — same pattern as `ops/ansible/roles/goat-zenoh/`. Bind `:7447` on `0.0.0.0` (intra-host SG gate only). Mesh-IP dial for the PEER router.
 2. Render a small `zenoh-config.json5` from a Jinja template with each host's OWN mesh IP for `listen.endpoints` + the PEER's mesh IP in `connect.endpoints`. Router-to-router peer topology, one-hop federation.
 3. Deploy to both hadev hosts via SSM (source-push + docker compose up — same pattern as `ops/wave3/scripts/start-soak.sh`).
 4. Verify `zenohd` process listening on 7447 each side; verify peer establishes (log line `New peer link` or similar).

@@ -64,8 +64,7 @@
       # default is already JWT (set at the issuer level in the hydra
       # role), but explicit-per-client is belt-and-braces.
       access_token_strategy: jwt
-      # Token lifespans inherit Hydra's defaults (8h/7d/1h per
-      # operator-idp-hydra defaults).
+      # Token lifespans inherit Hydra's defaults.
       audience:
         - "{{ grafana_oidc_client_id }}"
   no_log: true

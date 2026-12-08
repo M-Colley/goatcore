@@ -9,7 +9,7 @@
 #
 # Required env vars:
 #   - operator_idp_grafana_client_secret  (32+ chars; FRESH per site)
-#   - operator_idp_hydra_admin_host_port  (defined by operator-idp-hydra)
+#   - operator_idp_hydra_admin_host_port  (optional; defaults to 4447 below)
 
 grafana_oidc_client_id: "grafana"
 grafana_oidc_client_name: "Grafana ({{ site_id }})"
@@ -19,9 +19,8 @@ grafana_oidc_client_name: "Grafana ({{ site_id }})"
 grafana_oidc_client_metadata: {}
 
 # Issuer + redirect URI built from operator-IdP base. Issuer is rendered
-# by Hydra at oauth2.ops.<site> (the obs-traefik route for Hydra). The
-# Grafana redirect URI is dashboard.obs.<site> -- the new mesh hostname
-# we add to obs_traefik_routes for Grafana itself.
+# by Hydra at oauth2.ops.<site>. The Grafana redirect URI is
+# grafana.<site>.<zone>.
 grafana_oidc_issuer_url: "https://oauth2.ops.{{ site_id }}.{{ site_dns_zone }}"
 grafana_oidc_redirect_uri: "https://grafana.{{ site_id }}.{{ site_dns_zone }}/login/generic_oauth"
 

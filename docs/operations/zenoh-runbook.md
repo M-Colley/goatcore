@@ -1,6 +1,6 @@
 # Zenoh Runbook
 
-Operational procedures for the Phase 2 Zenoh pilot. Design doc: `docs/design/zenoh-data-fabric.md`. Implementation tracker: `docs/project/zenoh-implementation.md`.
+Operational procedures for the Phase 2 Zenoh pilot. Status: the pilot's Ansible role (`roles/zenoh`) and its `integdev-bootstrap.yml` play are no longer in the tree; a goatnet's router is `roles/goat-zenoh`, deployed by `zenoh-deploy.yml` ([design doc](../design/zenoh-data-fabric.md), "Which role deploys a goatnet's router"). Design doc: `docs/design/zenoh-data-fabric.md`. Implementation tracker: `docs/project/zenoh-implementation.md`.
 
 > **Scope:** two-router federated pair on integdev (EC2 <cloud-region-1-notional>), running upstream `eclipse/zenoh:1.9.0` pinned by content digest per [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (supersedes ADR 0708). The rocksdb storage backend `.so` is downloaded from the matching upstream `eclipse-zenoh/zenoh-backend-rocksdb` 1.9.0 release (SHA256-pinned per arch) and bind-mounted into the container via the host plugin dir — see F-139. Data flows: gatewatch status events + synthetic load from ops/zenoh/loadgen/. Additive to the existing HTTP gatewatch API — never replaces it in Phase 2. Not for production tactical data until Phase 3 gate passes.
 
@@ -15,11 +15,9 @@ Operational procedures for the Phase 2 Zenoh pilot. Design doc: `docs/design/zen
 | Container | `zenoh-router` (docker compose, `restart: unless-stopped`) |
 | Listen endpoint | `tcp/0.0.0.0:7447` |
 | Metrics | `:8088/metrics` (REST plugin) |
-| Config template | `ops/ansible/roles/zenoh/templates/config.json5.j2` |
 | Config on host | `/etc/zenoh/config.json5` |
 | Storage | `/var/lib/zenoh/rocksdb/` (7-day TTL, `ops/**`) |
 | Plugin dir | `/opt/zenoh/plugins/` (host bind-mount; carries the rocksdb backend `.so`) |
-| Ansible role | `ops/ansible/roles/zenoh/` |
 | Deploy via | `ops/ansible/integdev-bootstrap.yml` Phase 7 |
 | Logs | `docker logs zenoh-router -f` |
 
@@ -38,8 +36,8 @@ OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES aws-vault exec legacy --no-session -- \
 
 Phase 7 of the bootstrap:
 1. Creates `/etc/zenoh/`, `/opt/zenoh/plugins/`, `/var/lib/zenoh/rocksdb/` on each host
-2. Renders `/etc/zenoh/config.json5` from `ops/ansible/roles/zenoh/templates/config.json5.j2`
-3. Renders `/opt/zenoh/docker-compose.yml` from `ops/ansible/roles/zenoh/templates/docker-compose.yml.j2`
+2. Renders `/etc/zenoh/config.json5`
+3. Renders `/opt/zenoh/docker-compose.yml`
 4. Runs `docker compose up -d`, waits for health endpoint
 
 **Verify after deploy:**
@@ -69,7 +67,7 @@ Refresh runs only drift-prone roles (observability, admit-audit, Zenoh) plus the
 
 ## Upgrade
 
-1. Bump `zenoh_image` (image digest pin) AND `zenoh_rocksdb_backend_*` (version + per-arch SHA256s) in `ops/ansible/roles/zenoh/defaults/main.yml` in lockstep — see [`docs/design/zenoh-version-pinning.md`](../design/zenoh-version-pinning.md) §"Bumping zenoh" for the resolver commands.
+1. Bump `zenoh_image` (image digest pin) AND `zenoh_rocksdb_backend_*` (version + per-arch SHA256s) in the router role's defaults in lockstep — see [`docs/design/zenoh-version-pinning.md`](../design/zenoh-version-pinning.md) §"Bumping zenoh" for the resolver commands.
 2. Re-run `integdev-bootstrap.yml` (Phase 7 is idempotent — pulls new image, downloads + verifies new backend `.so`, recreates container).
 3. Verify: `docker logs zenoh-router | grep version`, metrics endpoint responds, `storage_manager: Spawning volume 'rocksdb' with backend 'rocksdb'` log line present.
 
@@ -209,6 +207,6 @@ At the end of Phase 2, answer these three questions with pilot data before Phase
 
 - Design: `docs/design/zenoh-data-fabric.md`
 - Work tracking: `docs/project/implementation-plan.md` Block 11
-- Ansible role: `ops/ansible/roles/zenoh/`
+- Ansible role: `ops/ansible/roles/goat-zenoh/`
 - Plugin source: `zenoh-plugins/` (Cargo workspace)
 - Upstream: https://zenoh.io/docs

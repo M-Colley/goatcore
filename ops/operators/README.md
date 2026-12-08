@@ -229,7 +229,7 @@ before any mint hits a backend. The schema enforces:
 - `netbird.role` ∈ `{bootstrap, admin, operator, peer}` ([per setup-key-rotation.md](../../docs/operations/setup-key-rotation.md))
 - `netbird.auto_groups[]` ⊆ mesh-ACL taxonomy suffixes (per mesh-acl.md §"Group taxonomy")
 - `ory_site.groups[]` ⊆ same set as above
-- `ory_idp.groups[]` ⊆ operator-IdP 13-value enum ([per ops/ansible/roles/operator-idp-kratos/templates/identity-schema.json.j2](../ansible/roles/operator-idp-kratos/templates/identity-schema.json.j2))
+- `ory_idp.groups[]` ⊆ operator-IdP 13-value enum ([per the manifest schema](schema/operator-manifest.schema.json), `ory_idp.groups.items.enum`)
 - `zenoh.trial.vendor` matches `^[a-z0-9-]{1,32}$` ([per add-vendor.sh regex](../ansible/roles/goat-zenoh/files/add-vendor.sh))
 - `zenoh.prod.role` ∈ the role enum in the schema ([per ADR 0844](../../docs/adr/0844-zenoh-deployment-topology-and-acl-v1.md))
 - Plus the structural invariants listed in §"Canonical shapes" above.

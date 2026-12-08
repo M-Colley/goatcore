@@ -553,8 +553,6 @@ FLOOR_SITES = [
      {"portal_db_container": "PG", "portal_pg_env": {"path": "ENVF"}}),
     ("ops/ansible/roles/admit-audit/tasks/pg-role.yml",
      "The Postgres server takes the session options the grant starts with", {"admit_audit_pg_env": {"path": "ENVF"}}),
-    ("ops/ansible/roles/operator-idp-postgres/tasks/main.yml",
-     "The Postgres server takes the session options the smoke starts with", {"operator_idp_pg_container_name": "PG"}),
     ("ops/ansible/roles/postgres-encoding-migrate/tasks/preflight.yml",
      "preflight | the Postgres server takes the session options the run starts with", {"_pem_c": "PG", "_pem_psql": "PEM"}),
     ("ops/ansible/roles/postgres-encoding-migrate/tasks/rollback.yml",
@@ -589,15 +587,6 @@ def g_touched_once():
         results.append((f"{path}: floor include runs", "PASS" if ok else "FAIL", f"rc {r.returncode} {r.stdout.strip()}"))
         print(f"  {'ok  ' if ok else 'FAIL'} {path}: floor include's psql: rc {r.returncode} "
               f"{(r.stdout.strip() or r.stderr.strip())[:120]!r}", flush=True)
-    # operator-idp-postgres smoke, the app user being the store login here
-    psql(PG, f"CREATE DATABASE kratos OWNER {login}")
-    argv = argv_of("ops/ansible/roles/operator-idp-postgres/tasks/main.yml", "Smoke — verify operator_idp app user can connect",
-                   {"operator_idp_pg_env": {"path": envf}, "operator_idp_pg_container_name": PG,
-                    "operator_idp_pg_app_user": login}, PG)
-    r = sh(argv)
-    ok = r.returncode == 0 and r.stdout.strip() == "1"
-    results.append(("operator-idp-postgres smoke", "PASS" if ok else "FAIL", f"rc {r.returncode}"))
-    print(f"  {'ok  ' if ok else 'FAIL'} operator-idp-postgres smoke: rc {r.returncode} {(r.stdout.strip() or r.stderr.strip())[:120]!r}")
     # herd-audit-forward.sh: an empty audit table in a database the login owns
     psql(PG, f"CREATE DATABASE herd_db OWNER {login}")
     create_login_objects(PG, "herd_db", login)

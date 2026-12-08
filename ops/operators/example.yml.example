@@ -57,7 +57,7 @@ ory_site:
 
 # Ory operator-IdP Kratos identity (obs / utility services on Orin-C).
 # Groups must be from the strict 13-value enum at
-# ops/ansible/roles/operator-idp-kratos/templates/identity-schema.json.j2.
+# ops/operators/schema/operator-manifest.schema.json (ory_idp.groups.items.enum).
 ory_idp:
   enabled: true
   sites:
