@@ -109,6 +109,7 @@ administrator, or anything that holds a key or a signing right. Everything else 
 | Privileged | a person authorized to sponsor at `iam-admin` or above | `vendors.sponsor_max_tier` (`ops/goat-zenoh-portal/internal/registry/schema.sql:68`), tier ranks in `ops/goat-id-console/web/static/admin/onboard-intake-form.json` (`iam-admin` 3, `platform-admin` 4) |
 | Privileged | a NetBird user whose `users.role` is `admin` or `owner` | NetBird `users.role` |
 | Privileged | a person on `goatnet_rebuild_approvers`, or holding an operator key | the goatnet's configuration |
+| Privileged | a person who can write the hub's overrides (ADR 1205 D2 to D4): a directive is a row any session in the hub's `netbird` database can insert, and no grant on main narrows it (`actor` defaults to `current_user`, `ops/postgres/spock/hub-authority/netbird.sql:40`), so this is everyone with a shell on the hub's management host | the hub management host's `authorized_keys`, which `ops/ansible/platform-admin-ssh-keys.yml` manages |
 | Privileged | a machine whose class is `PLATFORM` or `infra`, the classes that run the goatnet's own services | `slots.node_class` (`schema.sql:318`) |
 | Routine | every other person and machine | — |
 

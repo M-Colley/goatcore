@@ -45,7 +45,7 @@ only its owner is recorded, and the owner can move.
   statement that sets `owner_site`. The stamp is not `ENABLE ALWAYS`, so it fires only for an insert made in
   the default replication role, which is how Kratos creates an identity. Every re-insert of an existing
   identity runs with `session_replication_role = replica`: `goat_identity_reissue` sets it
-  (`revocation-guard/kratos.sql:607`) before it deletes and re-inserts the row (`:619-620`), and both
+  (`revocation-guard/kratos.sql:606`) before it deletes and re-inserts the row (`:619-620`), and both
   re-issue paths go through it, the owner's resave (`:596`) and the owner's re-assert after heal
   (`hub-authority/kratos.sql:1157`). A re-issue at a new owner therefore carries `created_site` in the
   copied row and the stamp does not run. Any later path that re-inserts an identity must run the same way;
@@ -91,8 +91,9 @@ which machines belong to which site.
 
 - **Writer:** an `AFTER INSERT` trigger on `public.peers`. NetBird inserts the row when a device logs in
   with a setup key (row N19 of the write inventory). The trigger inserts `(NEW.id, NEW.account_id,
-  goat_local_site())` and does nothing where `goat_local_site()` is null (a goatnet of one site). It
-  follows `goat_setup_key_used_record`, the trigger that already counts a site's enrolments from a key
+  goat_local_site())` and does nothing where `goat_local_site()` is null (a goatnet of one site). It is
+  a plain trigger, not `ENABLE ALWAYS`, so it fires only at the site where NetBird inserted the peer and
+  not when Spock applies that insert elsewhere. It follows `goat_setup_key_used_record`, the trigger that already counts a site's enrolments from a key
   (`ops/postgres/spock/network-serial/netbird.sql:118`), and goes in the same file. `spock-mesh-peering`
   installs that file (`ops/ansible/roles/spock-mesh-peering/defaults/main.yml:426`).
 - **Kept:** an `ENABLE ALWAYS` trigger refuses any `UPDATE` of the table, as
@@ -129,7 +130,8 @@ most, the date of each person's latest login there, and that small row is replic
   ```
 
 - **Writer:** an `AFTER INSERT` trigger on `public.sessions` upserts `(NEW.identity_id, goat_this_site(),
-  NEW.issued_at::date)`, and updates only when the new date is later. It returns without writing when
+  NEW.issued_at::date)`, and updates only when the new date is later. It is a plain trigger, not
+  `ENABLE ALWAYS`, so it fires only at the site where the person logged in. It returns without writing when
   `goat_local_node()` is NULL, as `goat_owner_stamp` does: on a one-site goatnet `goat_this_site()` is NULL
   (`hub-authority/kratos.sql:348`), and a NULL `site` would fail the insert and with it the login. There
   the reader takes the site's own `sessions`, which hold every login. The build's test logs in on a
