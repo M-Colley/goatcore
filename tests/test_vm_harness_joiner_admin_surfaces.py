@@ -99,8 +99,62 @@ class AdminSurfacesAtTheJoiningSite(unittest.TestCase):
 
     def test_the_flag_is_declared_only_with_write_classes(self):
         self.assertTrue([l for l in write_classes_block() if "zz-vm-admin-surfaces.yml" in l])
-        outside = [l for l in lines() if "zz-vm-admin-surfaces.yml" in l and l not in write_classes_block()]
+        guarded = write_classes_block() + founder_block()
+        outside = [l for l in lines() if "zz-vm-admin-surfaces.yml" in l and l not in guarded]
         self.assertFalse([l for l in outside if not l.lstrip().startswith("#")])
+
+
+def founder_block():
+    """The `if` block in which the founding site goes live with its onboard runner."""
+    ls = lines()
+    at = next(i for i, l in enumerate(ls) if l.lstrip().startswith("step founder-host-goat "))
+    start = max(i for i in range(at) if ls[i].lstrip().startswith("if "))
+    end = next(i for i in range(at, len(ls)) if ls[i].strip() == "fi")
+    return ls[start:end + 1]
+
+
+def founder_flag_step(net="zagros"):
+    line = next(l for l in founder_block() if "zz-vm-admin-surfaces.yml" in l and "on_laptop" in l)
+    cmd = re.search(r'on_laptop "cd ~/goatcore/ops/ansible/group_vars && (.*?)" \|\|', line).group(1)
+    return cmd.replace("${NET}", net).replace("\\$", "$").replace('\\"', '"')
+
+
+class TheFounderGoesLiveWithItsRunner(unittest.TestCase):
+    """The drill admits a person at each site; an approval at the founder is minted by the
+    founder's own runner, which the role keeps down until onboard_runner_enabled is set."""
+
+    def test_the_block_runs_only_with_write_classes_and_a_joining_site(self):
+        head = founder_block()[0]
+        self.assertIn('[ -n "$WRITE_CLASSES" ]', head)
+        self.assertIn('[ -n "$JSITE" ]', head)
+
+    def test_the_flag_is_written_to_the_founders_own_file(self):
+        with tempfile.TemporaryDirectory() as d:
+            (Path(d) / "zagros_hosts").mkdir()
+            p = subprocess.run(["bash", "-c", founder_flag_step()], cwd=d, capture_output=True, text=True, timeout=30)
+            self.assertEqual(p.returncode, 0, p.stderr)
+            got = yaml.safe_load((Path(d) / "zagros_hosts/zz-vm-admin-surfaces.yml").read_text())
+            self.assertEqual(got, {"onboard_runner_enabled": True})
+
+    def test_goat_reaches_the_founders_core_and_runs_there(self):
+        line = next(l for l in founder_block() if l.lstrip().startswith("step founder-host-goat "))
+        self.assertIn("ubuntu@10.88.0.2", line)
+        self.assertIn("sudo tee /usr/local/bin/goat", line)
+        self.assertIn("/usr/local/bin/goat --version", line)
+
+    def test_standup_phase_12_deploys_it_after_the_console_and_before_the_join(self):
+        ls = [l.lstrip() for l in lines()]
+        def first(prefix):
+            return next(i for i, l in enumerate(ls) if prefix in l)
+        console, goat, flag, runner = (first("step console-hub "), first("step founder-host-goat "),
+                                       first("${NET}_hosts/zz-vm-admin-surfaces.yml"),
+                                       first("step founder-onboard-runner "))
+        join = first('step "join-$n"')
+        self.assertLess(console, goat)
+        self.assertLess(goat, flag)
+        self.assertLess(flag, runner)
+        self.assertLess(runner, join)
+        self.assertIn("standup $NET$SITEARG$MODEARG --from 12 --to 12", ls[runner])
 
 
 class HostGoatAtTheJoiningSite(unittest.TestCase):

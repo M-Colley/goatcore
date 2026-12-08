@@ -202,9 +202,10 @@
 # which every host of the goatnet reads, so join-node builds the joining site's admin surfaces
 # (gate rows I3 and I4). Whether a class may be opened is the gate G3 record's
 # (ops/ansible/files/island-write-class-g3.json): join-node refuses one it has not
-# passed (GB-475), and the harness leaves that record as it is. The joining site
-# also declares its onboard runner (onboard_runner_enabled), and the laptop installs
-# its own goat on the joining site's node, which the runner bind-mounts.
+# passed (GB-475), and the harness leaves that record as it is. Each site declares
+# its onboard runner (onboard_runner_enabled), the founder's after its console with
+# standup phase 12 again, and the laptop installs its own goat on each site's core
+# node, which the runner bind-mounts.
 #
 # Needs Linux, qemu, KVM (emulation is refused: it would show nothing in the time),
 # about 14 GB of memory. No root. Exit 0: every phase that ran passed; 1: one did
@@ -1229,8 +1230,8 @@ EOF
       on_laptop "cd ~/goatcore/ops/ansible/group_vars && grep -q '^island_write_classes:' all.yml && sed 's/^island_write_classes:.*/island_write_classes: [$WRITE_CLASSES]/' all.yml > all.yml.next && mv all.yml.next all.yml"
       DECLS+=("island_write_classes: [$WRITE_CLASSES] in group_vars/all.yml (its one island_write_classes line), read by every host of the goatnet: the goatnet opens those write classes, so join-node builds the joining site's admin surfaces; the gate G3 record decides whether each may open (GB-475)")
       # The joining site declares its onboard runner, which the founder's copied
-      # group_vars leave off (its role's default), in a file of its own, so the
-      # founder's site is unchanged. The runner needs a goat on its host: host-goat,
+      # group_vars leave off (its role's default), in a file of its own. The founder's
+      # own runner is declared after its console, below (founder-onboard-runner). The runner needs a goat on its host: host-goat,
       # before join-node, installs the laptop's.
       on_laptop "cd ~/goatcore/ops/ansible/group_vars && printf 'onboard_runner_enabled: true\n' > $JG/zz-vm-admin-surfaces.yml"
       DECLS+=("onboard_runner_enabled: true at $JSITE (group_vars/$JG/zz-vm-admin-surfaces.yml): the joining site declares its onboard runner, which join-node builds with a write class open")
@@ -1413,6 +1414,20 @@ EOF
   if [ -z "$STOPPED" ] && [ -n "$WRITE_CLASSES" ] && [ -n "$JSITE" ]; then
     step host-goat "test -x \$HOME/.local/bin/goat && ssh -o BatchMode=yes -o ConnectTimeout=10 $(host_user $NODE_N)@$NODE_ADDR \"sudo tee /usr/local/bin/goat >/dev/null && sudo chmod 0755 /usr/local/bin/goat\" < \$HOME/.local/bin/goat && ssh -n -o BatchMode=yes -o ConnectTimeout=10 $(host_user $NODE_N)@$NODE_ADDR \"/usr/local/bin/goat --version\"" || STOPPED="installing the laptop's goat on $NODE"
     STAND_INS+=("the served goat at $JSITE, which the onboard runner bind-mounts: a goatnet serves it from goat-get or pins a release; the laptop installs its own goat (~/.local/bin/goat, built from this checkout) at /usr/local/bin/goat on $NODE, offline")
+  fi
+  # The founding site goes live with its onboard runner too: the drill admits a person at
+  # each site, and an approval at the founder is minted by the founder's runner. The role
+  # keeps the runner down until onboard_runner_enabled is set (its go-live gate, SAFETY in
+  # roles/onboard-runner/defaults/main.yml); the founder's copied group_vars leave it unset.
+  # As an operator going live: the laptop's goat on the founder's core (the runner
+  # bind-mounts it), the flag in a file of the founder's own, then standup phase 12 again,
+  # whose onboard-runner row deploys it. After the founder's console (console-hub above).
+  if [ -z "$STOPPED" ] && [ -n "$WRITE_CLASSES" ] && [ -n "$JSITE" ]; then
+    step founder-host-goat "test -x \$HOME/.local/bin/goat && ssh -o BatchMode=yes -o ConnectTimeout=10 ubuntu@10.88.0.2 \"sudo tee /usr/local/bin/goat >/dev/null && sudo chmod 0755 /usr/local/bin/goat\" < \$HOME/.local/bin/goat && ssh -n -o BatchMode=yes -o ConnectTimeout=10 ubuntu@10.88.0.2 \"/usr/local/bin/goat --version\"" || STOPPED="installing the laptop's goat on mgmt-$NET-01"
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible/group_vars && printf 'onboard_runner_enabled: true\n' > ${NET}_hosts/zz-vm-admin-surfaces.yml" || STOPPED="declaring the founder's onboard runner"
+    [ -n "$STOPPED" ] || step founder-onboard-runner "goatbuilder -v --offline standup $NET$SITEARG$MODEARG --from 12 --to 12 --ack vm-founder --yes" || STOPPED="the founder's onboard runner (standup phase 12)"
+    DECLS+=("onboard_runner_enabled: true at $NET (group_vars/${NET}_hosts/zz-vm-admin-surfaces.yml), then standup phase 12 again: the founding site goes live with its onboard runner, which mints the approvals made at its console")
+    STAND_INS+=("the served goat at $NET, which its onboard runner bind-mounts: the laptop installs its own goat at /usr/local/bin/goat on mgmt-$NET-01, offline")
   fi
   [ -n "$STOPPED" ] || for n in $(seq 1 "$LAST"); do
     [ "$CLASS:$n" != phone:2 ] || continue

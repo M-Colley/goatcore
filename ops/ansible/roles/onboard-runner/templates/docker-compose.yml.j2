@@ -43,6 +43,13 @@ services:
     env_file: [.env]
     environment:
       HOME: /home/runner
+{% if onboard_runner_goatnet_root | length > 0 %}
+      # The runner's own Go client (the NetBird management API preflight before any
+      # claim, and the live-peer check) reads extra roots from SSL_CERT_DIR: the
+      # goatnet's root sits in the mounted file's directory. Without it the preflight
+      # fails x509 "unknown authority" and every approved proposal stays approved.
+      SSL_CERT_DIR: "/etc/ssl/certs:{{ onboard_runner_goatnet_root_container | dirname }}"
+{% endif %}
       # The Go runner's portal contract endpoint AND the goat profile's
       # portal_endpoint (materialized by the entrypoint) — one value.
       PORTAL_URL: "{{ onboard_runner_portal_internal_url }}"

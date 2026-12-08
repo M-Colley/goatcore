@@ -2,9 +2,10 @@
 """The onboard runner trusts the goatnet's own root where its management API serves it.
 
 A LAN goatnet's NetBird management API serves a certificate from the goatnet's
-own CA (dashboard_cert_delivery_mode file). The runner's curl and its goat trust
-only public roots, so without the root every mint fails at GET /api/groups
-(curl rc 60). The goatnet's CA is its founder's: a joining site uses the root of
+own CA (dashboard_cert_delivery_mode file). The runner's curl, its goat and its
+own Go client trust only public roots, so without the root every mint fails at
+GET /api/groups (curl rc 60), and the runner's preflight before a claim fails
+x509 "unknown authority", leaving every approved proposal approved. The goatnet's CA is its founder's: a joining site uses the root of
 join_founder_site. Where the API serves a publicly trusted certificate (ACME, or
 netbird_api_ca: public) the runner gets no root. Renders the role's defaults and
 compose template with ansible-playbook."""
@@ -87,6 +88,9 @@ class TheRunnerTrustsTheGoatnetRoot(unittest.TestCase):
         self.assertIn('cp /etc/goat/goatnet-root.pem "$$d/ca-roots.pem"', svc["entrypoint"][2])
         self.assertIn("--cacert /etc/goat/goatnet-root.pem https://netbird.zagros.example.org/api/groups",
                       svc["healthcheck"]["test"][1])
+        # The runner's own Go client verifies the API before any claim: it reads the
+        # root's directory from SSL_CERT_DIR, beside the public roots.
+        self.assertEqual(svc["environment"]["SSL_CERT_DIR"], "/etc/ssl/certs:/etc/goat")
 
     def test_a_joining_site_uses_its_founders_root(self):
         root, _ = rendered(site_id="beta", join_founder_site="zagros")
@@ -101,6 +105,7 @@ class TheRunnerTrustsTheGoatnetRoot(unittest.TestCase):
                 self.assertNotIn("entrypoint", svc)
                 self.assertFalse([v for v in svc["volumes"] if "goatnet-root" in v])
                 self.assertNotIn("--cacert", svc["healthcheck"]["test"][1])
+                self.assertNotIn("SSL_CERT_DIR", svc["environment"])
 
     def test_the_wrapper_hands_over_to_the_images_own_entrypoint(self):
         _, compose = rendered(site_id="zagros")
