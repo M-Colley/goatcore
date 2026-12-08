@@ -69,12 +69,6 @@ class Images(unittest.TestCase):
         self.assertNotIn("pause", v["herd_connector_image"])
         self.assertTrue(v["herd_connector_enabled"])
 
-    def test_the_founder_legs_stand_in_keeps_its_own_goatstuff_commit(self):
-        # The founder leg reads these two by sed; it has no console stub.
-        self.assertRegex(var("STAND_IN_GOATSTUFF_REF"), r"^[0-9a-f]{40}$")
-        self.assertNotEqual(var("STAND_IN_GOATSTUFF_REF"), var("GOATSTUFF_REF"))
-        self.assertRegex(var("STAND_IN_IMAGE"), r"^registry\.k8s\.io/pause:[^@]+@sha256:[0-9a-f]{64}$")
-
 
 class RoleInputs(unittest.TestCase):
     def test_the_connector_dials_the_stub_and_accepts_it_by_its_spiffe_id(self):

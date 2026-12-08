@@ -11,12 +11,6 @@ GOATSTUFF_REPO="${GOATSTUFF_REPO:-https://github.com/usareur-af/goatstuff}"
 GOATSTUFF_REF=673e60b5219b2ea0047e30f8196bb9cbec5afb8f
 CONNECTOR_IMAGE="ghcr.io/usareur-af/herd-connector:sha-673e60b@sha256:16a3f63624b300b8b0caf7f2a963848ba03203e552dedaae914b9d88fff3ecfa"
 STUB_IMAGE="ghcr.io/usareur-af/herd-console-stub:sha-673e60b@sha256:71b45f7b87d8e4aef5f0de1238f7fa9684b5b0a5166cc231735c7e9257574cd0"
-# founder.sh's network-jump leg has no console stub and puts placeholder SPIFFE
-# files on its machine, on which the connector stops, so it runs the pause image
-# in the connector's place, with goatstuff's play and role at the commit before
-# the role required the console's SPIFFE ID, the SSH key and known_hosts.
-STAND_IN_GOATSTUFF_REF=f878cab5cb20d541d1c13baf462ee632980fb1e4
-STAND_IN_IMAGE="registry.k8s.io/pause:3.10@sha256:ee6521f290b2168b6e0935a181d4cff9be1ac3f505666ef0e3c98fae8199917a"
 CONSOLE_ID=spiffe://zagros.example.org/herd/console
 CONNECTOR_ID=spiffe://zagros.example.org/herd/connector/zagros
 # The stub's container name is the console's and the device's host name.
@@ -79,51 +73,13 @@ type_play() {
   bash -c "$cmd"
 }
 
-# stub_material: the stub writes a test CA, the console's and the connector's
-# SVIDs, the device's host key and known_hosts line and the connector's SSH key;
-# the connector's are put where the role reads them, readable by its user only.
-stub_material() {
-  vm_ssh "sudo sh -eu" <<VM
-mkdir -p /var/lib/herd-console-stub /run/spiffe /etc/herd-connector
-chown 65532:65532 /var/lib/herd-console-stub
-docker run --rm -v /var/lib/herd-console-stub:/m "$STUB_IMAGE" gen -dir /m \
-  -console-id $CONSOLE_ID -connector-id $CONNECTOR_ID -target $STUB:2222
-cd /var/lib/herd-console-stub
-install -o 65532 -g 65532 -m 0644 cert.pem /run/spiffe/cert.pem
-install -o 65532 -g 65532 -m 0600 key.pem /run/spiffe/key.pem
-install -o 65532 -g 65532 -m 0644 bundle.pem /run/spiffe/spire-bundle.pem
-install -o 65532 -g 65532 -m 0600 ssh_key /etc/herd-connector/ssh_key
-install -o 65532 -g 65532 -m 0644 known_hosts /etc/herd-connector/known_hosts
-VM
-}
-
-# console_stub: the stub on the connector's container network serves the console
-# and the device, waits for the connector's hello, and checks a shell round trip,
-# a session the device closes and an unsupported mode refused.
-console_stub() {
-  vm_ssh "sudo sh -eu" <<VM
-net=\$(docker inspect -f '{{range \$k, \$v := .NetworkSettings.Networks}}{{\$k}}{{end}}' herd-connector)
-docker run --rm --name $STUB --network "\$net" -v /var/lib/herd-console-stub:/m:ro "$STUB_IMAGE" run -dir /m \
-  -connector-id $CONNECTOR_ID -listen :8443 -target-listen :2222 -target $STUB:2222 -timeout 2m
-VM
-}
-
-# other_host_key: known_hosts declares another key for the device, and the
-# connector is restarted to read it.
-other_host_key() {
-  vm_ssh "sudo sh -eu" <<VM
-rm -f /tmp/other-host-key /tmp/other-host-key.pub
-ssh-keygen -q -t ed25519 -N '' -f /tmp/other-host-key
-printf '[$STUB]:2222 %s\n' "\$(cut -d' ' -f1,2 /tmp/other-host-key.pub)" > /etc/herd-connector/known_hosts
-docker restart herd-connector >/dev/null
-VM
-}
-declared_host_key() {
-  vm_ssh "sudo sh -eu" <<VM
-install -o 65532 -g 65532 -m 0644 /var/lib/herd-console-stub/known_hosts /etc/herd-connector/known_hosts
-docker restart herd-connector >/dev/null
-VM
-}
+# The stub's scripts are herd-stub.sh's, which founder.sh's network-jump leg runs too.
+# shellcheck source=ops/e2e/vm/herd-stub.sh
+. "$(dirname "${BASH_SOURCE[0]}")/../herd-stub.sh"
+stub_material() { herd_stub_material "$STUB_IMAGE" "$CONSOLE_ID" "$CONNECTOR_ID" "$STUB" | vm_ssh "sudo sh -eu"; }
+console_stub() { herd_stub_run "$STUB_IMAGE" "$CONNECTOR_ID" "$STUB" | vm_ssh "sudo sh -eu"; }
+other_host_key() { herd_stub_other_host_key "$STUB" | vm_ssh "sudo sh -eu"; }
+declared_host_key() { herd_stub_declared_host_key | vm_ssh "sudo sh -eu"; }
 host_key_mismatch() {
   local rc=0
   other_host_key

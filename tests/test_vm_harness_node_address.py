@@ -154,7 +154,7 @@ class NodeAddress(unittest.TestCase):
         self.assertEqual(p.stdout.split(), ["ubuntu", "ubuntu", "goatnet", "ubuntu"])
         self.assertIn('$(host_user "$h")@10.88.0.$h', self.src)
         for s in ("ansible_host=$TP_ADDR ansible_user=$TP_USER", "ansible_host=$NJ_ADDR ansible_user=$NJ_USER",
-                  "ssh -o BatchMode=yes -o ConnectTimeout=10 $TP_USER@$TP_ADDR", "ssh -o BatchMode=yes $NJ_USER@$NJ_ADDR",
+                  "ssh -o BatchMode=yes -o ConnectTimeout=10 $TP_USER@$TP_ADDR", "ssh -o BatchMode=yes -o ConnectTimeout=10 $NJ_USER@$NJ_ADDR",
                   "platform_family: $TP_FAMILY", "platform_family: $NJ_FAMILY"):
             self.assertIn(s, self.src)
         self.assertNotIn("ubuntu@$TP_ADDR", self.src)
