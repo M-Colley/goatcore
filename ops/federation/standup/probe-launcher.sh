@@ -38,7 +38,8 @@
 #                     trusts the far edge by)
 #   FED_PL_PORT       the first REST port; agreed, forged, impersonate take +0, +1, +2
 #   FED_PL_IMAGE      the probe's image, a reference pinned by digest (goatbuilder gives
-#                     the edge's own goat_zenoh_edge_image, its {{ ghcr_org }} filled); or
+#                     the edge's own goat_zenoh_edge_image, its {{ ghcr_org }} filled as
+#                     the edge play fills it, from group_vars ghcr_org); or
 #   FED_PL_PINS       the edge host's group_vars pins.yml: its zenoh_router_image, pinned
 #                     by digest, is the probe's image
 #   FED_PL_TEMPLATE   the probe's zenoh config (default: probe.json5 beside this script)

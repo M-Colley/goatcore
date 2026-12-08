@@ -7,7 +7,7 @@ causes:
   - "our edge host is named by a host name, so the probe's REST address is not known (goat_federation_probe_rest_ip, or FED_PL_REST_IP)"
   - "the edge group has no host, or several, and goatbuilder.yaml declares no peerings[].hosts.edge, so the ssh target is not known (FED_PL_SSH, or FED_PL_LOCAL=1 on the edge host)"
   - "a file an earlier phase writes is not there: the agreement (phase 6), our outward leaf (phase 8), the partner's CA certificate or the rendered link (phase 9)"
-  - "our edge's goat_zenoh_edge_image is not rendered, or not pinned by digest (goatbuilder federate allocate renders it; FED_PL_IMAGE gives it)"
+  - "our edge's goat_zenoh_edge_image is not rendered, or not pinned by digest (goatbuilder federate allocate renders it; FED_PL_IMAGE gives it), or its {{ ghcr_org }} cannot be filled as the edge play fills it (ghcr_org in the edge group's group_vars, else group_vars/all.yml: a literal, or GHCR_ORG with that file's default)"
 fixes:
   - "set each value the message names, in the edge group's group_vars where it says or in the environment, then resume: goatbuilder federate <partner> --from 14"
   - "the partner's core name is their FED_CORE_CN, which their goatbuilder federate <us> --dry-run lists"

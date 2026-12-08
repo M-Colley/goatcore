@@ -1605,7 +1605,7 @@ export GB_UNDER_TEST=""
 # ops/federation-e2e/env, ops/federation-e2e/lib/gbrelease.sh
 export GB_VERSION=""
 
-# ops/ansible/group_vars/all.yml, ops/bootstrap/build-image-ec2.sh …
+# crates/goatbuilder/src/federate/probe_env.rs, ops/ansible/group_vars/all.yml …
 export GHCR_ORG=""
 
 # ops/scripts/external-service-finish.py, ops/scripts/repo-slug.sh

@@ -1538,6 +1538,27 @@ class AcceptanceRun(unittest.TestCase):
         self.assertIn({"kind": "forged", "status": "not started", "key_deleted_driver": "failed"},
                       [{k: r[k] for k in ("kind", "status", "key_deleted_driver") if k in r} for r in res])
 
+    def test_a_start_that_failed_shows_the_error_not_the_cleanup_report(self):
+        # A launcher whose docker run is refused ends with its cleanup report
+        # (KEY_DELETED=, KEY_DELETED_DRIVER=); the line that says why is the registry's.
+        fab = self.fabric.start()
+        launcher, state = self.launcher(fab)
+        with open(launcher) as f:
+            body = f.read()
+        failed = ("    [ \"$2\" = forged ] && { echo \"Unable to find image 'ghcr.io/o/zenoh@sha256:00' locally\"; "
+                  "echo 'docker: Error response from daemon: error from registry: denied'; echo denied; echo; "
+                  "echo \"Run 'docker run --help' for more information\"; "
+                  "echo KEY_DELETED=verified; echo KEY_DELETED_DRIVER=verified; exit 125; }\n")
+        body = body.replace('  start)\n', '  start)\n' + failed, 1)
+        with open(launcher, "w") as f:
+            f.write(body)
+        rc, out = self.run_acceptance(
+            drop=["FED_PROBE_THEIRS_REST", "FED_PROBE_FORGED_REST", "FED_PROBE_IMPERSONATE_REST"],
+            extra={"FED_PROBE_LAUNCHER": launcher})
+        self.assertIn("probe forged did not start: docker: Error response from daemon: error from registry: "
+                      "denied (exit 125)", out)
+        self.assertNotIn("did not start: KEY_DELETED", out)
+
     def test_incomplete_cleanup_is_a_required_failure(self):
         fab = self.fabric.start()
         launcher, state = self.launcher(fab, stuck=True)

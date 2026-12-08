@@ -192,9 +192,11 @@ pub fn derive(
         String::new(),
     );
     if !given("FED_PL_PINS") {
-        let org = crate::settings::ghcr_org_with(repo, env);
+        let org = play_ghcr_org(repo, edge_group, env);
         put(&mut d, "FED_PL_IMAGE", edge_image(repo, edge_group, org.as_deref()), format!(
-            "goat_zenoh_edge_image in group_vars/{edge_group} (goatbuilder federate allocate renders it), pinned by digest"
+            "goat_zenoh_edge_image in group_vars/{edge_group} (goatbuilder federate allocate renders it), pinned by digest, \
+             its {{{{ ghcr_org }}}} filled as the edge play fills it: ghcr_org in group_vars/{edge_group}, else in group_vars/all \
+             (GHCR_ORG, else that file's default)"
         ));
     }
     d
@@ -251,6 +253,47 @@ fn edge_image(repo: &Path, edge_group: &str, ghcr_org: Option<&str>) -> Option<S
         image
     };
     digest_pinned(&image).then_some(image)
+}
+
+/// `ghcr_org` as the edge play has it, so the probes name the image the edge
+/// runs: the edge group's own `ghcr_org`, else group_vars/all's, the later file
+/// winning as Ansible merges them. A literal is itself; the one expression
+/// form a vars file gives it, `{{ lookup('env', 'GHCR_ORG') or '<default>' }}`,
+/// is that variable when set, else the default. Any other expression is not
+/// guessed at. Not goatbuilder.yaml's `repo.image_namespace`: that names where
+/// this project publishes its own images, which the edge play does not read.
+fn play_ghcr_org(
+    repo: &Path,
+    edge_group: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let mut files = super::preflight::group_files(repo, "all");
+    files.extend(super::preflight::group_files(repo, edge_group));
+    let mut found = None;
+    for f in files {
+        let Ok(text) = std::fs::read_to_string(&f) else {
+            continue;
+        };
+        let Ok(doc) = serde_yaml::from_str::<serde_yaml::Value>(&text) else {
+            continue;
+        };
+        if let Some(s) = doc.get("ghcr_org").and_then(|v| v.as_str()) {
+            found = Some(s.trim().to_string());
+        }
+    }
+    let value = found?;
+    if !value.contains("{{") {
+        return Some(value).filter(|v| !v.is_empty());
+    }
+    let re = regex::Regex::new(
+        r#"^\{\{\s*lookup\(\s*['"]env['"]\s*,\s*['"]([A-Za-z_][A-Za-z0-9_]*)['"]\s*\)\s*(?:or\s*['"]([^'"{}]*)['"]\s*)?\}\}$"#,
+    )
+    .expect("regex");
+    let c = re.captures(&value)?;
+    env(&c[1])
+        .filter(|v| !v.is_empty())
+        .or_else(|| c.get(2).map(|m| m.as_str().to_string()))
+        .filter(|v| !v.is_empty())
 }
 
 /// `<name>@sha256:<64 hex>`, the form probe-launcher.sh accepts.
@@ -335,6 +378,12 @@ mod tests {
         std::fs::write(
             gv.join("peering-deployment.yml"),
             format!("goat_zenoh_edge_image: \"{IMAGE}\"\n{edge_vars}"),
+        )
+        .unwrap();
+        // The checkout's own group_vars/all.yml, whose ghcr_org the edge play reads.
+        std::fs::copy(
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/ansible/group_vars/all.yml"),
+            repo.join("ops/ansible/group_vars/all.yml"),
         )
         .unwrap();
         let work = d.path().join("work");
@@ -538,6 +587,63 @@ mod tests {
         assert!(
             refused.contains("\n  FED_PL_FAR_IP: goat_peering_remote_link_ip"),
             "{refused}"
+        );
+    }
+
+    /// The image the probes name is the one the edge play pulled: its
+    /// `{{ ghcr_org }}` is group_vars' ghcr_org (GHCR_ORG, else that file's
+    /// default), never goatbuilder.yaml's `repo.image_namespace`, which a
+    /// tutorial's fixture sets to a namespace that holds no such image.
+    #[test]
+    fn the_probes_image_is_the_one_the_edge_play_pulls_not_the_projects_namespace() {
+        let (d, work) = standing("");
+        let repo = d.path().join("repo");
+        std::fs::create_dir_all(repo.join("ops/goatbuilder")).unwrap();
+        std::fs::write(
+            repo.join("ops/goatbuilder/goatbuilder.yaml"),
+            "repo:\n  image_namespace: ghcr.io/example-org\n",
+        )
+        .unwrap();
+        let image = |e: &dyn Fn(&str) -> Option<String>| {
+            let got = derive(
+                &repo,
+                &peering(Some(("192.0.2.20", Some("ubuntu")))),
+                &work,
+                "xab_edge",
+                Some("xaa"),
+                e,
+            );
+            get(&got, "FED_PL_IMAGE").map(String::from)
+        };
+        assert_eq!(
+            image(&env(&[])),
+            Some(IMAGE.replace("{{ ghcr_org }}", "usareur-af")),
+            "group_vars/all.yml's default, as the edge play has it"
+        );
+        assert_eq!(
+            image(&env(&[("GHCR_ORG", "elsewhere")])),
+            Some(IMAGE.replace("{{ ghcr_org }}", "elsewhere")),
+            "GHCR_ORG wins, as it does for the edge play"
+        );
+        std::fs::write(
+            repo.join("ops/ansible/group_vars/xab_edge/registry.yml"),
+            "ghcr_org: site-mirror\n",
+        )
+        .unwrap();
+        assert_eq!(
+            image(&env(&[("GHCR_ORG", "elsewhere")])),
+            Some(IMAGE.replace("{{ ghcr_org }}", "site-mirror")),
+            "the edge group's own ghcr_org is what its play reads"
+        );
+        std::fs::write(
+            repo.join("ops/ansible/group_vars/xab_edge/registry.yml"),
+            "ghcr_org: \"{{ some_other | default('x') }}\"\n",
+        )
+        .unwrap();
+        assert_eq!(
+            image(&env(&[])),
+            None,
+            "an expression it cannot read is not guessed"
         );
     }
 

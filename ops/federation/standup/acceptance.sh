@@ -1273,6 +1273,17 @@ if [ -n "${FED_PROBE_LAUNCHER_OURS:-}" ]; then
   fi
   OWN_PROBES=1
 fi
+# Why a launcher's start failed, as one line: the first line naming the error
+# (a docker or registry error, the launcher's own refusal), else its last line
+# that is not a KEY=value report. A launcher ends with KEY_DELETED= and
+# KEY_DELETED_DRIVER= lines, which say what was cleaned up, not what failed.
+start_failure() {
+  local rc=$1 out=$2 why line
+  why=$(printf '%s\n' "$out" | grep -Ev '^[A-Z][A-Z0-9_]*=|^[[:space:]]*$')
+  line=$(printf '%s\n' "$why" | grep -Ei 'error|denied|refused|fail|cannot|unauthori[sz]ed|not found|X-PROBE-[0-9]' | head -1)
+  [ -n "$line" ] || line=$(printf '%s\n' "$why" | tail -1)
+  printf '%s (exit %s)' "${line:-the launcher printed nothing}" "$rc"
+}
 if [ -n "$PROBE_CMD" ] && [ "$TRACE_MODE" != file ]; then
   mkdir -p "$PROBES_DIR"
   # An earlier run's manifest with resources not confirmed gone: clean them first.
@@ -1326,7 +1337,7 @@ if [ -n "$PROBE_CMD" ] && [ "$TRACE_MODE" != file ]; then
       probes_note "$kind" "unstarted-$kind" "not started" "$deadline" "" "$drv"; PROBES_STARTED=1
     fi
     if [ "$lrc" -ne 0 ] || [ -z "$h" ] || [ -z "$url" ]; then
-      echo "  probe $kind did not start: $(printf '%s' "$out" | tail -1)"
+      echo "  probe $kind did not start: $(start_failure "$lrc" "$out")"
       continue
     fi
     # Our own probes' zenoh ids are staged for the partner: a well-formed id or none.

@@ -309,7 +309,7 @@ address, or set `goat_federation_probe_rest_ip` to that address.
    | your edge host, reached over ssh with sudo (`FED_PL_SSH`) | `hosts.edge` and `hosts.user` of the peering, else the edge group's one inventory host |
    | the address the probes' REST ports bind to (`FED_PL_REST_IP`) | that host, when it is an IPv4 address; else `goat_federation_probe_rest_ip` in the edge group's group_vars |
    | the partner's link address (`FED_PL_FAR_IP`) | `goat_peering_remote_link_ip`, which phase 9 rendered |
-   | the probes' image (`FED_PL_IMAGE`) | your edge's `goat_zenoh_edge_image`, pinned by digest |
+   | the probes' image (`FED_PL_IMAGE`) | your edge's `goat_zenoh_edge_image`, pinned by digest, its `{{ ghcr_org }}` filled as the edge play fills it: the edge group's own `ghcr_org`, else the one in `ops/ansible/group_vars/all.yml` (`GHCR_ORG`, else `usareur-af`); never `repo.image_namespace`. It is the image your edge runs |
    | your CA's issued-certificates record (`FED_PROBE_ISSUED_RECORD`) | `goat_federation_probe_issued_record`, else `issued-leaves.jsonl` beside your CA's state (`<state_dir>/<site>-ca/`) |
    | the partner's core's name (`FED_PROBE_PARTNER_CORE_CN`) | `goat_federation_partner_core_cn` in the edge group's group_vars: never derived |
 
