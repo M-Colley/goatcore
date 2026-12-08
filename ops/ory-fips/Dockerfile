@@ -38,6 +38,12 @@
 # offering SecP256r1MLKEM768 ends on it on all four ports, and a P-256-only
 # client still connects. The probe asserts both.
 
+# Database password (dsn_password.go, compiled into each main package): in
+# FIPS mode both programs refuse to start when the Postgres password in DSN is
+# shorter than 14 bytes. SCRAM-SHA-256 uses it as an HMAC key, and the module
+# approves HMAC keys of 112 bits or more; without the check Kratos panics in
+# crypto/hmac at its first connection and Hydra goes ahead outside approved use.
+
 # Runtime base through the runtime-shell role (ops/base-images/, ADR 1220).
 ARG BASE_RUNTIME_SHELL=cgr.dev/chainguard/wolfi-base:latest@sha256:8509ee4351a2e501b7f98201f2e2642396e82020c61a589cacdcfe74b9de46c1
 
@@ -53,6 +59,15 @@ ENV CGO_ENABLED=0 \
 # one the CMVP certificate covers.
 RUN test "$(cat "$(go env GOROOT)/lib/fips140/certified.txt")" = "v1.0.0-c2097c7c"
 
+# dsn_password.go, compiled into both binaries, is unit-tested first; each
+# build stage takes the file from here, so no image builds without the test.
+FROM gobuild AS dsn-test
+WORKDIR /t
+COPY dsn_password.go tests/dsnpassword/main_test.go ./
+RUN go mod init goat.example/dsntest \
+ && go vet . \
+ && go test -count=1 .
+
 FROM gobuild AS kratos-build
 ARG KRATOS_TAG=v1.3.1
 ARG KRATOS_COMMIT=36e624c716e45ab405599c71b42c384dd45bdfbb
@@ -61,6 +76,7 @@ RUN git clone --quiet --depth 1 --branch "${KRATOS_TAG}" https://github.com/ory/
  && test "$(git rev-parse 'HEAD^{commit}')" = "${KRATOS_COMMIT}" \
  && go mod edit -godebug default=go1.26
 COPY tls_groups.go /src/goat_tls_groups.go
+COPY --from=dsn-test /t/dsn_password.go /src/goat_dsn_password.go
 RUN go build \
       -ldflags "-s -w -X github.com/ory/kratos/driver/config.Version=${KRATOS_TAG} -X github.com/ory/kratos/driver/config.Commit=${KRATOS_COMMIT}" \
       -o /out/kratos . \
@@ -74,6 +90,7 @@ RUN git clone --quiet --depth 1 --branch "${HYDRA_TAG}" https://github.com/ory/h
  && test "$(git rev-parse 'HEAD^{commit}')" = "${HYDRA_COMMIT}" \
  && go mod edit -godebug default=go1.26
 COPY tls_groups.go /src/goat_tls_groups.go
+COPY --from=dsn-test /t/dsn_password.go /src/goat_dsn_password.go
 RUN go build \
       -ldflags "-s -w -X github.com/ory/hydra/v2/driver/config.Version=${HYDRA_TAG} -X github.com/ory/hydra/v2/driver/config.Commit=${HYDRA_COMMIT}" \
       -o /out/hydra . \

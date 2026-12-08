@@ -29,6 +29,11 @@
 #      on SecP256r1MLKEM768; offering X25519MLKEM768 first and
 #      SecP256r1MLKEM768 second, it ends on SecP256r1MLKEM768, the server's
 #      choice; offering P-256 only, it ends on P-256, as before.
+#   6. The database password. In FIPS mode each program refuses to start,
+#      with a message naming the rule, when the Postgres password in DSN is
+#      shorter than 14 bytes (SCRAM-SHA-256 uses it as an HMAC key; the
+#      module approves keys of 112 bits or more): a 13-byte password is
+#      refused, a 14-byte password migrates.
 #
 # Kratos and Hydra cannot require a client certificate on their own ports;
 # the mutual half of the hop into them is the front door's (row 7). The probe's
@@ -182,6 +187,33 @@ ory_run kratos-migrate "$KRATOS_IMAGE" "$KRATOS_DSN" --rm >/dev/null \
 ORY_CMD=(migrate -c /etc/config/hydra.yaml sql -e --yes)
 ory_run hydra-migrate "$HYDRA_IMAGE" "$HYDRA_DSN" --rm >/dev/null \
     && pass "hydra migrations ran" || die "hydra migrate failed"
+
+# --- 6. the database password (dsn_password.go) ------------------------------
+# Postgres SCRAM-SHA-256 uses the password as an HMAC key; the module approves
+# keys of 112 bits or more. A 13-byte password is refused at startup with a
+# message naming the rule, not a panic inside the first connection; a 14-byte
+# password migrates.
+PW13="$(rand | cut -c1-13)"; PW14="$(rand | cut -c1-14)"
+docker exec -u postgres "$TAG-pg" psql -q -U postgres \
+    -c "CREATE ROLE pw13 LOGIN PASSWORD '$PW13'" -c "CREATE ROLE pw14 LOGIN PASSWORD '$PW14'" \
+    -c "CREATE DATABASE kratos14 OWNER pw14" -c "CREATE DATABASE hydra14 OWNER pw14" >/dev/null
+for c in kratos hydra; do
+    case "$c" in kratos) img="$KRATOS_IMAGE" ;; hydra) img="$HYDRA_IMAGE" ;; esac
+    ORY_CMD=(migrate -c "/etc/config/$c.yaml" sql -e --yes)
+    rc=0
+    out="$(ory_run "$c-pw13" "$img" "postgres://pw13:${PW13}@pg:5432/${c}14?sslmode=disable" --rm 2>&1)" || rc=$?
+    if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -qF "goat FIPS: refusing to start: the database password in DSN is 13 bytes" \
+        && ! printf '%s\n' "$out" | grep -q '^panic:'; then
+        pass "$c refuses a 13-byte database password at startup, naming the 14-byte rule"
+    else
+        fail "$c with a 13-byte database password: exit $rc, $(printf '%s\n' "$out" | grep -m1 -E 'panic|goat FIPS|applied successfully' | cut -c1-160)"
+    fi
+    if ory_run "$c-pw14" "$img" "postgres://pw14:${PW14}@pg:5432/${c}14?sslmode=disable" --rm >/dev/null 2>&1; then
+        pass "$c migrates with a 14-byte database password"
+    else
+        fail "$c does not migrate with a 14-byte database password"
+    fi
+done
 
 ORY_CMD=(serve -c /etc/config/kratos.yaml)
 ory_run kratos "$KRATOS_IMAGE" "$KRATOS_DSN" -d --name "$TAG-kratos" --network-alias kratos \

@@ -368,6 +368,9 @@ export PAGERDUTY_INTEGRATION_KEY=""  # SECRET
 # ops/ansible/roles/deadman-watch/defaults/main.yml
 export PAGERDUTY_INTEGRATION_KEY_EU=""  # SECRET
 
+# ops/ory-fips/dsn_password.go
+export PGPASSWORD=""  # SECRET
+
 # ops/netbird-loadtest/stack/compose.yml
 export PG_SCRATCH_PASS=""  # SECRET
 
