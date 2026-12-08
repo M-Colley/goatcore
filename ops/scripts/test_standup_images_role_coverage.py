@@ -34,7 +34,7 @@ DIGEST = re.compile(r"@sha256:[0-9a-f]{64}$")
 
 # The repositories a goatlite ran on the lab box that the list did not name.
 ROLE_IMAGES = ("netbirdio/dashboard", "/grant-keyd", "ghcr.io/spiffe/spiffe-helper", "coredns/coredns",
-               "oryd/hydra", "oryd/kratos", "traefik")
+               "/goat-ory-hydra-fips", "/goat-ory-kratos-fips", "traefik")
 
 
 def listed():
