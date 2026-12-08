@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built** (2026-10-28): the catalog, the shared crate, `goat explain` and `goatbuilder explain`, both binaries' top-level error paths, the CI gate and the generated reference. The semantic layer is **designed, not built** (§"The fourth layer") |
+| Status | **Built** (2026-10-28): the catalog, the shared crate, `goat explain` and `goatbuilder explain`, both binaries' top-level error paths, the CI gate and the generated reference. The semantic layer is **designed, not built**; its first step, measuring the three built layers' miss rate on a labelled corpus, is **designed, not built** (§"The fourth layer") |
 | Decision | [ADR 1199](../adr/1199-one-error-catalog-interpreted-by-both-clis.md) |
 | Sources | `ops/errors/catalog.yaml` (the catalog) · `crates/goat-errors/` (the crate) · `crates/goat-cli/src/cmd/explain.rs`, `crates/goatbuilder/src/main.rs` (the verbs and the error paths) · `ops/ci/check-error-catalog.py` + `.github/workflows/error-catalog.yml` (the gate) · [`docs/reference/errors.md`](../reference/errors.md) (hand-written index) and one page per code under `docs/reference/errors/` (generated) |
 | Audience | platform admins and operators who read the errors; anyone adding an error to either binary |
@@ -92,7 +92,79 @@ The interface is one trait, `Matcher { fn find(&self, cat, text) -> Vec<Hit> }`,
 
 ### The fourth layer
 
-A semantic matcher (an embedding model with a vector index) would implement the same trait and sit after the lexical layer. It is deferred: a shipped embedding model adds tens of megabytes to two binaries that run on islanded sites, its answers are not reproducible between versions, and every error either binary can meet today comes from its own code or from a fixed set of tools whose words are known and catalogued. What would bring it in is a measured miss rate: `explain --report` files that keep arriving for texts the lexical layer missed. Until then, each such file becomes a catalog entry.
+A semantic matcher (an embedding model with a vector index) would implement the same trait and sit after the lexical layer. It is deferred (ADR 1199): a shipped embedding model adds tens of megabytes to two binaries that run on islanded sites, its answers are not reproducible between versions, and every error either binary can meet today comes from its own code or from a fixed set of tools whose words are known and catalogued. What would bring it in is a measured miss rate: `explain --report` files that keep arriving for texts the lexical layer missed. Until then, each such file becomes a catalog entry.
+
+The work comes in two steps. The first measures the miss rate and needs no model; the second, the semantic layer itself, is built only if that measurement calls for it, under an ADR that amends ADR 1199.
+
+#### Step 1: the miss-rate measurement (designed, not built)
+
+A labelled set of real error texts is run through the three built layers on every change to the catalog or the crate, and the outcome of each text is kept in the repository. The share of labelled texts the three layers miss is the miss rate ADR 1199 names, measured the same way every time, so the decision to build the semantic layer rests on it. Step 1 adds no dependency to `crates/goat-errors` and changes nothing either binary prints.
+
+**The corpus.** One file per case, `ops/errors/corpus/<id>.yaml`, one file each for the same reason as `ops/errors/catalog.d/` (two pull requests that each add a case never conflict):
+
+| Field | Holds |
+|---|---|
+| `id` | the file's name without `.yaml`; lower case, digits and `-` |
+| `source` | where the text came from: `report` (an `explain --report` file), `run` (a run record or CI log) or `test` (a message the crate's tests already use) |
+| `text` | the error text as the operator saw it, as a block scalar. Host names, addresses, user names and paths that name a deployment are replaced with placeholders (`<host>`, `<addr>`, `<user>`) before it is committed; the leak gate scans the directory as it scans every public file |
+| `expect` | the codes a correct interpretation includes, innermost first. An empty list means no catalog entry applies and the interpretation must read unrecognised |
+
+`ops/errors/report-to-case.py <report.txt>` writes a case from an `explain --report` file: the report's `## text` section as `text`, `source: report` and an empty `expect`, for a person to label before it is committed.
+
+**The evaluation.** The crate gains one function and its types, used by a test and an example, never by either binary:
+
+```rust
+pub struct Case { pub id: String, pub text: String, pub expect: Vec<String> }
+
+pub enum Outcome {
+    Recognised,            // every expected code is a code-layer or pattern-layer hit
+    Lexical,               // every expected code is found, at least one only as a lexical neighbour
+    Missed,                // an expected code is not among the hits
+    UnrecognisedAsExpected, // expect is empty and the interpretation is unrecognised
+    FalseHit,              // expect is empty and the code or pattern layer hit
+}
+
+pub fn evaluate(cat: &Catalog, cases: &[Case]) -> Evaluation;
+// Evaluation { schema: "goat-errors.evaluation/v1", catalog: <catalog schema>,
+//              cases: [{ id, outcome, hits: [code] }] sorted by id,
+//              counts: { recognised, lexical, missed, unrecognised_as_expected, false_hit } }
+```
+
+The miss rate is `missed` over the cases with a non-empty `expect`. `lexical` is counted apart: those texts were found, by the guess layer. `cargo run -q -p goat-errors --example evaluate -- ops/errors/corpus` prints the evaluation as JSON.
+
+**The record.** `ops/errors/corpus/evaluation.json` is the evaluation at the current catalog, committed, and a crate test fails when it differs from what `evaluate` returns. A pull request that adds a catalog entry or a case therefore shows, in its diff, which cases it moved. A case recorded `recognised` may not become anything else. The base it is compared with is `ops/errors/corpus/evaluation.json` at the commit where the branch leaves `main` (`git merge-base HEAD origin/main`), read with `git show`, as `check-error-codes-kept.py` reads the last release; `ops/ci/check-error-catalog.py` refuses a case that reads `recognised` there and anything else in the tree, so rewriting the committed file in the same pull request does not hide the change. A case new in the branch has no base and passes.
+
+**The seed.** The texts the crate's tests already prove (the passthrough deploy failure, the `op run` malformed reference, the SSH paraphrase, the nonsense text), each with the outcome those tests assert, and every `explain --report` file sent in from then on.
+
+**The gate.** `ops/ci/check-error-catalog.py` also checks the corpus: every file holds one case named for its `id`; every `expect` code is in the catalog (a retired code is allowed, since a report may carry one); `ops/errors/corpus/**` joins the workflow's paths.
+
+**Tests (step 1):**
+
+| Test | Proves |
+|---|---|
+| a case whose words a `matches:` pattern catches | `Recognised` |
+| the SSH paraphrase with no pattern, `expect: [X-SSH-001]` | `Lexical` |
+| a case labelled with a code whose words are not in the text and that no layer finds | `Missed`, and it counts toward the miss rate |
+| the nonsense text with `expect: []`; a text a pattern catches with `expect: []` | `UnrecognisedAsExpected`; `FalseHit` |
+| the passthrough failure, `expect: [X-SSH-001, X-ANSIBLE-001, GB-029]` | `Recognised` with the hits innermost first |
+| `evaluate` run twice on the same corpus | byte-identical JSON, cases sorted by id |
+| the committed `evaluation.json` against `evaluate` | equal, else the test names the cases that differ |
+| a case `recognised` in `evaluation.json` at the merge base with `main` that the branch makes `missed`, with the committed file rewritten to match | refused by the gate, naming the case; a case added in the branch passes |
+| the gate on a case with an unknown code, a file not named for its id, two files with one id | each refused with the file named |
+| `crates/goat-errors/Cargo.toml` `[dependencies]` and the output of both binaries' golden tests | unchanged |
+
+#### Step 2: what the semantic layer decides before it is built (designed, not built)
+
+The ADR that brings the layer in starts from step 1's evaluation and decides these, each of which the current design leaves open:
+
+| Question | What the current design fixes, and what it leaves open |
+|---|---|
+| When it runs | After the lexical layer, as the trait's comment says. Open: whether it runs only when the code and pattern layers found nothing, as the lexical layer does (`interpret_with` calls `Lexical` only when `unrecognised`), or also beside the lexical layer's neighbours |
+| What its hits are | A guess, like a lexical neighbour: `unrecognised` stays true. `goat`'s hint path drops lexical hits (`crates/goat-cli/src/cmd/explain.rs`, the `retain` that filters `Layer::Lexical`); a semantic hit needs the same rule. Open: a `semantic` value of `Layer` in `goat-errors.interpretation/v1`, or a new schema version |
+| How the model is delivered | ADR 1199 compiles the catalog into both binaries so `explain` works offline, and rejects a third interpreter binary. A model in both binaries is the size this design defers. Open: a cargo feature off by default, a model file installed beside the binary, or both binaries carrying it |
+| How its answers stay reproducible | The lexical layer is deterministic and its threshold is a crate test. Open: the model pinned by digest (as `ops/upstream/deps/` pins other upstream artefacts), the catalog's vectors built at build time, and step 1's `evaluation.json` regenerated per model version, so a model change shows as a diff in the cases it moved |
+| The bar to build it | A miss rate from step 1 that new catalog entries do not close. The number is the ADR's to set |
+| Languages | Entries' prose is localized; codes, fixes and the English catalog are the arbiter (`docs/design/goat-cli-i18n.md`). Embeddings are made from the English entries, as the lexical layer reads them |
 
 ## Where the binaries call it
 
