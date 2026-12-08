@@ -206,8 +206,8 @@ func TestOpenAcceptsV2Envelope(t *testing.T) {
 	}
 }
 
-// sealSuite seals as a writer of the given suite would. Writers emit v1 today, so
-// this test helper stands in for a v2 writer.
+// sealSuite seals as a producer holding a generation of the given suite would
+// (this package's Seal labels v1; the Rust datapath labels by the bundle's suite).
 func sealSuite(t *testing.T, dek DEK, suite Suite, rs string, gen Generation, pt, additional []byte) Envelope {
 	t.Helper()
 	aead, err := gcm(dek)

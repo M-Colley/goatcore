@@ -21,7 +21,43 @@ use p256::ecdsa::{SigningKey, VerifyingKey};
 use p256::PublicKey;
 use zeroize::Zeroize;
 
-use crate::{new_bundle, new_dek, sign_bundle, KeyBundle};
+use crate::{new_bundle, new_bundle_v2, new_dek, sign_bundle, KeyBundle, SUITE_V1, SUITE_V2};
+
+/// The suite a key service wraps new generations with: the one writer setting
+/// (`grant_crypto_suite` in grant-keyd's config). Readers open both suites whatever
+/// this says, so changing it never strands a generation already published.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteSuite {
+    /// `v1-ecdh-p256`: a P-256 slot per member. The rollback value.
+    V1,
+    /// `v2-x25519-mlkem768`: an X-Wing slot per member, and the bundle labeled v2.
+    /// Every member must hold a hybrid key; a member without one fails the rotation
+    /// rather than receiving a v1 slot, because every slot carries the same DEK.
+    V2,
+}
+
+impl WriteSuite {
+    /// The suite id, as written on the wire and in the config.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WriteSuite::V1 => SUITE_V1,
+            WriteSuite::V2 => SUITE_V2,
+        }
+    }
+}
+
+impl std::str::FromStr for WriteSuite {
+    type Err = ServiceError;
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        match s {
+            SUITE_V1 => Ok(WriteSuite::V1),
+            SUITE_V2 => Ok(WriteSuite::V2),
+            other => Err(ServiceError::Crypto(format!(
+                "unknown write suite {other:?}: use {SUITE_V2:?} or {SUITE_V1:?}"
+            ))),
+        }
+    }
+}
 
 /// One authorized member of a release-set: its stable id, its recipient
 /// public key (its SVID's EC key for the classical `v1` suite), and its suite `v2`
@@ -117,6 +153,8 @@ pub struct KeyService {
     /// carries the SVID it was signed under, and a reader refuses it once that
     /// SVID expires, which for a SPIRE SVID is about an hour.
     retained: BTreeMap<(String, u64), KeyBundle>,
+    /// The suite new generations are wrapped with ([`WriteSuite`]).
+    write_suite: WriteSuite,
 }
 
 impl KeyService {
@@ -128,7 +166,21 @@ impl KeyService {
             signer_svid: None,
             generations: BTreeMap::new(),
             retained: BTreeMap::new(),
+            write_suite: WriteSuite::V2,
         }
+    }
+
+    /// Set the suite new generations are wrapped with. The default is
+    /// [`WriteSuite::V2`]; [`WriteSuite::V1`] is the rollback. Bundles already
+    /// published keep their suite (a re-sign does not re-wrap).
+    pub fn with_write_suite(mut self, suite: WriteSuite) -> Self {
+        self.write_suite = suite;
+        self
+    }
+
+    /// The suite new generations are wrapped with.
+    pub fn write_suite(&self) -> WriteSuite {
+        self.write_suite
     }
 
     /// Replace the signing key and the SVID attached to bundles, after the SVID
@@ -209,14 +261,26 @@ impl KeyService {
     ) -> Result<Rotation, ServiceError> {
         let generation = self.current_generation(release_set) + 1;
 
-        let recipients = recipients(members);
-
         // The DEK is minted, wrapped into the bundle, and dropped — the service never
         // retains it. Zeroize the local copy now that it is wrapped (best-effort hygiene,
-        // matching the "minted, wrapped, dropped" contract).
-        let mut dek = new_dek();
-        let mut bundle = new_bundle(release_set, generation, &dek, &recipients)?;
-        dek.zeroize();
+        // matching the "minted, wrapped, dropped" contract). Recipients are resolved
+        // before the DEK exists, so a v2 audience missing a hybrid key mints nothing.
+        let (count, mut bundle) = match self.write_suite {
+            WriteSuite::V1 => {
+                let recipients = recipients(members);
+                let mut dek = new_dek();
+                let bundle = new_bundle(release_set, generation, &dek, &recipients);
+                dek.zeroize();
+                (recipients.len(), bundle?)
+            }
+            WriteSuite::V2 => {
+                let recipients = hybrid_recipients(members)?;
+                let mut dek = new_dek();
+                let bundle = new_bundle_v2(release_set, generation, &dek, &recipients);
+                dek.zeroize();
+                (recipients.len(), bundle?)
+            }
+        };
         sign_bundle(&mut bundle, &self.signer_id, &self.signer)?;
         if let Some(svid) = &self.signer_svid {
             crate::set_signer_svid(&mut bundle, svid.clone());
@@ -231,7 +295,7 @@ impl KeyService {
         Ok(Rotation {
             release_set: release_set.to_string(),
             generation,
-            members: recipients.len(),
+            members: count,
         })
     }
 }
@@ -240,6 +304,32 @@ impl KeyService {
 /// its last key, so this map, not the member list, is the wrapped audience.
 pub fn recipients(members: &[Member]) -> BTreeMap<String, PublicKey> {
     members.iter().map(|m| (m.id.clone(), m.key)).collect()
+}
+
+/// The hybrid recipient map a suite `v2` bundle wraps to, keyed by member id (a
+/// repeated id keeps its last key, as in [`recipients`]). Fails, naming the member,
+/// when any member has no hybrid key: suite v2 writes a v2 slot for every member or
+/// no bundle at all.
+pub fn hybrid_recipients(
+    members: &[Member],
+) -> Result<BTreeMap<String, crate::pqc::HybridPublic>, ServiceError> {
+    let mut out = BTreeMap::new();
+    for m in members {
+        match &m.hybrid {
+            Some(h) => {
+                out.insert(m.id.clone(), h.clone());
+            }
+            None => {
+                return Err(ServiceError::Crypto(format!(
+                    "suite {SUITE_V2} wraps a v2 slot for every member, and member {:?} has \
+                     no hybrid key; no bundle was minted (publish the member's hybrid key \
+                     package, or set the write suite to {SUITE_V1})",
+                    m.id
+                )))
+            }
+        }
+    }
+    Ok(out)
 }
 
 /// Serialize a bundle for the wire (JSON, matching the Go reference format).
@@ -287,8 +377,135 @@ mod tests {
         }
     }
 
+    // The tests above the v2 block exercise the v1 wrap path (the rollback value).
     fn service() -> KeyService {
-        KeyService::new(SigningKey::generate(), "key-service")
+        KeyService::new(SigningKey::generate(), "key-service").with_write_suite(WriteSuite::V1)
+    }
+
+    // A member holding both keys, as a member with a published hybrid key package does.
+    struct HybridMember {
+        secret: SecretKey,
+        hybrid: crate::pqc::HybridSecret,
+        member: Member,
+    }
+    fn hybrid_member(id: &str) -> HybridMember {
+        let secret = SecretKey::generate();
+        let hybrid = crate::pqc::HybridSecret::generate();
+        let member = Member {
+            id: id.into(),
+            key: secret.public_key(),
+            hybrid: Some(hybrid.public()),
+        };
+        HybridMember {
+            secret,
+            hybrid,
+            member,
+        }
+    }
+    fn keys(m: &HybridMember) -> crate::MemberKeys<'_> {
+        crate::MemberKeys {
+            p256: &m.secret,
+            hybrid: Some(&m.hybrid),
+        }
+    }
+    fn published(p: &CapturePublisher) -> Vec<KeyBundle> {
+        p.0.borrow()
+            .iter()
+            .map(|(_, b)| serde_json::from_slice(b).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn the_default_write_suite_is_v2_and_parses_from_its_suite_id() {
+        let svc = KeyService::new(SigningKey::generate(), "ks");
+        assert_eq!(svc.write_suite(), WriteSuite::V2);
+        assert_eq!(
+            "v2-x25519-mlkem768".parse::<WriteSuite>().unwrap(),
+            WriteSuite::V2
+        );
+        assert_eq!(
+            "v1-ecdh-p256".parse::<WriteSuite>().unwrap(),
+            WriteSuite::V1
+        );
+        assert!("v3".parse::<WriteSuite>().is_err());
+        assert_eq!(WriteSuite::V2.as_str(), crate::SUITE_V2);
+    }
+
+    #[test]
+    fn v2_rotation_wraps_every_member_with_x_wing_and_labels_the_bundle_v2() {
+        let a = hybrid_member("a");
+        let b = hybrid_member("b");
+        let pubr = CapturePublisher::default();
+        let mut svc = KeyService::new(SigningKey::generate(), "ks");
+        let r = svc
+            .rotate(
+                "rs",
+                &FakeResolver(vec![a.member.clone(), b.member.clone()]),
+                &pubr,
+            )
+            .unwrap();
+        assert_eq!((r.generation, r.members), (1, 2));
+        let bundle = &published(&pubr)[0];
+        verify_bundle(bundle, svc.verifying_key()).unwrap();
+        assert_eq!(bundle.suite, crate::SUITE_V2);
+        assert!(bundle.members.values().all(|w| w.suite == crate::SUITE_V2));
+        // Each opens with its hybrid key; the P-256 key alone opens nothing.
+        let da = crate::unwrap_slot(&bundle.members["a"], keys(&a)).unwrap();
+        let db = crate::unwrap_slot(&bundle.members["b"], keys(&b)).unwrap();
+        assert_eq!(da, db);
+        assert!(unwrap_dek(&bundle.members["a"], &a.secret).is_err());
+    }
+
+    #[test]
+    fn v2_rotation_refuses_an_audience_with_a_member_lacking_a_hybrid_key() {
+        let a = hybrid_member("a");
+        let classical = member("c");
+        let pubr = CapturePublisher::default();
+        let mut svc = KeyService::new(SigningKey::generate(), "ks");
+        let err = svc
+            .rotate(
+                "rs",
+                &FakeResolver(vec![a.member.clone(), classical.member]),
+                &pubr,
+            )
+            .err()
+            .expect("a member without a hybrid key must fail the v2 rotation");
+        assert!(err.to_string().contains("\"c\""), "{err}");
+        // Nothing published, no generation consumed, no v1 slot handed out.
+        assert!(pubr.0.borrow().is_empty());
+        assert_eq!(svc.current_generation("rs"), 0);
+    }
+
+    #[test]
+    fn rollback_to_v1_writes_v1_and_the_v2_generation_still_opens() {
+        let a = hybrid_member("a");
+        let pubr = CapturePublisher::default();
+        let resolver = FakeResolver(vec![a.member.clone()]);
+        let mut svc = KeyService::new(SigningKey::generate(), "ks");
+        svc.rotate("rs", &resolver, &pubr).unwrap(); // gen 1, v2
+        let mut svc = {
+            // The operator sets the write suite back to v1: same signer and state.
+            let mut s = svc.with_write_suite(WriteSuite::V1);
+            s.rotate("rs", &resolver, &pubr).unwrap(); // gen 2, v1
+            s
+        };
+        let bundles = published(&pubr);
+        assert_eq!(bundles[0].suite, crate::SUITE_V2);
+        assert_eq!(bundles[1].suite, crate::SUITE_V1);
+        assert!(bundles[1]
+            .members
+            .values()
+            .all(|w| w.suite == crate::SUITE_V1));
+        for b in &bundles {
+            verify_bundle(b, svc.verifying_key()).unwrap();
+            crate::unwrap_slot(&b.members["a"], keys(&a)).unwrap();
+        }
+        // A re-sign keeps each generation's suite: it never re-wraps.
+        let again = CapturePublisher::default();
+        assert_eq!(svc.republish(&again).unwrap(), 2);
+        let resigned = published(&again);
+        assert_eq!(resigned[0].suite, crate::SUITE_V2);
+        assert_eq!(resigned[1].suite, crate::SUITE_V1);
     }
 
     #[test]

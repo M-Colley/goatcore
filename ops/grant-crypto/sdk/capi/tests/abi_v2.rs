@@ -175,3 +175,70 @@ fn set_hybrid_refuses_a_disposed_handle_and_null() {
         GC_ERR_NULL_ARG
     );
 }
+
+// The suite v2 writer (grant-keyd's KeyService, default suite v2): an all-v2 bundle.
+// Through the ABI the member acquires its stream key, seals (the envelope carries the
+// v2 label of its generation), and opens what it sealed.
+#[test]
+fn a_v2_writer_bundle_seals_v2_labeled_envelopes_through_the_abi() {
+    use grant_crypto::service::{BundlePublisher, KeyService, Member, ServiceError};
+    use std::cell::RefCell;
+    struct Capture(RefCell<Vec<u8>>);
+    impl BundlePublisher for Capture {
+        fn publish(&self, _t: &str, payload: &[u8]) -> Result<(), ServiceError> {
+            *self.0.borrow_mut() = payload.to_vec();
+            Ok(())
+        }
+    }
+    let f = fixture();
+    let hybrid = grant_crypto::pqc::HybridSecret::from_seed(&f.hybrid_seed).unwrap();
+    let classic = grant_crypto::secret_from_scalar(&f.classic_scalar).unwrap();
+    let cap = Capture(RefCell::new(Vec::new()));
+    let mut svc = KeyService::new(
+        p256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap(),
+        "ks",
+    );
+    let audience = [Member {
+        id: "hybrid".into(),
+        key: classic.public_key(),
+        hybrid: Some(hybrid.public()),
+    }];
+    svc.rotate_to("fixture-rs", &audience, &cap).unwrap();
+    let bundle = cap.0.into_inner();
+    let parsed: serde_json::Value = serde_json::from_slice(&bundle).unwrap();
+    assert_eq!(parsed["suite"], grant_crypto::SUITE_V2);
+
+    let id = identity("hybrid", &f, true);
+    let bundles = format!("[{}]", String::from_utf8(bundle.clone()).unwrap());
+    let rs = CString::new("fixture-rs").unwrap();
+    let mut sk = 0u64;
+    assert_eq!(
+        unsafe { gc_streamkey_acquire(bundles.as_ptr(), bundles.len(), rs.as_ptr(), id, &mut sk) },
+        GC_OK
+    );
+    let mut sealed = 0u64;
+    let msg = b"sealed under a v2 generation";
+    assert_eq!(
+        unsafe { gc_streamkey_seal(sk, f.keyexpr.as_ptr(), msg.as_ptr(), msg.len(), &mut sealed) },
+        GC_OK
+    );
+    let env =
+        unsafe { std::slice::from_raw_parts(gc_buf_ptr(sealed), gc_buf_len(sealed)) }.to_vec();
+    let env_json: serde_json::Value = serde_json::from_slice(&env).unwrap();
+    assert_eq!(env_json["suite"], grant_crypto::SUITE_V2);
+    let mut ks = 0u64;
+    assert_eq!(unsafe { gc_keystore_new(&mut ks) }, GC_OK);
+    assert_eq!(admit(ks, id, &bundle), (GC_OK, true));
+    assert_eq!(open(ks, &f.keyexpr, &env).unwrap(), msg);
+    // Without the hybrid key the v2 slot does not admit.
+    let p256_only = identity("hybrid", &f, false);
+    let mut ks2 = 0u64;
+    assert_eq!(unsafe { gc_keystore_new(&mut ks2) }, GC_OK);
+    assert_eq!(admit(ks2, p256_only, &bundle).0, GC_ERR_UNWRAP);
+    assert_eq!(gc_buf_dispose(sealed), GC_OK);
+    assert_eq!(gc_streamkey_dispose(sk), GC_OK);
+    assert_eq!(gc_keystore_dispose(ks), GC_OK);
+    assert_eq!(gc_keystore_dispose(ks2), GC_OK);
+    assert_eq!(gc_identity_dispose(id), GC_OK);
+    assert_eq!(gc_identity_dispose(p256_only), GC_OK);
+}

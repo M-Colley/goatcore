@@ -136,6 +136,9 @@ pub struct Metrics {
     /// Config `standby`: this daemon publishes nothing while another site's
     /// key service is the goatnet's writer.
     standby: AtomicBool,
+    /// The suite new generations are wrapped with (config `grant_crypto_suite`);
+    /// unset until the daemon reports it.
+    write_suite: std::sync::OnceLock<&'static str>,
 }
 
 fn now_secs() -> u64 {
@@ -172,7 +175,13 @@ impl Metrics {
             sets_swept: AtomicU64::new(0),
             sets: Mutex::new(BTreeMap::new()),
             standby: AtomicBool::new(false),
+            write_suite: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Report the suite new generations are wrapped with. Set once at startup.
+    pub fn set_write_suite(&self, suite: grant_crypto::service::WriteSuite) {
+        let _ = self.write_suite.set(suite.as_str());
     }
 
     /// Report the daemon's role: `true` for a standby, which publishes nothing.
@@ -309,6 +318,16 @@ impl Metrics {
                 self.key_source.as_str(),
                 self.audience_source.as_str(),
             ));
+
+        if let Some(suite) = self.write_suite.get() {
+            push(
+                &mut out,
+                "grant_keyd_write_suite",
+                "gauge",
+                "The suite new generations are wrapped with (config grant_crypto_suite); the value is always 1. v2-x25519-mlkem768 = an X-Wing slot for every member; v1-ecdh-p256 = P-256 slots.",
+                format_args!("grant_keyd_write_suite{{suite=\"{}\"}} 1\n", escape(suite)),
+            );
+        }
 
         push(
             &mut out,
@@ -662,6 +681,16 @@ mod tests {
     }
 
     #[test]
+    fn the_write_suite_is_rendered_once_reported() {
+        let m = metrics();
+        assert!(!m.render().contains("grant_keyd_write_suite"));
+        m.set_write_suite(grant_crypto::service::WriteSuite::V2);
+        assert!(m
+            .render()
+            .contains("grant_keyd_write_suite{suite=\"v2-x25519-mlkem768\"} 1\n"));
+    }
+
+    #[test]
     fn a_sweep_advances_liveness_but_only_a_rotation_advances_the_change_clock() {
         let m = metrics();
         assert!(m
@@ -954,6 +983,7 @@ mod tests {
                 sets_swept: AtomicU64::new(0),
                 sets: Mutex::new(BTreeMap::new()),
                 standby: AtomicBool::new(self.standby.load(Ordering::Relaxed)),
+                write_suite: self.write_suite.clone(),
             }
         }
     }

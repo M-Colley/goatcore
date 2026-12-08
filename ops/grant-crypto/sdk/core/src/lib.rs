@@ -44,10 +44,10 @@ pub mod keypackage;
 /// E1 — the key-distribution service core (state machine + assembly; design §3).
 pub mod service;
 
-/// The classical suite (P-256 ECDH wrap). Writers emit this suite.
+/// The classical suite (P-256 ECDH wrap). The rollback write suite.
 pub const SUITE_V1: &str = "v1-ecdh-p256";
-/// The hybrid post-quantum suite (X-Wing wrap, [`pqc`]). Readers open it; writers
-/// do not emit it yet.
+/// The hybrid post-quantum suite (X-Wing wrap, [`pqc`]). The key service's default
+/// write suite ([`service::WriteSuite`]); every reader opens it.
 pub const SUITE_V2: &str = "v2-x25519-mlkem768";
 
 const DEK_WRAP_INFO: &[u8] = b"grant-crypto/dek-wrap/v1";
@@ -365,7 +365,6 @@ pub fn new_dek() -> [u8; KEY_LEN] {
 }
 
 /// Seal a payload under `dek`, binding `(v1, rs, gen, additional)`.
-#[allow(deprecated)] // transitive generic-array deprecation only
 pub fn seal_envelope(
     dek: &[u8; KEY_LEN],
     rs: &str,
@@ -373,7 +372,26 @@ pub fn seal_envelope(
     plaintext: &[u8],
     additional: &[u8],
 ) -> Result<Envelope, Error> {
-    let aad = envelope_aad(SUITE_V1, rs, gen, additional);
+    seal_envelope_as(SUITE_V1, dek, rs, gen, plaintext, additional)
+}
+
+/// Seal a payload under `dek` with the envelope labeled `suite`, binding
+/// `(suite, rs, gen, additional)`. Both suites use the same payload AEAD; the label
+/// names the suite of the generation's bundle (a producer seals with the label of the
+/// bundle its DEK came from) and is bound in the AAD, so relabeling fails to open.
+#[allow(deprecated)] // transitive generic-array deprecation only
+pub fn seal_envelope_as(
+    suite: &str,
+    dek: &[u8; KEY_LEN],
+    rs: &str,
+    gen: u64,
+    plaintext: &[u8],
+    additional: &[u8],
+) -> Result<Envelope, Error> {
+    if !supported(suite) {
+        return Err(Error::UnsupportedSuite);
+    }
+    let aad = envelope_aad(suite, rs, gen, additional);
     let cipher = Aes256Gcm::new_from_slice(dek).map_err(|_| Error::Decrypt)?;
     let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
     let ct = cipher
@@ -386,7 +404,7 @@ pub fn seal_envelope(
         )
         .map_err(|_| Error::Decrypt)?;
     Ok(Envelope {
-        suite: SUITE_V1.to_string(),
+        suite: suite.to_string(),
         rs: rs.to_string(),
         gen,
         nonce_b64: b64e(&nonce),
@@ -444,6 +462,32 @@ pub fn new_bundle(
     }
     Ok(KeyBundle {
         suite: SUITE_V1.to_string(),
+        rs: rs.to_string(),
+        gen,
+        members,
+        signer: String::new(),
+        sig: String::new(),
+        signer_svid: None,
+    })
+}
+
+/// Build a suite `v2` bundle: `dek` wrapped to each recipient's hybrid (X-Wing) key in
+/// id order, every slot a v2 wrap and the bundle labeled `v2-x25519-mlkem768`
+/// (fail-closed: any wrap failure aborts the whole bundle). There is no v1 slot in it:
+/// every slot carries the same DEK, so one P-256 slot would hand the generation to
+/// anyone who breaks P-256.
+pub fn new_bundle_v2(
+    rs: &str,
+    gen: u64,
+    dek: &[u8; KEY_LEN],
+    recipients: &BTreeMap<String, pqc::HybridPublic>,
+) -> Result<KeyBundle, Error> {
+    let mut members = BTreeMap::new();
+    for (id, pk) in recipients {
+        members.insert(id.clone(), pqc::wrap_dek_v2(dek, pk)?);
+    }
+    Ok(KeyBundle {
+        suite: SUITE_V2.to_string(),
         rs: rs.to_string(),
         gen,
         members,

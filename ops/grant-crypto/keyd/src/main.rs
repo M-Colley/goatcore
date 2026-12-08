@@ -13,7 +13,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use grant_crypto::service::{AudienceResolver, KeyService};
+use grant_crypto::service::{AudienceResolver, KeyService, WriteSuite};
 use grant_keyd::config::Config;
 use grant_keyd::daemon::Daemon;
 use grant_keyd::directory::AudienceClient;
@@ -92,7 +92,25 @@ fn main() -> Result<(), BoxErr> {
     let (signer, svid) = signer_files
         .reload_if_changed()?
         .ok_or("signer files unreadable at start")?;
-    let mut svc = KeyService::new(signer, cfg.signer_id.clone());
+    let write_suite = cfg.write_suite()?;
+    let mut svc = KeyService::new(signer, cfg.signer_id.clone()).with_write_suite(write_suite);
+    metrics.set_write_suite(write_suite);
+    match (write_suite, cfg.grant_crypto_suite.is_some()) {
+        (WriteSuite::V2, _) => eprintln!(
+            "grant-keyd: new generations wrap with suite {} (X-Wing: ML-KEM-768 + X25519) for every member",
+            write_suite.as_str()
+        ),
+        (WriteSuite::V1, true) => eprintln!(
+            "grant-keyd: new generations wrap with suite {} (grant_crypto_suite: the rollback value)",
+            write_suite.as_str()
+        ),
+        (WriteSuite::V1, false) => eprintln!(
+            "grant-keyd: WARNING — new generations wrap with suite {}: member_hybrid_keys is off, so \
+             members have no hybrid key to receive a {} slot",
+            write_suite.as_str(),
+            grant_crypto::SUITE_V2
+        ),
+    }
     if let Some(svid) = svid {
         svc = svc.with_signer_svid(svid);
         eprintln!("grant-keyd: bundles will carry the key-service SVID (self-describing)");

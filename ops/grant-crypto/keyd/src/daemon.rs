@@ -250,7 +250,7 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grant_crypto::service::{Member, ServiceError};
+    use grant_crypto::service::{Member, ServiceError, WriteSuite};
     use p256::ecdsa::SigningKey;
     use p256::elliptic_curve::Generate;
     use p256::SecretKey;
@@ -300,7 +300,7 @@ mod tests {
         let a = member("a");
         let b = member("b");
         let resolver = MutResolver(RefCell::new(vec![a.clone(), b.clone()]));
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         // We can't read the publisher's count through the moved value, so keep the
         // audience swaps observable via SweepOutcome instead.
         let mut d = Daemon::new(svc, resolver, CountingPublisher::default());
@@ -345,7 +345,7 @@ mod tests {
     #[test]
     fn a_standby_daemon_publishes_nothing() {
         let resolver = MutResolver(RefCell::new(vec![member("a"), member("b")]));
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, resolver, CountingPublisher::default()).with_standby(true);
         let sets = vec!["rs".to_string()];
         assert_eq!(d.sweep(&sets), vec![]);
@@ -381,7 +381,7 @@ mod tests {
         }
 
         let resolver = MutResolver(RefCell::new(vec![member("a"), member("b")]));
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, resolver, FlakyPublisher(RefCell::new(false)));
         let sets = vec!["rs".to_string()];
 
@@ -425,7 +425,7 @@ mod tests {
     #[test]
     fn an_unchanged_set_is_never_drifting() {
         let resolver = MutResolver(RefCell::new(vec![member("a")]));
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, resolver, CountingPublisher::default());
         let sets = vec!["rs".to_string()];
         d.sweep(&sets); // first sight -> rotates
@@ -444,7 +444,7 @@ mod tests {
             }
         }
         let resolver = MutResolver(RefCell::new(vec![member("a")]));
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, resolver, DeadPublisher);
         d.sweep(&["rs".to_string()]);
         assert!(d.unpublished_since().contains_key("rs"));
@@ -494,7 +494,7 @@ mod tests {
             first: vec![a.clone()],
             later: vec![a.clone(), c.clone()],
         };
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, resolver, CapturePublisher::default());
         let sets = vec!["rs".to_string()];
 
@@ -530,7 +530,7 @@ mod tests {
                 Err(ServiceError::Resolve("boom".into()))
             }
         }
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, FailResolver, CountingPublisher::default());
         let out = d.sweep(&["rs".to_string()]);
         assert!(matches!(

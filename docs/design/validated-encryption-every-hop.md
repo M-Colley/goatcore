@@ -81,8 +81,8 @@ goat's position: every layer of goat moves to post-quantum cryptography, and goa
 
 | Layer | Today | Next step | State |
 |---|---|---|---|
-| Data fabric links (Zenoh TLS) | X25519MLKEM768 offered first by the router images; classical clients fall back to X25519 | SecP256r1MLKEM768 first on FIPS routers and goat's clients | X25519MLKEM768 in use; FIPS form designed |
-| Grant-crypto envelopes | writers emit suite `v1-ecdh-p256`; the Go reference and the Rust core open suite `v2-x25519-mlkem768` (X-Wing) | the C ABI and the Go, Python and TS bindings open v2; then writers default to v2 behind one setting | readers built; writers designed |
+| Data fabric links (Zenoh TLS) | X25519MLKEM768 offered first by the router images; a client without a hybrid group falls back to P-256 on the FIPS router image (X25519 is not offered in FIPS mode) and to X25519 on the non-FIPS image | SecP256r1MLKEM768 first on FIPS routers and goat's clients | X25519MLKEM768 in use; FIPS form designed |
+| Grant-crypto envelopes | every goatnet writes suite `v1-ecdh-p256`; every reader (the Go reference, the Rust core, the C ABI and the Go, Python and TS bindings) opens suite `v2-x25519-mlkem768` (X-Wing); grant-keyd's writer wraps v2 for every member behind one setting, `grant_crypto_suite` (`v1-ecdh-p256` is the rollback value), and defaults to v2 when member hybrid key packages are on | publish members' hybrid key packages and run the v2 writer on each goatnet in turn | readers built; writer built, not yet deployed |
 | Mesh tunnels (WireGuard) | X25519 key exchange; NetBird's ML-KEM pre-shared key not adopted | adopt at NetBird's first stable release with it ([ADR 1303](../adr/1303-the-mesh-takes-netbirds-hybrid-ml-kem-key-after-an-upgrade-and-a-50-peer-load-test.md)) | designed |
 | Signatures and certificates | ECDSA P-256 (SPIRE, site CA) | ML-DSA (FIPS 204) on internal mutual-TLS hops once the validated module on both ends approves it, the TLS stack supports ML-DSA certificates and the issuer issues them | P-256 in use; ML-DSA designed |
 | Symmetric encryption | AES-256-GCM in grant-crypto envelopes; AES-GCM suites in TLS 1.3 | none | in use |

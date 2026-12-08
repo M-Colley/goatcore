@@ -41,7 +41,9 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use p256::SecretKey;
 use zeroize::Zeroize;
 
-use crate::{open_envelope, seal_envelope, unwrap_slot, Envelope, Error, KeyBundle, MemberKeys};
+use crate::{
+    open_envelope, seal_envelope_as, supported, unwrap_slot, Envelope, Error, KeyBundle, MemberKeys,
+};
 
 /// Process-global cumulative seal counts, keyed by `(release-set, generation)`. This is
 /// the anti-reset guarantee: because the count lives here — not in the [`StreamKey`] —
@@ -104,6 +106,9 @@ pub fn decode_message(body: &[u8]) -> Result<Envelope, Error> {
 pub struct StreamKey {
     rs: String,
     gen: u64,
+    /// The suite of the bundle the DEK came from; every envelope sealed under this key
+    /// carries it as its label (a v2 generation's envelopes read `v2-x25519-mlkem768`).
+    suite: String,
     dek: [u8; 32],
     /// Cumulative messages sealed under this `(rs, gen)` in this process — seeded at
     /// [`acquire_stream_key`] from the process-global [`seal_counts`] map and advanced on
@@ -129,6 +134,12 @@ impl StreamKey {
     /// The generation this key seals under (stamped into every message).
     pub fn generation(&self) -> u64 {
         self.gen
+    }
+
+    /// The suite label every envelope sealed under this key carries: the suite of the
+    /// generation's bundle.
+    pub fn suite(&self) -> &str {
+        &self.suite
     }
 
     /// Tighten the seal cap (builder form). **Monotone: `cap = min(current_cap, requested)`**,
@@ -164,7 +175,14 @@ impl StreamKey {
         if self.seals >= self.cap {
             return Err(Error::RotationRequired);
         }
-        let env = seal_envelope(&self.dek, &self.rs, self.gen, plaintext, ctx.0.as_bytes())?;
+        let env = seal_envelope_as(
+            &self.suite,
+            &self.dek,
+            &self.rs,
+            self.gen,
+            plaintext,
+            ctx.0.as_bytes(),
+        )?;
         // Write through to the process-global cumulative counter so a later re-acquire of
         // this same `(rs, gen)` inherits the count and cannot reset the budget. The global
         // value is the source of truth; the local `seals` mirrors it after each seal.
@@ -329,6 +347,9 @@ pub fn acquire_stream_key_with(
         .filter(|b| b.rs == rs && b.members.contains_key(member_id))
         .max_by_key(|b| b.gen)
         .ok_or(Error::NoSlot)?;
+    if !supported(&chosen.suite) {
+        return Err(Error::UnsupportedSuite);
+    }
     let dek = unwrap_slot(&chosen.members[member_id], keys)?;
     let seals = seal_counts()
         .get(&(rs.to_string(), chosen.gen))
@@ -337,6 +358,7 @@ pub fn acquire_stream_key_with(
     Ok(StreamKey {
         rs: rs.to_string(),
         gen: chosen.gen,
+        suite: chosen.suite.clone(),
         dek,
         seals,
         cap: DEFAULT_SEAL_CAP,
@@ -455,6 +477,71 @@ mod tests {
         let mut bundle = new_bundle(rs, gen, &dek, &recipients).unwrap();
         sign_bundle(&mut bundle, "key-service", &SigningKey::generate()).unwrap();
         bundle
+    }
+
+    // ---- suite v2 writers: the envelope label follows the generation's bundle ----
+
+    #[test]
+    fn a_v2_generation_seals_v2_envelopes_and_v1_and_v2_generations_both_open() {
+        let rs = "v2-writers";
+        let prod_p256 = SecretKey::generate();
+        let prod_hybrid = crate::pqc::HybridSecret::generate();
+        let cons_p256 = SecretKey::generate();
+        let cons_hybrid = crate::pqc::HybridSecret::generate();
+        let prod = MemberKeys {
+            p256: &prod_p256,
+            hybrid: Some(&prod_hybrid),
+        };
+        let cons = MemberKeys {
+            p256: &cons_p256,
+            hybrid: Some(&cons_hybrid),
+        };
+        let signer = SigningKey::generate();
+
+        // gen 1 written under v1 (before the switch), gen 2 under v2.
+        let v1 = BTreeMap::from([
+            ("prod".to_string(), prod_p256.public_key()),
+            ("cons".to_string(), cons_p256.public_key()),
+        ]);
+        let mut gen1 = new_bundle(rs, 1, &new_dek(), &v1).unwrap();
+        sign_bundle(&mut gen1, "ks", &signer).unwrap();
+        let v2 = BTreeMap::from([
+            ("prod".to_string(), prod_hybrid.public()),
+            ("cons".to_string(), cons_hybrid.public()),
+        ]);
+        let mut gen2 = crate::new_bundle_v2(rs, 2, &new_dek(), &v2).unwrap();
+        sign_bundle(&mut gen2, "ks", &signer).unwrap();
+
+        let mut old =
+            acquire_stream_key_with(rs, std::slice::from_ref(&gen1), "prod", prod).unwrap();
+        assert_eq!(old.suite(), crate::SUITE_V1);
+        let e1 = old.seal(Context("d/x"), b"one").unwrap();
+        assert_eq!(e1.suite, crate::SUITE_V1);
+
+        let both = [gen1.clone(), gen2.clone()];
+        let mut sk = acquire_stream_key_with(rs, &both, "prod", prod).unwrap();
+        assert_eq!((sk.generation(), sk.suite()), (2, crate::SUITE_V2));
+        let e2 = sk.seal_current(Context("d/x"), b"two", &both).unwrap();
+        assert_eq!(e2.suite, crate::SUITE_V2);
+
+        let mut store = KeyStore::new();
+        assert!(store.admit_with(&gen1, "cons", cons).unwrap());
+        assert!(store.admit_with(&gen2, "cons", cons).unwrap());
+        assert_eq!(store.open(Context("d/x"), &e1).unwrap(), b"one");
+        assert_eq!(store.open(Context("d/x"), &e2).unwrap(), b"two");
+
+        // The label is bound: relabeling a v2 envelope as v1 does not open.
+        let mut relabeled = decode_message(&encode_message(&e2).unwrap()).unwrap();
+        relabeled.suite = crate::SUITE_V1.to_string();
+        assert_eq!(store.open(Context("d/x"), &relabeled), Err(Error::Decrypt));
+
+        // A bundle labeled with an unknown suite yields no stream key.
+        let mut odd = gen2.clone();
+        odd.suite = "v9-unknown".into();
+        assert_eq!(
+            acquire_stream_key_with(rs, std::slice::from_ref(&odd), "prod", prod).err(),
+            Some(Error::UnsupportedSuite)
+        );
     }
 
     // ---- F-498: the producer must notice the audience changed ----

@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::sync::mpsc;
 use std::time::Duration;
 
-use grant_crypto::service::KeyService;
+use grant_crypto::service::{KeyService, WriteSuite};
 use grant_crypto::{unwrap_dek, verify_bundle, KeyBundle};
 use grant_keyd::daemon::{Daemon, SweepOutcome};
 use grant_keyd::publisher::ZenohBundlePublisher;
@@ -91,7 +91,9 @@ fn daemon_publishes_a_bundle_the_declared_member_opens() {
     let publisher = ZenohBundlePublisher::connect(peer_connect(port)).expect("connect publisher");
     std::thread::sleep(Duration::from_millis(1500));
 
-    let svc = KeyService::new(SigningKey::generate(), "zagros-key-service");
+    // These members hold P-256 keys only: the v1 path (the v2 writer is unit-tested in grant_crypto::service).
+    let svc = KeyService::new(SigningKey::generate(), "zagros-key-service")
+        .with_write_suite(WriteSuite::V1);
     let mut daemon = Daemon::new(svc, resolver, publisher);
     let sets = vec!["coalition-air".to_string()];
 
@@ -198,7 +200,9 @@ fn daemon_publishes_with_validated_svids() {
     let resolver = ConfiguredAudience::new(declared, SvidRecipientKeys::new(&dir, validator));
     let publisher = ZenohBundlePublisher::connect(peer_connect(port)).expect("connect");
     std::thread::sleep(Duration::from_millis(1500));
-    let svc = KeyService::new(SigningKey::generate(), "zagros-key-service");
+    // These members hold P-256 keys only: the v1 path (the v2 writer is unit-tested in grant_crypto::service).
+    let svc = KeyService::new(SigningKey::generate(), "zagros-key-service")
+        .with_write_suite(WriteSuite::V1);
     let mut daemon = Daemon::new(svc, resolver, publisher);
 
     let out = daemon.sweep(&["coalition-air".to_string()]);

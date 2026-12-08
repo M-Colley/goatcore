@@ -48,7 +48,7 @@
           <thead><tr><th>Suite id</th><th>Status</th><th>Payload AEAD</th><th>DEK wrap</th></tr></thead>
           <tbody>
             <tr><td><code>v1-ecdh-p256</code></td><td><strong>implemented</strong></td><td>AES-256-GCM</td><td class="wrap">ephemeral-static ECDH P-256 &rarr; HKDF-SHA256 &rarr; AES-256-GCM</td></tr>
-            <tr><td><code>v2-x25519-mlkem768</code></td><td><strong>built; readers open it</strong> (Rust core, C ABI, Go/Python/TS bindings, Go reference); writers do not emit it yet</td><td>AES-256-GCM</td><td class="wrap">X-Wing (ML-KEM-768 + X25519) &rarr; HKDF-SHA256 &rarr; AES-256-GCM</td></tr>
+            <tr><td><code>v2-x25519-mlkem768</code></td><td><strong>built; readers open it</strong> (Rust core, C ABI, Go/Python/TS bindings, Go reference); grant-keyd writes it under <code>grant_crypto_suite</code> v2; no goatnet writes it yet</td><td>AES-256-GCM</td><td class="wrap">X-Wing (ML-KEM-768 + X25519) &rarr; HKDF-SHA256 &rarr; AES-256-GCM</td></tr>
           </tbody>
         </table>
       </div>
@@ -61,7 +61,7 @@
         <pre><code>xwing_ss = SHA3-256(ss_M ‖ ss_X ‖ ct_X ‖ pk_X ‖ label)   <span class="cmt"># label = the 6 bytes \.//^\ (5c2e2f2f5e5c)</span>
 KEK      = HKDF-SHA256(xwing_ss, info = "grant-crypto/dek-wrap/v2")</code></pre>
       </figure>
-      <p>Implemented directly over <code>ml-kem</code> + <code>x25519-dalek</code> in Rust and in the Go reference (<code>envelope/xwing.go</code>). Both are checked against the <code>draft-ietf-hpke-pq</code> test vectors for KEM <code>0x647a</code> (<code>envelope/testdata/xwing-kat.json</code>), and against each other: the Go reference writes a mixed bundle the Rust core opens (<code>envelope/testdata/v2-fixture.json</code>), and the Rust core writes one the Go reference opens. The C ABI and the Go, Python and TypeScript bindings open v2 once the member&rsquo;s identity holds its hybrid key (<code>gc_identity_set_hybrid</code>), each tested against that fixture. Writers emit v1 until the write suite is switched to v2.</p>
+      <p>Implemented directly over <code>ml-kem</code> + <code>x25519-dalek</code> in Rust and in the Go reference (<code>envelope/xwing.go</code>). Both are checked against the <code>draft-ietf-hpke-pq</code> test vectors for KEM <code>0x647a</code> (<code>envelope/testdata/xwing-kat.json</code>), and against each other: the Go reference writes a mixed bundle the Rust core opens (<code>envelope/testdata/v2-fixture.json</code>), and the Rust core writes one the Go reference opens. The C ABI and the Go, Python and TypeScript bindings open v2 once the member&rsquo;s identity holds its hybrid key (<code>gc_identity_set_hybrid</code>), each tested against that fixture. <strong>Writers:</strong> a suite v2 bundle has a v2 slot for every member and the bundle <code>suite</code> <code>v2-x25519-mlkem768</code>; a v1 bundle has v1 slots and <code>suite</code> <code>v1-ecdh-p256</code>. A producer labels each envelope with the <code>suite</code> of the bundle its DEK came from, and readers accept either. The Rust key service&rsquo;s v2 output is opened by the Go reference and through the C ABI in CI. grant-keyd picks the suite from <code>grant_crypto_suite</code>; goatnets write v1 until each turns v2 on.</p>
 
       <h2>Structures</h2>
       <p>JSON; byte fields are base64-std. <code>len8</code> is an 8-byte big-endian length prefix; <code>be64</code> is 8-byte big-endian. Length-prefixing makes each concatenation unambiguous.</p>

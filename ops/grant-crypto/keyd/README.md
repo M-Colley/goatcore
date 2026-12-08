@@ -72,8 +72,19 @@ Design: `grant-keyed-encryption.md`
   package whose `issued_at` is not higher, so an older package put back cannot undo
   a rotation. A missing or invalid package, or a malformed state file, fails the
   audience. The audience fingerprint covers the hybrid key, so a
-  new package rotates the release-set. Bundles still wrap with suite `v1`.
-  Members identified by the portal CA have no package path yet.
+  new package rotates the release-set. Members identified by the portal CA have no
+  package path yet.
+- **Write suite (`grant_crypto_suite`)** — the one setting for the suite new
+  generations are wrapped with. `"v2-x25519-mlkem768"`: an X-Wing slot for every
+  member and the bundle labeled v2; a member without a valid hybrid key package fails
+  that rotation (nothing is minted) rather than receiving a v1 slot, because every
+  slot carries the same DEK. `"v1-ecdh-p256"`: P-256 slots, the rollback value.
+  Unset: v2 when `member_hybrid_keys` is on, else v1 with a startup warning; an
+  explicit v2 without `member_hybrid_keys` is refused at startup, as is an unknown
+  value. Readers open both suites, so a change either way strands no published
+  generation, and a re-sign never re-wraps. A producer's stream key labels its
+  envelopes with its generation's suite. `grant_keyd_write_suite{suite}` reports
+  the suite in use.
 - **`grant-keyd keypackage`** — generates a member's hybrid key and its package:
   `grant-keyd keypackage --member spiffe://<trust-domain>/<id> --svid <leaf.pem>
   --svid-key <key.pem> --out <id>.xwing.json --seed-out <seed> [--lifetime-days 7]`.
@@ -154,6 +165,7 @@ a host directly. Under `--once` no listener starts (the container exits).
 | --- | --- | --- |
 | `grant_keyd_up` | gauge | Always 1 when scraped — alert on `absent()`, not the value. |
 | `grant_keyd_build_info{version,signer_id,key_source,audience_source}` | gauge | Posture labels, value 1. |
+| `grant_keyd_write_suite{suite}` | gauge | The suite new generations are wrapped with (`grant_crypto_suite`), value 1. |
 | `grant_keyd_start_time_seconds` | gauge | Process start (restart detection). |
 | `grant_keyd_poll_interval_seconds` | gauge | Expected period of the sweep clock — derive the staleness bound from it rather than hardcoding. |
 | `grant_keyd_key_source_validated` | gauge | 1 = portal-CA and/or SVID validated; **0 = the UNVALIDATED break-glass cert-dir source is live**. Alert on 0 in production. |
@@ -248,7 +260,9 @@ Self-contained: the test creates both peer sessions in-process, so no external
   identity, the `keys/**` write-ACL carve to it, the member-key source (cert dir at
   launch → the member-key directory durably, [F-267]), and daemon placement on the
   Thor host.
-- **Suite `v2` writes** — wrap each member's slot with its hybrid key behind one
-  setting (designed; the hybrid keys above are what it wraps to).
+- **Suite `v2` on each goatnet** — the writer is built (`grant_crypto_suite` above);
+  a goatnet writes v2 once its members' hybrid key packages are published, the
+  `grant-keyd` role passes `member_hybrid_keys` and the setting (not built in the
+  role), and its pinned image carries this writer.
 
 [F-267]: ../../../docs/findings/F-267-e1-no-member-recipient-key-source.md

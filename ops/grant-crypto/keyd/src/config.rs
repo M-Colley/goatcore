@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use grant_crypto::service::ServiceError;
+use grant_crypto::service::{ServiceError, WriteSuite};
 
 fn default_poll() -> u64 {
     30
@@ -78,9 +78,18 @@ pub struct Config {
     /// (`<cert_dir>/<member-id>.xwing.json`, signed by the member's SVID; see
     /// `src/hybrid.rs`). Needs `trust_bundle` + `trust_domain`. A member without a
     /// valid package fails its audience, as a missing recipient key does. Off by
-    /// default; bundles still wrap with suite `v1` either way.
+    /// default. With it on, bundles wrap with suite `v2` unless `grant_crypto_suite`
+    /// says `v1-ecdh-p256`.
     #[serde(default)]
     pub member_hybrid_keys: bool,
+    /// The suite new generations are wrapped with: `"v2-x25519-mlkem768"` (an X-Wing
+    /// slot for every member, the bundle labeled v2) or `"v1-ecdh-p256"` (the rollback
+    /// value). Readers open both, so a change never strands a published generation.
+    /// Unset: `v2-x25519-mlkem768` when `member_hybrid_keys` is on, else `v1-ecdh-p256`
+    /// with a startup warning (members without hybrid keys cannot receive a v2 slot).
+    /// `v2-x25519-mlkem768` set explicitly needs `member_hybrid_keys`.
+    #[serde(default)]
+    pub grant_crypto_suite: Option<String>,
     /// The longest hybrid key package lifetime accepted (seconds). Unset = 30 days.
     #[serde(default)]
     pub member_hybrid_key_max_lifetime_secs: Option<u64>,
@@ -160,6 +169,18 @@ impl Config {
         Ok(cfg)
     }
 
+    /// The suite new generations are wrapped with (see `grant_crypto_suite`); an
+    /// unknown value is an error, never a fallback.
+    pub fn write_suite(&self) -> Result<WriteSuite, ServiceError> {
+        match self.grant_crypto_suite.as_deref() {
+            Some(s) => s.parse().map_err(|e: ServiceError| {
+                ServiceError::Resolve(format!("config: grant_crypto_suite: {e}"))
+            }),
+            None if self.member_hybrid_keys => Ok(WriteSuite::V2),
+            None => Ok(WriteSuite::V1),
+        }
+    }
+
     /// Reject a config that could not run correctly — fail-closed at startup rather
     /// than mid-rotation.
     pub fn validate(&self) -> Result<(), ServiceError> {
@@ -189,6 +210,14 @@ impl Config {
                 }
                 Some(_) => {}
             }
+        }
+        if self.write_suite()? == WriteSuite::V2 && !self.member_hybrid_keys {
+            return Err(ServiceError::Resolve(format!(
+                "config: grant_crypto_suite {:?} needs member_hybrid_keys (every member's \
+                 hybrid key package), or set it to {:?}",
+                grant_crypto::SUITE_V2,
+                grant_crypto::SUITE_V1,
+            )));
         }
         if self.member_hybrid_key_max_lifetime_secs == Some(0) {
             return Err(ServiceError::Resolve(
@@ -338,6 +367,50 @@ mod tests {
             r#"{"signer_id":"h5","signing_key_pem":"k","cert_dir":"/etc/keyd/members","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/etc/keyd/members/state.json"}"#,
         );
         assert!(Config::load(&p).is_err());
+    }
+
+    #[test]
+    fn grant_crypto_suite_defaults_by_hybrid_keys_and_v2_needs_them() {
+        use grant_crypto::service::WriteSuite;
+        const HYB: &str = r#""member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json""#;
+        // Own paths, one per case: `write` names files by content length.
+        let n = std::cell::Cell::new(0u32);
+        let cfg = |extra: &str| {
+            n.set(n.get() + 1);
+            let dir = std::env::temp_dir().join(format!(
+                "keyd-cfg-suite-{}-{}",
+                std::process::id(),
+                n.get()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let p = dir.join("config.json");
+            std::fs::write(
+                &p,
+                format!(r#"{{"signer_id":"gs","signing_key_pem":"k","cert_dir":"d","release_sets":{{"rs":["a"]}}{extra}}}"#),
+            )
+            .unwrap();
+            p
+        };
+        // Unset: v2 with member hybrid keys on, v1 without them.
+        let c = Config::load(&cfg(&format!(",{HYB}"))).unwrap();
+        assert_eq!(c.write_suite().unwrap(), WriteSuite::V2);
+        let c = Config::load(&cfg("")).unwrap();
+        assert_eq!(c.write_suite().unwrap(), WriteSuite::V1);
+        // Explicit v2 needs member hybrid keys.
+        assert!(Config::load(&cfg(r#","grant_crypto_suite":"v2-x25519-mlkem768""#)).is_err());
+        let c = Config::load(&cfg(&format!(
+            r#","grant_crypto_suite":"v2-x25519-mlkem768",{HYB}"#
+        )))
+        .unwrap();
+        assert_eq!(c.write_suite().unwrap(), WriteSuite::V2);
+        // The rollback value, with hybrid keys still on.
+        let c = Config::load(&cfg(&format!(
+            r#","grant_crypto_suite":"v1-ecdh-p256",{HYB}"#
+        )))
+        .unwrap();
+        assert_eq!(c.write_suite().unwrap(), WriteSuite::V1);
+        // An unknown value is refused, never read as a default.
+        assert!(Config::load(&cfg(r#","grant_crypto_suite":"v2""#)).is_err());
     }
 
     #[test]

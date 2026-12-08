@@ -30,6 +30,8 @@ func main() {
 	var fixture struct {
 		Bundle      envelope.KeyBundle `json:"bundle"`
 		Envelope    envelope.Envelope  `json:"envelope"`
+		V2Bundle    envelope.KeyBundle `json:"v2_bundle"`
+		V2Envelope  envelope.Envelope  `json:"v2_envelope"`
 		MemberPKCS8 string             `json:"member_pkcs8_pem"`
 		SignerSPKI  []byte             `json:"signer_spki_der_b64"`
 	}
@@ -103,5 +105,32 @@ func main() {
 	if _, err = envelope.Open(dek, tagged, []byte("data/fixture/topic")); err == nil {
 		panic("Go accepted a changed generation")
 	}
-	fmt.Println("PASS: independent Go reads Rust PKCS8/SPKI, verifies the signature, unwraps the DEK from the v1 and the v2 (X-Wing) slot, opens the payload, and rejects changed context/outsider/signature")
+	// The suite v2 writer: an all-v2 bundle labeled v2, and an envelope labeled v2.
+	must(envelope.VerifyBundle(fixture.V2Bundle, signer))
+	if fixture.V2Bundle.Suite != envelope.SuiteV2X25519MLKEM768 {
+		panic("the Rust v2 writer did not label its bundle v2")
+	}
+	for id, w := range fixture.V2Bundle.Members {
+		if w.Suite != envelope.SuiteV2X25519MLKEM768 {
+			panic("the Rust v2 writer wrote a non-v2 slot for " + id)
+		}
+	}
+	v2Member, err := envelope.NewHybridPrivateKey(bytes.Repeat([]byte{6}, 32))
+	must(err)
+	v2DEK, err := envelope.UnwrapDEKHybrid(fixture.V2Bundle.Members["fixture-v2-member"], v2Member)
+	must(err)
+	if fixture.V2Envelope.Suite != envelope.SuiteV2X25519MLKEM768 {
+		panic("the Rust v2 writer's producer did not label its envelope v2")
+	}
+	v2Plain, err := envelope.Open(v2DEK, fixture.V2Envelope, []byte("data/fixture/topic"))
+	must(err)
+	if string(v2Plain) != "RustCrypto v2 writer fixture" {
+		panic("Go recovered different plaintext from the v2 envelope")
+	}
+	relabeled := fixture.V2Envelope
+	relabeled.Suite = envelope.SuiteV1ECDHP256
+	if _, err = envelope.Open(v2DEK, relabeled, []byte("data/fixture/topic")); err == nil {
+		panic("Go accepted a v2 envelope relabeled v1")
+	}
+	fmt.Println("PASS: independent Go reads Rust PKCS8/SPKI, verifies the signature, unwraps the DEK from the v1 and the v2 (X-Wing) slot, opens the payload, and rejects changed context/outsider/signature; opens the Rust suite v2 writer's all-v2 bundle and v2-labeled envelope and rejects a relabeled one")
 }

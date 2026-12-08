@@ -43,13 +43,14 @@ type Suite string
 
 const (
 	// SuiteV1ECDHP256 is the classical suite: AES-256-GCM payloads; the DEK wrapped
-	// by ephemeral-static ECDH on P-256 → HKDF-SHA256 → AES-256-GCM. Writers emit
-	// this suite.
+	// by ephemeral-static ECDH on P-256 → HKDF-SHA256 → AES-256-GCM. The rollback write
+	// suite of the key service (grant-keyd).
 	SuiteV1ECDHP256 Suite = "v1-ecdh-p256"
 	// SuiteV2X25519MLKEM768 is the hybrid post-quantum suite: AES-256-GCM payloads
 	// as in v1; the DEK wrapped by X-Wing (ML-KEM-768 + X25519, xwing.go) →
-	// HKDF-SHA256 → AES-256-GCM. Readers open it (WrapDEKHybrid, UnwrapDEKHybrid);
-	// writers do not emit it yet.
+	// HKDF-SHA256 → AES-256-GCM (WrapDEKHybrid, UnwrapDEKHybrid). The key
+	// service (grant-keyd, Rust) writes it under its write setting; this package
+	// opens it and NewBundle writes v1.
 	SuiteV2X25519MLKEM768 Suite = "v2-x25519-mlkem768"
 )
 

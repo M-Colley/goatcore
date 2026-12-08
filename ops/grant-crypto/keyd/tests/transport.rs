@@ -13,7 +13,7 @@
 use std::sync::mpsc;
 use std::time::Duration;
 
-use grant_crypto::service::{AudienceResolver, KeyService, Member, ServiceError};
+use grant_crypto::service::{AudienceResolver, KeyService, Member, ServiceError, WriteSuite};
 use grant_crypto::{unwrap_dek, verify_bundle, KeyBundle};
 use grant_keyd::publisher::ZenohBundlePublisher;
 use p256::ecdsa::SigningKey;
@@ -99,7 +99,9 @@ fn bundle_survives_a_live_router_and_the_read_cut_holds() {
     let outsider = recipient("outsider");
     let resolver = FixedAudience(vec![a.member.clone(), b.member.clone()]);
 
-    let mut svc = KeyService::new(SigningKey::generate(), "key-service");
+    // P-256-only members: the v1 path (the v2 writer is unit-tested in grant_crypto::service).
+    let mut svc =
+        KeyService::new(SigningKey::generate(), "key-service").with_write_suite(WriteSuite::V1);
     let rotation = svc
         .rotate("coalition-air", &resolver, &publisher)
         .expect("rotate + publish");
