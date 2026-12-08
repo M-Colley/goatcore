@@ -157,6 +157,32 @@ resource group or subscription).
 
 **Status:** rendered and pre-flight tested offline; not yet run against a real Azure DNS zone.
 
+## Azure DNS-01 for the relays' certificates (`goat-relay-deploy.yml`, `relay-server.yml`)
+
+A relay group with `relay_dns01_provider: azure` answers its relays' DNS-01 challenge
+through Azure DNS instead of Cloudflare; unset, both plays are the Cloudflare path. certbot
+runs in manual mode with a standard-library hook (`tasks/relay-dns01-azure.yml`), signed in
+as an Entra service principal, which may be the mgmt host's when the relay names sit in the
+same zone. Variables, in the relay group's vars:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `relay_dns01_provider` | `cloudflare` | `azure` selects Azure DNS |
+| `relay_dns01_azure_tenant_id` | required | Entra tenant of the service principal |
+| `relay_dns01_azure_client_id` | required | Application (client) ID |
+| `relay_dns01_azure_client_secret` | required | Secret: declare as `"{{ lookup('env', 'AZURE_DNS_CLIENT_SECRET_<SITE>') }}"` |
+| `relay_dns01_azure_subscription_id` | required | Subscription holding the zone |
+| `relay_dns01_azure_resource_group` | required | Resource group holding the zone |
+| `relay_dns01_azure_zone_name` | required | The zone; every `relay_dns_name` must sit in it |
+| `relay_dns01_azure_environment` | `public` | `usgovernment` or `china` for those clouds |
+
+The pre-flight names any empty value and refuses before certbot runs; on the relay,
+`goat-certbot-azure-dns01 check` proves the service principal can read the zone. The admin
+step is the one above. A relay switched from Cloudflare is issued again once, onto the Azure
+hook; to switch back, `certbot delete --cert-name <relay_dns_name>` on the relay first.
+**Status:** pre-flight and hook tested offline; not yet run against a
+real Azure DNS zone.
+
 ## SSM Prerequisites
 
 The SSM connection plugin requires:

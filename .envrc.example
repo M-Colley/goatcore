@@ -744,6 +744,12 @@ export CANARY_VANTAGE=""
 # ops/identity/cac-live-test/catcher.py
 export CATCHER_MODE=""
 
+# ops/ansible/templates/certbot-azure-dns01-hook.py
+export CERTBOT_DOMAIN=""
+
+# ops/ansible/templates/certbot-azure-dns01-hook.py
+export CERTBOT_VALIDATION=""
+
 # ops/goat-zenoh-portal/internal/certmint/certmint_conformance_test.go
 export CERTMINT_CONFORMANCE_BIN_DIR=""
 
@@ -1703,6 +1709,9 @@ export GOAT_AWS_MODE=""
 
 # ops/ansible/inventory/generate-relays.sh, ops/goatbuilder/endstate/endstate.py …
 export GOAT_AWS_PROFILE=""
+
+# ops/ansible/templates/certbot-azure-dns01-hook.py
+export GOAT_AZURE_DNS01_CONFIG=""
 
 # ops/ci/check-cli-ui-parity.py, ops/scripts/herd-audit-forward.sh
 export GOAT_BIN=""

@@ -225,7 +225,8 @@
         #     80 CLOSED and renews without it. REQUIRED for the closed-port
         #     posture (http_port_open=false, DNS-01-only). Auto-set by
         #     generate-relays.sh for environments with that posture. Needs
-        #     cloudflare_api_token.
+        #     cloudflare_api_token. With relay_dns01_provider=azure, Azure DNS
+        #     answers instead (tasks/relay-dns01-azure.yml).
         #
         #   HTTP-01 standalone (default) — legacy path; needs
         #     inbound port 80 + a brief relay-container stop to free it.
@@ -235,9 +236,17 @@
         # schedule and FAIL on schedule when its credentials are wrong, so the
         # `--dry-run` task below checks this rather than believing it.
 
+        - name: Require a known relay_dns01_provider
+          ansible.builtin.assert:
+            that:
+              - relay_dns01_provider | default('cloudflare') in ['cloudflare', 'azure']
+            fail_msg: "relay_dns01_provider must be cloudflare or azure, got {{ relay_dns01_provider }}"
+            quiet: true
+          when: relay_cert_dns01 | default(false) | bool
+
         - name: Install certbot (+ Cloudflare DNS-01 plugin when relay_cert_dns01)
           ansible.builtin.apt:
-            name: "{{ ['certbot'] + (['python3-certbot-dns-cloudflare'] if (relay_cert_dns01 | default(false) | bool) else []) }}"
+            name: "{{ ['certbot'] + (['python3-certbot-dns-cloudflare'] if (relay_cert_dns01 | default(false) | bool and relay_dns01_provider | default('cloudflare') == 'cloudflare') else []) }}"
             state: present
             update_cache: true
 
@@ -288,7 +297,9 @@
               {{ (cloudflare_api_token | default('') | trim | length) }} characters —
               a Cloudflare API token is 40+. A short or empty value does not fail
               this deploy, it fails every renewal 60 days later.
-          when: relay_cert_dns01 | default(false) | bool
+          when:
+            - relay_cert_dns01 | default(false) | bool
+            - relay_dns01_provider | default('cloudflare') == 'cloudflare'
 
         # WRITTEN EVERY RUN, not only on first issuance. Once a cert exists, a
         # first-issuance-only condition would never reconcile this file again: a token
@@ -302,7 +313,9 @@
             owner: root
             group: root
             mode: "0600"
-          when: relay_cert_dns01 | default(false) | bool
+          when:
+            - relay_cert_dns01 | default(false) | bool
+            - relay_dns01_provider | default('cloudflare') == 'cloudflare'
           no_log: true
 
         # relay_certbot_email: the contact address certbot registers with the
@@ -318,8 +331,16 @@
               --agree-tos --non-interactive
           when:
             - relay_cert_dns01 | default(false) | bool
+            - relay_dns01_provider | default('cloudflare') == 'cloudflare'
             - not relay_cert.stat.exists
           register: certbot_dns01_result
+
+        # ---- DNS-01 (Azure DNS) — relay_dns01_provider=azure ----
+        - name: Obtain TLS cert via certbot DNS-01 (Azure DNS)
+          ansible.builtin.include_tasks: tasks/relay-dns01-azure.yml
+          when:
+            - relay_cert_dns01 | default(false) | bool
+            - relay_dns01_provider | default('cloudflare') == 'azure'
 
         # PROVE RENEWAL WORKS, rather than proving the pieces exist.
         #

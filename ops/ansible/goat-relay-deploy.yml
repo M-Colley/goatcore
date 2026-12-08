@@ -318,11 +318,24 @@
           Got {{ (cloudflare_api_token | default('') | trim | length) }} characters —
           a Cloudflare API token is 40+. A short or empty value here does not fail
           the deploy, it fails every renewal 60 days later.
+      when:
+        - goat_relay_le_dns01 | default(false) | bool
+        - relay_dns01_provider | default('cloudflare') == 'cloudflare'
+
+    # relay_dns01_provider picks who answers the DNS-01 challenge: cloudflare
+    # (unset, the default) or azure (tasks/relay-dns01-azure.yml, an Entra ID
+    # service principal on Azure DNS). docs/design/acme-dns-providers.md.
+    - name: LE — require a known relay_dns01_provider
+      ansible.builtin.assert:
+        that:
+          - relay_dns01_provider | default('cloudflare') in ['cloudflare', 'azure']
+        fail_msg: "relay_dns01_provider must be cloudflare or azure, got {{ relay_dns01_provider }}"
+        quiet: true
       when: goat_relay_le_dns01 | default(false) | bool
 
-    - name: LE — install certbot (+ the Cloudflare DNS-01 plugin for DNS-01)
+    - name: LE — install certbot (+ the Cloudflare DNS-01 plugin for Cloudflare DNS-01)
       ansible.builtin.apt:
-        name: "{{ ['certbot'] + (['python3-certbot-dns-cloudflare'] if goat_relay_le_mode == 'dns01' else []) }}"
+        name: "{{ ['certbot'] + (['python3-certbot-dns-cloudflare'] if goat_relay_le_mode == 'dns01' and (relay_dns01_provider | default('cloudflare')) == 'cloudflare' else []) }}"
         state: present
         update_cache: true
       when: goat_relay_le_mode | length > 0
@@ -341,7 +354,9 @@
         owner: root
         group: root
         mode: "0600"
-      when: goat_relay_le_dns01 | default(false) | bool
+      when:
+        - goat_relay_le_dns01 | default(false) | bool
+        - relay_dns01_provider | default('cloudflare') == 'cloudflare'
       no_log: true
 
     # Deploy-hook re-stages the renewed cert (deref'd to stable, non-symlink
@@ -385,8 +400,16 @@
           --agree-tos --non-interactive
       when:
         - goat_relay_le_dns01 | default(false) | bool
+        - relay_dns01_provider | default('cloudflare') == 'cloudflare'
         - not (le_cert.stat.exists | default(false))
       register: le_certbot
+
+    # The renewal proof below covers this path as it covers Cloudflare's.
+    - name: LE — obtain cert via certbot DNS-01 (Azure DNS)
+      ansible.builtin.include_tasks: tasks/relay-dns01-azure.yml
+      when:
+        - goat_relay_le_dns01 | default(false) | bool
+        - relay_dns01_provider | default('cloudflare') == 'azure'
 
     # PROVE RENEWAL WORKS, rather than proving a credentials file exists.
     #
