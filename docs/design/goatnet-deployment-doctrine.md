@@ -71,7 +71,10 @@ site's prefix (`lookup('env', 'MEADOW_RELAY_SECRET')`) and marks any other secre
 marked `TBD_`. The example's inventory entry carries the site's line under
 `[mgmt_hosts:children]`, and its ACL groups carry their parent key
 `netbird_acl_taxonomy:`. The config preflight refuses a site with no stanza
-there before the run, as phase 1's ACL gate does. `tests/test_example_site.py` fails when
+there before the run, as phase 1's ACL gate does. With `assay_probe_enabled: true` it
+also refuses a goatnet with no assertions under `netbird_acl_tests:`, and it reads a joining
+site at its founder's scope (`join_founder_site`), the scope the acceptance row
+`goat-acl-declaration-holds` checks (built). `tests/test_example_site.py` fails when
 the committed example is not what the script writes from the tree, so the
 example ships at the release it belongs to.
 

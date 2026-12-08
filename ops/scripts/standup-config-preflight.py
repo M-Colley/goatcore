@@ -507,13 +507,28 @@ def _acl_tests():
     return (yaml.safe_load(path.read_text()) or {}).get("netbird_acl_tests") or {}
 
 
+def _acl_scope(v):
+    """The goatnet scope a site's ACL declaration is read under, and whether the
+    site is a joiner. ACL declarations are per goatnet: a joining site
+    (goatnet_founder: false) enrols into its founder's goatnet, so its scope is
+    join_founder_site; a founder's is its own site_id. The same rule gives the
+    acceptance rows their acl_scope (ops/validation/generate-values.py)."""
+    joiner = str(v.get("goatnet_founder", "")).lower() == "false"
+    founder = str(v.get("join_founder_site") or "").strip()
+    if joiner and founder and "{{" not in founder:
+        return founder, True
+    return str(v.get("site_id", "") or ""), False
+
+
 def check_assay_probe_blocks(v, raw, acl_tests=None):
     """[assay probe] A site that turns the assay probe on gives it the two things
     its goat rows need: fabric read (zenoh_universal_read_cns lists its CN, rule 2
     of ops/ci/check-assay-probe-identity.py) and ACL assertions for the goatnet
-    (netbird_acl_tests.<site>). Without the first, fabric-put-subscribe-roundtrip
+    (netbird_acl_tests.<scope>). Without the first, fabric-put-subscribe-roundtrip
     hears nothing; without the second, goat-acl-declaration-holds has nothing to
-    hold. group_vars/_examples/zagros_hosts carries both."""
+    hold. The scope is the one that row checks (_acl_scope): a joining site's is
+    its founder's, so a joiner needs no entry of its own (GBI-46).
+    group_vars/_examples/zagros_hosts carries both."""
     if str(v.get("assay_probe_enabled", "")).lower() != "true":
         return
     rule = REPO / "ops/ci/check-assay-probe-identity.py"
@@ -525,10 +540,18 @@ def check_assay_probe_blocks(v, raw, acl_tests=None):
     if why:
         fail(f"assay_probe_enabled is true, but {why}. Add it under zenoh_universal_read_cns, "
              "as group_vars/_examples/zagros_hosts/vars.yml does")
-    site = str(v.get("site_id", "") or "")
+    scope, joiner = _acl_scope(v)
     tests = _acl_tests() if acl_tests is None else acl_tests
-    if not (tests or {}).get(site):
-        fail(f"assay_probe_enabled is true, but netbird_acl_tests has no assertions for {site} "
+    if (tests or {}).get(scope):
+        return
+    if joiner:
+        fail(f"assay_probe_enabled is true, but netbird_acl_tests has no assertions for {scope}, "
+             "the founder this site joins (join_founder_site), in "
+             "ops/warrant/rule-intents/netbird-acl.yaml, so the assay row goat-acl-declaration-holds "
+             "fails: a joining site is checked against its founder's assertions. Add them under "
+             f"{scope}: (or alias it to the goatnet's anchor), then run ops/warrant/generate.py")
+    else:
+        fail(f"assay_probe_enabled is true, but netbird_acl_tests has no assertions for {scope} "
              "in ops/warrant/rule-intents/netbird-acl.yaml, so the assay row "
              "goat-acl-declaration-holds fails. Add them as "
              "group_vars/_examples/zagros_hosts/netbird-acl.example.yaml does")

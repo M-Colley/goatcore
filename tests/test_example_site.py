@@ -260,6 +260,31 @@ class PreflightRefuses(unittest.TestCase):
         preflight.check_acl_taxonomy_stanza(v, taxonomy={"netbird_acl_taxonomy": {"beta": {}}})
         self.assertEqual(len(preflight.FAILS), 1, preflight.FAILS)
 
+    def test_a_joining_site_is_checked_against_its_founders_assertions(self):
+        # GBI-46: netbird_acl_tests is declared per goatnet. A joiner's assay row
+        # checks its founder's scope (acl_scope), so the preflight does too: the
+        # joiner needs no entry of its own.
+        raw = (EXAMPLE / "vars.yml").read_text().replace("zagros", "beta")
+        v = dict(yaml.safe_load(raw), site_id="beta", goatnet_founder=False, join_founder_site="meadow")
+        preflight.check_assay_probe_blocks(v, raw, acl_tests={"meadow": [{"name": "x"}]})
+        self.assertEqual(preflight.FAILS, [])
+
+    def test_a_joining_site_whose_founder_has_no_assertions_fails_naming_the_founder(self):
+        raw = (EXAMPLE / "vars.yml").read_text().replace("zagros", "beta")
+        v = dict(yaml.safe_load(raw), site_id="beta", goatnet_founder=False, join_founder_site="meadow")
+        preflight.check_assay_probe_blocks(v, raw, acl_tests={"beta": [{"name": "x"}]})
+        self.assertEqual(len(preflight.FAILS), 1, preflight.FAILS)
+        self.assertIn("for meadow", preflight.FAILS[0])
+        self.assertIn("join_founder_site", preflight.FAILS[0])
+        self.assertNotIn("_examples/zagros_hosts", preflight.FAILS[0])
+
+    def test_a_founder_aliased_to_the_goatnets_anchor_passes(self):
+        # The file declares the assertions once per goatnet and aliases each site.
+        acl = yaml.safe_load("a: &a\n  - {name: x}\nmeadow: *a\n")
+        raw = (EXAMPLE / "vars.yml").read_text().replace("zagros", "meadow")
+        preflight.check_assay_probe_blocks(yaml.safe_load(raw), raw, acl_tests=acl)
+        self.assertEqual(preflight.FAILS, [])
+
     def test_no_assay_probe_no_check(self):
         preflight.check_assay_probe_blocks({"site_id": "meadow"}, "site_id: meadow\n", acl_tests={})
         self.assertEqual(preflight.FAILS, [])
