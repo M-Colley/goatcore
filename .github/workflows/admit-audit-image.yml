@@ -34,11 +34,13 @@ on:
     paths:
       - 'ops/admit-audit/**'
       - '.github/workflows/admit-audit-image.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
     tags: ['admit-audit/v*']
   pull_request:
     paths:
       - 'ops/admit-audit/**'
       - '.github/workflows/admit-audit-image.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
   workflow_dispatch:
 
 # Supersede in-flight runs for the same ref. A push during review used to
@@ -131,3 +133,48 @@ jobs:
       tag_prefix: admit-audit
       context: ops/admit-audit
       description: "Read-only sidecar that reports NetBird peer admit events from the mgmt Postgres"
+
+  fips-probe:
+    # tests/probe.sh against the binary built as the image builds it (same toolchain, GOFIPS140),
+    # then against the same program at 9f79367928, before it ran on the module, built without
+    # GOFIPS140: that negative control must fail exactly the checks in tests/negative-control.txt.
+    name: FIPS probe (OTLP client hop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ops/admit-audit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The image's toolchain (Dockerfile build stage).
+          go-version: '1.27.4'
+          cache-dependency-path: ops/admit-audit/go.*
+      - name: Build as the image does
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOFIPS140: v1.0.0-c2097c7c
+        run: go build -ldflags="-s -w" -o /tmp/admit-audit .
+      - name: Probe
+        run: bash tests/probe.sh /tmp/admit-audit
+      - name: Negative control, the program before the module (9f79367928)
+        env:
+          BEFORE: 9f7936792879cb55250ed4ce7ad588090d00f800
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p /tmp/before
+          git -C "$GITHUB_WORKSPACE" archive "$BEFORE" ops/admit-audit | tar -x -C /tmp/before
+          ( cd /tmp/before/ops/admit-audit && CGO_ENABLED=0 GOOS=linux go build -ldflags="-s -w" -o /tmp/admit-audit-before . )
+          set +e
+          bash tests/probe.sh /tmp/admit-audit-before | tee /tmp/negative.out
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence, the trailing " (...)".
+          sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ ([^(]*$//' > /tmp/negative.fails
+          diff -u tests/negative-control.txt /tmp/negative.fails

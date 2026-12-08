@@ -515,6 +515,10 @@ func main() {
 	cfg := parseFlags()
 	logger := log.New(os.Stderr, "admit-audit ", log.LstdFlags|log.Lmicroseconds)
 
+	if err := requireFIPS(logger); err != nil {
+		logger.Fatalf("refusing to start: %v", err)
+	}
+
 	// OpenTelemetry — best-effort. Init failure logged to stderr; never
 	// blocks the daemon. Shutdown is bounded so a slow / unreachable
 	// endpoint cannot stall SIGTERM cleanup. Per Block 27C scoping.

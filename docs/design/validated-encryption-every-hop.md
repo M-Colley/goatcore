@@ -46,7 +46,17 @@ Key exchange, ADR 1305 decision 5, step 1: the runner's client list is unchanged
 
 `tests/probe.sh` runs the binary itself (`--once --dry-run`) against a stand-in console (`ops/goat-pod-api/tests/tlsprobe` with `-client-ca`, and openssl `s_server` for the refusals), in job `fips-probe` of `onboard-runner-image.yml`. Against the same program at `ec8578a05f`, before it ran on the module, built without `GOFIPS140`, it fails exactly the 6 checks listed in `tests/negative-control.txt`. Not yet deployed: a goatnet moves when its pin names an image built this way. State: built, measured.
 
-Next, in this order, each designed: `ops/admit-audit`; `ops/goat-zenoh-portal`; the row 10 programs `ops/snitch`, `ops/relay-probe`, `ops/time-hygiene` (`ntp-health-agent`) and `ops/signal-federation-probe`; then the offline CA tool `ops/enrollment`.
+**admit-audit** (`ops/admit-audit`, the read-only sidecar that reports NetBird peer admits from the management database). The image build (`Dockerfile`) sets `GOFIPS140=v1.0.0-c2097c7c`; `fips.go` sets `fips140=only`, and admit-audit refuses to start when the module is not in FIPS mode and logs the module's state when it starts. It authenticates to Postgres with SCRAM-SHA-256 under `fips140=only`. Its hops:
+
+- **Served: `/metrics`**, plain HTTP on 127.0.0.1 until row 10; the probe prints its served-hop checks as not applicable.
+- **Client: Postgres**, the database hop, which moves with row 5; the probe prints it as not applicable.
+- **Client: the OTLP trace exporter** (`OTEL_EXPORTER_OTLP_ENDPOINT`, `otel.go`), on only when that variable is set. An `https://` endpoint dials TLS and verifies the collector against the system trust store, presenting no client certificate (the collector's side is row 10). An `http://` endpoint dials plain HTTP, so the client-hop checks hold for `https://` endpoints only.
+
+Key exchange, ADR 1305 decision 5, step 1: the exporter's client list is unchanged. It ends on X25519MLKEM768 against a collector using Go's defaults and on SecP256r1MLKEM768 against a collector accepting only that group. Step 2, the exporter offering SecP256r1MLKEM768 first, is designed, and the probe prints that check as N/A until it changes.
+
+`tests/probe.sh` runs the binary itself against a throwaway Postgres container (the `admit_audit` role, SCRAM-SHA-256) and a stand-in collector (`ops/goat-pod-api/tests/tlsprobe`, and openssl `s_server` for the refusals), in job `fips-probe` of `admit-audit-image.yml`. Against the same program at `9f79367928`, before it ran on the module, built without `GOFIPS140`, it fails exactly the 7 checks listed in `tests/negative-control.txt`. Not yet deployed: a goatnet moves when its `admit_audit_image` pin names an image built this way. State: built with `GOFIPS140`, module measured; the OTLP client hop is measured.
+
+Next, in this order, each designed: `ops/goat-zenoh-portal`; the row 10 programs `ops/snitch`, `ops/relay-probe`, `ops/time-hygiene` (`ntp-health-agent`) and `ops/signal-federation-probe`; then the offline CA tool `ops/enrollment`.
 
 ## 2. The probe every row carries
 
