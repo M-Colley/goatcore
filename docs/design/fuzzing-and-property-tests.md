@@ -1,0 +1,70 @@
+# Fuzzing and property tests
+
+| Field | Value |
+|---|---|
+| Status | **Designed, not built**, except where a row below says otherwise |
+| Decision | [ADR 1314](../adr/1314-parsers-an-outside-actor-reaches-are-fuzzed-and-state-machines-property-tested.md) (Proposed) |
+| Release | 1.1, wave 1 |
+| Audience | whoever adds a target, fixes a crash, or adds a parser that reads outside input |
+
+## What is tested, and how
+
+**Plain:** code that reads bytes someone outside the goatnet can send is fuzzed; code that walks through states is property-tested. Each target below is added by its own pull request. A crash in a parser an outside actor reaches is a security finding and goes through `SECURITY.md`'s private process, not a public issue.
+
+| Target | Code | Who controls the input | Engine | Status |
+|---|---|---|---|---|
+| relay frame | `goat_relay_protocol::framing::Frame::parse` | any relay client | cargo-fuzz | not built |
+| relay handshake | `handshake::HandshakeRequest::parse` | any relay client | cargo-fuzz | not built |
+| relay auth and hello | `messages::auth::{Auth, AuthResponse, Hello, HelloResponse}::parse` | any relay client | cargo-fuzz | not built |
+| relay payload and peer list | `messages::payload::Transport::parse`, `messages::peer_state::parse_peer_list`, `messages::close::{parse_close, parse_health_check}` | any relay client | cargo-fuzz | not built |
+| signal federation | `Server.Forward` and `Server.PresenceUpdate` (`signal-server/internal/server/federation.go`), from the protobuf bytes of `EncryptedMessage` and `PresenceDelta` | a federated signal server | Go fuzzing | not built. `FuzzProtoUnmarshalEncryptedMessage` and `FuzzRegistryRegisterDeliverUnregister` (`fuzz_test.go`) are built and run on their seeds in `go test`. `fuzz_test.go`'s header says a scheduled long-fuzz job exists; none does, and the first signal-server fuzz pull request corrects the header |
+| enrolment bundle | `bundle.Unmarshal`, then `Verify`, `CheckExpiry`, `CheckActivationDeadline` and `CheckCPDeviceKeypair` (`ops/enrollment/bundle/bundle.go`) | whoever hands a machine a bundle | Go fuzzing | not built |
+| signed intent | `verify_intent` and `verify_detached` (`ops/consistency/rust/goat-consistency/src/verify.rs`) | whoever can write the intent or its signature file | cargo-fuzz | not built |
+| goatbuilder self-update bundle | `crates/goatbuilder/src/update/sigstore_bundle.rs` (`read` and `read_dsse`, from the Sigstore bundle JSON) | whoever serves the release download; parsed before any signature is checked | cargo-fuzz | not built |
+| goatbuilder self-update attestation | `crates/goatbuilder/src/update/attestation.rs` (`check_statement`, the in-toto statement) | whoever serves the release download; parsed before it is trusted | cargo-fuzz | not built |
+| fleet pins reader | `crates/goatbuilder/src/pins.rs` (`read_yaml`, `load_table`) | the operator's repository (robustness) | cargo-fuzz | not built |
+| target type reader | `crates/goatbuilder/src/targets.rs` | the operator's repository and its overlay (robustness) | cargo-fuzz | not built |
+| release file pin reader | `crates/goatbuilder/src/release_file.rs` (`Pin::parse`) | the operator's repository (robustness) | cargo-fuzz | not built |
+| federation run journal | `crates/goatbuilder/src/federate/state.rs` (`<work>/state.json`) | state machine | proptest, model-based | not built |
+| federation key rotations | `crates/goatbuilder/src/federate/rotation.rs`, `ca_rotation.rs` | state machine | proptest, model-based | not built |
+
+`goatbuilder` is a binary crate with no library target, so a fuzz crate cannot link its readers. The self-update, release-file, pins and type-file targets each move the text-in part of the reader into a function with no dependence on the rest of the binary, and expose it through a library target; that pull request settles the layout.
+
+`goat-relay-protocol/tests/fuzz_parse.rs` stays: its proptest checks that no wire parser panics on 1024 random byte strings, on the stable toolchain in every pull request, beside the corpus replay. The replay covers the inputs the fuzzer found reach deeper code; the proptest check covers new random input each run.
+
+Other state machines hold invariants and get the same model-based test when their code is built or next changed. Each is designed, not built, as a test:
+
+| State machine | Code | Code status |
+|---|---|---|
+| change journal | `ops/postgres/change-journal/` ([ADR 1290](../adr/1290-a-site-catches-up-after-a-long-outage-from-a-compacted-change-journal.md)) | built as a prototype |
+| WAL retention governor ledger | `ops/ansible/roles/pgbackrest/files/wal-retention-governor.sh` | built |
+| pull converger's acceptance rule | [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md) D6-D9 | designed, not built |
+| one-holder lock record | `ops/scripts/goatnet-lock.py`, `goatbuilder lock` ([ADR 1294](../adr/1294-one-holder-changes-a-goatnet-at-a-time.md)) | built |
+
+The engine for the shell, SQL and Python ones is chosen by the pull request that adds the test.
+
+## Where the inputs live
+
+| | Rust (cargo-fuzz) | Go |
+|---|---|---|
+| Target | `<crate>/fuzz/fuzz_targets/<target>.rs` | `FuzzX` in the package's `_test.go` |
+| Seed corpus | `<crate>/fuzz/corpus/<target>/`, minimized, at most 1 MiB | `testdata/fuzz/FuzzX/` |
+| Crash inputs | `<crate>/fuzz/regressions/<target>/` | `testdata/fuzz/FuzzX/` |
+| Replayed on every pull request by | a `#[test]` in the crate that feeds both directories through the target's function, on the stable toolchain | `go test` |
+
+## The nightly run
+
+A scheduled job in the private overlay's CI, on throwaway runners, runs each target for a fixed time, starting from the repository's corpus: cargo-fuzz with `-max_total_time`, Go with `-fuzztime`. It writes nothing public. A crash input goes to a private advisory (ADR 1314 decision 5); new corpus inputs are minimized (`cargo fuzz cmin`, or Go's cache trimmed to the inputs that add coverage) and proposed as a corpus-only pull request. Status: designed, not built.
+
+## Property tests for the state machines
+
+Each test drives the real code with a random sequence of operations, mirrors each operation in a small reference model, and checks the invariants after every step. The invariants are stated in the pull request that adds the test; for the journal they include that a phase is recorded done only after its check passes, and that a run killed between write and rename leaves the previous journal readable (`state.rs`'s write-then-rename). proptest's default of 256 cases runs in pull-request CI; a failing seed is committed in the test's `proptest-regressions` file.
+
+## Running a target yourself
+
+Heavy runs belong on a build host, not a shared workstation. signal-server's `gen/` packages are protoc output and are not committed: generate them first, as the `go` job in `.github/workflows/ci.yml` does (protoc, `protoc-gen-go` v1.34.2, `protoc-gen-go-grpc` v1.5.1, then its `signal-server protobuf bindings` step). The nightly job does the same before the signal targets.
+
+```bash
+cargo +nightly fuzz run frame_parse --fuzz-dir goat-relay-protocol/fuzz -- -max_total_time=60
+(cd signal-server && go test -run '^$' -fuzz=FuzzProtoUnmarshalEncryptedMessage -fuzztime=60s ./internal/server/)
+```

@@ -516,6 +516,7 @@ an ADR edits no shared file: write the ADR, then run
 | 1306 | [The tables NetBird 0.83 to 0.85 add stay out of the management repset; liveness is per site](1306-netbird-0-85-tables-stay-out-of-the-management-repset.md) | Proposed. The `netbird-mgmt` build moves to upstream v0.85.0 in the same pull request; no fleet pin and no goatnet changes with it | — |
 | 1307 | [Any cloud provider may serve any service, adopted one provider and one service at a time after goatbuilder 1.0](1307-any-cloud-provider-may-serve-any-service-adopted-one-at-a-time-after-goatbuilder-1-0.md) | Accepted — designed: no alternative provider is built; the defaults named below are what goat runs; decision 5 amended 2026-12-08: adoption opens when the 1.0 gate closes, Azure DNS-01 (#2753) first | Amends 0202, 0312, 0814, 1140, 1001, 1002, 1029, 1117, 1131, 0203, 1192 |
 | 1308 | [The release path reaches its forge through one interface, and GitHub is its first value](1308-the-release-path-reaches-its-forge-through-one-interface-and-github-is-its-first-value.md) | Proposed — designed, not built. The interface and its `github` value change no behaviour; which forge is the second value is not decided | — |
+| 1314 | [Parsers an outside actor reaches are fuzzed, state machines are property-tested, and every crash becomes a regression test](1314-parsers-an-outside-actor-reaches-are-fuzzed-and-state-machines-property-tested.md) | Proposed | — |
 
 <!-- END generated: adr-index -->
 
