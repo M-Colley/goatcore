@@ -48,6 +48,14 @@ fn at_phase_14(partner_core_cn: bool) -> federate_world::World {
             .join("ops/ansible/group_vars/hello-ally_edge/probe.yml"),
         &vars,
     );
+    // The checkout's own group_vars/all.yml: its ghcr_org fills the edge
+    // image's {{ ghcr_org }} for the edge play, and so for the probes.
+    std::fs::copy(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../ops/ansible/group_vars/all.yml"),
+        w.repo.join("ops/ansible/group_vars/all.yml"),
+    )
+    .unwrap();
     write(
         &w.repo.join("ops/ansible/inventory/peering-edges.ini"),
         "[hello-ally_edge]\nedge-1 ansible_host=192.0.2.10 ansible_user=ubuntu\n\n[hello-ally_core]\ncore-1 ansible_host=192.0.2.11\n",
@@ -98,9 +106,11 @@ fn in_a_session_phase_14_starts_with_our_own_probe_launcher_and_its_values() {
         "FED_PL_REST_IP=192.0.2.10".to_string(),
         "FED_PL_FAR_IP=169.254.10.1".to_string(),
         "FED_PL_PORT=8600".to_string(),
+        // The image the edge play pulls (group_vars/all.yml's ghcr_org), not
+        // tutorial 3's repo.image_namespace, ghcr.io/example-org.
         format!(
             "FED_PL_IMAGE={}",
-            IMAGE.replace("{{ ghcr_org }}", "example-org")
+            IMAGE.replace("{{ ghcr_org }}", "usareur-af")
         ),
     ] {
         assert!(

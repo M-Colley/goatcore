@@ -254,7 +254,8 @@ fn url_spans(value: &str) -> Vec<(usize, usize)> {
 /// `postgres://<redacted>@h/db`); a DSN word's (`u:p@ss@tcp(h:3306)/db`) to its
 /// last `@`. A scheme-less word that is not a path (it does not start with
 /// `/`, `./`, `../` or `~`) loses everything before its last `@` when it holds
-/// a `:` on either side of an `@`: a DSN (`u:ab/cd@tcp(h)/db`) or an scp
+/// a `:` on either side of an `@`, unless a content digest follows the `@`
+/// (an image reference, `ghcr.io/o/i:v1@sha256:…`): a DSN (`u:ab/cd@tcp(h)/db`) or an scp
 /// address (`token@host:o/r.git`, `u:s@host:/a@b`). A value with a `@` after
 /// its host loses more than it needs to; that is the safe direction. A bare
 /// `user@host` names no secret and is left as it is.
@@ -280,13 +281,28 @@ pub fn redact_userinfo(value: &str) -> String {
             let body = w.trim_end();
             let path = ["/", "./", "../", "~"].iter().any(|p| body.starts_with(p));
             match body.rfind('@') {
-                Some(k) if !body.contains("://") && !path && body.contains(':') => {
+                Some(k)
+                    if !body.contains("://")
+                        && !path
+                        && body.contains(':')
+                        && !pins_a_digest(&body[k + 1..]) =>
+                {
                     format!("<redacted>{}", &w[k..])
                 }
                 _ => w.to_string(),
             }
         })
         .collect()
+}
+
+/// What follows an image reference's `@`: a content digest
+/// (`sha256:<hex>`), which is no userinfo.
+fn pins_a_digest(after: &str) -> bool {
+    after.split_once(':').is_some_and(|(alg, hex)| {
+        alg.strip_prefix("sha")
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            && hex.starts_with(|c: char| c.is_ascii_hexdigit())
+    })
 }
 
 /// A URL's password dropped, its user kept: `ssh://u:p@h` becomes `ssh://u@h`.
@@ -1238,6 +1254,8 @@ mod tests {
             "/srv/a@b:c",
             "./a@b:c",
             "~/a@b:c",
+            "ghcr.io/zagros/portal:v1.3.2@sha256:9f8e00aa01",
+            "portal:v1@sha512:ab",
         ] {
             assert_eq!(redact_userinfo(plain), plain);
         }
