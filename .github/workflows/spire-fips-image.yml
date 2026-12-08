@@ -6,13 +6,16 @@ name: spire-fips-image
 #
 # probe:  builds both targets natively on amd64 and arm64 and runs
 #         ops/spire-fips/tests/probe.sh against them: the module in use at
-#         runtime, TLS on the server's agent API port accepting an approved
+#         runtime, read from each running process (its executable and its
+#         environment), TLS on the server's agent API port accepting an approved
 #         handshake and refusing ChaCha20 and X25519, the key-exchange group
 #         a FIPS-mode client ends on (SecP256r1MLKEM768 whenever it offers
 #         it, also after X25519MLKEM768; P-256 when it offers only P-256), and
 #         SPIRE end to end (an agent attests with a join token and issues a
-#         workload its SVID, on SecP256r1MLKEM768; an upstream agent still
-#         attests, on P-256).
+#         workload its SVID, on SecP256r1MLKEM768, offering only AES-GCM
+#         suites and approved groups; an upstream agent still attests, on
+#         P-256). probe.sh --target runs the same checks against a SPIRE
+#         server already running on a host.
 # images: the shared multi-arch build (_image-build.yml), one call per target.
 #         Pull requests build only; a push to main, or a manual run (the
 #         weekly run of path-filtered workflows, ops/ci/weekly-path-filtered.py,
