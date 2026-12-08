@@ -153,9 +153,9 @@ class KeyStorageCheck(unittest.TestCase):
     def test_an_unreadable_configuration_fails_the_play_with_why(self):
         result = self.run_play(config('keys/**'), ['-c', '/etc/missing.json5'], '/etc/goat-core/config.json5')
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn('could not read /etc/missing.json5 from xaa-zenoh-router on localhost', result.stdout)
+        self.assertIn('could not read /etc/missing.json5 inside xaa-zenoh-router on localhost', result.stdout)
         self.assertNotIn('PASS:', result.stdout)
-        self.assertIn('cat exited 1', result.stdout)
+        self.assertIn('the read exited 1', result.stdout)
         self.assertIn('No such file or directory', result.stdout)
         self.assertNotIn('storage_manager', result.stdout)
 
@@ -289,8 +289,8 @@ class KeyStorageOnAnotherHost(unittest.TestCase):
     def test_an_unreadable_configuration_on_the_core_host_fails_the_play(self):
         result = self.run_play(config('keys/**'), unreadable=True)
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn('could not read /etc/goat-core/config.json5 from xab-zenoh-router on core-1: '
-                      'docker exec ... cat exited 1', result.stdout)
+        self.assertIn('could not read /etc/goat-core/config.json5 inside xab-zenoh-router on core-1: '
+                      'the read exited 1', result.stdout)
         self.assertIn('Permission denied', result.stdout)
 
     def test_no_core_host_fails_the_play(self):

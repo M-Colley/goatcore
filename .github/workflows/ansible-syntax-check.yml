@@ -227,6 +227,8 @@ jobs:
 
       - name: Peering edge restarts for mounted files replaced after it started, not for a CA only added to our CA file (stand-in docker, localhost only)
         run: bash ops/ansible/roles/goat-zenoh-edge/tests/test-mounted-files.sh
+      - name: Peering edge's core storage checks read the configuration the restarted core will run with (stand-in docker, localhost only)
+        run: bash ops/ansible/roles/goat-zenoh-edge/tests/test-core-config-read.sh
 
       - name: Core router restart run now or owed to the joint restart (stand-in docker and REST, localhost only)
         run: bash ops/ansible/roles/goat-zenoh/tests/test-restart-owed.sh
