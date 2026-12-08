@@ -1,0 +1,87 @@
+# Phoenix drill: sever a joiner site, rebuild it from nothing, comb its extract, restore it
+
+| Field | Value |
+|---|---|
+| Status | **Designed, not built.** No part of this document is in code. It designs the drill of decision D7 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md), which is Proposed; building waits for that ADR to be accepted and for `goatbuilder extract` and `goatbuilder import` |
+| Gate | Not a gate row. Listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md): the phoenix row (ADR 1237) and, in the same run, the sever-and-restore row (ADR 1205 D4 and D12) |
+| Companions | `phoenix-site-extract.md` (slice 1, pull request #2900), `phoenix-provenance.md` (slice 2, #2908), `phoenix-import.md` (slice 3, #2914); the partition drill of gate row I5 (`ops/e2e/partition-drill.py`), whose shape this drill follows |
+| Audience | Whoever builds the drill, whoever runs it, and the reviewer of its record |
+
+## 1. What the drill shows
+
+**Plain.** On a goatnet of two sites, the hub cuts the other site off, takes the list of that site's people
+and machines from its own copy, shuts them all off, and the cut-off site is destroyed and built again
+from empty machines. The list is then checked entry by entry. The drill passes when every good entry is
+back, every planted bad entry is still shut off, an entry made at the cut-off site after the cut is
+nowhere, and both sites agree.
+
+**Detail.** The goatnet is the VM harness's two-site goatnet at the full preset, as gate row I5 uses it
+(`ops/e2e/vm/founder.sh --preset full --phase-11-stand-in --joiner-site beta`): `zagros` is the hub,
+`beta` the joiner. It runs as a cloud-horse job, like I5's `drill-7`. A drill on a second standing goatnet
+follows, as for I5. The drill is `ops/e2e/phoenix-drill.py` (not built), with the subcommands of the
+partition drill (`preflight`, `run --drill FILE`, `teardown`), and it reuses that drill's steps for
+admitting a person through a site's console and enrolling a machine through its portal.
+
+## 2. The planted elements
+
+Before the sever, the drill makes at `beta` one element of each outcome the comb must produce, so the
+record shows each outcome happening and not only the easy one.
+
+| Element | Made by | Expected outcome |
+|---|---|---|
+| P1, a routine person | admitted through `beta`'s console (the partition drill's admit step) | released by machine checks |
+| P2, a person in `IAM-ADMIN` | admitted through `beta`'s console at tier `iam-admin` | stays held until an approver signs; an approval signed by the extract's signer is refused |
+| P3, a person no sponsor explains | created through `beta`'s Kratos admin API with no proposal behind it | stays held; indicator "no declaration or sponsor explains it" |
+| P4, a revoked person | admitted at `beta`, then revoked (`goat_revoke_identity`) | stays held; indicator "revoked" |
+| P6, a routine person offboarded during the hold | admitted through `beta`'s console; offboarded at `zagros` (`goat_revoke_identity`) after step 6's hold and before the comb | stays inactive after the comb: the offboard wrote its own `kratos.identity` row, which the release of the import's `kratos.identity.rebuild_hold` leaves standing (`phoenix-import.md` §2) |
+| M1, a routine machine | enrolled through `beta`'s portal (the partition drill's enrol step) | released: its peer back in its groups, a new fabric leaf at the new generation |
+| P5, a person made after the sever | created at `beta` after the sever has taken effect | in no extract the hub takes; listed from `beta`'s own extract (`--at-site`) as in the site's copy and not the hub's; exists at no site after the rebuild |
+
+## 3. The steps
+
+Each step writes its result to the drill's record, `phoenix-drill.json`; the first step that fails stops the
+run and is named, as in the partition drill.
+
+| # | Step | Passes when |
+|---|---|---|
+| 1 | Preflight: the goatnet is two sites, `zagros` is the hub (`goat_hub_site`), `goatnet_rebuild_approvers` names two approvers with keys the drill holds, and the stores replicate | every condition holds; touches no host |
+| 2 | Plant P1 to P4, P6 and M1 at `beta` (§2) | each is read at `zagros` |
+| 3 | Sever: insert a `sever_site` directive naming `beta` at `zagros` (`goat_hub_directives`, `ops/postgres/spock/hub-authority/netbird.sql:27`) | `goat_hub_directive_applied` at `zagros` reads `applied`; `beta`'s subscriptions from `zagros` are disabled |
+| 4 | Plant P5 at `beta`; take `beta`'s own extract (`goatbuilder extract beta --at-site`) | P5 is not read at `zagros` after 60 s (the site's later writes reach no one, ADR 1205 D4) |
+| 5 | Extract at the hub: `goatbuilder extract beta`, signed by approver A | the extract verifies; it holds P1 to P4, P6 and M1, not P5 |
+| 6 | Hold: `goatbuilder import beta --extract <file> --hold`; then offboard P6 at `zagros` | at `zagros`, P1 to P4 and P6 are inactive, M1's peer is in the hold group alone, and P1 cannot sign in; P6's offboard wrote a `kratos.identity` row whose actor is not the import's |
+| 7 | Burn down: `goatbuilder teardown zagros --site beta`, then the harness deletes `beta`'s VMs and their disks | no VM or disk of the old `beta` exists |
+| 8 | Join again: fresh VMs, `goatbuilder join-node` for `beta` | the join finishes; the seed shows P1 to P4 and P6 inactive and M1 held at the new `beta` |
+| 9 | Comb: `goatbuilder import beta --extract <file> --evidence <beta's own extract>`; approver A's approval of P2 is attempted, then approver B's | P1 and M1 released; A's approval refused (signer of the extract); B's accepted and P2 released; P3 not released, with "no declaration or sponsor explains it"; P4 and P6 not released, with "revoked"; P5 listed from the evidence |
+| 10 | Restore: insert a `restore_site` directive naming `beta` | `goat_hub_directive_applied` reads `applied` at both sites |
+| 11 | Agree | both sites read P1, P2 active, P3, P4, P6 inactive, P5 absent, M1 in its groups; P6's `kratos.identity` revoke stands; the validation record verifies; every reinstate row's `actor` names the record's SHA-256 |
+| 12 | Teardown of the drill's own material (its approver keys, its synthetic administrator), in a `finally` | always runs |
+
+The record keeps the extract, `beta`'s own extract, the validation record and each step's readings, so a
+reviewer can check the pass without the goatnet.
+
+## 4. Probes before the first full run
+
+Each question below is answered by a probe of seconds to minutes, before any full drill runs.
+
+| Question | Probe |
+|---|---|
+| Does `join-node` accept a site whose Spock node name the hub still holds, with its subscriptions disabled by the sever? | in the partition harness (`ops/postgres/spock/tests/partition-harness/`): create a node, sever it, drop its database, create it again under the same name |
+| Does the data-only seed carry the ledger rows and the inactive state, and do the guards hold them at the new site? | the same harness: hold an identity and a peer at the hub, seed a fresh node, write a stale active row at it |
+| Does advancing a slot's generation stop the old leaf at the router before the site is gone? | the portal's registry tests (`ops/goat-zenoh-portal/internal/registry/`), which already cover a revoke's generation step |
+
+## 5. What the drill does not show
+
+The drill covers one joiner site. The environment orders of ADR 1237 D8 (rolling, with hub authority
+moved and moved back; and everything down at once, with every hub element approved by a person) are each
+a later run of the same tool, once this one passes.
+
+## 6. Order of work
+
+| Slice | Content | Kind | State |
+|---|---|---|---|
+| 1 | The extract (`phoenix-site-extract.md`) | design | written |
+| 2 | Provenance (`phoenix-provenance.md`) | design | written |
+| 3 | The import (`phoenix-import.md`) | design | written |
+| 4 | This document | design | written |
+| 5 | `goatbuilder extract`, the provenance records, `goatbuilder import`, then `ops/e2e/phoenix-drill.py` | code | waits for ADR 1237 to be accepted |
