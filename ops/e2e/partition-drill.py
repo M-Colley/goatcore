@@ -63,7 +63,8 @@ The drill file (--drill, YAML) names the goatnet's two sites and how to reach th
         portal_token_file: PATH
 
 The steps after preflight:
-  cut       on each site's host, iptables DROP rules (comment goat-partition-drill) for
+  cut       from each host a TCP connect to each of the other site's addresses on
+            probe_port must succeed; then on each site's host, iptables DROP rules (comment goat-partition-drill) for
             every address of the other site, both directions; then from each host a
             TCP connect to each of the other site's addresses on probe_port must fail.
   admit-a/b at that site's console: intake of a person (handle drill-<run>-<a|b>,
@@ -71,7 +72,8 @@ The steps after preflight:
             (the site's onboard-runner minted the person); the other site must not have it.
   enrol-a/b at that site's portal: enrol machine drill-<run>-<a|b> for the custodian;
             the other site must not have its slot.
-  heal      remove exactly the rules the cut added; each host reaches the other again.
+  heal      remove exactly the rules the cut added; within timeout_s each host reaches
+            each of the other site's addresses again (the mesh tunnel takes some seconds).
   agree     within timeout_s, every site reads both people onboarded and both machines.
 The probe that judges the cut and the heal prints its own verdict on the host
 (REACHED or BLOCKED); an ssh that loses the host (exit 255), a timed-out command
@@ -232,6 +234,11 @@ def judge(drill, sites, want):
 
 
 def step_cut(drill, sites):
+    # A link that is down before the cut would pass for a cut that holds, and leave the
+    # heal waiting on something the drill never broke.
+    off = judge(drill, sites, "REACHED")
+    if off:
+        return {"result": "failed", "why": "the sites do not reach each other before the cut: " + "; ".join(off)}
     for site, peer in ((sites[0], sites[1]), (sites[1], sites[0])):
         rc, _, why = on_host(drill, site["host"], "; ".join("sudo iptables -I " + r for r in rules(peer)))
         if rc != 0:
@@ -248,8 +255,12 @@ def step_heal(drill, sites):
         rc, _, why = on_host(drill, site["host"], cmd)
         if rc != 0:
             bad.append(f"the drill's rules for {peer['name']} may still be in place ({why})")
-    bad += judge(drill, sites, "REACHED")
-    return {"result": "failed", "why": "; ".join(bad)} if bad else {"result": "ok"}
+    if bad:
+        return {"result": "failed", "why": "; ".join(bad)}
+    # The mesh tunnel rides the addresses the cut dropped, so it comes back some seconds
+    # after the rules go: wait for it as for any other step.
+    ok, off = wait(drill["timeout_s"], lambda: (lambda o: (not o, o))(judge(drill, sites, "REACHED")))
+    return {"result": "ok"} if ok else {"result": "failed", "why": f"after {drill['timeout_s']} s: " + "; ".join(off)}
 
 
 def wait(timeout_s, probe):

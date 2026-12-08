@@ -224,7 +224,8 @@ class World:
     the drill's iptables commands ask. An approved proposal reads back onboarded, as the
     site's onboard-runner leaves it once it has minted the person."""
 
-    def __init__(self, d, refuse=None, drop=None, cut_holds=True, lost_after_cut=False, hang_heal=False):
+    def __init__(self, d, refuse=None, drop=None, cut_holds=True, lost_after_cut=False, hang_heal=False,
+                 mesh_lag=0, down_before=False):
         self.d, self.refuse, self.drop = d, refuse or {}, drop or set()
         self.stores = {"a": {"proposals": {}, "machines": {}}, "b": {"proposals": {}, "machines": {}}}
         self.pending = []
@@ -239,6 +240,9 @@ class World:
 host, cmd = sys.argv[1], sys.argv[2]
 rules, log, holds = {str(self.rules)!r}, {str(self.ssh_log)!r}, {cut_holds!r}
 lost, hang = {lost_after_cut!r}, {hang_heal!r}
+# mesh_lag: the probes after a heal that still find the link down, as a mesh tunnel over
+# the cut addresses does while it comes back. down_before: the link is down from the start.
+lag_f, lag, never = os.path.join(rules, "..", "lag"), {mesh_lag!r}, {down_before!r}
 open(log, "a").write(host + "\\t" + cmd + "\\n")
 f = os.path.join(rules, host)
 cur = open(f).read().splitlines() if os.path.exists(f) else []
@@ -255,10 +259,16 @@ for m in re.finditer(r"iptables -([ID]) (\\S+) (.*?)(?=;|&&|$)", cmd):
     elif m.group(1) == "D" and rule in cur:
         cur.remove(rule)
 open(f, "w").write("\\n".join(cur))
+if "iptables -D" in cmd:
+    open(lag_f, "w").write(str(lag))
 if "/dev/tcp/" in cmd:
     # As the drill's probe line prints it: its own verdict, exit 0 either way.
     down = holds and any(open(os.path.join(rules, h)).read().strip() for h in os.listdir(rules))
-    print("BLOCKED" if down else "REACHED")
+    left = int(open(lag_f).read()) if os.path.exists(lag_f) else 0
+    if not down and left > 0:
+        open(lag_f, "w").write(str(left - 1))
+        down = True
+    print("BLOCKED" if down or never else "REACHED")
 """)
         self.servers = {s: self.serve(s) for s in ("a", "b")}
 
@@ -497,6 +507,32 @@ class Steps(unittest.TestCase):
         self.assertNotEqual(st["heal"]["result"], "not run")
         self.assertIn("iptables -D", w.ssh_log.read_text())
         self.assertEqual(st["admit-a"]["result"], "not run")
+
+    def test_the_heal_waits_for_a_link_that_comes_back_some_seconds_after_the_rules_go(self):
+        # The sites' mesh tunnel rides the addresses the cut dropped: the first probes
+        # after the rules go still find the other site unreached.
+        w = self.world(mesh_lag=3)
+        p, rec, st = self.drill(w)
+        self.assertEqual(st["heal"]["result"], "ok", st["heal"].get("why"))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(st["agree"]["result"], "ok")
+
+    def test_a_link_that_never_comes_back_fails_the_heal_after_timeout_s(self):
+        w = self.world(mesh_lag=1000)
+        p, rec, st = self.drill(w)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(st["heal"]["result"], "failed")
+        self.assertIn("after 3 s", st["heal"]["why"])
+        self.assertIn("BLOCKED", st["heal"]["why"])
+
+    def test_sites_that_do_not_reach_each_other_before_the_cut_stop_the_drill_at_cut(self):
+        w = self.world(down_before=True)
+        p, rec, st = self.drill(w)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(rec["stopped_at"], "cut")
+        self.assertIn("before the cut", st["cut"]["why"])
+        self.assertEqual(st["admit-a"]["result"], "not run")
+        self.assertEqual(w.stores["a"]["proposals"], {}, "nothing is admitted on a goatnet whose link was already down")
 
     def test_a_heal_that_times_out_is_recorded_failed(self):
         w = self.world(hang_heal=True)
