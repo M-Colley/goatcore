@@ -20,6 +20,15 @@
 {% if grant_keyd_standby | default(false) | bool %}
   "standby": true,
 {% endif %}
+{# Each written only when set: an image that does not know an option refuses the
+   config, so tasks/writer-suite-known.yml checks the pinned image first (GB-626). #}
+{% if grant_keyd_member_hybrid_keys | default(false) | bool %}
+  "member_hybrid_keys": true,
+  "member_hybrid_key_state": "/state/hybrid-accepted.json",
+{% endif %}
+{% if grant_keyd_crypto_suite | default('', true) | length > 0 %}
+  "grant_crypto_suite": {{ grant_keyd_crypto_suite | to_json }},
+{% endif %}
   "zenoh_connect": ["{{ grant_keyd_zenoh_endpoint }}"],
   "zenoh_tls_root_ca": "/ca/ca-root.pem",
   "zenoh_tls_cert": "/svid/grant-keyd-cert.pem",

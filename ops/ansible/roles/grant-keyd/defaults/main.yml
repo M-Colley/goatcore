@@ -85,6 +85,26 @@ grant_keyd_standby_wait_retries: 24
 grant_keyd_standby_wait_delay: 5
 grant_keyd_rust_log: "grant_keyd=info,zenoh=warn"
 
+# --- Suite v2 writer (ops/grant-crypto/keyd/README.md) --------------------
+# Members' suite v2 (X-Wing) public keys: with this true, every member needs a hybrid
+# key package its SVID signs, <members_dir>/<member-id>.xwing.json (made with
+# `grant-keyd keypackage`); a member without one fails its audience. The daemon then
+# records the package it last accepted per member in a state file under
+# grant_keyd_state_dir, so an older package put back cannot undo a rotation.
+grant_keyd_member_hybrid_keys: false
+# The suite new generations are wrapped with: "v2-x25519-mlkem768", "v1-ecdh-p256"
+# (the rollback value), or "" to leave the option out of the config (the daemon then
+# writes v2 when grant_keyd_member_hybrid_keys is true, else v1). Readers open both, so
+# a change either way strands no published generation. v2 needs
+# grant_keyd_member_hybrid_keys.
+grant_keyd_crypto_suite: ""
+# Each option above is written only when grant_keyd_image pins a digest listed for it in
+# this file (GB-626): an image that does not know an option refuses the config.
+grant_keyd_features_file: "{{ role_path }}/../../../goatbuilder/image-features.yaml"
+# The daemon's own state (the accepted hybrid key packages), outside members_dir, owned
+# by the daemon UID. Mounted only with grant_keyd_member_hybrid_keys.
+grant_keyd_state_dir: "/opt/grant-keyd/state"
+
 # --- Grant-row audience mode (Piece B, ADR 1102) -------------------------
 # When grant_keyd_portal_url is set, the daemon derives each release-set's
 # audience from the portal's grant-row endpoint (GET /api/access/audience)

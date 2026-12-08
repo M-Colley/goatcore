@@ -51,6 +51,12 @@ services:
       # unreachable. Hand-staged certs still work; everything is validated
       # against the offline-CA root at resolve time regardless of how it landed.
       - "{{ grant_keyd_members_dir }}:/members"
+{% if grant_keyd_member_hybrid_keys | default(false) | bool %}
+      # The daemon's record of the hybrid key package it last accepted per member
+      # (member_hybrid_key_state), outside /members so a member's package cannot
+      # overwrite it. Read-write, owned by the daemon UID.
+      - "{{ grant_keyd_state_dir }}:/state"
+{% endif %}
 {% if grant_keyd_healthcheck_enabled | default(false) and '--once' not in grant_keyd_args %}
     # Container healthcheck (2026-08-01 identity fragility audit, item 5 — the
     # audit's "grant-keyd: zero observability" finding: no metric, no

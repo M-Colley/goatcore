@@ -261,8 +261,11 @@ Self-contained: the test creates both peer sessions in-process, so no external
   launch → the member-key directory durably, [F-267]), and daemon placement on the
   Thor host.
 - **Suite `v2` on each goatnet** — the writer is built (`grant_crypto_suite` above);
-  a goatnet writes v2 once its members' hybrid key packages are published, the
-  `grant-keyd` role passes `member_hybrid_keys` and the setting (not built in the
-  role), and its pinned image carries this writer.
+  a goatnet writes v2 once its members' hybrid key packages are published and its
+  pinned image carries this writer. The `grant-keyd` role passes both options
+  (`grant_keyd_member_hybrid_keys`, `grant_keyd_crypto_suite`; built), each only
+  when `ops/goatbuilder/image-features.yaml` lists the pinned image for it (GB-626).
+  The image's digest is listed there in the change that brings it into the release
+  ladder; both lists are empty until then.
 
 [F-267]: ../../../docs/findings/F-267-e1-no-member-recipient-key-source.md

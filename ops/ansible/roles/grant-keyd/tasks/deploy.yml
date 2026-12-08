@@ -22,6 +22,9 @@
 - name: grant-keyd | a standby's image knows standby
   ansible.builtin.import_tasks: standby-image-known.yml
 
+- name: grant-keyd | the image knows the suite v2 writer options it is given
+  ansible.builtin.import_tasks: writer-suite-known.yml
+
 - name: grant-keyd | pre-flight CA root exists
   ansible.builtin.stat:
     path: "{{ grant_keyd_ca_root_src }}"
@@ -126,6 +129,17 @@
   loop:
     - "{{ grant_keyd_svid_dir }}"
     - "{{ grant_keyd_members_dir }}"
+
+- name: grant-keyd | state dir owned by the daemon UID (member hybrid keys)
+  # The daemon writes its accepted-package record here (mode 0600); nothing else
+  # reads it.
+  ansible.builtin.file:
+    path: "{{ grant_keyd_state_dir }}"
+    state: directory
+    owner: "{{ grant_keyd_spire_uid }}"
+    group: "{{ grant_keyd_spire_uid }}"
+    mode: "0700"
+  when: grant_keyd_member_hybrid_keys | bool
 
 - name: grant-keyd | render spiffe-helper.conf
   ansible.builtin.template:

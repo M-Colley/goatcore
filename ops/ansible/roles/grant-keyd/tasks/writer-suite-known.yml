@@ -1,0 +1,71 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# The suite v2 writer's two config options reach the daemon only on an image that knows
+# them. grant-keyd refuses a config with an option it does not know, so writing one to an
+# older image starts a container that restarts forever. With
+# grant_keyd_member_hybrid_keys true, or grant_keyd_crypto_suite set, the role refuses,
+# before anything is changed, unless grant_keyd_image pins a digest that
+# ops/goatbuilder/image-features.yaml lists under grant-keyd: member-hybrid-keys: images:
+# or grant-keyd: grant-crypto-suite: images: respectively. It also refuses a suite
+# value the daemon does not know, and suite v2 without members' hybrid keys, which the
+# daemon refuses at startup. All GB-626. Read on the controller, from the checkout the
+# play runs from.
+
+- name: grant-keyd | the write suite is one the daemon knows (GB-626)
+  ansible.builtin.assert:
+    that:
+      - grant_keyd_crypto_suite | default('', true) | string in ['', 'v1-ecdh-p256', 'v2-x25519-mlkem768']
+      - (grant_keyd_crypto_suite | default('', true) | string) != 'v2-x25519-mlkem768' or (grant_keyd_member_hybrid_keys | bool)
+    fail_msg: >-
+      GB-626: grant_keyd_crypto_suite is {{ grant_keyd_crypto_suite | default('', true) | to_json }}
+      and grant_keyd_member_hybrid_keys is {{ grant_keyd_member_hybrid_keys | bool | lower }}.
+      The suite is "v2-x25519-mlkem768", "v1-ecdh-p256" (the rollback value) or "" (left
+      out), and v2 needs grant_keyd_member_hybrid_keys true: a v2 bundle wraps an X-Wing
+      slot for every member. Nothing was changed.
+    quiet: true
+
+- name: grant-keyd | read the images that know the writer's options
+  ansible.builtin.set_fact:
+    grant_keyd_writer_features_text: "{{ lookup('ansible.builtin.file', grant_keyd_features_file, errors='ignore') | default('', true) }}"
+  when: grant_keyd_member_hybrid_keys | bool or (grant_keyd_crypto_suite | default('', true) | length > 0)
+
+- name: grant-keyd | the pinned image knows each writer option it is given (GB-626)
+  vars:
+    gk_doc: "{{ grant_keyd_writer_features_text | from_yaml if (grant_keyd_writer_features_text | length > 0) else none }}"
+    gk_lists: "{{ (gk_doc.get('grant-keyd') or {}) if (gk_doc is mapping) else {} }}"
+    gk_list: "{{ (gk_lists.get(item.feature) or {}).get('images') if (gk_lists is mapping) else none }}"
+    gk_ok_list: >-
+      {{ gk_list is not none and gk_list is sequence and gk_list is not string and gk_list is not mapping
+         and (gk_list | map('string') | reject('match', '(sha256:)?[0-9a-fA-F]{64}$') | list | length == 0) }}
+    gk_known: "{{ (gk_list | map('string') | map('lower') | map('regex_replace', '^sha256:', '') | list) if (gk_ok_list | bool) else [] }}"
+    gk_pinned: "{{ (grant_keyd_image | default('') | string | regex_search('@sha256:([0-9a-fA-F]{64})$', '\\1') or ['']) | first | lower }}"
+  ansible.builtin.assert:
+    that:
+      - gk_ok_list | bool
+      - gk_pinned | length == 64
+      - gk_pinned in gk_known
+    fail_msg: >-
+      GB-626: {{ item.what }}, and grant_keyd_image ({{ grant_keyd_image | default('unset') }}) pins
+      {{ ('sha256:' ~ gk_pinned) if (gk_pinned | length == 64) else 'no digest' }}, which
+      {{ grant_keyd_features_file }} does not list under grant-keyd: {{ item.feature }}: images:
+      ({{ ('it is not a list of sha256 digests such as "sha256:<64 hex>"') if not (gk_ok_list | bool)
+          else (('it lists ' ~ (gk_known | map('regex_replace', '^', 'sha256:') | join(', ')) ~ '; the first is the minimum')
+          if (gk_known | length > 0) else 'it lists none yet') }}). An image that does not know
+      {{ item.options }} refuses the config and restarts forever. Pin grant_keyd_image to a listed
+      digest, or {{ item.undo }}. Nothing was changed.
+    quiet: true
+  loop:
+    - feature: member-hybrid-keys
+      given: "{{ grant_keyd_member_hybrid_keys | bool }}"
+      what: grant_keyd_member_hybrid_keys is true
+      options: member_hybrid_keys and member_hybrid_key_state
+      undo: set grant_keyd_member_hybrid_keys false
+    - feature: grant-crypto-suite
+      given: "{{ grant_keyd_crypto_suite | default('', true) | length > 0 }}"
+      what: "grant_keyd_crypto_suite is {{ grant_keyd_crypto_suite | default('', true) | to_json }}"
+      options: grant_crypto_suite
+      undo: set grant_keyd_crypto_suite to ""
+  loop_control:
+    label: "{{ item.feature }}"
+  when: item.given | bool
