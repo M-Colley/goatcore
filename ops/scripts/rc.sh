@@ -349,12 +349,17 @@ note "candidate ref $(render "$REF")"
 
 # --- helpers for pin edits + landing -----------------------------------------------
 WT="$REPO/../$(basename "$REPO")-wt-rc-$(date -u +%H%M%S)"
+WT_DRY_MADE=0
 mkwt() {
   [ -d "$WT" ] && return 0
   if [ "$ASSEMBLED" = 1 ]; then
+    # A dry run makes no worktree: it remembers the one a real run makes here,
+    # so it prints the worktree's commands once, as a real run runs them.
+    [ "$WT_DRY_MADE" = 1 ] && return 0
     run git -C "$OVERLAY" fetch -q origin main
-    run git -C "$OVERLAY" worktree add -q "$OWT" -b "chore/rc-$IMAGE-$(date -u +%Y%m%d-%H%M%S)" origin/main
-    if [ "$DRY" = 1 ]; then note "DRY: $OWT/assemble.sh $WT  (the scratch tree: goatcore + goatstuff + the overlay worktree)"; return 0; fi
+    OBRANCH="chore/rc-$IMAGE-$(date -u +%Y%m%d-%H%M%S)"
+    run git -C "$OVERLAY" worktree add -q "$OWT" -b "$OBRANCH" origin/main
+    if [ "$DRY" = 1 ]; then run "$OWT/assemble.sh" "$WT"; note "the scratch tree: goatcore + goatstuff + the overlay worktree"; WT_DRY_MADE=1; return 0; fi
     assemble_wt
   else
     run git -C "$REPO" worktree add -q "$WT" -b "chore/rc-$IMAGE-$(date -u +%Y%m%d-%H%M%S)" origin/main
@@ -515,7 +520,10 @@ regen_sign_check() {
 }
 land() { # $1 title, $2 body
   if [ "$ASSEMBLED" = 1 ]; then
-    if [ "$DRY" = 1 ]; then note "DRY: the step's edits in $WT land as a PR on $OVERLAY_SLUG via $HERE/pr-land.sh --worktree $OWT: $1"
+    if [ "$DRY" = 1 ]; then
+      note "the step's edits in $WT land as a PR on $OVERLAY_SLUG; which files is known when the step has made them"
+      run "$HERE/pr-land.sh" --worktree "$OWT" --branch "$OBRANCH" --title "$1" --body-file "$(mktemp -u)"
+      OBRANCH="chore/rc-$IMAGE-$(date -u +%Y%m%d-%H%M%S)"
     else land_overlay "$1" "$2"; fi
     return 0
   fi
@@ -822,7 +830,8 @@ if [ "$FROM" = prod ]; then
   step "prod rung: graduate $TAG and fold it into fleet:"
   mkwt
   if [ "$DRY" = 1 ]; then
-    note "DRY: python3 ops/release/graduate.py graduate $COMP --ack '$ACK'  (refuses until the soak gate is met)"
+    note "the graduate step refuses until the soak gate is met"
+    note "DRY: python3 ops/release/graduate.py graduate $COMP --ack '$ACK'"
     REC="ops/release/records/$COMP/<the open candidate record>.yaml"
   else
     OUT="$(python3 "$WT/ops/release/graduate.py" graduate "$COMP" --ack "$ACK" 2>&1)" || die "$OUT"

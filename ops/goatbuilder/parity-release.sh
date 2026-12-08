@@ -17,7 +17,9 @@
 # TOOL with their arguments, so what is compared is which edit, on what. The
 # binary prints each command as its argv, quoted where a word needs it (a
 # `cmd` row) and each in-process edit as an `edit` row; both read as the
-# script's `DRY:` lines with the quotes taken out.
+# script's `DRY:` lines. Quotes are taken out of every `DRY:` line on both
+# sides: the binary quotes a word that needs it, the script prints its words
+# bare, and either may carry an apostrophe in its text (a goatnet's intent).
 #
 # usage: parity-release.sh <goatbuilder binary> <component> <tag>
 #        env: GOAT_RC_ROLE_CHECK=0 where no person is signed in (CI)
@@ -29,6 +31,7 @@ export GOAT_MESH_PROBE="${GOAT_MESH_PROBE:-0}"
 norm() {
   sed -E 's#\x1b\[[0-9;]*m##g; s#/private/tmp/[^ ]*#TMP#g; s#/var/folders/[^ ]*#TMP#g; s#'"$REPO"'[^ ]*#TMP#g; s#wt-rc-[0-9]+#wt-rc-T#g; s#rc-'"$COMP"'-[0-9]+-[0-9]+#rc-T#g; s#goat-deploy-[^ ]*\.log#LOG#g; s#tmp\.[A-Za-z0-9]+#TMPF#g; s#goatbuilder-pr-body-[0-9]+#TMPF#g; s#\(20[0-9]{2}-[0-9]{2}-[0-9]{2}, ADR#(DATE, ADR#g' \
   | sed -E 's/^rc: /    REFUSED: /' \
+  | sed -E "/^ *DRY: /s/'//g" \
   | sed -E 's#DRY: python3 - #DRY: EDIT #; s#DRY: edit [a-z-]+ #DRY: EDIT #; s#DRY: goatbuilder pins --check TMP#DRY: PINS --check#; s#DRY: goatbuilder pins TMP#DRY: PINS#; s#DRY: python3 TMP --check$#DRY: PINS --check#; s#DRY: python3 TMP$#DRY: PINS#; s#DRY: python3 TMP (open|check|abandon|graduate)#DRY: TOOL \1#; s#DRY: python3 ops/release/graduate.py (graduate)#DRY: TOOL \1#; s#DRY: goatbuilder promote (open|check|abandon|graduate)#DRY: TOOL \1#; s#DRY: goatbuilder -C TMP pins --check$#DRY: PINS --check#; s#DRY: goatbuilder -C TMP pins$#DRY: PINS#; s#DRY: goatbuilder -C TMP promote (open|check|abandon|graduate)#DRY: TOOL \1#' \
   | grep -E '^(==> |    DRY: |    [a-z]+ on [a-z-]+: |    candidate |    .* is the preprod candidate|    REFUSED: )' \
   | grep -vE 'DRY: TMP '"$COMP"' --goatnet [a-z_]+( --verify-only)? --dry-run$' \
@@ -38,7 +41,6 @@ script_side() { "$REPO/ops/scripts/rc.sh" "$COMP" --tag "$TAG" --from "$1" --ack
 binary_side() {
   "$BIN" -C "$REPO" release "$COMP" --tag "$TAG" --from "$1" --ack "Parity Gate" --dry-run 2>&1 \
   | sed -E 's/^(ok|FAIL) +step +//; s/^(ok|FAIL) +note +/    /; s/^(ok|FAIL) +(cmd|edit) +/    DRY: /; s/^FAIL +refused +/    REFUSED: /' \
-  | sed -E "/^    DRY: /s/'//g" \
   | grep -vE '^(ok|FAIL) +[a-z0-9_-]+/' \
   | norm
 }
