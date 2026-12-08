@@ -200,6 +200,13 @@ door whose inventories disagree — a mismatch otherwise surfaces as
   more when it lost its connection (`UNREACHABLE`, a reset or closed
   session); a failed task is never retried. `GOAT_DEPLOY_TRANSPORT_RETRY=0`
   turns the retry off (`tests/deploy-component-transport.bats`).
+- **Closing a door stops the whole door.** `door-open.sh` starts `env-door.sh`
+  as its own process group, and `door-open.sh <env> --close` (and the
+  replacement of a stale session on open) stops that group. A door opened
+  before that leaves a `session-manager-plugin` listening on the local port,
+  which `--close` finds by the port and stops. `--close` then confirms the port
+  is free and exits 1, naming the pids, when something that is not a door
+  still listens there. **Built**, tested by `tests/door-open-close.bats`.
 - AWS API is in the connect path. Island-mode or AWS-down means Tier 1 is
   down — same failure domain as enrollment, not worse.
 

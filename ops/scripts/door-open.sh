@@ -58,6 +58,32 @@ LOGFILE="${RUN_DIR}/${ENV}.log"
 
 port_open() { nc -z 127.0.0.1 "$PORT" >/dev/null 2>&1; }
 
+# The door is env-door.sh, which execs with-aws, aws ssm start-session and
+# session-manager-plugin under it; the plugin holds the port. Killing only the
+# pid this script recorded leaves the plugin listening, so the door stays open.
+# The door is started as its own process group (set -m below) and stopped as
+# one. A door opened before that is found by the port: a session-manager-plugin
+# listening on it is stopped too.
+close_door() {
+  local pid left p
+  pid=$(cat "$PIDFILE" 2>/dev/null)
+  rm -f "$PIDFILE"
+  if [ -n "$pid" ]; then
+    kill -TERM -- "-$pid" 2>/dev/null || kill -TERM "$pid" 2>/dev/null
+  fi
+  for _ in 1 2 3 4 5 6 7 8 9 10; do port_open || return 0; sleep 1; done
+  [ -n "$pid" ] && kill -KILL -- "-$pid" 2>/dev/null
+  left=$(lsof -nP -t -iTCP:"$PORT" -sTCP:LISTEN 2>/dev/null)
+  for p in $left; do
+    case "$(ps -o comm= -p "$p" 2>/dev/null)" in
+      *session-manager*) kill -TERM "$p" 2>/dev/null ;;  # comm is cut to 15 characters on Linux
+    esac
+  done
+  for _ in 1 2 3 4 5; do port_open || return 0; sleep 1; done
+  echo "door ${ENV}: port ${PORT} still listening after close (pids: ${left:-unknown}); not a door this script can stop." >&2
+  return 1
+}
+
 # An open local port only proves something is listening. SSM keeps the local
 # listener up while the far end is gone, and an SSM session idle-times out at
 # ~20 min, so "port open" and "door usable" are different facts. Only an ssh
@@ -76,8 +102,9 @@ case "$MODE" in
     ;;
   --close)
     if [ -f "$PIDFILE" ]; then
-      kill "$(cat "$PIDFILE")" 2>/dev/null && echo "door ${ENV}: closed (pid $(cat "$PIDFILE"))"
-      rm -f "$PIDFILE"
+      pid=$(cat "$PIDFILE")
+      close_door || exit 1
+      echo "door ${ENV}: closed (pid ${pid}, port ${PORT} free)"
     else
       echo "door ${ENV}: no pidfile here; if a door is open it was started elsewhere." >&2
       exit 1
@@ -93,11 +120,15 @@ else
   # port. Kill ours before re-opening, or the new session cannot bind.
   if port_open && [ -f "$PIDFILE" ]; then
     echo "door ${ENV}: stale session on ${PORT}, replacing it"
-    kill "$(cat "$PIDFILE")" 2>/dev/null; rm -f "$PIDFILE"; sleep 2
+    close_door || exit 1
   fi
   echo "door ${ENV}: opening via env-door.sh (log: ${LOGFILE})"
+  # Job control on: the background door gets its own process group (its pid),
+  # which close_door stops as a whole.
+  set -m
   nohup "$ENV_DOOR" "$ENV" >"$LOGFILE" 2>&1 &
   echo $! >"$PIDFILE"
+  set +m
 
   for _ in $(seq 1 30); do port_open && break; sleep 1; done
   if ! port_open; then
