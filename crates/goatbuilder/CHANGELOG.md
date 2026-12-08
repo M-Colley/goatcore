@@ -10,6 +10,97 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.5 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: deploy without a terminal names the admission digest it needs (GB-630)
+
+`goatbuilder federate deploy <partner> --yes --approve-plan <hash>` without
+`--approve-admission` used to stop phase 10 as a step by hand and exit 0,
+printing no summary and no digest. It now prints what our core would admit,
+writes the same summary to `<work>/admission/review.md`, and refuses with
+GB-630 (exit 1), naming the digest and the command that carries on:
+`deploy <partner> --approve-plan <hash> --approve-admission <digest> --yes`.
+Nothing on the core changes. `--no-confirm` keeps the admission by hand. The
+runbook's commands without a terminal now carry `--yes` on `deploy` and `test`.
+(#2755)
+
+#### Fixed: federate on a grown goatlite: no aws-vault, and an age-encrypted ca_key is read as one
+
+On a goatnet that declares `deploy.cloud: none` (or a goatlite on its LAN),
+`goatbuilder federate` now runs every phase's plays and probes, and
+`federate backout` its plays, with `GOAT_AWS_MODE=none`, as the other verbs
+already did, so phase 1 no longer stops on aws-vault keyring errors. A
+`GOAT_AWS_MODE` set in the shell still wins. The dry run lists it among the
+inputs.
+
+`secrets.federation.ca_key` naming an age-encrypted key (a `.age` name or an
+age header, such as a goatlite's `<state_dir>/<goatnet>-ca/ca.key.age`) is now
+read as the age-encrypted key, which phase 8 opens with
+`goat_federation_ca_key_from_age: true`, instead of a plain key that phase 1
+refused (GB-141). An age-encrypted key named through `FED_CA_KEY` or
+`goat_federation_ca_key` is refused with the names to use instead.
+(#2744)
+
+#### Fixed: phase 12 waits for a core router that is still starting before it judges the edge's link
+
+Phase 12 restarts our core router together with the edge, and a core router
+listens only after it has loaded its storages: about a minute on a goatlite
+core with a thousand of them. The edge role's check that the edge reached our
+core read once, 8 s after the restart, and refused with F-474, which sent the
+reader to the edge's trust configuration. The check now waits, up to
+`goat_zenoh_edge_inward_wait_seconds` (300 s), for our core to answer a TLS
+handshake on its port, then gives the edge 8 s to dial it. It counts only a
+connection the edge opened, and a core that never answered is refused as such,
+apart from the F-474 refusal. `goatbuilder federate allocate` renders the core
+endpoint with no `#root_ca_certificate_file=` override when the group_vars set
+`goat_zenoh_edge_trust_mode: bundle`. (#2740)
+
+#### Fixed: federating a goatlite stops at phase 1 when its SPIRE server publishes no bundle endpoint (GB-638)
+
+A goatlite deploys its SPIRE server with `spire_federation_enabled: false`, so it
+serves no bundle endpoint. Phase 13 still wired a forward to it and reported ok,
+and phase 14's `spire/refresh` then failed on both sides. Federation phase 1 now
+reads the SPIRE server host's published ports (check `spire-bundle`) and refuses
+with GB-638, naming the four lines of `group_vars/<site>_hosts/spire.yml` and
+`goatbuilder standup <env> --site <env> --from 9 --to 9`; phase 13 checks the
+same before it declares the relationship. The federation page's goatlite section
+gives the step. (#2749)
+
+#### Fixed: GB-188 names the inputs that changed, and a stop's carry-on command takes --yes without a terminal
+
+When `goatbuilder federate deploy` refuses with GB-188 because the plan's
+inputs changed, it now names each input, with what the plan read and what it
+reads now (for example a variable such as `DOCKER_HOST` set in one shell and
+not the other). Before, it said only "inputs changed since the plan", and the
+way out was a new plan. The command that carries on after a stop for a step by
+hand (such as `deploy --no-confirm` at phase 10, then `--from 11`) now carries
+`--yes` when the run had no terminal.
+(#2767)
+
+#### Fixed: SpockCeilingRefused reaches a site's obs machine
+
+The `SpockCeilingRefused` alert rule moves to `ops/compose/goat-obs/prometheus/rules/spock-ceiling.yml`, which a site's obs machine (`obs-host`) installs as well as the mgmt-host stack, so a refused grant alerts at that site's Alertmanager. (#2764)
+
+### For someone contributing
+
+#### Added: SecP256r1MLKEM768 on more hops (ADR 1305)
+
+Kratos and Hydra in the Ory FIPS images accept SecP256r1MLKEM768 on all four TLS ports and prefer it (#2746); the data fabric routers accept it beside today's groups and goat's own clients offer it first, and ADR 1305 is Accepted (#2751); a probe measures that the pinned Traefik negotiates it with a client in FIPS mode, with no Traefik configuration change (#2745).
+
+#### Added: the grant-keyd role can pass the suite v2 writer options
+
+The `grant-keyd` role passes `member_hybrid_keys`, `member_hybrid_key_state` and `grant_crypto_suite` only to an image `ops/goatbuilder/image-features.yaml` lists for them, and refuses otherwise (GB-626); defaults leave every goatnet's config as before (#2759). The list names the grant-keyd image built from #2723's merge (`sha-cb00c71`); no pin or goatnet changes (#2762).
+
+#### Fixed: the partition drill's heal waits for the link to come back, and each admission is vouched for
+
+`ops/e2e/partition-drill.py` waits up to `timeout_s` for every address at the heal, and the cut first requires each host to reach the other site's addresses (#2758). Each admission is sponsor-approved before it is approved, as the console requires (#2764).
+
+### To be removed
+
+Nothing.
+
 ## 0.18.4 — 2026-12-08
 
 ### For someone deploying
