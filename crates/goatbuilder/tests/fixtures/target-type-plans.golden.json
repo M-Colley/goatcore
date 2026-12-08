@@ -2956,12 +2956,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge core --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -3995,12 +3995,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge obs --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge obs --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -4662,12 +4662,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge breakglass --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge breakglass --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -5349,12 +5349,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge network-jump --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge network-jump --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -6221,12 +6221,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge core --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -7210,12 +7210,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge obs --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge obs --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -7877,12 +7877,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge breakglass --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge breakglass --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -8564,12 +8564,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge network-jump --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-c --node node-x --converge network-jump --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -12134,12 +12134,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge core --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -13804,12 +13804,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of zagros_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge simple-boundary --state-dir '<home>/.goat/state' --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' zagros-b --node node-x --converge simple-boundary --state-dir '<home>/.goat/state' --mint-group zagros_hosts --play '../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -14626,12 +14626,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of alpha_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' gamma --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' gamma --node node-x --converge core --state-dir '<home>/.goat/state' --mint-group alpha_hosts --play '../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",
@@ -15845,12 +15845,12 @@
     {
       "name": "phase",
       "ok": true,
-      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507) ==="
+      "detail": "=== Phase 0 [GATE] the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here, and the first host of alpha_hosts, where phase 10 mints the node's setup key, answers (GB-518) — read-only, nothing changes (GB-501 to GB-507) ==="
     },
     {
       "name": "cmd",
       "ok": true,
-      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' delta --node node-x --converge core --state-dir '<home>/.goat/state' --play '../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '<repo>/ops/scripts/join-readiness.py' delta --node node-x --converge core --state-dir '<home>/.goat/state' --mint-group alpha_hosts --play '../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini '"
     },
     {
       "name": "phase",

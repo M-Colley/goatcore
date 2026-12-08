@@ -1,0 +1,20 @@
+---
+# join-mint-host-answers.yml — join-node phase 0, for a node of any class
+# joining a joiner site: the first host of the founder's core group answers.
+# Phase 10 mints the node's setup key on that host (mesh-enroll-host.yml,
+# mesh_enroll_mint_group), so a run that cannot reach it stops in phase 0,
+# before the node changes, and not at phase 10 (GB-518). ops/scripts/
+# join-readiness.py runs it with the run's own prefix and inventories, so
+# --via door reaches the host through the door as phase 10 does.
+#
+# READ-ONLY: a ping with privilege escalation, as phase 10's tasks there run.
+#
+# Vars (set by join-readiness.py):
+#   mint_group  the group whose first host phase 10 mints on
+- name: "join-mint-host-answers: the host that mints a joining node's setup key answers (read-only)"
+  hosts: "{{ mint_group | default('__no_mint_group__') }}[0]"
+  gather_facts: false
+  become: true
+  tasks:
+    - name: "join-mint-host-answers | ping"
+      ansible.builtin.ping:

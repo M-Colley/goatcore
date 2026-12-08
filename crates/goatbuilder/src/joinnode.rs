@@ -3257,8 +3257,18 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     // the router leaf's mesh addresses, room and dead replication state on
     // every existing Spock site, and this machine's free disk. Read-only
     // (SELECTs over the run's own transport); GB-501 to GB-507.
-    let ready = p(0, "GATE", "the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here — read-only, nothing changes (GB-501 to GB-507)", format!(
-        "cd '{r}/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '{r}/ops/scripts/join-readiness.py' {} --node {} --converge {} --state-dir {} --play {}",
+    // A node of any class joining a joiner site has its setup key minted on
+    // the founder's first host in phase 10, so a run that reaches phase 10
+    // pings that host here, over the same transport, and stops before phase 1
+    // when it does not answer (GB-518).
+    let founder_mints = joiner && !founder_group.is_empty() && o.to >= 10;
+    let (ready_label, mint_arg) = if founder_mints {
+        (format!(", and the first host of {mint_group}, where phase 10 mints the node's setup key, answers (GB-518)"), format!(" --mint-group {}", sh_word(&mint_group)))
+    } else {
+        (String::new(), String::new())
+    };
+    let ready = p(0, "GATE", &format!("the goatnet is ready to take this node: the secrets the run looks up (every peer's replicator password too), the core pair's declarations, the router leaf, room and no dead replication state on every existing Spock site, free disk here{ready_label} — read-only, nothing changes (GB-501 to GB-507)"), format!(
+        "cd '{r}/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES python3 '{r}/ops/scripts/join-readiness.py' {} --node {} --converge {} --state-dir {}{mint_arg} --play {}",
         sh_word(site),
         sh_word(node),
         sh_word(converge),
@@ -5730,6 +5740,28 @@ mod tests {
             assert!(ph[zero].n >= 1);
             assert_eq!(ph.iter().map(|p| p.n).max(), Some(15));
         }
+    }
+
+    /// GBI-48: phase 10 mints a joiner node's setup key on the founder's
+    /// first host, whatever the node's class, so phase 0 pings that host over
+    /// the run's own transport and stops before phase 1 when it does not
+    /// answer (GB-518). A run that ends before phase 10 does not need it, and
+    /// a founder's own node mints at home.
+    #[test]
+    fn phase_0_checks_the_founders_mint_host_for_every_joiner_class() {
+        let t = joiner_checkout();
+        for (class, via) in [("core", "mesh"), ("core", "door"), ("obs", "mesh"), ("obs", "door")] {
+            let ph = plan(t.path(), &Options { via, ..opts("zagros-b", class, "zagros") }).unwrap();
+            assert!(ph[0].cmd.contains(" --mint-group zagros_hosts --play "), "{class}/{via}: {}", ph[0].cmd);
+            assert!(ph[0].label.contains("first host of zagros_hosts") && ph[0].label.contains("GB-518"), "{}", ph[0].label);
+            let short = plan(t.path(), &Options { via, to: 9, ..opts("zagros-b", class, "zagros") }).unwrap();
+            assert!(!short[0].cmd.contains("--mint-group"), "a run that stops before phase 10 mints nothing: {}", short[0].cmd);
+        }
+        let gvf = t.path().join("ops/ansible/group_vars/zagros_hosts");
+        std::fs::create_dir_all(&gvf).unwrap();
+        std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\n").unwrap();
+        let ph = plan(t.path(), &opts("zagros", "core", "zagros")).unwrap();
+        assert!(!ph[0].cmd.contains("--mint-group"), "{}", ph[0].cmd);
     }
 
     #[test]

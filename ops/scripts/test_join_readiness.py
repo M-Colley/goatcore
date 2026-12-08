@@ -482,6 +482,87 @@ class LockTest(unittest.TestCase):
         self.assertFalse(any("goatnet lock" in o for o in res.ok))
 
 
+def fake_play(d: Path, rc: int, out: str) -> str:
+    """A stand-in for the run's ansible-preflight prefix: records its arguments, prints `out`, exits `rc`."""
+    f = d / "play.sh"
+    f.write_text(f"#!/usr/bin/env bash\nprintf '%s\\n' \"$@\" > {d}/args\ncat <<'OUT'\n{out}\nOUT\nexit {rc}\n")
+    f.chmod(0o755)
+    return str(f)
+
+
+class MintHostTest(unittest.TestCase):
+    """GBI-48: phase 10 mints a joiner node's setup key on the founder's first host,
+    whatever the node's class, so phase 0 pings that host and stops when it does not answer."""
+
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, self.dir, True)
+
+    def evaluate(self, mint_group, mint):
+        return jr.evaluate(self.dir, "gamma-x", "node-x", "obs", {}, self.dir, None, "", usage=PLENTY, mint_group=mint_group, mint=mint)
+
+    def test_an_unreachable_mint_host_is_gb_518(self):
+        seen = []
+        res = self.evaluate("alpha_hosts", lambda g: (seen.append(g), (False, "unreachable: timed out"))[1])
+        self.assertEqual(seen, ["alpha_hosts"])
+        self.assertEqual([f.code for f in res.findings], ["GB-518"])
+        self.assertIn("alpha_hosts", res.findings[0].text)
+        self.assertIn("timed out", res.findings[0].text)
+        self.assertIn("--via door", res.findings[0].text)
+
+    def test_a_mint_host_that_answers_passes(self):
+        res = self.evaluate("alpha_hosts", lambda g: (True, ""))
+        self.assertEqual(res.findings, [])
+        self.assertTrue(any("first host of alpha_hosts answers" in o for o in res.ok), res.ok)
+
+    def test_no_mint_group_pings_nothing(self):
+        res = self.evaluate(None, lambda g: self.fail("pinged with no mint group"))
+        self.assertEqual(res.findings, [])
+
+    def test_the_ping_runs_the_mint_play_with_the_runs_prefix(self):
+        play = fake_play(self.dir, 0, "ok: [alpha-core]\nPLAY RECAP\nalpha-core : ok=1 unreachable=0 failed=0")
+        self.assertEqual(jr.run_mint_ping(play, "alpha_hosts", self.dir), (True, ""))
+        args = (self.dir / "args").read_text().split("\n")
+        self.assertEqual(args[:3], ["join-mint-host-answers.yml", "-e", '{"mint_group": "alpha_hosts"}'])
+
+    def test_an_unreachable_host_is_named_with_ansibles_reason(self):
+        out = 'fatal: [alpha-core]: UNREACHABLE! => {"changed": false, "msg": "Failed to connect to the host via ssh: Connection timed out", "unreachable": true}'
+        ok, why = jr.run_mint_ping(fake_play(self.dir, 4, out), "alpha_hosts", self.dir)
+        self.assertFalse(ok)
+        self.assertEqual(why, "unreachable: Failed to connect to the host via ssh: Connection timed out")
+
+    def test_a_group_with_no_host_is_not_an_answer(self):
+        # ansible-playbook exits 0 when the pattern matches no host.
+        ok, why = jr.run_mint_ping(fake_play(self.dir, 0, "[WARNING]: Could not match supplied host pattern, ignoring: alpha_hosts[0]\nskipping: no hosts matched"), "alpha_hosts", self.dir)
+        self.assertFalse(ok)
+        self.assertIn("no host in alpha_hosts", why)
+
+    def test_a_refusal_of_the_prefix_is_shown(self):
+        ok, why = jr.run_mint_ping(fake_play(self.dir, 1, "REFUSE: local trunk is behind origin/main"), "alpha_hosts", self.dir)
+        self.assertFalse(ok)
+        self.assertIn("REFUSE: local trunk is behind origin/main", why)
+
+    def test_main_passes_the_mint_group_to_the_ping(self):
+        import contextlib
+        import io
+        (self.dir / "ops/ansible").mkdir(parents=True)
+        out = 'fatal: [alpha-core]: UNREACHABLE! => {"changed": false, "msg": "no route to host", "unreachable": true}'
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            rc = jr.main(["gamma-x", "--node", "node-x", "--converge", "obs", "--state-dir", str(self.dir / "state"),
+                          "--mint-group", "alpha_hosts", "--play", fake_play(self.dir, 4, out), "--repo", str(self.dir)])
+        self.assertEqual(rc, 1)
+        self.assertIn("GB-518: the first host of alpha_hosts was not reached from this machine (unreachable: no route to host)", buf.getvalue())
+
+    def test_the_play_pings_the_first_host_of_the_group_only(self):
+        import yaml
+        play = yaml.safe_load((HERE.parent / "ansible/join-mint-host-answers.yml").read_text())
+        self.assertEqual(len(play), 1)
+        self.assertEqual(play[0]["hosts"], "{{ mint_group | default('__no_mint_group__') }}[0]")
+        self.assertFalse(play[0]["gather_facts"])
+        self.assertEqual([list(t)[1] for t in play[0]["tasks"]], ["ansible.builtin.ping"])
+
+
 FAKE_DOCKER = """#!/usr/bin/env bash
 # A stand-in for `docker exec <c> psql ... -d <db> ... -c <sql>` and `docker exec <c> df`.
 db=""; sql=""

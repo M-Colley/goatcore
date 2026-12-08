@@ -44,14 +44,20 @@ What it checks (docs/design/goatbuilder.md, "join-node phase 0"):
   GB-509  a joining site does not take fabric-health's identity from SPIRE:
           a second site has no SPIRE agent, and fabric-health would crash-loop
           on the agent socket.
+  GB-518  with --mint-group (a node of any class joining a joiner site, on a
+          run that reaches phase 10): the first host of that group, where
+          phase 10 mints the node's setup key, answers over the run's own
+          inventories and transport (ops/ansible/join-mint-host-answers.yml,
+          a ping).
 
 Nothing here writes to a host: the play it runs (ops/ansible/join-readiness.yml)
 issues SELECTs only, and never reads a subscription's provider DSN (it holds
-the replicator password).
+the replicator password); the mint host's play only pings.
 
 Usage (join-node phase 0 runs it; by hand from ops/ansible):
   python3 ../scripts/join-readiness.py <site> --node <node> --converge core \
-      --state-dir <dir> --play "<ansible-preflight prefix> <inventories>"
+      --state-dir <dir> [--mint-group <founder group>] \
+      --play "<ansible-preflight prefix> <inventories>"
 """
 from __future__ import annotations
 
@@ -636,10 +642,35 @@ def run_play(play: str, groups: list[str], out: Path, dbs: list[str], cwd: Path)
     return {"_error": " / ".join(tail) or f"exit {p.returncode}"}
 
 
+def check_mint_host(res: Result, group: str, mint) -> None:
+    """GB-518: the first host of `group`, where phase 10 mints the node's setup key, answers.
+    `mint(group)` returns (answered, why)."""
+    answered, why = mint(group)
+    if answered:
+        res.ok.append(f"the first host of {group} answers: phase 10 mints the node's setup key there")
+        return
+    res.fail("GB-518", f"the first host of {group} was not reached from this machine ({why}). Phase 10 mints the node's setup key there, where the NetBird database the node enrols into is, so the run would stop at phase 10. Restore this machine's path to it, or reach it through the goatnet's door (--via door) where it has one, then re-run")
+
+
+def run_mint_ping(play: str, group: str, cwd: Path, timeout: int = 120) -> tuple[bool, str]:
+    """Ping the first host of `group` with the run's own prefix and inventories."""
+    cmd = f"{play} join-mint-host-answers.yml -e {shlex.quote(json.dumps({'mint_group': group}))}"
+    try:
+        p = subprocess.run(["bash", "-c", cmd], cwd=cwd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return False, f"no answer in {timeout} s"
+    if p.returncode == 0 and re.search(r"^ok: \[", p.stdout, re.M):
+        return True, ""
+    if p.returncode == 0:
+        return False, f"the inventories hold no host in {group}"
+    m = re.search(r"UNREACHABLE! => .*?\"msg\": \"((?:[^\"\\]|\\.)*)\"", p.stdout + p.stderr)
+    return False, f"unreachable: {safe_tail(m.group(1))}" if m else (safe_tail(p.stdout + p.stderr) or f"exit {p.returncode}")
+
+
 # ---------------------------------------------------------------- main
 
 
-def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_dir: Path, facts: dict | None, inventory_text: str, usage=shutil.disk_usage, lock=None) -> Result:
+def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_dir: Path, facts: dict | None, inventory_text: str, usage=shutil.disk_usage, lock=None, mint_group: str | None = None, mint=None) -> Result:
     res = Result()
     gvars = group_vars(repo, f"{site_us(site)}_hosts")
     groups = inventory_groups(inventory_text)
@@ -657,6 +688,8 @@ def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_d
     check_disk(res, state_dir, usage)
     if lock is not None:
         check_lock(res, site, lock)
+    if mint_group and mint is not None:
+        check_mint_host(res, mint_group, mint)
     if spock:
         dbs = replicated_dbs(gvars)
         founder = str(gvars.get("join_founder_site") or "").strip()
@@ -689,7 +722,8 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--node", required=True)
     ap.add_argument("--converge", default="core")
     ap.add_argument("--state-dir", required=True)
-    ap.add_argument("--play", help="the ansible-preflight prefix and inventories the run's plays use; omitted, the peers are not read")
+    ap.add_argument("--mint-group", help="the group whose first host phase 10 mints the node's setup key on; it must answer (GB-518)")
+    ap.add_argument("--play", help="the ansible-preflight prefix and inventories the run's plays use; omitted, the peers are not read and the mint host is not pinged")
     ap.add_argument("--repo", default=str(Path(__file__).resolve().parents[2]))
     a = ap.parse_args(argv)
     repo = Path(a.repo)
@@ -703,7 +737,8 @@ def main(argv: list[str] | None = None) -> int:
         if peer_groups:
             state_dir.mkdir(parents=True, exist_ok=True)
             facts = run_play(a.play, peer_groups, state_dir / f"join-readiness-{a.site}.json", replicated_dbs(gvars), repo / "ops/ansible")
-    res = evaluate(repo, a.site, a.node, a.converge, dict(os.environ), state_dir, facts, inv_text, lock=run_lock(repo))
+    mint = (lambda g: run_mint_ping(a.play, g, repo / "ops/ansible")) if a.play else None
+    res = evaluate(repo, a.site, a.node, a.converge, dict(os.environ), state_dir, facts, inv_text, lock=run_lock(repo), mint_group=a.mint_group, mint=mint)
     for line in res.ok:
         print(f"ok    {line}")
     for f in res.findings:
