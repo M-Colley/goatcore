@@ -10,6 +10,136 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.9 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: a service a site's pins declare absent reads absent, not present with a gap
+
+A pin's `absent: true` for a site means the site never runs that service. The
+end-state model read such a service as present with a gap, so `goat status`,
+the grade and acceptance reported a gap the site had declared on purpose. It
+now reads absent, with the pin's reason, and its acceptance rows are N/A. A
+service that is coming later is not pinned absent: the catalog's `gap` stays
+its pending marker. (#2848)
+
+#### Changed: the federate plan says to run phase 5 again after the packages are exchanged
+
+`goatbuilder federate <partner> --dry-run` ended by saying to resume with
+`--from 6` after phase 5. After a hand exchange, `--from 6` cannot record
+phase 5 as done, because the files you placed change what phase 5 read. The
+plan now says to run the same command again once the partner's package is in
+place, at a terminal or with `--partner-key` and `--partner-ca-fingerprint`,
+and the run carries on from phase 5. At that stop `goatbuilder federate status`
+names the same step, `--from 5` with those two flags, where it named `--from 6`.
+The federation procedure
+(`docs/operations/federation-between-two-standing-goatnets.md`) says the same
+for the hand exchange, and says that `federate status` still shows phase 14
+failed after an acceptance session that `combine` passed. (#2836)
+
+#### Added: join-node builds a joining site's second core as its streaming standby
+
+A core whose `router_role` is B beside the joining site's A host is now built
+as the site's streaming standby instead of being refused with GB-483. The site
+declares `intra_site_pair: true` (GB-645 otherwise) and `spock_node_name`, the
+name of the Spock node its A host already runs (GB-644 otherwise): `<site>`
+for a site built with one core. Every place that derives a site's Spock node
+name reads `spock_node_name` first, so declaring the pair renames no live node.
+Phase 13 checks the A host's live node name, adds a SPIRE agent on the standby
+attesting to the A host's server, runs the primary side of the pair on the A
+host (`joiner-standby-pair.yml`), runs site-bootstrap on the standby (phase 6A
+makes it a streaming copy) and checks that the A host sees it streaming
+(#2829).
+
+#### Fixed: join-node stops in phase 0, not phase 10, when the founder's first host does not answer
+
+A node of any class joining a joiner site has its setup key minted in phase
+10 on the first host of the founder's core group. When this machine could not
+reach that host, an obs, break-glass or network-jump node's run went through
+nine phases and stopped at phase 10. Phase 0 now pings that host over the
+run's own inventories and transport (`ops/ansible/join-mint-host-answers.yml`)
+for every class, whenever the run reaches phase 10, and stops with GB-518
+before the node changes. `--via door` reaches it through the door, as phase
+10 does. (#2828)
+
+#### Fixed: join-node --class obs passes from phase 10 to phase 12 in one run
+
+Phase 10 recorded only an obs node's mesh inventory line, so phase 12 refused
+the group's scaffolded `mesh_ip_a: TBD_<SITE>_OBS_MESH_IP_A`. Phase 10 now also
+sets `mesh_ip_a` (the group's first host) or `mesh_ip_b` (its second) in
+`group_vars/<group>/vars.yml` where that file declares the key, and the run's
+summary names the file to commit. Phase 12's refusal of a `TBD_` value now
+prints each file, line and value it refuses. (#2826)
+
+#### Fixed: a joining site's acceptance run leaves the founder's enrolment rows N/A
+
+At a joining site, `enrollment-entrypoint-cert-identity` and the Safe Browsing
+row for the enrolment apex checked surfaces that belong to the founder, which
+the joiner's machines cannot reach, so both read UNKNOWN. The entrypoint row
+now applies only at a founder, the same scope as the other NetBird management
+rows. At a joiner, `generate-values.py` leaves the founder's apex out of
+`public_auth_fqdns`. A joiner that serves public names of its own still has
+them checked. A founder's rows behave as before. (#2818)
+
+#### Changed: the netbird-mgmt image builds from upstream NetBird v0.85.0
+
+The `netbird-mgmt` image now builds from upstream NetBird v0.85.0 (`1cbd780b`), up from
+v0.71.4, with three goat patches: `skip-migrations`, `auto-peer-name` and
+`service-user-token-bootstrap`. The `peer-id-bound-relay-tokens` and `setupkey-user-id-stamp`
+patches are dropped. No goatnet moves with this change: the fleet pin, the stock management and
+relay images and every client stay where they are until a goatnet is upgraded on the release
+ladder.
+
+What a goatnet upgraded to this image sees:
+
+- The tables NetBird 0.83 to 0.85 add stay out of the `netbird_mgmt` repset, so peer liveness
+  is per site, and a joiner adds the five new nullable columns before its seed
+  ([ADR 1306](../../../docs/adr/1306-netbird-0-85-tables-stay-out-of-the-management-repset.md)).
+- goatcore's SQL readers read `peer_connections` and `management_instances` where those tables
+  exist, and `mgmt-host-bootstrap create-account` and the account-init play set `public_id` on
+  the rows they write where the column exists.
+- Clients keep authenticating to `goat-relay` with the version 1 `Auth` message, because no goat
+  configuration sets management's `PeerAuth.SigningKeyFile`.
+- Rollback is a pgBackRest restore
+  ([upstream-upgrade-process.md](../../../docs/design/upstream-upgrade-process.md)).
+
+(#2721)
+
+#### Fixed: an obs machine may be a small computer
+
+The obs type refused a machine that declares `platform_family:
+small-computer` (a Raspberry Pi 5) with GB-376 before any phase, though
+nothing in the obs build needs a host-class board. It is now accepted.
+Obs on a small computer is obs on arm64. (#2832)
+
+#### Fixed: a site can be added while a peer site other than the founder is down
+
+`join-node` and a joiner's `standup` no longer stop when a peer site other than the founder does not answer over SSH. In phase 0 such a peer is named on a `goatbuilder-owed:` line instead of being refused with GB-506. The Spock wiring (`site-bootstrap.yml` Phase 7B, `spock-mesh-wire.yml`) wires the peers that answer and names each one that did not, with the three runs that wire it once it is back. The peer-side mirror and drift-watch steps on that peer end as owed. If the founder does not answer, the run is still refused, and so is a joiner none of whose peers answers. (#2831)
+
+#### Fixed: a founder whose core pair is named by ADR 1282 no longer stops at its first-host plays
+
+The plays that run on a founder's first host alone (SPIRE, the LAN service
+surface and TLS routes, the dashboard and its fences, the NetBird admin
+reconcile and account baseline, the portal, grant-keyd) were limited to hosts
+named `mgmt-<site>-01*`. A founder whose first core is named by ADR 1282
+(`core-a-<env>-<site>-<hw>`) matched no host, and `goatbuilder standup` and
+`goat-standup.sh` refused the play (GB-355; the phase-1 preflight with GB-063).
+Both now find the first host by its declared role: the host of the site's
+group whose inventory line declares `router_role=A`, else, where no host
+declares it, the host named `mgmt-<site>-01*` as before. A founder that kept
+the `mgmt-<site>-01` inventory name and declares its ADR 1282 name as
+`machine_canonical_name` needs no change. (#2833)
+
+### For someone contributing
+
+#### Added: phone-node-h8.py keeps the record of a phone node's seven days
+
+`ops/scripts/phone-node-h8.py` runs the steps of gate row H8's week from the operator's computer: `day` (the VM's integrity checks over the mesh, the node's `status` rows and each site's slot readings), `slots`, `reboot` and `summary`. `summary` gives each site's WAL rate, the phone's off-time budget, and whether the row is met as written. (#2858)
+
+### To be removed
+
+Nothing.
+
 ## 0.18.8 — 2026-12-08
 
 ### For someone deploying
