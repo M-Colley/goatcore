@@ -10,6 +10,87 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.6 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: allocate honours the edge switches written before it, and no longer takes them for a running peering
+
+The federation page has you write `goat_federation_no_directory`,
+`goat_federation_ca_key_from_age` and `goat_zenoh_edge_install_certs` in a hand-written
+file under `ops/ansible/group_vars/<edge_group>/` before `goatbuilder federate allocate`.
+`allocate` took any such file for a peering that already runs by hand and refused it
+(GB-230, `wg_listen_port 51820 -> 51823`). A hand-written file in the edge group now marks
+the peering as running only when it sets one of the peering's own values (a variable
+`allocate` renders into `peering-values.yml` or `peering-deployment.yml`, or the partner's
+CN or the ingress or egress key expressions) or was written by
+`goat federate apply`; switches alone do not. GB-230 names the files that made it count.
+
+With `goat_zenoh_edge_install_certs` seen by `allocate`, the generated files name the paths
+the edge role installs to, so phase 12 no longer stops on the role's assertions about
+`<work>/pki` paths. When the switch is set after `allocate`, phase 12 is refused first with
+GB-628, whose fix is to run `allocate` again rather than edit the generated files. (#2757)
+
+#### Fixed: the identity console's sign-in name gets its router and certificate, at internet and LAN sites
+
+`goatbuilder deploy --component id-admin-console` and `join-node` now run the
+site's Traefik play after the console's: `traefik-acme.yml` at a site that takes
+its certificate by ACME, `lan-traefik-routes.yml` at a LAN site. The LAN Traefik
+template declares the console's router at `admin.auth.<site>.<zone>`, and the
+LAN `mgmt-identity` leaf and the zone files a goatlite render writes name it.
+Before, Traefik served its default certificate for that name.
+`lan-traefik-routes.yml` now checks that the certificate served for the name
+names it and, where the site runs its LAN DNS, that the DNS answers it; it stops
+with GB-641 otherwise. At a site without lan-coredns it prints that the name was
+not checked in DNS, and that the site's own DNS must answer it.
+
+A site set up before this change keeps its old leaf and zone files: nothing
+rewrites them. Add the name to the manifest, move the old pair aside and mint
+`--only mgmt-identity`; add the name to `ops/dns/<site>/<zone>.hosts` and re-run
+`lan-coredns-deploy.yml` (at an internet site, `mesh-hosts` and
+`goat-coredns.yml`); then re-run `lan-traefik-routes.yml`. The steps are in
+[host-site-node-credentialing.md](../../../docs/operations/host-site-node-credentialing.md#adding-the-identity-consoles-name-to-an-existing-sites-leaf-and-zone).
+(#2772)
+
+#### Fixed: the onboard runner trusts the goatnet's own root
+
+On a goatnet whose NetBird API serves the goatnet's CA (a LAN goatlite), the onboard runner's preflight failed with `x509: certificate signed by unknown authority` and claimed no approved proposal. The role now sets `SSL_CERT_DIR=/etc/ssl/certs:/etc/goat` when it gives the runner a root, so the runner trusts it beside the public roots; the image and its pin are unchanged. (#2773)
+
+#### Fixed: phase 14's own probes run the image the edge runs, and a probe that does not start says why
+
+In a bilateral session, phase 14 starts three probes of its own on your edge host
+(`FED_PROBE_LAUNCHER_OURS`). goatbuilder filled the `{{ ghcr_org }}` in the edge's
+`goat_zenoh_edge_image` from `GHCR_ORG`, else goatbuilder.yaml's `repo.image_namespace`,
+while the edge play fills it from `ghcr_org` in `ops/ansible/group_vars/all.yml`
+(`GHCR_ORG`, else `usareur-af`). Where `repo.image_namespace` names another namespace, as
+tutorial 3's `ghcr.io/example-org` does, the probes named an image that does not exist, the
+registry refused `docker run`, and `refusal/acl-trace` stayed BLOCKED on both sides. The
+probes' image (`FED_PL_IMAGE`) now takes `ghcr_org` as the edge play does: the edge group's
+own `ghcr_org`, else group_vars/all.yml's. When it cannot be read that way, phase 14 stops
+first with GB-623 naming it.
+
+`acceptance.sh` printed the last line of a launcher's output for a probe that did not
+start, which is its cleanup report (`KEY_DELETED_DRIVER=verified`). It now prints the line
+that names the error, such as the docker or registry error, and the launcher's exit code. (#2776)
+
+### For someone contributing
+
+#### Added: SecP256r1MLKEM768 for SPIRE, and hybrid key packages for portal-CA members
+
+SPIRE server and agent built on the Go FIPS module accept SecP256r1MLKEM768 and prefer it (ADR 1305) (#2763); members identified by the portal CA publish suite v2 hybrid key packages signed by their leaf, so grant-keyd can wrap a v2 generation for an audience that includes them; no goatnet changes (#2765).
+
+#### Fixed: the VM harness founder runs its onboard runner
+
+`ops/e2e/vm/founder.sh` takes the operator's go-live step for the onboard runner at the founder, after its console; the product default stays off. (#2773)
+
+#### Changed: gate records
+
+Row C7 records deploy, status and verify through `converger::Push` on a real host at 0.18.5. (#2771)
+
+### To be removed
+
+Nothing.
+
 ## 0.18.5 — 2026-12-08
 
 ### For someone deploying
