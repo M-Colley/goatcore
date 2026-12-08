@@ -2,7 +2,10 @@
 # goat-pod-api/v<semver>, e.g. goat-pod-api/v0.1.0.
 #
 # Assets, per release:
-#   goat-pod-api-linux-amd64       static (CGO off), -trimpath, stripped
+#   goat-pod-api-linux-amd64       static (CGO off), -trimpath, stripped, on the Go Cryptographic
+#                                  Module (GOFIPS140=v1.0.0-c2097c7c, CMVP 5247; the binary
+#                                  runs it with fips140=only); tests/probe.sh passes on it
+#                                  before it is staged
 #   goat-pod-api-linux-arm64       the same, for arm64 pods
 #   gatepost.html                  the Fieldkit Gatepost page (ops/fieldkit/gatepost/gatepost.html);
 #                                  the binary also carries it, this copy is for a pod that
@@ -92,6 +95,7 @@ jobs:
       CGO_ENABLED: "0"
       GOOS: linux
       GOARCH: ${{ matrix.goarch }}
+      GOFIPS140: v1.0.0-c2097c7c
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -110,10 +114,14 @@ jobs:
           out="goat-pod-api-${GOOS}-${GOARCH}"
           mkdir -p "$GITHUB_WORKSPACE/dist"
           go build -trimpath -ldflags="-s -w" -o "$GITHUB_WORKSPACE/dist/$out" .
+          go version -m "$GITHUB_WORKSPACE/dist/$out" | grep -qx "	build	GOFIPS140=$GOFIPS140"
           cd "$GITHUB_WORKSPACE/dist"
           sum=$(sha256sum "$out" | awk '{print $1}')
           echo "$sum  $out" > "$out.sha256"
           echo "- \`$out\` sha256 \`$sum\`" >> "$GITHUB_STEP_SUMMARY"
+      - name: FIPS probe on the amd64 asset (tests/probe.sh)
+        if: matrix.goarch == 'amd64'
+        run: bash tests/probe.sh "$GITHUB_WORKSPACE/dist/goat-pod-api-linux-amd64"
       - name: Stage gatepost.html (once)
         if: matrix.goarch == 'amd64'
         run: |

@@ -2,6 +2,8 @@ name: goat-pod-api
 
 # Per-module CI for ops/goat-pod-api, the pod-side carriage runtime (ADR 1251): generation
 # verification, ACL rendering, apply with its failure handling, the local API and the signed ledger.
+# Tests and builds run on the Go Cryptographic Module (GOFIPS140, fips140=only), as the release
+# does; job fips-probe runs tests/probe.sh (validated-encryption-every-hop.md row 8).
 # The end-to-end test against a real zenohd runs in the pod repository
 # (zagros-moon-pod tests/pod-carriage-local.sh).
 
@@ -50,9 +52,60 @@ jobs:
           version: v2.12.1
           working-directory: ops/goat-pod-api
           args: --config=${{ github.workspace }}/.golangci.yml
-      - run: go test -race -count=1 ./...
-      - name: Static binary builds
-        run: CGO_ENABLED=0 go build -o /tmp/goat-pod-api .
+      - name: Tests on the Go Cryptographic Module, fips140=only
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
+          GODEBUG: fips140=only
+        run: go test -race -count=1 ./...
+      - name: Static binary builds with GOFIPS140
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
+        run: |
+          CGO_ENABLED=0 go build -o /tmp/goat-pod-api .
+          go version -m /tmp/goat-pod-api | grep -qx "	build	GOFIPS140=$GOFIPS140"
+
+  fips-probe:
+    # tests/probe.sh against the binary built as goat-pod-api-release.yml builds it (same toolchain
+    # and flags), then against release v0.1.0, the same source built without the module: the
+    # negative control must fail exactly the checks in tests/negative-control.txt.
+    name: FIPS probe (served hop and client hop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ops/goat-pod-api
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The release toolchain (goat-pod-api-release.yml).
+          go-version: 'stable'
+          cache-dependency-path: ops/goat-pod-api/go.*
+      - name: Build as the release does
+        env:
+          CGO_ENABLED: "0"
+          GOFIPS140: v1.0.0-c2097c7c
+        run: go build -trimpath -ldflags="-s -w" -o /tmp/goat-pod-api .
+      - name: Probe
+        run: bash tests/probe.sh /tmp/goat-pod-api
+      - name: Negative control, release v0.1.0 (built without the module)
+        env:
+          GH_TOKEN: ${{ github.token }}
+          # SHA256SUMS of release goat-pod-api/v0.1.0.
+          V010_SHA256: 342ab1e9a7094dd44fb8d97fa15083f19882bebee769c22a8962d047b2678b1b
+        run: |
+          set -euo pipefail
+          gh release download goat-pod-api/v0.1.0 -R "$GITHUB_REPOSITORY" -p goat-pod-api-linux-amd64 -D /tmp/v010
+          echo "$V010_SHA256  /tmp/v010/goat-pod-api-linux-amd64" | sha256sum -c -
+          chmod +x /tmp/v010/goat-pod-api-linux-amd64
+          set +e
+          bash tests/probe.sh /tmp/v010/goat-pod-api-linux-amd64 | tee /tmp/negative.out
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence, the trailing " (...)".
+          sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ ([^(]*$//' > /tmp/negative.fails
+          diff -u tests/negative-control.txt /tmp/negative.fails
 
   go-vuln:
     # govulncheck for this module (the coverage guard names it in its exemptions with this job

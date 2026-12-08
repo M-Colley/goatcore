@@ -1,3 +1,5 @@
+//go:debug fips140=only
+
 // goat-pod-api is the pod-side carriage runtime (ADR 1251, pod-carriage-and-provenance.md):
 // it pulls and verifies the pod's signed rule generation, renders the pod router's ACL with any
 // local rules, applies it (a failed addition rolls back, a failed removal fails closed), keeps the signed local-rule ledger, and
@@ -11,10 +13,16 @@
 //	                                      verify and apply a generation file (for a pod with no
 //	                                      portal link, or a test)
 //	goat-pod-api status --config <file>   print the status JSON from the saved state
+//
+// The release binary is built with GOFIPS140=v1.0.0-c2097c7c, the Go Cryptographic Module
+// v1.0.0 (CMVP certificate 5247), and runs it with fips140=only (the go:debug line above), so a
+// call to a non-approved algorithm fails (validated-encryption-every-hop.md row 8). serve
+// refuses to start when the module is not in FIPS mode, and logs the module state at start.
 package main
 
 import (
 	"context"
+	"crypto/fips140"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -22,6 +30,7 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 	"time"
 
@@ -93,6 +102,11 @@ func serve(cfg *config.Config, a *agent.Agent) error {
 	if len(cfg.Listen) == 0 {
 		return errors.New("listen names no address")
 	}
+	if !fips140.Enabled() {
+		return errors.New("the Go Cryptographic Module is not in FIPS mode; remove fips140 from GODEBUG (the binary sets fips140=only)")
+	}
+	a.Log.Printf("FIPS 140-3: Go Cryptographic Module %s (GOFIPS140=%s), fips140 enabled=%t enforced=%t",
+		fips140.Version(), buildSetting("GOFIPS140"), fips140.Enabled(), fips140.Enforced())
 	tc, err := server.TLSConfig(cfg.PodCert, cfg.PodKey, cfg.CARoots)
 	if err != nil {
 		return err
@@ -123,4 +137,16 @@ func serve(cfg *config.Config, a *agent.Agent) error {
 		_ = srv.Shutdown(shutdown)
 	}
 	return err
+}
+
+// buildSetting returns a build setting of this binary (go version -m), or "none".
+func buildSetting(key string) string {
+	if bi, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range bi.Settings {
+			if s.Key == key && s.Value != "" {
+				return s.Value
+			}
+		}
+	}
+	return "none"
 }
