@@ -252,7 +252,7 @@
         {
           "name": "probe-ran",
           "ok": true,
-          "detail": "git for-each-ref --points-at HEAD refs/tags/goatbuilder/v<version>"
+          "detail": "git for-each-ref --merged HEAD refs/tags/goatbuilder/v<version>"
         },
         {
           "name": "probe",
@@ -404,7 +404,7 @@
         {
           "name": "probe-ran",
           "ok": true,
-          "detail": "git for-each-ref --points-at HEAD refs/tags/goatbuilder/v<version>"
+          "detail": "git for-each-ref --merged HEAD refs/tags/goatbuilder/v<version>"
         },
         {
           "name": "probe-ran",

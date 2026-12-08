@@ -412,20 +412,29 @@ fn checkout_check(repo: &Path, frozen: bool, offline: bool) -> Check {
         }
     }
     let branch = git(repo, &["symbolic-ref", "--quiet", "--short", "HEAD"]).unwrap_or_default();
-    // A detached HEAD exactly at this build's release tag is the release this
-    // goatbuilder is; the run's fresh-source check judges it against the tag on
-    // the trunk remote (C3).
+    // A checkout at this build's release tag (a detached HEAD, or a branch of
+    // the operator's own other than main) is the release this goatbuilder is;
+    // the run's fresh-source check judges it against the tag on the trunk
+    // remote (C3), and refuses an upstream file that differs from the tag.
     let tag = crate::fresh::release_tag();
-    if branch.is_empty() && crate::fresh::at_release_tag(repo) {
+    let off_main = branch != "main" && branch != "master";
+    if off_main && crate::fresh::at_release_tag(repo) {
         if !crate::fresh::script_takes_release_tag(repo) {
             return ok("checkout", format!("on the release tag {tag}, the release of this goatbuilder, but this checkout's ops/scripts/fresh-source.sh predates the release-tag option, so a run is judged against the trunk remote's main, not the tag (C3)"));
         }
         return ok("checkout", format!("on the release tag {tag}, the release of this goatbuilder: a run is judged against the tag, not origin/main (C3)"));
     }
-    if branch != "main" && branch != "master" {
+    // On top of it, with only its own commits (a site's group_vars committed on
+    // the release checkout): the same release, those commits deployed with it.
+    if off_main && crate::fresh::script_takes_release_tag(repo) {
+        if let Some(n) = crate::fresh::on_top_of_release_tag(repo) {
+            return ok("checkout", format!("on top of the release tag {tag}, the release of this goatbuilder, with {n} commit(s) of its own: a run is judged against the tag, not origin/main, and refused if a file it reads from upstream (ops/ansible, ops/pins outside the site's own config) differs from the tag (C3)"));
+        }
+    }
+    if off_main {
         return refused(
             "checkout",
-            format!("{} is on '{}': releases run from a main checkout, or from a checkout exactly at {tag}, the release of this goatbuilder (rc.sh deploys from the invoking checkout; F-586); a goatbuilder built from source runs from a main checkout, not from the commit it was built at", repo.display(), if branch.is_empty() { "a detached HEAD" } else { &branch }),
+            format!("{} is on '{}': releases run from a main checkout, or from a checkout at or on top of {tag}, the release of this goatbuilder (rc.sh deploys from the invoking checkout; F-586); a goatbuilder built from source runs from a main checkout, not from the commit it was built at", repo.display(), if branch.is_empty() { "a detached HEAD" } else { &branch }),
             "git checkout main && git pull --ff-only origin main",
         );
     }
@@ -4150,6 +4159,35 @@ mod tests {
         assert!(c.detail.contains("F-586") && c.detail.contains(&tag), "{}", c.detail);
         let _ = std::fs::remove_dir_all(&t);
         let _ = std::fs::remove_dir_all(&t2);
+    }
+
+    /// A detached HEAD on top of this build's release tag with a commit of its
+    /// own passes and names the commits; one whose commits on top are on
+    /// origin/main does not.
+    #[test]
+    fn a_checkout_on_top_of_this_builds_release_tag_passes_doctor() {
+        let (t, _) = detached_checkout("reltag-ontop");
+        let script = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../ops/scripts/fresh-source.sh");
+        crate::test_support::copied_executable(&script, &t.join("ops/scripts/fresh-source.sh"));
+        let tag = crate::fresh::release_tag();
+        git_in(&t, &["tag", &tag]);
+        std::fs::write(t.join("spire.yml"), "spire_federation_enabled: true\n").unwrap();
+        git_in(&t, &["add", "-A"]);
+        git_in(&t, &["commit", "-q", "-m", "own"]);
+        let c = checkout_check(&t, false, false);
+        assert!(c.ok && c.fix.is_none(), "{c:?}");
+        assert!(c.detail.contains(&format!("on top of the release tag {tag}")) && c.detail.contains("1 commit(s) of its own"), "{}", c.detail);
+        // The same commits on a branch of the operator's own: the same row.
+        git_in(&t, &["switch", "-q", "-c", "site"]);
+        let c = checkout_check(&t, false, false);
+        assert!(c.ok && c.detail.contains(&format!("on top of the release tag {tag}")), "on a branch: {c:?}");
+        git_in(&t, &["checkout", "-q", "--detach"]);
+
+        let head = git_in(&t, &["rev-parse", "HEAD"]);
+        git_in(&t, &["update-ref", "refs/remotes/origin/main", head.trim()]);
+        let c = checkout_check(&t, false, false);
+        assert!(!c.ok && c.detail.contains("F-586"), "{c:?}");
+        let _ = std::fs::remove_dir_all(&t);
     }
 
     /// At this build's release tag, but with a fresh-source.sh from before the
