@@ -395,6 +395,9 @@ jobs:
       - name: oauth2-proxy-surface renders mutual TLS to its upstream only when switched on
         run: python3 -m pytest -q ops/ansible/tests/oauth2-proxy-upstream-mtls/test_upstream_mtls_render.py
 
+      - name: The admit door's sign-in configuration starts oauth2-proxy (rendered env, the role's image)
+        run: GOAT_TEST_REQUIRE_ANSIBLE=1 GOAT_TEST_REQUIRE_DOCKER=1 python3 -m pytest -q ops/ansible/tests/admit-door-signin/test_admit_door_signin.py
+
       - name: The front door's TLS option sets serve TLS 1.3 only, without ChaCha20-Poly1305 (render, localhost only)
         run: GOAT_TEST_REQUIRE_ANSIBLE=1 python3 -m pytest -q ops/ansible/tests/frontdoor-tls/test_frontdoor_tls_render.py
 

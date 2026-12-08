@@ -702,8 +702,12 @@
         oauth2_proxy_surface_upstream_port: "{{ '8443' if door_admit_mtls | default(false) | bool else '8080' }}"
         oauth2_proxy_surface_upstream_mtls: "{{ door_admit_mtls | default(false) | bool }}"
         oauth2_proxy_surface_upstream_spiffe_id: "door-admit-{{ ext.name }}"
+        # door-admit decides from the claims of the ID token this door passes,
+        # so the session keeps the token: oauth2-proxy refuses to start with a
+        # minimal session cookie and the Authorization header together
+        # (tests/admit-door-signin starts the image on the rendered env file).
         oauth2_proxy_surface_pass_id_token: true
-        oauth2_proxy_surface_session_cookie_minimal: true
+        oauth2_proxy_surface_session_cookie_minimal: false
         oauth2_proxy_surface_client_secret: "{{ lookup('env', ext.door_secrets.client_secret_env) }}"
         oauth2_proxy_surface_cookie_secret: "{{ lookup('env', ext.door_secrets.cookie_secret_env) }}"
       when: admit_door_on and external_service_state == 'present'
