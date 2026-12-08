@@ -255,7 +255,10 @@ pub async fn run_pub(ctx: &super::Ctx, mut args: PubArgs) -> anyhow::Result<()> 
             &ctx.profile.router_endpoint_label(),
         )
         .await?;
-        eprintln!("sealed: payload encrypted to the granted audience for release-set {}", me.anchor);
+        eprintln!(
+            "sealed: payload encrypted to the granted audience for release-set {}",
+            me.anchor
+        );
     }
 
     // --sign: device-signed provenance over the bytes that go on the wire
@@ -359,7 +362,10 @@ pub async fn run_pub(ctx: &super::Ctx, mut args: PubArgs) -> anyhow::Result<()> 
                     "  Run `goat doctor` and check your onboarded org prefix; see docs/design/goat-cli.md."
                 );
                 let _ = session.close().await;
-                anyhow::bail!("publish to `{}` was not confirmed in router storage", args.key);
+                anyhow::bail!(
+                    "publish to `{}` was not confirmed in router storage",
+                    args.key
+                );
             }
         }
     }
@@ -428,7 +434,8 @@ pub async fn run_sub(ctx: &super::Ctx, args: SubArgs) -> anyhow::Result<()> {
         // Read-only subscriber: NO ZID pin (F-273 — a later same-cert
         // `goat pub` displaces a pinned subscriber's transport, silently).
         let session = open_session_readonly(&ctx.profile).await?;
-        return crate::tui::tail::run(session, ctx.profile.router_endpoint_label(), decode, kp).await;
+        return crate::tui::tail::run(session, ctx.profile.router_endpoint_label(), decode, kp)
+            .await;
     }
     // --since: replay past events from the audit-tail instead of subscribing
     // live. --metadata uses the portal projection; payload replay stays gated.
@@ -631,7 +638,13 @@ impl SampleSink<'_> {
     async fn emit(&mut self, sample: &zenoh::sample::Sample) {
         let key = sample.key_expr().as_str().to_string();
         match self {
-            SampleSink::Lines { reg, uuid, keys_only, decoder, provenance } => {
+            SampleSink::Lines {
+                reg,
+                uuid,
+                keys_only,
+                decoder,
+                provenance,
+            } => {
                 // Render the (canonical) incoming key back to its alias for
                 // display; decoding still keys on the canonical `key`.
                 // Volatile-aware so a `volatile/<uuid>/...` sample renders the
@@ -766,7 +779,12 @@ async fn run_tail(
 /// both tails so `goat sub` and `goat sub --open` cannot drift on what an
 /// unmet count, a dead link or an unattached session means.
 fn finish_tail(tail: &Tail<'_>, run: TailRun) -> anyhow::Result<()> {
-    let TailRun { end, got, elapsed, attachment_seen } = run;
+    let TailRun {
+        end,
+        got,
+        elapsed,
+        attachment_seen,
+    } = run;
     let interrupted = matches!(end, SubEnd::Interrupted);
     let summary = stop_summary(
         tail.shown_pattern,
@@ -965,7 +983,9 @@ fn parse_for_duration(spec: &str) -> anyhow::Result<std::time::Duration> {
         total += digits.parse::<u64>()?;
     }
     if total == 0 {
-        anyhow::bail!("--for: `{spec}` is zero — a tail that stops before it starts is never what you want");
+        anyhow::bail!(
+            "--for: `{spec}` is zero — a tail that stops before it starts is never what you want"
+        );
     }
     Ok(std::time::Duration::from_secs(total))
 }
@@ -1073,7 +1093,13 @@ async fn run_sub_open(
         .map_err(|e| crate::classify::classify_zenoh_err(e, &router, "query history"))?;
     while let Ok(reply) = history.recv_async().await {
         let Ok(sample) = reply.result() else { continue };
-        emit_opened(&store, reg, ctx.uuid, sample.key_expr().as_str(), &sample.payload().to_bytes());
+        emit_opened(
+            &store,
+            reg,
+            ctx.uuid,
+            sample.key_expr().as_str(),
+            &sample.payload().to_bytes(),
+        );
         got += 1;
         if got >= want {
             return Ok(());
@@ -1100,7 +1126,11 @@ async fn run_sub_open(
         deadline_after,
         count_asked: args.count.is_some(),
     };
-    let mut sink = SampleSink::Opened { reg, uuid: ctx.uuid, store: &store };
+    let mut sink = SampleSink::Opened {
+        reg,
+        uuid: ctx.uuid,
+        store: &store,
+    };
     // `got` carries the history samples already opened above, so a `--take N`
     // partly satisfied from retention is not asked for N more from the tail.
     let run = run_tail(session, subscriber.handler(), &tail, &mut sink, got).await;
@@ -1188,8 +1218,7 @@ async fn open_zenoh_session_opts(
         if let Some((host, port)) = crate::names::parse_zenoh_locator(&endpoint) {
             if let Ok(res) = crate::names::resolve_host_port(profile, &host, port).await {
                 if let Some(note) = res.source.fallback_note() {
-                    if let Some(sub) = crate::names::substitute_locator_host(&endpoint, &res.addr)
-                    {
+                    if let Some(sub) = crate::names::substitute_locator_host(&endpoint, &res.addr) {
                         match note {
                             crate::names::FallbackNote::Snapshot(meta) => eprintln!(
                                 "⚠ names: router resolved from signed snapshot serial {}, age {} (mesh DNS unreachable)",
@@ -1265,7 +1294,9 @@ async fn open_zenoh_session_opts(
             if config.insert_json5("id", &format!("\"{pin}\"")).is_err() {
                 // Cosmetic plumbing only — a session with a random ZID
                 // publishes, is attributed, and is authorized identically.
-                eprintln!("⚠ zenoh: could not pin the session id to this slot — using a random ZID");
+                eprintln!(
+                    "⚠ zenoh: could not pin the session id to this slot — using a random ZID"
+                );
             }
         }
     }
@@ -1601,14 +1632,29 @@ mod tests {
 
     #[test]
     fn stop_summary_states_zero_events_as_a_fact_not_a_failure() {
-        let none =
-            stop_summary("acme/**", 0, usize::MAX, std::time::Duration::from_secs(90), true, true);
+        let none = stop_summary(
+            "acme/**",
+            0,
+            usize::MAX,
+            std::time::Duration::from_secs(90),
+            true,
+            true,
+        );
         assert!(none.contains("stopped after 1m30s"), "{none}");
         assert!(none.contains("0 event(s) on `acme/**`"), "{none}");
-        assert!(none.contains("attached to a router when last checked"), "{none}");
+        assert!(
+            none.contains("attached to a router when last checked"),
+            "{none}"
+        );
 
-        let satisfied =
-            stop_summary("acme/**", 2, 2, std::time::Duration::from_secs(3), false, true);
+        let satisfied = stop_summary(
+            "acme/**",
+            2,
+            2,
+            std::time::Duration::from_secs(3),
+            false,
+            true,
+        );
         assert!(satisfied.starts_with("done after 3s"), "{satisfied}");
         assert!(satisfied.contains("(the requested 2)"), "{satisfied}");
     }
@@ -1618,8 +1664,14 @@ mod tests {
     /// was is the same unearned confidence the quiet report exists to avoid.
     #[test]
     fn stop_summary_never_claims_an_attachment_it_did_not_check() {
-        let unchecked =
-            stop_summary("acme/**", 0, 2, std::time::Duration::from_secs(3), false, false);
+        let unchecked = stop_summary(
+            "acme/**",
+            0,
+            2,
+            std::time::Duration::from_secs(3),
+            false,
+            false,
+        );
         assert!(unchecked.contains("UNKNOWN"), "{unchecked}");
         assert!(!unchecked.contains("attached to a router"), "{unchecked}");
         // ... and it says how to find out.
@@ -1653,7 +1705,11 @@ mod tests {
             provenance: false,
         };
         assert_eq!(zero.count, Some(0));
-        assert_eq!(sub_limit(zero.count), 0, "a zero bound would satisfy instantly");
+        assert_eq!(
+            sub_limit(zero.count),
+            0,
+            "a zero bound would satisfy instantly"
+        );
     }
 
     /// The hint has to carry the flags that make it reproducible: `--literal`
@@ -1677,7 +1733,10 @@ mod tests {
             literal: true,
             provenance: false,
         };
-        assert_eq!(self_cmd_of(&args), "goat sub --literal 'ops/mesh/health/**'");
+        assert_eq!(
+            self_cmd_of(&args),
+            "goat sub --literal 'ops/mesh/health/**'"
+        );
         args.literal = false;
         args.open = true;
         assert_eq!(self_cmd_of(&args), "goat sub --open 'ops/mesh/health/**'");
@@ -1694,17 +1753,23 @@ mod tests {
             std::time::Duration::from_secs(5),
         );
         let all = lines.join("\n");
-        assert!(all.contains("goat sub --literal 'ops/mesh/health/**' --since 1h"), "{all}");
+        assert!(
+            all.contains("goat sub --literal 'ops/mesh/health/**' --since 1h"),
+            "{all}"
+        );
     }
 
     #[test]
     fn literal_alias_note_names_the_alias_and_the_anchor_it_resolves_to() {
-        let note = literal_alias_note(
-            "demo-org-500/**",
-            "0123456789abcdef0123456789abcdef/**",
+        let note = literal_alias_note("demo-org-500/**", "0123456789abcdef0123456789abcdef/**");
+        assert!(
+            note.contains("`demo-org-500` is a live slot alias"),
+            "{note}"
         );
-        assert!(note.contains("`demo-org-500` is a live slot alias"), "{note}");
-        assert!(note.contains("0123456789abcdef0123456789abcdef/**"), "{note}");
+        assert!(
+            note.contains("0123456789abcdef0123456789abcdef/**"),
+            "{note}"
+        );
         assert!(note.contains("Drop --literal"), "{note}");
     }
 
@@ -1714,7 +1779,10 @@ mod tests {
         assert_eq!(parse_for_duration("45s").unwrap(), Duration::from_secs(45));
         assert_eq!(parse_for_duration("2m").unwrap(), Duration::from_secs(120));
         assert_eq!(parse_for_duration("1h").unwrap(), Duration::from_secs(3600));
-        assert_eq!(parse_for_duration("1h30m").unwrap(), Duration::from_secs(5400));
+        assert_eq!(
+            parse_for_duration("1h30m").unwrap(),
+            Duration::from_secs(5400)
+        );
         // A bare number is seconds, matching --timeout.
         assert_eq!(parse_for_duration(" 90 ").unwrap(), Duration::from_secs(90));
     }
@@ -1755,7 +1823,10 @@ mod tests {
         assert_eq!(goat_encoding("json").to_string(), "application/json");
         assert_eq!(goat_encoding("cbor").to_string(), "application/cbor");
         assert_eq!(goat_encoding("text").to_string(), "text/plain");
-        assert_eq!(goat_encoding("protobuf").to_string(), "application/protobuf");
+        assert_eq!(
+            goat_encoding("protobuf").to_string(),
+            "application/protobuf"
+        );
         // the protobuf message name rides in the schema suffix
         assert_eq!(
             goat_encoding("protobuf:TrackUpdate").to_string(),
@@ -1767,7 +1838,10 @@ mod tests {
             "application/protobuf"
         );
         // an arbitrary media type passes through verbatim
-        assert_eq!(goat_encoding("application/xml").to_string(), "application/xml");
+        assert_eq!(
+            goat_encoding("application/xml").to_string(),
+            "application/xml"
+        );
     }
 
     #[test]
@@ -1796,14 +1870,20 @@ mod tests {
         // A prior retained value exists but it isn't ours — ambiguous.
         let expect = b"new".to_vec();
         let got = vec![b"old".to_vec()];
-        assert_eq!(classify_confirm(&expect, &got), ConfirmOutcome::ValueMismatch);
+        assert_eq!(
+            classify_confirm(&expect, &got),
+            ConfirmOutcome::ValueMismatch
+        );
     }
 
     #[test]
     fn confirm_matches_exact_bytes_not_prefix() {
         let expect = b"abc".to_vec();
         let got = vec![b"abcd".to_vec()];
-        assert_eq!(classify_confirm(&expect, &got), ConfirmOutcome::ValueMismatch);
+        assert_eq!(
+            classify_confirm(&expect, &got),
+            ConfirmOutcome::ValueMismatch
+        );
     }
 
     #[tokio::test]

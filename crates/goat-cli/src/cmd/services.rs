@@ -77,7 +77,9 @@ pub async fn run(_ctx: &super::Ctx, args: ServicesArgs) -> anyhow::Result<()> {
     if entries.is_empty() {
         anyhow::bail!(
             "no services matched {} in {}",
-            filter.map(|f| format!("filter `{f}`")).unwrap_or_else(|| "(no filter)".into()),
+            filter
+                .map(|f| format!("filter `{f}`"))
+                .unwrap_or_else(|| "(no filter)".into()),
             yaml_path.display(),
         );
     }
@@ -132,7 +134,11 @@ async fn probe(client: &reqwest::Client, domain: &str, svc: ServiceEntry) -> Ser
                     name: svc.name,
                     url,
                     ok: true,
-                    summary: format!("{} {}", status.as_u16(), status.canonical_reason().unwrap_or("")),
+                    summary: format!(
+                        "{} {}",
+                        status.as_u16(),
+                        status.canonical_reason().unwrap_or("")
+                    ),
                 }
             } else {
                 ServiceVerdict {

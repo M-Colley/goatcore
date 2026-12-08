@@ -412,34 +412,57 @@ fn draw(f: &mut ratatui::Frame, state: &mut PickerState) {
 }
 
 fn draw_header(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &PickerState) {
-    let mut spans = vec![Span::styled("picker ", Style::default().add_modifier(Modifier::BOLD))];
+    let mut spans = vec![Span::styled(
+        "picker ",
+        Style::default().add_modifier(Modifier::BOLD),
+    )];
     match state.mode {
         Mode::Topics => {
             let (declared, live, mismatch) = state.counts();
             spans.push(Span::raw(format!("{} topics   ", state.topics.len())));
-            spans.push(Span::styled(format!("{declared} declared"), Style::default().fg(Color::Green)));
+            spans.push(Span::styled(
+                format!("{declared} declared"),
+                Style::default().fg(Color::Green),
+            ));
             spans.push(Span::raw(" · "));
-            spans.push(Span::styled(format!("{live} live"), Style::default().fg(Color::Cyan)));
+            spans.push(Span::styled(
+                format!("{live} live"),
+                Style::default().fg(Color::Cyan),
+            ));
             spans.push(Span::raw(" · "));
-            spans.push(Span::styled(format!("{mismatch} mismatch"), Style::default().fg(Color::Yellow)));
+            spans.push(Span::styled(
+                format!("{mismatch} mismatch"),
+                Style::default().fg(Color::Yellow),
+            ));
         }
         Mode::Peers => {
-            spans.push(Span::styled("PEERS  ", Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD)));
-            spans.push(Span::raw(format!("{} peers (Sources/Derivers/Sinks)", state.peers.len())));
+            spans.push(Span::styled(
+                "PEERS  ",
+                Style::default()
+                    .fg(Color::Cyan)
+                    .add_modifier(Modifier::BOLD),
+            ));
+            spans.push(Span::raw(format!(
+                "{} peers (Sources/Derivers/Sinks)",
+                state.peers.len()
+            )));
         }
     }
     if state.searching || !state.query.is_empty() {
         spans.push(Span::raw("   "));
         spans.push(Span::styled(
             format!("/{}{}", state.query, if state.searching { "_" } else { "" }),
-            Style::default().fg(Color::Cyan).add_modifier(Modifier::BOLD),
+            Style::default()
+                .fg(Color::Cyan)
+                .add_modifier(Modifier::BOLD),
         ));
     }
     let title = match state.mode {
         Mode::Topics => "declared ⊕ live",
         Mode::Peers => "peer pivot",
     };
-    let p = Paragraph::new(Line::from(spans)).block(Block::default().borders(Borders::ALL).title(title));
+    let p = Paragraph::new(Line::from(spans))
+        .block(Block::default().borders(Borders::ALL).title(title));
     f.render_widget(p, area);
 }
 
@@ -456,8 +479,14 @@ fn draw_list(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &mut Pi
                     None => "      —".to_string(),
                 };
                 ListItem::new(Line::from(vec![
-                    Span::styled(format!("{glyph} "), Style::default().fg(color).add_modifier(Modifier::BOLD)),
-                    Span::styled(format!("{rate}  "), Style::default().add_modifier(Modifier::DIM)),
+                    Span::styled(
+                        format!("{glyph} "),
+                        Style::default().fg(color).add_modifier(Modifier::BOLD),
+                    ),
+                    Span::styled(
+                        format!("{rate}  "),
+                        Style::default().add_modifier(Modifier::DIM),
+                    ),
                     Span::raw(truncate(&r.key, 48)),
                 ]))
             })
@@ -471,7 +500,9 @@ fn draw_list(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &mut Pi
                 ListItem::new(Line::from(vec![
                     Span::styled(
                         format!("{:<9} ", truncate(role, 9)),
-                        Style::default().fg(role_color(role)).add_modifier(Modifier::BOLD),
+                        Style::default()
+                            .fg(role_color(role))
+                            .add_modifier(Modifier::BOLD),
                     ),
                     Span::styled(
                         format!("{}↑{}↓  ", p.publishes.len(), p.subscribes.len()),
@@ -483,9 +514,16 @@ fn draw_list(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &mut Pi
             .collect(),
     };
 
-    let title = format!("{} ({}/{} shown)",
-        if state.mode == Mode::Topics { "targets" } else { "peers" },
-        state.filtered.len(), state.active_len());
+    let title = format!(
+        "{} ({}/{} shown)",
+        if state.mode == Mode::Topics {
+            "targets"
+        } else {
+            "peers"
+        },
+        state.filtered.len(),
+        state.active_len()
+    );
     let list = List::new(items)
         .block(Block::default().borders(Borders::ALL).title(title))
         .highlight_style(
@@ -516,11 +554,17 @@ fn topic_detail(row: Option<&RosterRow>) -> Text<'static> {
         ));
     };
     let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::styled(r.key.clone(), Style::default().add_modifier(Modifier::BOLD)));
+    lines.push(Line::styled(
+        r.key.clone(),
+        Style::default().add_modifier(Modifier::BOLD),
+    ));
     let (glyph, color) = membership_glyph(r);
     lines.push(Line::from(vec![
         Span::raw("membership: "),
-        Span::styled(format!("{glyph} {}", membership(r)), Style::default().fg(color)),
+        Span::styled(
+            format!("{glyph} {}", membership(r)),
+            Style::default().fg(color),
+        ),
     ]));
     lines.push(Line::raw(""));
     lines.push(Line::styled(
@@ -530,13 +574,30 @@ fn topic_detail(row: Option<&RosterRow>) -> Text<'static> {
     match &r.declared {
         Some(d) => {
             lines.push(Line::raw(format!("org:      {}", d.vendor)));
-            lines.push(Line::raw(format!("format:   {}", if d.format.is_empty() { "—" } else { &d.format })));
-            lines.push(Line::raw(format!("schema:   {}", if d.schema_ref.is_empty() { "—" } else { &d.schema_ref })));
+            lines.push(Line::raw(format!(
+                "format:   {}",
+                if d.format.is_empty() {
+                    "—"
+                } else {
+                    &d.format
+                }
+            )));
+            lines.push(Line::raw(format!(
+                "schema:   {}",
+                if d.schema_ref.is_empty() {
+                    "—"
+                } else {
+                    &d.schema_ref
+                }
+            )));
             if !d.description.is_empty() {
                 lines.push(Line::raw(format!("desc:     {}", d.description)));
             }
         }
-        None => lines.push(Line::styled("not declared in the portal", Style::default().fg(Color::Magenta))),
+        None => lines.push(Line::styled(
+            "not declared in the portal",
+            Style::default().fg(Color::Magenta),
+        )),
     }
     lines.push(Line::raw(""));
     lines.push(Line::styled(
@@ -556,7 +617,10 @@ fn topic_detail(row: Option<&RosterRow>) -> Text<'static> {
             lines.push(Line::raw(format!("pubs:     {}", l.pubs)));
             lines.push(Line::raw(format!("subs:     {}", l.subs)));
         }
-        None => lines.push(Line::styled("no live events observed", Style::default().fg(Color::Yellow))),
+        None => lines.push(Line::styled(
+            "no live events observed",
+            Style::default().fg(Color::Yellow),
+        )),
     }
     Text::from(lines)
 }
@@ -569,7 +633,10 @@ fn peer_detail(peer: Option<&PeerRow>) -> Text<'static> {
         ));
     };
     let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::styled(p.name.clone(), Style::default().add_modifier(Modifier::BOLD)));
+    lines.push(Line::styled(
+        p.name.clone(),
+        Style::default().add_modifier(Modifier::BOLD),
+    ));
     lines.push(Line::from(vec![
         Span::raw("role:     "),
         Span::styled(
@@ -577,7 +644,10 @@ fn peer_detail(peer: Option<&PeerRow>) -> Text<'static> {
             Style::default().fg(role_color(p.role_class.as_deref().unwrap_or("?"))),
         ),
     ]));
-    lines.push(Line::raw(format!("org:      {}", p.vendor.as_deref().unwrap_or("—"))));
+    lines.push(Line::raw(format!(
+        "org:      {}",
+        p.vendor.as_deref().unwrap_or("—")
+    )));
     lines.push(Line::raw(""));
     lines.push(Line::styled(
         format!("publishes ({})", p.publishes.len()),
@@ -607,7 +677,10 @@ fn draw_footer(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &Pick
         }
     };
     f.render_widget(
-        Paragraph::new(Line::styled(line, Style::default().add_modifier(Modifier::DIM))),
+        Paragraph::new(Line::styled(
+            line,
+            Style::default().add_modifier(Modifier::DIM),
+        )),
         area,
     );
 }
@@ -727,14 +800,22 @@ mod tests {
 
     #[test]
     fn preselect_lands_on_requested_target() {
-        let rows = vec![row("a/1", true, false), row("b/2", false, true), row("c/3", true, true)];
+        let rows = vec![
+            row("a/1", true, false),
+            row("b/2", false, true),
+            row("c/3", true, true),
+        ];
         let st = PickerState::new(rows, vec![], Some("b/2".into()));
         assert_eq!(st.selected_topic().unwrap().key, "b/2");
     }
 
     #[test]
     fn rebuild_filter_keeps_selection_in_range() {
-        let rows = vec![row("a/1", true, false), row("a/2", true, false), row("b/3", false, true)];
+        let rows = vec![
+            row("a/1", true, false),
+            row("a/2", true, false),
+            row("b/3", false, true),
+        ];
         let mut st = PickerState::new(rows, vec![], None);
         st.list_state.select(Some(2));
         st.query = "a/".into();
@@ -745,7 +826,11 @@ mod tests {
 
     #[test]
     fn counts_tally_declared_live_mismatch() {
-        let rows = vec![row("both", true, true), row("idle", true, false), row("undecl", false, true)];
+        let rows = vec![
+            row("both", true, true),
+            row("idle", true, false),
+            row("undecl", false, true),
+        ];
         let st = PickerState::new(rows, vec![], None);
         assert_eq!(st.counts(), (2, 2, 2));
     }

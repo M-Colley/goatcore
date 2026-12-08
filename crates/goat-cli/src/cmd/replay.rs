@@ -283,7 +283,10 @@ pub(crate) fn normalize_since_for_portal(since: &str) -> String {
 /// length, payload hash, and the inlined payload when present + printable.
 pub(crate) fn render_event(reg: &AliasRegistry, uuid: bool, ev: &AuditEvent) -> String {
     let key = crate::alias::display_key_volatile_aware(reg, uuid, &ev.key_expr);
-    let mut line = format!("{}  {}  {}B  {}", ev.ts, key, ev.payload_len, ev.payload_hash);
+    let mut line = format!(
+        "{}  {}  {}B  {}",
+        ev.ts, key, ev.payload_len, ev.payload_hash
+    );
     if let Some(b64) = &ev.payload_bytes_b64 {
         if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(b64) {
             if let Ok(s) = std::str::from_utf8(&bytes) {
@@ -511,7 +514,11 @@ mod tests {
     #[test]
     fn normalization_leaves_alone_everything_the_portal_already_accepts() {
         for s in ["1h", "90m", "2h30m", "45s", ""] {
-            assert_eq!(normalize_since_for_portal(s), s, "rewrote a working value: {s}");
+            assert_eq!(
+                normalize_since_for_portal(s),
+                s,
+                "rewrote a working value: {s}"
+            );
         }
         // An RFC3339 timestamp must pass through byte-for-byte.
         let ts = "2026-07-01T00:00:00Z";
@@ -545,7 +552,10 @@ mod tests {
 
     #[test]
     fn key_matches_volatile_prefix() {
-        assert!(key_matches("volatile/acme/**", "volatile/acme/blob/x/chunk/00000000"));
+        assert!(key_matches(
+            "volatile/acme/**",
+            "volatile/acme/blob/x/chunk/00000000"
+        ));
         assert!(!key_matches("volatile/acme/**", "volatile/other/stream/y"));
     }
 
@@ -553,7 +563,11 @@ mod tests {
     fn render_event_inlines_printable_payload() {
         let b64 = base64::engine::general_purpose::STANDARD.encode("hello world");
         let reg = AliasRegistry::empty();
-        let line = render_event(&reg, true, &ev("acme/hello/v1", "2026-06-11T13:00:00Z", 11, Some(&b64)));
+        let line = render_event(
+            &reg,
+            true,
+            &ev("acme/hello/v1", "2026-06-11T13:00:00Z", 11, Some(&b64)),
+        );
         assert!(line.contains("acme/hello/v1"));
         assert!(line.contains("11B"));
         assert!(line.ends_with("hello world"));
@@ -564,7 +578,11 @@ mod tests {
         // A control-char payload is not appended (stays hash-only).
         let b64 = base64::engine::general_purpose::STANDARD.encode([0x00u8, 0x01, 0x02]);
         let reg = AliasRegistry::empty();
-        let line = render_event(&reg, true, &ev("acme/raw/v1", "2026-06-11T13:00:00Z", 3, Some(&b64)));
+        let line = render_event(
+            &reg,
+            true,
+            &ev("acme/raw/v1", "2026-06-11T13:00:00Z", 3, Some(&b64)),
+        );
         assert!(line.contains("acme/raw/v1"));
         assert!(!line.contains('\u{0}'));
     }

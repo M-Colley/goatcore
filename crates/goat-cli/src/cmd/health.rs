@@ -28,10 +28,9 @@
 use crate::health_wire::{
     fmt_age, short_name, ConsistencyDetailV1, CryptoPostureV1, EnvDetail, EnvHealthV1,
     FabricHealthV1, HostClockHealthV1, MeshDetailV1, MeshLinkHealthV1, PeerFaultDetailV1,
-    PeerFaultKindV1,
-    PeerFaultV1, PeerVerdictV1, PresenceDetailV1, ProducerFootprintV1, TimeDetailV1,
-    CONSISTENCY_KEY, CRYPTO_KEY, FOOTPRINT_PREFIX, HEALTH_KEY, HEALTH_PREFIX, MESH_KEY, NET_KEY,
-    PEER_KEY, PEER_VERDICT_PREFIX, PEER_VERDICT_SCHEMA, PRESENCE_KEY, TIME_KEY,
+    PeerFaultKindV1, PeerFaultV1, PeerVerdictV1, PresenceDetailV1, ProducerFootprintV1,
+    TimeDetailV1, CONSISTENCY_KEY, CRYPTO_KEY, FOOTPRINT_PREFIX, HEALTH_KEY, HEALTH_PREFIX,
+    MESH_KEY, NET_KEY, PEER_KEY, PEER_VERDICT_PREFIX, PEER_VERDICT_SCHEMA, PRESENCE_KEY, TIME_KEY,
 };
 use clap::Args;
 use prost::Message as _;
@@ -367,7 +366,11 @@ async fn json_one_shot(
         .declare_subscriber(key)
         .await
         .map_err(|e| anyhow::anyhow!("declare subscriber on `{key}`: {e}"))?;
-    let wait = if domain == "fabric" { ONESHOT_WAIT } else { ENV_ONESHOT_WAIT };
+    let wait = if domain == "fabric" {
+        ONESHOT_WAIT
+    } else {
+        ENV_ONESHOT_WAIT
+    };
     let deadline = Instant::now() + wait;
     let mut undecoded = 0u32;
     let mut detail: Option<serde_json::Value> = None;
@@ -375,12 +378,20 @@ async fn json_one_shot(
         let remaining = deadline.saturating_duration_since(Instant::now());
         let sample = match timeout(remaining, subscriber.recv_async()).await {
             Ok(Ok(s)) => s,
-            Ok(Err(e)) => anyhow::bail!("subscription on `{key}` ended early (connection lost, not a timeout) — {e}"),
+            Ok(Err(e)) => anyhow::bail!(
+                "subscription on `{key}` ended early (connection lost, not a timeout) — {e}"
+            ),
             Err(_) => break,
         };
         let (scope, ts, color, samples, window) = if domain == "fabric" {
             match FabricHealthV1::decode(sample.payload().to_bytes().as_ref()) {
-                Ok(h) => (h.site, h.ts_unix_ms, h.overall_color, h.active_producers as u64, h.window_secs),
+                Ok(h) => (
+                    h.site,
+                    h.ts_unix_ms,
+                    h.overall_color,
+                    h.active_producers as u64,
+                    h.window_secs,
+                ),
                 Err(_) => {
                     undecoded += 1;
                     continue;
@@ -437,7 +448,10 @@ async fn one_shot(session: &zenoh::Session, want_peer: Option<&str>) -> anyhow::
         .declare_subscriber(HEALTH_KEY)
         .await
         .map_err(|e| anyhow::anyhow!("declare subscriber on `{HEALTH_KEY}`: {e}"))?;
-    println!("waiting for the next fabric-health beat (up to {}s)…", ONESHOT_WAIT.as_secs());
+    println!(
+        "waiting for the next fabric-health beat (up to {}s)…",
+        ONESHOT_WAIT.as_secs()
+    );
     let deadline = Instant::now() + ONESHOT_WAIT;
     let mut health: Option<FabricHealthV1> = None;
     let mut footprint: Option<ProducerFootprintV1> = None;
@@ -454,7 +468,9 @@ async fn one_shot(session: &zenoh::Session, want_peer: Option<&str>) -> anyhow::
     }
     match health {
         Some(h) => print_health(&h),
-        None => println!("no fabric-health beat seen — is goat-fabric-health running on this fabric?"),
+        None => {
+            println!("no fabric-health beat seen — is goat-fabric-health running on this fabric?")
+        }
     }
     if let Some(p) = want_peer {
         match footprint {
@@ -547,7 +563,9 @@ fn print_health(h: &FabricHealthV1) {
         total_n,
     );
     if h.overall_color == "idle" {
-        println!("  ⓘ idle = no traffic to confirm health this window — UNCONFIRMED, not \"healthy\".");
+        println!(
+            "  ⓘ idle = no traffic to confirm health this window — UNCONFIRMED, not \"healthy\"."
+        );
     }
     println!(
         "  {:<4} {:>10} {:>13} {:>9} {:>8}  state",
@@ -587,7 +605,10 @@ fn print_footprint(f: &ProducerFootprintV1) {
         if f.near_limit { "  ⚠ near-limit" } else { "" },
     );
     for s in &f.shares {
-        println!("  {:<4} {:>12.0} msgs/s {:>14.0} B/s", s.class, s.sample_rate, s.byte_rate);
+        println!(
+            "  {:<4} {:>12.0} msgs/s {:>14.0} B/s",
+            s.class, s.sample_rate, s.byte_rate
+        );
     }
 }
 
@@ -692,7 +713,10 @@ fn decode_crypto(sample: &zenoh::sample::Sample) -> Option<CryptoPostureV1> {
             // `.ok()` used to drop this silently — a watch mode that hit a
             // bad payload just never updated again, forever, with zero
             // output naming why.
-            eprintln!("decode CryptoPostureV1 from `{}`: {e}", sample.key_expr().as_str());
+            eprintln!(
+                "decode CryptoPostureV1 from `{}`: {e}",
+                sample.key_expr().as_str()
+            );
             None
         }
     }
@@ -723,14 +747,25 @@ fn print_crypto(p: &CryptoPostureV1) {
             fmt_age(now - p.kx_probed_ms)
         );
     } else {
-        println!("  key exchange:  probe failed — {}", if p.kx_error.is_empty() { "(no detail)" } else { &p.kx_error });
+        println!(
+            "  key exchange:  probe failed — {}",
+            if p.kx_error.is_empty() {
+                "(no detail)"
+            } else {
+                &p.kx_error
+            }
+        );
     }
     if !p.router_version.is_empty() {
         println!("  router:        {}", p.router_version);
     }
     // Host FIPS self-attestation evidence (freshness-graded; honest label).
     if p.attest_present && p.attest_fips_marker {
-        let module = if p.attest_module.is_empty() { "validated FIPS module" } else { &p.attest_module };
+        let module = if p.attest_module.is_empty() {
+            "validated FIPS module"
+        } else {
+            &p.attest_module
+        };
         let digest = if p.attest_digest.is_empty() {
             String::new()
         } else {
@@ -751,9 +786,8 @@ fn print_crypto(p: &CryptoPostureV1) {
 /// profile.toml; if no identity field is present, ask the operator to
 /// pass `--peer` explicitly (cert-CN auto-resolution is a later item).
 fn resolve_me(profile: &crate::profile::Profile) -> anyhow::Result<String> {
-    let toml = std::fs::read_to_string(profile.profile_toml_path()).map_err(|e| {
-        anyhow::anyhow!("read {}: {e}", profile.profile_toml_path().display())
-    })?;
+    let toml = std::fs::read_to_string(profile.profile_toml_path())
+        .map_err(|e| anyhow::anyhow!("read {}: {e}", profile.profile_toml_path().display()))?;
     for key in ["vendor_prefix", "vendor", "handle", "name", "peer"] {
         if let Some(v) = extract_toml_string(&toml, key) {
             if !v.is_empty() {
@@ -897,7 +931,10 @@ fn decode_env(sample: &zenoh::sample::Sample, domain: &str) -> Option<EnvHealthV
             None
         }
         Err(e) => {
-            eprintln!("decode EnvHealthV1 from `{}`: {e}", sample.key_expr().as_str());
+            eprintln!(
+                "decode EnvHealthV1 from `{}`: {e}",
+                sample.key_expr().as_str()
+            );
             None
         }
     }
@@ -924,14 +961,23 @@ fn mesh_reason(detail: &MeshDetailV1) -> String {
                 if relayed == 1 { " is" } else { "s are" }
             ));
         } else {
-            parts.push(format!("{relayed} of {} riding relay fallback", connected.len()));
+            parts.push(format!(
+                "{relayed} of {} riding relay fallback",
+                connected.len()
+            ));
         }
     }
     if slow > 0 {
-        parts.push(format!("{slow} direct link{} with high measured latency", if slow == 1 { "" } else { "s" }));
+        parts.push(format!(
+            "{slow} direct link{} with high measured latency",
+            if slow == 1 { "" } else { "s" }
+        ));
     }
     if parts.is_empty() {
-        parts.push(format!("{direct} direct P2P link{}", if direct == 1 { "" } else { "s" }));
+        parts.push(format!(
+            "{direct} direct P2P link{}",
+            if direct == 1 { "" } else { "s" }
+        ));
     }
     parts.join("; ")
 }
@@ -949,7 +995,9 @@ fn pad_state(state: &str, width: usize) -> String {
 
 /// Relay short label: "via relay-dub" from "rels://relay-dub.example.net:33073".
 fn relay_label(addr: &str) -> String {
-    let host = addr.trim_start_matches("rels://").trim_start_matches("rel://");
+    let host = addr
+        .trim_start_matches("rels://")
+        .trim_start_matches("rel://");
     match host.split(['.', ':']).next() {
         Some(h) if !h.is_empty() => format!("via {h}"),
         _ => "via relay".to_string(),
@@ -958,7 +1006,12 @@ fn relay_label(addr: &str) -> String {
 
 fn print_mesh(env: &EnvHealthV1) {
     let Some(EnvDetail::Mesh(detail)) = &env.detail else {
-        println!("MESH: {} (site {}, n={}) — no per-link detail in this beat", colorize(&env.overall_color), env.scope, env.sample_count);
+        println!(
+            "MESH: {} (site {}, n={}) — no per-link detail in this beat",
+            colorize(&env.overall_color),
+            env.scope,
+            env.sample_count
+        );
         return;
     };
     println!(
@@ -999,7 +1052,11 @@ fn print_mesh(env: &EnvHealthV1) {
         } else {
             "unmeasured".to_string()
         };
-        let flips = if l.connected { l.transition_count.to_string() } else { "—".to_string() };
+        let flips = if l.connected {
+            l.transition_count.to_string()
+        } else {
+            "—".to_string()
+        };
         println!(
             "  {:<22} {} {:<26} {:>10} {:>11} {:>6}",
             short_name(&l.peer_fqdn),
@@ -1018,14 +1075,24 @@ fn print_mesh(env: &EnvHealthV1) {
     let relayed_any = detail.links.iter().any(|l| l.connected && !l.direct);
     if relayed_any {
         println!("  amber/relayed: the link works but rides a relay server instead of a direct");
-        println!("  encrypted P2P path — expect higher latency + shared relay capacity. P2P here is");
-        println!("  WAN hole-punching across separate networks (not a same-LAN thing). Common causes:");
-        println!("  a symmetric NAT on one side (defeats hole-punching), or the remote peer not being");
-        println!("  reachable on its WireGuard UDP port (firewall / cloud security-group). Drill in");
+        println!(
+            "  encrypted P2P path — expect higher latency + shared relay capacity. P2P here is"
+        );
+        println!(
+            "  WAN hole-punching across separate networks (not a same-LAN thing). Common causes:"
+        );
+        println!(
+            "  a symmetric NAT on one side (defeats hole-punching), or the remote peer not being"
+        );
+        println!(
+            "  reachable on its WireGuard UDP port (firewall / cloud security-group). Drill in"
+        );
         println!("  with `netbird status -d` and check NAT type + peer reachability.");
     }
     if detail.links.iter().any(|l| !l.connected) {
-        println!("  offline peers read idle and do not grade the mesh — presence lives in panoscope.");
+        println!(
+            "  offline peers read idle and do not grade the mesh — presence lives in panoscope."
+        );
     }
 }
 
@@ -1094,12 +1161,19 @@ fn print_presence(env: &EnvHealthV1) {
         return;
     }
     println!();
-    println!("  {:<24} {:<7} {:<14} {:>10} {:>6}", "PEER", "STATE", "ROOT", "SINCE", "DROPS");
+    println!(
+        "  {:<24} {:<7} {:<14} {:>10} {:>6}",
+        "PEER", "STATE", "ROOT", "SINCE", "DROPS"
+    );
     for p in &detail.peers {
         let state = if p.alive { "alive" } else { "dropped" };
         // Time-in-state from the reading's own clock (env.ts), not the local
         // machine's — avoids cross-host skew. since=0 (unknown) → "—".
-        let age = if p.since_unix_ms > 0 { env.ts_unix_ms - p.since_unix_ms } else { -1 };
+        let age = if p.since_unix_ms > 0 {
+            env.ts_unix_ms - p.since_unix_ms
+        } else {
+            -1
+        };
         println!(
             "  {:<24} {} {:<14} {:>10} {:>6}",
             p.label,
@@ -1125,7 +1199,11 @@ fn print_presence(env: &EnvHealthV1) {
 /// The headline reason. It grades the site's own hosts, as the site's color
 /// does; clocks a neighbor observed are counted apart and never as ours.
 fn time_reason(detail: &TimeDetailV1) -> String {
-    let own: Vec<&HostClockHealthV1> = detail.hosts.iter().filter(|h| !h.observed_by_neighbor).collect();
+    let own: Vec<&HostClockHealthV1> = detail
+        .hosts
+        .iter()
+        .filter(|h| !h.observed_by_neighbor)
+        .collect();
     let seen = detail.hosts.len() - own.len();
     let seen_note = match seen {
         0 => String::new(),
@@ -1154,7 +1232,10 @@ fn time_reason(detail: &TimeDetailV1) -> String {
     }
     if parts.is_empty() {
         let n = own.len();
-        format!("all {n} host clock{} healthy{seen_note}", if n == 1 { "" } else { "s" })
+        format!(
+            "all {n} host clock{} healthy{seen_note}",
+            if n == 1 { "" } else { "s" }
+        )
     } else {
         format!("{}{seen_note}", parts.join("; "))
     }
@@ -1229,7 +1310,11 @@ fn print_time(env: &EnvHealthV1) {
         let offset = format!("{:.1} ms", h.rms_offset_ms);
         let gnss = if h.gnss_present { "yes" } else { "—" };
         // attested→handshake-style age; unattested→the honest "no" (idle driver).
-        let attest = if h.attested { fmt_age(h.attestation_age_ms) } else { "no".to_string() };
+        let attest = if h.attested {
+            fmt_age(h.attestation_age_ms)
+        } else {
+            "no".to_string()
+        };
         println!(
             "  {:<16} {} {:<9} {:>10} {:>4} {:>5} {:>10}",
             short_name(&h.host_id),
@@ -1820,9 +1905,17 @@ fn print_net(env: &EnvHealthV1) {
                 c.proto,
                 c.state,
                 c.local_addr,
-                if c.remote_addr.is_empty() { "—" } else { &c.remote_addr },
+                if c.remote_addr.is_empty() {
+                    "—"
+                } else {
+                    &c.remote_addr
+                },
                 format!("{}[{}]", c.comm, c.pid),
-                if c.container.is_empty() { "host" } else { &c.container },
+                if c.container.is_empty() {
+                    "host"
+                } else {
+                    &c.container
+                },
                 age,
             );
         }
@@ -1834,7 +1927,6 @@ fn print_net(env: &EnvHealthV1) {
     }
     let _ = detail.snapshot_gap_secs; // carried on the wire; rendered by the page
 }
-
 
 /// Board-glance renderer for one goatnet's `consistency` envelope
 /// (consistency-foundation.md §5.3): which generation each node converged
@@ -1866,7 +1958,11 @@ fn print_consistency(env: &EnvHealthV1) {
     println!(
         "CONSISTENCY: {} — goatnet {}: {}",
         colorize(&env.overall_color),
-        if detail.goatnet.is_empty() { env.scope.as_str() } else { detail.goatnet.as_str() },
+        if detail.goatnet.is_empty() {
+            env.scope.as_str()
+        } else {
+            detail.goatnet.as_str()
+        },
         consistency_reason(detail),
     );
     // The denominator and the generation serial both come from the intent
@@ -1935,7 +2031,11 @@ fn print_consistency(env: &EnvHealthV1) {
             "  {:<18} {} {:<16} {:>7} {:>10} {:>11} {:>9}",
             short_name(&n.host_id),
             pad_state(&n.color, 7),
-            if n.member_group.is_empty() { "—" } else { &n.member_group },
+            if n.member_group.is_empty() {
+                "—"
+            } else {
+                &n.member_group
+            },
             serial,
             behind,
             fmt_intent_age(n.intent_age_seconds),
@@ -1956,7 +2056,11 @@ fn print_consistency(env: &EnvHealthV1) {
             println!(
                 "  skew band: {} generation{} ({}) between the newest and oldest generation held",
                 detail.skew_band_generations,
-                if detail.skew_band_generations == 1 { "" } else { "s" },
+                if detail.skew_band_generations == 1 {
+                    ""
+                } else {
+                    "s"
+                },
                 fmt_intent_age(detail.skew_band_seconds),
             );
             println!("  inside this goatnet — the nodes disagree with each other, not only with the tree.");
@@ -2012,7 +2116,9 @@ fn print_consistency(env: &EnvHealthV1) {
                 n.components_observed,
                 n.components_governed
             );
-            println!("    coverage on this node, so nothing can be said about them (ADR 1060 gap).");
+            println!(
+                "    coverage on this node, so nothing can be said about them (ADR 1060 gap)."
+            );
         }
     }
 }
@@ -2090,19 +2196,31 @@ fn fmt_intent_age(seconds: i64) -> String {
     format!("{}m", seconds / 60)
 }
 
-
 #[cfg(test)]
 mod mesh_tests {
     use super::*;
 
-    fn link(fqdn: &str, color: &str, connected: bool, direct: bool, relay: &str) -> MeshLinkHealthV1 {
+    fn link(
+        fqdn: &str,
+        color: &str,
+        connected: bool,
+        direct: bool,
+        relay: &str,
+    ) -> MeshLinkHealthV1 {
         MeshLinkHealthV1 {
             peer_fqdn: fqdn.to_string(),
             peer_ip: "100.127.0.9".to_string(),
             color: color.to_string(),
             connected,
             direct,
-            conn_type: if !connected { "" } else if direct { "P2P" } else { "Relayed" }.to_string(),
+            conn_type: if !connected {
+                ""
+            } else if direct {
+                "P2P"
+            } else {
+                "Relayed"
+            }
+            .to_string(),
             latency_ms: 0.0,
             relay_address: relay.to_string(),
             handshake_age_ms: 5000,
@@ -2112,7 +2230,12 @@ mod mesh_tests {
 
     fn detail(links: Vec<MeshLinkHealthV1>) -> MeshDetailV1 {
         let connected = links.iter().filter(|l| l.connected).count() as u32;
-        MeshDetailV1 { peers_total: links.len() as u32, peers_connected: connected, vantage_host: "thor.x".to_string(), links }
+        MeshDetailV1 {
+            peers_total: links.len() as u32,
+            peers_connected: connected,
+            vantage_host: "thor.x".to_string(),
+            links,
+        }
     }
 
     #[test]
@@ -2123,7 +2246,10 @@ mod mesh_tests {
             link("off.x", "idle", false, false, ""),
         ]);
         // offline peers don't count toward "connected"; both connected are relayed.
-        assert_eq!(mesh_reason(&d), "all 2 connected peers are riding relay fallback");
+        assert_eq!(
+            mesh_reason(&d),
+            "all 2 connected peers are riding relay fallback"
+        );
     }
 
     #[test]
@@ -2154,13 +2280,25 @@ mod mesh_tests {
 
     #[test]
     fn singular_peer_grammar() {
-        let d = detail(vec![link("a.x", "amber", true, false, "rels://relay-arn.x:33073")]);
-        assert_eq!(mesh_reason(&d), "all 1 connected peer is riding relay fallback");
+        let d = detail(vec![link(
+            "a.x",
+            "amber",
+            true,
+            false,
+            "rels://relay-arn.x:33073",
+        )]);
+        assert_eq!(
+            mesh_reason(&d),
+            "all 1 connected peer is riding relay fallback"
+        );
     }
 
     #[test]
     fn relay_label_extracts_short_name() {
-        assert_eq!(relay_label("rels://relay-dub.zagros.example:33073"), "via relay-dub");
+        assert_eq!(
+            relay_label("rels://relay-dub.zagros.example:33073"),
+            "via relay-dub"
+        );
         assert_eq!(relay_label(""), "via relay");
     }
 
@@ -2189,9 +2327,13 @@ mod mesh_tests {
             overall_color: "amber".to_string(),
             sample_count: 2,
             window_secs: 30,
-            detail: Some(EnvDetail::Mesh(detail(vec![
-                link("a.x", "amber", true, false, "rels://relay-rla.x:33073"),
-            ]))),
+            detail: Some(EnvDetail::Mesh(detail(vec![link(
+                "a.x",
+                "amber",
+                true,
+                false,
+                "rels://relay-rla.x:33073",
+            )]))),
         };
         let bytes = env.encode_to_vec();
         let back = EnvHealthV1::decode(bytes.as_slice()).expect("decode");
@@ -2221,18 +2363,34 @@ mod presence_tests {
 
     fn detail(peers: Vec<PresencePeerV1>, dropped_recent: u32) -> PresenceDetailV1 {
         let alive_total = peers.iter().filter(|p| p.alive).count() as u32;
-        PresenceDetailV1 { peers, alive_total, dropped_recent }
+        PresenceDetailV1 {
+            peers,
+            alive_total,
+            dropped_recent,
+        }
     }
 
     #[test]
     fn reason_no_drops_is_clean() {
-        let d = detail(vec![peer("a", "vendor-a", true, 0), peer("b", "vendor-b", true, 0)], 0);
+        let d = detail(
+            vec![
+                peer("a", "vendor-a", true, 0),
+                peer("b", "vendor-b", true, 0),
+            ],
+            0,
+        );
         assert_eq!(presence_reason(&d), "no drops this window");
     }
 
     #[test]
     fn reason_calls_out_recent_churn() {
-        let d = detail(vec![peer("a", "vendor-a", true, 1), peer("b", "vendor-b", false, 1)], 1);
+        let d = detail(
+            vec![
+                peer("a", "vendor-a", true, 1),
+                peer("b", "vendor-b", false, 1),
+            ],
+            1,
+        );
         assert_eq!(
             presence_reason(&d),
             "1 peer dropped within the last window (churn — look here)"
@@ -2242,7 +2400,10 @@ mod presence_tests {
     #[test]
     fn reason_flags_total_vanish() {
         let d = detail(vec![peer("a", "vendor-a", false, 1)], 1);
-        assert_eq!(presence_reason(&d), "the declared presence fleet has vanished — every token dropped");
+        assert_eq!(
+            presence_reason(&d),
+            "the declared presence fleet has vanished — every token dropped"
+        );
     }
 
     #[test]
@@ -2264,7 +2425,12 @@ mod presence_tests {
             sample_count: 2,
             window_secs: 30,
             detail: Some(EnvDetail::Presence(detail(
-                vec![peer("synth-01", "e7a9c75b1234567890abcdef01234567", true, 0)],
+                vec![peer(
+                    "synth-01",
+                    "e7a9c75b1234567890abcdef01234567",
+                    true,
+                    0,
+                )],
                 1,
             ))),
         };
@@ -2315,18 +2481,44 @@ mod time_tests {
 
     #[test]
     fn a_clock_a_neighbor_observed_is_counted_apart_from_the_sites_own() {
-        let d = TimeDetailV1 { hosts: vec![host("thor.x", "green", "healthy", true), seen("7f24", 17_700.0, "ab12")] };
-        assert_eq!(time_reason(&d), "all 1 host clock healthy; 1 outside clock seen ahead by our router");
-        let d = TimeDetailV1 { hosts: vec![seen("7f24", 17_700.0, "ab12"), seen("9c01", 2_500.0, "")] };
-        assert_eq!(time_reason(&d), "no host clocks to grade; 2 outside clocks seen ahead by our router");
-        let d = TimeDetailV1 { hosts: vec![host("a", "red", "degraded", true), seen("7f24", 900.0, "ab12")] };
-        assert_eq!(time_reason(&d), "1 degraded; 1 outside clock seen ahead by our router");
+        let d = TimeDetailV1 {
+            hosts: vec![
+                host("thor.x", "green", "healthy", true),
+                seen("7f24", 17_700.0, "ab12"),
+            ],
+        };
+        assert_eq!(
+            time_reason(&d),
+            "all 1 host clock healthy; 1 outside clock seen ahead by our router"
+        );
+        let d = TimeDetailV1 {
+            hosts: vec![seen("7f24", 17_700.0, "ab12"), seen("9c01", 2_500.0, "")],
+        };
+        assert_eq!(
+            time_reason(&d),
+            "no host clocks to grade; 2 outside clocks seen ahead by our router"
+        );
+        let d = TimeDetailV1 {
+            hosts: vec![
+                host("a", "red", "degraded", true),
+                seen("7f24", 900.0, "ab12"),
+            ],
+        };
+        assert_eq!(
+            time_reason(&d),
+            "1 degraded; 1 outside clock seen ahead by our router"
+        );
     }
 
     #[test]
     fn a_neighbor_clock_line_gives_the_offset_and_the_observer_and_is_safe_to_print() {
         let line = neighbor_clock_line(&seen("edge-box", 17_700.0, "ab12"));
-        assert!(line.contains("edge-box") && line.contains("+17.7 s") && line.ends_with("seen by router ab12"), "{line}");
+        assert!(
+            line.contains("edge-box")
+                && line.contains("+17.7 s")
+                && line.ends_with("seen by router ab12"),
+            "{line}"
+        );
         let line = neighbor_clock_line(&seen("x\u{1b}[2Jy", 600.0, ""));
         assert!(!line.chars().any(|c| c.is_control()), "{line:?}");
         assert!(line.ends_with("seen by our router"), "{line}");
@@ -2334,7 +2526,9 @@ mod time_tests {
 
     #[test]
     fn reason_all_healthy() {
-        let d = TimeDetailV1 { hosts: vec![host("thor.x", "green", "healthy", true)] };
+        let d = TimeDetailV1 {
+            hosts: vec![host("thor.x", "green", "healthy", true)],
+        };
         assert_eq!(time_reason(&d), "all 1 host clock healthy");
     }
 
@@ -2346,7 +2540,10 @@ mod time_tests {
                 host("b.x", "idle", "unknown", false),
             ],
         };
-        assert_eq!(time_reason(&d), "1 degraded; 1 unattested (idle, never green)");
+        assert_eq!(
+            time_reason(&d),
+            "1 degraded; 1 unattested (idle, never green)"
+        );
     }
 
     #[test]
@@ -2354,7 +2551,10 @@ mod time_tests {
         let mut h = host("a.x", "amber", "warning", true);
         h.divergence_detected = true;
         let d = TimeDetailV1 { hosts: vec![h] };
-        assert_eq!(time_reason(&d), "1 warning; 1 diverging from peer consensus");
+        assert_eq!(
+            time_reason(&d),
+            "1 warning; 1 diverging from peer consensus"
+        );
     }
 
     #[test]
@@ -2429,8 +2629,14 @@ mod consistency_tests {
             node("zagros-c", "unaccountable", "red", 0),
         ]);
         let reason = consistency_reason(&d);
-        assert!(reason.starts_with("1 running a generation NO committed artifact explains"), "{reason}");
-        assert!(reason.contains("1 behind the current generation"), "{reason}");
+        assert!(
+            reason.starts_with("1 running a generation NO committed artifact explains"),
+            "{reason}"
+        );
+        assert!(
+            reason.contains("1 behind the current generation"),
+            "{reason}"
+        );
         assert!(reason.contains("1 current"), "{reason}");
     }
 
@@ -2441,7 +2647,10 @@ mod consistency_tests {
             node("zagros-b", "match", "green", 0),
         ]));
         assert_eq!(reason, "all 2 reporting nodes on the current generation");
-        assert!(!reason.contains('%'), "a ratio over a set this small invents precision");
+        assert!(
+            !reason.contains('%'),
+            "a ratio over a set this small invents precision"
+        );
     }
 
     #[test]
@@ -2513,9 +2722,13 @@ mod consistency_tests {
         let bytes = env.encode_to_vec();
         let back = EnvHealthV1::decode(bytes.as_slice()).expect("decode");
         assert_eq!(back.domain, "consistency");
-        let Some(EnvDetail::Consistency(d)) = &back.detail else { panic!("consistency arm") };
+        let Some(EnvDetail::Consistency(d)) = &back.detail else {
+            panic!("consistency arm")
+        };
         assert_eq!(d.nodes[0].rows[0].remediation_kind, "reconverge");
-        assert!(d.nodes[0].rows[0].remediation.contains("zagros-refresh.yml"));
+        assert!(d.nodes[0].rows[0]
+            .remediation
+            .contains("zagros-refresh.yml"));
         assert!(!d.nodes[0].rows[0].remediation_refuses);
     }
 
@@ -2537,8 +2750,10 @@ mod consistency_tests {
             remediation_refuses: true,
         });
         assert!(n.rows[0].remediation_refuses);
-        assert!(!n.rows[0].remediation.contains("refresh.yml"),
-                "an unexplained node must never be handed a re-run");
+        assert!(
+            !n.rows[0].remediation.contains("refresh.yml"),
+            "an unexplained node must never be handed a re-run"
+        );
     }
 }
 

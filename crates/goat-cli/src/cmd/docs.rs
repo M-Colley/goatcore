@@ -130,10 +130,7 @@ fn render(cmd: &clap::Command, path: &str, out: &mut String, is_root: bool) {
         out.push('\n');
     }
 
-    let subs: Vec<&clap::Command> = cmd
-        .get_subcommands()
-        .filter(|c| !c.is_hide_set())
-        .collect();
+    let subs: Vec<&clap::Command> = cmd.get_subcommands().filter(|c| !c.is_hide_set()).collect();
 
     if !subs.is_empty() {
         let _ = writeln!(out, "**Subcommands**\n");
@@ -142,7 +139,13 @@ fn render(cmd: &clap::Command, path: &str, out: &mut String, is_root: bool) {
                 .get_about()
                 .map(|s| oneline(&s.to_string()))
                 .unwrap_or_default();
-            let _ = writeln!(out, "- [`{} {}`](#{}) — {about}", path, c.get_name(), anchor(path, c.get_name()));
+            let _ = writeln!(
+                out,
+                "- [`{} {}`](#{}) — {about}",
+                path,
+                c.get_name(),
+                anchor(path, c.get_name())
+            );
         }
         out.push('\n');
     }
@@ -202,7 +205,11 @@ mod tests {
         render(&cmd, "goat", &mut out, true);
         // `--lang` is global — it must appear exactly once (on the root),
         // not repeated under every subcommand's Options table.
-        assert_eq!(out.matches("`--lang <LANG>`").count(), 1, "global flag repeated");
+        assert_eq!(
+            out.matches("`--lang <LANG>`").count(),
+            1,
+            "global flag repeated"
+        );
     }
 
     /// The committed English snapshot of the reference the book shows, relative
@@ -217,7 +224,8 @@ mod tests {
         // CARGO_MANIFEST_DIR is crates/goat-cli; the page is repo-root-relative.
         let repo = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
         let path = repo.join(BOOK_REFERENCE_PATH);
-        let committed = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
+        let committed = std::fs::read_to_string(&path)
+            .unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
         assert!(
             committed == reference(),
             "{BOOK_REFERENCE_PATH} is stale: regenerate it with `goat docs --markdown > {BOOK_REFERENCE_PATH}`"

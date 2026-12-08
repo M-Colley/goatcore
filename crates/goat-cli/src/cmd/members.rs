@@ -284,8 +284,10 @@ fn peer_passes(p: &NbPeer, preds: &[Pred], now: chrono::DateTime<chrono::Utc>) -
                 return false;
             }
             match chrono::DateTime::parse_from_rfc3339(&p.last_seen) {
-                Ok(ts) => now.signed_duration_since(ts.with_timezone(&chrono::Utc))
-                    > chrono::Duration::days(days),
+                Ok(ts) => {
+                    now.signed_duration_since(ts.with_timezone(&chrono::Utc))
+                        > chrono::Duration::days(days)
+                }
                 // Unparseable / absent last_seen: never seen ⇒ dormant.
                 Err(_) => true,
             }
@@ -565,10 +567,7 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
     let ory_plane = a.planes == "ory" || a.planes == "both";
     let markers = a.set_marker.is_some() || a.clear_marker.is_some();
 
-    let env = a
-        .env
-        .clone()
-        .unwrap_or_else(|| ctx.profile.context.clone());
+    let env = a.env.clone().unwrap_or_else(|| ctx.profile.context.clone());
     let prefix = env.to_uppercase();
 
     // Selection: exactly one of handle/list/filter, or none (bulk).
@@ -612,7 +611,10 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
     let from_g = resolve_group(&groups, &prefix, &a.from)?.clone();
     let to_g = resolve_group(&groups, &prefix, &a.to)?.clone();
     if from_g.id == to_g.id {
-        anyhow::bail!("--from and --to resolve to the same group ({})", from_g.name);
+        anyhow::bail!(
+            "--from and --to resolve to the same group ({})",
+            from_g.name
+        );
     }
 
     if mesh_plane {
@@ -655,9 +657,9 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
                 .map(|peer| peer.group_names().contains(&quarantine.as_str()))
                 .unwrap_or(false)
         });
-    let quarantine_preflight =
-        ((mesh_quarantine_transition || strip_quarantine_transition) && !plan.movers.is_empty())
-            || (identity_quarantine_transition && !selectors.is_empty());
+    let quarantine_preflight = ((mesh_quarantine_transition || strip_quarantine_transition)
+        && !plan.movers.is_empty())
+        || (identity_quarantine_transition && !selectors.is_empty());
     let needs_ory = quarantine_preflight
         && (identity_quarantine_transition
             || plan
@@ -804,7 +806,10 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
     };
     let governed = governance.is_some_and(|g| g.governed);
     if let Some(g) = governance.filter(|g| g.governed) {
-        eprintln!("`{env}` membership is governed by warrant — {}", g.because());
+        eprintln!(
+            "`{env}` membership is governed by warrant — {}",
+            g.because()
+        );
     }
     if a.write_entry && !governed {
         anyhow::bail!(
@@ -831,12 +836,10 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
     let mut error_msg = String::new();
 
     if mesh_plane && !plan.movers.is_empty() {
-        let mover_ids: BTreeSet<String> =
-            plan.movers.iter().map(|m| m.peer_id.clone()).collect();
+        let mover_ids: BTreeSet<String> = plan.movers.iter().map(|m| m.peer_id.clone()).collect();
 
         // 1. Mirror-add: destination gets the union.
-        let mut to_ids: BTreeSet<String> =
-            to_g.peers.iter().map(|p| p.id.clone()).collect();
+        let mut to_ids: BTreeSet<String> = to_g.peers.iter().map(|p| p.id.clone()).collect();
         to_ids.extend(mover_ids.iter().cloned());
         let to_vec: Vec<String> = to_ids.iter().cloned().collect();
         nb.update_group_peers(&to_g.id, &to_g.name, &to_vec)
@@ -850,8 +853,10 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
             .find(|g| g.id == to_g.id)
             .map(|g| g.peers.iter().map(|p| p.id.clone()).collect())
             .unwrap_or_default();
-        let missing: Vec<&String> =
-            mover_ids.iter().filter(|id| !live_to.contains(*id)).collect();
+        let missing: Vec<&String> = mover_ids
+            .iter()
+            .filter(|id| !live_to.contains(*id))
+            .collect();
         if !missing.is_empty() {
             anyhow::bail!(
                 "mirror-add verify FAILED: {} mover(s) not in `{}` after PUT — aborting before \
@@ -861,7 +866,11 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
                 missing
             );
         }
-        eprintln!("mirror-add verified: {} peer(s) in {}", mover_ids.len(), to_g.name);
+        eprintln!(
+            "mirror-add verified: {} peer(s) in {}",
+            mover_ids.len(),
+            to_g.name
+        );
 
         // 3. Shrink the source.
         let from_remaining: Vec<String> = from_g
@@ -897,7 +906,11 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
                     nb.update_group_peers(&g.id, &g.name, &remaining)
                         .await
                         .map_err(map_nb_err)?;
-                    eprintln!("stripped {} mover(s) from {}", g.peers.len() - remaining.len(), name);
+                    eprintln!(
+                        "stripped {} mover(s) from {}",
+                        g.peers.len() - remaining.len(),
+                        name
+                    );
                 }
             }
         }
@@ -909,8 +922,10 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
             .find(|g| g.id == from_g.id)
             .map(|g| g.peers.iter().map(|p| p.id.clone()).collect())
             .unwrap_or_default();
-        let leftover: Vec<&String> =
-            mover_ids.iter().filter(|id| final_from.contains(*id)).collect();
+        let leftover: Vec<&String> = mover_ids
+            .iter()
+            .filter(|id| final_from.contains(*id))
+            .collect();
         if leftover.is_empty() {
             eprintln!(
                 "mesh move complete: {} peer(s) {} → {}",
@@ -939,7 +954,11 @@ async fn run_move(ctx: &super::Ctx, a: MoveArgs) -> anyhow::Result<()> {
             match apply_identity_leg(
                 cfg,
                 &email,
-                if ory_plane { Some((a.from.as_str(), a.to.as_str())) } else { None },
+                if ory_plane {
+                    Some((a.from.as_str(), a.to.as_str()))
+                } else {
+                    None
+                },
                 a.set_marker.as_deref(),
                 a.clear_marker.as_deref(),
             )
@@ -1151,7 +1170,10 @@ fn resolve_selector_email(ctx: &super::Ctx, env: &str, sel: &str) -> anyhow::Res
              ops/operators/<env>/<handle>.yml) — pass the email directly instead"
         )
     })?;
-    let path = root.join("ops/operators").join(env).join(format!("{sel}.yml"));
+    let path = root
+        .join("ops/operators")
+        .join(env)
+        .join(format!("{sel}.yml"));
     let body = std::fs::read_to_string(&path)
         .map_err(|e| anyhow::anyhow!("read manifest {}: {e}", path.display()))?;
     let manifest: serde_yaml::Value = serde_yaml::from_str(&body)
@@ -1185,8 +1207,8 @@ async fn apply_identity_leg(
     if code != 200 {
         anyhow::bail!("Kratos GET identities HTTP {code}");
     }
-    let v: serde_json::Value = serde_json::from_str(&body)
-        .map_err(|e| anyhow::anyhow!("decode identities: {e}"))?;
+    let v: serde_json::Value =
+        serde_json::from_str(&body).map_err(|e| anyhow::anyhow!("decode identities: {e}"))?;
     let ident = v
         .as_array()
         .and_then(|a| a.first())
@@ -1407,7 +1429,10 @@ mod tests {
             name: name.into(),
             peers: peer_ids
                 .iter()
-                .map(|p| NbGroupPeer { id: (*p).into(), name: String::new() })
+                .map(|p| NbGroupPeer {
+                    id: (*p).into(),
+                    name: String::new(),
+                })
                 .collect(),
         }
     }
@@ -1529,10 +1554,23 @@ mod tests {
 
     #[test]
     fn resolve_group_exact_then_prefixed() {
-        let groups = vec![grp("g1", "ZAGROS-DEVELOPER", &[]), grp("g2", "ZAGROS-QUARANTINED", &[])];
-        assert_eq!(resolve_group(&groups, "ZAGROS", "DEVELOPER").unwrap().id, "g1");
-        assert_eq!(resolve_group(&groups, "ZAGROS", "ZAGROS-QUARANTINED").unwrap().id, "g2");
-        let err = resolve_group(&groups, "ZAGROS", "NOPE").unwrap_err().to_string();
+        let groups = vec![
+            grp("g1", "ZAGROS-DEVELOPER", &[]),
+            grp("g2", "ZAGROS-QUARANTINED", &[]),
+        ];
+        assert_eq!(
+            resolve_group(&groups, "ZAGROS", "DEVELOPER").unwrap().id,
+            "g1"
+        );
+        assert_eq!(
+            resolve_group(&groups, "ZAGROS", "ZAGROS-QUARANTINED")
+                .unwrap()
+                .id,
+            "g2"
+        );
+        let err = resolve_group(&groups, "ZAGROS", "NOPE")
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("ZAGROS-NOPE"));
     }
 
@@ -1575,12 +1613,30 @@ mod tests {
     fn plan_selects_movers_and_counts_idempotent_skips() {
         let peers = vec![
             peer("p1", "bob-laptop", &["All", "ZAGROS-DEVELOPER"], true, ""),
-            peer("p2", "eve-box", &["All", "ZAGROS-DEVELOPER", "ZAGROS-P2P"], false, ""),
-            peer("p3", "done-already", &["All", "ZAGROS-QUARANTINED"], false, ""),
+            peer(
+                "p2",
+                "eve-box",
+                &["All", "ZAGROS-DEVELOPER", "ZAGROS-P2P"],
+                false,
+                "",
+            ),
+            peer(
+                "p3",
+                "done-already",
+                &["All", "ZAGROS-QUARANTINED"],
+                false,
+                "",
+            ),
             peer("p4", "unrelated", &["All", "ZAGROS-OBSERVER"], true, ""),
         ];
         // Bulk: both DEVELOPER members move; the already-moved one is counted.
-        let plan = build_plan(&peers, "ZAGROS-DEVELOPER", "ZAGROS-QUARANTINED", &Selection::Bulk, now());
+        let plan = build_plan(
+            &peers,
+            "ZAGROS-DEVELOPER",
+            "ZAGROS-QUARANTINED",
+            &Selection::Bulk,
+            now(),
+        );
         assert_eq!(plan.movers.len(), 2);
         assert_eq!(plan.already_at_destination, 1);
         // The strip set excludes All / from / to.
@@ -1589,7 +1645,13 @@ mod tests {
 
         // Selector: only eve.
         let sel = Selection::Selectors(vec!["eve".into()]);
-        let plan = build_plan(&peers, "ZAGROS-DEVELOPER", "ZAGROS-QUARANTINED", &sel, now());
+        let plan = build_plan(
+            &peers,
+            "ZAGROS-DEVELOPER",
+            "ZAGROS-QUARANTINED",
+            &sel,
+            now(),
+        );
         assert_eq!(plan.movers.len(), 1);
         assert_eq!(plan.movers[0].peer_id, "p2");
 
@@ -1598,7 +1660,13 @@ mod tests {
             peer("p1", "bob-laptop", &["All", "ZAGROS-QUARANTINED"], true, ""),
             peer("p2", "eve-box", &["All", "ZAGROS-QUARANTINED"], false, ""),
         ];
-        let plan = build_plan(&after, "ZAGROS-DEVELOPER", "ZAGROS-QUARANTINED", &Selection::Bulk, now());
+        let plan = build_plan(
+            &after,
+            "ZAGROS-DEVELOPER",
+            "ZAGROS-QUARANTINED",
+            &Selection::Bulk,
+            now(),
+        );
         assert!(plan.movers.is_empty());
         assert_eq!(plan.already_at_destination, 2);
     }
@@ -1838,10 +1906,7 @@ mod tests {
                 groups: BTreeSet::from(["ZAGROS-PLATFORM-ADMIN".to_string()]),
             },
         )]);
-        let idx = crate::cmd::warrant::OryPrivilegeIndex::one(
-            "alice@example.test",
-            &["DEVELOPER"],
-        );
+        let idx = crate::cmd::warrant::OryPrivilegeIndex::one("alice@example.test", &["DEVELOPER"]);
         let peers = vec![peer(
             "p1",
             "peer-alice-zagros-2026-09-01-laptop",
@@ -1880,10 +1945,7 @@ mod tests {
                 groups: BTreeSet::from(["ZAGROS-DEVELOPER".to_string()]),
             },
         )]);
-        let idx = crate::cmd::warrant::OryPrivilegeIndex::one(
-            "alice@example.test",
-            &["DEVELOPER"],
-        );
+        let idx = crate::cmd::warrant::OryPrivilegeIndex::one("alice@example.test", &["DEVELOPER"]);
         let peers = vec![peer(
             "p1",
             "peer-alice-zagros-2026-09-01-laptop",
@@ -1985,8 +2047,7 @@ ory_ssh_user = "operator"
                 groups: BTreeSet::from(["ZAGROS-PLATFORM-ADMIN".to_string()]),
             },
         )]);
-        let idx =
-            crate::cmd::warrant::OryPrivilegeIndex::one("alice@example.test", &["DEVELOPER"]);
+        let idx = crate::cmd::warrant::OryPrivilegeIndex::one("alice@example.test", &["DEVELOPER"]);
         let peers = vec![peer(
             "p1",
             "peer-alice-zagros-2026-09-01-laptop",
@@ -2086,7 +2147,13 @@ ory_ssh_user = "operator"
             EntryForm::Hold
         );
         assert_eq!(
-            move_form("ZAGROS-DEV", "ZAGROS-DEV-DEVELOPER", "ZAGROS-DEV-OBSERVER", false).unwrap(),
+            move_form(
+                "ZAGROS-DEV",
+                "ZAGROS-DEV-DEVELOPER",
+                "ZAGROS-DEV-OBSERVER",
+                false
+            )
+            .unwrap(),
             EntryForm::GrantAbsent {
                 grant: s(&["ZAGROS-DEV-OBSERVER"]),
                 absent: s(&["ZAGROS-DEV-DEVELOPER"])
@@ -2103,7 +2170,13 @@ ory_ssh_user = "operator"
             EntryForm::Exact(s(&["ZAGROS-DEV-EXTERNAL-INFRA"]))
         );
         assert_eq!(
-            move_form("ZAGROS-DEV", "ZAGROS-DEV-DEVELOPER", "ZAGROS-DEV-OBSERVER", true).unwrap(),
+            move_form(
+                "ZAGROS-DEV",
+                "ZAGROS-DEV-DEVELOPER",
+                "ZAGROS-DEV-OBSERVER",
+                true
+            )
+            .unwrap(),
             EntryForm::Exact(s(&["ZAGROS-DEV-OBSERVER"]))
         );
         // Quarantine without --strip-others is an ordinary grant/absent.
@@ -2125,7 +2198,13 @@ ory_ssh_user = "operator"
                 absent: BTreeSet::new()
             }
         );
-        assert!(move_form("ZAGROS-DEV", "ZAGROS-DEV-DEVELOPER", "ZAGROS-OBSERVER", false).is_err());
+        assert!(move_form(
+            "ZAGROS-DEV",
+            "ZAGROS-DEV-DEVELOPER",
+            "ZAGROS-OBSERVER",
+            false
+        )
+        .is_err());
         assert_eq!(
             default_expires(&EntryForm::GrantAbsent {
                 grant: s(&["ZAGROS-DEV-OBSERVER"]),
@@ -2143,22 +2222,75 @@ ory_ssh_user = "operator"
         let cur = vec!["ADMINS".to_string(), "PLATFORM-ADMIN".to_string()];
         let migrated: serde_json::Map<String, serde_json::Value> =
             serde_json::from_value(serde_json::json!({"groups": cur})).unwrap();
-        let ops = identity_patch_ops(&cur, Some(&migrated), Some("ADMINS"), Some("PLATFORM-ADMIN"), None, None, false)
-            .unwrap();
+        let ops = identity_patch_ops(
+            &cur,
+            Some(&migrated),
+            Some("ADMINS"),
+            Some("PLATFORM-ADMIN"),
+            None,
+            None,
+            false,
+        )
+        .unwrap();
         let arr = ops.as_array().unwrap();
         assert_eq!(arr.len(), 1);
         assert_eq!(arr[0]["path"], "/metadata_public/groups");
         assert_eq!(arr[0]["value"], serde_json::json!(["PLATFORM-ADMIN"]));
 
         // No-op when from absent and marker already in desired state.
-        assert!(identity_patch_ops(&cur, Some(&migrated), Some("NOPE"), Some("X"), None, None, false).is_none());
-        assert!(identity_patch_ops(&cur, Some(&migrated), None, None, Some("quarantine"), None, true).is_none());
-        assert!(identity_patch_ops(&cur, Some(&migrated), None, None, None, Some("quarantine"), false).is_none());
+        assert!(identity_patch_ops(
+            &cur,
+            Some(&migrated),
+            Some("NOPE"),
+            Some("X"),
+            None,
+            None,
+            false
+        )
+        .is_none());
+        assert!(identity_patch_ops(
+            &cur,
+            Some(&migrated),
+            None,
+            None,
+            Some("quarantine"),
+            None,
+            true
+        )
+        .is_none());
+        assert!(identity_patch_ops(
+            &cur,
+            Some(&migrated),
+            None,
+            None,
+            None,
+            Some("quarantine"),
+            false
+        )
+        .is_none());
 
         // Marker set + clear produce the right ops.
-        let set = identity_patch_ops(&cur, Some(&migrated), None, None, Some("quarantine"), None, false).unwrap();
+        let set = identity_patch_ops(
+            &cur,
+            Some(&migrated),
+            None,
+            None,
+            Some("quarantine"),
+            None,
+            false,
+        )
+        .unwrap();
         assert_eq!(set.as_array().unwrap()[0]["op"], "add");
-        let clear = identity_patch_ops(&cur, Some(&migrated), None, None, None, Some("probation"), true).unwrap();
+        let clear = identity_patch_ops(
+            &cur,
+            Some(&migrated),
+            None,
+            None,
+            None,
+            Some("probation"),
+            true,
+        )
+        .unwrap();
         assert_eq!(clear.as_array().unwrap()[0]["op"], "remove");
     }
 
@@ -2171,8 +2303,16 @@ ory_ssh_user = "operator"
         let meta: serde_json::Map<String, serde_json::Value> =
             serde_json::from_value(serde_json::json!({"org": {"short_tag": "acme"}})).unwrap();
         for m in [None, Some(&meta)] {
-            let ops = identity_patch_ops(&cur, m, Some("ADMINS"), Some("PLATFORM-ADMIN"), None, None, false)
-                .unwrap();
+            let ops = identity_patch_ops(
+                &cur,
+                m,
+                Some("ADMINS"),
+                Some("PLATFORM-ADMIN"),
+                None,
+                None,
+                false,
+            )
+            .unwrap();
             let op = &ops.as_array().unwrap()[0];
             assert_eq!(op["op"], "add");
             assert_eq!(op["path"], "/metadata_public");

@@ -128,7 +128,9 @@ async fn watch(
     let subscriber = panoscope_core::declare_presence_watch(session, key_expr)
         .await
         .map_err(|e| anyhow::anyhow!("liveliness subscriber on `{key_expr}`: {e}"))?;
-    println!("watching presence on `{key_expr}` (history replays the current set; Ctrl-C to stop)…\n");
+    println!(
+        "watching presence on `{key_expr}` (history replays the current set; Ctrl-C to stop)…\n"
+    );
     let mut recv_error: Option<String> = None;
     loop {
         tokio::select! {
@@ -157,11 +159,7 @@ async fn watch(
 /// zenoh-ext AdvancedSubscribers with subscriber-detection (the
 /// panoscope-core CatchupSubscriber declares it unconditionally) hold a
 /// liveliness token at `<key>/@adv/sub/<zid>/<eid>` — query it.
-async fn subscribers_of(
-    session: &zenoh::Session,
-    topic: &str,
-    json: bool,
-) -> anyhow::Result<()> {
+async fn subscribers_of(session: &zenoh::Session, topic: &str, json: bool) -> anyhow::Result<()> {
     let probe = format!("{topic}/@adv/sub/**");
     let keys = panoscope_core::query_presence(session, &probe, QUERY_TIMEOUT)
         .await
@@ -206,7 +204,11 @@ fn render(registry: &panoscope_core::AliasRegistry, uuid_mode: bool, key: &str) 
 /// Join/alive vs leave glyph, dimmed-ASCII safe off-TTY.
 fn alive_glyph(alive: bool) -> &'static str {
     if std::io::stdout().is_terminal() {
-        if alive { "\x1b[32m●\x1b[0m" } else { "\x1b[31m○\x1b[0m" }
+        if alive {
+            "\x1b[32m●\x1b[0m"
+        } else {
+            "\x1b[31m○\x1b[0m"
+        }
     } else if alive {
         "+"
     } else {

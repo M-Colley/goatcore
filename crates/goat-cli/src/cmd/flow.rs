@@ -206,11 +206,7 @@ pub async fn run(ctx: &super::Ctx, args: FlowArgs) -> anyhow::Result<()> {
 /// The in-place repaint is gated on `ctx.output.color` (i.e. TTY-ness, minus
 /// `NO_COLOR`/`--color never`), NOT on a TTY refusal: under a pipe the loop
 /// still runs and appends each frame, which is what makes `| tee` work.
-async fn watch_loop(
-    ctx: &super::Ctx,
-    args: &FlowArgs,
-    filter: Option<&str>,
-) -> anyhow::Result<()> {
+async fn watch_loop(ctx: &super::Ctx, args: &FlowArgs, filter: Option<&str>) -> anyhow::Result<()> {
     let mut ticker = tokio::time::interval(Duration::from_secs(args.interval.max(1)));
     // A frame is several network reads and can outrun the interval. The
     // default `Burst` would then fire the backlog back-to-back, turning a
@@ -760,7 +756,12 @@ fn resolve_one_key(
         org: declared
             .map(|d| d.vendor.clone())
             .filter(|v| !v.is_empty())
-            .or_else(|| key.split('/').next().filter(|s| !s.is_empty()).map(String::from)),
+            .or_else(|| {
+                key.split('/')
+                    .next()
+                    .filter(|s| !s.is_empty())
+                    .map(String::from)
+            }),
         declared: declared.is_some(),
         state,
         last_publish_unix_ms: best.map(|(_, ms)| ms),
@@ -1033,7 +1034,10 @@ pub(crate) fn fold_topic_list(list: &TopicList) -> BTreeMap<String, TopicFold> {
 
 /// GET `<endpoint>/api/topics`. `Ok(None)` when panoscope predates the
 /// endpoint (404), so the caller can fall back to `/api/snapshot`.
-pub(crate) async fn fetch_topic_list(endpoint: &str, token: &str) -> anyhow::Result<Option<TopicList>> {
+pub(crate) async fn fetch_topic_list(
+    endpoint: &str,
+    token: &str,
+) -> anyhow::Result<Option<TopicList>> {
     let url = format!("{}/api/topics?limit=50000", endpoint.trim_end_matches('/'));
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(5))
@@ -1100,12 +1104,8 @@ async fn collect(
         )
     };
 
-    let (pano_tier, snap_generated_at) = fetch_panoscope_tier(
-        args.snapshot_endpoint.as_deref(),
-        &ctx.profile,
-        &token,
-    )
-    .await;
+    let (pano_tier, snap_generated_at) =
+        fetch_panoscope_tier(args.snapshot_endpoint.as_deref(), &ctx.profile, &token).await;
     // Sampled immediately after the snapshot returns, so it is within one
     // round-trip of the instant panoscope stamped `generated_at_ms`. The
     // difference is this machine's skew against the frame's reference clock,
@@ -1149,9 +1149,10 @@ async fn collect(
     let tiers = vec![pano_tier, audit_tier, live_tier, portal_tier];
 
     // The command answered nothing at all — that is a failure, not a report.
-    if tiers.iter().all(|t| {
-        t.state.is_unreachable() || matches!(t.state, TierState::Skipped(_))
-    }) && tiers.iter().any(|t| t.state.is_unreachable())
+    if tiers
+        .iter()
+        .all(|t| t.state.is_unreachable() || matches!(t.state, TierState::Skipped(_)))
+        && tiers.iter().any(|t| t.state.is_unreachable())
     {
         let causes: Vec<String> = tiers
             .iter()
@@ -1191,22 +1192,23 @@ async fn fetch_panoscope_tier(
             )
         }
     };
-    let to_observations = |folded: BTreeMap<String, TopicFold>| -> BTreeMap<String, TierObservation> {
-        folded
-            .into_iter()
-            .map(|(k, f)| {
-                (
-                    k,
-                    TierObservation {
-                        last_ms: f.last_event_ms.map(|ms| ms as i64),
-                        eps: Some(f.eps),
-                        pubs: (f.pubs > 0).then_some(f.pubs),
-                        subs: (f.subs > 0).then_some(f.subs),
-                    },
-                )
-            })
-            .collect()
-    };
+    let to_observations =
+        |folded: BTreeMap<String, TopicFold>| -> BTreeMap<String, TierObservation> {
+            folded
+                .into_iter()
+                .map(|(k, f)| {
+                    (
+                        k,
+                        TierObservation {
+                            last_ms: f.last_event_ms.map(|ms| ms as i64),
+                            eps: Some(f.eps),
+                            pubs: (f.pubs > 0).then_some(f.pubs),
+                            subs: (f.subs > 0).then_some(f.subs),
+                        },
+                    )
+                })
+                .collect()
+        };
 
     // `/api/topics` answers per key with nothing grouped away; an older
     // panoscope without it answers 404 and the snapshot fold is used.
@@ -1307,10 +1309,11 @@ async fn fetch_audit_tier(
 }
 
 fn audit_tier_from_window(window: super::replay::AuditWindow, since: &str) -> TierResult {
-
     let mut topics: BTreeMap<String, TierObservation> = BTreeMap::new();
     for ev in &window.events {
-        if ev.sample_kind != "put" { continue; }
+        if ev.sample_kind != "put" {
+            continue;
+        }
         let row = topics.entry(ev.key_expr.clone()).or_default();
         if let Some(ms) = ev.ts_unix_ms() {
             row.last_ms = Some(row.last_ms.map_or(ms, |cur: i64| cur.max(ms)));
@@ -1366,10 +1369,16 @@ fn audit_tier_from_window(window: super::replay::AuditWindow, since: &str) -> Ti
         };
     }
 
-    if window.events.iter().any(|event| !matches!(event.sample_kind.as_str(), "put" | "delete")) {
+    if window
+        .events
+        .iter()
+        .any(|event| !matches!(event.sample_kind.as_str(), "put" | "delete"))
+    {
         return TierResult {
             source: Source::Audit,
-            state: TierState::Partial("history contains unknown operation kinds; cannot prove publication absence".into()),
+            state: TierState::Partial(
+                "history contains unknown operation kinds; cannot prove publication absence".into(),
+            ),
             horizon_ms,
             horizon_note: Some(note),
             topics,
@@ -1382,7 +1391,11 @@ fn audit_tier_from_window(window: super::replay::AuditWindow, since: &str) -> Ti
         state: TierState::Ok(format!(
             "{} event(s) over {served}{}",
             window.events.len(),
-            if clamped { " (clamped from your --since)" } else { "" }
+            if clamped {
+                " (clamped from your --since)"
+            } else {
+                ""
+            }
         )),
         horizon_ms,
         horizon_note: Some(note),
@@ -1629,7 +1642,9 @@ fn portal_registry_tier(
                 // portal outage (or, before `not_queried` existed, a portal
                 // that was never even asked) that happened to return zero
                 // rows.
-                None => "no topic roster available (portal reports zero declared topics)".to_string(),
+                None => {
+                    "no topic roster available (portal reports zero declared topics)".to_string()
+                }
             },
         );
     }
@@ -1720,7 +1735,10 @@ fn render_single(
 ) -> (String, String) {
     // Match by key, never by position.
     let Some(row) = report.rows.iter().find(|r| r.key == key) else {
-        return ("unknown".to_string(), FlowState::Unknown.label().to_string());
+        return (
+            "unknown".to_string(),
+            FlowState::Unknown.label().to_string(),
+        );
     };
 
     let last = match (row.state, row.last_publish_unix_ms, row.last_age_ms) {
@@ -1832,7 +1850,11 @@ pub(crate) fn render_frame(report: &FlowReport, color: bool, active_only: bool) 
     // declared/idle/no-record/unknown universe is one flag away, not a
     // second command.
     let rows: Vec<&FlowRow> = if active_only {
-        report.rows.iter().filter(|r| r.state == FlowState::Flowing).collect()
+        report
+            .rows
+            .iter()
+            .filter(|r| r.state == FlowState::Flowing)
+            .collect()
     } else {
         report.rows.iter().collect()
     };
@@ -1852,7 +1874,11 @@ pub(crate) fn render_frame(report: &FlowReport, color: bool, active_only: bool) 
             // this command exists to prevent, just relocated into the
             // active-only headline instead of a per-row state.
             let total = report.rows.len();
-            let unknown = report.rows.iter().filter(|r| r.state == FlowState::Unknown).count();
+            let unknown = report
+                .rows
+                .iter()
+                .filter(|r| r.state == FlowState::Unknown)
+                .count();
             if unknown == total {
                 format!(
                     "(no observer could answer for {total} known topic(s) — state unknown, NOT \
@@ -1865,7 +1891,9 @@ pub(crate) fn render_frame(report: &FlowReport, color: bool, active_only: bool) 
                      them)\n"
                 )
             } else {
-                format!("({total} topic(s) known, none flowing right now — pass --all to see them)\n")
+                format!(
+                    "({total} topic(s) known, none flowing right now — pass --all to see them)\n"
+                )
             }
         };
         out.push_str(&empty);
@@ -2033,21 +2061,49 @@ mod tests {
     #[test]
     fn unknown_audit_operations_cannot_prove_absence_or_count_as_puts() {
         use panoscope_core::AuditEvent;
-        let put = AuditEvent { key_expr: "v/p".into(), sample_kind: "put".into(), ..Default::default() };
-        let delete = AuditEvent { key_expr: "v/d".into(), sample_kind: "delete".into(), ..Default::default() };
-        let legacy = AuditEvent { key_expr: "v/l".into(), ..Default::default() };
-        for events in [vec![legacy.clone()], vec![put.clone(), delete.clone(), legacy]] {
-            let tier = audit_tier_from_window(super::super::replay::AuditWindow {
-                events, truncated: false, object_count: 1, effective_since: "2026-11-01T10:00:00Z".into(), skipped: vec![],
-            }, "1h");
+        let put = AuditEvent {
+            key_expr: "v/p".into(),
+            sample_kind: "put".into(),
+            ..Default::default()
+        };
+        let delete = AuditEvent {
+            key_expr: "v/d".into(),
+            sample_kind: "delete".into(),
+            ..Default::default()
+        };
+        let legacy = AuditEvent {
+            key_expr: "v/l".into(),
+            ..Default::default()
+        };
+        for events in [
+            vec![legacy.clone()],
+            vec![put.clone(), delete.clone(), legacy],
+        ] {
+            let tier = audit_tier_from_window(
+                super::super::replay::AuditWindow {
+                    events,
+                    truncated: false,
+                    object_count: 1,
+                    effective_since: "2026-11-01T10:00:00Z".into(),
+                    skipped: vec![],
+                },
+                "1h",
+            );
             assert!(matches!(tier.state, TierState::Partial(_)));
             assert!(!tier.proves_absence());
             assert!(!tier.topics.contains_key("v/l"));
             assert!(!tier.topics.contains_key("v/d"));
         }
-        let tier = audit_tier_from_window(super::super::replay::AuditWindow {
-            events: vec![put, delete], truncated: false, object_count: 1, effective_since: "2026-11-01T10:00:00Z".into(), skipped: vec![],
-        }, "1h");
+        let tier = audit_tier_from_window(
+            super::super::replay::AuditWindow {
+                events: vec![put, delete],
+                truncated: false,
+                object_count: 1,
+                effective_since: "2026-11-01T10:00:00Z".into(),
+                skipped: vec![],
+            },
+            "1h",
+        );
         assert!(matches!(tier.state, TierState::Ok(_)));
         assert!(tier.topics.contains_key("v/p"));
         assert!(!tier.topics.contains_key("v/d"));
@@ -2163,7 +2219,11 @@ mod tests {
         // never states how far back it can see, so its silence bounds
         // nothing: this is NOT "no-record".
         let report = resolve_flow(&inputs(
-            vec![tier(Source::Panoscope, TierState::Ok("0 topics".into()), &[])],
+            vec![tier(
+                Source::Panoscope,
+                TierState::Ok("0 topics".into()),
+                &[],
+            )],
             &["v/t/v1"],
         ));
         assert_eq!(row(&report, "v/t/v1").state, FlowState::Unknown);
@@ -2241,14 +2301,22 @@ mod tests {
         assert!(KeyExpr::new("**/*/**").is_err(), "**/*/** must not parse");
         assert!(serde_json::from_str::<OwnedKeyExpr>("\"**/*/**\"").is_err());
         assert_eq!(
-            KeyExpr::autocanonize("**/*/**".to_string()).unwrap().as_str(),
+            KeyExpr::autocanonize("**/*/**".to_string())
+                .unwrap()
+                .as_str(),
             "*/**",
             "and its canon form is */**, which refuses every **-leading filter"
         );
         assert!(KeyExpr::new("**/**").is_err(), "**/** canonizes to **");
         // What IS expressible: the whole keyspace, one chunk down, and a
         // cross-tenant filter naming a literal chunk.
-        for ok in ["**", "*/**", "**/basemap_vendor/**", "**/airtracks/v1/*", "*/geo/track/v1/*"] {
+        for ok in [
+            "**",
+            "*/**",
+            "**/basemap_vendor/**",
+            "**/airtracks/v1/*",
+            "*/geo/track/v1/*",
+        ] {
             assert!(KeyExpr::new(ok).is_ok(), "{ok} should parse");
         }
     }
@@ -2270,7 +2338,10 @@ mod tests {
             "ops/**",
             "acme/*/tracks/v1",
         ] {
-            assert!(!is_fabric_wide_pattern(p), "{p} is a filter, not the keyspace");
+            assert!(
+                !is_fabric_wide_pattern(p),
+                "{p} is a filter, not the keyspace"
+            );
         }
     }
 
@@ -2460,7 +2531,10 @@ mod tests {
         let f = fold_topic_list(&list);
         assert_eq!(f.len(), 2, "a wildcard row is not a topic");
         let chunk = &f["acme/cam/chunk/0001"];
-        assert_eq!((chunk.eps, chunk.last_event_ms, chunk.pubs, chunk.subs), (2.5, Some(900), 1, 2));
+        assert_eq!(
+            (chunk.eps, chunk.last_event_ms, chunk.pubs, chunk.subs),
+            (2.5, Some(900), 1, 2)
+        );
         let shared = &f["acme/shared/v1"];
         assert_eq!(shared.pubs, 2);
         assert_eq!(shared.last_event_ms, None, "0 is unobserved, never epoch");
@@ -2530,7 +2604,8 @@ mod tests {
             description: String::new(),
             last_seen_at: None,
         }];
-        let unstamped = portal_registry_tier(&declared, &crate::cmd::ui::DeclaredFetchStatus::default());
+        let unstamped =
+            portal_registry_tier(&declared, &crate::cmd::ui::DeclaredFetchStatus::default());
         assert!(unstamped.state.detail().contains("carry last_seen_at"));
     }
 
@@ -2540,19 +2615,30 @@ mod tests {
         // status, and the empty-declared branch's fallback text ("portal
         // reports zero declared topics") asserts a query outcome for a
         // portal that was never asked at all.
-        let status = crate::cmd::ui::DeclaredFetchStatus { not_queried: true, ..Default::default() };
+        let status = crate::cmd::ui::DeclaredFetchStatus {
+            not_queried: true,
+            ..Default::default()
+        };
         let t = portal_registry_tier(&[], &status);
         let detail = t.state.detail();
         assert!(detail.contains("never queried"), "got: {detail}");
-        assert!(!detail.contains("reports zero declared topics"), "got: {detail}");
+        assert!(
+            !detail.contains("reports zero declared topics"),
+            "got: {detail}"
+        );
     }
 
     #[test]
     fn portal_registry_tier_names_an_unreachable_vendor_roster() {
-        let status =
-            crate::cmd::ui::DeclaredFetchStatus { roster_unreachable: true, ..Default::default() };
+        let status = crate::cmd::ui::DeclaredFetchStatus {
+            roster_unreachable: true,
+            ..Default::default()
+        };
         let t = portal_registry_tier(&[], &status);
-        assert!(t.state.detail().contains("vendor roster itself was unreachable"));
+        assert!(t
+            .state
+            .detail()
+            .contains("vendor roster itself was unreachable"));
     }
 
     #[test]
@@ -2576,12 +2662,20 @@ mod tests {
         let t = portal_registry_tier(&declared, &status);
         let detail = t.state.detail();
         assert!(detail.contains("carry last_seen_at"));
-        assert!(detail.contains("3/10 vendor(s) unreachable"), "got: {detail}");
+        assert!(
+            detail.contains("3/10 vendor(s) unreachable"),
+            "got: {detail}"
+        );
 
         // The complementary property: a genuinely complete read (the default
         // status) must NOT print any caveat at all.
-        let clean = portal_registry_tier(&declared, &crate::cmd::ui::DeclaredFetchStatus::default());
-        assert!(!clean.state.detail().contains("unreachable"), "got: {}", clean.state.detail());
+        let clean =
+            portal_registry_tier(&declared, &crate::cmd::ui::DeclaredFetchStatus::default());
+        assert!(
+            !clean.state.detail().contains("unreachable"),
+            "got: {}",
+            clean.state.detail()
+        );
     }
 
     #[test]
@@ -2674,7 +2768,11 @@ mod tests {
         let base = 1_000_000i64;
         let report = resolve_flow(&inputs(
             vec![
-                tier(Source::Audit, TierState::Ok("1".into()), &[("v/t/v1", obs_last(base))]),
+                tier(
+                    Source::Audit,
+                    TierState::Ok("1".into()),
+                    &[("v/t/v1", obs_last(base))],
+                ),
                 tier(
                     Source::LiveWindow,
                     TierState::Ok("1".into()),
@@ -2689,7 +2787,11 @@ mod tests {
             &[],
         ));
         let r = row(&report, "v/t/v1");
-        assert_eq!(r.last_source, Source::Panoscope, "a chaining fold returns Audit here");
+        assert_eq!(
+            r.last_source,
+            Source::Panoscope,
+            "a chaining fold returns Audit here"
+        );
         assert_eq!(r.last_publish_unix_ms, Some(base + 3_000));
     }
 
@@ -2787,8 +2889,16 @@ mod tests {
         };
         let report = resolve_flow(&inputs(
             vec![
-                tier(Source::Panoscope, TierState::Ok("1".into()), &[("v/t/v1", pano)]),
-                tier(Source::LiveWindow, TierState::Ok("1".into()), &[("v/t/v1", live)]),
+                tier(
+                    Source::Panoscope,
+                    TierState::Ok("1".into()),
+                    &[("v/t/v1", pano)],
+                ),
+                tier(
+                    Source::LiveWindow,
+                    TierState::Ok("1".into()),
+                    &[("v/t/v1", live)],
+                ),
             ],
             &[],
         ));
@@ -2852,7 +2962,11 @@ mod tests {
             &[],
         ));
         assert_eq!(report.sources.len(), 4);
-        let audit = report.sources.iter().find(|s| s.source == Source::Audit).unwrap();
+        let audit = report
+            .sources
+            .iter()
+            .find(|s| s.source == Source::Audit)
+            .unwrap();
         assert_eq!(audit.state, "skipped");
         assert!(!audit.can_prove_absence);
         assert!(audit.provides.is_empty());
@@ -3086,7 +3200,11 @@ mod tests {
                     "no topic roster available (portal unreachable or empty)",
                 ),
             ],
-            &["orgalfa/observations/v1", "orgalfa/cmd/v1", "notional/never/v1"],
+            &[
+                "orgalfa/observations/v1",
+                "orgalfa/cmd/v1",
+                "notional/never/v1",
+            ],
         );
         i.as_of_unix_ms = AS_OF;
         i.as_of_source = AsOfSource::PanoscopeGeneratedAt;
@@ -3117,7 +3235,11 @@ mod tests {
         assert!(!active.contains("notional/never/v1"));
         assert!(!active.contains("no observer could answer"));
         assert!(active.contains("flowing only (pass --all for the full universe)"));
-        assert_eq!(report.rows.len(), 5, "active_only must not mutate the report itself");
+        assert_eq!(
+            report.rows.len(),
+            5,
+            "active_only must not mutate the report itself"
+        );
     }
 
     #[test]
@@ -3129,15 +3251,24 @@ mod tests {
         // active-only headline. No engaged observer here, so the row is
         // Unknown, not NoRecord/Idle.
         let mut i = inputs(
-            vec![TierResult::skipped(Source::LiveWindow, "not engaged (--live auto)")],
+            vec![TierResult::skipped(
+                Source::LiveWindow,
+                "not engaged (--live auto)",
+            )],
             &["quiet/topic/v1"],
         );
         i.as_of_unix_ms = 1_786_250_531_000;
         let report = resolve_flow(&i);
-        assert!(!report.rows.is_empty(), "the topic is still in the universe");
+        assert!(
+            !report.rows.is_empty(),
+            "the topic is still in the universe"
+        );
         assert_eq!(report.rows[0].state, FlowState::Unknown);
         let frame = render_frame(&report, false, true);
-        assert!(!frame.contains("nothing flowing right now"), "must not claim confirmed absence");
+        assert!(
+            !frame.contains("nothing flowing right now"),
+            "must not claim confirmed absence"
+        );
         assert!(frame.contains("no observer could answer for 1 known topic(s)"));
         assert!(frame.contains("NOT confirmed absent"));
         // An unknown row is hidden by the filter — the legend that explains
@@ -3164,7 +3295,10 @@ mod tests {
         assert_eq!(report.rows[0].state, FlowState::Idle);
         let frame = render_frame(&report, false, true);
         assert!(frame.contains("1 topic(s) known, none flowing right now — pass --all"));
-        assert!(!frame.contains("unknown"), "nothing unknown here — the legend has nothing to add");
+        assert!(
+            !frame.contains("unknown"),
+            "nothing unknown here — the legend has nothing to add"
+        );
     }
 
     #[test]
@@ -3173,6 +3307,8 @@ mod tests {
         assert!(render_frame(&report, false, false).contains("(no topics)"));
         let mut i = inputs(vec![], &[]);
         i.filter = Some("nope/**".to_string());
-        assert!(render_frame(&resolve_flow(&i), false, false).contains("(no topics match `nope/**`)"));
+        assert!(
+            render_frame(&resolve_flow(&i), false, false).contains("(no topics match `nope/**`)")
+        );
     }
 }

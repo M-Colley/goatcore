@@ -81,7 +81,9 @@ impl StderrSilencer {
                 }
                 let _ = libc::dup2(nullfd, libc::STDERR_FILENO);
                 libc::close(nullfd);
-                Self { saved_fd: Some(saved) }
+                Self {
+                    saved_fd: Some(saved),
+                }
             }
         }
         #[cfg(not(unix))]

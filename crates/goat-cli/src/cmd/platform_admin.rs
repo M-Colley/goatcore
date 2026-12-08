@@ -2146,7 +2146,9 @@ async fn step_sponsorship(
                 Some(tier) => format!("{h}: authorized up to {tier}"),
                 None => format!("{h}: not a sponsor"),
             }),
-            Err(panoscope_core::portal::PortalError::Http { status, .. }) if status.as_u16() == 404 => {
+            Err(panoscope_core::portal::PortalError::Http { status, .. })
+                if status.as_u16() == 404 =>
+            {
                 notes.push(format!("{h}: no portal record (nothing to change)"))
             }
             Err(e) => {
@@ -3880,10 +3882,9 @@ mod tests {
                 .await;
             Mock::given(method("GET"))
                 .and(path("/api/users"))
-                .respond_with(
-                    ResponseTemplate::new(200)
-                        .set_body_json(serde_json::json!([{"id": "u", "role": kept, "is_blocked": kept_blocked}])),
-                )
+                .respond_with(ResponseTemplate::new(200).set_body_json(
+                    serde_json::json!([{"id": "u", "role": kept, "is_blocked": kept_blocked}]),
+                ))
                 .expect(1)
                 .mount(&server)
                 .await;
@@ -3965,7 +3966,8 @@ mod tests {
             assert_eq!(result.outcome, outcome, "{}", result.detail);
             if outcome == "failed" {
                 assert!(
-                    result.detail.contains("goat-reinstate-netbird-role") && result.detail.contains(needle),
+                    result.detail.contains("goat-reinstate-netbird-role")
+                        && result.detail.contains(needle),
                     "{}",
                     result.detail
                 );
@@ -3996,21 +3998,13 @@ mod tests {
     fn mesh_status_driver_consumer_contract() {
         for (peers, errors, success) in [
             (vec![], vec![], true),
-            (
-                vec![peer("p1", "laptop", "id", &[])],
-                vec![],
-                false,
-            ),
+            (vec![peer("p1", "laptop", "id", &[])], vec![], false),
             (
                 vec![],
                 vec!["netbird peers: unavailable".to_string()],
                 false,
             ),
-            (
-                vec![],
-                vec!["ory identity: unavailable".to_string()],
-                false,
-            ),
+            (vec![], vec!["ory identity: unavailable".to_string()], false),
             (
                 vec![],
                 vec!["console proposals: unavailable".to_string()],
@@ -4470,7 +4464,8 @@ mod tests {
 
     #[test]
     fn manifest_github_reads_string_or_object_and_validates() {
-        let d = serde_json::json!({"manifest_json": "{\"identity\":{\"github\":\"contributord\"}}"});
+        let d =
+            serde_json::json!({"manifest_json": "{\"identity\":{\"github\":\"contributord\"}}"});
         assert_eq!(manifest_github(&d), Some("contributord".into()));
         for login in ["bad/../name", "-leading", "trailing-", "double--hyphen"] {
             let d = serde_json::json!({"manifest_json": {"identity": {"github": login}}});

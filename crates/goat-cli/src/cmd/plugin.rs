@@ -137,7 +137,10 @@ pub fn scan_path_for_plugins() -> Vec<PluginEntry> {
         }
     }
 
-    order.into_iter().filter_map(|k| by_name.remove(&k)).collect()
+    order
+        .into_iter()
+        .filter_map(|k| by_name.remove(&k))
+        .collect()
 }
 
 /// First `goat-<name>` on PATH, if any.
@@ -178,7 +181,10 @@ fn is_executable(p: &std::path::Path) -> bool {
     // Windows: treat .exe / .bat / .cmd as executable.
     p.is_file()
         && matches!(
-            p.extension().and_then(|s| s.to_str()).map(|s| s.to_ascii_lowercase()).as_deref(),
+            p.extension()
+                .and_then(|s| s.to_str())
+                .map(|s| s.to_ascii_lowercase())
+                .as_deref(),
             Some("exe") | Some("bat") | Some("cmd")
         )
 }
@@ -240,10 +246,31 @@ mod tests {
         // ones we know about today; the human update for new ones
         // is a code-review check.
         let expected: HashSet<&str> = [
-            "profile", "context", "doctor", "org", "vendor", "topic", "pub",
-            "sub", "inspect", "compose", "narrate", "completion",
-            "_complete", "explain", "flow", "mock", "admin", "status",
-            "heal", "services", "client", "plugin", "help", "carriage", "pod",
+            "profile",
+            "context",
+            "doctor",
+            "org",
+            "vendor",
+            "topic",
+            "pub",
+            "sub",
+            "inspect",
+            "compose",
+            "narrate",
+            "completion",
+            "_complete",
+            "explain",
+            "flow",
+            "mock",
+            "admin",
+            "status",
+            "heal",
+            "services",
+            "client",
+            "plugin",
+            "help",
+            "carriage",
+            "pod",
         ]
         .into_iter()
         .collect();
@@ -270,4 +297,3 @@ mod tests {
         assert!(!is_builtin_or_flag("inmates-onboard"));
     }
 }
-

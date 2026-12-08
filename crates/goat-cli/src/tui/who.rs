@@ -75,7 +75,10 @@ enum WhoMsg {
     /// The presence roll-up (`ops/presence/health/<scope>`).
     Presence(Box<EnvHealthV1>),
     /// An `access who` result for a previously-requested anchor.
-    Access { anchor: String, result: AccessOutcome },
+    Access {
+        anchor: String,
+        result: AccessOutcome,
+    },
     /// The bulk `access roster` summary — every identity's W/R + state +
     /// last-activity in one shot, seeding the roster so it renders instantly
     /// instead of N lazy per-row fetches over the lossy mesh.
@@ -122,25 +125,25 @@ impl AccessErr {
             // A 2xx body the CLI can't parse is a contract/version mismatch,
             // not an unreachable portal — surface it as Other so it doesn't
             // read as "portal down".
-            PE::Decode(s) => AccessErr::Other(format!("portal response could not be decoded ({s}) — update goat")),
+            PE::Decode(s) => AccessErr::Other(format!(
+                "portal response could not be decoded ({s}) — update goat"
+            )),
             PE::Http { status, .. } if status.as_u16() == 401 || status.as_u16() == 403 => {
                 AccessErr::Unauthorized
             }
             PE::Http { status, path, .. } => {
                 AccessErr::Other(format!("portal returned {status} for {path}"))
             }
-            PE::HttpWithBody { status, .. }
-                if status.as_u16() == 401 || status.as_u16() == 403 =>
-            {
+            PE::HttpWithBody { status, .. } if status.as_u16() == 401 || status.as_u16() == 403 => {
                 AccessErr::Unauthorized
             }
             PE::HttpWithBody {
                 status, message, ..
-            } => {
-                AccessErr::Other(format!("portal returned {status}: {message}"))
-            }
+            } => AccessErr::Other(format!("portal returned {status}: {message}")),
             // access/who 404 means the portal has no record for this id.
-            PE::NotFound { .. } => AccessErr::Other("no access record for this identity".to_string()),
+            PE::NotFound { .. } => {
+                AccessErr::Other("no access record for this identity".to_string())
+            }
             PE::Disabled => AccessErr::Unreachable("portal client disabled".to_string()),
         }
     }
@@ -210,7 +213,9 @@ fn decode_footprint(sample: &zenoh::sample::Sample) -> Option<WhoMsg> {
     }
     match ProducerFootprintV1::decode(sample.payload().to_bytes().as_ref()) {
         Ok(f) => Some(WhoMsg::Footprint(Box::new(f))),
-        Err(e) => Some(WhoMsg::Error(format!("decode ProducerFootprintV1 from `{key}`: {e}"))),
+        Err(e) => Some(WhoMsg::Error(format!(
+            "decode ProducerFootprintV1 from `{key}`: {e}"
+        ))),
     }
 }
 
@@ -596,12 +601,15 @@ impl WhoState {
             if m.custodian.is_empty() {
                 continue;
             }
-            by_custodian.entry(m.custodian.clone()).or_default().push(CustodyRow {
-                handle: m.system_handle,
-                node_class: m.node_class,
-                autonomy: m.autonomy,
-                workloads: m.workloads,
-            });
+            by_custodian
+                .entry(m.custodian.clone())
+                .or_default()
+                .push(CustodyRow {
+                    handle: m.system_handle,
+                    node_class: m.node_class,
+                    autonomy: m.autonomy,
+                    workloads: m.workloads,
+                });
         }
         for rows in by_custodian.values_mut() {
             rows.sort_by(|a, b| a.handle.cmp(&b.handle));
@@ -671,7 +679,11 @@ impl WhoState {
 
     /// The presence peer for an anchor, only if the beat is fresh (else None —
     /// a stale beat must read "unmetered", never a re-asserted live state).
-    fn presence_peer(&self, anchor: &str, now: Instant) -> Option<&crate::health_wire::PresencePeerV1> {
+    fn presence_peer(
+        &self,
+        anchor: &str,
+        now: Instant,
+    ) -> Option<&crate::health_wire::PresencePeerV1> {
         if self.presence_stale(now) {
             return None;
         }
@@ -768,7 +780,13 @@ impl WhoState {
             .all(|term| self.term_matches(registry, anchor, term, now))
     }
 
-    fn term_matches(&self, registry: &AliasRegistry, anchor: &str, term: &str, now: Instant) -> bool {
+    fn term_matches(
+        &self,
+        registry: &AliasRegistry,
+        anchor: &str,
+        term: &str,
+        now: Instant,
+    ) -> bool {
         let t = term.to_lowercase();
         if let Some(v) = t.strip_prefix("live:") {
             let alive = matches!(self.live_of(anchor, now), LiveVM::Alive(_));
@@ -808,8 +826,16 @@ impl WhoState {
                     .then_with(|| self.name_key(registry, a).cmp(&self.name_key(registry, b)))
             }),
             WhoSort::Use => anchors.sort_by(|a, b| {
-                let ra = self.footprints.get(a).map(|e| e.fp.sample_rate).unwrap_or(0.0);
-                let rb = self.footprints.get(b).map(|e| e.fp.sample_rate).unwrap_or(0.0);
+                let ra = self
+                    .footprints
+                    .get(a)
+                    .map(|e| e.fp.sample_rate)
+                    .unwrap_or(0.0);
+                let rb = self
+                    .footprints
+                    .get(b)
+                    .map(|e| e.fp.sample_rate)
+                    .unwrap_or(0.0);
                 rb.partial_cmp(&ra)
                     .unwrap_or(std::cmp::Ordering::Equal)
                     .then_with(|| self.name_key(registry, a).cmp(&self.name_key(registry, b)))
@@ -844,7 +870,10 @@ impl WhoState {
         if self.sorted_cache.is_empty() {
             return;
         }
-        let i = self.current_index().map(|i| i.saturating_sub(1)).unwrap_or(0);
+        let i = self
+            .current_index()
+            .map(|i| i.saturating_sub(1))
+            .unwrap_or(0);
         self.selected = self.sorted_cache.get(i).cloned();
     }
 
@@ -1050,7 +1079,12 @@ impl WhoState {
             on_mesh: s.on_mesh,
         });
         let custody = self.custody.get(anchor).cloned().unwrap_or_default();
-        DetailVM { row, access, xlayer, custody }
+        DetailVM {
+            row,
+            access,
+            xlayer,
+            custody,
+        }
     }
 }
 
@@ -1072,10 +1106,16 @@ enum LiveVM {
 enum PermsVM {
     NotFetched,
     InFlight,
-    Ready { writes: usize, reads: usize, state: String },
+    Ready {
+        writes: usize,
+        reads: usize,
+        state: String,
+    },
     /// Fetch failed. `unreachable` distinguishes a slow/down portal (amber,
     /// retryable) from a real denial/error (red).
-    Failed { unreachable: bool },
+    Failed {
+        unreachable: bool,
+    },
     PortalDown,
 }
 
@@ -1322,7 +1362,9 @@ fn color_style(state: &str) -> Style {
         "red" => Style::default().fg(Color::Red),
         "cyan" => Style::default().fg(Color::Cyan),
         "magenta" => Style::default().fg(Color::Magenta),
-        "" => Style::default().fg(Color::DarkGray).add_modifier(Modifier::DIM),
+        "" => Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::DIM),
         _ => Style::default().fg(Color::Gray),
     }
 }
@@ -1622,8 +1664,8 @@ fn draw(f: &mut ratatui::Frame, state: &WhoState, vm: &WhoViewModel, table_state
         let chunks = Layout::default()
             .direction(Direction::Vertical)
             .constraints([
-                Constraint::Length(3),    // header
-                Constraint::Min(5),       // full-screen detail
+                Constraint::Length(3), // header
+                Constraint::Min(5),    // full-screen detail
                 Constraint::Length(footer_h),
             ])
             .split(f.area());
@@ -1651,29 +1693,46 @@ fn draw(f: &mut ratatui::Frame, state: &WhoState, vm: &WhoViewModel, table_state
     draw_footer(f, chunks[3], state);
 }
 
-fn draw_header(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &WhoState, vm: &WhoViewModel) {
+fn draw_header(
+    f: &mut ratatui::Frame,
+    area: ratatui::layout::Rect,
+    state: &WhoState,
+    vm: &WhoViewModel,
+) {
     let t = &vm.totals;
     let summary = Line::from(vec![
-        Span::styled(format!("{} identities", t.total), Style::default().add_modifier(Modifier::BOLD)),
+        Span::styled(
+            format!("{} identities", t.total),
+            Style::default().add_modifier(Modifier::BOLD),
+        ),
         Span::raw(format!("  ·  {} declared  ·  ", t.declared)),
         Span::styled(format!("{} live", t.live), color_style("green")),
         Span::raw(format!("  ·  {} producing", t.producing)),
     ]);
     let line = if state.editing_filter {
         Line::from(vec![Span::styled(
-            format!("filter: {}▏ (Esc clears · Enter applies · live:on/off use:on/off + text)", state.filter),
+            format!(
+                "filter: {}▏ (Esc clears · Enter applies · live:on/off use:on/off + text)",
+                state.filter
+            ),
             Style::default().fg(Color::Cyan),
         )])
     } else if let Some(fstr) = &vm.filter {
         Line::from(vec![
             summary.spans[0].clone(),
-            Span::raw(format!("  ·  {} of {} shown  ·  filter \"{}\"", t.shown, t.total, fstr)),
+            Span::raw(format!(
+                "  ·  {} of {} shown  ·  filter \"{}\"",
+                t.shown, t.total, fstr
+            )),
         ])
     } else {
         summary
     };
-    let p = Paragraph::new(line)
-        .block(Block::default().borders(Borders::ALL).title("goat who — identities"));
+    let p = Paragraph::new(line).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title("goat who — identities"),
+    );
     f.render_widget(p, area);
 }
 
@@ -1819,7 +1878,10 @@ fn recon_reason_display(reason: &str) -> Option<(&'static str, bool, &'static st
 }
 
 fn roster_row<'a>(r: &RowVM) -> Row<'a> {
-    let msgs = r.msgs.map(|m| format!("{m:.0}")).unwrap_or_else(|| "—".to_string());
+    let msgs = r
+        .msgs
+        .map(|m| format!("{m:.0}"))
+        .unwrap_or_else(|| "—".to_string());
     // STATE column: the cross-layer status (varies + actionable), not the old
     // uniform recon "active". When the bulk roster hasn't landed it falls back
     // to the perms fetch-lifecycle marker so the column is never blank-blank.
@@ -1827,7 +1889,9 @@ fn roster_row<'a>(r: &RowVM) -> Row<'a> {
         let s = perms_state(&r.perms);
         let c = state_color(&s).to_string();
         (s, c)
-    } else if r.status == StatusVM::Stray && matches!(recon_reason_display(&r.recon_reason), Some((_, true, _))) {
+    } else if r.status == StatusVM::Stray
+        && matches!(recon_reason_display(&r.recon_reason), Some((_, true, _)))
+    {
         // A verify-first stray (unregistered-key): flag it distinctly so it's
         // never swept as a clean cut candidate.
         ("stray?".to_string(), "amber".to_string())
@@ -1836,7 +1900,8 @@ fn roster_row<'a>(r: &RowVM) -> Row<'a> {
     };
     let cells = vec![
         Cell::from(truncate(&r.name, NAME_W as usize)),
-        Cell::from(aff_label(&r.aff_kind, &r.aff_nation)).style(color_style(aff_color(&r.aff_kind))),
+        Cell::from(aff_label(&r.aff_kind, &r.aff_nation))
+            .style(color_style(aff_color(&r.aff_kind))),
         // SRC: live-only identities are dim "live"; registry members are "reg".
         if r.declared {
             Cell::from("reg")
@@ -1887,8 +1952,7 @@ fn draw_detail_full(f: &mut ratatui::Frame, area: ratatui::layout::Rect, vm: &Wh
         .title("identity — drill-down  ·  Esc/q back  ·  ↑/↓ next");
     let Some(d) = &vm.detail else {
         f.render_widget(
-            Paragraph::new(Span::styled("no identity selected", color_style("")))
-                .block(block),
+            Paragraph::new(Span::styled("no identity selected", color_style(""))).block(block),
             area,
         );
         return;
@@ -1919,7 +1983,9 @@ fn kv_line<'a>(label: &str, value: Vec<Span<'a>>) -> Line<'a> {
 fn kv_sub<'a>(label: &str, value: Vec<Span<'a>>) -> Line<'a> {
     let mut spans = vec![Span::styled(
         format!("  {:<w$}", label, w = DETAIL_LABEL_W - 2),
-        Style::default().fg(Color::DarkGray).add_modifier(Modifier::DIM),
+        Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::DIM),
     )];
     spans.extend(value);
     Line::from(spans)
@@ -2012,12 +2078,16 @@ fn build_detail_lines<'a>(d: &'a DetailVM) -> Vec<Line<'a>> {
     // PRESENCE — liveness (honest: unconfirmed when no presence beat).
     let (ptxt, pcol) = match &r.live {
         LiveVM::Alive(age) => (format!("● alive {age}"), live_color(&r.live)),
-        LiveVM::Dropped(age, drops) => {
-            (format!("○ dropped {age} ({drops} drops)"), live_color(&r.live))
-        }
+        LiveVM::Dropped(age, drops) => (
+            format!("○ dropped {age} ({drops} drops)"),
+            live_color(&r.live),
+        ),
         LiveVM::Unmetered => ("— no presence (unconfirmed)".to_string(), ""),
     };
-    lines.push(kv_line("PRESENCE", vec![Span::styled(ptxt, color_style(pcol))]));
+    lines.push(kv_line(
+        "PRESENCE",
+        vec![Span::styled(ptxt, color_style(pcol))],
+    ));
 
     // TRAFFIC — production rate + envelope band.
     let mut traffic = match (r.msgs, r.bytes) {
@@ -2055,7 +2125,10 @@ fn build_detail_lines<'a>(d: &'a DetailVM) -> Vec<Line<'a>> {
                     )],
                 ));
             } else {
-                lines.push(kv_line("ACCESS", vec![Span::styled("fetching…", color_style(""))]));
+                lines.push(kv_line(
+                    "ACCESS",
+                    vec![Span::styled("fetching…", color_style(""))],
+                ));
             }
         }
         AccessDetailVM::Failed(e) => {
@@ -2064,12 +2137,16 @@ fn build_detail_lines<'a>(d: &'a DetailVM) -> Vec<Line<'a>> {
                     "portal didn't answer in time (slow mesh) — press r to retry".to_string(),
                     "amber",
                 ),
-                AccessErr::Unauthorized => {
-                    ("unauthorized — token can't query this identity".to_string(), "red")
-                }
+                AccessErr::Unauthorized => (
+                    "unauthorized — token can't query this identity".to_string(),
+                    "red",
+                ),
                 AccessErr::Other(s) => (format!("error — {}", truncate(s, 52)), "red"),
             };
-            lines.push(kv_line("ACCESS", vec![Span::styled(msg, color_style(color))]));
+            lines.push(kv_line(
+                "ACCESS",
+                vec![Span::styled(msg, color_style(color))],
+            ));
         }
         AccessDetailVM::Ready {
             on_mesh,
@@ -2135,7 +2212,9 @@ fn append_remediation_lines(lines: &mut Vec<Line<'_>>, d: &DetailVM) {
     lines.push(Line::from(""));
     lines.push(Line::from(Span::styled(
         heading,
-        Style::default().fg(Color::Yellow).add_modifier(Modifier::BOLD),
+        Style::default()
+            .fg(Color::Yellow)
+            .add_modifier(Modifier::BOLD),
     )));
     // A verify-first stray (unregistered-key) may be reconcilable, not residue —
     // warn before the cut command is anywhere near the operator's fingers.
@@ -2255,10 +2334,14 @@ fn push_perm_section(
     reads: &[(String, String, String)],
     name: &str,
 ) {
-    let w: Vec<&(String, String, String)> =
-        writes.iter().filter(|(_, l, _)| perm_domain(l) == domain).collect();
-    let r: Vec<&(String, String, String)> =
-        reads.iter().filter(|(_, l, _)| perm_domain(l) == domain).collect();
+    let w: Vec<&(String, String, String)> = writes
+        .iter()
+        .filter(|(_, l, _)| perm_domain(l) == domain)
+        .collect();
+    let r: Vec<&(String, String, String)> = reads
+        .iter()
+        .filter(|(_, l, _)| perm_domain(l) == domain)
+        .collect();
     if w.is_empty() && r.is_empty() && domain != "data" {
         return; // a domain with nothing to say stays silent (honest)
     }
@@ -2266,7 +2349,11 @@ fn push_perm_section(
         heading,
         vec![Span::styled(
             format!("{}W / {}R", w.len(), r.len()),
-            color_style(if w.is_empty() && r.is_empty() { "" } else { "cyan" }),
+            color_style(if w.is_empty() && r.is_empty() {
+                ""
+            } else {
+                "cyan"
+            }),
         )],
     ));
     let grant = |label: &'static str, topic: &str, reason: &str| -> Line<'static> {
@@ -2337,15 +2424,27 @@ mod tests {
 
     fn reg() -> AliasRegistry {
         AliasRegistry::from_rows([
-            AliasRow { slot_id: A.to_string(), alias: "alpha-sensor".into() },
-            AliasRow { slot_id: B.to_string(), alias: "bravo-effector".into() },
+            AliasRow {
+                slot_id: A.to_string(),
+                alias: "alpha-sensor".into(),
+            },
+            AliasRow {
+                slot_id: B.to_string(),
+                alias: "bravo-effector".into(),
+            },
         ])
     }
 
     fn declared() -> Vec<DeclaredActor> {
         vec![
-            DeclaredActor { anchor: A.to_string(), display_name: Some("Alpha Sensor".into()) },
-            DeclaredActor { anchor: B.to_string(), display_name: None },
+            DeclaredActor {
+                anchor: A.to_string(),
+                display_name: Some("Alpha Sensor".into()),
+            },
+            DeclaredActor {
+                anchor: B.to_string(),
+                display_name: None,
+            },
         ]
     }
 
@@ -2355,7 +2454,11 @@ mod tests {
             ts_unix_ms: 0,
             sample_rate: rate,
             byte_rate: rate * 100.0,
-            shares: vec![ClassShareV1 { class: "C2".into(), sample_rate: rate, byte_rate: rate * 100.0 }],
+            shares: vec![ClassShareV1 {
+                class: "C2".into(),
+                sample_rate: rate,
+                byte_rate: rate * 100.0,
+            }],
             rank: 0,
             near_limit: false,
         }
@@ -2398,7 +2501,10 @@ mod tests {
         let anchors = s.identity_anchors(now);
         assert!(anchors.contains(A));
         assert!(anchors.contains(B));
-        assert!(anchors.contains(c), "live-only anchor must be in the roster");
+        assert!(
+            anchors.contains(c),
+            "live-only anchor must be in the roster"
+        );
     }
 
     #[test]
@@ -2435,7 +2541,10 @@ mod tests {
     fn live_facet_filters_by_presence() {
         let now = Instant::now();
         let mut s = WhoState::new(declared(), None, WhoSort::Name, true);
-        s.apply_presence(presence_env(vec![alive_peer(A, true), alive_peer(B, false)]), now);
+        s.apply_presence(
+            presence_env(vec![alive_peer(A, true), alive_peer(B, false)]),
+            now,
+        );
         s.filter = "live:on".into();
         assert_eq!(s.sorted_anchors(&reg(), now), vec![A.to_string()]);
         s.filter = "live:off".into();
@@ -2446,7 +2555,10 @@ mod tests {
     fn anded_terms_must_all_match() {
         let now = Instant::now();
         let mut s = WhoState::new(declared(), None, WhoSort::Name, true);
-        s.apply_presence(presence_env(vec![alive_peer(A, true), alive_peer(B, true)]), now);
+        s.apply_presence(
+            presence_env(vec![alive_peer(A, true), alive_peer(B, true)]),
+            now,
+        );
         // live:on AND name-contains "alpha" → only A.
         s.filter = "live:on alpha".into();
         assert_eq!(s.sorted_anchors(&reg(), now), vec![A.to_string()]);
@@ -2502,9 +2614,18 @@ mod tests {
         // must render its display name (e.g. "org89x"), never a bare UUID.
         let s = WhoState::new(
             vec![
-                DeclaredActor { anchor: A.to_string(), display_name: Some("Alpha Sensor".into()) },
-                DeclaredActor { anchor: C.to_string(), display_name: Some("Lighthouse".into()) },
-                DeclaredActor { anchor: D.to_string(), display_name: None },
+                DeclaredActor {
+                    anchor: A.to_string(),
+                    display_name: Some("Alpha Sensor".into()),
+                },
+                DeclaredActor {
+                    anchor: C.to_string(),
+                    display_name: Some("Lighthouse".into()),
+                },
+                DeclaredActor {
+                    anchor: D.to_string(),
+                    display_name: None,
+                },
             ],
             None,
             WhoSort::Name,
@@ -2521,7 +2642,10 @@ mod tests {
     fn substring_filter_matches_display_name() {
         let now = Instant::now();
         let mut s = WhoState::new(
-            vec![DeclaredActor { anchor: C.to_string(), display_name: Some("Lighthouse".into()) }],
+            vec![DeclaredActor {
+                anchor: C.to_string(),
+                display_name: Some("Lighthouse".into()),
+            }],
             None,
             WhoSort::Name,
             true,
@@ -2548,14 +2672,19 @@ mod tests {
             AccessErr::Unauthorized
         );
         // A 5xx is a real error, not "unreachable".
-        assert!(!AccessErr::from_portal(PortalError::status(StatusCode::INTERNAL_SERVER_ERROR))
-        .is_unreachable());
+        assert!(
+            !AccessErr::from_portal(PortalError::status(StatusCode::INTERNAL_SERVER_ERROR))
+                .is_unreachable()
+        );
     }
 
     #[test]
     fn perms_failed_distinguishes_slow_from_denied() {
         let mut s = WhoState::new(declared(), None, WhoSort::Name, true);
-        s.apply_access(A.to_string(), AccessOutcome::Err(AccessErr::Unreachable("t".into())));
+        s.apply_access(
+            A.to_string(),
+            AccessOutcome::Err(AccessErr::Unreachable("t".into())),
+        );
         assert_eq!(s.perms_of(A), PermsVM::Failed { unreachable: true });
         s.apply_access(B.to_string(), AccessOutcome::Err(AccessErr::Unauthorized));
         assert_eq!(s.perms_of(B), PermsVM::Failed { unreachable: false });
@@ -2582,7 +2711,11 @@ mod tests {
         s.apply_roster(vec![roster_entry(A, 3, 1)]);
         assert_eq!(
             s.perms_of(A),
-            PermsVM::Ready { writes: 3, reads: 1, state: "active".into() },
+            PermsVM::Ready {
+                writes: 3,
+                reads: 1,
+                state: "active".into()
+            },
             "bulk summary must satisfy perms_of instantly, no lazy fetch"
         );
     }
@@ -2600,7 +2733,11 @@ mod tests {
                 nation: "USA".into(),
                 ..Default::default()
             },
-            AccessRosterEntry { id: B.into(), label: "no-aff".into(), ..Default::default() },
+            AccessRosterEntry {
+                id: B.into(),
+                label: "no-aff".into(),
+                ..Default::default()
+            },
         ]);
         assert_eq!(s.aff_of(A), ("organic".into(), "USA".into()));
         assert_eq!(s.aff_of(B), (String::new(), String::new()));
@@ -2615,10 +2752,26 @@ mod tests {
         // The STATE-is-uniformly-active fix: status_of varies + is actionable.
         let mut s = WhoState::new(vec![], None, WhoSort::Name, true);
         s.apply_roster(vec![
-            roster_entry(A, 1, 1),                                  // active (has grants)
-            AccessRosterEntry { id: B.into(), state: "cut_off".into(), ..Default::default() },
-            AccessRosterEntry { id: C.into(), writes: 0, reads: 0, ..Default::default() }, // no-grants
-            AccessRosterEntry { id: D.into(), writes: 1, reads: 1, on_mesh: true, connected: true, ..Default::default() },
+            roster_entry(A, 1, 1), // active (has grants)
+            AccessRosterEntry {
+                id: B.into(),
+                state: "cut_off".into(),
+                ..Default::default()
+            },
+            AccessRosterEntry {
+                id: C.into(),
+                writes: 0,
+                reads: 0,
+                ..Default::default()
+            }, // no-grants
+            AccessRosterEntry {
+                id: D.into(),
+                writes: 1,
+                reads: 1,
+                on_mesh: true,
+                connected: true,
+                ..Default::default()
+            },
         ]);
         assert_eq!(s.status_of(A), StatusVM::Active);
         // Active carries no live signal and must not wear the live colour.
@@ -2628,7 +2781,10 @@ mod tests {
         assert_eq!(s.status_of(C), StatusVM::NoGrants);
         assert_eq!(s.status_of(D), StatusVM::Online);
         // an anchor the roster never carried is honestly Unknown, never a guess.
-        assert_eq!(s.status_of("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"), StatusVM::Unknown);
+        assert_eq!(
+            s.status_of("zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"),
+            StatusVM::Unknown
+        );
     }
 
     #[test]
@@ -2645,7 +2801,10 @@ mod tests {
             }]);
             s
         };
-        assert_eq!(s.resolved_name(&AliasRegistry::empty(), C), "person-85@example.org");
+        assert_eq!(
+            s.resolved_name(&AliasRegistry::empty(), C),
+            "person-85@example.org"
+        );
         // and it joins the roster universe even though it's not declared/live.
         assert!(s.identity_anchors(Instant::now()).contains(C));
     }
@@ -2705,11 +2864,23 @@ mod tests {
         term.draw(|f| draw(f, &s, &vm, &mut ts)).unwrap();
         let text = buffer_text(&term);
 
-        assert!(text.contains("drill-down"), "full-screen header missing:\n{text}");
-        assert!(text.contains("REMEDIATION"), "stray remediation section missing:\n{text}");
-        assert!(text.contains("onboard --revoke"), "copy-ready cut command missing:\n{text}");
+        assert!(
+            text.contains("drill-down"),
+            "full-screen header missing:\n{text}"
+        );
+        assert!(
+            text.contains("REMEDIATION"),
+            "stray remediation section missing:\n{text}"
+        );
+        assert!(
+            text.contains("onboard --revoke"),
+            "copy-ready cut command missing:\n{text}"
+        );
         // The roster table is hidden in drill-down (its header column is gone).
-        assert!(!text.contains("MSG/S"), "roster must hide in drill-down:\n{text}");
+        assert!(
+            !text.contains("MSG/S"),
+            "roster must hide in drill-down:\n{text}"
+        );
     }
 
     #[test]
@@ -2740,16 +2911,31 @@ mod tests {
         let text = buffer_text(&term);
 
         // STATE column flags the verify class distinctly (never a clean "stray").
-        assert!(text.contains("stray?"), "verify-class stray must flag stray?:\n{text}");
+        assert!(
+            text.contains("stray?"),
+            "verify-class stray must flag stray?:\n{text}"
+        );
         // Detail RECON row explains why, and names the unregistered-key class.
         assert!(text.contains("RECON"), "RECON row missing:\n{text}");
-        assert!(text.contains("unregistered"), "recon label missing:\n{text}");
+        assert!(
+            text.contains("unregistered"),
+            "recon label missing:\n{text}"
+        );
 
         // Class discrimination: unregistered-key = verify; untracked/residue =
         // cut candidate; empty = not a stray.
-        assert!(matches!(recon_reason_display("unregistered-key"), Some((_, true, _))));
-        assert!(matches!(recon_reason_display("untracked"), Some((_, false, _))));
-        assert!(matches!(recon_reason_display("no-declared-member"), Some((_, false, _))));
+        assert!(matches!(
+            recon_reason_display("unregistered-key"),
+            Some((_, true, _))
+        ));
+        assert!(matches!(
+            recon_reason_display("untracked"),
+            Some((_, false, _))
+        ));
+        assert!(matches!(
+            recon_reason_display("no-declared-member"),
+            Some((_, false, _))
+        ));
         assert!(recon_reason_display("").is_none());
     }
 
@@ -2772,22 +2958,29 @@ mod tests {
         let text = buffer_text(&term);
 
         // The selected row scrolled into view; the top of the list scrolled off.
-        assert!(text.contains("Org39"), "selected row must be visible after scroll:\n{text}");
-        assert!(!text.contains("Org00"), "top of list must scroll off when selection is at the end");
+        assert!(
+            text.contains("Org39"),
+            "selected row must be visible after scroll:\n{text}"
+        );
+        assert!(
+            !text.contains("Org00"),
+            "top of list must scroll off when selection is at the end"
+        );
         // The roster NAME column shows the display name, not the raw UUID.
         // (The detail pane legitimately shows the selected anchor, so we check
         // the roster line specifically, not the whole buffer.)
         assert!(
-            text.lines().any(|l| l.contains("Org39") && !l.contains("0000000000")),
+            text.lines()
+                .any(|l| l.contains("Org39") && !l.contains("0000000000")),
             "the Org39 roster row must show the name, not its UUID"
         );
     }
 
     #[test]
     fn detail_pane_renders_all_four_domains() {
+        use panoscope_core::portal::{AccessEntry, AccessWho};
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
-        use panoscope_core::portal::{AccessEntry, AccessWho};
         let now = Instant::now();
         let reg = reg();
         let env = EnvelopeRegistry::empty();
@@ -2811,10 +3004,22 @@ mod tests {
             on_mesh: true,
             vendor: "Acme".into(),
             writes: vec![
-                AccessEntry { topic: format!("{A}/track/v1"), layer: "zenoh-acl".into(), reason: "slot anchor".into() },
-                AccessEntry { topic: "release/coalition/**".into(), layer: "release".into(), reason: "releasable".into() },
+                AccessEntry {
+                    topic: format!("{A}/track/v1"),
+                    layer: "zenoh-acl".into(),
+                    reason: "slot anchor".into(),
+                },
+                AccessEntry {
+                    topic: "release/coalition/**".into(),
+                    layer: "release".into(),
+                    reason: "releasable".into(),
+                },
             ],
-            reads: vec![AccessEntry { topic: "**".into(), layer: "zenoh-acl".into(), reason: "community-read".into() }],
+            reads: vec![AccessEntry {
+                topic: "**".into(),
+                layer: "zenoh-acl".into(),
+                reason: "community-read".into(),
+            }],
             ..Default::default()
         };
         s.apply_access(A.to_string(), AccessOutcome::Ok(Box::new(who)));
@@ -2826,17 +3031,20 @@ mod tests {
         let text = buffer_text(&term);
 
         for domain in ["IDENTITY", "MESH", "DATA", "RELEASE"] {
-            assert!(text.contains(domain), "detail pane must show the {domain} domain:\n{text}");
+            assert!(
+                text.contains(domain),
+                "detail pane must show the {domain} domain:\n{text}"
+            );
         }
         assert!(text.contains("active"), "identity state must render");
     }
 
     #[test]
     fn custody_machines_render_in_detail_pane() {
+        use panoscope_core::portal::MachineListItem;
         use ratatui::backend::TestBackend;
         use ratatui::widgets::TableState;
         use ratatui::Terminal;
-        use panoscope_core::portal::MachineListItem;
         let now = Instant::now();
         let reg = reg();
         let env = EnvelopeRegistry::empty();
@@ -2875,18 +3083,30 @@ mod tests {
         term.draw(|f| draw(f, &s, &vm, &mut ts)).unwrap();
         let text = buffer_text(&term);
 
-        assert!(text.contains("CUSTODY"), "detail pane must show the CUSTODY section:\n{text}");
-        assert!(text.contains("a-sensor-1"), "custodied machine handle must render:\n{text}");
-        assert!(text.contains("a-uas-1"), "platform handle must render:\n{text}");
-        assert!(text.contains("SENSOR,EFFECTOR"), "platform workloads must render:\n{text}");
+        assert!(
+            text.contains("CUSTODY"),
+            "detail pane must show the CUSTODY section:\n{text}"
+        );
+        assert!(
+            text.contains("a-sensor-1"),
+            "custodied machine handle must render:\n{text}"
+        );
+        assert!(
+            text.contains("a-uas-1"),
+            "platform handle must render:\n{text}"
+        );
+        assert!(
+            text.contains("SENSOR,EFFECTOR"),
+            "platform workloads must render:\n{text}"
+        );
     }
 
     #[test]
     fn live_subscriptions_render_distinct_from_read_grants() {
-        use ratatui::backend::TestBackend;
-        use ratatui::Terminal;
         use panoscope_core::census::{Census, ResourceRole};
         use panoscope_core::portal::{AccessEntry, AccessWho};
+        use ratatui::backend::TestBackend;
+        use ratatui::Terminal;
         let now = Instant::now();
         let reg = reg();
         let env = EnvelopeRegistry::empty();
@@ -2914,7 +3134,11 @@ mod tests {
         let mut c = Census::default();
         let zid = "e3998a3d8a10e1943ba585c6b2eae979";
         c.insert(ResourceRole::Publisher, format!("{A}/track/v1"), zid.into());
-        c.insert(ResourceRole::Subscriber, "live/telemetry/**".into(), zid.into());
+        c.insert(
+            ResourceRole::Subscriber,
+            "live/telemetry/**".into(),
+            zid.into(),
+        );
         s.apply_census(c);
 
         // State level: the anchor's observed live subs == the census subscription.
@@ -2932,17 +3156,29 @@ mod tests {
 
         // Both layers render, distinctly labeled: a GRANT is may-read (ACL); a
         // LIVE SUB is is-reading (census). An operator must tell them apart.
-        assert!(text.contains("community-read"), "ACL read GRANT (may-read) must still render:\n{text}");
-        assert!(text.contains("LIVE SUBS"), "observed live-subscription block must render:\n{text}");
-        assert!(text.contains("is-reading"), "live subs must be labeled is-reading, distinct from the may-read grant:\n{text}");
-        assert!(text.contains("live/telemetry"), "the observed subscribed key-expr must render:\n{text}");
+        assert!(
+            text.contains("community-read"),
+            "ACL read GRANT (may-read) must still render:\n{text}"
+        );
+        assert!(
+            text.contains("LIVE SUBS"),
+            "observed live-subscription block must render:\n{text}"
+        );
+        assert!(
+            text.contains("is-reading"),
+            "live subs must be labeled is-reading, distinct from the may-read grant:\n{text}"
+        );
+        assert!(
+            text.contains("live/telemetry"),
+            "the observed subscribed key-expr must render:\n{text}"
+        );
     }
 
     #[test]
     fn empty_census_surfaces_no_live_subscriptions() {
+        use panoscope_core::portal::{AccessEntry, AccessWho};
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
-        use panoscope_core::portal::{AccessEntry, AccessWho};
         let now = Instant::now();
         let reg = reg();
         let env = EnvelopeRegistry::empty();
@@ -2966,7 +3202,10 @@ mod tests {
         );
 
         // Honest-degrade at the state level: nothing observed, nothing fabricated.
-        assert!(s.live_subs_of(A).is_empty(), "empty census must observe no live subs");
+        assert!(
+            s.live_subs_of(A).is_empty(),
+            "empty census must observe no live subs"
+        );
 
         s.sorted_cache = s.sorted_anchors(&reg, now);
         s.selected = Some(A.to_string());
@@ -2980,16 +3219,25 @@ mod tests {
 
         // The read GRANT still renders; the LIVE-SUB block does NOT — an empty
         // census surfaces no rows and never invents an is-reading value.
-        assert!(text.contains("community-read"), "the ACL read grant must still render:\n{text}");
-        assert!(!text.contains("LIVE SUBS"), "empty census must not render a live-subscription block:\n{text}");
-        assert!(!text.contains("is-reading"), "empty census must never fabricate an is-reading row:\n{text}");
+        assert!(
+            text.contains("community-read"),
+            "the ACL read grant must still render:\n{text}"
+        );
+        assert!(
+            !text.contains("LIVE SUBS"),
+            "empty census must not render a live-subscription block:\n{text}"
+        );
+        assert!(
+            !text.contains("is-reading"),
+            "empty census must never fabricate an is-reading row:\n{text}"
+        );
     }
 
     #[test]
     fn loaded_detail_drops_redundant_rollup_line() {
+        use panoscope_core::portal::{AccessEntry, AccessWho};
         use ratatui::backend::TestBackend;
         use ratatui::Terminal;
-        use panoscope_core::portal::{AccessEntry, AccessWho};
         let now = Instant::now();
         let reg = AliasRegistry::empty();
         let env = EnvelopeRegistry::empty();
@@ -3037,13 +3285,25 @@ mod tests {
         let text = buffer_text(&term);
 
         // Composed status badge rode up to the identity line.
-        assert!(text.contains("online"), "status badge in identity line:\n{text}");
+        assert!(
+            text.contains("online"),
+            "status badge in identity line:\n{text}"
+        );
         // The pre-fetch rollup ("nW/mR grants") is gone once the full block loads.
-        assert!(!text.contains("R grants"), "redundant rollup line must drop:\n{text}");
+        assert!(
+            !text.contains("R grants"),
+            "redundant rollup line must drop:\n{text}"
+        );
         // The four-domain block is the canonical detail.
-        assert!(text.contains("IDENTITY") && text.contains("DATA"), "domains:\n{text}");
+        assert!(
+            text.contains("IDENTITY") && text.contains("DATA"),
+            "domains:\n{text}"
+        );
         // org == anchor is suppressed (anchor already shown once on line 1).
-        assert!(!text.contains("org aaaa"), "redundant org==anchor must be suppressed:\n{text}");
+        assert!(
+            !text.contains("org aaaa"),
+            "redundant org==anchor must be suppressed:\n{text}"
+        );
     }
 
     #[test]
@@ -3056,7 +3316,10 @@ mod tests {
         let mut s = WhoState::new(declared(), None, WhoSort::Name, true);
         s.sorted_cache = s.sorted_anchors(&reg, now);
         s.selected = Some(A.to_string());
-        s.apply_access(A.to_string(), AccessOutcome::Err(AccessErr::Unreachable("timeout".into())));
+        s.apply_access(
+            A.to_string(),
+            AccessOutcome::Err(AccessErr::Unreachable("timeout".into())),
+        );
         let vm = s.view_model(&reg, &env, now);
 
         let mut term = Terminal::new(TestBackend::new(90, 40)).unwrap();
@@ -3064,8 +3327,14 @@ mod tests {
         term.draw(|f| draw(f, &s, &vm, &mut ts)).unwrap();
         let text = buffer_text(&term);
         // The honest slow-mesh message, not the old "network or parse error".
-        assert!(text.contains("press r to retry"), "slow failure must offer retry:\n{text}");
-        assert!(!text.contains("parse error"), "must not show the scary 0.4.7 string");
+        assert!(
+            text.contains("press r to retry"),
+            "slow failure must offer retry:\n{text}"
+        );
+        assert!(
+            !text.contains("parse error"),
+            "must not show the scary 0.4.7 string"
+        );
     }
 
     #[test]

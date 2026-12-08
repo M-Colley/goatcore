@@ -172,7 +172,9 @@ mod tests {
         std::fs::write(&payload, body.to_string()).unwrap();
         let identity_dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/identity");
         let out = std::process::Command::new("python3")
-            .arg("-c").arg(r#"import importlib.util,json,sys
+            .arg("-c")
+            .arg(
+                r#"import importlib.util,json,sys
 sys.path.insert(0,sys.argv[1])
 spec=importlib.util.spec_from_file_location('backfill',sys.argv[1]+'/backfill-aff-trait.py')
 m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -181,8 +183,17 @@ c={'example-org':{'id':'example-org','kind':'vendor','status':'active'}}
 assert m.report_verify([i],c,{}) == 0
 i['metadata_public'].pop('aff');i['metadata_public']['org']['short_tag']='example-org'
 assert m.report_verify([i],c,{}) == 1
-"#).arg(identity_dir).arg(payload).output().unwrap();
-        assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+"#,
+            )
+            .arg(identity_dir)
+            .arg(payload)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
 
         std::fs::write(dir.join("fixture.json"), "broken").unwrap();
         assert!(resolve(tmp.path(), "fixture", &org, &MfAffiliation::default(), true).is_err());

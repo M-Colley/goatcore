@@ -37,7 +37,11 @@ async fn ls(server: &MockServer) -> std::process::Output {
 }
 
 fn rows(out: &std::process::Output) -> Vec<Value> {
-    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     String::from_utf8_lossy(&out.stdout)
         .lines()
         .map(|l| serde_json::from_str(l).unwrap())
@@ -82,7 +86,9 @@ async fn a_portal_without_the_catalog_gets_the_per_org_walk() {
         .await;
     Mock::given(method("GET"))
         .and(path("/api/orgs"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"orgs": [{"prefix": "alpha"}]})))
+        .respond_with(
+            ResponseTemplate::new(200).set_body_json(json!({"orgs": [{"prefix": "alpha"}]})),
+        )
         .mount(&server)
         .await;
     Mock::given(method("GET"))

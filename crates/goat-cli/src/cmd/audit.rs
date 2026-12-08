@@ -266,11 +266,9 @@ fn encrypt_to_roster(
         anyhow::bail!("no age recipients configured (GOAT_OPERATOR_AGE_RECIPIENTS)");
     }
     // age 0.11 takes an iterator of `&dyn Recipient` and returns a Result.
-    let recs = recipients
-        .iter()
-        .map(|r| r as &dyn age::Recipient);
-    let encryptor = age::Encryptor::with_recipients(recs)
-        .map_err(|e| anyhow::anyhow!("age encryptor: {e}"))?;
+    let recs = recipients.iter().map(|r| r as &dyn age::Recipient);
+    let encryptor =
+        age::Encryptor::with_recipients(recs).map_err(|e| anyhow::anyhow!("age encryptor: {e}"))?;
     let mut out = Vec::new();
     let mut writer = encryptor
         .wrap_output(&mut out)
@@ -278,7 +276,9 @@ fn encrypt_to_roster(
     writer
         .write_all(plaintext)
         .map_err(|e| anyhow::anyhow!("age write: {e}"))?;
-    writer.finish().map_err(|e| anyhow::anyhow!("age finish: {e}"))?;
+    writer
+        .finish()
+        .map_err(|e| anyhow::anyhow!("age finish: {e}"))?;
     Ok(out)
 }
 
@@ -309,8 +309,8 @@ fn decrypt_from_identity(
             identity_path.display()
         );
     }
-    let decryptor = age::Decryptor::new(ciphertext)
-        .map_err(|e| anyhow::anyhow!("age decryptor: {e}"))?;
+    let decryptor =
+        age::Decryptor::new(ciphertext).map_err(|e| anyhow::anyhow!("age decryptor: {e}"))?;
     let mut reader = decryptor
         .decrypt(identities.iter().map(|i| i as &dyn age::Identity))
         .map_err(|e| anyhow::anyhow!("age decrypt (not encrypted to your key?): {e}"))?;
@@ -611,7 +611,9 @@ async fn run_ops(ctx: &super::Ctx, args: AuditOpsArgs) -> anyhow::Result<()> {
             print_row(&row, args.json);
         };
         let _ = session.close().await;
-        anyhow::bail!("audit watch on `{pattern}` ended (connection lost, not Ctrl-C) — {recv_error}");
+        anyhow::bail!(
+            "audit watch on `{pattern}` ended (connection lost, not Ctrl-C) — {recv_error}"
+        );
     }
 
     // One-shot: query the rocksdb-backed storage for stored events. Mirrors
@@ -662,10 +664,7 @@ async fn run_ops(ctx: &super::Ctx, args: AuditOpsArgs) -> anyhow::Result<()> {
         for r in &rows {
             print_row(r, false);
         }
-        let decoded = rows
-            .iter()
-            .filter(|r| matches!(r, Row::Decoded(_)))
-            .count();
+        let decoded = rows.iter().filter(|r| matches!(r, Row::Decoded(_))).count();
         eprintln!("{decoded} event(s) decoded, {} total", rows.len());
         if rows.is_empty() {
             eprintln!(
@@ -721,10 +720,7 @@ fn print_row(row: &Row, json: bool) {
         }
         Row::Undecryptable { key } => {
             if json {
-                println!(
-                    "{}",
-                    serde_json::json!({"undecryptable": true, "key": key})
-                );
+                println!("{}", serde_json::json!({"undecryptable": true, "key": key}));
             } else {
                 println!("{key}  <undecryptable: not encrypted to your key>");
             }
@@ -906,7 +902,10 @@ mod tests {
         let plaintext = action.encode_to_vec();
 
         let ciphertext = encrypt_to_roster(&plaintext, &[recipient]).expect("encrypt");
-        assert_ne!(ciphertext, plaintext, "wire bytes are ciphertext, not plaintext");
+        assert_ne!(
+            ciphertext, plaintext,
+            "wire bytes are ciphertext, not plaintext"
+        );
 
         // Write the identity to a temp file and decrypt through the file path
         // (exercises decrypt_from_identity end-to-end, the read-side helper).

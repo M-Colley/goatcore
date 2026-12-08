@@ -119,9 +119,12 @@ pub async fn run(ctx: &super::Ctx, op: TopicCmd) -> anyhow::Result<()> {
             description,
             schema_file,
             dry_run: true,
-        } => {
-            create_dry_run(&key, &format, description.as_deref(), schema_file.as_deref())
-        }
+        } => create_dry_run(
+            &key,
+            &format,
+            description.as_deref(),
+            schema_file.as_deref(),
+        ),
         TopicCmd::Delete {
             key: _,
             hard: _,
@@ -140,8 +143,16 @@ pub async fn run(ctx: &super::Ctx, op: TopicCmd) -> anyhow::Result<()> {
                 dry_run,
             } = op
             {
-                return delete(&portal, &key, hard, yes, dry_run, ctx.narrate, ctx.narrate_json)
-                    .await;
+                return delete(
+                    &portal,
+                    &key,
+                    hard,
+                    yes,
+                    dry_run,
+                    ctx.narrate,
+                    ctx.narrate_json,
+                )
+                .await;
             }
             unreachable!()
         }
@@ -178,7 +189,18 @@ pub async fn run(ctx: &super::Ctx, op: TopicCmd) -> anyhow::Result<()> {
                     hard,
                     yes,
                     dry_run,
-                } => delete(&portal, &key, hard, yes, dry_run, ctx.narrate, ctx.narrate_json).await,
+                } => {
+                    delete(
+                        &portal,
+                        &key,
+                        hard,
+                        yes,
+                        dry_run,
+                        ctx.narrate,
+                        ctx.narrate_json,
+                    )
+                    .await
+                }
                 TopicCmd::Export { vendor, format } => export(&portal, &vendor, &format).await,
                 TopicCmd::Import {
                     vendor,
@@ -211,7 +233,10 @@ fn create_dry_run(
     }
     let req = build_new_topic(key, format, description);
     eprintln!("dry-run: POST <portal>/api/orgs/{vendor}/topics");
-    eprintln!("  body: {}", serde_json::to_string(&req).unwrap_or_default());
+    eprintln!(
+        "  body: {}",
+        serde_json::to_string(&req).unwrap_or_default()
+    );
     Ok(())
 }
 
@@ -251,7 +276,10 @@ async fn ls(
     // predates the catalog answers 404 and gets the walk. With a prefix, its
     // leading slash-segment is the org and that org alone is read.
     let catalog = match prefix {
-        None => portal.catalog().await.map_err(super::vendor::map_portal_err)?,
+        None => portal
+            .catalog()
+            .await
+            .map_err(super::vendor::map_portal_err)?,
         Some(_) => None,
     };
     let mut all: Vec<Topic> = match catalog {
@@ -305,17 +333,29 @@ async fn ls(
         println!("(no topics)");
         return Ok(());
     }
-    let key_w = all.iter().map(|t| t.key_pattern.len()).max().unwrap_or(8).max(8);
+    let key_w = all
+        .iter()
+        .map(|t| t.key_pattern.len())
+        .max()
+        .unwrap_or(8)
+        .max(8);
     let fmt_w = all.iter().map(|t| t.format.len()).max().unwrap_or(6).max(6);
     println!(
         "{:<kw$}  {:<fw$}  description",
-        "key", "format", kw = key_w, fw = fmt_w
+        "key",
+        "format",
+        kw = key_w,
+        fw = fmt_w
     );
     for t in &all {
         println!(
             "{:<kw$}  {:<fw$}  {}",
             t.key_pattern,
-            if t.format.is_empty() { "(none)" } else { &t.format },
+            if t.format.is_empty() {
+                "(none)"
+            } else {
+                &t.format
+            },
             t.description,
             kw = key_w,
             fw = fmt_w
@@ -376,8 +416,22 @@ async fn show(
     }
     println!("key_pattern:     {}", topic.key_pattern);
     println!("org_prefix:      {}", topic.vendor_prefix);
-    println!("format:          {}", if topic.format.is_empty() { "(none)" } else { &topic.format });
-    println!("schema_ref:      {}", if topic.schema_ref.is_empty() { "(none)" } else { &topic.schema_ref });
+    println!(
+        "format:          {}",
+        if topic.format.is_empty() {
+            "(none)"
+        } else {
+            &topic.format
+        }
+    );
+    println!(
+        "schema_ref:      {}",
+        if topic.schema_ref.is_empty() {
+            "(none)"
+        } else {
+            &topic.schema_ref
+        }
+    );
     println!("description:     {}", topic.description);
 
     let (last, state) = super::flow::last_publish_for(ctx, &topic).await;
@@ -421,18 +475,13 @@ async fn create(
             http_status: 201,
             outcome: "Created".into(),
         });
-        observe_post_mutation_stethoscope(
-            portal,
-            &narrator,
-            "topic",
-            key,
-            "registration",
-        )
-        .await;
+        observe_post_mutation_stethoscope(portal, &narrator, "topic", key, "registration").await;
         narrator.settled("topic-create");
     }
     // Opt-out next-step nudge (stderr, TTY-only, GOAT_NO_FUN-suppressed).
-    crate::fun::hint(&format!("watch it live with `goat sub '{key}'`, or publish with `goat pub {key} <payload>`"));
+    crate::fun::hint(&format!(
+        "watch it live with `goat sub '{key}'`, or publish with `goat pub {key} <payload>`"
+    ));
     Ok(())
 }
 
@@ -449,9 +498,7 @@ async fn delete(
         .find_topic_by_key(key)
         .await
         .map_err(super::vendor::map_portal_err)?
-        .ok_or_else(|| {
-            anyhow::anyhow!("topic `{key}` not registered — nothing to delete")
-        })?;
+        .ok_or_else(|| anyhow::anyhow!("topic `{key}` not registered — nothing to delete"))?;
     if dry_run {
         eprintln!(
             "dry-run: DELETE <portal>/api/orgs/{}/topics/{}{}",
@@ -505,7 +552,11 @@ async fn delete(
         // verifies presence; absence-after-delete is not a registered
         // diagnostic today. Future: add a stethoscope `tombstone` check
         // and observe it here.
-        narrator.settled(if hard { "topic-delete (hard)" } else { "topic-delete (soft)" });
+        narrator.settled(if hard {
+            "topic-delete (hard)"
+        } else {
+            "topic-delete (soft)"
+        });
     }
     Ok(())
 }
@@ -550,8 +601,9 @@ async fn import(
 /// import …` pipes without a temp file.
 fn read_import_body(file: Option<&std::path::Path>) -> anyhow::Result<String> {
     match file {
-        Some(p) if p.as_os_str() != "-" => std::fs::read_to_string(p)
-            .map_err(|e| anyhow::anyhow!("read {}: {e}", p.display())),
+        Some(p) if p.as_os_str() != "-" => {
+            std::fs::read_to_string(p).map_err(|e| anyhow::anyhow!("read {}: {e}", p.display()))
+        }
         _ => {
             let mut buf = String::new();
             std::io::stdin().read_to_string(&mut buf)?;
@@ -576,7 +628,11 @@ fn content_type_for_format(format: &str) -> &'static str {
 fn format_import_summary(diff: &ImportDiff) -> String {
     let g = |k: &str| diff.summary.get(k).copied().unwrap_or(0);
     let mut out = String::new();
-    let header = if diff.dry_run { "dry-run (no changes applied)" } else { "applied" };
+    let header = if diff.dry_run {
+        "dry-run (no changes applied)"
+    } else {
+        "applied"
+    };
     out.push_str(&format!(
         "{header} · org={} · mode={}\n",
         diff.vendor, diff.mode
@@ -777,9 +833,18 @@ mod tests {
             dry_run,
             mode: "additive".to_string(),
             entries: vec![
-                ImportDiffEntry { key_pattern: "acme/new/v1".into(), action: "create".into() },
-                ImportDiffEntry { key_pattern: "acme/old/v1".into(), action: "update".into() },
-                ImportDiffEntry { key_pattern: "acme/same/v1".into(), action: "unchanged".into() },
+                ImportDiffEntry {
+                    key_pattern: "acme/new/v1".into(),
+                    action: "create".into(),
+                },
+                ImportDiffEntry {
+                    key_pattern: "acme/old/v1".into(),
+                    action: "update".into(),
+                },
+                ImportDiffEntry {
+                    key_pattern: "acme/same/v1".into(),
+                    action: "unchanged".into(),
+                },
             ],
             summary,
         }

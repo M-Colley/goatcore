@@ -69,6 +69,7 @@ pub async fn run(ctx: &super::Ctx, cmd: WarrantCmd) -> anyhow::Result<()> {
     }
 }
 
+pub(crate) use membership::CONTEXT_CONVERGE_KEY;
 #[cfg(test)]
 pub(crate) use membership::{email_hash, BaselineSource};
 pub(crate) use membership::{
@@ -79,7 +80,6 @@ pub(crate) use membership::{
     OwnerJoin, PersonBaseline, PEOPLE_FILE, RUNBOOK,
 };
 pub use membership::{ApplyArgs, PauseArgs, ResumeArgs, WarrantExit};
-pub(crate) use membership::CONTEXT_CONVERGE_KEY;
 
 #[path = "warrant_membership.rs"]
 mod membership;
@@ -141,7 +141,8 @@ fn run_why_blocked(profile: &crate::profile::Profile, args: WhyBlockedArgs) -> a
     // `{e:?}` (Debug) discarded DeclError's own hand-authored Display prose;
     // acl.rs's identical case just uses `?` (Display, via anyhow's blanket
     // conversion), which is what this should have done too.
-    let decl = super::acl::declaration(profile, args.declaration.as_deref(), "warrant why-blocked")?;
+    let decl =
+        super::acl::declaration(profile, args.declaration.as_deref(), "warrant why-blocked")?;
     let model = decl.model(&args.scope)?;
 
     let from = qualify(&model, &args.from);
@@ -174,8 +175,11 @@ fn run_why_blocked(profile: &crate::profile::Profile, args: WhyBlockedArgs) -> a
         }
     }
 
-    let between: Vec<&Permit> =
-        model.permits.iter().filter(|p| p.src == from && p.dst == to).collect();
+    let between: Vec<&Permit> = model
+        .permits
+        .iter()
+        .filter(|p| p.src == from && p.dst == to)
+        .collect();
     let granting: Vec<&&Permit> = between
         .iter()
         .filter(|p| p.covers_proto(&args.proto) && p.covers_port(&args.port))
@@ -199,7 +203,10 @@ fn run_why_blocked(profile: &crate::profile::Profile, args: WhyBlockedArgs) -> a
         return Ok(());
     }
 
-    println!("{from} -> {to}  {}/{}  [scope: {}]\n", args.proto, args.port, args.scope);
+    println!(
+        "{from} -> {to}  {}/{}  [scope: {}]\n",
+        args.proto, args.port, args.scope
+    );
 
     if !granting.is_empty() {
         println!("PERMITTED by the declared ACL. Granted by:");
@@ -208,7 +215,11 @@ fn run_why_blocked(profile: &crate::profile::Profile, args: WhyBlockedArgs) -> a
                 "  - {}  ({} {})",
                 p.rule,
                 p.protocol,
-                if p.ports.is_empty() { "any port".into() } else { p.ports.join(", ") }
+                if p.ports.is_empty() {
+                    "any port".into()
+                } else {
+                    p.ports.join(", ")
+                }
             );
         }
         println!(
@@ -232,7 +243,11 @@ fn run_why_blocked(profile: &crate::profile::Profile, args: WhyBlockedArgs) -> a
                 "  - {}  ({} {})",
                 p.rule,
                 p.protocol,
-                if p.ports.is_empty() { "any port".into() } else { p.ports.join(", ") }
+                if p.ports.is_empty() {
+                    "any port".into()
+                } else {
+                    p.ports.join(", ")
+                }
             );
         }
     }

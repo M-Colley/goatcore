@@ -24,7 +24,9 @@
 
 use clap::{Args, Command, CommandFactory};
 use crossterm::{
-    event::{self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers},
+    event::{
+        self, DisableMouseCapture, EnableMouseCapture, Event, KeyCode, KeyEventKind, KeyModifiers,
+    },
     execute,
     terminal::{disable_raw_mode, enable_raw_mode, EnterAlternateScreen, LeaveAlternateScreen},
 };
@@ -271,8 +273,8 @@ fn compute_suggestions(
     root: &Command,
     completed: &[String],
     partial: &str,
-    kind: &ContextKind,          // CONTEXT-PANE
-    context_items: &[String],    // CONTEXT-PANE
+    kind: &ContextKind,       // CONTEXT-PANE
+    context_items: &[String], // CONTEXT-PANE
 ) -> Vec<Suggestion> {
     // CHANGE 1: if the last finished token is a value-taking flag, the
     // operator is entering THAT flag's value — keep the help on it and
@@ -522,8 +524,7 @@ fn run_tui(
             Some(src) => src.conflict_for(&kind, &partial),
             None => None,
         };
-        let suggestions =
-            compute_suggestions(&root, &completed, &partial, &kind, &context_items);
+        let suggestions = compute_suggestions(&root, &completed, &partial, &kind, &context_items);
         if state.suggest.selected().unwrap_or(0) >= suggestions.len() {
             state.suggest.select(if suggestions.is_empty() {
                 None
@@ -579,7 +580,11 @@ fn run_tui(
     };
 
     disable_raw_mode()?;
-    execute!(terminal.backend_mut(), LeaveAlternateScreen, DisableMouseCapture)?;
+    execute!(
+        terminal.backend_mut(),
+        LeaveAlternateScreen,
+        DisableMouseCapture
+    )?;
     terminal.show_cursor()?;
     Ok(result)
 }
@@ -932,8 +937,14 @@ mod tests {
                 _ => None,
             })
             .collect();
-        assert!(!flag_longs.contains(&"format"), "format should be hidden after typed");
-        assert!(flag_longs.contains(&"description"), "other flags still visible");
+        assert!(
+            !flag_longs.contains(&"format"),
+            "format should be hidden after typed"
+        );
+        assert!(
+            flag_longs.contains(&"description"),
+            "other flags still visible"
+        );
     }
 
     #[test]
@@ -999,7 +1010,10 @@ mod tests {
             ContextKind::DeclaredSchemas
         );
         // `pub --encoding <value>` likewise.
-        assert_eq!(kind_at(&["pub", "k/x/v1", "--encoding"]), ContextKind::DeclaredSchemas);
+        assert_eq!(
+            kind_at(&["pub", "k/x/v1", "--encoding"]),
+            ContextKind::DeclaredSchemas
+        );
     }
 
     #[test]
@@ -1023,7 +1037,10 @@ mod tests {
     fn filled_positional_clears_the_context() {
         // Once the single topic-key positional is supplied, `pub` has no
         // further positional → no context.
-        assert_eq!(kind_at(&["pub", "org11x/observations/v1"]), ContextKind::None);
+        assert_eq!(
+            kind_at(&["pub", "org11x/observations/v1"]),
+            ContextKind::None
+        );
     }
 
     #[test]

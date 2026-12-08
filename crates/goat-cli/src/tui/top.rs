@@ -232,12 +232,16 @@ fn decode_fabric(sample: &zenoh::sample::Sample) -> Option<TopMsg> {
     if key.starts_with(HEALTH_PREFIX) {
         match FabricHealthV1::decode(bytes.as_ref()) {
             Ok(h) => Some(TopMsg::Fabric(Box::new(h))),
-            Err(e) => Some(TopMsg::Error(format!("decode FabricHealthV1 from `{key}`: {e}"))),
+            Err(e) => Some(TopMsg::Error(format!(
+                "decode FabricHealthV1 from `{key}`: {e}"
+            ))),
         }
     } else if key.starts_with(FOOTPRINT_PREFIX) {
         match ProducerFootprintV1::decode(bytes.as_ref()) {
             Ok(f) => Some(TopMsg::Footprint(Box::new(f))),
-            Err(e) => Some(TopMsg::Error(format!("decode ProducerFootprintV1 from `{key}`: {e}"))),
+            Err(e) => Some(TopMsg::Error(format!(
+                "decode ProducerFootprintV1 from `{key}`: {e}"
+            ))),
         }
     } else {
         None
@@ -282,7 +286,15 @@ pub(crate) async fn run(
     drop(ui_tx); // the producer holds the live clone.
 
     let handle = tokio::task::spawn_blocking(move || {
-        run_loop(ui_rx, registry, envelopes, site, sort, interval_secs, filter)
+        run_loop(
+            ui_rx,
+            registry,
+            envelopes,
+            site,
+            sort,
+            interval_secs,
+            filter,
+        )
     });
     let result = handle
         .await
@@ -510,12 +522,28 @@ struct BandAxis {
 /// contributes one `BandAxis`; an in-envelope / no-envelope producer gets none.
 /// Mirrors `Envelope::axis_band` (envelope.rs) but keeps the numbers so the
 /// drill-down can show the allotment and the overage, not just the verdict.
-fn band_axes(env: Option<&panoscope_core::envelope::Envelope>, msgs: f64, bytes: f64) -> Vec<BandAxis> {
+fn band_axes(
+    env: Option<&panoscope_core::envelope::Envelope>,
+    msgs: f64,
+    bytes: f64,
+) -> Vec<BandAxis> {
     let Some(e) = env else { return Vec::new() };
     let mut out = Vec::new();
     for (axis, rate, min, high, max) in [
-        ("msgs/s", msgs, e.min_msgs_per_s, e.high_msgs_per_s, e.max_msgs_per_s),
-        ("B/s", bytes, e.min_bytes_per_s, e.high_bytes_per_s, e.max_bytes_per_s),
+        (
+            "msgs/s",
+            msgs,
+            e.min_msgs_per_s,
+            e.high_msgs_per_s,
+            e.max_msgs_per_s,
+        ),
+        (
+            "B/s",
+            bytes,
+            e.min_bytes_per_s,
+            e.high_bytes_per_s,
+            e.max_bytes_per_s,
+        ),
     ] {
         let (verdict, color, limit) = if max > 0.0 && rate > max {
             ("OVER", "red", max)
@@ -533,7 +561,11 @@ fn band_axes(env: Option<&panoscope_core::envelope::Envelope>, msgs: f64, bytes:
             current: rate,
             limit,
             delta: rate - limit,
-            pct: if limit > 0.0 { rate / limit * 100.0 } else { 0.0 },
+            pct: if limit > 0.0 {
+                rate / limit * 100.0
+            } else {
+                0.0
+            },
         });
     }
     out
@@ -643,7 +675,10 @@ impl TopState {
         if !self.scope_ok(&h.site) {
             return;
         }
-        self.fabric = Some(DomainBeat { env: fabric_as_env(&h), seen: now });
+        self.fabric = Some(DomainBeat {
+            env: fabric_as_env(&h),
+            seen: now,
+        });
         // Stash the real fabric weather for the class-load row.
         self.fabric_raw = Some(h);
     }
@@ -652,7 +687,8 @@ impl TopState {
         if !self.scope_ok(&env.scope) {
             return;
         }
-        self.env.insert(env.domain.clone(), DomainBeat { env, seen: now });
+        self.env
+            .insert(env.domain.clone(), DomainBeat { env, seen: now });
     }
 
     fn apply_footprint(&mut self, fp: ProducerFootprintV1, now: Instant) {
@@ -757,7 +793,10 @@ impl TopState {
         if self.sorted_cache.is_empty() {
             return;
         }
-        let i = self.current_index().map(|i| i.saturating_sub(1)).unwrap_or(0);
+        let i = self
+            .current_index()
+            .map(|i| i.saturating_sub(1))
+            .unwrap_or(0);
         self.selected_peer = self.sorted_cache.get(i).cloned();
     }
 
@@ -861,10 +900,11 @@ impl TopState {
                 // Envelope band (ADR 1045): the worst-axis verdict for this
                 // producer's LIVE rate, or an honest `—` when no envelope is
                 // declared (never a faked green).
-                let (band_label, band_color) = match envelopes.band(&fp.peer, fp.sample_rate, fp.byte_rate) {
-                    Some(b) => (b.label().to_string(), b.color().to_string()),
-                    None => ("—".to_string(), String::new()),
-                };
+                let (band_label, band_color) =
+                    match envelopes.band(&fp.peer, fp.sample_rate, fp.byte_rate) {
+                        Some(b) => (b.label().to_string(), b.color().to_string()),
+                        None => ("—".to_string(), String::new()),
+                    };
                 // Per-axis breach detail for the drill-down (allotment + overage).
                 let band_axes = band_axes(envelopes.get(&fp.peer), fp.sample_rate, fp.byte_rate);
                 // Consumer fan-out from the census: the distinct subscriber ZIDs
@@ -915,7 +955,13 @@ impl TopState {
             Some(self.filter.clone())
         };
 
-        ViewModel { chips, classes, producers, totals, filter }
+        ViewModel {
+            chips,
+            classes,
+            producers,
+            totals,
+            filter,
+        }
     }
 }
 
@@ -930,7 +976,12 @@ fn render_plain(vm: &ViewModel, sort: TopSort) -> String {
     // Weather strip — one line.
     let mut chip_parts: Vec<String> = Vec::new();
     for c in &vm.chips {
-        let mut s = format!("{} {} n={}", c.domain.to_uppercase(), c.state.to_uppercase(), c.sample_count);
+        let mut s = format!(
+            "{} {} n={}",
+            c.domain.to_uppercase(),
+            c.state.to_uppercase(),
+            c.sample_count
+        );
         if let Some(age) = &c.stale_age {
             let _ = write!(s, " (stale {age})");
         }
@@ -945,7 +996,10 @@ fn render_plain(vm: &ViewModel, sort: TopSort) -> String {
             let _ = writeln!(out, "FABRIC CLASS LOAD: unmetered — no fabric-health beat (is goat-fabric-health running?)");
         }
         ClassPaneVM::Stale(age) => {
-            let _ = writeln!(out, "FABRIC CLASS LOAD: stale ({age}) — bars hidden, not faked");
+            let _ = writeln!(
+                out,
+                "FABRIC CLASS LOAD: stale ({age}) — bars hidden, not faked"
+            );
         }
         ClassPaneVM::Rows(rows) => {
             let _ = writeln!(out, "FABRIC CLASS LOAD");
@@ -980,7 +1034,12 @@ fn render_plain(vm: &ViewModel, sort: TopSort) -> String {
             );
         }
         None => {
-            let _ = writeln!(out, "PRODUCERS ({} active · sort {})", vm.totals.active, sort_label(sort));
+            let _ = writeln!(
+                out,
+                "PRODUCERS ({} active · sort {})",
+                vm.totals.active,
+                sort_label(sort)
+            );
         }
     }
     let _ = writeln!(
@@ -1061,9 +1120,13 @@ fn color_style(state: &str) -> Style {
         // off-nominal from amber's "approaching ceiling"; ADR 1045).
         "cyan" => Style::default().fg(Color::Cyan),
         // idle = UNCONFIRMED, unmetered = no signal — both honestly dim.
-        "idle" | "unmetered" => Style::default().fg(Color::DarkGray).add_modifier(Modifier::DIM),
+        "idle" | "unmetered" => Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::DIM),
         // "" = the envelope `—` (no envelope declared) → dim, an honest no-verdict.
-        "" => Style::default().fg(Color::DarkGray).add_modifier(Modifier::DIM),
+        "" => Style::default()
+            .fg(Color::DarkGray)
+            .add_modifier(Modifier::DIM),
         _ => Style::default().fg(Color::Gray),
     }
 }
@@ -1137,7 +1200,9 @@ fn mesh_join(
 
 /// Relay short label: "via relay-dub" from "rels://relay-dub.example.net:33073".
 fn relay_label(addr: &str) -> String {
-    let host = addr.trim_start_matches("rels://").trim_start_matches("rel://");
+    let host = addr
+        .trim_start_matches("rels://")
+        .trim_start_matches("rel://");
     match host.split(['.', ':']).next() {
         Some(h) if !h.is_empty() => format!("via {h}"),
         _ => "via relay".to_string(),
@@ -1168,7 +1233,10 @@ fn class_label(class: &str) -> &'static str {
 /// `{:>7}` (200000 fits), whole field padded to 24.
 fn class_rate_field(c: &ClassVM) -> String {
     let s = if c.target_sample_rate > 0.0 {
-        format!("{:>6.0} /{:>7.0} msgs/s", c.sample_rate, c.target_sample_rate)
+        format!(
+            "{:>6.0} /{:>7.0} msgs/s",
+            c.sample_rate, c.target_sample_rate
+        )
     } else {
         format!("{:>6.0} msgs/s", c.sample_rate)
     };
@@ -1210,7 +1278,16 @@ fn run_loop(
     let backend = CrosstermBackend::new(stdout());
     let mut terminal = Terminal::new(backend)?;
 
-    let outcome = event_loop(&mut terminal, ui_rx, &registry, &envelopes, site, sort, interval_secs, filter);
+    let outcome = event_loop(
+        &mut terminal,
+        ui_rx,
+        &registry,
+        &envelopes,
+        site,
+        sort,
+        interval_secs,
+        filter,
+    );
 
     disable_raw_mode()?;
     execute!(terminal.backend_mut(), LeaveAlternateScreen)?;
@@ -1284,10 +1361,9 @@ fn event_loop(
                     // pane can browse producer-to-producer without closing. The
                     // live table keeps updating underneath — this is a lens.
                     match k.code {
-                        KeyCode::Esc
-                        | KeyCode::Enter
-                        | KeyCode::Char('q')
-                        | KeyCode::Char('?') => state.overlay = Overlay::None,
+                        KeyCode::Esc | KeyCode::Enter | KeyCode::Char('q') | KeyCode::Char('?') => {
+                            state.overlay = Overlay::None
+                        }
                         KeyCode::Down | KeyCode::Char('j') => state.select_next(),
                         KeyCode::Up | KeyCode::Char('k') => state.select_prev(),
                         _ => {}
@@ -1312,8 +1388,9 @@ fn event_loop(
                     }
                 } else {
                     match (k.code, k.modifiers) {
-                        (KeyCode::Char('q'), _)
-                        | (KeyCode::Char('c'), KeyModifiers::CONTROL) => return Ok(()),
+                        (KeyCode::Char('q'), _) | (KeyCode::Char('c'), KeyModifiers::CONTROL) => {
+                            return Ok(())
+                        }
                         // Esc clears an active filter first (htop), else quits.
                         (KeyCode::Esc, _) => {
                             if state.filter.is_empty() {
@@ -1363,10 +1440,10 @@ fn draw_with_state(
     let chunks = Layout::default()
         .direction(Direction::Vertical)
         .constraints([
-            Constraint::Length(3), // header weather-strip
+            Constraint::Length(3),                              // header weather-strip
             Constraint::Length(class_rows_height(&vm.classes)), // fabric class-load
-            Constraint::Min(0),    // producer table
-            Constraint::Length(footer_h), // totals + help (+ held error)
+            Constraint::Min(0),                                 // producer table
+            Constraint::Length(footer_h),                       // totals + help (+ held error)
         ])
         .split(f.area());
 
@@ -1458,7 +1535,11 @@ fn legend_lines() -> Vec<Line<'static>> {
         crow("green", "green", "healthy"),
         crow("amber", "amber", "degrading"),
         crow("red", "red", "unhealthy"),
-        crow("idle", "idle", "no beat lately — maybe deliberately off, not a fault"),
+        crow(
+            "idle",
+            "idle",
+            "no beat lately — maybe deliberately off, not a fault",
+        ),
         crow("unmetered", "unmetered", "never measured"),
         Line::from(Span::styled(
             "  absence is not illness: idle/unmetered are unconfirmed, never a red alarm",
@@ -1469,8 +1550,14 @@ fn legend_lines() -> Vec<Line<'static>> {
         row("#", "rank in the current sort"),
         row("PEER", "publisher (alias or anchor)"),
         row("MSG/S B/S", "publish throughput"),
-        row("SUBS", "distinct consumers reached (census); — = not yet measured"),
-        row("BAND", "envelope verdict: OVER / HIGH / ok / LOW / — (none)"),
+        row(
+            "SUBS",
+            "distinct consumers reached (census); — = not yet measured",
+        ),
+        row(
+            "BAND",
+            "envelope verdict: OVER / HIGH / ok / LOW / — (none)",
+        ),
         row("SHARES", "per-class message mix"),
         row("PATH LAT", "mesh route + RTT (— when unmeasured)"),
         blank(),
@@ -1500,8 +1587,11 @@ fn draw_detail_overlay(f: &mut ratatui::Frame, state: &TopState, vm: &ViewModel)
 
     let Some(anchor) = state.selected_peer.as_deref() else {
         f.render_widget(
-            Paragraph::new(Span::styled("no producer selected", dim))
-                .block(Block::default().borders(Borders::ALL).title(" producer detail ")),
+            Paragraph::new(Span::styled("no producer selected", dim)).block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" producer detail "),
+            ),
             area,
         );
         return;
@@ -1512,7 +1602,11 @@ fn draw_detail_overlay(f: &mut ratatui::Frame, state: &TopState, vm: &ViewModel)
                 "selected producer left the window (expired)",
                 color_style("idle"),
             ))
-            .block(Block::default().borders(Borders::ALL).title(" producer detail ")),
+            .block(
+                Block::default()
+                    .borders(Borders::ALL)
+                    .title(" producer detail "),
+            ),
             area,
         );
         return;
@@ -1536,14 +1630,27 @@ fn draw_detail_overlay(f: &mut ratatui::Frame, state: &TopState, vm: &ViewModel)
         Line::from(vec![Span::styled(format!("  {k:<11}"), dim), Span::raw(v)])
     };
     let mut lines: Vec<Line> = Vec::new();
-    lines.push(Line::from(Span::styled(format!("  {}", p.peer_display), bold)));
-    lines.push(Line::from(Span::styled(format!("  anchor     {anchor}"), dim)));
+    lines.push(Line::from(Span::styled(
+        format!("  {}", p.peer_display),
+        bold,
+    )));
+    lines.push(Line::from(Span::styled(
+        format!("  anchor     {anchor}"),
+        dim,
+    )));
     lines.push(Line::from(""));
-    lines.push(field("throughput", format!("{:.0} msgs/s   {:.0} B/s", p.sample_rate, p.byte_rate)));
+    lines.push(field(
+        "throughput",
+        format!("{:.0} msgs/s   {:.0} B/s", p.sample_rate, p.byte_rate),
+    ));
     lines.push(Line::from(vec![
         Span::styled(format!("  {:<11}", "band"), dim),
         Span::styled(
-            if p.band_label.is_empty() { "—".to_string() } else { p.band_label.clone() },
+            if p.band_label.is_empty() {
+                "—".to_string()
+            } else {
+                p.band_label.clone()
+            },
             color_style(&p.band_color),
         ),
     ]));
@@ -1551,7 +1658,13 @@ fn draw_detail_overlay(f: &mut ratatui::Frame, state: &TopState, vm: &ViewModel)
     // how much — "12 msgs/s · max 5 · +7 over (240%)" — one line per off-nominal
     // axis. In-envelope / no-envelope producers add nothing here.
     for a in &p.band_axes {
-        let edge = if a.verdict == "LOW" { "floor" } else if a.verdict == "HIGH" { "high" } else { "max" };
+        let edge = if a.verdict == "LOW" {
+            "floor"
+        } else if a.verdict == "HIGH" {
+            "high"
+        } else {
+            "max"
+        };
         let over = if a.delta >= 0.0 { "over" } else { "under" };
         lines.push(Line::from(vec![
             Span::raw("      "),
@@ -1569,9 +1682,30 @@ fn draw_detail_overlay(f: &mut ratatui::Frame, state: &TopState, vm: &ViewModel)
             )),
         ]));
     }
-    lines.push(field("shares", if p.shares.is_empty() { "—".into() } else { p.shares.clone() }));
-    lines.push(field("path", if p.path.is_empty() { "—".into() } else { p.path.clone() }));
-    lines.push(field("latency", if p.latency.is_empty() { "—".into() } else { p.latency.clone() }));
+    lines.push(field(
+        "shares",
+        if p.shares.is_empty() {
+            "—".into()
+        } else {
+            p.shares.clone()
+        },
+    ));
+    lines.push(field(
+        "path",
+        if p.path.is_empty() {
+            "—".into()
+        } else {
+            p.path.clone()
+        },
+    ));
+    lines.push(field(
+        "latency",
+        if p.latency.is_empty() {
+            "—".into()
+        } else {
+            p.latency.clone()
+        },
+    ));
     lines.push(Line::from(""));
 
     // Consumer fan-out — the subscribe-side half of the pub/sub picture.
@@ -1612,10 +1746,16 @@ fn draw_detail_overlay(f: &mut ratatui::Frame, state: &TopState, vm: &ViewModel)
         )));
     } else {
         for t in topics.iter().take(5) {
-            lines.push(Line::from(Span::styled(format!("    • {}", truncate(t, 60)), dim)));
+            lines.push(Line::from(Span::styled(
+                format!("    • {}", truncate(t, 60)),
+                dim,
+            )));
         }
         if topics.len() > 5 {
-            lines.push(Line::from(Span::styled(format!("    … +{} more", topics.len() - 5), dim)));
+            lines.push(Line::from(Span::styled(
+                format!("    … +{} more", topics.len() - 5),
+                dim,
+            )));
         }
     }
     lines.push(Line::from(""));
@@ -1639,7 +1779,10 @@ fn class_rows_height(classes: &ClassPaneVM) -> u16 {
 }
 
 fn draw_weather(f: &mut ratatui::Frame, area: ratatui::layout::Rect, vm: &ViewModel) {
-    let mut spans: Vec<Span> = vec![Span::styled("env  ", Style::default().add_modifier(Modifier::BOLD))];
+    let mut spans: Vec<Span> = vec![Span::styled(
+        "env  ",
+        Style::default().add_modifier(Modifier::BOLD),
+    )];
     for (i, chip) in vm.chips.iter().enumerate() {
         if i > 0 {
             spans.push(Span::raw("   ·   "));
@@ -1650,7 +1793,10 @@ fn draw_weather(f: &mut ratatui::Frame, area: ratatui::layout::Rect, vm: &ViewMo
         ));
         // The state string is already stale-collapsed in the view model;
         // color it via Style::fg (idle/unmetered dim, never a false green).
-        spans.push(Span::styled(chip.state.to_uppercase(), color_style(&chip.state)));
+        spans.push(Span::styled(
+            chip.state.to_uppercase(),
+            color_style(&chip.state),
+        ));
         spans.push(Span::styled(
             format!(" n={}", chip.sample_count),
             Style::default().add_modifier(Modifier::DIM),
@@ -1658,17 +1804,24 @@ fn draw_weather(f: &mut ratatui::Frame, area: ratatui::layout::Rect, vm: &ViewMo
         if let Some(age) = &chip.stale_age {
             spans.push(Span::styled(
                 format!(" (stale {age})"),
-                Style::default().fg(Color::DarkGray).add_modifier(Modifier::DIM),
+                Style::default()
+                    .fg(Color::DarkGray)
+                    .add_modifier(Modifier::DIM),
             ));
         }
     }
-    let p = Paragraph::new(Line::from(spans))
-        .block(Block::default().borders(Borders::ALL).title("goat top — fabric weather"));
+    let p = Paragraph::new(Line::from(spans)).block(
+        Block::default()
+            .borders(Borders::ALL)
+            .title("goat top — fabric weather"),
+    );
     f.render_widget(p, area);
 }
 
 fn draw_classes(f: &mut ratatui::Frame, area: ratatui::layout::Rect, vm: &ViewModel) {
-    let block = Block::default().borders(Borders::ALL).title("fabric class load");
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title("fabric class load");
     let rows = match &vm.classes {
         ClassPaneVM::Absent => {
             f.render_widget(
@@ -1752,7 +1905,10 @@ fn draw_producers(
     // reads as the whole fabric. While editing the filter, show the live buffer
     // with a cursor so the operator sees what they're typing.
     let title = if state.editing_filter {
-        format!("producers · filter: {}▏ (Esc clears · Enter applies)", state.filter)
+        format!(
+            "producers · filter: {}▏ (Esc clears · Enter applies)",
+            state.filter
+        )
     } else if let Some(f) = &vm.filter {
         format!(
             "producers ({} of {} shown · filter \"{}\" · / edit · sort: {})",
@@ -1846,7 +2002,9 @@ fn producer_row<'a>(p: &ProducerVM, selected: bool) -> Row<'a> {
         rcell(p.latency.clone()),
     ];
     let style = if selected {
-        Style::default().add_modifier(Modifier::REVERSED).add_modifier(Modifier::BOLD)
+        Style::default()
+            .add_modifier(Modifier::REVERSED)
+            .add_modifier(Modifier::BOLD)
     } else if p.near_limit {
         Style::default().fg(Color::Yellow)
     } else {
@@ -1864,13 +2022,23 @@ fn draw_footer(
     let t = &vm.totals;
     let totals = Line::from(vec![
         Span::raw(format!("peers {}   ", t.active)),
-        Span::raw(format!("{:.0} msgs/s   {:.0} B/s   ", t.total_msgs, t.total_bytes)),
-        Span::raw(format!("links {} direct / {} relayed   ", t.direct, t.relayed)),
-        Span::raw(format!("presence {} alive / {} dropped", t.alive, t.dropped)),
+        Span::raw(format!(
+            "{:.0} msgs/s   {:.0} B/s   ",
+            t.total_msgs, t.total_bytes
+        )),
+        Span::raw(format!(
+            "links {} direct / {} relayed   ",
+            t.direct, t.relayed
+        )),
+        Span::raw(format!(
+            "presence {} alive / {} dropped",
+            t.alive, t.dropped
+        )),
     ]);
     let paused = if state.paused { "  [PAUSED]" } else { "" };
     let help_text = if state.editing_filter {
-        " type to filter producers · Enter applies · Esc clears · matches alias or anchor ".to_string()
+        " type to filter producers · Enter applies · Esc clears · matches alias or anchor "
+            .to_string()
     } else {
         format!(" q/Esc quit · ? legend · ↵ detail · / filter · s sort · p pause{paused} · ↑/↓ select · live, read-only ")
     };
@@ -1893,8 +2061,12 @@ fn draw_footer(
 
 /// Direct vs relayed connected link counts from the mesh domain (0/0 absent).
 fn mesh_link_counts(state: &TopState) -> (usize, usize) {
-    let Some(b) = state.env.get("mesh") else { return (0, 0) };
-    let Some(EnvDetail::Mesh(d)) = &b.env.detail else { return (0, 0) };
+    let Some(b) = state.env.get("mesh") else {
+        return (0, 0);
+    };
+    let Some(EnvDetail::Mesh(d)) = &b.env.detail else {
+        return (0, 0);
+    };
     let connected: Vec<_> = d.links.iter().filter(|l| l.connected).collect();
     let relayed = connected.iter().filter(|l| !l.direct).count();
     (connected.len() - relayed, relayed)
@@ -1902,8 +2074,12 @@ fn mesh_link_counts(state: &TopState) -> (usize, usize) {
 
 /// Alive / dropped-recent counts from the presence domain (0/0 absent).
 fn presence_counts(state: &TopState) -> (u32, u32) {
-    let Some(b) = state.env.get("presence") else { return (0, 0) };
-    let Some(EnvDetail::Presence(d)) = &b.env.detail else { return (0, 0) };
+    let Some(b) = state.env.get("presence") else {
+        return (0, 0);
+    };
+    let Some(EnvDetail::Presence(d)) = &b.env.detail else {
+        return (0, 0);
+    };
     (d.alive_total, d.dropped_recent)
 }
 
@@ -1992,7 +2168,10 @@ mod tests {
         let now = Instant::now();
         st.apply_footprint(fp("zeta", 99.0, 99.0, false), now);
         st.apply_footprint(fp("alpha", 1.0, 1.0, false), now);
-        assert_eq!(st.sorted_peers(&AliasRegistry::empty()), vec!["alpha", "zeta"]);
+        assert_eq!(
+            st.sorted_peers(&AliasRegistry::empty()),
+            vec!["alpha", "zeta"]
+        );
     }
 
     #[test]
@@ -2066,8 +2245,16 @@ mod tests {
     fn shares_label_top_classes_by_share() {
         let mut f = fp("a", 10.0, 1.0, false);
         f.shares = vec![
-            ClassShareV1 { class: "C0".to_string(), sample_rate: 2.0, byte_rate: 0.0 },
-            ClassShareV1 { class: "C2".to_string(), sample_rate: 8.0, byte_rate: 0.0 },
+            ClassShareV1 {
+                class: "C0".to_string(),
+                sample_rate: 2.0,
+                byte_rate: 0.0,
+            },
+            ClassShareV1 {
+                class: "C2".to_string(),
+                sample_rate: 8.0,
+                byte_rate: 0.0,
+            },
         ];
         // C2 is the larger share → first.
         assert_eq!(shares_label(&f), "C2 80% · C0 20%");
@@ -2105,7 +2292,11 @@ mod tests {
             })),
         };
         let reg = AliasRegistry::empty();
-        let (path, lat) = mesh_join(&fp("e7a9c75b1234567890abcdef01234567", 1.0, 1.0, false), &reg, Some(&env));
+        let (path, lat) = mesh_join(
+            &fp("e7a9c75b1234567890abcdef01234567", 1.0, 1.0, false),
+            &reg,
+            Some(&env),
+        );
         assert_eq!(path, "—");
         assert_eq!(lat, "—");
     }
@@ -2155,7 +2346,10 @@ mod tests {
 
     #[test]
     fn relay_label_extracts_short_name() {
-        assert_eq!(relay_label("rels://relay-dub.zagros.example:33073"), "via relay-dub");
+        assert_eq!(
+            relay_label("rels://relay-dub.zagros.example:33073"),
+            "via relay-dub"
+        );
         assert_eq!(relay_label(""), "via relay");
     }
 
@@ -2186,16 +2380,26 @@ mod tests {
             sample_count: 50,
         };
         st.apply_fabric(
-            fabric("zagros", 5, vec![cls("C0", "green"), cls("C2", "green"), cls("C4", "green")]),
+            fabric(
+                "zagros",
+                5,
+                vec![cls("C0", "green"), cls("C2", "green"), cls("C4", "green")],
+            ),
             now,
         );
         let vm = st.view_model(&AliasRegistry::empty(), &EnvelopeRegistry::empty(), now);
         let out = render_plain(&vm, TopSort::Msgs);
         // Code + canonical name side by side (the class-load row is the legend).
         assert!(out.contains("C0  control"), "C0 control in the row:\n{out}");
-        assert!(out.contains("C2  situational"), "C2 situational in the row:\n{out}");
+        assert!(
+            out.contains("C2  situational"),
+            "C2 situational in the row:\n{out}"
+        );
         // Unknown C4 still renders its bare code (graceful fallback).
-        assert!(out.contains("C4"), "unknown class code still rendered:\n{out}");
+        assert!(
+            out.contains("C4"),
+            "unknown class code still rendered:\n{out}"
+        );
     }
 
     fn class_vm(code: &str, cur: f64, target: f64, color: &str) -> ClassVM {
@@ -2229,7 +2433,11 @@ mod tests {
         // 1. Every label is the exact same character width.
         let w0 = labels[0].chars().count();
         for l in &labels {
-            assert_eq!(l.chars().count(), w0, "labels differ in width:\n{labels:#?}");
+            assert_eq!(
+                l.chars().count(),
+                w0,
+                "labels differ in width:\n{labels:#?}"
+            );
         }
         // 2. `msgs/s` starts at the same column in every row.
         let msgs = labels[0].find("msgs/s").expect("msgs/s present");
@@ -2298,11 +2506,17 @@ mod tests {
         // control (C0) and situational (C2) both GREEN — status column must match.
         let c0 = col_of("GREEN", "control").expect("C0 row GREEN");
         let c2 = col_of("GREEN", "situational").expect("C2 row GREEN");
-        assert_eq!(c0, c2, "status column drifts between control and situational:\n{screen}");
+        assert_eq!(
+            c0, c2,
+            "status column drifts between control and situational:\n{screen}"
+        );
         // mission (C1) and bulk (C3) both IDLE.
         let c1 = col_of("IDLE", "mission").expect("C1 row IDLE");
         let c3 = col_of("IDLE", "bulk").expect("C3 row IDLE");
-        assert_eq!(c1, c3, "status column drifts between mission and bulk:\n{screen}");
+        assert_eq!(
+            c1, c3,
+            "status column drifts between mission and bulk:\n{screen}"
+        );
     }
 
     #[test]
@@ -2344,7 +2558,11 @@ mod tests {
             now,
         );
         let mut f = fp("maintainer-operator", 40.0, 1000.0, false);
-        f.shares = vec![ClassShareV1 { class: "C2".to_string(), sample_rate: 40.0, byte_rate: 1000.0 }];
+        f.shares = vec![ClassShareV1 {
+            class: "C2".to_string(),
+            sample_rate: 40.0,
+            byte_rate: 1000.0,
+        }];
         st.apply_footprint(f, now);
         st.sorted_cache = st.sorted_peers(&AliasRegistry::empty());
 
@@ -2352,15 +2570,24 @@ mod tests {
         let out = render_plain(&vm, TopSort::Msgs);
 
         // Weather strip: fabric grounded green; the other three honestly unmetered.
-        assert!(out.contains("FABRIC GREEN n=200"), "fabric chip grounded:\n{out}");
-        assert!(out.contains("MESH UNMETERED n=0"), "absent mesh reads unmetered, never green:\n{out}");
+        assert!(
+            out.contains("FABRIC GREEN n=200"),
+            "fabric chip grounded:\n{out}"
+        );
+        assert!(
+            out.contains("MESH UNMETERED n=0"),
+            "absent mesh reads unmetered, never green:\n{out}"
+        );
         assert!(out.contains("TIME UNMETERED n=0"));
         assert!(out.contains("PRESENCE UNMETERED n=0"));
         // No peer-health beat: the peer chip reads unmetered, never green.
         assert!(out.contains("PEER UNMETERED n=0"));
         // Class-load row with the of-target form.
         assert!(out.contains("C2"));
-        assert!(out.contains("40 /") && out.contains("100 msgs/s"), "class of-target shown:\n{out}");
+        assert!(
+            out.contains("40 /") && out.contains("100 msgs/s"),
+            "class of-target shown:\n{out}"
+        );
         // Producer row: alias degrades to the raw handle; mesh absent → PATH "—".
         assert!(out.contains("maintainer-operator"));
         assert!(out.contains("—"), "no mesh beat → honest dash path:\n{out}");
@@ -2476,17 +2703,35 @@ mod tests {
         // Default (empty) census → honest None, which renders `—`. NEVER a
         // fabricated 0 — an unknown consumer set must read unknown.
         let vm_empty = st.view_model(&AliasRegistry::empty(), &EnvelopeRegistry::empty(), now);
-        assert_eq!(vm_empty.producers[0].subscribers, None, "empty census → honest None");
-        assert_eq!(subs_label(vm_empty.producers[0].subscribers), "—", "None renders a dash, not 0");
+        assert_eq!(
+            vm_empty.producers[0].subscribers, None,
+            "empty census → honest None"
+        );
+        assert_eq!(
+            subs_label(vm_empty.producers[0].subscribers),
+            "—",
+            "None renders a dash, not 0"
+        );
         let out_empty = render_plain(&vm_empty, TopSort::Msgs);
-        assert!(out_empty.contains("SUBS"), "SUBS column header present:\n{out_empty}");
+        assert!(
+            out_empty.contains("SUBS"),
+            "SUBS column header present:\n{out_empty}"
+        );
 
         // Populate the census: acme publishes under its anchor; two DISTINCT
         // subscriber ZIDs consume topics that intersect it → fan-out of 2.
         let mut census = Census::default();
-        census.insert(ResourceRole::Publisher, "acme/telemetry".into(), "ACMEZID".into());
+        census.insert(
+            ResourceRole::Publisher,
+            "acme/telemetry".into(),
+            "ACMEZID".into(),
+        );
         census.insert(ResourceRole::Subscriber, "acme/**".into(), "SUB1".into());
-        census.insert(ResourceRole::Subscriber, "acme/telemetry".into(), "SUB2".into());
+        census.insert(
+            ResourceRole::Subscriber,
+            "acme/telemetry".into(),
+            "SUB2".into(),
+        );
         st.apply_census(census);
 
         let vm = st.view_model(&AliasRegistry::empty(), &EnvelopeRegistry::empty(), now);
@@ -2507,7 +2752,10 @@ mod tests {
         let later = start + Duration::from_secs(20);
         let vm = st.view_model(&AliasRegistry::empty(), &EnvelopeRegistry::empty(), later);
         let out = render_plain(&vm, TopSort::Msgs);
-        assert!(out.contains("stale"), "stale fabric flagged, bars hidden:\n{out}");
+        assert!(
+            out.contains("stale"),
+            "stale fabric flagged, bars hidden:\n{out}"
+        );
         assert!(out.contains("not faked"));
         // The fabric chip itself collapses to IDLE, never re-asserts GREEN.
         assert!(out.contains("FABRIC IDLE"), "stale chip reads idle:\n{out}");
@@ -2692,7 +2940,12 @@ mod tests {
 
         // TIME: present but STALE — applied far in the past relative to render.
         st.apply_env(
-            env_beat("time", "green", 4, EnvDetail::Time(TimeDetailV1 { hosts: vec![] })),
+            env_beat(
+                "time",
+                "green",
+                4,
+                EnvDetail::Time(TimeDetailV1 { hosts: vec![] }),
+            ),
             t0,
         );
         // (PRESENCE: never applied → absent → unmetered.)
@@ -2704,7 +2957,11 @@ mod tests {
         // meter's fixed rank.
         let mut hog = fp("synth-01", 40.0, 1200.0, true);
         hog.rank = 7;
-        hog.shares = vec![ClassShareV1 { class: "C2".to_string(), sample_rate: 40.0, byte_rate: 1200.0 }];
+        hog.shares = vec![ClassShareV1 {
+            class: "C2".to_string(),
+            sample_rate: 40.0,
+            byte_rate: 1200.0,
+        }];
         st.apply_footprint(hog, t0);
         let mut p2 = fp("e7a9c75b1234567890abcdef01234567", 5.0, 200.0, false);
         p2.rank = 3;
@@ -2786,22 +3043,37 @@ mod tests {
         assert!(screen.contains("PRESENCE"), "presence chip");
         assert!(screen.contains("GREEN"), "fabric grounded green present");
         // Absent presence domain → UNMETERED (dim), never green.
-        assert!(screen.contains("UNMETERED"), "absent presence reads unmetered:\n{screen}");
+        assert!(
+            screen.contains("UNMETERED"),
+            "absent presence reads unmetered:\n{screen}"
+        );
         // Stale time domain → flagged stale, collapsed to IDLE — not green.
-        assert!(screen.contains("stale"), "stale time domain flagged:\n{screen}");
+        assert!(
+            screen.contains("stale"),
+            "stale time domain flagged:\n{screen}"
+        );
 
         // --- fabric class load: a gauge label with the class code + canonical
         // name + of-target. The name is a display legend; wire stays C2.
         assert!(screen.contains("C2"), "class gauge code");
-        assert!(screen.contains("situational"), "C2 canonical name shown beside the code:\n{screen}");
-        assert!(screen.contains("40 /") && screen.contains("100 msgs/s"), "of-target gauge label:\n{screen}");
+        assert!(
+            screen.contains("situational"),
+            "C2 canonical name shown beside the code:\n{screen}"
+        );
+        assert!(
+            screen.contains("40 /") && screen.contains("100 msgs/s"),
+            "of-target gauge label:\n{screen}"
+        );
 
         // --- producer table: header cells + ≥1 row ---------------------------
         assert!(screen.contains("PEER"), "producer header PEER");
         assert!(screen.contains("MSG/S"), "producer header MSG/S");
         assert!(screen.contains("PATH"), "producer header PATH");
         assert!(screen.contains("LATENCY"), "producer header LATENCY");
-        assert!(screen.contains("synth-01"), "the near-limit producer row:\n{screen}");
+        assert!(
+            screen.contains("synth-01"),
+            "the near-limit producer row:\n{screen}"
+        );
         // The `#` column is the DISPLAY POSITION in the current (msgs/s) sort —
         // 1,2,3 down the rows — NOT the meter's fixed rank (which was 7/3/9
         // here). synth-01 (top by msgs/s) is #1, octopus-alpha (lowest) is #3.
@@ -2814,16 +3086,36 @@ mod tests {
                 .unwrap_or("")
                 .to_string()
         };
-        assert_eq!(row_num("synth-01"), "1", "top msgs/s row is #1 (sort pos), not meter rank 7:\n{screen}");
+        assert_eq!(
+            row_num("synth-01"),
+            "1",
+            "top msgs/s row is #1 (sort pos), not meter rank 7:\n{screen}"
+        );
         assert_eq!(row_num("e7a9c75b"), "2", "second row is #2:\n{screen}");
-        assert_eq!(row_num("octopus-alpha"), "3", "lowest row is #3, not meter rank 9:\n{screen}");
+        assert_eq!(
+            row_num("octopus-alpha"),
+            "3",
+            "lowest row is #3, not meter rank 9:\n{screen}"
+        );
         // The matching producer joins the mesh link → a real path + latency.
-        assert!(screen.contains("direct P2P"), "matched mesh path rendered:\n{screen}");
-        assert!(screen.contains("12 ms"), "matched mesh latency rendered:\n{screen}");
+        assert!(
+            screen.contains("direct P2P"),
+            "matched mesh path rendered:\n{screen}"
+        );
+        assert!(
+            screen.contains("12 ms"),
+            "matched mesh latency rendered:\n{screen}"
+        );
         // The near-limit flag glyph shows.
-        assert!(screen.contains('⚠'), "near-limit + error glyph present:\n{screen}");
+        assert!(
+            screen.contains('⚠'),
+            "near-limit + error glyph present:\n{screen}"
+        );
         // The unmatched UUID producer renders an honest dash path (no fake join).
-        assert!(screen.contains('—'), "unmatched producer shows honest dash:\n{screen}");
+        assert!(
+            screen.contains('—'),
+            "unmatched producer shows honest dash:\n{screen}"
+        );
 
         // --- totals line -----------------------------------------------------
         assert!(screen.contains("peers 3"), "totals peers count:\n{screen}");
@@ -2839,7 +3131,10 @@ mod tests {
 
         // --- honesty guard: absent/stale domains never render their own GREEN.
         // (Find the weather line and check PRESENCE/TIME aren't tagged GREEN.)
-        let weather_line = screen.lines().find(|l| l.contains("PRESENCE")).unwrap_or("");
+        let weather_line = screen
+            .lines()
+            .find(|l| l.contains("PRESENCE"))
+            .unwrap_or("");
         assert!(
             !weather_line.contains("PRESENCE GREEN") && !weather_line.contains("TIME GREEN"),
             "absent/stale domains must not show GREEN:\n{weather_line}"
@@ -2863,8 +3158,16 @@ mod tests {
         // Census: this producer publishes a topic under its anchor, and one
         // consumer subscribes to a key-expression that intersects it → fan-out 1.
         let mut c = Census::default();
-        c.insert(ResourceRole::Publisher, format!("{anchor}/telemetry/pos"), "pub_zid".into());
-        c.insert(ResourceRole::Subscriber, format!("{anchor}/**"), "consumer_zid".into());
+        c.insert(
+            ResourceRole::Publisher,
+            format!("{anchor}/telemetry/pos"),
+            "pub_zid".into(),
+        );
+        c.insert(
+            ResourceRole::Subscriber,
+            format!("{anchor}/**"),
+            "consumer_zid".into(),
+        );
         st.apply_census(c);
         st.sorted_cache = st.sorted_peers(&AliasRegistry::empty());
         st.selected_peer = Some(anchor.to_string());
@@ -2898,9 +3201,18 @@ mod tests {
             eprintln!("\n==== LEGEND ====\n{help}");
         }
         assert!(help.contains("legend"), "legend title present:\n{help}");
-        assert!(help.contains("fabric weather"), "legend explains weather:\n{help}");
-        assert!(help.contains("absence is not illness"), "legend states the honesty rule:\n{help}");
-        assert!(help.contains("SUBS"), "legend documents the consumer column:\n{help}");
+        assert!(
+            help.contains("fabric weather"),
+            "legend explains weather:\n{help}"
+        );
+        assert!(
+            help.contains("absence is not illness"),
+            "legend states the honesty rule:\n{help}"
+        );
+        assert!(
+            help.contains("SUBS"),
+            "legend documents the consumer column:\n{help}"
+        );
 
         // --- producer drill-down --------------------------------------------
         st.overlay = Overlay::Detail;
@@ -2908,16 +3220,40 @@ mod tests {
         if std::env::var("GOAT_TOP_SNAPSHOT").is_ok() {
             eprintln!("\n==== DETAIL ====\n{detail}");
         }
-        assert!(detail.contains("producer detail"), "detail title present:\n{detail}");
-        assert!(detail.contains(anchor), "detail shows the anchor:\n{detail}");
+        assert!(
+            detail.contains("producer detail"),
+            "detail title present:\n{detail}"
+        );
+        assert!(
+            detail.contains(anchor),
+            "detail shows the anchor:\n{detail}"
+        );
         // The census fan-out is real: exactly one consumer reached.
-        assert!(detail.contains("consumers reached: 1"), "detail shows census fan-out:\n{detail}");
-        assert!(detail.contains("consumer_zid"), "detail lists the reached consumer:\n{detail}");
-        assert!(detail.contains("published topics: 1"), "detail lists published topics:\n{detail}");
+        assert!(
+            detail.contains("consumers reached: 1"),
+            "detail shows census fan-out:\n{detail}"
+        );
+        assert!(
+            detail.contains("consumer_zid"),
+            "detail lists the reached consumer:\n{detail}"
+        );
+        assert!(
+            detail.contains("published topics: 1"),
+            "detail lists published topics:\n{detail}"
+        );
         // Band breach: the msgs/s axis is OVER its allotment of 20 by +20 (200%).
-        assert!(detail.contains("OVER"), "detail shows the OVER verdict:\n{detail}");
-        assert!(detail.contains("max 20"), "detail shows the breached allotment:\n{detail}");
-        assert!(detail.contains("+20") && detail.contains("200%"), "detail shows the overage:\n{detail}");
+        assert!(
+            detail.contains("OVER"),
+            "detail shows the OVER verdict:\n{detail}"
+        );
+        assert!(
+            detail.contains("max 20"),
+            "detail shows the breached allotment:\n{detail}"
+        );
+        assert!(
+            detail.contains("+20") && detail.contains("200%"),
+            "detail shows the overage:\n{detail}"
+        );
     }
 
     #[test]

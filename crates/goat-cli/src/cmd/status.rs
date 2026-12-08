@@ -133,10 +133,9 @@ pub(crate) async fn gather(ctx: &super::Ctx) -> anyhow::Result<Verdicts> {
     let router = router_endpoint(&ctx.profile)?;
     // A context without a portal key file still gets every other row;
     // the portal row then reads the endpoint itself (probe_portal_any).
-    let mut portal = ctx
-        .profile
-        .portal_client()
-        .unwrap_or_else(|_| panoscope_core::portal::PortalClient::new(String::new(), String::new()));
+    let mut portal = ctx.profile.portal_client().unwrap_or_else(|_| {
+        panoscope_core::portal::PortalClient::new(String::new(), String::new())
+    });
 
     // Name-resolution pass (ADR 1082): live DNS first, signed-snapshot
     // fallback second, per target. The outcome feeds (a) the `names`
@@ -226,7 +225,10 @@ async fn probe_pqc() -> Verdict {
         Err(_) => {
             return verdict_neutral(tr2!(
                 "status-pqc-unknown",
-                reason = format!("netbird status gave no answer in {}s", PQC_PROBE_TIMEOUT.as_secs())
+                reason = format!(
+                    "netbird status gave no answer in {}s",
+                    PQC_PROBE_TIMEOUT.as_secs()
+                )
             ))
         }
     };
@@ -407,7 +409,9 @@ async fn os_fronted(zone: &str, fwd_addr: &str) -> Option<bool> {
     if cfg!(target_os = "linux") {
         let out = timeout(
             Duration::from_secs(3),
-            tokio::process::Command::new("resolvectl").arg("status").output(),
+            tokio::process::Command::new("resolvectl")
+                .arg("status")
+                .output(),
         )
         .await
         .ok()?
@@ -639,13 +643,19 @@ pub(crate) async fn probe_ztol(router_locator: &str) -> Verdict {
 /// ZTOL probe with an optional pre-resolved address (the ADR 1082 fallback
 /// path: when mesh DNS is down and the snapshot answered, `addr` carries the
 /// snapshot-resolved IP; the summary keeps the hostname for display).
-pub(crate) async fn probe_ztol_at(router_locator: &str, addr: Option<std::net::SocketAddr>) -> Verdict {
+pub(crate) async fn probe_ztol_at(
+    router_locator: &str,
+    addr: Option<std::net::SocketAddr>,
+) -> Verdict {
     let (host, port) = match parse_zenoh_locator(router_locator) {
         Some(hp) => hp,
         None => {
             return verdict(
                 false,
-                tr2!("status-ztol-malformed", endpoint = router_locator.to_string()),
+                tr2!(
+                    "status-ztol-malformed",
+                    endpoint = router_locator.to_string()
+                ),
             )
         }
     };
@@ -658,7 +668,11 @@ pub(crate) async fn probe_ztol_at(router_locator: &str, addr: Option<std::net::S
     match timeout(TCP_PROBE_TIMEOUT, connect).await {
         Ok(Ok(_)) => verdict(
             true,
-            tr2!("status-ztol-tcp-ok", host = host.clone(), port = port.to_string()),
+            tr2!(
+                "status-ztol-tcp-ok",
+                host = host.clone(),
+                port = port.to_string()
+            ),
         ),
         Ok(Err(e)) => verdict(
             false,
@@ -744,12 +758,7 @@ async fn probe_portal_keyless(
     let resp = match timeout(PORTAL_PROBE_TIMEOUT, http.get(&url).send()).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => return Err(e.to_string()),
-        Err(_) => {
-            return Err(format!(
-                "timed out in {}s",
-                PORTAL_PROBE_TIMEOUT.as_secs()
-            ))
-        }
+        Err(_) => return Err(format!("timed out in {}s", PORTAL_PROBE_TIMEOUT.as_secs())),
     };
     if resp.status().is_success() {
         Ok(())
@@ -894,12 +903,23 @@ mod tests {
             "session not attempted (off mesh; see ztol)"
         );
         assert_eq!(
-            fl!(l, "status-ztol-unreachable", host = "h", port = "7447", ms = "1500"),
+            fl!(
+                l,
+                "status-ztol-unreachable",
+                host = "h",
+                port = "7447",
+                ms = "1500"
+            ),
             "off-mesh (router h:7447 unreachable in 1500ms)"
         );
         assert_eq!(fl!(l, "status-portal-ok"), "portal /api/health 2xx");
         assert_eq!(
-            fl!(l, "status-cert-valid", days_left = "30", not_after = "1779969600"),
+            fl!(
+                l,
+                "status-cert-valid",
+                days_left = "30",
+                not_after = "1779969600"
+            ),
             "cert valid; expires in 30d (unix=1779969600)"
         );
         assert_eq!(
@@ -918,7 +938,10 @@ mod tests {
             names: v(true),
             pqc: v(true),
             device: v(true),
-            session: verdict(false, tr2!("status-session-timeout", secs = "5".to_string())),
+            session: verdict(
+                false,
+                tr2!("status-session-timeout", secs = "5".to_string()),
+            ),
         };
         let s = serde_json::to_string(&all).unwrap();
         assert!(
@@ -966,9 +989,17 @@ mod tests {
         };
         std::fs::create_dir_all(profile.context_dir()).unwrap();
         let keyless = panoscope_core::portal::PortalClient::new(String::new(), String::new());
-        std::fs::write(profile.profile_toml_path(), format!("portal_endpoint = \"{url}\"\n")).unwrap();
+        std::fs::write(
+            profile.profile_toml_path(),
+            format!("portal_endpoint = \"{url}\"\n"),
+        )
+        .unwrap();
         let v = probe_portal_any(&profile, &keyless, None).await;
-        assert!(!v.ok, "without the declaration the 404 fails: {}", v.summary);
+        assert!(
+            !v.ok,
+            "without the declaration the 404 fails: {}",
+            v.summary
+        );
         let (url, _server) = one_shot("HTTP/1.1 404 Not Found").await;
         std::fs::write(
             profile.profile_toml_path(),
@@ -989,7 +1020,10 @@ mod tests {
         assert_eq!(probe_portal_keyless(&url, None, None).await, Ok(()));
         let head = h.await.unwrap();
         assert!(head.starts_with("GET /api/health "), "request: {head}");
-        assert!(!head.to_ascii_lowercase().contains("authorization"), "sent a bearer: {head}");
+        assert!(
+            !head.to_ascii_lowercase().contains("authorization"),
+            "sent a bearer: {head}"
+        );
     }
 
     #[tokio::test]
@@ -1009,7 +1043,10 @@ mod tests {
         );
         let n = verdict_neutral(tr2!("status-portal-no-endpoint"));
         assert!(n.ok && n.neutral);
-        assert_eq!(n.summary, "portal not probed (this context names no portal)");
+        assert_eq!(
+            n.summary,
+            "portal not probed (this context names no portal)"
+        );
     }
 
     #[test]
@@ -1052,12 +1089,27 @@ mod tests {
     fn scutil_fronting_detection() {
         // Real shape from a live capture (browser gate).
         let fronted = "resolver #5\n  domain   : netbird.zagros.example\n  nameserver[0] : 127.0.0.1\n  port     : 53531\n  flags    : Supplemental\n";
-        assert!(scutil_zone_fronted(fronted, "netbird.zagros.example", "127.0.0.1", "53531"));
+        assert!(scutil_zone_fronted(
+            fronted,
+            "netbird.zagros.example",
+            "127.0.0.1",
+            "53531"
+        ));
         // Same zone pointed at the netbird proxy → not fronted.
         let direct = "resolver #5\n  domain   : netbird.zagros.example\n  nameserver[0] : 100.127.0.252\n  port     : 53\n";
-        assert!(!scutil_zone_fronted(direct, "netbird.zagros.example", "127.0.0.1", "53531"));
+        assert!(!scutil_zone_fronted(
+            direct,
+            "netbird.zagros.example",
+            "127.0.0.1",
+            "53531"
+        ));
         // The ip+port must be claimed by the ZONE's block, not another's.
         let split = "resolver #4\n  domain   : other.zone\n  nameserver[0] : 127.0.0.1\n  port     : 53531\nresolver #5\n  domain   : netbird.zagros.example\n  nameserver[0] : 100.127.0.252\n";
-        assert!(!scutil_zone_fronted(split, "netbird.zagros.example", "127.0.0.1", "53531"));
+        assert!(!scutil_zone_fronted(
+            split,
+            "netbird.zagros.example",
+            "127.0.0.1",
+            "53531"
+        ));
     }
 }

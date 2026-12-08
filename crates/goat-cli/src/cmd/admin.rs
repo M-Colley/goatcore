@@ -1214,7 +1214,12 @@ pub async fn run(ctx: &super::Ctx, op: AdminCmd) -> anyhow::Result<()> {
             false
         } else {
             let elig = if *revoke {
-                native_revoke_eligibility(repo_root.as_deref(), handle, env.as_deref(), &ctx.profile)
+                native_revoke_eligibility(
+                    repo_root.as_deref(),
+                    handle,
+                    env.as_deref(),
+                    &ctx.profile,
+                )
             } else {
                 native_eligibility(repo_root.as_deref(), handle, env.as_deref())
             };
@@ -1462,7 +1467,12 @@ pub async fn run(ctx: &super::Ctx, op: AdminCmd) -> anyhow::Result<()> {
     // installer. Handle it before constructing the portal client so missing
     // env-specific config is reported directly.
     if let AdminCmd::SshKey {
-        op: SshKeyAction::Install { ref env, check, yes },
+        op:
+            SshKeyAction::Install {
+                ref env,
+                check,
+                yes,
+            },
     } = op
     {
         return run_ssh_key_install(&ctx.profile, env.clone(), check, yes).await;
@@ -1762,7 +1772,9 @@ pub async fn run(ctx: &super::Ctx, op: AdminCmd) -> anyhow::Result<()> {
                 composition,
                 justification,
             } => {
-                if kind.is_none() && nation.is_none() && display_name.is_none()
+                if kind.is_none()
+                    && nation.is_none()
+                    && display_name.is_none()
                     && composition.is_none()
                 {
                     anyhow::bail!(
@@ -1786,8 +1798,16 @@ pub async fn run(ctx: &super::Ctx, op: AdminCmd) -> anyhow::Result<()> {
                     v.id,
                     v.kind,
                     v.nation,
-                    if v.composition.is_empty() { "(not declared)" } else { &v.composition },
-                    if v.display_name.is_empty() { "(id)" } else { &v.display_name }
+                    if v.composition.is_empty() {
+                        "(not declared)"
+                    } else {
+                        &v.composition
+                    },
+                    if v.display_name.is_empty() {
+                        "(id)"
+                    } else {
+                        &v.display_name
+                    }
                 );
                 Ok(())
             }
@@ -2864,16 +2884,14 @@ async fn run_ssh_key_install(
     // profile.toml. GOAT_ONBOARD_ENDPOINT is deliberately ignored here so a
     // process-wide override cannot re-point ssh-key installs to another
     // goatnet's console.
-    let mut base = profile
-        .profile_field("onboard_endpoint")
-        .ok_or_else(|| {
-            anyhow::anyhow!(
-                "ssh-key install needs an `onboard_endpoint` for goatnet `{env}` \
+    let mut base = profile.profile_field("onboard_endpoint").ok_or_else(|| {
+        anyhow::anyhow!(
+            "ssh-key install needs an `onboard_endpoint` for goatnet `{env}` \
                  in the active profile ({}). Run `goat profile init <bundle.cbor>` \
                  for this goatnet, or add an onboard_endpoint line to profile.toml.",
-                profile.profile_toml_path().display(),
-            )
-        })?;
+            profile.profile_toml_path().display(),
+        )
+    })?;
     base = base.trim().to_string();
     if base.is_empty() {
         anyhow::bail!(
@@ -4046,8 +4064,7 @@ fn ensure_admin_capability(
     // A denied (root-owned) profile is not a missing one: an operator whose
     // state dir needs privileges should hear E_PROFILE_DENIED, not "you have
     // no operator credentials".
-    if let Err(e @ crate::errors::GoatError::ProfileDenied { .. }) = profile.require_initialized()
-    {
+    if let Err(e @ crate::errors::GoatError::ProfileDenied { .. }) = profile.require_initialized() {
         return Err(e);
     }
     Err(crate::errors::GoatError::NotAdmin {
@@ -4752,8 +4769,7 @@ async fn ssh_key_install_playbook(
         );
     }
 
-    let args =
-        build_ssh_key_install_args(env, check_mode, api_base, &repo_root.to_string_lossy());
+    let args = build_ssh_key_install_args(env, check_mode, api_base, &repo_root.to_string_lossy());
 
     let audit_actor = crate::cmd::audit::actor_handle(profile);
     let audit_env = env;
@@ -5644,7 +5660,10 @@ async fn provision_netbird_native(
     // onboard-intake-form.json and `netbird_setup_key_usage_limit_default` in
     // operator-onboard.yml. Three implementations of one policy, in three
     // languages, with no shared source — if you change one, change all three.
-    let usage_limit = nb.usage_limit.unwrap_or(DEFAULT_SETUP_KEY_USAGE_LIMIT).max(1);
+    let usage_limit = nb
+        .usage_limit
+        .unwrap_or(DEFAULT_SETUP_KEY_USAGE_LIMIT)
+        .max(1);
     let key_type = if usage_limit > 1 {
         "reusable"
     } else {
@@ -5808,7 +5827,10 @@ async fn revoke_keys(
 ) {
     for k in keys_to_revoke_after_failure(minted) {
         match nbc.revoke_setup_key(k).await {
-            Ok(()) => eprintln!("revoked setup key `{}` ({}) minted by this failed run", k.name, k.id),
+            Ok(()) => eprintln!(
+                "revoked setup key `{}` ({}) minted by this failed run",
+                k.name, k.id
+            ),
             Err(e) => eprintln!(
                 "warning: could not revoke setup key `{}` ({}) minted by this failed run: {e}. \
                  It is valid and unheld — revoke it in NetBird.",
@@ -5830,21 +5852,29 @@ async fn revoke_minted_setup_keys(
     if keys_to_revoke_after_failure(&nb.minted).is_empty() {
         return;
     }
-    let Some(cfg) = native_netbird_config_for(env, profile) else { return };
+    let Some(cfg) = native_netbird_config_for(env, profile) else {
+        return;
+    };
     let token = std::env::var(cfg.token_env_var).unwrap_or_default();
     if token.trim().is_empty() {
         eprintln!(
             "warning: `{}` is unset, so the setup key(s) this failed run minted could not be \
              revoked: {}. Revoke them in NetBird.",
             cfg.token_env_var,
-            nb.minted.iter().map(|k| k.name.as_str()).collect::<Vec<_>>().join(", ")
+            nb.minted
+                .iter()
+                .map(|k| k.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         );
         return;
     }
     let nbc = match profile.netbird_client_for(env, nb.mgmt_url.clone(), token) {
         Ok(c) => c,
         Err(e) => {
-            eprintln!("warning: the setup keys this run minted are not revoked: NetBird client: {e}");
+            eprintln!(
+                "warning: the setup keys this run minted are not revoked: NetBird client: {e}"
+            );
             return;
         }
     };
@@ -5865,7 +5895,10 @@ fn setup_key_type(usage_limit: u32) -> &'static str {
 /// it distributes the primary handset nameserver group and sits in no ACL
 /// rule). Pure over the group list so the choice is unit-tested; a goatnet
 /// that has not switched handset DNS on mints exactly what it minted before.
-fn handset_group_suffixes(groups: &[panoscope_core::netbird::NbGroup], site_prefix: &str) -> Vec<String> {
+fn handset_group_suffixes(
+    groups: &[panoscope_core::netbird::NbGroup],
+    site_prefix: &str,
+) -> Vec<String> {
     let handset = format!("{site_prefix}-HANDSET");
     let mut out = vec!["OBSERVER".to_string()];
     if groups.iter().any(|g| g.name == handset && !g.id.is_empty()) {
@@ -6012,8 +6045,9 @@ async fn emit_reissue_audit(
     err: Option<String>,
 ) {
     let actor = crate::cmd::audit::actor_handle(profile);
-    let mut a = crate::cmd::audit::OperatorActionV1::new(&actor, "goat-cli", action, handle, env, outcome)
-        .with_args_digest(digest);
+    let mut a =
+        crate::cmd::audit::OperatorActionV1::new(&actor, "goat-cli", action, handle, env, outcome)
+            .with_args_digest(digest);
     if let Some(e) = err {
         a = a.with_error(e);
     }
@@ -6061,7 +6095,11 @@ impl ReissueDigest<'_> {
 /// because there is nothing to reissue.
 fn require_reissue_active(manifest: &OnboardManifest) -> anyhow::Result<()> {
     anyhow::ensure!(
-        !manifest.identity.status.trim().eq_ignore_ascii_case("revoked"),
+        !manifest
+            .identity
+            .status
+            .trim()
+            .eq_ignore_ascii_case("revoked"),
         "replacement refused: the operator manifest is revoked"
     );
     Ok(())
@@ -6176,7 +6214,16 @@ async fn reissue_handset_key_native(
     let fresh = match result {
         Ok(k) => k,
         Err(e) => {
-            emit_reissue_audit(profile, ACTION, handle, envname, "failed", &digest, Some(e.to_string())).await;
+            emit_reissue_audit(
+                profile,
+                ACTION,
+                handle,
+                envname,
+                "failed",
+                &digest,
+                Some(e.to_string()),
+            )
+            .await;
             return Err(e);
         }
     };
@@ -6209,7 +6256,9 @@ fn device_keys_of<'a>(
 ) -> Vec<&'a panoscope_core::netbird::SetupKeyMeta> {
     let mut out: Vec<_> = keys
         .iter()
-        .filter(|k| !k.name.ends_with(HANDSET_KEY_SUFFIX) && revoke_peer_matches(&k.name, handle, tag, env))
+        .filter(|k| {
+            !k.name.ends_with(HANDSET_KEY_SUFFIX) && revoke_peer_matches(&k.name, handle, tag, env)
+        })
         .collect();
     out.sort_by(|a, b| {
         key_name_date(strip_legacy_reissue_suffix(&a.name))
@@ -6245,7 +6294,8 @@ fn key_name_date(name: &str) -> &str {
 const LEGACY_ROSENPASS_REISSUE_SUFFIX: &str = "-rosenpass-reissue";
 
 fn strip_legacy_reissue_suffix(name: &str) -> &str {
-    name.strip_suffix(LEGACY_ROSENPASS_REISSUE_SUFFIX).unwrap_or(name)
+    name.strip_suffix(LEGACY_ROSENPASS_REISSUE_SUFFIX)
+        .unwrap_or(name)
 }
 
 /// A prior key name with its date replaced by `date` — how a reissue
@@ -6259,7 +6309,10 @@ fn redate_key_name(name: &str, date: &str) -> Option<String> {
     if old.is_empty() {
         return None;
     }
-    Some(format!("{}{date}", &canonical[..canonical.len() - old.len()]))
+    Some(format!(
+        "{}{date}",
+        &canonical[..canonical.len() - old.len()]
+    ))
 }
 
 /// `goat admin onboard <handle> --reissue-device-key [--uses N]`: mint a fresh
@@ -6323,16 +6376,25 @@ async fn reissue_device_key_native(
         Some((path, m)) => {
             let nb = &m.netbird;
             let tag = m.org.short_tag.trim().to_string();
-            let ids = panoscope_core::netbird::resolve_group_ids(&groups, cfg.site_prefix, &nb.auto_groups)
-                .map_err(|missing| {
-                    anyhow::anyhow!("NetBird: group(s) not found on `{envname}`: {}", missing.join(", "))
-                })?;
+            let ids = panoscope_core::netbird::resolve_group_ids(
+                &groups,
+                cfg.site_prefix,
+                &nb.auto_groups,
+            )
+            .map_err(|missing| {
+                anyhow::anyhow!(
+                    "NetBird: group(s) not found on `{envname}`: {}",
+                    missing.join(", ")
+                )
+            })?;
             (
                 tag.clone(),
                 peername::mint(handle, &tag, envname, &date),
                 ids,
                 reissue_ttl_days(nb),
-                nb.usage_limit.unwrap_or(DEFAULT_SETUP_KEY_USAGE_LIMIT).max(1),
+                nb.usage_limit
+                    .unwrap_or(DEFAULT_SETUP_KEY_USAGE_LIMIT)
+                    .max(1),
                 format!("manifest {}", path.display()),
             )
         }
@@ -6438,7 +6500,16 @@ async fn reissue_device_key_native(
     let fresh = match result {
         Ok(k) => k,
         Err(e) => {
-            emit_reissue_audit(profile, ACTION, handle, envname, "failed", &digest, Some(e.to_string())).await;
+            emit_reissue_audit(
+                profile,
+                ACTION,
+                handle,
+                envname,
+                "failed",
+                &digest,
+                Some(e.to_string()),
+            )
+            .await;
             return Err(e);
         }
     };
@@ -6864,7 +6935,11 @@ fn reused_slot_identity_conflict(o: &OnboardedOrg, ory_identity_id: &str) -> Opt
          identity {ory_identity_id}; refusing to relink one person's slot to another. Check which \
          person owns handle `{}` before going further.",
         o.prefix,
-        if o.system_handle.is_empty() { &o.prefix } else { &o.system_handle }
+        if o.system_handle.is_empty() {
+            &o.prefix
+        } else {
+            &o.system_handle
+        }
     ))
 }
 
@@ -6890,7 +6965,10 @@ fn identity_resync_patch(
     let name = name.trim();
     let traits = existing.get("traits");
     if !name.is_empty() {
-        let cur = traits.and_then(|t| t.get("name")).and_then(|v| v.as_str()).unwrap_or("");
+        let cur = traits
+            .and_then(|t| t.get("name"))
+            .and_then(|v| v.as_str())
+            .unwrap_or("");
         if cur != name {
             ops.push(json!({"op": "add", "path": "/traits/name", "value": name}));
             changes.push(format!("traits.name: {cur:?} -> {name:?}"));
@@ -7565,7 +7643,10 @@ async fn revoke_operator_keys(
     if summary == "none" {
         eprintln!("  portal-key: no portal keys for {handle} — nothing to cut");
     }
-    Ok(OperatorKeyRevoke { summary, any_failed })
+    Ok(OperatorKeyRevoke {
+        summary,
+        any_failed,
+    })
 }
 
 /// Result of the SSH-key residual leg (R3.5), for the receipt + the any-failed gate.
@@ -7891,8 +7972,9 @@ async fn build_revoke_shared(
                     eprintln!("warning: NetBird list_peers failed ({e}) — peer-cut leg degraded");
                     Vec::new()
                 });
-                let keys = client.list_setup_keys().await
-                    .map_err(|e| format!("NetBird setup-key snapshot failed; cannot verify revocation: {e}"));
+                let keys = client.list_setup_keys().await.map_err(|e| {
+                    format!("NetBird setup-key snapshot failed; cannot verify revocation: {e}")
+                });
                 (Some(client), peers, keys)
             }
         }
@@ -8436,9 +8518,7 @@ async fn revoke_identity_through_ledger(dsn: &str, id: &str, actor: &str) -> any
     let work = async {
         let (client, connection) = tokio_postgres::connect(dsn, tokio_postgres::NoTls)
             .await
-            .map_err(|e| {
-                anyhow::anyhow!("Kratos revoker: connect to this site's database: {e}")
-            })?;
+            .map_err(|e| anyhow::anyhow!("Kratos revoker: connect to this site's database: {e}"))?;
         let driver = tokio::spawn(connection);
         let row = client
             .query_one(
@@ -8555,7 +8635,11 @@ fn record_revoke_target(directory: &Path, id: &str) -> anyhow::Result<()> {
         Err(e) => return Err(e.into()),
     }
     // Retrying a completed-but-unsynced write also establishes durability.
-    std::fs::OpenOptions::new().read(true).write(true).open(&path)?.sync_all()?;
+    std::fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(&path)?
+        .sync_all()?;
     #[cfg(unix)]
     for parent in directory.ancestors().take(3) {
         std::fs::File::open(parent)?.sync_all()?;
@@ -9998,9 +10082,7 @@ async fn client_onboard(
     }
 
     let ca_id = args.ca_id.ok_or_else(|| {
-        anyhow::anyhow!(
-            "--ca-id (or $GOAT_DEV_CA_ID) is required (e.g. dev-goat-ca-2026-04-20)"
-        )
+        anyhow::anyhow!("--ca-id (or $GOAT_DEV_CA_ID) is required (e.g. dev-goat-ca-2026-04-20)")
     })?;
 
     let out_dir = repo_root.join("ops/devices/out");
@@ -10253,7 +10335,9 @@ mod tests {
             ]
         );
         // Unknown org -> empty (caller treats as "nothing to revoke").
-        assert!(resolve_org_members(dir.path(), "nope", Some("zagros")).unwrap().is_empty());
+        assert!(resolve_org_members(dir.path(), "nope", Some("zagros"))
+            .unwrap()
+            .is_empty());
     }
 
     // --- console proposal offboard leg (revoke_console_proposal) -----------------
@@ -10953,13 +11037,17 @@ mod tests {
         // person the token belongs to and answers with the roster handle.
         Mock::given(method("POST"))
             .and(path("/api/onboard/operator-keys"))
-            .and(body_partial_json(serde_json::json!({ "handle": "", "reason": "first key" })))
-            .respond_with(ResponseTemplate::new(200).set_body_string(
-                serde_json::json!({
-                    "id": "r1", "handle": "bennett", "status": "requested", "env": "zagros"
-                })
-                .to_string(),
+            .and(body_partial_json(
+                serde_json::json!({ "handle": "", "reason": "first key" }),
             ))
+            .respond_with(
+                ResponseTemplate::new(200).set_body_string(
+                    serde_json::json!({
+                        "id": "r1", "handle": "bennett", "status": "requested", "env": "zagros"
+                    })
+                    .to_string(),
+                ),
+            )
             .expect(1)
             .mount(&server)
             .await;
@@ -11065,7 +11153,10 @@ mod tests {
         .await
         .unwrap_err();
         let hint = not_admin_hint(&err);
-        assert!(hint.contains("Which operator-key verbs take which token"), "{hint}");
+        assert!(
+            hint.contains("Which operator-key verbs take which token"),
+            "{hint}"
+        );
         assert!(hint.contains("request (no handle), collect <id>"), "{hint}");
     }
 
@@ -11610,9 +11701,12 @@ mod tests {
         assert_eq!(args[3], "local");
         assert_eq!(args[4], "operator-ssh-key-install.yml");
         assert!(args.iter().any(|a| a == "onboard_env=zagros-prod"));
-        assert!(args.iter().any(|a| a == "onboard_api_base=https://onboard.example"));
+        assert!(args
+            .iter()
+            .any(|a| a == "onboard_api_base=https://onboard.example"));
         assert!(
-            args.iter().any(|a| a == r#"{"onboard_runner_repo":"/repo"}"#),
+            args.iter()
+                .any(|a| a == r#"{"onboard_runner_repo":"/repo"}"#),
             "manifest root must point at the local checkout, not the mgmt-host default",
         );
         assert!(
@@ -11738,7 +11832,10 @@ mod tests {
             any_failed,
         };
         assert!(outcome(true).should_fail(false));
-        assert!(!outcome(true).should_fail(true), "a dry run attempted nothing");
+        assert!(
+            !outcome(true).should_fail(true),
+            "a dry run attempted nothing"
+        );
         assert!(!outcome(false).should_fail(false));
         assert!(!outcome(false).should_fail(true));
     }
@@ -11810,8 +11907,17 @@ mod tests {
             op: AdminCmd,
         }
         let cli = TestCli::try_parse_from([
-            "goat", "offboard", "alice", "--goatnet", "g1", "--apply", "--reason", "left-service",
-            "--confirmed-by", "bob", "--finish",
+            "goat",
+            "offboard",
+            "alice",
+            "--goatnet",
+            "g1",
+            "--apply",
+            "--reason",
+            "left-service",
+            "--confirmed-by",
+            "bob",
+            "--finish",
         ])
         .unwrap();
         let AdminCmd::Offboard { repo_root, args } = cli.op else {
@@ -11820,21 +11926,48 @@ mod tests {
         assert!(repo_root.is_none());
         assert_eq!(
             args,
-            ["alice", "--goatnet", "g1", "--apply", "--reason", "left-service", "--confirmed-by", "bob", "--finish"]
+            [
+                "alice",
+                "--goatnet",
+                "g1",
+                "--apply",
+                "--reason",
+                "left-service",
+                "--confirmed-by",
+                "bob",
+                "--finish"
+            ]
         );
-        assert!(TestCli::try_parse_from(["goat", "offboard"]).is_err(), "the subject is required");
+        assert!(
+            TestCli::try_parse_from(["goat", "offboard"]).is_err(),
+            "the subject is required"
+        );
     }
 
     #[test]
     fn offboard_runs_the_checkouts_driver_from_its_root() {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("ops/scripts")).unwrap();
-        std::fs::write(dir.path().join("ops/scripts/offboard.sh"), "#!/usr/bin/env bash\n").unwrap();
-        let args = vec!["alice".to_string(), "--transition".to_string(), "developer".to_string()];
+        std::fs::write(
+            dir.path().join("ops/scripts/offboard.sh"),
+            "#!/usr/bin/env bash\n",
+        )
+        .unwrap();
+        let args = vec![
+            "alice".to_string(),
+            "--transition".to_string(),
+            "developer".to_string(),
+        ];
         let cmd = offboard_command(dir.path(), &args).unwrap();
         assert_eq!(cmd.get_program(), "bash");
-        let argv: Vec<_> = cmd.get_args().map(|a| a.to_string_lossy().into_owned()).collect();
-        assert_eq!(argv[0], dir.path().join("ops/scripts/offboard.sh").to_string_lossy());
+        let argv: Vec<_> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            argv[0],
+            dir.path().join("ops/scripts/offboard.sh").to_string_lossy()
+        );
         assert_eq!(&argv[1..], ["alice", "--transition", "developer"]);
         assert_eq!(cmd.get_current_dir(), Some(dir.path()));
     }
@@ -11842,7 +11975,9 @@ mod tests {
     #[test]
     fn offboard_outside_a_checkout_says_how_to_fix_it() {
         let dir = tempfile::tempdir().unwrap();
-        let err = offboard_command(dir.path(), &["alice".to_string()]).unwrap_err().to_string();
+        let err = offboard_command(dir.path(), &["alice".to_string()])
+            .unwrap_err()
+            .to_string();
         assert!(err.contains("offboard.sh not found"), "{err}");
         assert!(err.contains("--repo-root"), "{err}");
     }
@@ -12240,8 +12375,13 @@ collab: { enabled: false }\n",
             std::fs::write(&manifest_path, serde_yaml::to_string(&manifest).unwrap()).unwrap();
             // Isolate the two mesh cuts: no Kratos call, but a durable target
             // from an earlier attempt still requires a verified account cut.
-            let targets =
-                revoke_target_directory(&ctx.profile, "zagros", "alice", "alice@example.test", None);
+            let targets = revoke_target_directory(
+                &ctx.profile,
+                "zagros",
+                "alice",
+                "alice@example.test",
+                None,
+            );
             record_revoke_target(&targets, "00000000-0000-4000-8000-000000000001").unwrap();
             let shared = RevokeShared {
                 portal: ctx.profile.portal_client().unwrap(),
@@ -12740,7 +12880,10 @@ collab: { enabled: false }\n",
     #[test]
     fn onboarded_org_reused_and_identity_default_off() {
         let o = sample_onboarded();
-        assert!(!o.reused, "a portal that never sends `reused` means a fresh slot");
+        assert!(
+            !o.reused,
+            "a portal that never sends `reused` means a fresh slot"
+        );
         assert!(o.identity_id.is_empty());
         let r: OnboardedOrg = serde_json::from_str(
             r#"{"prefix":"a","api_key":"","bundle_url":"","reused":true,"identity_id":"id-1"}"#,
@@ -12805,11 +12948,8 @@ collab: { enabled: false }\n",
                        "org": {"short_tag": "org131x", "display_name": "SVN CRC"}},
             "metadata_public": null
         });
-        let (ops, changes) = identity_resync_patch(
-            &existing,
-            "Second Person",
-            &org("org123x", "org123x"),
-        );
+        let (ops, changes) =
+            identity_resync_patch(&existing, "Second Person", &org("org123x", "org123x"));
         assert_eq!(ops.len(), 1, "{ops:?}");
         assert_eq!(ops[0]["path"], "/traits/org");
         assert_eq!(ops[0]["value"]["short_tag"], "org123x");
@@ -13024,13 +13164,17 @@ ory_ssh_user = "operator"
 "#,
         );
         let env = Some("newnet");
-        assert!(native_router_endpoint(env).is_none(), "precondition: table has no row");
+        assert!(
+            native_router_endpoint(env).is_none(),
+            "precondition: table has no row"
+        );
 
         assert_eq!(
             native_router_endpoint_for(env, &p).as_deref(),
             Some("tls/zenoh.newnet.example:7447")
         );
-        let nb = native_netbird_config_for(env, &p).expect("profile alone must satisfy the mesh leg");
+        let nb =
+            native_netbird_config_for(env, &p).expect("profile alone must satisfy the mesh leg");
         assert_eq!(nb.mgmt_url, "https://netbird.newnet.example");
         assert_eq!(nb.token_env_var, "NEWNET_NB_API_TOKEN");
         assert_eq!(nb.site_prefix, "NEWNET");
@@ -13062,16 +13206,34 @@ ory_ssh_user = "operator"
             ("netbird_rosenpass = \"true\"\n", true),
         ] {
             let (_td, p) = profile_with(&format!("{base}{extra}"));
-            assert_eq!(native_netbird_config_for(Some("zagros"), &p).unwrap().rosenpass, on, "{extra:?}");
+            assert_eq!(
+                native_netbird_config_for(Some("zagros"), &p)
+                    .unwrap()
+                    .rosenpass,
+                on,
+                "{extra:?}"
+            );
         }
     }
 
     #[test]
     fn audit_goatnet_never_names_a_goatnet_nobody_chose() {
         let (_td, p) = profile_with("portal_endpoint = \"http://portal:8090\"\n");
-        assert_eq!(audit_goatnet(Some("zagros-prod"), &p), "zagros-prod", "--env wins");
-        assert_eq!(audit_goatnet(None, &p), "default", "falls back to the CONTEXT");
-        assert_eq!(audit_goatnet(Some("  "), &p), "default", "blank is not a goatnet");
+        assert_eq!(
+            audit_goatnet(Some("zagros-prod"), &p),
+            "zagros-prod",
+            "--env wins"
+        );
+        assert_eq!(
+            audit_goatnet(None, &p),
+            "default",
+            "falls back to the CONTEXT"
+        );
+        assert_eq!(
+            audit_goatnet(Some("  "), &p),
+            "default",
+            "blank is not a goatnet"
+        );
         assert_ne!(audit_goatnet(None, &p), "nova", "never a hardcoded goatnet");
     }
 
@@ -13191,11 +13353,20 @@ ory_ssh_user = "operator"
         // Serialised with the other env-var tests by construction.
         let prev = std::env::var("GOAT_OPERATOR_HANDLE").ok();
         std::env::set_var("GOAT_OPERATOR_HANDLE", "onboard-runner-zagros-dev");
-        assert!(driven_by_onboard_runner(), "the runner must clear the enroll fence");
+        assert!(
+            driven_by_onboard_runner(),
+            "the runner must clear the enroll fence"
+        );
         std::env::set_var("GOAT_OPERATOR_HANDLE", "person-900@example.org");
-        assert!(!driven_by_onboard_runner(), "a person must NOT clear the enroll fence");
+        assert!(
+            !driven_by_onboard_runner(),
+            "a person must NOT clear the enroll fence"
+        );
         std::env::remove_var("GOAT_OPERATOR_HANDLE");
-        assert!(!driven_by_onboard_runner(), "an unset handle must NOT clear the fence");
+        assert!(
+            !driven_by_onboard_runner(),
+            "an unset handle must NOT clear the fence"
+        );
         match prev {
             Some(v) => std::env::set_var("GOAT_OPERATOR_HANDLE", v),
             None => std::env::remove_var("GOAT_OPERATOR_HANDLE"),
@@ -13237,7 +13408,11 @@ ory_ssh_user = "operator"
         // Rosenpass is off on every live goatnet, matching each
         // goatnet's rosenpass_enabled; unknown env → None; no env → None.
         assert!(!native_netbird_config(Some("zagros")).unwrap().rosenpass);
-        assert!(!native_netbird_config(Some("zagros-prod")).unwrap().rosenpass);
+        assert!(
+            !native_netbird_config(Some("zagros-prod"))
+                .unwrap()
+                .rosenpass
+        );
         assert!(native_netbird_config(None).is_none());
         assert!(native_netbird_config(Some("vega")).is_none());
     }
@@ -13304,7 +13479,9 @@ ory_ssh_user = "operator"
             minted: Vec::new(),
         };
         let sec = render_netbird_section(Some(&nb));
-        assert!(sec.contains("sudo netbird up --management-url https://netbird.zagros.example --setup-key K-OFF-1"));
+        assert!(sec.contains(
+            "sudo netbird up --management-url https://netbird.zagros.example --setup-key K-OFF-1"
+        ));
         assert!(!sec.contains("--enable-rosenpass"));
         assert!(!sec.contains("Rosenpass"));
     }
@@ -13446,9 +13623,15 @@ ory_ssh_user = "operator"
         assert_eq!(v["metadata_public"]["groups"][0], "ZAGROS-OPERATOR");
         assert_eq!(v["metadata_public"]["org"]["short_tag"], "acme");
         assert_eq!(v["metadata_public"]["org"]["display_name"], "Acme Corp");
-        assert!(v["traits"].get("groups").is_none(), "groups must not be in traits");
+        assert!(
+            v["traits"].get("groups").is_none(),
+            "groups must not be in traits"
+        );
         assert_eq!(v["credentials"]["password"]["config"]["password"], "pw-123");
-        assert_eq!(v["verifiable_addresses"][0]["value"], "person-52@example.org");
+        assert_eq!(
+            v["verifiable_addresses"][0]["value"],
+            "person-52@example.org"
+        );
         assert_eq!(v["recovery_addresses"][0]["value"], "person-52@example.org");
         // `aff` is omitted when the caller passes None (Phase D gate off).
         assert!(v["metadata_public"].get("aff").is_none());
@@ -13487,7 +13670,8 @@ ory_ssh_user = "operator"
         assert_eq!(v["metadata_public"]["aff"]["nation"], "POL");
         // Gate on but empty kind → still omitted (no half-formed claim).
         let empty = MfAffiliation::default();
-        let raw2 = build_identity_body("person-138@example.org", "X", &[], &org, Some(&empty), None);
+        let raw2 =
+            build_identity_body("person-138@example.org", "X", &[], &org, Some(&empty), None);
         let v2: serde_json::Value = serde_json::from_str(&raw2).unwrap();
         assert!(v2["metadata_public"].get("aff").is_none());
     }
@@ -13685,10 +13869,12 @@ ory_ssh_user = "operator"
             "notrial",
             "identity: {handle: notrial}\nzenoh: {enabled: true}\n",
         );
-        assert!(native_eligibility(Some(td.path()), "notrial", Some("zagros"))
-            .unwrap()
-            .unwrap()
-            .contains("no zenoh.trial.org"));
+        assert!(
+            native_eligibility(Some(td.path()), "notrial", Some("zagros"))
+                .unwrap()
+                .unwrap()
+                .contains("no zenoh.trial.org")
+        );
         // missing manifest → Err (caller falls back to Ansible).
         assert!(native_eligibility(Some(td.path()), "ghost", Some("zagros")).is_err());
     }
@@ -13716,8 +13902,14 @@ ory_ssh_user = "operator"
             ..Default::default()
         };
         let err = check_ttl_override(&bare).unwrap_err().to_string();
-        assert!(err.contains("ttl_reason"), "the refusal must name the field: {err}");
-        assert!(err.contains("90"), "the refusal must quote what was asked: {err}");
+        assert!(
+            err.contains("ttl_reason"),
+            "the refusal must name the field: {err}"
+        );
+        assert!(
+            err.contains("90"),
+            "the refusal must quote what was asked: {err}"
+        );
 
         // A reason passes.
         let justified = MfNetbird {
@@ -13736,7 +13928,10 @@ ory_ssh_user = "operator"
             ttl_reason: Some("n/a".into()),
             ..Default::default()
         };
-        assert!(check_ttl_override(&hollow).is_err(), "a non-answer must not pass");
+        assert!(
+            check_ttl_override(&hollow).is_err(),
+            "a non-answer must not pass"
+        );
 
         // At or under the default needs no justification — TIGHTENING a
         // credential is never something anyone should have to argue for.
@@ -13746,11 +13941,17 @@ ory_ssh_user = "operator"
                 ttl_days: Some(days),
                 ..Default::default()
             };
-            assert!(check_ttl_override(&tight).is_ok(), "{days}d must pass unjustified");
+            assert!(
+                check_ttl_override(&tight).is_ok(),
+                "{days}d must pass unjustified"
+            );
         }
 
         // An omitted ttl_days takes the default and is never questioned.
-        let silent = MfNetbird { role: "peer".into(), ..Default::default() };
+        let silent = MfNetbird {
+            role: "peer".into(),
+            ..Default::default()
+        };
         assert!(check_ttl_override(&silent).is_ok());
     }
 
@@ -13766,7 +13967,10 @@ ory_ssh_user = "operator"
             ttl_days: Some(90),
             ..Default::default()
         };
-        assert!(check_ttl_override(&legacy).is_err(), "the mint still refuses it");
+        assert!(
+            check_ttl_override(&legacy).is_err(),
+            "the mint still refuses it"
+        );
         assert_eq!(reissue_ttl_days(&legacy), 7);
 
         let hollow = MfNetbird {
@@ -13808,7 +14012,10 @@ ory_ssh_user = "operator"
             assert_eq!(reissue_ttl_days(&tight), days, "{days}d is kept as asked");
         }
 
-        let silent = MfNetbird { role: "peer".into(), ..Default::default() };
+        let silent = MfNetbird {
+            role: "peer".into(),
+            ..Default::default()
+        };
         assert_eq!(reissue_ttl_days(&silent), 7);
     }
 
@@ -13846,13 +14053,23 @@ ory_ssh_user = "operator"
             name: String::new(),
             state: "valid".into(),
         };
-        let m = minted_key_meta(&echoed, "peer-x-zagros-2026-10-05", &["g1".into(), "g2".into()]);
+        let m = minted_key_meta(
+            &echoed,
+            "peer-x-zagros-2026-10-05",
+            &["g1".into(), "g2".into()],
+        );
         assert_eq!(m.id, "abc");
         assert_eq!(m.name, "peer-x-zagros-2026-10-05");
         assert_eq!(m.auto_groups, vec!["g1".to_string(), "g2".to_string()]);
         assert!(!m.revoked);
-        let named = panoscope_core::netbird::SetupKeyResult { name: "from-netbird".into(), ..echoed };
-        assert_eq!(minted_key_meta(&named, "requested", &[]).name, "from-netbird");
+        let named = panoscope_core::netbird::SetupKeyResult {
+            name: "from-netbird".into(),
+            ..echoed
+        };
+        assert_eq!(
+            minted_key_meta(&named, "requested", &[]).name,
+            "from-netbird"
+        );
     }
 
     #[test]
@@ -13911,10 +14128,7 @@ netbird:
 
     #[test]
     fn native_router_endpoint_known_and_unknown() {
-        assert_eq!(
-            native_router_endpoint(None),
-            None
-        );
+        assert_eq!(native_router_endpoint(None), None);
         assert!(native_router_endpoint(Some("zagros"))
             .unwrap()
             .contains("zagros.example"));
@@ -14391,7 +14605,10 @@ mod handset_key_tests {
             ..Default::default()
         };
         let without = vec![g("ZAGROS-OBSERVER", "g1"), g("ZAGROS-DEVELOPER", "g2")];
-        assert_eq!(super::handset_group_suffixes(&without, "ZAGROS"), vec!["OBSERVER"]);
+        assert_eq!(
+            super::handset_group_suffixes(&without, "ZAGROS"),
+            vec!["OBSERVER"]
+        );
         let with = vec![g("ZAGROS-OBSERVER", "g1"), g("ZAGROS-HANDSET", "g3")];
         assert_eq!(
             super::handset_group_suffixes(&with, "ZAGROS"),
@@ -14399,7 +14616,10 @@ mod handset_key_tests {
         );
         // Another goatnet's HANDSET group does not count, nor does an id-less row.
         let foreign = vec![g("ZAGROS-PROD-HANDSET", "g9"), g("ZAGROS-HANDSET", "")];
-        assert_eq!(super::handset_group_suffixes(&foreign, "ZAGROS"), vec!["OBSERVER"]);
+        assert_eq!(
+            super::handset_group_suffixes(&foreign, "ZAGROS"),
+            vec!["OBSERVER"]
+        );
     }
 
     use super::*;
@@ -14418,7 +14638,10 @@ mod handset_key_tests {
         let without: OnboardManifest =
             serde_yaml::from_str("netbird:\n  enabled: true\n  usage_limit: 3\n").unwrap();
         assert_eq!(without.netbird.handset_limit, None);
-        assert_eq!(DEFAULT_HANDSET_LIMIT, 0, "for 1.0 the default handset limit is 0");
+        assert_eq!(
+            DEFAULT_HANDSET_LIMIT, 0,
+            "for 1.0 the default handset limit is 0"
+        );
         assert_eq!(
             effective_handset_limit(&without.netbird),
             0,
@@ -14498,7 +14721,10 @@ mod handset_key_tests {
             .into_iter()
             .map(|k| k.name.as_str())
             .collect();
-        assert_eq!(picked, vec!["peer-ana-lopez-acme-zagros-2026-09-01-handset"]);
+        assert_eq!(
+            picked,
+            vec!["peer-ana-lopez-acme-zagros-2026-09-01-handset"]
+        );
     }
 
     #[test]
@@ -14514,7 +14740,7 @@ mod handset_key_tests {
             mk("peer-user239x-zagros-2026-09-09", false),
             mk("peer-user239x-zagros-2026-08-01", true),
             mk("peer-user239x-zagros-2026-09-09-handset", false), // phone: no
-            mk("peer-sandeep-zagros-2026-09-20", false),                  // other person: no
+            mk("peer-sandeep-zagros-2026-09-20", false),          // other person: no
         ];
         // (No other-goatnet case: each management server lists only its own
         // keys, so `env` narrows the name, not the source.)
@@ -14524,7 +14750,10 @@ mod handset_key_tests {
             .collect();
         assert_eq!(
             picked,
-            vec!["peer-user239x-zagros-2026-08-01", "peer-user239x-zagros-2026-09-09"],
+            vec![
+                "peer-user239x-zagros-2026-08-01",
+                "peer-user239x-zagros-2026-09-09"
+            ],
             "oldest first, so .last() is the grant the person holds now"
         );
         // The handle "sandeep" never picks up "user239x".
@@ -14562,7 +14791,10 @@ mod handset_key_tests {
                 mk(newest, "current-grant"),
                 mk(oldest, "old-grant"),
                 mk("peer-ana-lopez-zagros-2026-09-21-handset", "phone-grant"),
-                mk("peer-ana-zagros-2026-09-21-rosenpass-reissue", "foreign-grant"),
+                mk(
+                    "peer-ana-zagros-2026-09-21-rosenpass-reissue",
+                    "foreign-grant",
+                ),
             ];
             let prior = device_keys_of(&keys, "ana-lopez", "", "zagros");
             assert_eq!(prior.len(), 2);
@@ -14583,8 +14815,15 @@ mod handset_key_tests {
             Some("peer-ana-lopez-acme-zagros-2026-09-22")
         );
         assert_eq!(redate_key_name("peer-ana-zagros", "2026-09-22"), None);
-        assert_eq!(redate_key_name("peer-ana-zagros-2026-09-01-handset", "2026-09-22"), None);
-        assert_eq!(key_name_date("2026-09-01"), "", "a bare date is not a key name");
+        assert_eq!(
+            redate_key_name("peer-ana-zagros-2026-09-01-handset", "2026-09-22"),
+            None
+        );
+        assert_eq!(
+            key_name_date("2026-09-01"),
+            "",
+            "a bare date is not a key name"
+        );
     }
 
     #[test]
@@ -14599,7 +14838,10 @@ mod handset_key_tests {
                 "peer-ana-lopez-acme-zagros-2026-09-22",
             ),
         ] {
-            assert_eq!(redate_key_name(name, "2026-09-22").as_deref(), Some(expected));
+            assert_eq!(
+                redate_key_name(name, "2026-09-22").as_deref(),
+                Some(expected)
+            );
         }
     }
 
@@ -14622,7 +14864,10 @@ mod handset_key_tests {
 
     #[test]
     fn reissue_audit_digest_names_key_and_requester_never_the_secret() {
-        let groups = ["ZAGROS-DEVELOPER".to_string(), "ZAGROS-OBSERVER".to_string()];
+        let groups = [
+            "ZAGROS-DEVELOPER".to_string(),
+            "ZAGROS-OBSERVER".to_string(),
+        ];
         let d = ReissueDigest {
             kind: "device",
             handle: "user239x",
@@ -14693,7 +14938,9 @@ mod reissue_offboard_tests {
         }
         let prior = "peer-fixture-zagros-2026-09-01";
         let fallback = super::redate_key_name(prior, "2026-10-11").unwrap();
-        assert!(super::revoke_peer_matches(&fallback, "fixture", "", "zagros"));
+        assert!(super::revoke_peer_matches(
+            &fallback, "fixture", "", "zagros"
+        ));
     }
 }
 
@@ -14706,7 +14953,11 @@ mod queue_ls_completer {
         use wiremock::{Mock, MockServer, ResponseTemplate};
         for (status, email, expected_status) in [
             (None, Some("person+tag&other=#@example.test"), None),
-            (Some("archived"), Some("person@example.test"), Some("archived")),
+            (
+                Some("archived"),
+                Some("person@example.test"),
+                Some("archived"),
+            ),
             (None, None, Some("sponsor_approved")),
         ] {
             let server = MockServer::start().await;
@@ -14717,15 +14968,21 @@ mod queue_ls_completer {
                 .mount(&server)
                 .await;
             let portal = panoscope_core::portal::PortalClient::new(server.uri(), "k".into());
-            super::run_queue(&portal, super::QueueAction::Ls {
-                status: status.map(str::to_string),
-                env: None,
-                email: email.map(str::to_string),
-                json: true,
-            }).await.unwrap();
+            super::run_queue(
+                &portal,
+                super::QueueAction::Ls {
+                    status: status.map(str::to_string),
+                    env: None,
+                    email: email.map(str::to_string),
+                    json: true,
+                },
+            )
+            .await
+            .unwrap();
             let requests = server.received_requests().await.unwrap();
             assert_eq!(requests.len(), 1);
-            let pairs: std::collections::HashMap<_, _> = requests[0].url.query_pairs().into_owned().collect();
+            let pairs: std::collections::HashMap<_, _> =
+                requests[0].url.query_pairs().into_owned().collect();
             assert_eq!(pairs.get("status").map(String::as_str), expected_status);
             assert_eq!(pairs.get("email").map(String::as_str), email);
             server.verify().await;
