@@ -58,7 +58,10 @@ impl Labeled {
 /// lowercase hex characters. An alias can never take this shape (portal
 /// `ValidAlias` rejects it), so shape alone classifies a token.
 pub fn is_anchor_shaped(token: &str) -> bool {
-    token.len() == 32 && token.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    token.len() == 32
+        && token
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
 /// The slot anchor a fabric leaf's Subject CN names (GHSA-rr3p). The portal
@@ -533,7 +536,11 @@ mod tests {
             "attest/schema/v1",
             "system/legacy/v1",
         ] {
-            assert_eq!(reg.resolve_key(key).unwrap(), key, "reserved root refused: {key}");
+            assert_eq!(
+                reg.resolve_key(key).unwrap(),
+                key,
+                "reserved root refused: {key}"
+            );
         }
         // Still fail-closed for anything that is NOT reserved and NOT known:
         // a typo must not become a phantom write prefix.
@@ -640,25 +647,40 @@ mod tests {
 
     fn reg() -> AliasRegistry {
         AliasRegistry::from_rows([
-            AliasRow { slot_id: ANCHOR.to_string(), alias: "maintainer-operator".into() },
-            AliasRow { slot_id: "0405fc463154cb88502bc25fa9f0989a".into(), alias: "glass-display".into() },
+            AliasRow {
+                slot_id: ANCHOR.to_string(),
+                alias: "maintainer-operator".into(),
+            },
+            AliasRow {
+                slot_id: "0405fc463154cb88502bc25fa9f0989a".into(),
+                alias: "glass-display".into(),
+            },
         ])
     }
 
     #[test]
     fn strip_anchor_slot_pool_key() {
-        assert_eq!(strip_anchor(&format!("{ANCHOR}/tarsier/obs/v1")), "tarsier/obs/v1");
+        assert_eq!(
+            strip_anchor(&format!("{ANCHOR}/tarsier/obs/v1")),
+            "tarsier/obs/v1"
+        );
         // Per-vendor key: untouched.
         assert_eq!(strip_anchor("tarsier/obs/v1"), "tarsier/obs/v1");
         // Bare anchor: empty taxonomy.
         assert_eq!(strip_anchor(ANCHOR), "");
         // Non-anchor first segment of anchor-ish length stays.
-        assert_eq!(strip_anchor("ops/fabric/health/site-a"), "ops/fabric/health/site-a");
+        assert_eq!(
+            strip_anchor("ops/fabric/health/site-a"),
+            "ops/fabric/health/site-a"
+        );
     }
 
     #[test]
     fn vendor_segment_both_flavours() {
-        assert_eq!(vendor_segment(&format!("{ANCHOR}/tarsier/bravo-fob/contacts/v1")), "tarsier");
+        assert_eq!(
+            vendor_segment(&format!("{ANCHOR}/tarsier/bravo-fob/contacts/v1")),
+            "tarsier"
+        );
         assert_eq!(vendor_segment("tarsier/bravo-fob/contacts/v1"), "tarsier");
         assert_eq!(vendor_segment(ANCHOR), "");
         assert_eq!(vendor_segment("ops/fabric/health"), "ops");
@@ -709,7 +731,10 @@ mod tests {
     #[test]
     fn resolve_uuid_passthrough() {
         // A UUID-shaped token resolves to itself even with an empty registry.
-        assert_eq!(AliasRegistry::empty().resolve_input(ANCHOR).unwrap(), ANCHOR);
+        assert_eq!(
+            AliasRegistry::empty().resolve_input(ANCHOR).unwrap(),
+            ANCHOR
+        );
     }
 
     #[test]
@@ -757,7 +782,10 @@ mod tests {
             format!("{ANCHOR}/obs/v1")
         );
         // Output: UUID leading segment → alias, taxonomy untouched.
-        assert_eq!(r.render_key(&format!("{ANCHOR}/obs/v1")), "maintainer-operator/obs/v1");
+        assert_eq!(
+            r.render_key(&format!("{ANCHOR}/obs/v1")),
+            "maintainer-operator/obs/v1"
+        );
         // A bare token (no slash) round-trips too.
         assert_eq!(r.resolve_key("maintainer-operator").unwrap(), ANCHOR);
     }

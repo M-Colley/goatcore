@@ -47,7 +47,9 @@ pub struct RequiredBy {
 impl PortSet {
     /// This set's arm for a protocol, if it has one.
     pub fn arm(&self, protocol: &str) -> Option<&Arm> {
-        self.members.iter().find(|m| m.protocol.eq_ignore_ascii_case(protocol))
+        self.members
+            .iter()
+            .find(|m| m.protocol.eq_ignore_ascii_case(protocol))
     }
 }
 
@@ -74,13 +76,13 @@ impl Vocabulary {
                 // vocabulary where two names claim one shape. A rendering
                 // surface must not fail closed on a registry defect it did
                 // not cause — it shows what it can and stays up.
-                by_shape.insert(
-                    (arm.protocol.to_lowercase(), arm.ports.clone()),
-                    i,
-                );
+                by_shape.insert((arm.protocol.to_lowercase(), arm.ports.clone()), i);
             }
         }
-        Ok(Self { sets: doc.port_sets, by_shape })
+        Ok(Self {
+            sets: doc.port_sets,
+            by_shape,
+        })
     }
 
     pub fn all(&self) -> &[PortSet] {
@@ -107,7 +109,8 @@ impl Vocabulary {
         self.sets
             .iter()
             .filter(|s| {
-                s.arm(protocol).is_some_and(|a| a.ports.iter().any(|p| p == port))
+                s.arm(protocol)
+                    .is_some_and(|a| a.ports.iter().any(|p| p == port))
             })
             .min_by_key(|s| s.arm(protocol).map_or(usize::MAX, |a| a.ports.len()))
     }
@@ -194,8 +197,14 @@ impl IntentIndex {
 
 fn unquote(s: &str) -> String {
     let s = s.trim();
-    let s = s.strip_prefix('"').and_then(|r| r.strip_suffix('"')).unwrap_or(s);
-    let s = s.strip_prefix('\'').and_then(|r| r.strip_suffix('\'')).unwrap_or(s);
+    let s = s
+        .strip_prefix('"')
+        .and_then(|r| r.strip_suffix('"'))
+        .unwrap_or(s);
+    let s = s
+        .strip_prefix('\'')
+        .and_then(|r| r.strip_suffix('\''))
+        .unwrap_or(s);
     s.to_string()
 }
 

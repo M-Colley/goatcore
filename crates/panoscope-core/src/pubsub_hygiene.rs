@@ -106,7 +106,10 @@ fn families(stats: &[TopicStat]) -> Vec<Family<'_>> {
 
     let mut by_count: HashMap<usize, Vec<&TopicStat>> = HashMap::new();
     for s in stats {
-        by_count.entry(s.key.split('/').count()).or_default().push(s);
+        by_count
+            .entry(s.key.split('/').count())
+            .or_default()
+            .push(s);
     }
 
     let mut out: Vec<Family> = Vec::new();
@@ -165,9 +168,7 @@ fn looks_high_entropy(seg: &str) -> bool {
     if seg.len() < 16 {
         return false;
     }
-    let hexish = seg
-        .bytes()
-        .all(|c| c.is_ascii_hexdigit() || c == b'-');
+    let hexish = seg.bytes().all(|c| c.is_ascii_hexdigit() || c == b'-');
     hexish && seg.bytes().filter(|c| c.is_ascii_digit()).count() >= 4
 }
 
@@ -190,11 +191,7 @@ pub fn classify_publisher(stats: &[TopicStat]) -> PublisherHygiene {
         probe_selectors.push(fam.template.clone());
 
         let is_trailing_vary = fam.vary_pos + 1 == fam.seg_count;
-        let trailing_seg = fam
-            .template
-            .rsplit('/')
-            .next()
-            .unwrap_or("");
+        let trailing_seg = fam.template.rsplit('/').next().unwrap_or("");
 
         // version-after-entity: the entity axis is NOT last and a version-like
         // constant leaf trails it.
@@ -220,13 +217,7 @@ pub fn classify_publisher(stats: &[TopicStat]) -> PublisherHygiene {
         let sample_vary = fam
             .members
             .first()
-            .map(|m| {
-                m.key
-                    .split('/')
-                    .nth(fam.vary_pos)
-                    .unwrap_or("")
-                    .to_string()
-            })
+            .map(|m| m.key.split('/').nth(fam.vary_pos).unwrap_or("").to_string())
             .unwrap_or_default();
         if single_use && looks_high_entropy(&sample_vary) {
             findings.push(HygieneFinding {

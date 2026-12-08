@@ -185,10 +185,7 @@ impl TlsConfig {
 /// `connect_certificate` + `connect_private_key` paths are ignored and
 /// the server rejects the handshake with `CertificateRequired`.
 /// (Verified live .)
-pub fn apply_tls_to_zenoh_config(
-    config: &mut zenoh::Config,
-    tls: &TlsConfig,
-) -> Result<()> {
+pub fn apply_tls_to_zenoh_config(config: &mut zenoh::Config, tls: &TlsConfig) -> Result<()> {
     if !tls.enabled {
         return Ok(());
     }

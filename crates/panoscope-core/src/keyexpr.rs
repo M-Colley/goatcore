@@ -12,9 +12,7 @@ pub fn keyexprs_related(a: &str, b: &str) -> bool {
 }
 
 pub fn strip_wildcards(k: &str) -> String {
-    k.trim_end_matches("/**")
-        .trim_end_matches("/*")
-        .to_string()
+    k.trim_end_matches("/**").trim_end_matches("/*").to_string()
 }
 
 #[cfg(test)]

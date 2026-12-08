@@ -115,11 +115,7 @@ pub async fn query_presence(
     key_expr: &str,
     timeout: std::time::Duration,
 ) -> zenoh::Result<Vec<String>> {
-    let replies = session
-        .liveliness()
-        .get(key_expr)
-        .timeout(timeout)
-        .await?;
+    let replies = session.liveliness().get(key_expr).timeout(timeout).await?;
     let mut keys = Vec::new();
     while let Ok(reply) = replies.recv_async().await {
         if let Ok(sample) = reply.result() {

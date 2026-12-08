@@ -11,7 +11,10 @@ use sha2::{Digest, Sha256};
 use std::time::Duration;
 
 pub async fn fetch_replay_events(objects: &[PresignedObject]) -> Result<PresignedFetch> {
-    anyhow::ensure!(cfg!(test), "replay reads are gated pending owner governance");
+    anyhow::ensure!(
+        cfg!(test),
+        "replay reads are gated pending owner governance"
+    );
     let http = reqwest::Client::builder()
         .timeout(Duration::from_secs(60))
         .build()?;

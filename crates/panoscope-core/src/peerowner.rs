@@ -295,19 +295,31 @@ fn owner_from_value(name: &str, v: &serde_json::Value) -> PeerOwner {
         attribution,
         handle,
         org: s("org"),
-        person_name: person.and_then(|p| p.get("name")).and_then(|x| x.as_str()).map(String::from),
-        person_email: person.and_then(|p| p.get("email")).and_then(|x| x.as_str()).map(String::from),
+        person_name: person
+            .and_then(|p| p.get("name"))
+            .and_then(|x| x.as_str())
+            .map(String::from),
+        person_email: person
+            .and_then(|p| p.get("email"))
+            .and_then(|x| x.as_str())
+            .map(String::from),
         ory_identity_id: person
             .and_then(|p| p.get("ory_identity_id"))
             .and_then(|x| x.as_str())
             .map(String::from),
-        owner_disabled: person.and_then(|p| p.get("disabled")).and_then(|x| x.as_bool()),
+        owner_disabled: person
+            .and_then(|p| p.get("disabled"))
+            .and_then(|x| x.as_bool()),
         id_console_path: v
             .get("deep_links")
             .and_then(|d| d.get("id_console_user"))
             .and_then(|x| x.as_str())
             .map(String::from),
-        reason: if attribution == Attribution::Registry { None } else { s("reason") },
+        reason: if attribution == Attribution::Registry {
+            None
+        } else {
+            s("reason")
+        },
     }
 }
 
@@ -336,7 +348,10 @@ mod tests {
         assert_eq!(o.ory_identity_id.as_deref(), Some("abc-123"));
         assert_eq!(o.id_console_path.as_deref(), Some("/users/abc-123"));
         assert_eq!(o.label(), "the maintainer");
-        assert!(o.reason.is_none(), "a resolved owner carries no failure reason");
+        assert!(
+            o.reason.is_none(),
+            "a resolved owner carries no failure reason"
+        );
     }
 
     #[test]
@@ -356,7 +371,10 @@ mod tests {
         assert_eq!(o.org.as_deref(), Some("goat"));
         assert!(o.ory_identity_id.is_none());
         assert!(o.label().contains("unconfirmed"));
-        assert!(o.reason.is_some(), "an unresolved owner keeps the resolver's reason");
+        assert!(
+            o.reason.is_some(),
+            "an unresolved owner keeps the resolver's reason"
+        );
     }
 
     #[test]
@@ -426,7 +444,10 @@ mod tests {
         // If someone reintroduces a `notes` field on BatchResponse this stops
         // compiling or stops being the only thing read — either way it is seen.
         let json = serde_json::to_string(&parsed.peers).unwrap();
-        assert!(!json.contains("community-read"), "governance prose leaked into the peer map");
+        assert!(
+            !json.contains("community-read"),
+            "governance prose leaked into the peer map"
+        );
     }
 
     #[test]
@@ -442,7 +463,9 @@ mod tests {
 
     impl PeerOwner {
         fn explain_is_not_a_failure(&self) -> bool {
-            self.attribution.explain().contains("not onboarded through the operator path")
+            self.attribution
+                .explain()
+                .contains("not onboarded through the operator path")
         }
     }
 }
