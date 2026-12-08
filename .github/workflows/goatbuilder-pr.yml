@@ -102,6 +102,8 @@ on:
       - 'ops/scripts/test_external_service_finish.py'
       - 'ops/scripts/lifecycle-sweep.py'
       - 'ops/scripts/test_lifecycle_sweep.py'
+      - 'ops/scripts/join-readiness.py'
+      - 'ops/scripts/test_join_readiness.py'
       - 'ops/warrant/membership.py'
       - 'ops/scripts/mint-site-certs.sh'
       - 'ops/goatnets/cross-env-apply.sh'
@@ -465,6 +467,10 @@ jobs:
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}
         run: python3 -W error::ResourceWarning ops/scripts/test_lifecycle_sweep.py
+      - name: join-node phase 0 names the secrets the run looks up, each LUKS passphrase from the node's own groups and host_vars
+        if: env.FULL == 'true'
+        working-directory: ${{ github.workspace }}
+        run: python3 -W error::ResourceWarning ops/scripts/test_join_readiness.py
       - name: Phase 12's dependency graph is valid, and both avenues run it in waves
         if: env.FULL == 'true'
         working-directory: ${{ github.workspace }}

@@ -164,6 +164,9 @@ export FED_TEST_SIG_KEYS=""  # SECRET
 # ops/ansible/roles/pubsub-state-checkout/defaults/main.yml, ops/ansible/roles/pubsub-state-repo/defaults/main.yml …
 export FORGEJO_PUBSUB_TOKEN=""  # SECRET
 
+# ops/scripts/test_join_readiness.py
+export GAMMA_OBS_DISK_PASS=""  # SECRET
+
 # docs/design/ghcr-private-pull.md, ops/ansible/roles/docker-engine/tasks/main.yml …
 export GHCR_READ_TOKEN=""  # SECRET
 

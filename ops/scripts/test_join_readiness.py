@@ -67,6 +67,19 @@ ENV = {
     "CLOUDFLARE_API_TOKEN_X": "x", "GAMMA_A_LUKS_PASS": "x",
 }
 
+# A joining site's obs machine, in a group of its own that is not a child of the
+# site's group. Its line carries router_role=C, the site group's template would
+# build GAMMA_C_LUKS_PASS from it; its group declares its own variable, and its
+# host_vars entry reads it.
+OBS_INVENTORY = INVENTORY + "[gamma_obs_hosts]\ngamma-obs-01 ansible_host=192.0.2.40 router_role=C\n"
+OBS_VARS = "site_id: gamma\nluks_passphrase_envvar: GAMMA_OBS_A_LUKS_PASS\n"
+OBS_HOST_VARS = textwrap.dedent("""\
+    luks_installer_partitions:
+      - name: root
+        device: /dev/nvme0n1p3
+        passphrase: "{{ lookup('env', luks_passphrase_envvar) | default('', true) }}"
+    """)
+
 # A peer's disk facts: a 4 GiB slot WAL cap and 100 GiB free under PGDATA. The
 # run helper adds them to any fixture that does not state its own, so each test
 # states only what it is about; the GB-585 tests state them.
@@ -148,6 +161,48 @@ class ReadinessTest(unittest.TestCase):
         res = self.repo.run(env=env)
         self.assertEqual(codes(res), ["GB-501"])
         self.assertIn("GAMMA_A_LUKS_PASS", res.findings[0].text)
+
+    def run_obs(self, env, host_vars=None, obs_vars=OBS_VARS, inventory=OBS_INVENTORY):
+        ov = self.repo.dir / "ops/ansible/group_vars/gamma_obs_hosts"
+        ov.mkdir(parents=True, exist_ok=True)
+        (ov / "vars.yml").write_text(obs_vars)
+        if host_vars is not None:
+            hv = self.repo.dir / "ops/ansible/host_vars"
+            hv.mkdir(parents=True, exist_ok=True)
+            (hv / "gamma-obs-01.yml").write_text(host_vars)
+        return jr.evaluate(self.repo.dir, "gamma", "gamma-obs-01", "obs", env, self.repo.dir / "state", None, inventory, PLENTY)
+
+    def test_an_obs_nodes_luks_variable_is_the_one_its_own_group_declares(self):
+        # The obs group is not a child of the site's group: its own
+        # luks_passphrase_envvar is what its host_vars entry reads, and the site
+        # group's template filled with the node's router_role is named nowhere.
+        env = {"GAMMA_OBS_A_LUKS_PASS": "x"}
+        res = self.run_obs(env, host_vars=OBS_HOST_VARS)
+        self.assertEqual(codes(res), [], [f.text for f in res.findings])
+        self.assertTrue(any("GAMMA_OBS_A_LUKS_PASS" in o for o in res.ok), res.ok)
+        res = self.run_obs({}, host_vars=OBS_HOST_VARS)
+        self.assertEqual(codes(res), ["GB-501"], [f.text for f in res.findings])
+        self.assertIn("GAMMA_OBS_A_LUKS_PASS", res.findings[0].text)
+        self.assertNotIn("GAMMA_C_LUKS_PASS", res.findings[0].text)
+
+    def test_an_entry_that_names_its_own_variable_is_read_by_that_name(self):
+        hv = OBS_HOST_VARS.replace("lookup('env', luks_passphrase_envvar)", "lookup('env', 'GAMMA_OBS_DISK_PASS')")
+        res = self.run_obs({"GAMMA_OBS_A_LUKS_PASS": "x"}, host_vars=hv)
+        self.assertEqual(codes(res), ["GB-501"], [f.text for f in res.findings])
+        self.assertIn("GAMMA_OBS_DISK_PASS", res.findings[0].text)
+        res = self.run_obs({"GAMMA_OBS_DISK_PASS": "x"}, host_vars=hv)
+        self.assertEqual(codes(res), [], [f.text for f in res.findings])
+
+    def test_an_obs_node_with_no_luks_entry_needs_no_luks_variable(self):
+        # The site group's luks_enabled does not reach a machine outside it.
+        res = self.run_obs({})
+        self.assertEqual(codes(res), [], [f.text for f in res.findings])
+
+    def test_a_node_in_a_child_group_of_the_site_group_takes_its_luks_settings(self):
+        inv = OBS_INVENTORY + "[gamma_hosts:children]\ngamma_obs_hosts\n"
+        res = self.run_obs({}, obs_vars="site_id: gamma\n", inventory=inv)
+        self.assertEqual(codes(res), ["GB-501"], [f.text for f in res.findings])
+        self.assertIn("GAMMA_C_LUKS_PASS", res.findings[0].text)
 
     def test_a_core_pair_must_declare_its_app_names(self):
         self.repo.close()

@@ -12,7 +12,9 @@ What it checks (docs/design/goatbuilder.md, "join-node phase 0"):
           the site's own and every existing peer site's <SITE>_REPLICATOR_PASS
           (the peer's half of the wiring runs on the peer, with the peer's
           password), the variable the site's cloudflare_api_token reads, and
-          the node's LUKS passphrase variable when the site encrypts.
+          each variable the node's LUKS entries read their passphrase from,
+          found from the node's own group, inventory line and host_vars the
+          way mgmt-host-luks.yml finds it.
   GB-502  a core pair (intra_site_pair) declares both streaming application
           names, postgres_primary_app_name and postgres_standby_app_name.
   GB-503  once a node's mesh address is declared, the router leaf in the
@@ -149,6 +151,103 @@ def inventory_groups(text: str) -> dict[str, list[tuple[str, dict]]]:
     return groups
 
 
+def inventory_children(text: str) -> dict[str, list[str]]:
+    """`[group:children]` sections of an INI inventory: each parent's child groups."""
+    children: dict[str, list[str]] = {}
+    cur = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line or line.startswith(("#", ";")):
+            continue
+        m = re.match(r"^\[([^\]]+)\]$", line)
+        if m:
+            cur = m.group(1)[: -len(":children")] if m.group(1).endswith(":children") else None
+            if cur is not None:
+                children.setdefault(cur, [])
+            continue
+        if cur is not None:
+            children[cur].append(line.split()[0])
+    return children
+
+
+def yaml_files_vars(files: list[Path]) -> dict:
+    """The mappings of the YAML files given, merged in order (later files win)."""
+    merged: dict = {}
+    for f in files:
+        try:
+            data = yaml.safe_load(f.read_text()) or {}
+        except (OSError, yaml.YAMLError):
+            continue
+        if isinstance(data, dict):
+            merged.update(data)
+    return merged
+
+
+def node_vars(repo: Path, node: str, inventory_text: str) -> dict:
+    """The variables Ansible gives the node, in its precedence order (later wins): the
+    group_vars of every group above the node's own, of each group its line is in, its
+    inventory line, then its host_vars. An obs machine's group is not a child of the
+    site's group, so the site group's variables do not reach it."""
+    groups = inventory_groups(inventory_text)
+    children = inventory_children(inventory_text)
+    own = [g for g, hosts in groups.items() if any(h == node for h, _ in hosts)]
+    parents: dict[str, set[str]] = {}
+    for p, kids in children.items():
+        for k in kids:
+            parents.setdefault(k, set()).add(p)
+    above: list[str] = []
+    todo = list(own)
+    while todo:
+        for p in sorted(parents.get(todo.pop(0), ())):
+            if p not in above and p not in own:
+                above.append(p)
+                todo.append(p)
+    merged: dict = {}
+    for g in ["all"] + list(reversed(above)) + own:
+        merged.update(group_vars(repo, g))
+    for g in own:
+        merged.update(next(hv for h, hv in groups[g] if h == node))
+    ans = repo / "ops/ansible"
+    for base in (ans / "inventory/host_vars", ans / "host_vars"):
+        files = [f for f in [base / f"{node}.yml"] if f.is_file()] + sorted((base / node).glob("*.yml"))
+        merged.update(yaml_files_vars(files))
+    return merged
+
+
+LUKS_VAR_LOOKUP_RE = re.compile(r"""lookup\(\s*["']env["']\s*,\s*luks_passphrase_envvar\s*\)""")
+
+
+def luks_passphrase_vars(site: str, nv: dict) -> list[str]:
+    """The variables the node's LUKS passphrases are read from, found the way
+    mgmt-host-luks.yml finds them. Each entry of luks_installer_partitions, and each
+    entry of luks_volumes_mgmt_host that declares a passphrase, carries its own:
+    the names its `lookup('env', ...)` reads. An entry that reads
+    `luks_passphrase_envvar` reads the name the node declares there, or, when it
+    declares none, the one built from site_id and router_role. A node with no such
+    entry and luks_enabled set needs that same name; otherwise none."""
+    role = str(nv.get("router_role") or "")
+    site_id = str(nv.get("site_id") or site)
+    tmpl = nv.get("luks_passphrase_envvar")
+    if isinstance(tmpl, str) and tmpl.strip():
+        envvar = re.sub(r"\{\{\s*site_id_upper\s*\}\}", upper(site_id), tmpl.strip())
+        envvar = re.sub(r"\{\{\s*router_role\s*\|\s*upper\s*\}\}", role.upper(), envvar) if role else envvar
+        envvar = envvar if "{{" not in envvar else None
+    else:
+        envvar = f"{upper(site_id)}_{role.upper()}_LUKS_PASS" if role else None
+    entries = [e for e in (nv.get("luks_installer_partitions") or []) if isinstance(e, dict)] if isinstance(nv.get("luks_installer_partitions"), list) else []
+    vols = nv.get("luks_volumes_mgmt_host")
+    entries += [e for e in vols if isinstance(e, dict) and "passphrase" in e] if isinstance(vols, list) else []
+    names: list[str] = []
+    for e in entries:
+        p = str(e.get("passphrase") or "")
+        names += ENV_RE.findall(p)
+        if envvar and LUKS_VAR_LOOKUP_RE.search(p):
+            names.append(envvar)
+    if entries:
+        return list(dict.fromkeys(names))
+    return [envvar] if envvar and truthy(nv.get("luks_enabled", False)) else []
+
+
 def declared_sites(groups: dict[str, list[tuple[str, dict]]]) -> set[str]:
     """Underscore site ids of every `<site>_hosts` group that still has a host."""
     return {g[: -len("_hosts")] for g, hosts in groups.items() if g.endswith("_hosts") and hosts}
@@ -186,7 +285,7 @@ def replicated_dbs(target_vars: dict) -> list[str]:
 # ---------------------------------------------------------------- local checks
 
 
-def check_env(res: Result, site: str, spock: bool, peers: list[str], target_vars: dict, luks_var: str | None, env: dict) -> None:
+def check_env(res: Result, site: str, spock: bool, peers: list[str], target_vars: dict, luks_vars: list[str], env: dict) -> None:
     names: list[tuple[str, str]] = [(f"{upper(site)}_REPLICATOR_PASS", f"{site}'s own Spock wiring")] if spock else []
     # The replicator password is shared by every site of a goatnet: a joiner's phase 3
     # (join-site-secrets.py) gives its name the founder's value, so before phase 3 has
@@ -202,8 +301,7 @@ def check_env(res: Result, site: str, spock: bool, peers: list[str], target_vars
     cf = target_vars.get("cloudflare_api_token")
     if isinstance(cf, str):
         names += [(n, "the front door's ACME DNS-01 token (cloudflare_api_token)") for n in ENV_RE.findall(cf)]
-    if luks_var:
-        names.append((luks_var, "the node's LUKS passphrase"))
+    names += [(n, "the node's LUKS passphrase (an entry of its luks_installer_partitions or luks_volumes_mgmt_host)") for n in luks_vars]
     missing, unresolved = [], []
     names = [(n, why) for i, (n, why) in enumerate(names) if n not in [m for m, _ in names[:i]]]
     for n, why in names:
@@ -549,15 +647,8 @@ def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_d
     core = converge == "core"
     spock = core and truthy(gvars.get("participates_in_spock", False))
     peers = peer_sites(gvars) if spock else []
-    luks_var = None
-    if truthy(gvars.get("luks_enabled", False)):
-        role = next((hv.get("router_role", "") for hosts in groups.values() for h, hv in hosts if h == node), "")
-        tmpl = str(gvars.get("luks_passphrase_envvar") or "")
-        if tmpl and role:
-            luks_var = tmpl.replace("{{ site_id_upper }}", upper(site)).replace("{{ router_role | upper }}", role.upper())
-            if "{{" in luks_var:
-                luks_var = None
-    check_env(res, site, spock, peers, gvars if core else {}, luks_var, env)
+    luks_vars = luks_passphrase_vars(site, node_vars(repo, node, inventory_text))
+    check_env(res, site, spock, peers, gvars if core else {}, luks_vars, env)
     if core:
         check_declarations(res, repo, site, gvars)
         check_zenoh_both_ways(res, repo, site, gvars, groups)
