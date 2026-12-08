@@ -17,19 +17,21 @@
 //! Implemented over the `ml-kem` + `x25519-dalek` crates because the `x-wing`
 //! crate requires rand_core 0.10, which conflicts with the aes-gcm/p256 stack here
 //! (rand_core 0.6).
+//!
+//! Where it runs (`crate::backend`): ML-KEM-768 encapsulation and decapsulation, the
+//! SHA3-256 combiner, HKDF-SHA256, AES-256-GCM and every random byte go through the
+//! backend, so under the `fips` feature they run in the AWS-LC FIPS module. Seed
+//! expansion (SHAKE256 and ML-KEM key generation from `d ‖ z`) stays on RustCrypto
+//! in both builds, since the module offers neither, and so does X25519, which is not
+//! a FIPS-approved algorithm.
 
-use aes_gcm::aead::{Aead, Payload};
-use aes_gcm::{AeadCore, Aes256Gcm, KeyInit, Nonce};
-use hkdf::Hkdf;
-use ml_kem::kem::{Decapsulate, Encapsulate};
 use ml_kem::{EncodedSizeUser, KemCore, MlKem768, B32};
-use rand_core::{OsRng, RngCore};
-use sha2::Sha256;
 use sha3::digest::{ExtendableOutput, Update, XofReader};
-use sha3::{Digest, Sha3_256, Shake256};
+use sha3::Shake256;
 use x25519_dalek::{EphemeralSecret, PublicKey as XPublic, StaticSecret};
 use zeroize::Zeroize;
 
+use crate::backend::{self, MlKemDecapKey};
 use crate::{b64, b64e, wrap_aad, Error, WrappedDek, KEY_LEN, NONCE_LEN};
 
 /// Suite id for the X-Wing hybrid post-quantum wrap.
@@ -49,6 +51,7 @@ const MLKEM_CT_LEN: usize = 1088;
 const XWING_LABEL: &[u8; 6] = &[0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c];
 
 type MlEk = <MlKem768 as KemCore>::EncapsulationKey;
+#[cfg(test)]
 type MlDk = <MlKem768 as KemCore>::DecapsulationKey;
 
 /// A recipient's hybrid (X-Wing) public key, as published to writers.
@@ -62,7 +65,7 @@ pub struct HybridPublic {
 pub struct HybridSecret {
     seed: [u8; HYBRID_SEED_LEN],
     x25519: StaticSecret,
-    mlkem_dk: MlDk,
+    mlkem_dk: MlKemDecapKey,
     public: HybridPublic,
 }
 
@@ -73,10 +76,11 @@ impl Drop for HybridSecret {
 }
 
 impl HybridSecret {
-    /// Generate a fresh hybrid key from the system CSPRNG.
+    /// Generate a fresh hybrid key from the system CSPRNG (the module's DRBG under
+    /// `fips`).
     pub fn generate() -> Self {
         let mut seed = [0u8; HYBRID_SEED_LEN];
-        OsRng.fill_bytes(&mut seed);
+        backend::fill_random(&mut seed);
         let k = Self::from_seed(&seed).expect("32-byte seed");
         seed.zeroize();
         k
@@ -111,7 +115,7 @@ impl HybridSecret {
         Ok(HybridSecret {
             seed: s,
             x25519,
-            mlkem_dk: dk,
+            mlkem_dk: MlKemDecapKey::from_expanded(dk).map_err(|_| Error::Malformed)?,
             public: HybridPublic { raw },
         })
     }
@@ -151,81 +155,51 @@ impl HybridPublic {
 }
 
 fn combine(ss_m: &[u8], ss_x: &[u8], ct_x: &[u8], pk_x: &[u8]) -> [u8; 32] {
-    let mut h = Sha3_256::new();
-    Digest::update(&mut h, ss_m);
-    Digest::update(&mut h, ss_x);
-    Digest::update(&mut h, ct_x);
-    Digest::update(&mut h, pk_x);
-    Digest::update(&mut h, XWING_LABEL);
-    h.finalize().into()
+    backend::sha3_256(&[ss_m, ss_x, ct_x, pk_x, XWING_LABEL])
 }
 
 /// X-Wing encapsulation to `pk`: returns (shared secret, ciphertext).
-#[allow(deprecated)]
 fn encapsulate(pk: &HybridPublic) -> Result<([u8; 32], Vec<u8>), Error> {
     let pk_x = pk.x25519();
-    let eph = EphemeralSecret::random_from_rng(OsRng);
+    let eph = EphemeralSecret::random_from_rng(backend::Rng);
     let ct_x = XPublic::from(&eph).to_bytes();
     let ss_x = eph.diffie_hellman(&XPublic::from(pk_x));
-    let ek_arr =
-        ml_kem::Encoded::<MlEk>::try_from(&pk.raw[..MLKEM_EK_LEN]).map_err(|_| Error::Malformed)?;
-    let ek = MlEk::from_bytes(&ek_arr);
-    let (ct_m, mut ss_m) = ek.encapsulate(&mut OsRng).map_err(|_| Error::Unwrap)?;
-    let ss = combine(&ss_m, ss_x.as_bytes(), &ct_x, &pk_x);
-    ss_m.as_mut_slice().zeroize();
+    let (ct_m, ss_m) =
+        backend::mlkem768_encapsulate(&pk.raw[..MLKEM_EK_LEN]).map_err(|_| Error::Unwrap)?;
+    let ss = combine(&ss_m[..], ss_x.as_bytes(), &ct_x, &pk_x);
     let mut ct = Vec::with_capacity(HYBRID_CIPHERTEXT_LEN);
-    ct.extend_from_slice(ct_m.as_slice());
+    ct.extend_from_slice(&ct_m);
     ct.extend_from_slice(&ct_x);
     Ok((ss, ct))
 }
 
 /// X-Wing decapsulation of `ct` (1120 bytes) with `sk`: returns the shared secret.
 /// The raw KEM, exposed for the known-answer tests.
-#[allow(deprecated)]
 pub fn xwing_decapsulate(sk: &HybridSecret, ct: &[u8]) -> Result<[u8; 32], Error> {
     if ct.len() != HYBRID_CIPHERTEXT_LEN {
         return Err(Error::Unwrap);
     }
     let (ct_m, ct_x) = ct.split_at(MLKEM_CT_LEN);
-    let ct_arr = ml_kem::Ciphertext::<MlKem768>::try_from(ct_m).map_err(|_| Error::Unwrap)?;
-    let mut ss_m = sk
-        .mlkem_dk
-        .decapsulate(&ct_arr)
-        .map_err(|_| Error::Unwrap)?;
+    let ss_m = backend::mlkem768_decapsulate(&sk.mlkem_dk, ct_m).map_err(|_| Error::Unwrap)?;
     let mut eph = [0u8; X25519_LEN];
     eph.copy_from_slice(ct_x);
     // x25519-dalek's SharedSecret zeroizes itself on drop.
     let ss_x = sk.x25519.diffie_hellman(&XPublic::from(eph));
-    let ss = combine(&ss_m, ss_x.as_bytes(), ct_x, &sk.public.x25519());
-    ss_m.as_mut_slice().zeroize();
+    let ss = combine(&ss_m[..], ss_x.as_bytes(), ct_x, &sk.public.x25519());
     Ok(ss)
 }
 
-fn kek(ss: &[u8; 32]) -> Result<[u8; KEY_LEN], Error> {
-    let hk = Hkdf::<Sha256>::new(None, ss);
-    let mut k = [0u8; KEY_LEN];
-    hk.expand(WRAP_INFO_V2, &mut k).map_err(|_| Error::Unwrap)?;
-    Ok(k)
+fn kek(ss: &[u8; 32]) -> Result<backend::Secret32, Error> {
+    backend::hkdf_sha256(ss, WRAP_INFO_V2).map_err(|_| Error::Unwrap)
 }
 
 /// Wrap `dek` to a hybrid recipient under suite v2.
 pub fn wrap_dek_v2(dek: &[u8; KEY_LEN], recipient: &HybridPublic) -> Result<WrappedDek, Error> {
     let (mut ss, ct) = encapsulate(recipient)?;
-    let mut k = kek(&ss)?;
+    let k = kek(&ss)?;
     ss.zeroize();
-    let cipher = Aes256Gcm::new_from_slice(&k).map_err(|_| Error::Unwrap)?;
-    k.zeroize();
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
     let aad = wrap_aad(SUITE_V2, &ct, &recipient.raw);
-    let wct = cipher
-        .encrypt(
-            &nonce,
-            Payload {
-                msg: &dek[..],
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Unwrap)?;
+    let (nonce, wct) = backend::aes256gcm_seal(&k, &aad, &dek[..]).map_err(|_| Error::Unwrap)?;
     Ok(WrappedDek {
         suite: SUITE_V2.to_string(),
         epk_b64: b64e(&ct),
@@ -236,7 +210,6 @@ pub fn wrap_dek_v2(dek: &[u8; KEY_LEN], recipient: &HybridPublic) -> Result<Wrap
 
 /// Recover the DEK from a v2 wrap with the recipient's hybrid key. A v1 wrap
 /// returns [`Error::Unwrap`]: it opens only with the P-256 key ([`crate::unwrap_dek`]).
-#[allow(deprecated)]
 pub fn unwrap_dek_v2(w: &WrappedDek, recipient: &HybridSecret) -> Result<[u8; KEY_LEN], Error> {
     if !crate::supported(&w.suite) {
         return Err(Error::UnsupportedSuite);
@@ -251,20 +224,10 @@ pub fn unwrap_dek_v2(w: &WrappedDek, recipient: &HybridSecret) -> Result<[u8; KE
         return Err(Error::Unwrap);
     }
     let mut ss = xwing_decapsulate(recipient, &ct)?;
-    let mut k = kek(&ss)?;
+    let k = kek(&ss)?;
     ss.zeroize();
-    let cipher = Aes256Gcm::new_from_slice(&k).map_err(|_| Error::Unwrap)?;
-    k.zeroize();
     let aad = wrap_aad(&w.suite, &ct, &recipient.public.raw);
-    let mut pt = cipher
-        .decrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: &wct,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Unwrap)?;
+    let mut pt = backend::aes256gcm_open(&k, &nonce, &aad, &wct).map_err(|_| Error::Unwrap)?;
     if pt.len() != KEY_LEN {
         pt.zeroize();
         return Err(Error::Unwrap);

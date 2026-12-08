@@ -41,3 +41,89 @@ pub mod recipient;
 pub mod resolver;
 pub mod signer;
 pub mod svid;
+
+/// The startup gate of a `fips` build: `Ok` with the line to log when the AWS-LC FIPS
+/// module reports FIPS mode and the expected version, `Err` with the reason
+/// otherwise. A build without the `fips` feature has no gate and returns `Ok(None)`.
+pub fn fips_gate() -> Result<Option<String>, String> {
+    if !cfg!(feature = "fips") {
+        return Ok(None);
+    }
+    fips_gate_for(
+        &grant_crypto::fips_status(),
+        grant_crypto::FIPS_MODULE_VERSION,
+    )
+    .map(Some)
+}
+
+/// The gate's decision for one reported status: the module must be in FIPS mode
+/// and report exactly `expected` as its version string.
+pub fn fips_gate_for(s: &grant_crypto::FipsStatus, expected: &str) -> Result<String, String> {
+    let module = s.module.as_deref().unwrap_or("AWS-LC FIPS module");
+    if !s.active {
+        return Err(format!(
+            "grant-keyd: built with fips but {module} is not in FIPS mode ({}); refusing to start",
+            s.reason.as_deref().unwrap_or_default()
+        ));
+    }
+    if s.module.as_deref() != Some(expected) {
+        return Err(format!(
+            "grant-keyd: the linked module reports {module}, expected {expected}; refusing to start"
+        ));
+    }
+    Ok(format!(
+        "grant-keyd: cryptography runs in {module}, FIPS mode active"
+    ))
+}
+
+#[cfg(test)]
+mod fips_gate_tests {
+    use super::fips_gate_for;
+    use grant_crypto::FipsStatus;
+
+    fn status(active: bool, module: Option<&str>) -> FipsStatus {
+        FipsStatus {
+            active,
+            module: module.map(str::to_string),
+            reason: (!active).then(|| "self-test failed".to_string()),
+        }
+    }
+
+    #[test]
+    fn accepts_the_expected_module_in_fips_mode() {
+        let line = fips_gate_for(
+            &status(true, Some("AWS-LC FIPS 3.1.0")),
+            "AWS-LC FIPS 3.1.0",
+        )
+        .unwrap();
+        assert_eq!(
+            line,
+            "grant-keyd: cryptography runs in AWS-LC FIPS 3.1.0, FIPS mode active"
+        );
+    }
+
+    #[test]
+    fn refuses_another_module_version() {
+        let err = fips_gate_for(
+            &status(true, Some("AWS-LC FIPS 3.3.0")),
+            "AWS-LC FIPS 3.1.0",
+        )
+        .unwrap_err();
+        assert!(err.contains("expected AWS-LC FIPS 3.1.0"), "{err}");
+    }
+
+    #[test]
+    fn refuses_a_module_without_a_version_string() {
+        assert!(fips_gate_for(&status(true, None), "AWS-LC FIPS 3.1.0").is_err());
+    }
+
+    #[test]
+    fn refuses_a_module_not_in_fips_mode() {
+        let err = fips_gate_for(
+            &status(false, Some("AWS-LC FIPS 3.1.0")),
+            "AWS-LC FIPS 3.1.0",
+        )
+        .unwrap_err();
+        assert!(err.contains("not in FIPS mode"), "{err}");
+    }
+}

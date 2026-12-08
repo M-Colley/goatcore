@@ -25,6 +25,11 @@ publish = false
 # depends with default-features = false to skip the whole transport tree.
 default = ["publisher"]
 publisher = ["dep:zenoh"]
+# Run grant-crypto's cryptography in the AWS-LC FIPS 140-3 validated module
+# (grant-crypto's `fips` feature; AWS-LC FIPS 3.1.0, linked statically: CMVP
+# certificate 5314). A fips build refuses to start unless the module reports FIPS
+# mode. Building it needs cmake, Go, Perl and clang (see Dockerfile).
+fips = ["grant-crypto/fips", "dep:aws-lc-fips-sys"]
 
 [[bin]]
 name = "grant-keyd"
@@ -40,6 +45,9 @@ required-features = ["publisher"]
 
 [dependencies]
 grant-crypto = { path = "../sdk/core", version = "0.1.0" }
+# The module grant-crypto's `fips` feature links, pinned here too: the version of
+# record is ops/upstream/deps/aws-lc-fips.yaml.
+aws-lc-fips-sys = { version = "=0.13.11", optional = true }
 zenoh = { version = "=1.10.2", optional = true }
 # Sync HTTP client for the portal resolver (GET /api/access/data-roles). Sync by
 # design — matches the daemon's poll-and-publish loop; no async runtime. The

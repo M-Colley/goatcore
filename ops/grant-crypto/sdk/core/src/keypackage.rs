@@ -17,10 +17,10 @@
 //! which owns the SPIRE trust bundle. The layout is specified in `WIRE-FORMAT.md` § "Member hybrid key
 //! package".
 
-use p256::ecdsa::signature::{Signer, Verifier};
-use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
+use p256::ecdsa::{SigningKey, VerifyingKey};
 use serde::{Deserialize, Serialize};
 
+use crate::backend;
 use crate::pqc::HybridPublic;
 use crate::{b64, b64e, put_lp, Error, SUITE_V2};
 
@@ -75,8 +75,9 @@ impl HybridKeyPackage {
             svid: svid_pem.to_string(),
             sig: String::new(),
         };
-        let sig: Signature = svid_key.sign(&p.transcript()?);
-        p.sig = b64e(sig.to_der().as_bytes());
+        let sig =
+            backend::ecdsa_p256_sign(svid_key, &p.transcript()?).map_err(|_| Error::Malformed)?;
+        p.sig = b64e(&sig);
         Ok(p)
     }
 
@@ -110,9 +111,9 @@ impl HybridKeyPackage {
             return Err(Error::Malformed);
         }
         let public = HybridPublic::from_bytes(&b64(&self.pk)?)?;
-        let sig = Signature::from_der(&b64(&self.sig)?).map_err(|_| Error::BadSignature)?;
-        svid_key
-            .verify(&self.transcript()?, &sig)
+        let sig = b64(&self.sig)?;
+        p256::ecdsa::Signature::from_der(&sig).map_err(|_| Error::BadSignature)?;
+        backend::ecdsa_p256_verify(svid_key, &self.transcript()?, &sig)
             .map_err(|_| Error::BadSignature)?;
         Ok(public)
     }

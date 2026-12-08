@@ -1,0 +1,11 @@
+# Advisories that do not apply to the lock file in this directory.
+# Read by osv-scanner and by the OpenSSF Scorecard Vulnerabilities check.
+# One entry per advisory: the ID and the reason it does not apply.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0042"
+reason = "grant-crypto uses AWS-LC only through aws-lc-rs, which exposes no X.509 or CRL verification."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0043"
+reason = "grant-crypto uses AWS-LC only for AES-256-GCM, never AES-CCM."

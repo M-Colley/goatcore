@@ -186,6 +186,19 @@ fn main() {
     aws_lc_rs::try_fips_mode().expect("AWS-LC FIPS module failed to enter FIPS mode");
     println!("OK try_fips_mode");
 
+    // The module that entered FIPS mode is the certified one: its own version
+    // string, read at run time, is the version CMVP certificates 5298 and 5314
+    // name (module_version in ops/upstream/deps/aws-lc-fips.yaml).
+    // SAFETY: awslc_version_string returns a pointer to a static, NUL-terminated
+    // string inside the module.
+    let module = unsafe {
+        let p = aws_lc_fips_sys::awslc_version_string();
+        assert!(!p.is_null(), "AWS-LC returned no version string");
+        std::ffi::CStr::from_ptr(p).to_string_lossy().into_owned()
+    };
+    assert_eq!(module, "AWS-LC FIPS 3.1.0", "linked module version");
+    println!("OK module {module}");
+
     // ADR 1305 decision 5 steps 1 and 2: SecP256r1MLKEM768 first, fips=true,
     // and every group accepted before still accepted.
     let router = router_provider();

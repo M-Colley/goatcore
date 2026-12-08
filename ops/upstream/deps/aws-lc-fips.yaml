@@ -27,6 +27,9 @@ upstream:
   watch_keywords: [fips, cmvp, certificate, ML-KEM, ML-DSA, breaking, security]
 facts:
   aws_lc_rs: "1.17.1"
+  # The version string the module reports at run time; fips-probe and
+  # grant-keyd refuse any other.
+  module_version: "3.1.0"
   rustls_fips_hold: "0.23.43"
   rustls_webpki_fips_hold: "0.103.13"
 # The CMVP certificate decides the version, not the release calendar.
@@ -57,6 +60,16 @@ rules:
     what: rustls-webpki the data router FIPS image holds
     path: ops/zenoh/pqc-image/Dockerfile.fips
     pattern: 'ARG RUSTLS_WEBPKI_FIPS_HOLD=(?P<rustls_webpki_fips_hold>\S+)'
+  # The module version string asserted at run time, in fips-probe and in the
+  # constant grant-keyd's startup gate compares against.
+  - kind: text
+    what: module version fips-probe asserts at run time
+    path: ops/zenoh/pqc-image/fips-probe/src/main.rs
+    pattern: 'assert_eq!\(module, "AWS-LC FIPS (?P<module_version>[0-9.]+)"'
+  - kind: text
+    what: module version grant-crypto's fips build requires (grant-keyd refuses any other)
+    path: ops/grant-crypto/sdk/core/src/backend.rs
+    pattern: 'pub const FIPS_MODULE_VERSION: &str = "AWS-LC FIPS (?P<module_version>[0-9.]+)";'
   # Any crate that turns on aws-lc-rs `fips` pins aws-lc-rs exactly to the pair.
   - kind: regex
     what: aws-lc-rs with the fips feature

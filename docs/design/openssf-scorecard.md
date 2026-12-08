@@ -86,6 +86,7 @@ Scorecard and `osv-scanner` read the `osv-scanner.toml` in each lock file's own 
 | `ops/consistency/rust/osv-scanner.toml` | `ops/consistency/rust/Cargo.lock` |
 | `ops/federation/republisher/osv-scanner.toml` | `ops/federation/republisher/Cargo.lock` |
 | `ops/grant-crypto/keyd/osv-scanner.toml` | `ops/grant-crypto/keyd/Cargo.lock` |
+| `ops/grant-crypto/sdk/osv-scanner.toml` | `ops/grant-crypto/sdk/Cargo.lock` |
 | `ops/provenance/osv-scanner.toml` | `ops/provenance/Cargo.lock` |
 | `ops/zenoh-ingress-gateway/osv-scanner.toml` | `ops/zenoh-ingress-gateway/Cargo.lock` |
 | `ops/zenoh/pqc-image/bench/osv-scanner.toml` | `ops/zenoh/pqc-image/bench/Cargo.lock` |

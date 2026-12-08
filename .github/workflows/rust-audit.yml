@@ -50,6 +50,15 @@ name: rust-audit
 #     x25519-dalek and ed25519-dalek 3.0: that upgrade is designed, not
 #     built. Ignored on the four rows that carry the crate: sdk, keyd,
 #     crates, provenance.
+#
+#   RUSTSEC-2026-0042 and RUSTSEC-2026-0043 (aws-lc-fips-sys 0.13.11, the
+#     AWS-LC FIPS 3.1.0 module grant-crypto's `fips` feature links). 0042 is
+#     in AWS-LC's X.509 CRL checking and 0043 in its AES-CCM tag check;
+#     grant-crypto calls neither (aws-lc-rs exposes no X.509 verification, and
+#     grant-crypto uses only AES-256-GCM). The fixed releases carry module
+#     versions no CMVP certificate names; the version moves only with the
+#     certificate (ops/upstream/deps/aws-lc-fips.yaml). Ignored on the sdk and
+#     keyd rows, which carry the crate.
 
 on:
   # push: on main REMOVED — this workflow is a guard, not a publisher. It
@@ -101,11 +110,13 @@ jobs:
             ignores: ''
           - path: ops/grant-crypto/sdk
             # The grant-crypto SDK workspace (core + capi, ADR 1106). RustCrypto /
-            # zeroize / serde only — no zenoh, no transitive advisory cluster. (The
+            # zeroize / serde, and AWS-LC FIPS behind the `fips` feature — no zenoh,
+            # no transitive advisory cluster. (The
             # zenoh tree lives in the separate grant-keyd workspace below,
             # deliberately OUTSIDE the SDK.)
             # RUSTSEC-2026-0620: AVX-512 dalek backend not compiled on stable (header).
-            ignores: '--ignore RUSTSEC-2026-0620'
+            # RUSTSEC-2026-0042/0043: AWS-LC X.509 CRL and AES-CCM, never called (header).
+            ignores: '--ignore RUSTSEC-2026-0620 --ignore RUSTSEC-2026-0042 --ignore RUSTSEC-2026-0043'
           - path: ops/grant-crypto/keyd
             # data-access M2.1: the grant-keyd service crate pins zenoh = 1.9.0
             # (fleet router pin). The crypto core itself (../sdk/core) is
@@ -123,7 +134,8 @@ jobs:
             # rust-supply-chain-debt-cleanup. Warnings (paste, rustls-pemfile
             # unmaintained) are non-failing.
             # RUSTSEC-2026-0620: AVX-512 dalek backend not compiled on stable (header).
-            ignores: '--ignore RUSTSEC-2026-0041 --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0620'
+            # RUSTSEC-2026-0042/0043: AWS-LC X.509 CRL and AES-CCM, never called (header).
+            ignores: '--ignore RUSTSEC-2026-0041 --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0620 --ignore RUSTSEC-2026-0042 --ignore RUSTSEC-2026-0043'
           - path: crates
             # Audit the CLI/tool workspace as well. The XML parser and S3
             # client now use patched releases; quinn-proto is 0.11.19.

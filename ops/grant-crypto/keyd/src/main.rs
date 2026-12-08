@@ -8,7 +8,9 @@
 //! `poll_interval_secs`.
 //!
 //! Usage: `grant-keyd <config.json> [--once]`, or `grant-keyd --healthcheck
-//! [config.json] [--addr ip:port] [--strict]` to probe a running daemon.
+//! [config.json] [--addr ip:port] [--strict]` to probe a running daemon, or
+//! `grant-keyd --fips-status` to report whether the validated module is active
+//! (exit 0 only when it is).
 
 use std::path::Path;
 use std::time::Duration;
@@ -41,6 +43,27 @@ fn main() -> Result<(), BoxErr> {
         .any(|a| a == "--healthcheck" || a == "healthcheck")
     {
         std::process::exit(healthcheck(&args));
+    }
+    // A fips build runs nothing that signs or wraps unless the module is in FIPS mode.
+    match grant_keyd::fips_gate() {
+        Ok(line) => {
+            if args.iter().any(|a| a == "--fips-status") {
+                println!(
+                    "{}",
+                    line.as_deref().unwrap_or(
+                        "grant-keyd: built without fips; cryptography runs in RustCrypto"
+                    )
+                );
+                std::process::exit(if line.is_some() { 0 } else { 1 });
+            }
+            if let Some(line) = line {
+                eprintln!("{line}");
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
     }
     if args.first().map(String::as_str) == Some("keypackage") {
         return keypackage(&args[1..]);

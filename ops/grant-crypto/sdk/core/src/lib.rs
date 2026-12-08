@@ -12,19 +12,17 @@
 //! Suite `v1-ecdh-p256`: AES-256-GCM payloads; DEK wrapped by ephemeral-static
 //! ECDH P-256 → HKDF-SHA256 → AES-256-GCM; bundle signed ECDSA-P256/SHA-256.
 
-use aes_gcm::aead::{Aead, Payload};
-use aes_gcm::{AeadCore, Aes256Gcm, KeyInit, Nonce};
 use base64::Engine;
-use hkdf::Hkdf;
-use p256::ecdsa::signature::{Signer, Verifier};
-use p256::ecdsa::{Signature, SigningKey, VerifyingKey};
-use p256::elliptic_curve::Generate;
+use p256::ecdsa::{SigningKey, VerifyingKey};
 use p256::{PublicKey, SecretKey};
-use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use std::collections::BTreeMap;
 use zeroize::Zeroize;
+
+/// The cryptographic primitives behind one seam: RustCrypto by default, the AWS-LC
+/// FIPS 140-3 validated module with the `fips` feature.
+mod backend;
+pub use backend::{fips_status, FipsStatus, FIPS_MODULE_VERSION};
 
 /// Producer + consumer data-path (Piece A): [`datapath::StreamKey`]/[`datapath::KeyStore`],
 /// the typed [`datapath::Context`], and the enforced seal cap — the SDK-surface ergonomic
@@ -199,16 +197,14 @@ pub fn verify_bundle(bundle: &KeyBundle, vk: &VerifyingKey) -> Result<(), Error>
     if sig_bytes.is_empty() {
         return Err(Error::BadSignature);
     }
-    let sig = Signature::from_der(&sig_bytes).map_err(|_| Error::BadSignature)?;
+    // The DER is parsed here, before the transcript, in both builds, so a malformed
+    // signature is rejected the same way whichever backend verifies it.
+    p256::ecdsa::Signature::from_der(&sig_bytes).map_err(|_| Error::BadSignature)?;
     let transcript = bundle_transcript(bundle)?;
-    vk.verify(&transcript, &sig)
-        .map_err(|_| Error::BadSignature)
+    backend::ecdsa_p256_verify(vk, &transcript, &sig_bytes).map_err(|_| Error::BadSignature)
 }
 
 /// Recover the DEK from a member's wrapped entry using the member's secret key.
-// `Nonce::from_slice` is deprecated only transitively (generic-array 0.14 →
-// 1.x); the nonce length is checked above, so the conversion is infallible.
-#[allow(deprecated)]
 pub fn unwrap_dek(w: &WrappedDek, member: &SecretKey) -> Result<[u8; KEY_LEN], Error> {
     if !supported(&w.suite) {
         return Err(Error::UnsupportedSuite);
@@ -224,27 +220,15 @@ pub fn unwrap_dek(w: &WrappedDek, member: &SecretKey) -> Result<[u8; KEY_LEN], E
         return Err(Error::Unwrap);
     }
     let eph_pub = PublicKey::from_sec1_bytes(&epk).map_err(|_| Error::Unwrap)?;
-    let shared = p256::ecdh::diffie_hellman(member.to_nonzero_scalar(), eph_pub.as_affine());
-    let hk = Hkdf::<Sha256>::new(None, shared.raw_secret_bytes());
-    let mut kek = [0u8; KEY_LEN];
-    hk.expand(DEK_WRAP_INFO, &mut kek)
-        .map_err(|_| Error::Unwrap)?;
+    let shared = backend::ecdh_p256(member, &eph_pub).map_err(|_| Error::Unwrap)?;
+    // The shared secret and the KEK wipe themselves on drop; the AES round-key schedule
+    // the cipher builds from the KEK is part of the stated zeroization ceiling
+    // (grant-crypto-sdk.md).
+    let kek = backend::hkdf_sha256(&shared[..], DEK_WRAP_INFO).map_err(|_| Error::Unwrap)?;
 
     let recipient_pub = member.public_key().to_sec1_bytes(); // uncompressed, matches Go
     let aad = wrap_aad(&w.suite, &epk, &recipient_pub);
-    let cipher = Aes256Gcm::new_from_slice(&kek).map_err(|_| Error::Unwrap)?;
-    // The KEK is now copied into the AES round-key schedule (that schedule copy is part of
-    // the stated zeroization ceiling — grant-crypto-sdk.md); wipe our stack copy.
-    kek.zeroize();
-    let mut pt = cipher
-        .decrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: &wct,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Unwrap)?;
+    let mut pt = backend::aes256gcm_open(&kek, &nonce, &aad, &wct).map_err(|_| Error::Unwrap)?;
     if pt.len() != KEY_LEN {
         pt.zeroize();
         return Err(Error::Unwrap);
@@ -283,7 +267,6 @@ pub fn unwrap_slot(w: &WrappedDek, keys: MemberKeys<'_>) -> Result<[u8; KEY_LEN]
 }
 
 /// Open a sealed payload with the DEK, binding `additional` (the data topic).
-#[allow(deprecated)] // see unwrap_dek: transitive generic-array deprecation only
 pub fn open_envelope(
     dek: &[u8; KEY_LEN],
     env: &Envelope,
@@ -298,16 +281,7 @@ pub fn open_envelope(
         return Err(Error::Decrypt);
     }
     let aad = envelope_aad(&env.suite, &env.rs, env.gen, additional);
-    let cipher = Aes256Gcm::new_from_slice(dek).map_err(|_| Error::Decrypt)?;
-    cipher
-        .decrypt(
-            Nonce::from_slice(&nonce),
-            Payload {
-                msg: &ct,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Decrypt)
+    backend::aes256gcm_open(dek, &nonce, &aad, &ct).map_err(|_| Error::Decrypt)
 }
 
 /// The full member consumer path, in the required order:
@@ -354,13 +328,13 @@ fn b64e(b: &[u8]) -> String {
     base64::engine::general_purpose::STANDARD.encode(b)
 }
 
-/// A fresh random 256-bit DEK from the system CSPRNG.
+/// A fresh random 256-bit DEK from the system CSPRNG (the module's DRBG under `fips`).
 // Ceiling: returns the DEK BY VALUE — the `[u8; 32]` signature is required by the
 // conformance/roundtrip layer (grant-crypto-sdk.md), so callers own an uncovered copy;
 // the key service wraps-and-drops it and the datapath zeroizes held copies on drop.
 pub fn new_dek() -> [u8; KEY_LEN] {
     let mut k = [0u8; KEY_LEN];
-    OsRng.fill_bytes(&mut k);
+    backend::fill_random(&mut k);
     k
 }
 
@@ -379,7 +353,6 @@ pub fn seal_envelope(
 /// `(suite, rs, gen, additional)`. Both suites use the same payload AEAD; the label
 /// names the suite of the generation's bundle (a producer seals with the label of the
 /// bundle its DEK came from) and is bound in the AAD, so relabeling fails to open.
-#[allow(deprecated)] // transitive generic-array deprecation only
 pub fn seal_envelope_as(
     suite: &str,
     dek: &[u8; KEY_LEN],
@@ -392,17 +365,7 @@ pub fn seal_envelope_as(
         return Err(Error::UnsupportedSuite);
     }
     let aad = envelope_aad(suite, rs, gen, additional);
-    let cipher = Aes256Gcm::new_from_slice(dek).map_err(|_| Error::Decrypt)?;
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-    let ct = cipher
-        .encrypt(
-            &nonce,
-            Payload {
-                msg: plaintext,
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Decrypt)?;
+    let (nonce, ct) = backend::aes256gcm_seal(dek, &aad, plaintext).map_err(|_| Error::Decrypt)?;
     Ok(Envelope {
         suite: suite.to_string(),
         rs: rs.to_string(),
@@ -415,31 +378,14 @@ pub fn seal_envelope_as(
 /// Wrap `dek` to one recipient key (ephemeral-static ECDH → HKDF → AES-256-GCM),
 /// with the suite and both public keys bound as AAD — byte-compatible with the
 /// Go reference and the read side above.
-#[allow(deprecated)]
 pub fn wrap_dek(dek: &[u8; KEY_LEN], recipient: &PublicKey) -> Result<WrappedDek, Error> {
-    let eph = SecretKey::try_generate().map_err(|_| Error::Unwrap)?;
-    let shared = p256::ecdh::diffie_hellman(eph.to_nonzero_scalar(), recipient.as_affine());
-    let hk = Hkdf::<Sha256>::new(None, shared.raw_secret_bytes());
-    let mut kek = [0u8; KEY_LEN];
-    hk.expand(DEK_WRAP_INFO, &mut kek)
-        .map_err(|_| Error::Unwrap)?;
+    let (eph_pub, shared) = backend::ecdh_p256_ephemeral(recipient).map_err(|_| Error::Unwrap)?;
+    // Shared secret and KEK wipe themselves on drop; the AES round-key schedule is the
+    // stated ceiling (grant-crypto-sdk.md).
+    let kek = backend::hkdf_sha256(&shared[..], DEK_WRAP_INFO).map_err(|_| Error::Unwrap)?;
 
-    let eph_pub = eph.public_key().to_sec1_bytes();
     let aad = wrap_aad(SUITE_V1, &eph_pub, &recipient.to_sec1_bytes());
-    let cipher = Aes256Gcm::new_from_slice(&kek).map_err(|_| Error::Unwrap)?;
-    // KEK now expanded into the AES round-key schedule (that copy is the stated ceiling —
-    // grant-crypto-sdk.md); wipe our stack copy.
-    kek.zeroize();
-    let nonce = Aes256Gcm::generate_nonce(&mut OsRng);
-    let wct = cipher
-        .encrypt(
-            &nonce,
-            Payload {
-                msg: &dek[..],
-                aad: &aad,
-            },
-        )
-        .map_err(|_| Error::Unwrap)?;
+    let (nonce, wct) = backend::aes256gcm_seal(&kek, &aad, &dek[..]).map_err(|_| Error::Unwrap)?;
     Ok(WrappedDek {
         suite: SUITE_V1.to_string(),
         epk_b64: b64e(&eph_pub),
@@ -503,13 +449,14 @@ pub fn set_signer_svid(bundle: &mut KeyBundle, svid_pem: impl Into<String>) {
     bundle.signer_svid = Some(svid_pem.into());
 }
 
-/// Sign a bundle in place with the key-service key (ECDSA-P256/SHA-256, RFC6979).
+/// Sign a bundle in place with the key-service key (ECDSA-P256/SHA-256, DER; RFC 6979
+/// nonces in the default build, the module's DRBG under `fips`).
 pub fn sign_bundle(bundle: &mut KeyBundle, signer: &str, key: &SigningKey) -> Result<(), Error> {
     bundle.signer = signer.to_string();
     bundle.sig = String::new();
     let transcript = bundle_transcript(bundle)?;
-    let sig: Signature = key.sign(&transcript);
-    bundle.sig = b64e(sig.to_der().as_bytes());
+    let sig = backend::ecdsa_p256_sign(key, &transcript).map_err(|_| Error::Malformed)?;
+    bundle.sig = b64e(&sig);
     Ok(())
 }
 

@@ -191,6 +191,48 @@ jobs:
       - name: cargo test (keyd — resolver/recipient/daemon units + live-router transport + e2e)
         run: cargo test --locked -p grant-keyd -- --nocapture
 
+  rust-fips:
+    name: rust core + keyd in the AWS-LC FIPS module (fips feature)
+    # The `fips` feature runs grant-crypto's cryptography in the AWS-LC FIPS 140-3
+    # validated module (aws-lc-fips-sys =0.13.11, AWS-LC FIPS 3.1.0; version of
+    # record ops/upstream/deps/aws-lc-fips.yaml). The module build needs cmake,
+    # Perl, clang and Go, so this job runs in the builder the data router FIPS
+    # image uses (rust:1.97.1-bookworm, Go 1.24). It runs the whole core suite
+    # with the feature on (the conformance vectors and X-Wing known-answer tests
+    # included), the module probes (core tests/fips_module.rs and the
+    # service-indicator test in src/backend.rs: FIPS mode on, every primitive an
+    # approved service), and grant-keyd's suite with tests/fips.rs.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.24.13'
+          cache: false
+      - name: Install the module build dependencies (cmake, Perl, clang)
+        timeout-minutes: 8
+        run: |
+          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update
+          apt-get install -y --no-install-recommends cmake perl clang libclang-dev
+          rustup component add clippy
+      - name: core — clippy + cargo test --features fips (conformance vectors, module probes)
+        working-directory: ops/grant-crypto/sdk
+        run: |
+          cargo clippy --locked -p grant-crypto --all-targets --features fips -- -D warnings
+          cargo test --locked -p grant-crypto --features fips
+      - name: grant-keyd — clippy + cargo test --features fips
+        working-directory: ops/grant-crypto/keyd
+        run: |
+          cargo clippy --locked -p grant-keyd --all-targets --features fips -- -D warnings
+          cargo test --locked -p grant-keyd --features fips
+
   # ---- SDK bindings (ADR 1106 Phase 2) ----------------------------------------
   # Each binding's merge gate: the shared decrypt-direction conformance vectors run
   # THROUGH the binding (read-interop) + its write-side/lifecycle suite. A binding

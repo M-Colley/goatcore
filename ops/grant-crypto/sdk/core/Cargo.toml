@@ -39,3 +39,16 @@ hex = "0.4"
 # KEK/DEK intermediates. `derive` pulls the ZeroizeOnDrop macro. Honest ceiling —
 # by-value returns, Vec/String realloc, and the AES key schedule remain uncovered.
 zeroize = { version = "1", features = ["derive"] }
+# `fips`: run the cryptography in the AWS-LC FIPS 140-3 validated module through
+# aws-lc-rs (src/backend.rs). aws-lc-fips-sys =0.13.11 is AWS-LC FIPS 3.1.0 (CMVP
+# certificates 5298 dynamic / 5314 static, ML-KEM-768 inside the boundary);
+# aws-lc-rs =1.17.1 is the newest release that builds against it. The version of
+# record is ops/upstream/deps/aws-lc-fips.yaml; the pair moves together. Building
+# the module needs cmake, Go, Perl and clang, so the default build stays on
+# RustCrypto and the C ABI and bindings never need them.
+aws-lc-rs = { version = "=1.17.1", default-features = false, features = ["fips"], optional = true }
+aws-lc-fips-sys = { version = "=0.13.11", optional = true }
+
+[features]
+default = []
+fips = ["dep:aws-lc-rs", "dep:aws-lc-fips-sys"]

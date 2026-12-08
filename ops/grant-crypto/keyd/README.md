@@ -118,7 +118,20 @@ Design: `grant-keyed-encryption.md`
 
 ```bash
 grant-keyd <config.json> [--once]
+grant-keyd --fips-status   # exit 0 only when the validated module is active
 ```
+
+**FIPS build.** The image is built with `--features fips` (forwarding to
+grant-crypto's `fips` feature): grant-crypto's cryptography runs in the AWS-LC FIPS
+140-3 validated module, AWS-LC FIPS 3.1.0 (`aws-lc-fips-sys` =0.13.11, linked
+statically: CMVP certificate 5314). A fips build refuses to start, and
+`keypackage` refuses to sign, unless the module reports FIPS mode and the version
+string `AWS-LC FIPS 3.1.0`; at start it logs
+`grant-keyd: cryptography runs in AWS-LC FIPS 3.1.0, FIPS mode active`. What runs in
+the module per suite is in `docs/design/grant-crypto-sdk.md`; SVID and portal-leaf
+chain validation (`rustls-webpki` with `ring`) runs outside it. Building needs cmake,
+Perl, clang and Go (see the Dockerfile); `cargo test --features fips` runs the suite
+with `tests/fips.rs`. A build without the feature runs on RustCrypto and has no gate.
 
 Config schema: [`example-config.json`](example-config.json) — `signer_id`, the
 key-service `signing_key_pem` (PKCS#8 P-256), the `cert_dir` of per-member recipient
