@@ -73,6 +73,29 @@ oauth2_proxy_surface_allowed_groups: ""
 # that upstream must not be reachable except through this door (ADR 1254: door-admit).
 oauth2_proxy_surface_pass_id_token: false
 
+# ----- Mutual TLS to the upstream (ADR 1302 decision 2; validated-encryption-every-hop.md row 7)
+# Off by default. On: the door dials https://<upstream_host>:<upstream_port>,
+# presents its own SPIFFE certificate, spiffe://<trust domain>/oauth2-proxy-<name>,
+# and accepts only an upstream whose certificate chains to the SPIRE bundle and
+# carries exactly one URI SAN, spiffe://<trust domain>/<upstream_spiffe_id>.
+# A spiffe-helper sidecar (oauth2-proxy-<name>-spiffe-helper) fetches the
+# certificate from the SPIRE agent and keeps it current; the door re-reads it
+# on change. The role registers the sidecar's SPIRE entry
+# (roles/spire/tasks/entry.yml).
+oauth2_proxy_surface_upstream_mtls: false
+# Path under the trust domain of the one upstream identity accepted, e.g.
+# door-admit-<name>. Required when the switch is on.
+oauth2_proxy_surface_upstream_spiffe_id: ""
+# The build with the four upstream TLS flags (--upstream-tls-cert-file,
+# --upstream-tls-key-file, --upstream-ca-file, --upstream-spiffe-id), on the Go
+# Cryptographic Module: goat-oauth2-proxy-fips, by digest. The upstream image
+# has none of those flags and refuses to start with them. Required when the
+# switch is on.
+oauth2_proxy_surface_upstream_mtls_image: ""
+oauth2_proxy_surface_svid_dir: "/opt/oauth2-proxy-svid/{{ oauth2_proxy_surface_name }}"
+oauth2_proxy_surface_spire_socket_dir: "/run/spire/sockets"
+oauth2_proxy_surface_spiffe_helper_image: "{{ spire_spiffe_helper_image | default('ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9') }}"
+
 # ----- Route classes the door must NOT treat as a browser navigation -------
 # API_ROUTES: a request matching this returns 401 instead of starting
 # an OIDC flow. Without it a POLLING page mints a fresh 15-minute CSRF cookie
@@ -135,3 +158,4 @@ oauth2_proxy_surface_compose_root: "/opt/mgmt-host"
 # when they were written into the compose template; a small host lowers them
 # in group_vars. ops/ci/check-compose-memory-is-variable.sh refuses a literal.
 oauth2_proxy_surface_memory_limit: 512M  # the oauth2-proxy container
+oauth2_proxy_surface_spiffe_helper_memory_limit: 512M  # its spiffe-helper container (upstream mutual TLS on)

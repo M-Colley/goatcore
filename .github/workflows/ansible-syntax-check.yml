@@ -390,6 +390,9 @@ jobs:
       - name: The SPIRE role's one-entry task creates, updates and deletes one entry (stand-in docker)
         run: GOAT_TEST_REQUIRE_ANSIBLE=1 python3 -m pytest -q tests/test_spire_entry_one.py
 
+      - name: oauth2-proxy-surface renders mutual TLS to its upstream only when switched on
+        run: python3 -m pytest -q ops/ansible/tests/oauth2-proxy-upstream-mtls/test_upstream_mtls_render.py
+
   # Its own job: the stand-in Hydra runs take minutes, and per-role-syntax-check
   # is near its limit.
   grafana-client-at-hub:

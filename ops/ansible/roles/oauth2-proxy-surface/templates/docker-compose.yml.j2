@@ -8,7 +8,7 @@
 ---
 services:
   oauth2-proxy-{{ oauth2_proxy_surface_name }}:
-    image: "{{ oauth2_proxy_surface_image }}"
+    image: "{{ oauth2_proxy_surface_upstream_mtls_image if oauth2_proxy_surface_upstream_mtls | bool else oauth2_proxy_surface_image }}"
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
@@ -32,8 +32,14 @@ services:
     env_file:
       - "oauth2-proxy-{{ oauth2_proxy_surface_name }}.env"
 {% set _provider_ca = (oauth2_proxy_provider_ca_src | default('')) | length > 0 %}
-{% if oauth2_proxy_surface_request_log_file | length > 0 or _provider_ca %}
+{% set _upstream_mtls = oauth2_proxy_surface_upstream_mtls | bool %}
+{% if oauth2_proxy_surface_request_log_file | length > 0 or _provider_ca or _upstream_mtls %}
     volumes:
+{% endif %}
+{% if _upstream_mtls %}
+      # The door's SPIFFE certificate, key and the SPIRE bundle, written by the
+      # spiffe-helper sidecar below (OAUTH2_PROXY_UPSTREAM_* in the env file).
+      - "{{ oauth2_proxy_surface_svid_dir }}:/svid:ro"
 {% endif %}
 {% if oauth2_proxy_surface_request_log_file | length > 0 %}
       # This door's own request log, read by the visit emitter. Scoped to one
@@ -49,6 +55,36 @@ services:
     labels:
       # Routed by the fenced surface's own Traefik file, never by a label here.
       - "traefik.enable=false"
+{% if _upstream_mtls %}
+
+  # Fetches the door's X.509-SVID from the SPIRE agent's Workload API and keeps
+  # it current in the svid directory the door reads. The SPIRE entry selects
+  # this service by its compose label. Runs as 65532, the door's uid, so the
+  # 0600 key it writes is readable by the door.
+  oauth2-proxy-{{ oauth2_proxy_surface_name }}-spiffe-helper:
+    image: "{{ oauth2_proxy_surface_spiffe_helper_image }}"
+    cap_drop:
+      - NET_RAW
+    container_name: "oauth2-proxy-{{ oauth2_proxy_surface_name }}-spiffe-helper"
+    deploy:
+      resources:
+        limits:
+          memory: "{{ oauth2_proxy_surface_spiffe_helper_memory_limit }}"
+    restart: unless-stopped
+    user: "65532:65532"
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    volumes:
+      - "{{ oauth2_proxy_surface_spire_socket_dir }}:/run/spire/sockets:ro"
+      - "./spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro"
+      - "{{ oauth2_proxy_surface_svid_dir }}:/svid"
+    # spiffe-helper 0.10.1 is distroless: nothing in it can run a probe. A stale
+    # certificate shows at the door, whose upstream handshake fails.
+    healthcheck:
+      test: ["NONE"]
+    network_mode: none
+    labels:
+      - "traefik.enable=false"
+{% endif %}
 
 networks:
   "{{ oauth2_proxy_surface_traefik_network }}":
