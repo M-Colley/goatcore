@@ -1,0 +1,76 @@
+name: oauth2-proxy-fips-image
+
+# Builds ops/oauth2-proxy-fips/Dockerfile: oauth2-proxy v7.6.0 on the Go
+# Cryptographic Module, FIPS 140-3 validated (CMVP certificate 5247). Row 8
+# of docs/design/validated-encryption-every-hop.md.
+#
+# probe:  builds the image natively on amd64 and arm64 and runs
+#         ops/oauth2-proxy-fips/tests/probe.sh against it: the module in use
+#         at runtime, the HTTPS listener accepting an approved handshake and
+#         refusing ChaCha20 and X25519, the key-exchange group a FIPS-mode
+#         client ends on (SecP256r1MLKEM768 whenever it offers it, also after
+#         X25519MLKEM768; refused with X25519MLKEM768 alone; P-256 when it
+#         offers only P-256), sign-in end to end against a FIPS-mode OIDC
+#         issuer, and the CFB refusal that keeps the image on fips140=on.
+#         The probe's FIPS client is ops/ory-fips/tests/tlsgroup, so a change
+#         there runs this workflow too.
+# image:  the shared multi-arch build (_image-build.yml). Pull requests build
+#         only; a push to main, or a manual run (the weekly run of
+#         path-filtered workflows, ops/ci/weekly-path-filtered.py, starts one
+#         on main), publishes goat-oauth2-proxy-fips, as spire-fips-image.yml
+#         does.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/oauth2-proxy-fips/**'
+      - 'ops/ory-fips/tests/tlsgroup/**'
+      - '.github/workflows/oauth2-proxy-fips-image.yml'
+  pull_request:
+    paths:
+      - 'ops/oauth2-proxy-fips/**'
+      - 'ops/ory-fips/tests/tlsgroup/**'
+      - '.github/workflows/oauth2-proxy-fips-image.yml'
+  workflow_dispatch:
+
+# Supersede in-flight runs for the same ref; never cancel on main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs-on: ubuntu-24.04
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    name: probe (${{ matrix.arch }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the oauth2-proxy image
+        run: docker build -t oauth2-proxy-fips:probe ops/oauth2-proxy-fips
+      - name: Probe the module, the HTTPS listener and sign-in
+        run: bash ops/oauth2-proxy-fips/tests/probe.sh oauth2-proxy-fips:probe
+
+  image:
+    needs: probe
+    uses: ./.github/workflows/_image-build.yml
+    permissions:
+      contents: read
+      packages: write
+    secrets: inherit
+    with:
+      image_name: goat-oauth2-proxy-fips
+      tag_prefix: oauth2-proxy-fips
+      context: ops/oauth2-proxy-fips
+      description: "oauth2-proxy v7.6.0 built on the Go Cryptographic Module (FIPS 140-3, CMVP 5247)"

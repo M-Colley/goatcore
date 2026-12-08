@@ -29,6 +29,7 @@ updates:
       - /ops/goat-zenoh-portal
       - /ops/federation-e2e/host
       - /ops/netbird
+      - /ops/oauth2-proxy-fips
       - /ops/onboard-runner
       - /ops/ory-fips
       - /ops/postgres/spock
