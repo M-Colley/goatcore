@@ -12,6 +12,7 @@ on:
       - 'ops/simple-bn/**'
       - 'ops/door-admit/**'
       - 'ops/ansible/roles/simple-bn/**'
+      - 'ops/ansible/roles/door-admit/**'
       - '.github/workflows/boundary-and-door.yml'
   schedule:
     - cron: '23 6 * * 1'
@@ -39,6 +40,10 @@ jobs:
         run: |
           python3 -c "import yaml" || pip install --no-cache-dir pyyaml==6.0.2
           python3 -m unittest discover -s ops/door-admit/tests -v
+      - name: door-admit role compose file
+        run: |
+          python3 -c "import yaml, jinja2" || pip install --no-cache-dir pyyaml==6.0.2 jinja2==3.1.6
+          python3 -m unittest discover -s ops/ansible/roles/door-admit/tests -v
 
   ipsec:
     name: simple-bn IPsec connection loads in charon

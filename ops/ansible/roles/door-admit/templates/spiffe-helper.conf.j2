@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+# spiffe-helper for door-admit-{{ door_admit_name }}: writes its X.509-SVID, key and the
+# SPIRE trust bundle into ./svid, which door-admit reads as /svid and reloads on change.
+# spiffe-helper writes the key 0600; it runs as door-admit's UID, so door-admit can read it.
+agent_address         = "/run/spire/sockets/agent.sock"
+cmd                   = ""
+cmd_args              = ""
+cert_dir              = "/svid"
+svid_file_name        = "door-admit-cert.pem"
+svid_key_file_name    = "door-admit-key.pem"
+svid_bundle_file_name = "spire-bundle.pem"
+renew_signal          = ""

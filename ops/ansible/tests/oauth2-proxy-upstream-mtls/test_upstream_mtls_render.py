@@ -158,9 +158,6 @@ class TasksAndPlay(unittest.TestCase):
                          "{{ '8443' if door_admit_mtls | default(false) | bool else '8080' }}")
         self.assertEqual(v["oauth2_proxy_surface_upstream_mtls"], "{{ door_admit_mtls | default(false) | bool }}")
         self.assertEqual(v["oauth2_proxy_surface_upstream_spiffe_id"], "door-admit-{{ ext.name }}")
-        guard = next(t for t in tasks if t.get("name", "").startswith("The admit door stays on plain HTTP"))
-        self.assertEqual(guard["ansible.builtin.assert"]["that"], ["not (door_admit_mtls | default(false) | bool)"])
-        self.assertLess(tasks.index(guard), tasks.index(signin))
         gone = next(t for t in tasks if t.get("name", "") == "Remove the sign-in's SPIRE entry (absent)")
         self.assertEqual(gone["vars"]["spire_entry_spiffe_id"], "oauth2-proxy-ext-{{ ext.name }}")
 

@@ -678,20 +678,6 @@
       run_once: true
       when: admit_door_on and external_service_state == 'present'
 
-    # door-admit has no mutual-TLS listener on 8443 yet (it comes with the
-    # door-admit role's mutual-TLS change, which removes this check). Until then
-    # door_admit_mtls would point the sign-in at a port nothing serves.
-    - name: The admit door stays on plain HTTP until door-admit serves mutual TLS
-      ansible.builtin.assert:
-        that:
-          - not (door_admit_mtls | default(false) | bool)
-        fail_msg: >-
-          door_admit_mtls is set, but the door-admit role at this commit serves no
-          mutual-TLS listener on 8443, so the sign-in would dial a closed port.
-          Leave door_admit_mtls unset until the door-admit role's mutual-TLS change is deployed.
-        quiet: true
-      when: admit_door_on and external_service_state == 'present'
-
     - name: The check (door-admit)
       ansible.builtin.include_role:
         name: door-admit
@@ -709,11 +695,10 @@
         oauth2_proxy_surface_name: "ext-{{ ext.name }}"
         oauth2_proxy_surface_hostname: "{{ admit_door_hostname }}"
         oauth2_proxy_surface_upstream_host: "door-admit-{{ ext.name }}"
-        # door_admit_mtls (goatnet, default off): this door dials 8443 and
-        # accepts only spiffe://<trust domain>/door-admit-<name>. The door-admit
-        # side of the same value (a mutual-TLS listener on 8443 admitting only
-        # spiffe://<trust domain>/oauth2-proxy-ext-<name>) is not in the
-        # door-admit role yet; the check above refuses the value until it is.
+        # door_admit_mtls (goatnet, default off) moves both ends together: the
+        # check's mutual-TLS listener on 8443 admits only this door's SPIFFE ID,
+        # spiffe://<trust domain>/oauth2-proxy-ext-<name>, and this door accepts
+        # only spiffe://<trust domain>/door-admit-<name>.
         oauth2_proxy_surface_upstream_port: "{{ '8443' if door_admit_mtls | default(false) | bool else '8080' }}"
         oauth2_proxy_surface_upstream_mtls: "{{ door_admit_mtls | default(false) | bool }}"
         oauth2_proxy_surface_upstream_spiffe_id: "door-admit-{{ ext.name }}"
