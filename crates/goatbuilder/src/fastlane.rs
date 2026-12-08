@@ -121,6 +121,8 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     if o.ack.is_empty() {
         return Err(refuse("--ack '<name>' is required — a fastlane reaches production and is attributed".into()));
     }
+    // An unknown repo.forge is refused before anything is read or changed (GB-650).
+    let forge = crate::forge::select(repo)?;
     let repo_s = repo.to_str().unwrap_or(".").to_string();
     let pins_path = repo.join("ops/pins/fleet-pins.yaml");
 
@@ -190,7 +192,7 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     // image's digest under the one org (ADR 1195)
     let (new_ref, tag) = match &release {
         Some(c) => resolve_release(repo, c, o, checks)?,
-        None => resolve_image(repo, o, &current_fleet, checks)?,
+        None => resolve_image(repo, forge.as_ref(), o, &current_fleet, checks)?,
     };
     note(checks, format!("new fleet ref: {new_ref}"));
     if new_ref == current_fleet {
@@ -288,8 +290,9 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
     let _ = sh("git", &["-C", &repo_s, "checkout", "-q", "-B", &br]);
     let body = std::env::temp_dir().join(format!("goatbuilder-fastlane-body-{}", std::process::id()));
     std::fs::write(&body, format!("chore(pins): fastlane {} to {tag} (ADR 1127)\n\nFASTLANE, ack {}. {}\nRollback: pin revert to {current_fleet}. Backfill owed until this ref graduates normally.\n", o.component, o.ack, o.reason)).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&body)).display())))?;
-    let landed = Cmd::new(repo.join("ops/scripts/pr-land.sh"))
-        .args(["--worktree", &repo_s, "--branch", &br, "--title", &format!("chore(pins): fastlane {} to {tag} (ADR 1127)", o.component), "--body-file", body.to_str().unwrap_or(""), "--paths", "ops/pins/fleet-pins.yaml", "ops/ansible/group_vars", "ops/consistency/intent", "ops/release/records"])
+    let title = format!("chore(pins): fastlane {} to {tag} (ADR 1127)", o.component);
+    let landed = forge
+        .land(repo, &crate::forge::Land { worktree: &repo_s, branch: &br, title: &title, body_file: body.to_str().unwrap_or(""), paths: &["ops/pins/fleet-pins.yaml", "ops/ansible/group_vars", "ops/consistency/intent", "ops/release/records"] })
         .stdout(Stdio::null())
         .status()
         .map(|s| s.success())
@@ -355,7 +358,7 @@ fn run(repo: &Path, o: &Options, checks: &mut Vec<Check>) -> Result<Report> {
 
 /// Step 3 for an image: its digest under the registry owner the checkout
 /// declares. The new fleet ref, and the tag it was resolved from.
-fn resolve_image(repo: &Path, o: &Options, current_fleet: &str, checks: &mut Vec<Check>) -> Result<(String, String)> {
+fn resolve_image(repo: &Path, forge: &dyn crate::forge::Forge, o: &Options, current_fleet: &str, checks: &mut Vec<Check>) -> Result<(String, String)> {
     step(checks, "resolving image digest");
     let image_name = current_fleet
         .rsplit('/')
@@ -392,13 +395,11 @@ fn resolve_image(repo: &Path, o: &Options, current_fleet: &str, checks: &mut Vec
     // The packages API takes the owner as GitHub spells it; a registry path is
     // lower case, and the page names the image the one way it exists (ADR 1195).
     let image_org = owner.to_lowercase();
-    // Every page: a busy image has hundreds of versions, and the tag asked for
-    // is often not among the newest.
-    let api = format!("/orgs/{org}/packages/container/{image_name}/versions?per_page=100");
     // An unreadable registry is not a missing image: say which it was, or a
     // reader without access to this project's packages is sent to look at CI.
-    if Cmd::new("gh").arg("--version").stdout(Stdio::null()).stderr(Stdio::null()).status().is_err() {
-        return Err(refuse("the GitHub CLI (gh) is not on PATH, and fastlane reads the image digest through it. Without it the digest cannot be resolved, so nothing moved.".into()));
+    let tool = forge.tool();
+    if !crate::forge::starts(tool.name) {
+        return Err(refuse(format!("{} is not on PATH, and fastlane reads the image digest through it. Without it the digest cannot be resolved, so nothing moved.", tool.label)));
     }
     // A tag reaches jq as part of the program text, so it has to be a tag: the
     // OCI shape, which is what every tag this repository builds already is.
@@ -410,11 +411,11 @@ fn resolve_image(repo: &Path, o: &Options, current_fleet: &str, checks: &mut Vec
     if !tag_shaped {
         return Err(refuse(format!("{tag} is not a container tag: a tag is letters, digits, dot, dash or underscore. Nothing moved.")));
     }
-    let d = match sh("gh", &["api", "--paginate", &api, "--jq", &format!(".[]|select(.metadata.container.tags|index(\"{tag}\"))|.name")]) {
-        Ok(text) => text.lines().next().unwrap_or("").to_string(),
+    let d = match forge.package_digest(org, &image_name, &tag) {
+        Ok(d) => d,
         Err(e) => {
             let why = format!("{e:#}");
-            let first = why.lines().find(|l| !l.trim().is_empty() && l.trim() != "gh").unwrap_or("").trim().to_string();
+            let first = why.lines().find(|l| !l.trim().is_empty() && l.trim() != tool.name).unwrap_or("").trim().to_string();
             return Err(refuse(format!("cannot read ghcr.io/{image_org}/{image_name}: {first}. Without it the digest cannot be resolved, so nothing moved.")));
         }
     };
@@ -539,7 +540,7 @@ mod catalog_tests {
         let entries = goat_errors::phases::phases().of("fastlane");
         let keys: std::collections::BTreeSet<String> = entries.iter().map(|e| e.phase.to_string()).collect();
         assert_eq!(keys, numbers, "the catalog's fastlane entries are fastlane's numbered steps");
-        let code = [source, include_str!("push.rs"), include_str!("pins.rs"), include_str!("promote.rs")].concat();
+        let code = [source, include_str!("push.rs"), include_str!("pins.rs"), include_str!("promote.rs"), include_str!("forge.rs")].concat();
         for e in &entries {
             for w in e.runs.split([',', ';', ' ']).filter(|w| w.contains('/')) {
                 let name = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_' && c != '/');
@@ -553,6 +554,29 @@ mod catalog_tests {
 #[cfg(test)]
 mod more_tests {
     use super::*;
+
+    /// The digest step asks the forge, and only the forge, for the tag's
+    /// digest under the owner the checkout declares (ADR 1308): a recording
+    /// forge stands in for `gh`, with nothing on PATH.
+    #[test]
+    fn resolve_image_reads_the_digest_through_the_forge() {
+        let d = crate::testdir::path("goatbuilder-fastlane-forge-");
+        std::fs::create_dir_all(d.join("ops/goatbuilder")).unwrap();
+        std::fs::write(d.join("ops/goatbuilder/goatbuilder.yaml"), "schema: goatbuilder/v1\nrepo:\n  source: Example-Org/zagros\n  image_namespace: ghcr.io/example-org\n").unwrap();
+        let digest = format!("sha256:{}", "ab".repeat(32));
+        let fleet = format!("ghcr.io/{{{{ ghcr_org }}}}/portal:v1.0.0@sha256:{}", "cd".repeat(32));
+        let mut f = crate::forge::Recording::new("alice");
+        f.digests.insert("Example-Org/portal:v1.2.3".into(), digest.clone());
+        let o = Options { component: "portal", reference: "v1.2.3", reason: "r", ack: "a", dry_run: true, deploy: false };
+        let mut checks = Vec::new();
+        let (r, tag) = resolve_image(&d, &f, &o, &fleet, &mut checks).unwrap();
+        assert_eq!((r.as_str(), tag.as_str()), (format!("ghcr.io/{{{{ ghcr_org }}}}/portal:v1.2.3@{digest}").as_str(), "v1.2.3"));
+        assert_eq!(*f.calls.borrow(), vec!["package_digest Example-Org portal v1.2.3"]);
+        // A tag the registry does not hold is refused as not built.
+        let o = Options { reference: "v9.9.9", ..o };
+        let e = resolve_image(&d, &f, &o, &fleet, &mut checks).unwrap_err();
+        assert!(e.to_string().contains("tag v9.9.9 not found under ghcr.io/example-org/portal"), "{e}");
+    }
 
     #[test]
     fn only_a_lowercase_sha256_of_64_hex_is_a_digest() {

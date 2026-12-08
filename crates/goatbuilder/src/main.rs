@@ -32,6 +32,7 @@ mod endstate;
 mod envrefs;
 mod explain_phase;
 mod fastlane;
+mod forge;
 mod federate;
 mod genconfig;
 mod first_bite_machine;

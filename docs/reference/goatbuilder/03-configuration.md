@@ -26,6 +26,7 @@ repo:
   image_namespace: ghcr.io/example-org   # where component images are pushed
   signing: intent-sign             # how intents are signed
   release_source: example-org/zagros     # a goatbuilder publisher trusted beside goatbuilder's own; default: source
+  forge: github                    # where release lands pull requests and reads runs; github is the only value; default: github
 deploy:
   aws_profile: zagros              # GOAT_AWS_PROFILE overrides it; default: default
   ssh_user: ubuntu                 # the account join-node first reaches a machine as

@@ -29,7 +29,7 @@ const POSTURE: &str = "ops/goatbuilder/posture.yml";
 /// The line a refusal gives: regenerate, and change the sources, never the file.
 pub const REGENERATE: &str = "run `python3 ops/goatbuilder/gen-config.py` and commit the result; change ops/pins/fleet-pins.yaml (members:), ops/release/ladder.yaml, ops/goatbuilder/project.yml or posture.yml, never goatbuilder.yaml itself";
 
-const REPO_KEYS: [&str; 4] = ["source", "image_namespace", "release_source", "signing"];
+const REPO_KEYS: [&str; 5] = ["source", "image_namespace", "release_source", "signing", "forge"];
 const DEPLOY_KEYS: [&str; 3] = ["aws_profile", "ssh_user", "state_dir"];
 
 /// A source of the config that cannot be read as gen-config.py reads it.

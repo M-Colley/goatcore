@@ -121,6 +121,8 @@ struct Run<'a> {
     evid: String,
     dev_evid: String,
     checks: Rc<RefCell<Vec<Check>>>,
+    /// Where the run's pull requests land and its tag's runs are read (ADR 1308).
+    forge: Box<dyn crate::forge::Forge>,
 }
 
 impl Run<'_> {
@@ -582,12 +584,12 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// The pull request a step lands: `pr-land.sh` on `worktree`, with the body
-    /// in this process's body file (written before a real run starts it).
+    /// The pull request a step lands, through the forge (for `github`,
+    /// `pr-land.sh` on `worktree`), with the body in this process's body file
+    /// (written before a real run starts it).
     fn land_cmd(&self, worktree: &str, branch: String, title: &str) -> Cmd {
-        let mut c = Cmd::new(self.repo.join("ops/scripts/pr-land.sh"));
-        c.args(["--worktree", worktree, "--branch", &branch, "--title", title, "--body-file", &body_file().display().to_string()]);
-        c
+        let body = body_file().display().to_string();
+        self.forge.land(self.repo, &crate::forge::Land { worktree, branch: &branch, title, body_file: &body, paths: &[] })
     }
 
     fn runner_var(&self, goatnet: &str, key: &str) -> Result<String> {
@@ -776,6 +778,8 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
     if matches!(o.from, From::Prod | From::PreprodRows) && o.tag.is_none() {
         return Err(goat_errors::coded("GB-018", format!("--from {} needs --tag <the candidate tag on preprod>", if o.from == From::Prod { "prod" } else { "preprod-rows" })).into());
     }
+    // An unknown repo.forge is refused before anything is read or changed (GB-650).
+    let forge = crate::forge::select(repo)?;
     let repo_s = repo.to_str().unwrap_or(".").to_string();
     let url = sh("git", &["-C", &repo_s, "remote", "get-url", "origin"])?;
     let repo_slug = url.trim_end_matches(".git").rsplit([':', '/']).take(2).collect::<Vec<_>>().into_iter().rev().collect::<Vec<_>>().join("/");
@@ -836,6 +840,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         evid: String::new(),
         dev_evid: String::new(),
         checks,
+        forge,
     };
     if let Some(ov) = run.overlay.as_mut() {
         ov.owt = PathBuf::from(format!("{}-overlay", run.wt.display()));
@@ -856,22 +861,22 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         // Nothing is tagged here; what the run changes is the overlay
         // repository's pins and records, so its admins are the nominators.
         let slug = run.overlay.as_ref().map(|ov| ov.slug.clone()).unwrap_or_default();
-        let me = sh("gh", &["api", "user", "-q", ".login"])?;
-        let role = sh("gh", &["api", &format!("repos/{slug}/collaborators/{me}/permission"), "-q", ".role_name"]).unwrap_or_else(|_| "unknown".into());
+        let me = run.forge.caller()?;
+        let role = run.forge.role(&slug, &me).unwrap_or_else(|_| "unknown".into());
         if role != "admin" {
             return Err(goat_errors::coded("GB-011", format!("{me} holds '{role}' on {slug}; only an admin of the overlay repository may put a release candidate on its goatnets")).into());
         }
         run.note(format!("{me} holds {role} on {slug} (the overlay this tree was assembled from)"));
     } else if role_check {
-        let me = sh("gh", &["api", "user", "-q", ".login"])?;
-        let role = sh("gh", &["api", &format!("repos/{}/collaborators/{me}/permission", run.repo_slug), "-q", ".role_name"]).unwrap_or_else(|_| "unknown".into());
+        let me = run.forge.caller()?;
+        let role = run.forge.role(&run.repo_slug, &me).unwrap_or_else(|_| "unknown".into());
         if role != "admin" {
             return Err(goat_errors::coded("GB-011", format!("{me} holds '{role}' on {}; only a repository admin may nominate a release candidate (the rule rc-validate.yml enforces)", run.repo_slug)).into());
         }
         run.note(format!("{me} holds {role} on {}", run.repo_slug));
         // The origin repository must run rc-validate.yml, or the tag is pushed and
         // the wait dies on a 404 with a tag already cut. The script makes the same check.
-        if sh("gh", &["api", &format!("repos/{}/actions/workflows/rc-validate.yml", run.repo_slug), "-q", ".state"]).is_err() {
+        if !run.forge.has_workflow(&run.repo_slug, "rc-validate.yml") {
             return Err(goat_errors::coded("GB-077", format!("{} does not run rc-validate.yml, so it is not where release candidates are cut; run from a checkout whose origin is the primary repository (git remote get-url origin)", run.repo_slug)).into());
         }
     }
@@ -941,24 +946,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         if !o.dry_run {
             run.note(format!("waiting for rc-validate and the image build on {}", run.tag));
             for wf in ["rc-validate.yml".to_string(), format!("{}-image.yml", run.image)] {
-                let mut rid = String::new();
-                for _ in 0..20 {
-                    rid = sh("gh", &["run", "list", "-R", &run.repo_slug, "--workflow", &wf, "-L", "5", "--json", "databaseId,headBranch", "-q", &format!(".[] | select(.headBranch==\"{}\") | .databaseId", run.tag)])
-                        .unwrap_or_default()
-                        .lines()
-                        .next()
-                        .unwrap_or("")
-                        .to_string();
-                    if !rid.is_empty() {
-                        break;
-                    }
-                    std::thread::sleep(std::time::Duration::from_secs(10));
-                }
-                if rid.is_empty() {
-                    return Err(goat_errors::coded("GB-012", format!("no {wf} run appeared for {}", run.tag)).into());
-                }
-                let _ = sh_ok("gh", &["run", "watch", &rid, "-R", &run.repo_slug, "--exit-status"]);
-                let c = sh("gh", &["run", "view", &rid, "-R", &run.repo_slug, "--json", "conclusion", "-q", ".conclusion"]).unwrap_or_default();
+                let c = run.forge.wait_run(&run.repo_slug, &wf, &run.tag)?;
                 run.note(format!("{wf}: {c}"));
                 if wf == "rc-validate.yml" && c != "success" {
                     let still = sh("git", &["-C", &repo_s, "ls-remote", "--tags", "origin", &format!("refs/tags/{}", run.tag)]).map(|s| !s.is_empty()).unwrap_or(false);
@@ -1297,7 +1285,7 @@ mod tests {
         let entries = goat_errors::phases::phases().of("release");
         let keys: std::collections::BTreeSet<String> = entries.iter().map(|e| e.phase.to_string()).collect();
         assert_eq!(keys, numbers, "the catalog's release entries are release's numbered steps");
-        let code = [source, include_str!("push.rs"), include_str!("pins.rs"), include_str!("promote.rs")].concat();
+        let code = [source, include_str!("push.rs"), include_str!("pins.rs"), include_str!("promote.rs"), include_str!("forge.rs")].concat();
         for e in &entries {
             for w in e.runs.split([',', ';', ' ']).filter(|w| w.contains('/')) {
                 let name = w.trim_matches(|c: char| !c.is_ascii_alphanumeric() && c != '.' && c != '-' && c != '_' && c != '/');

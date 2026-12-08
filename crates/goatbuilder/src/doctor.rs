@@ -110,36 +110,49 @@ pub fn run(repo: &Path, only_env: Option<&str>, only_site: Option<&str>, frozen:
         None
     };
     let mut ansible_version: Option<String> = None;
+    // The forge's tool (ADR 1308): `gh` for `github`. An unknown repo.forge is
+    // its own row, and the tool row is not graded.
+    let forge_tool = match crate::forge::select(repo) {
+        Ok(f) => Some(f.tool()),
+        Err(e) => {
+            match no_release {
+                Some(skip) => checks.push(release_row_skipped("forge", skip, "a repo.forge it knows")),
+                None => checks.push(refused("forge", format!("{e:#}"), &format!("set repo.forge in ops/goatbuilder/project.yml to one of: {} (or remove it for github), then run python3 ops/goatbuilder/gen-config.py", crate::forge::KNOWN.join(", ")))),
+            }
+            None
+        }
+    };
+    let forge_name = forge_tool.as_ref().map(|t| t.name).unwrap_or("");
+    let forge_row = forge_tool.as_ref().map(|t| (t.name, t.why, t.fix));
     for (tool, why, fix) in [
-        ("git", "the source of record", "install git"),
-        (
-            "gh",
-            "release tags, pull requests and checks",
-            "install the GitHub CLI and run `gh auth login`",
-        ),
-        (
+        Some(("git", "the source of record", "install git")),
+        forge_row,
+        Some((
             "ansible-playbook",
             "the push converger",
             "pip install ansible (or pipx)",
-        ),
-        (
+        )),
+        Some((
             "aws-vault",
             "every ansible call runs under the AWS profile the checkout declares (deploy.aws_profile); the door needs it too",
             "brew install aws-vault, then aws-vault add <your AWS profile>",
-        ),
-        (
+        )),
+        Some((
             "go",
             "signs the regenerated intents (ops/enrollment/cmd/intent-sign) on release and fastlane",
             "brew install go",
-        ),
-        (
+        )),
+        Some((
             "ssh",
             "reaches the hosts (mesh or door) and reads their ledgers",
             "ships with the OS",
-        ),
-    ] {
-        if let (true, Some(why)) = (tool == "gh", no_release) {
-            checks.push(release_row_skipped("tool:gh", why, "release tags, pull requests and checks"));
+        )),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if let (true, Some(skip)) = (tool == forge_name, no_release) {
+            checks.push(release_row_skipped(&format!("tool:{tool}"), skip, why));
             continue;
         }
         if tool == "aws-vault" {

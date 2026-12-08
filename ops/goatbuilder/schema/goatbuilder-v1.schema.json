@@ -135,6 +135,11 @@
           "description": "How a published declaration is signed at the source (contract C2): intent-sign for the git-published intents, cosign for a registry-published index.",
           "enum": ["intent-sign", "cosign"],
           "default": "intent-sign"
+        },
+        "forge": {
+          "description": "The code-hosting service the release path lands its pull requests on and reads its runs from (ADR 1308). github is the only value goatbuilder has; any other is refused (GB-650) before a release or fastlane changes anything. Omitted: github.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
         }
       }
     },
