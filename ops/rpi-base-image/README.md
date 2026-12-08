@@ -556,7 +556,8 @@ What each part supports today: the steps download and are written for
 **Ubuntu 24.04**. `doctor --target` accepts a Pi on 26.04, built some other way,
 and its `os` row says the steps install 24.04 only. 26.04 through these steps is
 not built, except its Tang step, `dracut/04-bind-tang.sh`, which `goatbuilder
-image` does not run yet.
+image` does not run yet. The 26.04 steps are designed in
+`docs/design/rpi-ubuntu-2604-steps.md`.
 
 ## Bench procedure: a Pi 5 from blank media to a verified machine
 
