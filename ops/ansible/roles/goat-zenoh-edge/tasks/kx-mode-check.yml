@@ -1,0 +1,19 @@
+---
+# With goat_zenoh_edge_kx_pq_only (ADR 1305 decision 5 step 3), the running edge
+# must say it holds SecP256r1MLKEM768 alone. An image without the switch prints
+# the "preferred" marker, or no FIPS marker at all, and the play stops here.
+# Included by main.yml after the handlers are flushed, and, when phase 12 restarts
+# the edge together with the republisher (goat_peering_restart_together), by the
+# last play of peering-republisher.yml after that restart, so it reads the
+# container that runs. That play does not load the role's defaults, so the flag
+# falls back to its default (false) here, and the stack name to the one the
+# defaults derive from goat_zenoh_edge_partner_id, as inward-link-check.yml does.
+# tests/test-kx-mode-check.sh runs that play.
+- name: edge | the edge runs SecP256r1MLKEM768 only (goat_zenoh_edge_kx_pq_only)
+  ansible.builtin.shell:
+    cmd: >-
+      docker logs {{ goat_zenoh_edge_stack | default('goat-zenoh-edge-' ~ goat_zenoh_edge_partner_id) | quote }} 2>&1
+      | grep 'goat FIPS: AWS-LC FIPS module active' | tail -1
+      | grep -q 'SecP256r1MLKEM768 only key exchange'
+  changed_when: false
+  when: goat_zenoh_edge_kx_pq_only | default(false) | bool

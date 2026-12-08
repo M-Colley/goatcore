@@ -33,7 +33,8 @@
 #      negotiates, with X25519MLKEM768 and P-256 clients still accepted
 #      (ADR 1305), before the image can exist. The CI smoke re-asserts it
 #      live against the booted zenohd: fips-probe --connect (its listener)
-#      and fips-probe --serve (its outbound client).
+#      and fips-probe --serve (its outbound client), with and without
+#      GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305 decision 5 step 3).
 #
 # Plugin paths: libzenoh_plugin_rest.so + libzenoh_plugin_storage_manager.so
 # at / (upstream image convention, drop-in for search_dirs), the rocksdb

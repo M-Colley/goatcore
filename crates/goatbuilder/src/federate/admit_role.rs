@@ -647,13 +647,19 @@ pub const COMPOSE_COMMAND: [&str; 2] = ["--config", "/etc/zenoh/config.json5"];
 /// The environment variables the template sets.
 pub const COMPOSE_ENVIRONMENT: [&str; 2] = ["RUST_LOG", "ZENOH_RUNTIME"];
 
+/// The environment variables the template sets only under a condition,
+/// after [`COMPOSE_ENVIRONMENT`]: `GOAT_ZENOH_KX_PQ_ONLY` when the role's
+/// `goat_zenoh_kx_pq_only` is on (ADR 1305 decision 5 step 3). Its value is
+/// the template's literal, which [`compose_shape`] holds it to.
+pub const COMPOSE_ENVIRONMENT_OPTIONAL: [&str; 1] = ["GOAT_ZENOH_KX_PQ_ONLY"];
+
 /// The volumes of a compose file's one service, as (host source, container
 /// target), once the file is shown to have the template's shape and no
 /// more. Refused: a `$` anywhere (Compose interpolates it), a YAML anchor,
 /// alias or merge key, a top-level key or a service key the template does
 /// not write, a second service, a command other than the template's, an
-/// environment other than its two keys or a value holding a quote or a line
-/// break, a volume not written `source:target[:mode]` or with a relative
+/// environment other than its two keys (and its conditional one after them)
+/// or a value holding a quote or a line break, a volume not written `source:target[:mode]` or with a relative
 /// source, and two volumes with one target (Compose keeps the last).
 pub fn compose_mounts(text: &str) -> Result<Vec<(String, String)>, String> {
     if text.contains('$') {
@@ -752,9 +758,14 @@ pub fn compose_mounts(text: &str) -> Result<Vec<(String, String)>, String> {
         .and_then(|e| e.as_mapping())
         .ok_or("its environment is not the template's mapping")?;
     let keys: Vec<&str> = env.keys().map(|k| k.as_str().unwrap_or("?")).collect();
-    if keys != COMPOSE_ENVIRONMENT {
+    let with_optional: Vec<&str> = COMPOSE_ENVIRONMENT
+        .iter()
+        .chain(COMPOSE_ENVIRONMENT_OPTIONAL.iter())
+        .copied()
+        .collect();
+    if keys != COMPOSE_ENVIRONMENT && keys != with_optional {
         return Err(format!(
-            "its environment sets {keys:?}, not the template's {COMPOSE_ENVIRONMENT:?}"
+            "its environment sets {keys:?}, not the template's {COMPOSE_ENVIRONMENT:?} (or {with_optional:?})"
         ));
     }
     for (k, v) in env {
@@ -898,13 +909,13 @@ enum Part {
 }
 
 /// The template's tree: a value it writes as it is, one it fills from
-/// variables, a mapping, or a list whose items may be conditional
-/// (`{% if %}`).
+/// variables, a mapping whose entries may be conditional, or a list whose
+/// items may be conditional (`{% if %}`).
 #[derive(Debug, Clone)]
 enum Shape {
     Lit(serde_yaml::Value),
     Fill(Vec<Part>, String),
-    Map(Vec<(Shape, Shape)>),
+    Map(Vec<(bool, Shape, Shape)>),
     Seq(Vec<(bool, Shape)>),
 }
 
@@ -916,8 +927,9 @@ const OPTIONAL_MARK: char = '\u{E001}';
 
 /// The role's compose template read as a [`Shape`]: comment lines dropped,
 /// each `{{ ... }}` a variable (named by its first word), each list item
-/// between `{% if %}` and `{% endif %}` conditional. Any other Jinja
-/// statement fails it.
+/// between `{% if %}` and `{% endif %}` conditional, and each mapping entry
+/// there conditional when it is written `NAME: "value"` with no variable.
+/// Any other Jinja statement fails it.
 fn compose_template_shape(tpl: &str) -> Result<Shape, String> {
     let mut vars: Vec<String> = Vec::new();
     let mut yaml = String::new();
@@ -963,13 +975,30 @@ fn compose_template_shape(tpl: &str) -> Result<Shape, String> {
         }
         line.push_str(rest);
         if cond {
-            let (lead, item) = line
+            let item = line
                 .split_once("- \"")
-                .filter(|(lead, _)| lead.trim().is_empty())
-                .ok_or_else(|| {
-                    format!("the template's conditional line '{t}' is not a quoted list item")
-                })?;
-            line = format!("{lead}- \"{OPTIONAL_MARK}{item}");
+                .filter(|(lead, _)| lead.trim().is_empty());
+            let entry = line.split_once(": \"").filter(|(name, _)| {
+                let n = name.trim_start();
+                name.len() > n.len()
+                    && !line.contains(VAR_MARK)
+                    && n.starts_with(|c: char| c.is_ascii_uppercase())
+                    && n.chars()
+                        .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+            });
+            line = match (item, entry) {
+                (Some((lead, item)), _) => format!("{lead}- \"{OPTIONAL_MARK}{item}"),
+                (None, Some((name, value))) => {
+                    let n = name.trim_start();
+                    let lead = &name[..name.len() - n.len()];
+                    format!("{lead}{OPTIONAL_MARK}{n}: \"{value}")
+                }
+                (None, None) => {
+                    return Err(format!(
+                        "the template's conditional line '{t}' is not a quoted list item or a NAME: \"value\" entry"
+                    ))
+                }
+            };
         }
         yaml.push_str(&line);
         yaml.push('\n');
@@ -980,7 +1009,16 @@ fn compose_template_shape(tpl: &str) -> Result<Shape, String> {
         match v {
             serde_yaml::Value::Mapping(m) => Shape::Map(
                 m.iter()
-                    .map(|(k, v)| (shape(k, vars), shape(v, vars)))
+                    .map(
+                        |(k, v)| match k.as_str().and_then(|s| s.strip_prefix(OPTIONAL_MARK)) {
+                            Some(rest) => (
+                                true,
+                                shape(&serde_yaml::Value::String(rest.into()), vars),
+                                shape(v, vars),
+                            ),
+                            None => (false, shape(k, vars), shape(v, vars)),
+                        },
+                    )
                     .collect(),
             ),
             serde_yaml::Value::Sequence(s) => Shape::Seq(
@@ -1125,10 +1163,10 @@ fn shape_matches(
                 };
                 let lit = entries
                     .iter()
-                    .position(|(sk, _)| matches!(sk, Shape::Lit(x) if x.as_str() == Some(ks)));
+                    .position(|(_, sk, _)| matches!(sk, Shape::Lit(x) if x.as_str() == Some(ks)));
                 let i = match lit {
                     Some(i) => Some(i),
-                    None => entries.iter().enumerate().position(|(i, (sk, _))| {
+                    None => entries.iter().enumerate().position(|(i, (_, sk, _))| {
                         !used[i]
                             && matches!(sk, Shape::Fill(..))
                             && shape_matches(sk, k, &here, &mut b.clone()).is_ok()
@@ -1141,13 +1179,13 @@ fn shape_matches(
                     ));
                 };
                 used[i] = true;
-                if matches!(entries[i].0, Shape::Fill(..)) {
-                    shape_matches(&entries[i].0, k, &here, b)?;
+                if matches!(entries[i].1, Shape::Fill(..)) {
+                    shape_matches(&entries[i].1, k, &here, b)?;
                 }
-                shape_matches(&entries[i].1, val, &here, b)?;
+                shape_matches(&entries[i].2, val, &here, b)?;
             }
-            if let Some(i) = used.iter().position(|u| !u) {
-                let k = match &entries[i].0 {
+            if let Some(i) = (0..entries.len()).find(|i| !used[*i] && !entries[*i].0) {
+                let k = match &entries[i].1 {
                     Shape::Lit(x) => show(x),
                     Shape::Fill(_, shown) => shown.clone(),
                     _ => "?".into(),
@@ -4876,6 +4914,7 @@ mod tests {
                 if !l.starts_with("      ")
                     && !l.trim().is_empty()
                     && !l.trim_start().starts_with('#')
+                    && !l.starts_with("{%")
                 {
                     break;
                 }
@@ -4892,7 +4931,12 @@ mod tests {
             .into_iter()
             .filter_map(|l| key(l, 6))
             .collect();
-        assert_eq!(env, COMPOSE_ENVIRONMENT);
+        let with_optional: Vec<&str> = COMPOSE_ENVIRONMENT
+            .iter()
+            .chain(COMPOSE_ENVIRONMENT_OPTIONAL.iter())
+            .copied()
+            .collect();
+        assert_eq!(env, with_optional);
     }
 
     /// Anything outside the template's shape is refused: a key the template
@@ -5374,15 +5418,76 @@ mod tests {
         assert_eq!(top.len(), 1);
         fn optional(s: &Shape) -> usize {
             match s {
-                Shape::Map(m) => m.iter().map(|(k, v)| optional(k) + optional(v)).sum(),
+                Shape::Map(m) => m
+                    .iter()
+                    .map(|(o, k, v)| usize::from(*o) + optional(k) + optional(v))
+                    .sum(),
                 Shape::Seq(i) => i.iter().map(|(o, x)| usize::from(*o) + optional(x)).sum(),
                 _ => 0,
             }
         }
-        // The QUIC port and the plugin folder.
-        assert_eq!(optional(&s), 2, "{s:?}");
+        // The QUIC port, the plugin folder and GOAT_ZENOH_KX_PQ_ONLY.
+        assert_eq!(optional(&s), 3, "{s:?}");
         assert!(compose_template_shape("a: {% for x in y %}\n").is_err());
         assert!(compose_template_shape("a: \"{{ undeclared_var }}\"\n").is_err());
+        // A conditional entry is a NAME: "value" with no variable, indented.
+        for bad in [
+            "a:\n{% if x %}\n  B: \"{{ zenoh_stack }}\"\n{% endif %}\n",
+            "a:\n{% if x %}\n  b: \"1\"\n{% endif %}\n",
+            "{% if x %}\nB: \"1\"\n{% endif %}\n",
+            "a:\n{% if x %}\n  B: 1\n{% endif %}\n",
+        ] {
+            assert!(compose_template_shape(bad).is_err(), "{bad}");
+        }
+    }
+
+    /// The router's environment may add GOAT_ZENOH_KX_PQ_ONLY: "true" after
+    /// its two keys, as the template writes it when goat_zenoh_kx_pq_only is
+    /// on, and nothing else: another value, another place or another key is
+    /// refused.
+    #[test]
+    fn the_key_exchange_switch_is_admitted_only_as_the_template_writes_it() {
+        let c = RENDERED_COMPOSE;
+        let runtime = "      ZENOH_RUNTIME: \"(rx: (worker_threads: 8))\"\n";
+        assert!(c.contains(runtime));
+        let with = |line: &str| c.replace(runtime, &format!("{runtime}{line}"));
+        assert_eq!(
+            compose_mounts(&with("      GOAT_ZENOH_KX_PQ_ONLY: \"true\"\n")),
+            compose_mounts(c)
+        );
+        assert!(compose_mounts(c).is_ok());
+        for (text, what) in [
+            (
+                with("      GOAT_ZENOH_KX_PQ_ONLY: \"false\"\n"),
+                "GOAT_ZENOH_KX_PQ_ONLY",
+            ),
+            (
+                with("      GOAT_ZENOH_KX_PQ_ONLY: \"yes\"\n"),
+                "GOAT_ZENOH_KX_PQ_ONLY",
+            ),
+            (
+                with("      GOAT_ZENOH_KX_PQ_ONLY: true\n"),
+                "GOAT_ZENOH_KX_PQ_ONLY",
+            ),
+            (with("      EXTRA: \"true\"\n"), "EXTRA"),
+            (
+                c.replace(
+                    "      RUST_LOG: \"info\"\n",
+                    "      GOAT_ZENOH_KX_PQ_ONLY: \"true\"\n      RUST_LOG: \"info\"\n",
+                ),
+                "GOAT_ZENOH_KX_PQ_ONLY",
+            ),
+            (
+                c.replace(
+                    "      org.goat.component: zenoh-core\n",
+                    "      org.goat.component: zenoh-core\n      GOAT_ZENOH_KX_PQ_ONLY: \"true\"\n",
+                ),
+                "GOAT_ZENOH_KX_PQ_ONLY",
+            ),
+        ] {
+            let e = compose_mounts(&text).expect_err(what);
+            assert!(e.contains(what), "{what}: {e}");
+        }
     }
 
     /// A merge key, an explicit key and an anchor or alias are refused in

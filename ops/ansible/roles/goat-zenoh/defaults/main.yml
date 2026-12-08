@@ -128,6 +128,17 @@ goat_zenoh_tx_queue_size: ~              # unset -> zenoh default (2). See ceili
 # flip it while leaving the upstream image pin in place (the baked path would
 # be empty and storages would not spawn).
 goat_zenoh_fips_variant: false
+
+# ADR 1305 decision 5 step 3: true starts the FIPS router with
+# GOAT_ZENOH_KX_PQ_ONLY=true, so its listener and its outbound client use
+# SecP256r1MLKEM768 and no other key-exchange group; a peer that does not
+# offer it is refused. Turn it on for a goatnet only after every program client
+# and partner router that reaches this router offers SecP256r1MLKEM768
+# (docs/design/validated-encryption-every-hop.md §7.2). Needs
+# goat_zenoh_fips_variant and an image whose boot marker reads
+# "SecP256r1MLKEM768 only key exchange"; the play refuses anything else. Off,
+# the compose file renders exactly as without this setting.
+goat_zenoh_kx_pq_only: false
 goat_zenoh_backend_search_dir: "{{ '/opt/zenoh/plugins-baked' if goat_zenoh_fips_variant | bool else '/opt/zenoh/plugins' }}"
 
 # ---- Router ZID pinning (deterministic, per-host stable) -------------------

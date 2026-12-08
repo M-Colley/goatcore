@@ -262,6 +262,10 @@
   ansible.builtin.include_tasks: inward-link-check.yml
   when: not (goat_peering_restart_together | default(false) | bool)
 
+- name: edge | the key-exchange mode the edge runs (after the joint restart, when deferred)
+  ansible.builtin.include_tasks: kx-mode-check.yml
+  when: not (goat_peering_restart_together | default(false) | bool)
+
 # F-530 fix 2: this role runs `meta: flush_handlers` before its own health/smoke,
 # so it is rollback_promote_mode: explicit (meta/main.yml) — the pending ledger row
 # is promoted here, as the LAST deploy step, only once the gates above have passed.

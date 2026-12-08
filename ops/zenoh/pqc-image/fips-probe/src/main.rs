@@ -1,15 +1,20 @@
 //! FIPS-PQC verification gate for the zenoh-pqc-fips image. Every mode first
-//! asserts that the AWS-LC FIPS module enters FIPS mode and that the router's
+//! asserts that the AWS-LC FIPS module enters FIPS mode, that the router's
 //! provider (the construction in patches/zenohd-fips-aws-lc-fips.patch)
 //! offers SecP256r1MLKEM768 first, fips=true, and still accepts every group
-//! rustls's FIPS provider accepts by default. Three modes:
+//! rustls's FIPS provider accepts by default, and that the router's
+//! provider with GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305 decision 5 step 3)
+//! holds SecP256r1MLKEM768 alone. Three modes:
 //!
 //! - `fips-probe`: loopback suite. Router to router negotiates
 //!   SecP256r1MLKEM768 with no HelloRetryRequest; an X25519MLKEM768-first
 //!   client still gets X25519MLKEM768; the router's client against an
 //!   unchanged router gets X25519MLKEM768 after one HelloRetryRequest; a
-//!   classical ring client gets P-256.
-//! - `fips-probe --connect <host:port> <sni> <ca.pem> <client.pem> <client.key>`:
+//!   classical ring client gets P-256. With step 3: router to router still
+//!   negotiates SecP256r1MLKEM768; an X25519MLKEM768-first client and a
+//!   classical client are refused; the router's client against an unchanged
+//!   router is refused.
+//! - `fips-probe --connect <host:port> <sni> <ca.pem> <client.pem> <client.key> [--pq-only]`:
 //!   dials a live mutual-TLS router listener (the smoke-booted zenohd, or an
 //!   edge's partner-facing listener) and checks ADR 1302 decision 10 parts 2
 //!   and 3 and ADR 1305 decision 7: an approved handshake (TLS 1.3,
@@ -18,14 +23,20 @@
 //!   handshake with no client certificate are refused, each with the alert
 //!   the router sent; a FIPS client offering SecP256r1MLKEM768 first ends on
 //!   it, fips=true; an X25519MLKEM768-first client still ends on
-//!   X25519MLKEM768 (ADR 1305 decision 5 step 3 is not built).
-//! - `fips-probe --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem>`:
+//!   X25519MLKEM768. With `--pq-only`, against a router started with
+//!   GOAT_ZENOH_KX_PQ_ONLY=true: the approved handshake is made on
+//!   SecP256r1MLKEM768, and a P-256-only FIPS client and an
+//!   X25519MLKEM768-first FIPS client that does not offer
+//!   SecP256r1MLKEM768 are refused.
+//! - `fips-probe --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem> [--pq-only]`:
 //!   serves one handshake accepting every FIPS group and requiring a client
 //!   certificate that chains to <ca.pem>, so the group negotiated is the
 //!   dialling client's first offer; the smoke points the booted zenohd's
 //!   outbound `connect` endpoint here and the probe checks that it presented
 //!   <expect-client.pem> (its `connect_certificate`) and negotiated
-//!   SecP256r1MLKEM768, fips=true, with no HelloRetryRequest.
+//!   SecP256r1MLKEM768, fips=true, with no HelloRetryRequest. Every run
+//!   reports the groups the router offered; with `--pq-only` it must have
+//!   offered SecP256r1MLKEM768 and nothing else.
 //!
 //! The two live modes print one line per check in the shared probe format
 //! (`PASS  <part>: <what> (<evidence>)` or `FAIL  <part>: <what>`), then
@@ -38,14 +49,15 @@
 
 use std::io::{ErrorKind, Write};
 use std::net::{TcpListener, TcpStream};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use rustls::crypto::aws_lc_rs::{cipher_suite, kx_group, ALL_KX_GROUPS};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
-use rustls::server::WebPkiClientVerifier;
+use rustls::server::{ClientHello, ResolvesServerCert, WebPkiClientVerifier};
+use rustls::sign::CertifiedKey;
 use rustls::{
     ClientConfig, ClientConnection, HandshakeKind, RootCertStore, ServerConfig, ServerConnection,
 };
@@ -62,6 +74,15 @@ const X25519_MLKEM: &str = "X25519MLKEM768";
 fn router_provider() -> CryptoProvider {
     let mut p = rustls::crypto::default_fips_provider();
     p.kx_groups.insert(0, kx_group::SECP256R1MLKEM768);
+    p
+}
+
+/// The data router's provider with GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305
+/// decision 5 step 3, the same construction as the patch): SecP256r1MLKEM768
+/// is its only group, for the listener and the outbound client.
+fn router_pq_only_provider() -> CryptoProvider {
+    let mut p = rustls::crypto::default_fips_provider();
+    p.kx_groups = vec![kx_group::SECP256R1MLKEM768];
     p
 }
 
@@ -256,6 +277,31 @@ fn loopback(server_cfg: ServerConfig, client_cfg: ClientConfig) -> Negotiated {
     n
 }
 
+/// A loopback handshake that may be refused: the client's result, or the
+/// error that ended it. The server's side ends with the client.
+fn try_loopback(server_cfg: ServerConfig, client_cfg: ClientConfig) -> Result<Negotiated, String> {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let srv = std::thread::spawn(move || {
+        let (mut sock, _) = listener.accept().unwrap();
+        let mut conn = ServerConnection::new(Arc::new(server_cfg)).unwrap();
+        // The server's error is the client's alert; it is read there.
+        let _ = conn.complete_io(&mut sock);
+    });
+    let mut sock = TcpStream::connect(addr).unwrap();
+    let server_name = ServerName::try_from("localhost").unwrap();
+    let mut conn = ClientConnection::new(Arc::new(client_cfg), server_name).unwrap();
+    let res = conn.complete_io(&mut sock);
+    srv.join().unwrap();
+    match res {
+        Ok(_) => Ok(negotiated(&conn)),
+        Err(e) => Err(e
+            .get_ref()
+            .and_then(|i| i.downcast_ref::<rustls::Error>())
+            .map_or_else(|| format!("{e}"), tls_error)),
+    }
+}
+
 fn server_config(
     provider: CryptoProvider,
     cert: &[CertificateDer<'static>],
@@ -334,15 +380,24 @@ fn main() {
         "every router group must be fips"
     );
 
+    // ADR 1305 decision 5 step 3: SecP256r1MLKEM768 alone.
+    let pq_only = kx_names(&router_pq_only_provider());
+    println!("router provider kx_groups with GOAT_ZENOH_KX_PQ_ONLY=true: {pq_only:?}");
+    assert_eq!(
+        pq_only,
+        ["secp256r1MLKEM768(fips=true)"],
+        "the step 3 provider must hold SecP256r1MLKEM768 alone, fips=true"
+    );
+
+    // An optional last argument `--pq-only` checks a router started with
+    // GOAT_ZENOH_KX_PQ_ONLY=true.
+    let pq = args.len() == 8 && args[7] == "--pq-only";
+    let live = args.len() == 7 || pq;
     match args.get(1).map(String::as_str) {
-        Some("--connect") if args.len() == 7 => {
-            connect(&args[2], &args[3], &args[4], &args[5], &args[6])
-        }
-        Some("--serve") if args.len() == 7 => {
-            serve(&args[2], &args[3], &args[4], &args[5], &args[6])
-        }
+        Some("--connect") if live => connect(&args[2], &args[3], &args[4], &args[5], &args[6], pq),
+        Some("--serve") if live => serve(&args[2], &args[3], &args[4], &args[5], &args[6], pq),
         Some(_) => {
-            eprintln!("usage: fips-probe [--connect <host:port> <sni> <ca.pem> <client.pem> <client.key> | --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem>]");
+            eprintln!("usage: fips-probe [--connect <host:port> <sni> <ca.pem> <client.pem> <client.key> [--pq-only] | --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem> [--pq-only]]");
             std::process::exit(2);
         }
         None => loopback_suite(),
@@ -371,8 +426,16 @@ fn probe_client(
 
 /// Live mode, hops 4 and 6 (program to router, partner to edge router):
 /// dial a running mutual-TLS router listener with each client of ADR 1302
-/// decision 10 and ADR 1305 decision 7.
-fn connect(addr: &str, sni: &str, ca: &str, client_pem: &str, client_key: &str) -> ! {
+/// decision 10 and ADR 1305 decision 7. `pq_only`: the router was started
+/// with GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305 decision 5 step 3).
+fn connect(
+    addr: &str,
+    sni: &str,
+    ca: &str,
+    client_pem: &str,
+    client_key: &str,
+    pq_only: bool,
+) -> ! {
     let roots = roots_from_pem(ca);
     let certs = certs_from_pem(client_pem);
     let key = PrivateKeyDer::from_pem_file(client_key).expect("read client key pem");
@@ -380,20 +443,34 @@ fn connect(addr: &str, sni: &str, ca: &str, client_pem: &str, client_key: &str) 
     let tls13: &[&'static rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
     let mut r = Report::default();
 
-    // approved: the classical approved handshake, in the module, mutual.
+    // approved: the approved handshake, in the module, mutual. Classical
+    // P-256 while the router accepts it; SecP256r1MLKEM768 at step 3.
+    let (approved_group, approved_kx, approved_what) = if pq_only {
+        (
+            P256_MLKEM,
+            kx_group::SECP256R1MLKEM768,
+            "TLS 1.3, TLS_AES_256_GCM_SHA384, SecP256r1MLKEM768, client certificate, server certificate verified",
+        )
+    } else {
+        (
+            "secp256r1",
+            kx_group::SECP256R1,
+            "TLS 1.3, TLS_AES_256_GCM_SHA384, P-256, client certificate, server certificate verified",
+        )
+    };
     let mut p = rustls::crypto::default_fips_provider();
-    p.kx_groups = vec![kx_group::SECP256R1];
+    p.kx_groups = vec![approved_kx];
     p.cipher_suites = vec![cipher_suite::TLS13_AES_256_GCM_SHA384];
     let cfg = probe_client(p, tls13, &roots, id);
     assert!(cfg.fips(), "the approved client config must be fips");
     match attempt(cfg, sni, addr) {
         Ok(n) => r.check(
-            n.group == "secp256r1" && n.suite == "TLS13_AES_256_GCM_SHA384",
+            n.group == approved_group && n.suite == "TLS13_AES_256_GCM_SHA384",
             "approved",
-            "TLS 1.3, TLS_AES_256_GCM_SHA384, P-256, client certificate, server certificate verified",
+            approved_what,
             &n.line(),
         ),
-        Err(e) => r.check(false, "approved", "TLS 1.3, TLS_AES_256_GCM_SHA384, P-256, client certificate", &e),
+        Err(e) => r.check(false, "approved", approved_what, &e),
     }
 
     // refused: offers the router must turn away. The clients are ring's, not
@@ -407,7 +484,7 @@ fn connect(addr: &str, sni: &str, ca: &str, client_pem: &str, client_key: &str) 
         vec![rustls::crypto::ring::cipher_suite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256];
     let mut x25519 = ring();
     x25519.kx_groups = vec![rustls::crypto::ring::kx_group::X25519];
-    let refusals = [
+    let mut refusals = vec![
         (
             "TLS 1.3 ChaCha20 only",
             probe_client(chacha13, tls13, &roots, id),
@@ -422,6 +499,20 @@ fn connect(addr: &str, sni: &str, ca: &str, client_pem: &str, client_key: &str) 
             probe_client(router_provider(), tls13, &roots, None),
         ),
     ];
+    if pq_only {
+        // Step 3: FIPS clients that do not offer SecP256r1MLKEM768. Both are
+        // approved configurations; the router refuses them for the group.
+        let mut p256 = rustls::crypto::default_fips_provider();
+        p256.kx_groups = vec![kx_group::SECP256R1];
+        refusals.push((
+            "P-256 only, a FIPS client (step 3)",
+            probe_client(p256, tls13, &roots, id),
+        ));
+        refusals.push((
+            "X25519MLKEM768 first with no SecP256r1MLKEM768, a FIPS client (step 3)",
+            probe_client(x25519_first_provider(), tls13, &roots, id),
+        ));
+    }
     for (what, cfg) in refusals {
         match attempt(cfg, sni, addr) {
             Ok(n) => r.check(false, "refused", what, &format!("accepted: {}", n.line())),
@@ -446,22 +537,24 @@ fn connect(addr: &str, sni: &str, ca: &str, client_pem: &str, client_key: &str) 
             &e,
         ),
     }
-    // Until ADR 1305 decision 5 step 3, a client offering X25519MLKEM768
-    // first (today's clients) is still accepted.
-    let cfg = probe_client(x25519_first_provider(), tls13, &roots, id);
-    match attempt(cfg, sni, addr) {
-        Ok(n) => r.check(
-            n.group == X25519_MLKEM,
-            "group",
-            "a client offering X25519MLKEM768 first still ends on it (step 3 not built)",
-            &n.line(),
-        ),
-        Err(e) => r.check(
-            false,
-            "group",
-            "a client offering X25519MLKEM768 first still ends on it",
-            &e,
-        ),
+    // Until step 3 is switched on, a client offering X25519MLKEM768 first
+    // (today's clients) is still accepted.
+    if !pq_only {
+        let cfg = probe_client(x25519_first_provider(), tls13, &roots, id);
+        match attempt(cfg, sni, addr) {
+            Ok(n) => r.check(
+                n.group == X25519_MLKEM,
+                "group",
+                "a client offering X25519MLKEM768 first still ends on it (step 3 off)",
+                &n.line(),
+            ),
+            Err(e) => r.check(
+                false,
+                "group",
+                "a client offering X25519MLKEM768 first still ends on it",
+                &e,
+            ),
+        }
     }
 
     r.finish("fips-probe --connect")
@@ -472,8 +565,17 @@ fn connect(addr: &str, sni: &str, ca: &str, client_pem: &str, client_key: &str) 
 /// dialling client's first offer. The smoke points the booted router's
 /// outbound `connect` endpoint here: the router must present
 /// `expect_client_pem` (its `connect_certificate`, chaining to `ca`) and
-/// offer SecP256r1MLKEM768 first, with no HelloRetryRequest.
-fn serve(port: &str, chain_path: &str, key_pem: &str, ca: &str, expect_client_pem: &str) -> ! {
+/// offer SecP256r1MLKEM768 first, with no HelloRetryRequest. `pq_only`: the
+/// router was started with GOAT_ZENOH_KX_PQ_ONLY=true and must offer
+/// SecP256r1MLKEM768 and no other group.
+fn serve(
+    port: &str,
+    chain_path: &str,
+    key_pem: &str,
+    ca: &str,
+    expect_client_pem: &str,
+    pq_only: bool,
+) -> ! {
     let certs = certs_from_pem(chain_path);
     let key = PrivateKeyDer::from_pem_file(key_pem).expect("read key pem");
     let expected = certs_from_pem(expect_client_pem);
@@ -482,12 +584,15 @@ fn serve(port: &str, chain_path: &str, key_pem: &str, ca: &str, expect_client_pe
         WebPkiClientVerifier::builder_with_provider(Arc::new(roots_from_pem(ca)), provider.clone())
             .build()
             .expect("client verifier");
+    let groups = Arc::new(OfferedGroups {
+        key: Arc::new(CertifiedKey::from_der(certs, key, &provider).expect("server certificate")),
+        offered: Mutex::new(Vec::new()),
+    });
     let cfg = ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
         .unwrap()
         .with_client_cert_verifier(verifier)
-        .with_single_cert(certs, key)
-        .expect("server certificate");
+        .with_cert_resolver(groups.clone());
     assert!(cfg.fips(), "server config must be fips");
 
     let listener = TcpListener::bind(format!("0.0.0.0:{port}")).expect("bind");
@@ -545,13 +650,43 @@ fn serve(port: &str, chain_path: &str, key_pem: &str, ca: &str, expect_client_pe
             n.line()
         ),
     );
+    let offered = groups.offered.lock().unwrap().clone();
     r.check(
         n.group == P256_MLKEM && n.group_fips && n.kind == Some(HandshakeKind::Full),
         "group",
         "the dialling router offers SecP256r1MLKEM768 first, no HelloRetryRequest",
-        &n.line(),
+        &format!("{}; offered {offered:?}", n.line()),
     );
+    if pq_only {
+        r.check(
+            offered == [P256_MLKEM],
+            "group",
+            "the dialling router offers SecP256r1MLKEM768 and no other group (step 3)",
+            &format!("offered {offered:?}"),
+        );
+    }
     r.finish("fips-probe --serve")
+}
+
+/// Answers every handshake with one certificate and records the groups the
+/// client offered (its supported_groups), which a negotiated group alone
+/// does not show.
+#[derive(Debug)]
+struct OfferedGroups {
+    key: Arc<CertifiedKey>,
+    offered: Mutex<Vec<String>>,
+}
+
+impl ResolvesServerCert for OfferedGroups {
+    fn resolve(&self, hello: ClientHello<'_>) -> Option<Arc<CertifiedKey>> {
+        *self.offered.lock().unwrap() = hello
+            .named_groups()
+            .unwrap_or_default()
+            .iter()
+            .map(|g| format!("{g:?}"))
+            .collect();
+        Some(self.key.clone())
+    }
 }
 
 /// Loopback suite: the router provider against each client the fleet holds
@@ -598,7 +733,7 @@ fn loopback_suite() {
     // Classical ring client (no hybrid group) against the router: P-256.
     let n = loopback(
         server_config(router_provider(), &cert, &key),
-        client_config(rustls::crypto::ring::default_provider(), roots),
+        client_config(rustls::crypto::ring::default_provider(), roots.clone()),
     );
     println!("ring-client<->router negotiated: {}", n.line());
     assert_eq!(
@@ -606,5 +741,45 @@ fn loopback_suite() {
         "classical client must negotiate P-256"
     );
 
-    println!("fips-probe: loopback {P256_MLKEM} fips=true router<->router; X25519MLKEM768 and P-256 clients still accepted");
+    // Step 3 (GOAT_ZENOH_KX_PQ_ONLY=true). Router to router, both at step 3,
+    // and a step 3 router against a step 2 client: SecP256r1MLKEM768.
+    for (what, client) in [
+        ("step 3 router<->step 3 router", router_pq_only_provider()),
+        ("step 2 router client<->step 3 router", router_provider()),
+    ] {
+        let s = server_config(router_pq_only_provider(), &cert, &key);
+        let c = client_config(client, roots.clone());
+        assert!(s.fips() && c.fips(), "configs must be fips");
+        let n = loopback(s, c);
+        println!("{what} negotiated: {}", n.line());
+        assert_eq!(n.group, P256_MLKEM);
+        assert_eq!(n.kind, Some(HandshakeKind::Full));
+    }
+    // Refused at step 3: clients that do not offer SecP256r1MLKEM768, and the
+    // step 3 client against a router that does not accept it.
+    let refused = [
+        (
+            "X25519MLKEM768-first client->step 3 router",
+            server_config(router_pq_only_provider(), &cert, &key),
+            client_config(x25519_first_provider(), roots.clone()),
+        ),
+        (
+            "ring-client->step 3 router",
+            server_config(router_pq_only_provider(), &cert, &key),
+            client_config(rustls::crypto::ring::default_provider(), roots.clone()),
+        ),
+        (
+            "step 3 router client->unchanged router",
+            server_config(x25519_first_provider(), &cert, &key),
+            client_config(router_pq_only_provider(), roots.clone()),
+        ),
+    ];
+    for (what, s, c) in refused {
+        match try_loopback(s, c) {
+            Ok(n) => panic!("{what}: step 3 must refuse, negotiated {}", n.line()),
+            Err(e) => println!("{what} refused: {e}"),
+        }
+    }
+
+    println!("fips-probe: loopback {P256_MLKEM} fips=true router<->router; X25519MLKEM768 and P-256 clients still accepted; step 3 accepts {P256_MLKEM} alone");
 }

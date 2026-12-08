@@ -62,6 +62,11 @@ services:
       # pair's worst delivery gap from 118.8 s to 10.1 s during one subscriber's
       # 60 s freeze, and to 0.6 s together with the config.json5 queue policy.
       ZENOH_RUNTIME: "(rx: (worker_threads: {{ goat_zenoh_rx_worker_threads }}))"
+{% if goat_zenoh_kx_pq_only | bool %}
+      # ADR 1305 decision 5 step 3 (goat_zenoh_kx_pq_only): SecP256r1MLKEM768
+      # is the only key-exchange group, in and out.
+      GOAT_ZENOH_KX_PQ_ONLY: "true"
+{% endif %}
     ports:
       - "{{ goat_zenoh_listen_host }}:{{ goat_zenoh_listen_port }}:{{ goat_zenoh_listen_port }}"
 {% if goat_zenoh_quic_enabled | bool %}

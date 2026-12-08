@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-12-08), in the first pull request that changes a hop's key exchange. Built for the data fabric, decision 5 steps 1 and 2: the FIPS router image offers SecP256r1MLKEM768 first and still accepts its other groups, the non-FIPS router image accepts it, and `crates/panoscope-core/src/tls.rs` offers it first; measured by fips-probe against the FIPS router. Designed: every other hop, and step 3. [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) §7 holds each hop's key exchange today, its target and its state |
+| Status | Accepted (2026-12-08), in the first pull request that changes a hop's key exchange. Built for the data fabric, decision 5 steps 1 and 2: the FIPS router image offers SecP256r1MLKEM768 first and still accepts its other groups, the non-FIPS router image accepts it, and `crates/panoscope-core/src/tls.rs` offers it first; measured by fips-probe against the FIPS router. Built for the data fabric, step 3 behind a switch that is off by default (`GOAT_ZENOH_KX_PQ_ONLY` in the FIPS router image; `goat_zenoh_kx_pq_only` and `goat_zenoh_edge_kx_pq_only` in the roles), measured by `smoke-fips.sh`. Designed: every other hop, step 3 on them, and the switch on for a goatnet. [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) §7 holds each hop's key exchange today, its target and its state |
 | Date | 2026-12-07 |
 | Repo scope | goat core: `ops/zenoh/pqc-image/`, `crates/panoscope-core/src/tls.rs`, `ops/ory-fips/`, `ops/simple-bn/`, `ops/ansible/roles/` (Traefik, Postgres, every role that starts a TLS service); design [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) |
 | Supersedes | — |

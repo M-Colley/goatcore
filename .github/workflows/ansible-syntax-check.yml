@@ -232,6 +232,8 @@ jobs:
         run: bash ops/ansible/roles/goat-zenoh-edge/tests/test-mounted-files.sh
       - name: Peering edge's core storage checks read the configuration the restarted core will run with (stand-in docker, localhost only)
         run: bash ops/ansible/roles/goat-zenoh-edge/tests/test-core-config-read.sh
+      - name: Peering edge key-exchange check in the restart-together play of peering-republisher.yml, without the role's defaults (stand-in docker, localhost only)
+        run: bash ops/ansible/roles/goat-zenoh-edge/tests/test-kx-mode-check.sh
 
       - name: Core router restart run now or owed to the joint restart (stand-in docker and REST, localhost only)
         run: bash ops/ansible/roles/goat-zenoh/tests/test-restart-owed.sh

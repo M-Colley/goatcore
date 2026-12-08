@@ -16,10 +16,10 @@ index 9f9028c..b709a64 100644
  git-version = { workspace = true }
  json5 = { workspace = true }
 diff --git a/zenohd/src/main.rs b/zenohd/src/main.rs
-index 4d43a11..373e3ed 100644
+index 4d43a11..4fb6506 100644
 --- a/zenohd/src/main.rs
 +++ b/zenohd/src/main.rs
-@@ -77,6 +77,34 @@ struct Args {
+@@ -77,6 +77,56 @@ struct Args {
  }
  
  fn main() {
@@ -35,13 +35,31 @@ index 4d43a11..373e3ed 100644
 +    // first group it supports, so a client that offers X25519MLKEM768 first
 +    // still gets X25519MLKEM768; our own outbound client offers
 +    // SecP256r1MLKEM768 first. Pure X25519 stays excluded (not fips).
++    //
++    // Step 3, behind GOAT_ZENOH_KX_PQ_ONLY: "true" keeps SecP256r1MLKEM768
++    // as the only group, for the listener and the outbound client alike, so
++    // a peer that does not offer it is refused and a peer that does not
++    // accept it is not reached. Unset or "false" is steps 1 and 2. Any other
++    // value stops zenohd before it serves.
 +    // Fail-closed: a zenohd that cannot enter FIPS mode must not serve.
 +    aws_lc_rs::try_fips_mode()
 +        .expect("goat FIPS: AWS-LC FIPS module power-on self test failed");
 +    let mut provider = rustls::crypto::default_fips_provider();
-+    provider
-+        .kx_groups
-+        .insert(0, rustls::crypto::aws_lc_rs::kx_group::SECP256R1MLKEM768);
++    let pq_only = match std::env::var("GOAT_ZENOH_KX_PQ_ONLY").as_deref() {
++        Err(std::env::VarError::NotPresent) | Ok("false") => false,
++        Ok("true") => true,
++        other => {
++            eprintln!("goat FIPS: GOAT_ZENOH_KX_PQ_ONLY must be \"true\" or \"false\", got {other:?}. Exiting...");
++            std::process::exit(-1);
++        }
++    };
++    if pq_only {
++        provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::SECP256R1MLKEM768];
++    } else {
++        provider
++            .kx_groups
++            .insert(0, rustls::crypto::aws_lc_rs::kx_group::SECP256R1MLKEM768);
++    }
 +    assert!(
 +        provider.kx_groups.iter().all(|g| g.fips()),
 +        "goat FIPS: every key exchange group must be fips"
@@ -49,7 +67,11 @@ index 4d43a11..373e3ed 100644
 +    provider
 +        .install_default()
 +        .expect("goat FIPS: FIPS CryptoProvider install must be first");
-+    eprintln!("goat FIPS: AWS-LC FIPS module active; SecP256r1MLKEM768 preferred key exchange");
++    if pq_only {
++        eprintln!("goat FIPS: AWS-LC FIPS module active; SecP256r1MLKEM768 only key exchange");
++    } else {
++        eprintln!("goat FIPS: AWS-LC FIPS module active; SecP256r1MLKEM768 preferred key exchange");
++    }
 +
      if let Err(e) = init_logging() {
          eprintln!("{e}. Exiting...");

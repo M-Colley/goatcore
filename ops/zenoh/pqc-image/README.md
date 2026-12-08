@@ -106,7 +106,16 @@ X25519MLKEM768-first client must still get X25519MLKEM768). `--serve` takes
 the router's own outbound handshake through its `connect` endpoint, requires
 the router's client certificate and must see SecP256r1MLKEM768 offered
 first. Both print the shared probe format, one PASS or FAIL line per check.
-A build that cannot prove these does not publish.
+
+The smoke then boots the router again with `GOAT_ZENOH_KX_PQ_ONLY=true`
+(ADR 1305 decision 5 step 3; the roles set it from `goat_zenoh_kx_pq_only`
+and `goat_zenoh_edge_kx_pq_only`, both off by default). The boot marker must
+read "SecP256r1MLKEM768 only key exchange"; `--connect --pq-only` must see the
+approved handshake made on SecP256r1MLKEM768 and a P-256-only and an
+X25519MLKEM768-first FIPS client refused; `--serve --pq-only` must see the
+outbound client offer SecP256r1MLKEM768 and no other group. A third start with
+any other value of the variable must exit before it serves. A build that
+cannot prove these does not publish.
 
 ## Bench harness
 

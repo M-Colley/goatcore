@@ -108,3 +108,9 @@
       when:
         - goat_peering_restart_together | default(false) | bool
         - inventory_hostname in groups['peering_edges'] | default([])
+
+    - name: the restarted edge runs the key-exchange mode its play set
+      ansible.builtin.import_tasks: roles/goat-zenoh-edge/tasks/kx-mode-check.yml
+      when:
+        - goat_peering_restart_together | default(false) | bool
+        - inventory_hostname in groups['peering_edges'] | default([])

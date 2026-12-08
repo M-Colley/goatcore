@@ -199,6 +199,17 @@ goat_zenoh_edge_key_bundle_key_exprs: []
 # --- runtime ----------------------------------------------------------------
 # Digest-pinned, like every other image here (ADR 0703). No floating tag.
 goat_zenoh_edge_image: ""
+
+# ADR 1305 decision 5 step 3: true starts the edge with
+# GOAT_ZENOH_KX_PQ_ONLY=true, so the partner-facing listener and the inward
+# dial to our core use SecP256r1MLKEM768 and no other key-exchange group; a
+# partner router that does not offer it is refused. Turn it on for an edge only
+# after that partner's routers offer SecP256r1MLKEM768 and our core accepts it
+# (docs/design/validated-encryption-every-hop.md §7.2). Needs the zenoh-pqc-fips
+# image; the play refuses an edge whose boot marker does not read
+# "SecP256r1MLKEM768 only key exchange". Off, the compose file renders exactly
+# as without this setting.
+goat_zenoh_edge_kx_pq_only: false
 goat_zenoh_edge_stack: "goat-zenoh-edge-{{ goat_zenoh_edge_partner_id }}"
 
 # --- Ingress rate + size limits on the partner link (ADR 1157 P2) -----------

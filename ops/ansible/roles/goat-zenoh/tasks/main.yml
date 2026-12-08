@@ -40,6 +40,19 @@
     quiet: true
   when: zenoh_edge_queryable_lockdown | default(false) | bool
 
+- name: Pre-flight | the SecP256r1MLKEM768-only switch runs on the FIPS router
+  # Only the zenoh-pqc-fips image reads GOAT_ZENOH_KX_PQ_ONLY; on any other
+  # image the switch would be on in group_vars and off on the wire.
+  ansible.builtin.assert:
+    that:
+      - goat_zenoh_fips_variant | bool
+    fail_msg: >-
+      goat_zenoh_kx_pq_only is on but goat_zenoh_fips_variant is off. Only the
+      zenoh-pqc-fips image reads GOAT_ZENOH_KX_PQ_ONLY; set the FIPS variant and
+      its image pin first, or turn goat_zenoh_kx_pq_only off.
+    quiet: true
+  when: goat_zenoh_kx_pq_only | bool
+
 - name: Pre-flight | every fabric-wide read grant is a complete, reviewable line
   tags: [zenoh-admit]
   # Fail CLOSED on a malformed entry. `**` is the grant that let one slow
@@ -1173,6 +1186,18 @@
       | grep -q 'goat FIPS: AWS-LC FIPS module active'
   changed_when: false
   when: goat_zenoh_fips_variant | bool
+
+# With goat_zenoh_kx_pq_only, the running router must say it holds
+# SecP256r1MLKEM768 alone. An image built before the switch prints the
+# "preferred" marker or none, and fails the play here.
+- name: Assert the router runs SecP256r1MLKEM768 only (goat_zenoh_kx_pq_only)
+  ansible.builtin.shell:
+    cmd: >-
+      docker logs {{ zenoh_stack }}-router 2>&1
+      | grep 'goat FIPS: AWS-LC FIPS module active' | tail -1
+      | grep -q 'SecP256r1MLKEM768 only key exchange'
+  changed_when: false
+  when: goat_zenoh_kx_pq_only | bool
 
 # Host-side FIPS attestation file — the evidence source the crypto-posture
 # publisher reads (ADR 1079). Written ONLY after the boot marker asserts

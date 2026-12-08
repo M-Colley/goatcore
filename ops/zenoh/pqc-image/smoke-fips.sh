@@ -22,6 +22,14 @@
 #     through its `connect` endpoint (hop 5, router to router): zenohd
 #     presents its connect_certificate, verified against the trust root, and
 #     offers SecP256r1MLKEM768 first, with no HelloRetryRequest.
+# It then boots the image a second time with GOAT_ZENOH_KX_PQ_ONLY=true
+# (ADR 1305 decision 5 step 3) and fails unless the boot marker names
+# "SecP256r1MLKEM768 only", the listener makes the approved handshake on
+# SecP256r1MLKEM768 and refuses a P-256-only and an X25519MLKEM768-first
+# FIPS client besides the refusals above (fips-probe --connect --pq-only),
+# and the outbound client offers SecP256r1MLKEM768 and no other group
+# (fips-probe --serve --pq-only). A third start with
+# GOAT_ZENOH_KX_PQ_ONLY=yes must exit without serving.
 #
 # Output follows the shared probe format of the encryption-on-every-hop
 # probes: one PASS or FAIL line per check, then a last line.
@@ -42,7 +50,7 @@ WORK=$(mktemp -d)
 NAME=zenoh-pqc-fips-smoke-$$
 
 cleanup() {
-  docker rm -f "$NAME" "$NAME-serve" >/dev/null 2>&1 || true
+  docker rm -f "$NAME" "$NAME-serve" "$NAME-bad" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -108,48 +116,79 @@ cat > "$WORK/smoke.json5" <<'EOF'
 EOF
 chmod 644 "$WORK/smoke.json5"
 
-# Hop 5 listener: fips-probe --serve takes the one handshake zenohd's
-# outbound client makes to its `connect` endpoint, and requires the client
-# certificate zenohd is configured to present. Started first so the router's
-# first dial reaches it.
-docker run -d --name "$NAME-serve" --network host -v "$WORK/certs:/certs:ro" \
-  "$PROBE_IMAGE" --serve 7448 /certs/peer.pem /certs/peer.key /certs/ca.pem /certs/inward.pem
-
-docker run -d --name "$NAME" --network host \
-  -v "$WORK/smoke.json5:/smoke.json5:ro" \
-  -v "$WORK/certs:/certs:ro" \
-  "$IMAGE" -c /smoke.json5
-sleep 8
-docker logs "$NAME" > "$WORK/smoke.log" 2>&1
-cat "$WORK/smoke.log"
-
 FAILED=0
-if grep -qi 'compatibility mismatch\|Cannot spawn\|panic' "$WORK/smoke.log"; then
-  echo "::error::plugin ABI or boot failure"; exit 1
-fi
-if grep -q 'goat FIPS: AWS-LC FIPS module active' "$WORK/smoke.log"; then
-  echo "PASS  module: AWS-LC FIPS module active in zenohd ($(grep -m1 'goat FIPS:' "$WORK/smoke.log"))"
+
+# One boot of the router with each live probe. $1: "" for steps 1 and 2, or
+# --pq-only for GOAT_ZENOH_KX_PQ_ONLY=true (step 3).
+boot() {
+  PQ=$1
+  if [ -n "$PQ" ]; then KX=true; MARK="SecP256r1MLKEM768 only"; else KX=false; MARK="SecP256r1MLKEM768 preferred"; fi
+  echo "--- boot: GOAT_ZENOH_KX_PQ_ONLY=$KX"
+  docker rm -f "$NAME" "$NAME-serve" >/dev/null 2>&1 || true
+
+  # Hop 5 listener: fips-probe --serve takes the one handshake zenohd's
+  # outbound client makes to its `connect` endpoint, and requires the client
+  # certificate zenohd is configured to present. Started first so the
+  # router's first dial reaches it.
+  docker run -d --name "$NAME-serve" --network host -v "$WORK/certs:/certs:ro" \
+    "$PROBE_IMAGE" --serve 7448 /certs/peer.pem /certs/peer.key /certs/ca.pem /certs/inward.pem ${PQ:+"$PQ"}
+
+  docker run -d --name "$NAME" --network host \
+    -e GOAT_ZENOH_KX_PQ_ONLY=$KX \
+    -v "$WORK/smoke.json5:/smoke.json5:ro" \
+    -v "$WORK/certs:/certs:ro" \
+    "$IMAGE" -c /smoke.json5
+  sleep 8
+  docker logs "$NAME" > "$WORK/smoke.log" 2>&1
+  cat "$WORK/smoke.log"
+
+  if grep -qi 'compatibility mismatch\|Cannot spawn\|panic' "$WORK/smoke.log"; then
+    echo "::error::plugin ABI or boot failure"; exit 1
+  fi
+  if grep -q "goat FIPS: AWS-LC FIPS module active; $MARK key exchange" "$WORK/smoke.log"; then
+    echo "PASS  module: AWS-LC FIPS module active in zenohd, $MARK ($(grep -m1 'goat FIPS:' "$WORK/smoke.log"))"
+  else
+    echo "FAIL  module: FIPS boot marker naming \"$MARK\" missing"; FAILED=$((FAILED + 1))
+  fi
+
+  # rest plugin answering == zenohd + plugins all live
+  curl -sSf -o "$WORK/router.json" http://127.0.0.1:8000/@/local/router
+  head -c 300 "$WORK/router.json"; echo
+
+  # Hops 4 and 6: the listener, with each client of the probe.
+  docker run --rm --network host -v "$WORK/certs:/certs:ro" \
+    "$PROBE_IMAGE" --connect 127.0.0.1:7447 localhost /certs/ca.pem /certs/client.pem /certs/client.key ${PQ:+"$PQ"} \
+    || FAILED=$((FAILED + 1))
+
+  # Hop 5: the booted zenohd's outbound client, mutual, SecP256r1MLKEM768
+  # first (and alone, with --pq-only).
+  SERVE_RC=$(docker wait "$NAME-serve")
+  docker logs "$NAME-serve" 2>&1
+  [ "$SERVE_RC" = 0 ] || FAILED=$((FAILED + 1))
+}
+
+boot ""
+boot --pq-only
+docker rm -f "$NAME" >/dev/null 2>&1 || true
+
+# A value other than "true" or "false" stops zenohd before it serves.
+docker run --name "$NAME-bad" --network host -e GOAT_ZENOH_KX_PQ_ONLY=yes \
+  -v "$WORK/smoke.json5:/smoke.json5:ro" -v "$WORK/certs:/certs:ro" \
+  "$IMAGE" -c /smoke.json5 > "$WORK/bad.log" 2>&1 &
+BAD_PID=$!
+sleep 8
+if kill -0 "$BAD_PID" 2>/dev/null; then
+  echo "FAIL  switch: zenohd with GOAT_ZENOH_KX_PQ_ONLY=yes is still running"; FAILED=$((FAILED + 1))
+elif grep -q 'GOAT_ZENOH_KX_PQ_ONLY must be "true" or "false"' "$WORK/bad.log"; then
+  echo "PASS  switch: GOAT_ZENOH_KX_PQ_ONLY=yes stops zenohd before it serves ($(grep -m1 'GOAT_ZENOH_KX_PQ_ONLY' "$WORK/bad.log"))"
 else
-  echo "FAIL  module: FIPS boot marker missing"; FAILED=$((FAILED + 1))
+  echo "FAIL  switch: zenohd with GOAT_ZENOH_KX_PQ_ONLY=yes exited without the refusal line"; cat "$WORK/bad.log"
+  FAILED=$((FAILED + 1))
 fi
-
-# rest plugin answering == zenohd + plugins all live
-curl -sSf -o "$WORK/router.json" http://127.0.0.1:8000/@/local/router
-head -c 300 "$WORK/router.json"; echo
-
-# Hops 4 and 6: the listener, with each client of the probe.
-docker run --rm --network host -v "$WORK/certs:/certs:ro" \
-  "$PROBE_IMAGE" --connect 127.0.0.1:7447 localhost /certs/ca.pem /certs/client.pem /certs/client.key \
-  || FAILED=$((FAILED + 1))
-
-# Hop 5: the booted zenohd's outbound client, mutual, SecP256r1MLKEM768 first.
-SERVE_RC=$(docker wait "$NAME-serve")
-docker logs "$NAME-serve" 2>&1
-[ "$SERVE_RC" = 0 ] || FAILED=$((FAILED + 1))
 
 if [ "$FAILED" -ne 0 ]; then
   echo "::error::smoke-fips: $IMAGE: $FAILED probe step(s) failed"
   echo "smoke-fips: $FAILED part(s) failed"
   exit 1
 fi
-echo "smoke-fips: every part passed ($IMAGE: FIPS marker, plugin ABI, rest, mutual TLS in and out, SecP256r1MLKEM768 in and out)"
+echo "smoke-fips: every part passed ($IMAGE: FIPS marker, plugin ABI, rest, mutual TLS in and out, SecP256r1MLKEM768 in and out, step 3 switch)"

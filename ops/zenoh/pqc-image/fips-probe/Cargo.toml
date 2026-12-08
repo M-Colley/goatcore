@@ -22,6 +22,11 @@ edition = "2021"
 #                                   a dialling router presents its client
 #                                   certificate and offers it first.
 #
+#   --pq-only, last, on either live mode: the router runs with
+#                                   GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305
+#                                   decision 5 step 3) and holds
+#                                   SecP256r1MLKEM768 alone.
+#
 # The probe links the module zenohd links: aws-lc-fips-sys =0.13.11 (AWS-LC
 # FIPS 3.1.0, CMVP certificates 5298 dynamic / 5314 static, ML-KEM-512/768/1024
 # inside the boundary), aws-lc-rs =1.17.1 and rustls =0.23.43, the set the
