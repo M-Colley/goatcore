@@ -46,7 +46,7 @@ spock-subscriptions  beta-core-1         converged  v1.2.0   v1.2.0
 zenoh-router         alpha-core-1        converged  v1.9.0   v1.9.0
 zenoh-router         alpha-core-2        converged  v1.9.0   v1.9.0
 zenoh-router         beta-core-1         converged  v1.9.0   v1.9.0
-assay plan: env=zagros  49 applicable rows, 52 N/A
+assay plan: env=zagros  48 applicable rows, 53 N/A
 
   data (1)
     prove  pgbackrest-stanza-and-first-backup           cmd-assert
@@ -103,9 +103,8 @@ assay plan: env=zagros  49 applicable rows, 52 N/A
     prove  goat-health-mesh                             goat-cli
     prove  goat-acl-declaration-holds                   goat-cli
 
-  mgmt-stack (6)
+  mgmt-stack (5)
     prove  signal-tls-not-cleartext                     tls-alpn
-    prove  enrollment-entrypoint-cert-identity          tls-identity
     prove  mgmt-websecure-listens-on-ipv4               cmd-assert
     refuse mgmt-api-refuses-an-unauthenticated-caller   http-ok
     refuse enrollment-entrypoint-refuses-the-default-cert tls-identity
@@ -125,4 +124,4 @@ assay plan: env=zagros  49 applicable rows, 52 N/A
   time (1)
     prove  goat-health-time                             goat-cli
 
-  N/A here: admin-fences-are-enforcing, audit-offload-pipeline-runs, breakglass-clock-recovery-armed, breakglass-node-is-on-the-mesh, breakglass-oob-binds-no-service, breakglass-oob-is-never-the-default-route, console-audit-path-is-a-file, deadman-receiver-is-off-site, deadman-switch-firing, deadman-switch-has-external-receiver, docker-data-on-encrypted-mount, fed-founder-hydra-subscriptions-replicating, fed-founder-kratos-subscriptions-replicating, fed-founder-netbird-subscriptions-replicating, goat-processors-reached-by-infra-on-ssh, intake-form-browser-submit, mesh-apex-fallback-is-this-goatnets-relays, mesh-dns-joiner-apex-not-loopback, mgmt-api-answers, microscope-every-source-live, netbird-service-identities, network-jump-accepts-only-ssh, network-jump-connector-runs, network-jump-node-is-on-the-mesh, operator-ssh-login-core-b, operator-ssh-login-obs, panoscope-serves-authenticated, pg-replication-standby-streaming, pg-standby-encoding-utf8, portal-anchor-linkage-is-recorded, portal-health-answers, portal-resolves-a-person, prometheus-alert-rules-loaded, prometheus-reaches-alertmanager, prometheus-scrape-targets-up, pubsub-state-forgejo-primary-up, pubsub-state-mirror-live, relay-cert-system-trust, relay-fleet-answers-if-declared, relay-protocol-cert-system-trust, relay-tls-targets-are-scraped, review-gate-accepts-open-field-invite, rosenpass-pq-negotiated, scapegoat-sensor-links-established, scapegoat-service-runs, simple-boundary-is-on-the-mesh, simple-boundary-monitor-is-mesh-only, simple-boundary-sender-is-sending, simple-boundary-services-run, unattended-boot-health-a, unattended-boot-health-b, unattended-boot-health-c
+  N/A here: admin-fences-are-enforcing, audit-offload-pipeline-runs, breakglass-clock-recovery-armed, breakglass-node-is-on-the-mesh, breakglass-oob-binds-no-service, breakglass-oob-is-never-the-default-route, console-audit-path-is-a-file, deadman-receiver-is-off-site, deadman-switch-firing, deadman-switch-has-external-receiver, docker-data-on-encrypted-mount, enrollment-entrypoint-cert-identity, fed-founder-hydra-subscriptions-replicating, fed-founder-kratos-subscriptions-replicating, fed-founder-netbird-subscriptions-replicating, goat-processors-reached-by-infra-on-ssh, intake-form-browser-submit, mesh-apex-fallback-is-this-goatnets-relays, mesh-dns-joiner-apex-not-loopback, mgmt-api-answers, microscope-every-source-live, netbird-service-identities, network-jump-accepts-only-ssh, network-jump-connector-runs, network-jump-node-is-on-the-mesh, operator-ssh-login-core-b, operator-ssh-login-obs, panoscope-serves-authenticated, pg-replication-standby-streaming, pg-standby-encoding-utf8, portal-anchor-linkage-is-recorded, portal-health-answers, portal-resolves-a-person, prometheus-alert-rules-loaded, prometheus-reaches-alertmanager, prometheus-scrape-targets-up, pubsub-state-forgejo-primary-up, pubsub-state-mirror-live, relay-cert-system-trust, relay-fleet-answers-if-declared, relay-protocol-cert-system-trust, relay-tls-targets-are-scraped, review-gate-accepts-open-field-invite, rosenpass-pq-negotiated, scapegoat-sensor-links-established, scapegoat-service-runs, simple-boundary-is-on-the-mesh, simple-boundary-monitor-is-mesh-only, simple-boundary-sender-is-sending, simple-boundary-services-run, unattended-boot-health-a, unattended-boot-health-b, unattended-boot-health-c

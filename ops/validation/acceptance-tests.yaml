@@ -75,7 +75,7 @@ tests:
     requires: [signal-server, traefik]
     caught_would_have: "row 22 — signal_proto http; peers registered but Signal-disconnected"
   - id: enrollment-entrypoint-cert-identity
-    applies_when: {goatlite: false}   # a goatlite has no relay ingress on 8443; its edge is the box's 443
+    applies_when: {goatnet_founder: true, goatlite: false}   # founder-owned enrollment entrypoint; a joiner enrols at the founder's. A goatlite has no relay ingress on 8443; its edge is the box's 443
     aspect: mgmt-stack/enrollment
     probe: tls-identity
     # expect_issuer is per site (generate-values.py, from
@@ -623,7 +623,7 @@ tests:
     requires: [mesh-coredns, isitup]   # isitup's service list: N/A where isitup is declared absent
     caught_would_have: "row 30 — whole tiers declared in isitup_services, silently never deployed. EXACT: each declared service's own container name (isitup_containers) must be running, or this row hard-FAILs — a goatnet cannot pass the gate with a declared service missing."
   - id: public-auth-fqdns-not-flagged
-    applies_when: {goatlite: false}   # a goatlite's names live under its LAN zone; none is public
+    applies_when: {goatlite: false, joiner_without_public_auth_fqdns: false}   # a goatlite's names live under its LAN zone; none is public. A joiner that serves no public name of its own has none to check (the founder's gate checks the enrollment apex)
     aspect: enrollment/safe-browsing
     probe: safe-browsing
     params: {names_from: public_auth_fqdns}
