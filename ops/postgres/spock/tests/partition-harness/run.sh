@@ -113,7 +113,9 @@ fi
 IMAGE="${IMAGE:?set IMAGE to a postgres-spock image}"
 PFX="${HARNESS_PFX:-ph}"
 NET="${HARNESS_NET:-partition-harness-net}"
-PW="partition"
+# Kratos on the FIPS image runs fips140=only: Go refuses an HMAC key under 112 bits, and the
+# Postgres SCRAM login uses this password as one, so it must be at least 14 bytes.
+PW="partition-harness-not-secret"
 TS_PORT_a="${HARNESS_PORT_PG_A:-25432}"
 TS_PORT_b="${HARNESS_PORT_PG_B:-25433}"
 # shellcheck source=../lib/two-site.sh
@@ -270,7 +272,9 @@ identity:
     - { id: default, url: "file:///etc/config/identity-schema.json" }
 selfservice:
   default_browser_return_url: "http://127.0.0.1:4433/"
-  methods: { password: { enabled: true }, link: { enabled: true } }
+  # haveibeenpwned off, as the fleet's kratos.yaml.j2: the check hashes with SHA-1, which the
+  # FIPS image (fips140=only) refuses, so every new password would be turned down.
+  methods: { password: { enabled: true, config: { haveibeenpwned_enabled: false } }, link: { enabled: true } }
   flows:
     settings:     { ui_url: "http://127.0.0.1:4433/settings" }
     login:        { ui_url: "http://127.0.0.1:4433/login" }

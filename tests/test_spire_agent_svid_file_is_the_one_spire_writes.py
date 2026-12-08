@@ -49,6 +49,9 @@ class AgentSvidFile(unittest.TestCase):
     def test_the_pinned_agent_is_spire_1_11_or_later(self):
         row = yaml.safe_load((ROOT / "ops/pins/fleet-pins.yaml").read_text())["components"]["spire-agent"]
         m = re.search(r"spire-agent:(\d+)\.(\d+)\.", row["fleet"])
+        if "/goat-spire-agent-fips:" in row["fleet"]:
+            # The FIPS build's tag is a commit, not a version: its SPIRE release is the Dockerfile's SPIRE_TAG.
+            m = re.search(r"^ARG SPIRE_TAG=v(\d+)\.(\d+)\.", (ROOT / "ops/spire-fips/Dockerfile").read_text(), re.M)
         self.assertIsNotNone(m, row["fleet"])
         self.assertGreaterEqual((int(m.group(1)), int(m.group(2))), (1, 11), row["fleet"])
 

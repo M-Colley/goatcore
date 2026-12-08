@@ -31,7 +31,7 @@ facts:
   # zenoh-pqc-image.yml / zenoh-pqc-fips-image.yml. A bump sets them to the
   # candidate builds the candidate suite passed (build the branch first).
   pqc_image_digest: "sha256:2331b1489a8e3503184267399b6765ece02e7b4fcefcaaff722bf2edc3ba0af0"
-  fips_image_digest: "sha256:f8c8076245e2938abdb1d5b8485103eab8d19c95d44bed299222efe6f4019f93"
+  fips_image_digest: "sha256:0f5265daf9cafa34e922b3df63026f24aa4f9f569b38e15e6fb5095e2a9588ef"
   rocksdb_sha256_aarch64: "b8c5a89c9b7fe0843068918440efe7893be4ba71b5d6a8fd95864fd7a1e71827"
   rocksdb_sha256_x86_64: "2c6ca071adbab7e060c2146077c33e3088108beedd812c51974157f652ed1678"
 # Lock files are regenerated, not edited: bump prints these commands.
