@@ -1,0 +1,61 @@
+SPIRE v1.11.2: the TLS configuration of the server's two TLS listeners.
+ops/spire-fips/Dockerfile applies this with `git apply` and the build stops
+if it does not apply.
+  - pkg/server/endpoints/endpoints.go, getTLSConfig: the agent API port.
+  - pkg/server/endpoints/bundle/server.go, ListenAndServe: the federation
+    bundle endpoint, under either profile (https_spiffe or https_web).
+
+Upstream sets no group list on either, so a Go 1.26 build would accept Go's
+whole list, X25519MLKEM768 included, and prefer it over SecP256r1MLKEM768
+whenever a client offers both. This sets each list to SecP256r1MLKEM768
+beside the groups the upstream Go 1.23.6 build accepts and Go 1.26 still has
+(P-256, P-384, P-521, X25519), so nothing a current client uses is dropped
+(ADR 1305 decision 5, step 1). Under GODEBUG=fips140 Go removes X25519 from
+the list itself. A client offering SecP256r1MLKEM768 anywhere in its list,
+Go's default FIPS list among them, ends on it; a classical-only client still
+connects; a client offering X25519MLKEM768 alone is refused.
+`require_pq_kem`, applied after this by tlspolicy.ApplyPolicy on the agent
+API port, would replace that list; goat leaves it off.
+
+diff --git a/pkg/server/endpoints/bundle/server.go b/pkg/server/endpoints/bundle/server.go
+index e9c7a39..621d277 100644
+--- a/pkg/server/endpoints/bundle/server.go
++++ b/pkg/server/endpoints/bundle/server.go
+@@ -62,6 +62,16 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
+ 	// Set up the TLS config, setting TLS 1.2 as the minimum.
+ 	tlsConfig := s.c.ServerAuth.GetTLSConfig()
+ 	tlsConfig.MinVersion = tls.VersionTLS12
++	// goat (ADR 1305 decision 5, step 1): the same group list as the agent
++	// API port (endpoints.go, getTLSConfig), for both bundle endpoint
++	// profiles. X25519MLKEM768 is left out (ADR 1305 decision 1).
++	tlsConfig.CurvePreferences = []tls.CurveID{
++		tls.SecP256r1MLKEM768,
++		tls.CurveP256,
++		tls.CurveP384,
++		tls.CurveP521,
++		tls.X25519,
++	}
+ 
+ 	server := &http.Server{
+ 		Handler:           http.HandlerFunc(s.serveHTTP),
+diff --git a/pkg/server/endpoints/endpoints.go b/pkg/server/endpoints/endpoints.go
+index 9ddad53..34dc26d 100644
+--- a/pkg/server/endpoints/endpoints.go
++++ b/pkg/server/endpoints/endpoints.go
+@@ -361,6 +361,16 @@ func (e *Endpoints) getTLSConfig(ctx context.Context) func(*tls.ClientHelloInfo)
+ 		spiffeTLSConfig.MinVersion = tls.VersionTLS12
+ 		spiffeTLSConfig.NextProtos = []string{http2.NextProtoTLS}
+ 		spiffeTLSConfig.VerifyPeerCertificate = e.serverSpiffeVerificationFunc(bundleSrc)
++		// goat (ADR 1305 decision 5, step 1): accept SecP256r1MLKEM768 beside
++		// the groups the upstream build accepted. X25519MLKEM768 is left out
++		// (ADR 1305 decision 1); fips140 mode removes X25519 itself.
++		spiffeTLSConfig.CurvePreferences = []tls.CurveID{
++			tls.SecP256r1MLKEM768,
++			tls.CurveP256,
++			tls.CurveP384,
++			tls.CurveP521,
++			tls.X25519,
++		}
+ 
+ 		err := tlspolicy.ApplyPolicy(spiffeTLSConfig, e.TLSPolicy)
+ 		if err != nil {
