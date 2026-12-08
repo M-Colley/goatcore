@@ -1,0 +1,58 @@
+# The front door's TLS option sets: TLS 1.3 only, without ChaCha20-Poly1305: probe record
+
+Probe: ops/ansible/roles/traefik/tests/frontdoor-tls13-probe.sh
+Render test: ops/ansible/tests/frontdoor-tls/test_frontdoor_tls_render.py (6 pass, ansible-core 2.16)
+goatcore commit: 4c873919f9982bd4f8a2d7fc02cb231266781170
+Target: design row 7, the front door's TLS option sets `default` and `zenoh-door-mtls` (ops/ansible/templates/traefik-acme/mgmt-dynamic.yml.j2), rendered by Ansible and served by Traefik; lab host cloud-horse-2 (amd64, Ubuntu 24.04, Docker), job hop-traefik-web-chacha-probe-2
+Traefik, upstream: traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65
+Traefik, validated build (row 8): ghcr.io/usareur-af/goat-traefik-fips:sha-543cec7@sha256:b1591c4c7b6e729ebf9f47edca77029503b4a7f6ca5f7c96b5c97d374b58f4f5, GODEBUG=fips140=only
+The zenoh door's clients: the door sidecar haproxy:3.0.30-alpine@sha256:d2b3567d836f3b7d174edb6d6f611ed5308e7966e53a9cd9a597e0415a298efd (ops/compose/mgmt-host, door-haproxy.cfg.j2 rendered), and a zenoh session from ghcr.io/usareur-af/zenoh-pqc@sha256:2331b1489a8e3503184267399b6765ece02e7b4fcefcaaff722bf2edc3ba0af0 through the sidecar and Traefik to a router of the same image
+Client for front-* and door-1..4: OpenSSL 3.0.13 on the lab host
+Date: 2026-12-08 (UTC)
+
+front-4 depends on the image: Go serves TLS 1.3 ChaCha20-Poly1305 whatever the suite list says, and only the validated build refuses it. On the upstream image the probe records it as accepted and passes; with --fips it requires the refusal.
+
+## A: upstream Traefik, this change (exit 0)
+PASS front-1 TLS 1.3 AES-256-GCM answered (HTTP/1.1 418 I'm a teapot
+)
+PASS front-2 TLS 1.2 refused
+PASS front-3 TLS 1.2 ChaCha20 refused
+PASS front-4 TLS 1.3 ChaCha20 accepted, as Go serves it on the upstream image (the validated build refuses it)
+PASS door-1 TLS 1.3 AES-256-GCM with the client certificate accepted (TLS_AES_256_GCM_SHA384)
+PASS door-2 TLS 1.3 without a client certificate refused
+PASS door-3 TLS 1.2 with the client certificate refused
+PASS door-4 TLS 1.2 ChaCha20 with the client certificate refused
+PASS door-5 the door sidecar runs with its leg not DOWN after its health checks (check-ssl with its client certificate)
+PASS door-6 a zenoh session opened through the door sidecar and the front door (router names CertCommonName(console-probe))
+[frontdoor-tls13-probe] 10 passed, 0 failed
+
+## B: validated build, this change (exit 0)
+PASS front-1 TLS 1.3 AES-256-GCM answered (HTTP/1.1 418 I'm a teapot
+)
+PASS front-2 TLS 1.2 refused
+PASS front-3 TLS 1.2 ChaCha20 refused
+PASS front-4 TLS 1.3 ChaCha20 refused (validated build)
+PASS door-1 TLS 1.3 AES-256-GCM with the client certificate accepted (TLS_AES_256_GCM_SHA384)
+PASS door-2 TLS 1.3 without a client certificate refused
+PASS door-3 TLS 1.2 with the client certificate refused
+PASS door-4 TLS 1.2 ChaCha20 with the client certificate refused
+PASS door-5 the door sidecar runs with its leg not DOWN after its health checks (check-ssl with its client certificate)
+PASS door-6 a zenoh session opened through the door sidecar and the front door (router names CertCommonName(console-probe))
+[frontdoor-tls13-probe] 10 passed, 0 failed
+
+## Negative control: upstream Traefik, main's template at the branch's base
+
+The option sets of the template at this change's parent, where `zenoh-door-mtls` sets minVersion VersionTLS12 and names no suites. Expected to fail door-3 and door-4 and nothing else; it did, exit 1.
+
+PASS front-1 TLS 1.3 AES-256-GCM answered (HTTP/1.1 418 I'm a teapot
+)
+PASS front-2 TLS 1.2 refused
+PASS front-3 TLS 1.2 ChaCha20 refused
+PASS front-4 TLS 1.3 ChaCha20 accepted, as Go serves it on the upstream image (the validated build refuses it)
+PASS door-1 TLS 1.3 AES-256-GCM with the client certificate accepted (TLS_AES_256_GCM_SHA384)
+PASS door-2 TLS 1.3 without a client certificate refused
+FAIL door-3 TLS 1.2 accepted (ECDHE-ECDSA-AES256-GCM-SHA384)
+FAIL door-4 TLS 1.2 ChaCha20 accepted (ECDHE-ECDSA-CHACHA20-POLY1305)
+PASS door-5 the door sidecar runs with its leg not DOWN after its health checks (check-ssl with its client certificate)
+PASS door-6 a zenoh session opened through the door sidecar and the front door (router names CertCommonName(console-probe))
+[frontdoor-tls13-probe] 8 passed, 2 failed

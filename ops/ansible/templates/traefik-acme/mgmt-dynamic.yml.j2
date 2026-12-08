@@ -137,11 +137,15 @@
      and (id_admin_console_frontdoor_tls_enabled | default(false) | bool) %}
 tls:
   options:
+    # TLS 1.3 only, AES-GCM only (ADR 1302 decision 1). Go takes no TLS 1.3
+    # suite list: the AES-GCM rule on TLS 1.3 is the validated Traefik build's
+    # (GODEBUG=fips140=only, ops/traefik-fips), which refuses ChaCha20-Poly1305.
+    # The list below names the suites that build serves.
     default:
-      minVersion: VersionTLS12
+      minVersion: VersionTLS13
       cipherSuites:
         - TLS_AES_256_GCM_SHA384
-        - TLS_CHACHA20_POLY1305_SHA256
+        - TLS_AES_128_GCM_SHA256
 {% if zenoh_door_ingress_enabled | default(false) %}
     # env-doors Tier 2 lane (ADR 1117, env-doors.md §"Tier 2") — mutual-TLS
     # option for the zenoh-door TCP router below. RequireAndVerifyClientCert
@@ -151,7 +155,7 @@ tls:
     # The CA file is installed to the host TLS directory (already mounted ro
     # into the Traefik container by the base compose) by traefik-acme.yml.
     zenoh-door-mtls:
-      minVersion: VersionTLS12
+      minVersion: VersionTLS13
       clientAuth:
         caFiles:
           - {{ goat_host_etc_dir | default('/etc/goat') }}/tls/zenoh-door-client-ca.pem
