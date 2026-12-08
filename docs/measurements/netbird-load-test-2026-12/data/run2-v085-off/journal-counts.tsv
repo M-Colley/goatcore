@@ -1,0 +1,12 @@
+pattern	lines
+rosenpass	0
+sending offer	0
+sending answer	0
+OnRemoteOffer	12181
+context deadline exceeded	30
+ICE	72537
+connection timeout	0
+failed to send	7
+ResourceExhausted	0
+message larger than max	0
+all	250732

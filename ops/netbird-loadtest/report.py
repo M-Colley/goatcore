@@ -68,11 +68,20 @@ def summarise(stack_dir, peers_dir):
     tq = num(first_line(os.path.join(peers_dir, "t_quiet")))
     te = num(first_line(os.path.join(peers_dir, "t_end")))
     phases = {"warm": (t0, tc), "churn": (tc, tq), "quiet": (tq, te)}
-    r = {"client": cfg.get("client_version"), "peers": str(n), "rosenpass": cfg.get("rosenpass"),
+    client = cfg.get("client_version") or ""
+    if cfg.get("mixed_client_version"):
+        client += " + " + cfg["mixed_client_version"]
+    r = {"client": client, "peers": str(n), "rosenpass": cfg.get("rosenpass"),
+         "pq-mlkem": cfg.get("pq_mlkem", "off"),
          "uplink": cfg.get("uplink"), "mgmt": (ver.get("netbird_mgmt_image") or "").split("@")[0].split("/")[-1]}
 
     st = tsv(os.path.join(stack_dir, "stack.tsv"))
     sm = tsv(os.path.join(peers_dir, "signal-messages.tsv"))
+    # Clients from 0.85 log "sending offer/answer" at debug, so their journals
+    # hold no send lines: no count, rather than a count of zero.
+    sent_logged = any(num(m["offers"]) + num(m["answers"]) for m in sm)
+    # Receipts are logged at info by every version; records before this column show none.
+    recv_logged = any("received_offers" in m for m in sm)
     for ph, (a, b) in phases.items():
         rows = [x for x in st if a <= num(x["t"]) <= b]
         if len(rows) < 2:
@@ -83,8 +92,11 @@ def summarise(stack_dir, peers_dir):
         r[f"{ph}: signal in, Mbit/s"] = rx * 8 / dt / 1e6
         r[f"{ph}: signal out, Mbit/s"] = tx * 8 / dt / 1e6
         msgs = sum(num(m["offers"]) + num(m["answers"]) for m in sm if a <= num(m["t"]) < b)
-        r[f"{ph}: offers and answers sent per s"] = msgs / max(b - a, 1)
+        r[f"{ph}: offers and answers sent per s"] = msgs / max(b - a, 1) if sent_logged else None
         r[f"{ph}: signal bytes in per offer or answer"] = (rx / msgs) if msgs > 0 else None
+        got = sum(num(m.get("received_offers")) + num(m.get("received_answers")) for m in sm if a <= num(m["t"]) < b)
+        r[f"{ph}: offers and answers received per s"] = got / max(b - a, 1) if recv_logged else None
+        r[f"{ph}: signal bytes in per offer or answer received"] = (rx / got) if recv_logged and got > 0 else None
         peak = 0.0
         for p, q in zip(rows, rows[1:]):
             d = num(q["t"]) - num(p["t"]) or 1
@@ -97,9 +109,29 @@ def summarise(stack_dir, peers_dir):
             statistics.mean(num(x["mgmt_cpu"]) for x in rows), max(num(x["mgmt_cpu"]) for x in rows))
         r[f"{ph}: management memory peak, MiB"] = max(num(x["mgmt_mem_mib"]) for x in rows)
 
+    # Messages the signal-server delivered, whole run, from its own counter.
+    # outbound_full: the target peer's outbound buffer (16 messages) was full, so the message was dropped.
+    outcomes = {}
+    final = os.path.join(stack_dir, "signal-metrics-final.txt")
+    if os.path.exists(final):
+        for line in open(final):
+            if line.startswith("signal_server_deliver_duration_seconds_count{") and 'outcome="' in line:
+                o = line.split('outcome="', 1)[1].split('"', 1)[0]
+                outcomes[o] = outcomes.get(o, 0.0) + num(line.split()[-1])
+    delivered = outcomes.get("delivered", 0.0)
+    if delivered:
+        r["whole run: messages the signal-server delivered"] = f"{delivered:.0f}"
+        r["whole run: messages dropped, target's outbound buffer full"] = f"{outcomes.get('outbound_full', 0):.0f}"
+        r["whole run: messages for a peer not connected"] = f"{outcomes.get('notfound', 0):.0f}"
+        if len(st) > 1:
+            rx = num(st[-1]["sig_rx"]) - num(st[0]["sig_rx"])
+            r["whole run: signal bytes in per delivered message"] = rx / delivered
+
     pr = tsv(os.path.join(peers_dir, "peers.tsv"))
     ups = {}
-    for e in tsv(os.path.join(peers_dir, "events.tsv")):
+    evs = tsv(os.path.join(peers_dir, "events.tsv"))
+    r["churn: daemons found exited at a restart event"] = str(sum(e["event"] == "daemon-gone" for e in evs))
+    for e in evs:
         if e["event"] == "up":
             ups.setdefault(e["peer"], num(e["t"]))
     first_hs, full = [], []
@@ -147,7 +179,9 @@ def summarise(stack_dir, peers_dir):
         if s:
             r[f"{ph}: overlay ping loss, %"] = 100 * (1 - sum(num(x["received"]) for x in rows) / s)
     jc = kv(os.path.join(peers_dir, "journal-counts.tsv"))
-    for k in ("context deadline exceeded", "failed to send", "ResourceExhausted", "message larger than max"):
+    for k in ("context deadline exceeded", "failed to send", "ResourceExhausted", "message larger than max",
+              "WARN.*pqkem", "rekey failed", "peer outbound channel full", "rekey attempt timed out", "panic:",
+              "Main process exited"):
         if k in jc:
             r[f"client log lines: {k}"] = jc[k]
     return r

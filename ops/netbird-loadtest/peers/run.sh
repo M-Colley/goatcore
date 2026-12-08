@@ -12,14 +12,16 @@
 # PEERS_ADDR:8099/<run id>/state says done, which ends the stack side.
 #
 # Usage: run.sh --stack-addr <ip> --peers-addr <ip> --out <dir>
-#          [--peers 50] [--rosenpass off|on|permissive] [--uplink 2mbit]
+#          [--peers 50] [--rosenpass off|on|permissive] [--pq-mlkem off|on|strict] [--uplink 2mbit]
 #          [--warm-s 300] [--churn-s 900] [--quiet-s 300] [--churn-every-s 10]
-#          [--seed 1] [--sample-s 30] [--client-version X.Y.Z] [--run-id run]
+#          [--seed 1] [--sample-s 30] [--client-version X.Y.Z] [--mixed-client-version X.Y.Z] [--run-id run]
+# --mixed-client-version runs every even-numbered peer on that version instead, without the
+# ML-KEM flags (a client before 0.85.0 has none), so a mixed run measures old and new together.
 # Exit:  0 run completed (whatever the metrics show) · 1 harness failure · 2 usage
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
-STACK_ADDR="" PEERS_ADDR="" OUT="" N=50 RP=off UPLINK=2mbit WARM_S=300 CHURN_S=900 QUIET_S=300
-CHURN_EVERY_S=10 SEED=1 SAMPLE_S=30 VER="" KEY_PORT=8099 RUN_ID=run
+STACK_ADDR="" PEERS_ADDR="" OUT="" N=50 RP=off PQ=off UPLINK=2mbit WARM_S=300 CHURN_S=900 QUIET_S=300
+CHURN_EVERY_S=10 SEED=1 SAMPLE_S=30 VER="" MIXED="" KEY_PORT=8099 RUN_ID=run
 while [ $# -gt 0 ]; do
   case "$1" in
     --stack-addr) STACK_ADDR="$2"; shift 2 ;;
@@ -27,6 +29,7 @@ while [ $# -gt 0 ]; do
     --out) OUT="$2"; shift 2 ;;
     --peers) N="$2"; shift 2 ;;
     --rosenpass) RP="$2"; shift 2 ;;
+    --pq-mlkem) PQ="$2"; shift 2 ;;
     --uplink) UPLINK="$2"; shift 2 ;;
     --warm-s) WARM_S="$2"; shift 2 ;;
     --churn-s) CHURN_S="$2"; shift 2 ;;
@@ -35,17 +38,26 @@ while [ $# -gt 0 ]; do
     --seed) SEED="$2"; shift 2 ;;
     --sample-s) SAMPLE_S="$2"; shift 2 ;;
     --client-version) VER="$2"; shift 2 ;;
+    --mixed-client-version) MIXED="$2"; shift 2 ;;
     --run-id) RUN_ID="$2"; shift 2 ;;
     *) sed -n '/^# Usage/,/^# Exit/p' "$0" >&2; exit 2 ;;
   esac
 done
 [ -n "$STACK_ADDR" ] && [ -n "$PEERS_ADDR" ] && [ -n "$OUT" ] || { echo "run.sh: --stack-addr, --peers-addr and --out are required" >&2; exit 2; }
 case "$RP" in off|on|permissive) ;; *) echo "run.sh: --rosenpass off|on|permissive" >&2; exit 2 ;; esac
+case "$PQ" in off|on|strict) ;; *) echo "run.sh: --pq-mlkem off|on|strict" >&2; exit 2 ;; esac
+# ML-KEM turns Rosenpass off in the client, so a run asking for both measures neither.
+[ "$PQ" = off ] || [ "$RP" = off ] || { echo "run.sh: --pq-mlkem and --rosenpass cannot both be on" >&2; exit 2; }
 # shellcheck source=../pins.sh
 . "$here/../pins.sh"
 [ -n "$VER" ] || VER="$NB_CLIENT_VERSION"
+# NetBird 0.85.0 is the first release with the ML-KEM flags.
+if [ "$PQ" != off ] && [ "$(printf '%s\n%s\n' 0.85.0 "$VER" | sort -V | head -1)" != 0.85.0 ]; then
+  echo "run.sh: --pq-mlkem needs a client from 0.85.0, not $VER" >&2; exit 2
+fi
 mkdir -p "$OUT"
-NB="/opt/nb/$VER/netbird"
+peer_ver() { if [ -n "$MIXED" ] && [ $(( $1 % 2 )) -eq 0 ]; then echo "$MIXED"; else echo "$VER"; fi; }
+peer_nb() { echo "/opt/nb/$(peer_ver "$1")/netbird"; }
 SRV=/srv/pqc RUNS=/run/pqc
 serve="$(mktemp -d)"
 mkdir -p "$serve/$RUN_ID"
@@ -54,6 +66,7 @@ setstate() { echo "$1" > "$serve/$RUN_ID/state"; }
 ns_addr() { echo "10.200.$(( $1 / 200 + ${2:-0} )).$(( $1 % 200 + 10 ))"; }  # <peer> [roam generation]
 
 teardown() {
+  torn=1
   step "teardown"
   [ -n "${sampler_pid:-}" ] && kill "$sampler_pid" 2>/dev/null || true
   for i in $(seq 1 "$N"); do sudo -n systemctl stop "pqc-nb-$i" 2>/dev/null || true; done
@@ -66,26 +79,38 @@ teardown() {
 }
 fail() { step "FAILED: $*"; setstate "failed: $*"; teardown; exit 1; }
 trap 'fail "interrupted"' INT TERM
+# Any other exit before the end (a failed command under set -e) still removes
+# what this run started on the host.
+on_exit() {
+  local rc=$?
+  [ "$rc" -eq 0 ] || [ -n "${torn:-}" ] || { step "FAILED: exit $rc"; setstate "failed: exit $rc"; teardown; }
+}
+trap on_exit EXIT
 
 setstate "starting"
 python3 -m http.server "$KEY_PORT" --bind "$PEERS_ADDR" --directory "$serve" > /dev/null 2>&1 &
 serve_pid=$!
 
-step "client $VER"
-# The tarball is checked against client-sha256.txt before anything is
-# extracted, on every run, so a cached binary is always the verified one.
-asset="netbird_${VER}_linux_amd64.tar.gz"
-sumline="$(grep -E "^[0-9a-f]{64}  ${asset//./\\.}\$" "$here/../client-sha256.txt" || true)"
-[ -n "$sumline" ] || fail "no sha256 for $asset in client-sha256.txt"
-sudo -n mkdir -p "/opt/nb/$VER"
-if ! (cd "/opt/nb/$VER" && echo "$sumline" | sha256sum -c --status > /dev/null 2>&1); then
-  dl="$(mktemp)"
-  curl -sSfL -o "$dl" "https://github.com/netbirdio/netbird/releases/download/v$VER/$asset" || { rm -f "$dl"; fail "download of $asset"; }
-  sudo -n install -m 0644 "$dl" "/opt/nb/$VER/$asset"; rm -f "$dl"
-  (cd "/opt/nb/$VER" && echo "$sumline" | sha256sum -c --status) || { sudo -n rm -f "/opt/nb/$VER/$asset"; fail "sha256 mismatch for $asset"; }
-fi
-sudo -n tar xzf "/opt/nb/$VER/$asset" -C "/opt/nb/$VER" netbird || fail "extract of $asset"
-"$NB" version | grep -qx "$VER" || fail "netbird binary is not $VER"
+fetch_client() {  # <version>
+  # The tarball is checked against client-sha256.txt before anything is
+  # extracted, on every run, so a cached binary is always the verified one.
+  local v="$1" asset sumline dl
+  asset="netbird_${v}_linux_amd64.tar.gz"
+  sumline="$(grep -E "^[0-9a-f]{64}  ${asset//./\\.}\$" "$here/../client-sha256.txt" || true)"
+  [ -n "$sumline" ] || fail "no sha256 for $asset in client-sha256.txt"
+  sudo -n mkdir -p "/opt/nb/$v"
+  if ! (cd "/opt/nb/$v" && echo "$sumline" | sha256sum -c --status > /dev/null 2>&1); then
+    dl="$(mktemp)"
+    curl -sSfL -o "$dl" "https://github.com/netbirdio/netbird/releases/download/v$v/$asset" || { rm -f "$dl"; fail "download of $asset"; }
+    sudo -n install -m 0644 "$dl" "/opt/nb/$v/$asset"; rm -f "$dl"
+    (cd "/opt/nb/$v" && echo "$sumline" | sha256sum -c --status) || { sudo -n rm -f "/opt/nb/$v/$asset"; fail "sha256 mismatch for $asset"; }
+  fi
+  sudo -n tar xzf "/opt/nb/$v/$asset" -C "/opt/nb/$v" netbird || fail "extract of $asset"
+  "/opt/nb/$v/netbird" version | grep -qx "$v" || fail "netbird binary is not $v"
+}
+step "client $VER${MIXED:+, even peers $MIXED}"
+fetch_client "$VER"
+[ -z "$MIXED" ] || fetch_client "$MIXED"
 sudo -n modprobe wireguard
 sudo -n sysctl -qw net.ipv4.ip_forward=1 fs.inotify.max_user_instances=4096 fs.inotify.max_user_watches=1048576
 
@@ -117,22 +142,28 @@ done
 
 up_flags=(--disable-dns)
 case "$RP" in on) up_flags+=(--enable-rosenpass) ;; permissive) up_flags+=(--enable-rosenpass --rosenpass-permissive) ;; esac
+old_flags=("${up_flags[@]}")
+case "$PQ" in on) up_flags+=(--enable-pq-mlkem) ;; strict) up_flags+=(--enable-pq-mlkem --pq-mlkem-strict) ;; esac
 nb_up() {  # <peer>
-  sudo -n timeout 180 "$NB" up --daemon-addr "unix://$RUNS/nb$1.sock" -m "http://$STACK_ADDR:8080" \
-    --setup-key-file "$RUNS/setup-key" -n "pqc-peer-$1" "${up_flags[@]}" > /dev/null 2>&1
+  local f=("${up_flags[@]}")
+  [ "$(peer_ver "$1")" = "$VER" ] || f=("${old_flags[@]}")
+  sudo -n timeout 180 "$(peer_nb "$1")" up --daemon-addr "unix://$RUNS/nb$1.sock" -m "http://$STACK_ADDR:8080" \
+    --setup-key-file "$RUNS/setup-key" -n "pqc-peer-$1" "${f[@]}" > /dev/null 2>&1
 }
 start_daemon() {  # <peer>
   sudo -n systemd-run --quiet --unit "pqc-nb-$1" --collect \
     -p "NetworkNamespacePath=/run/netns/pqc$1" \
     -p "BindPaths=$SRV/nb$1/lib:/var/lib/netbird" -p "BindPaths=$SRV/nb$1/log:/var/log/netbird" \
     -p LimitNOFILE=65536 \
-    "$NB" service run --daemon-addr "unix://$RUNS/nb$1.sock" --log-file console --log-level info
+    "$(peer_nb "$1")" service run --daemon-addr "unix://$RUNS/nb$1.sock" --log-file console --log-level info
 }
 
 {
   echo "client_version	$VER"
+  [ -z "$MIXED" ] || echo "mixed_client_version	$MIXED (even-numbered peers)"
   echo "peers	$N"
   echo "rosenpass	$RP"
+  echo "pq_mlkem	$PQ"
   echo "uplink	$UPLINK"
   echo "phases_s	warm=$WARM_S churn=$CHURN_S quiet=$QUIET_S"
   echo "churn_every_s	$CHURN_EVERY_S"
@@ -144,6 +175,7 @@ step "start $N daemons and bring each up"
 echo -e "t\tpeer\tevent" > "$OUT/events.tsv"
 t0=$(date +%s); echo "$t0" > "$OUT/t0"
 for i in $(seq 1 "$N"); do
+  sudo -n ln -sfn "$(peer_nb "$i")" "$RUNS/nb$i.bin"  # the sampler's client for this peer
   start_daemon "$i"
   for _ in $(seq 1 50); do [ -S "$RUNS/nb$i.sock" ] && break; sleep 0.1; done
   echo -e "$(date +%s)\t$i\tup" >> "$OUT/events.tsv"
@@ -152,7 +184,7 @@ for i in $(seq 1 "$N"); do
 done
 setstate "running"
 
-bash "$here/sample.sh" "$OUT" "$N" "$SAMPLE_S" "$NB" "$RUNS" &
+bash "$here/sample.sh" "$OUT" "$N" "$SAMPLE_S" "$RUNS/nb{}.bin" "$RUNS" &
 sampler_pid=$!
 
 step "warm ${WARM_S}s"
@@ -166,14 +198,21 @@ while [ "$(date +%s)" -lt "$end" ]; do
   i=$(( RANDOM % N + 1 )); a=$(( RANDOM % 3 ))
   case "$a" in
     0) echo -e "$(date +%s)\t$i\tdown-up" >> "$OUT/events.tsv"
-       ( sudo -n "$NB" down --daemon-addr "unix://$RUNS/nb$i.sock" > /dev/null 2>&1; sleep $(( 5 + RANDOM % 25 )); nb_up "$i" ) & ;;
+       ( sudo -n "$(peer_nb "$i")" down --daemon-addr "unix://$RUNS/nb$i.sock" > /dev/null 2>&1; sleep $(( 5 + RANDOM % 25 )); nb_up "$i" ) & ;;
     1) g=$(( ${gen[$i]:-0} + 1 )); gen[$i]=$g
        echo -e "$(date +%s)\t$i\troam" >> "$OUT/events.tsv"
        sudo -n ip -n "pqc$i" addr flush dev "pqcp$i"
        sudo -n ip -n "pqc$i" addr add "$(ns_addr "$i" $(( g % 20 * 3 )))/16" dev "pqcp$i"
        sudo -n ip -n "pqc$i" route replace default via 10.200.0.1 ;;
     2) echo -e "$(date +%s)\t$i\trestart" >> "$OUT/events.tsv"
-       sudo -n systemctl restart "pqc-nb-$i" ;;
+       # A daemon that exited on its own leaves no unit (--collect): record it
+       # and start it again, so one exit does not end the run.
+       if ! sudo -n systemctl restart "pqc-nb-$i" 2>/dev/null; then
+         echo -e "$(date +%s)\t$i\tdaemon-gone" >> "$OUT/events.tsv"
+         start_daemon "$i"
+         for _ in $(seq 1 50); do [ -S "$RUNS/nb$i.sock" ] && break; sleep 0.1; done
+         nb_up "$i" &
+       fi ;;
   esac
   sleep "$CHURN_EVERY_S"
 done
@@ -187,15 +226,18 @@ step "journal summary"
 since="@$t0"
 # shellcheck disable=SC2024  # the record is ours; only journalctl needs root
 sudo -n journalctl --since "$since" -u 'pqc-nb-*' -o short-unix --no-pager 2>/dev/null > "$serve/j.txt" || true
-# Signal messages the clients sent, per 10 s: the signal-server has no message
-# counter, so the report divides its bytes by these.
-awk 'BEGIN{OFS="\t"; print "t","offers","answers"}
+# Signal offers and answers per 10 s, as the clients sent them and as they
+# received them. Clients log sends at info before 0.85 and at debug from it;
+# they log receipts at info in both, so the received columns cover every version.
+awk 'BEGIN{OFS="\t"; print "t","offers","answers","received_offers","received_answers"}
      /sending offer with serial/{o[int($1/10)*10]++; k[int($1/10)*10]=1}
      /sending answer with serial/{a[int($1/10)*10]++; k[int($1/10)*10]=1}
-     END{for (t in k) print t, o[t]+0, a[t]+0}' "$serve/j.txt" | sort -n > "$OUT/signal-messages.tsv"
+     /received offer, running version/{ro[int($1/10)*10]++; k[int($1/10)*10]=1}
+     /received answer, running version/{ra[int($1/10)*10]++; k[int($1/10)*10]=1}
+     END{for (t in k) print t, o[t]+0, a[t]+0, ro[t]+0, ra[t]+0}' "$serve/j.txt" | sort -n > "$OUT/signal-messages.tsv"
 {
   echo -e "pattern\tlines"
-  for p in rosenpass "sending offer" "sending answer" "OnRemoteOffer" "context deadline exceeded" "ICE" "connection timeout" "failed to send" "ResourceExhausted" "message larger than max"; do
+  for p in rosenpass "WARN.*pqkem" "rekey failed" "sending offer" "sending answer" "received offer" "received answer" "OnRemoteOffer" "context deadline exceeded" "ICE" "connection timeout" "failed to send" "ResourceExhausted" "peer outbound channel full" "message larger than max" "rekey attempt timed out" "panic:" "Main process exited"; do
     echo -e "$p\t$(grep -ci -- "$p" "$serve/j.txt" || true)"
   done
   echo -e "all\t$(wc -l < "$serve/j.txt")"
