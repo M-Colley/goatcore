@@ -104,6 +104,12 @@ impl Profile {
     pub fn key_path(&self) -> PathBuf {
         self.context_dir().join("mtls.key.pem")
     }
+    /// The member's suite v2 hybrid key seed (32 bytes, mode 0600), next to its
+    /// P-256 key: written by `grant-keyd keypackage --seed-out`. Absent until the
+    /// member generates one; needed only to open a v2 slot.
+    pub fn hybrid_seed_path(&self) -> PathBuf {
+        self.context_dir().join("xwing.seed")
+    }
     pub fn ca_roots_path(&self) -> PathBuf {
         self.context_dir().join("ca-roots.pem")
     }
