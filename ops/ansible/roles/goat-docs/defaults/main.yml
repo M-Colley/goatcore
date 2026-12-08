@@ -25,7 +25,7 @@ goat_docs_hostname: "docs.{{ site_id | mandatory }}.{{ site_dns_zone | mandatory
 # section in docs/design/goat-cli-hosted-docs.md says otherwise.
 # goat-cli-v0.5.16 is the first release of this repository that carries
 # goat-docs.tar.gz (goat-release.yml builds it from the tag).
-goat_docs_release_tag: "goat-cli-v0.5.20"
+goat_docs_release_tag: "goat-cli-v0.5.21"
 # Self-referential — see goat-get/defaults/main.yml.
 goat_docs_release_repo: "{{ source_repo }}"
 # Whether the release repository is private (see goat_get_release_private).
@@ -37,6 +37,8 @@ goat_docs_asset: "goat-docs.tar.gz"
 # checked against it, and a tag with none here is refused. A goatnet that sets its
 # own goat_docs_release_tag adds that tag's digest in its overlay.
 goat_docs_release_sha256:
+  "goat-cli-v0.5.21":
+    goat-docs.tar.gz: "44c5c02862471ead2dd64f42979ce589d3c6f30f11071c9773a3836af1e0bff9"
   "goat-cli-v0.5.20":
     goat-docs.tar.gz: "e215bf0ccadbabc310ae23f3593647f939d846ea6bfbb245bb8878afdd62b20b"
   "goat-cli-v0.5.16":
