@@ -532,7 +532,11 @@ def model(site, root=REPO):
     for name, spec in (cat.get("services") or {}).items():
         present, contradiction, decls = presence(root, name, spec.get("present") or {}, v, group, pins)
         joiner = truthy(v.get("goatnet_founder", True)) is False
-        gap = None if contradiction else gap_at(spec, decls, joiner, v)
+        # A pin's `absent: true` for the site means NEVER at this site (GBI-42): the
+        # service reads absent, with the pin's reason, never present with a gap. A
+        # service coming later is not pinned absent; the catalog's `gap` marks it.
+        pin_absent = present is False and any(d["kind"] == "pin" and d["says"] is False for d in decls)
+        gap = None if contradiction or pin_absent else gap_at(spec, decls, joiner, v)
         if gap:
             present = True
         # A joiner whose site switch closed the gap runs what the gap names.

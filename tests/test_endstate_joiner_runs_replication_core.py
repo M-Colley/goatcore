@@ -18,6 +18,14 @@ replicates. What a joining site does not run yet is a named gap, "declared, not
 yet built at this site", with the gate row that closes it (GAPS_AT_A_JOINER),
 never an absence by design and never N/A.
 
+A pin's `absent: true` for the site means NEVER at this site (GBI-42): the
+model reports that service absent, with the pin's reason, not present with a
+gap, and acceptance reads its rows N/A. A service coming later is not pinned
+absent; the catalog's `gap` is its pending marker. The fixture pins the portal
+and the onboarding engine absent for the joiner (PINNED_ABSENT), so those two
+read absent; the same joiner without those pins reads all four admin surfaces
+as gaps.
+
 federation-proxy also runs on both joiners; the catalog has no row for it, so
 the model cannot mark it either way.
 """
@@ -63,10 +71,12 @@ LIVE_JOINER_RUNS = (
 # switch (I4).
 GAPS_AT_A_JOINER = {
     "netbird-dashboard": "I1, I4",
-    "portal": "I1, I4",
     "id-admin-console": "I1, I4",
-    "onboard-runner": "I1, I4",
 }
+# Pinned `absent: true` for the joiner: never at this site, so absent, not a gap.
+PINNED_ABSENT = ("portal", "onboard-runner")
+# Without those pins, each is a gap like the other admin surfaces.
+GAPS_WITHOUT_THE_PINS = {**GAPS_AT_A_JOINER, "portal": "I1, I4", "onboard-runner": "I1, I4"}
 # Absent on both joiners in the read, and since built: join-node runs a joining
 # site's mesh DNS replica (gate row I3, ADR 1235), so it is present with no gap.
 BUILT_AT_A_JOINER = ("mesh-coredns",)
@@ -92,7 +102,7 @@ PINNED = sorted(
 NOT_RENDERED_FOR_THE_JOINER = ("portal", "onboard-runner")
 
 
-def joiner_fixture(tmp):
+def joiner_fixture(tmp, pinned_absent=NOT_RENDERED_FOR_THE_JOINER):
     root = Path(tmp)
     for group in ("zagros_hosts", "zagros_b_hosts"):
         (root / "ops/ansible/group_vars" / group).mkdir(parents=True)
@@ -101,7 +111,7 @@ def joiner_fixture(tmp):
     lines = ["goatnets:", "  zagros:", "    members: [zagros_hosts, zagros_b_hosts]", "components:"]
     for c in PINNED:
         lines.append(f"  {c}:")
-        if c in NOT_RENDERED_FOR_THE_JOINER:
+        if c in pinned_absent:
             lines.append("    deviations:")
             lines.append("      zagros_b_hosts: {absent: true}")
         else:
@@ -149,6 +159,33 @@ class AJoinerRunsTheReplicationCore(unittest.TestCase):
             for wrong in ("founder-only", "single-homed", "by design"):
                 self.assertNotIn(wrong, r["presence"]["why"], r["service"])
 
+    def test_a_pin_absent_means_never_at_this_site(self):
+        s = self.model["services"]
+        g = ENDSTATE.grade(self.model, {"hosts": {}}, None)
+        rows = {r["service"]: r for r in g["services"]}
+        path = Path(self.tmp.name) / "endstate.json"
+        path.write_text(json.dumps(self.model))
+        absent = ACCEPTANCE.declared_absent(str(path))
+        gaps = ACCEPTANCE.declared_gaps(str(path))
+        for n in PINNED_ABSENT:
+            self.assertIs(s[n]["present"], False, f"{n}: pinned absent means never at this site")
+            self.assertIsNone(s[n]["gap"], n)
+            self.assertIn("absent: true", s[n]["reason"], n)
+            self.assertNotEqual(rows[n]["presence"]["status"], "GAP", n)
+            for t in s[n].get("assay") or []:
+                self.assertNotIn(t, gaps, f"{n}'s row {t} is not a gap")
+                if not any(t in (s[o].get("assay") or []) for o in s if o != n and s[o]["present"] is not False):
+                    self.assertIn(t, absent, f"{n}'s row {t} reads N/A")
+
+    def test_without_the_pins_every_admin_surface_is_a_gap(self):
+        tmp = Path(self.tmp.name) / "unpinned"
+        tmp.mkdir()
+        s = ENDSTATE.model("zagros-b", joiner_fixture(tmp, pinned_absent=()))["services"]
+        for n, row in GAPS_WITHOUT_THE_PINS.items():
+            self.assertIs(s[n]["present"], True, n)
+            self.assertEqual((s[n]["gap"] or {}).get("row"), row, n)
+            self.assertIsNone(s[n]["reason"], n)
+
     def test_what_join_node_now_builds_is_present_with_no_gap(self):
         s = self.model["services"]
         for n in BUILT_AT_A_JOINER:
@@ -175,7 +212,7 @@ class AJoinerRunsTheReplicationCore(unittest.TestCase):
         for n, spec in cat.items():
             self.assertNotIn("founder", spec.get("present") or {}, f"{n}: founder-only is not a presence rule")
             self.assertNotIn("admin_surface", spec, n)
-        for n in list(EVERY_SITE) + list(GAPS_AT_A_JOINER) + list(BUILT_AT_A_JOINER):
+        for n in list(EVERY_SITE) + list(GAPS_WITHOUT_THE_PINS) + list(BUILT_AT_A_JOINER):
             self.assertTrue(
                 (cat[n].get("present") or {}).get("every_site"),
                 f"{n} is declared at every site that replicates",
@@ -190,7 +227,7 @@ class AJoinerRunsTheReplicationCore(unittest.TestCase):
 
     def test_a_founder_is_graded_the_same_way(self):
         m = ENDSTATE.model("zagros", self.root)["services"]
-        for n in list(EVERY_SITE) + list(GAPS_AT_A_JOINER) + list(BUILT_AT_A_JOINER):
+        for n in list(EVERY_SITE) + list(GAPS_WITHOUT_THE_PINS) + list(BUILT_AT_A_JOINER):
             self.assertIs(m[n]["present"], True, n)
             self.assertIsNone(m[n]["gap"], f"{n}: a founder that runs it has no gap")
 
