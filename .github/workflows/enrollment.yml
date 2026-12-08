@@ -106,3 +106,18 @@ jobs:
         # Covers bundle / ca / x509ca / cmd/bundle-extract. Each carries
         # its own goleak.VerifyTestMain via Block 50E.11.
         run: go test -v -race -count=1 ./...
+      - name: X.509 issuance in the Go Cryptographic Module (GOFIPS140, fips140=only)
+        # Row 8 of docs/design/validated-encryption-every-hop.md: x509ca, built
+        # with GOFIPS140=v1.0.0-c2097c7c, issues and signs under fips140=only.
+        # TestFIPS140Issuance checks the module is enabled and enforced and SHA-1
+        # refused, then issues a root, an intermediate and leaves. The other
+        # x509ca tests named here run in the same mode; those that write a CA key
+        # with age (X25519) run only in the step above.
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
+          GODEBUG: fips140=only
+          ENROLLMENT_EXPECT_FIPS140: '1'
+        run: |
+          set -euo pipefail
+          go test -v -count=1 -run 'TestFIPS140Issuance|TestSubjectKeyID|TestIssueCert|TestGenerateRootCert|TestLoadRootCert' ./x509ca/ | tee "$RUNNER_TEMP/fips.out"
+          grep -q '^--- PASS: TestFIPS140Issuance' "$RUNNER_TEMP/fips.out"

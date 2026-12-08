@@ -50,7 +50,7 @@ func TestGenerateRootCert_Defaults(t *testing.T) {
 		t.Errorf("self-signed: Issuer.CN=%q Subject.CN=%q", parsed.Issuer.CommonName, parsed.Subject.CommonName)
 	}
 
-	// SubjectKeyId is present and 20 bytes (SHA-1 of SPKI)
+	// SubjectKeyId is present and 20 bytes (truncated SHA-256, RFC 7093)
 	if len(parsed.SubjectKeyId) != 20 {
 		t.Errorf("SubjectKeyId length: got %d want 20", len(parsed.SubjectKeyId))
 	}

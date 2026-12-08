@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha1" //nolint:gosec // X.509 SubjectKeyIdentifier per RFC 5280; SHA-1 is the standard choice and is not used for security here.
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -116,16 +115,10 @@ func IssueCert(template *LeafTemplate, signer ca.Signer, rootCert *x509.Certific
 	notBefore := now.Add(-1 * time.Minute) // small skew tolerance
 	notAfter := now.Add(tpl.Validity)
 
-	// RFC 5280 SubjectKeyIdentifier — SHA-1 over the SubjectPublicKeyInfo's
-	// BIT STRING content. We marshal the SPKI and re-parse the BIT STRING
-	// content the simple way: derive from the marshalled SubjectPublicKeyInfo's
-	// trailing bytes. For both Ed25519 and ECDSA P-256, sha1 of the raw
-	// public-key bytes is acceptable per RFC 5280's "common method".
-	leafSPKIBytes, err := publicKeyBytes(leafPub)
+	leafSKID, err := subjectKeyID(leafPub)
 	if err != nil {
-		return nil, fmt.Errorf("derive leaf SubjectKeyId source: %w", err)
+		return nil, fmt.Errorf("leaf SubjectKeyId: %w", err)
 	}
-	leafSPKI := sha1.Sum(leafSPKIBytes) //nolint:gosec // RFC 5280 SubjectKeyIdentifier per X509KeyId formula.
 
 	leafTemplate := &x509.Certificate{
 		SerialNumber: serial,
@@ -143,7 +136,7 @@ func IssueCert(template *LeafTemplate, signer ca.Signer, rootCert *x509.Certific
 		DNSNames:              dnsNames,
 		IPAddresses:           ipAddrs,
 		URIs:                  uriSANs,
-		SubjectKeyId:          leafSPKI[:],
+		SubjectKeyId:          leafSKID,
 		AuthorityKeyId:        rootCert.SubjectKeyId,
 		// SignatureAlgorithm is auto-derived as PureEd25519 from the signer's
 		// public key type (ed25519.PublicKey).
@@ -168,13 +161,6 @@ func IssueCert(template *LeafTemplate, signer ca.Signer, rootCert *x509.Certific
 		SerialNumber: serial,
 		NotAfter:     notAfter,
 	}, nil
-}
-
-// publicKeyBytes returns a representation of pub suitable as input to the
-// SHA-1 used in the SubjectKeyIdentifier formula. Marshals the full SPKI
-// (SubjectPublicKeyInfo) — works uniformly for Ed25519 and ECDSA P-256.
-func publicKeyBytes(pub crypto.PublicKey) ([]byte, error) {
-	return x509.MarshalPKIXPublicKey(pub)
 }
 
 // parseURISANs parses each entry as a URI per net/url.Parse and returns

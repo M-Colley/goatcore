@@ -1,9 +1,7 @@
 package x509ca
 
 import (
-	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha1" //nolint:gosec // SubjectKeyIdentifier per RFC 5280; not used for security.
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -69,10 +67,10 @@ func GenerateRootCert(signer ca.Signer, opts RootCertOptions) (certPEM []byte, p
 	}
 
 	now := time.Now().UTC()
-	// SubjectKeyIdentifier per RFC 5280: SHA-1 of the uncompressed
-	// SubjectPublicKey BIT STRING (X || Y prefixed by 0x04 for ECDSA).
-	pubBytes := elliptic.Marshal(pub.Curve, pub.X, pub.Y)
-	skid := sha1.Sum(pubBytes) //nolint:gosec // RFC 5280 SubjectKeyIdentifier.
+	skid, err := subjectKeyID(pub)
+	if err != nil {
+		return nil, nil, fmt.Errorf("root SubjectKeyId: %w", err)
+	}
 
 	template := &x509.Certificate{
 		SerialNumber: serial,
@@ -88,7 +86,7 @@ func GenerateRootCert(signer ca.Signer, opts RootCertOptions) (certPEM []byte, p
 		IsCA:                  true,
 		MaxPathLen:            0, // single-tier per ADR 0407
 		MaxPathLenZero:        true,
-		SubjectKeyId:          skid[:],
+		SubjectKeyId:          skid,
 	}
 
 	// Self-signed: parent == template. crypto/x509 walks template==parent

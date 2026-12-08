@@ -51,13 +51,13 @@ Issuer:                O=goat, OU=offline-ca, CN=goat Root CA
 Subject:               O=goat, OU=<site_id>, CN=<service-fqdn>
 Validity:              now → now+1 year
 Subject Alt Names:     <FQDN>, <wg-cp0 internal IP>, 127.0.0.1, <mesh-IP if known>, <VIP if applicable>
-Public Key:            Ed25519 (leaf)
-Signature Algorithm:   Ed25519 (root signs this)
+Public Key:            ECDSA P-256 (leaf; cert-sign -key-type auto picks it for serverAuth, Ed25519 for other EKUs)
+Signature Algorithm:   ECDSA with SHA-256 (the P-256 root signs this)
 Key Usage:             digitalSignature, keyEncipherment
 Extended Key Usage:    serverAuth (also clientAuth if mTLS planned)
 Basic Constraints:     CA:FALSE
-SubjectKeyID:          SHA-1 of leaf SPKI
-AuthorityKeyID:        SHA-1 of root SPKI
+SubjectKeyID:          leftmost 160 bits of SHA-256 of the leaf's subjectPublicKey (RFC 7093 §2 method 1)
+AuthorityKeyID:        the issuer's SubjectKeyID, as stored in its certificate
 ```
 
 Notes:

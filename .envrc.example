@@ -951,6 +951,9 @@ export E2E_REGISTRY_URL=""
 # ops/e2e/pipe-release.sh, ops/e2e/runner-release.sh …
 export E2E_ZENOH_IMAGE=""
 
+# ops/enrollment/x509ca/fips140_test.go
+export ENROLLMENT_EXPECT_FIPS140=""
+
 # ops/scripts/fresh-peer-probe.sh
 export ENROLL_DNS=""
 
