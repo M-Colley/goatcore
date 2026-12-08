@@ -10,6 +10,131 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.7 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: a LAN joiner whose site places the identity console on another node no longer stops at its front door with GB-641
+
+At a LAN site with the identity console on and lan-coredns deployed in the
+same `join-node` run, a core node that does not carry the console ran a
+strict front door (`lan-traefik-routes.yml`) before lan-coredns was up, and
+stopped with GB-641. The front door now leaves the console's DNS check to a
+later strict run whenever this run deploys lan-coredns after it. Where the
+run plans no console's Traefik run, a step right after lan-coredns runs the
+play's DNS tasks alone (`--tags console-dns`, with
+`-e lan_routes_check_console_dns=true`), so no run ends without the check.
+The play's guard looks for `ansible-inventory` beside the Python running it,
+then on `PATH` (a pip `--user` install), and stops with GB-643 when neither
+has it. (#2806)
+
+#### Fixed: a LAN joiner's front door no longer stops with GB-641 before its LAN DNS is deployed
+
+At a LAN site whose signal federation is off, `join-node` runs the site's
+front door (`lan-traefik-routes.yml`) in phase 13 before the site services
+deploy lan-coredns, and the play's check that the site's LAN DNS answers the
+identity console's name (`admin.auth.<site>.<zone>`) met nothing listening
+there and stopped with GB-641. When the same run also plans the console's own
+Traefik run, which comes after lan-coredns, the front door now passes
+`-e lan_routes_check_console_dns=false` and prints a `goatbuilder-warning:`
+line saying the name is checked later in the run; the console's Traefik run
+passes `-e lan_routes_check_console_dns=true` and stops with GB-641 when the
+name has no answer. Where the run plans no console Traefik run, the check
+follows lan-coredns as its own step (see the entry above); every other caller
+of the play checks the name itself. The switch is the play's own
+variable: a site's group_vars or host_vars that set it are refused with
+GB-642. The play's line for a site without lan-coredns now carries the
+`goatbuilder-owed:` marker. (#2801)
+
+#### Fixed: without a terminal, an agreement digest not yet compared is named with the command that compares it
+
+A run of phases 6 to 9 without a terminal and without `--agreement-digest`
+compares nothing with the partner, and `deploy` used to refuse later with
+GB-194 without naming the command. Phase 6 now names the digest and the
+command that compares it (`goatbuilder federate <partner> --from 6 --to 6
+--agreement-digest <digest> --yes`), and `deploy` without a terminal refuses
+with GB-194 naming both, before it asks for the admission digest (GB-630).
+GB-188's list of changed inputs no longer prints a URL's userinfo: a value
+such as `DOCKER_HOST=ssh://user:password@host` is shown as
+`ssh://<redacted>@host`. The same holds for `federate --dry-run`'s list of
+inputs and phase commands (`-o json` and the tutor's log), and for
+scheme-less forms: `user:pass@host:path`, `token@host:path`, and a DSN such
+as `user:pass@tcp(host)/db` lose everything before the last `@`. An image
+reference pinned by digest (`ghcr.io/o/i:v1@sha256:…`) is left whole (#2789).
+(#2769)
+
+#### Fixed: a commit of your own on the release checkout no longer makes every run refuse as behind main
+
+On a checkout of the release tag `goatbuilder/v<version>`, committing a
+site's own change (the SPIRE bundle endpoint in
+`ops/ansible/group_vars/<name>_hosts/spire.yml`, as the federation page's
+step 3 says) moved HEAD off the tag, and the release binary then refused
+every real run with GB-064, behind `origin/main`, with the fix of rebasing
+onto main. A checkout whose HEAD is the release tag's commit with only its
+own commits on top is now judged against the tag: `standup`, `join-node`,
+`deploy`, `rollback` and `federate` run, warn naming the commits on top, and
+pin the tag's commit for every play; doctor's checkout row passes the same
+checkout, on a detached HEAD or a branch of your own. At or on top of the
+tag, only the site's own config may differ from it (group_vars, the goatlite,
+door, mesh and peering inventories, the NetBird ACL files, `lite-pins.yaml`,
+and the `goatnets:` rows and `deviations:` of `fleet-pins.yaml`), committed
+or not; any other file under `ops/ansible` or `ops/pins`, such as an edited
+role, is refused with GB-064 naming it, with the fix
+`git checkout goatbuilder/v<version> -- <files>`. A checkout whose commits
+past the tag are on `origin/main`, or whose history does not hold the tag,
+is judged against `origin/main` as before.
+(#2800)
+
+#### Fixed: the identity console starts where `goat_admin` replicates over Spock
+
+With `admin_stores_shared_database: true` and `goat_admin` among the Spock mesh databases, goat-id-console failed every start with `permission denied for schema spock`. The store's roles get least privilege on the `spock` schema, and the console's login gets what it reads. (#2774)
+
+#### Fixed: the portal installs `bundle-create`, so machine enrolment mints
+
+Nothing installed the `bundle-create` binary the portal mounts, so Docker left a directory at that path and every enrolment answered `500 {"code": "mint"}`. The portal role now builds it for the host's architecture, installs it, recreates the portal when it changes, and refuses a directory at the path, naming the `rmdir`. A goatnet that ran the portal before this fix reruns the portal play. (#2782, #2787)
+
+#### Fixed: `bundle-create` reads a goatlite's taxonomy as Ansible does
+
+A goatlite declares its site a second time in `netbird_acl_taxonomy.yml`, in its own marker block; `bundle-create` refused the repeated key, so enrolment still failed. It keeps the last value of a repeated key, as Ansible does. (#2788)
+
+#### Fixed: a joining site's onboard runner mints into the goatnet's groups
+
+The onboard runner at a joining site minted with its own site prefix, and every admission there failed with `group(s) not found`. Its NetBird site prefix now follows the founder's (`join_founder_site`). The partition drill's cut also holds for containers. (#2786)
+
+#### Fixed: a machine enrolled at one site reaches the other
+
+Spock runs the portal registry's apply triggers as the table's owner, which could not call the installer functions those triggers read. The owner may now call them, so a replicated registry record applies at the other site. (#2792)
+
+#### Fixed: the configuration reference gives `ingress_prefix` as `from/<partner>/`
+
+The `peerings:` example and prose in `docs/reference/goatbuilder/03-configuration.md` gave `from/<partner>`, which `validate` and `federate allocate` refuse with GB-025: the prefix ends in `/`. Both now give `from/<partner>/`. (#2813)
+
+### For someone contributing
+
+#### Changed: grant-crypto readers and grant-keyd
+
+Each grant-crypto reader in goat-cli loads its own member's hybrid key seed (#2766). The grant-keyd image with portal-CA packages is listed under both suite v2 config options (#2781).
+
+#### Fixed: one `aws-lc-fips-sys` pin
+
+The pin is recorded once and checked, and fips-probe links the router's module. (#2794)
+
+#### Changed: goat-cli's default handset limit is 0
+
+`goat admin onboard` mints no handset key for a manifest that omits `netbird.handset_limit`. (#2795)
+
+#### Fixed: main's goatbuilder tests pass again
+
+The binary test of phase 14's probe launcher reads the checkout's `all.yml`. (#2789)
+
+#### Changed: gate records and an ADR
+
+Row I4 records the VM harness run `a-i4-all-4` (#2779); row B9 is passed by fallback at 0.18.5 (#2783); row C2 records tutorial 2 on real machines at 0.18.5 (#2770). Gate G3 records main's partition-harness run 48023593075 (#2808). ADR 1307: any cloud provider may serve any service, adopted one at a time after goatbuilder 1.0 (#2798).
+
+### To be removed
+
+Nothing.
+
 ## 0.18.6 — 2026-12-08
 
 ### For someone deploying

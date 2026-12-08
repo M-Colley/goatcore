@@ -115,7 +115,7 @@ the gates shown above.
 the environment and site that host the edge, the class that runs the dedicated
 edge router (`edge_class`), the tunnel (`wireguard` or `ipsec`), the trust
 mechanism (`spire-federation`) and the key prefix the partner's data arrives
-under (`ingress_prefix`, of the form `from/<partner>`). `goatbuilder federate
+under (`ingress_prefix`, of the form `from/<partner>/`, ending in `/`). `goatbuilder federate
 <with>` refuses a peering that is not declared here.
 
 `package` selects the federation package version the peering runs: `v1`, the
@@ -135,7 +135,7 @@ peerings:
     tunnel: wireguard
     package: v1            # optional; v1 unless both parties select v2
     trust: spire-federation
-    ingress_prefix: from/<partner>
+    ingress_prefix: from/<partner>/
 ```
 
 ## Presets
