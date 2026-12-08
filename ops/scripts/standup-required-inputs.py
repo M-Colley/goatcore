@@ -43,6 +43,9 @@ is kept or dropped by it; one it cannot evaluate is reported as CONDITIONAL
 
 usage: standup-required-inputs.py <site> [--profile lan|internet]
                                   [--plan-file FILE] [--no-secrets] [--json] [--ansible-dir DIR]
+       standup-required-inputs.py <site> --env-gate [--ansible-dir DIR]
+         only the names site-bootstrap.yml's required env vars gate asserts, each
+         checked as the scan checks it (join-node runs this before the node changes)
 exit 0 nothing missing · 1 inputs missing · 2 cannot derive
 Offline: reads the repository; contacts no host.
 """
@@ -925,6 +928,26 @@ def inventory_args(cmd):
     return out
 
 
+def env_gate(site_name, group):
+    """The required env vars gate alone, as the scan judges it: the names
+    required_env_names() reads for the group, each available under the secrets
+    posture. join-node runs it after its phase-3 secrets step, before the node
+    changes, so an unset name is not first found by site-bootstrap.yml in phase 13."""
+    site = group_vars(group)
+    site.update(inventory_vars(group))
+    site.setdefault("site_id", site_name)
+    names = required_env_names(site)
+    unset = [n for n in names if not env_supplied(n)]
+    for n in unset:
+        print(f"standup-required-inputs {site_name}: {n} is not set: site-bootstrap.yml's required env vars gate "
+              f"asserts it (group_vars/{group} required_env_vars, else its mgmt_stack_profile's list in "
+              f"vars/site-required-env-vars.yml). Set it, or drop it from required_env_vars if no play reads it",
+              file=sys.stderr)
+    if not unset:
+        print(f"standup-required-inputs {site_name}: {len(names)} required env var(s) available")
+    return 1 if unset else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("site")
@@ -943,12 +966,16 @@ def main():
                     help="scan only phases numbered this or higher (default: all)")
     ap.add_argument("--to", dest="to_phase", type=int, default=0,
                     help="scan only phases numbered this or lower (default: all)")
+    ap.add_argument("--env-gate", action="store_true",
+                    help="check only the names site-bootstrap.yml's required env vars gate asserts (no plan read)")
     a = ap.parse_args()
     global ANS
     if a.ansible_dir:
         ANS = Path(a.ansible_dir).resolve()
 
     default_group = a.site.replace("-", "_") + "_hosts"
+    if a.env_gate:
+        return env_gate(a.site, default_group)
     phases = read_plan(a.site, a.profile, a.plan_file)
     if not phases:
         print(f"standup-required-inputs: no plan for {a.site}", file=sys.stderr)

@@ -275,7 +275,8 @@ the second machine joins, the site sets
 every variable site-bootstrap's gate asserts (the group's `required_env_vars`, or
 its profile's entry in `profile_required_env_vars` in
 `vars/site-required-env-vars.yml`), so a gate the scan
-passed does not stop the first management-stack play.
+passed does not stop the first management-stack play. join-node checks the same
+list in its phase 3, before the node changes (`standup-required-inputs.py <site> --env-gate`).
 
 **Phase 1 is two gates, and the split is deliberate.** The config preflight reads
 `group_vars` and contacts no host; the host preflight reads hosts and no

@@ -2169,6 +2169,7 @@ impl Converge<'_> {
         // site_id reaches the joiner's passes as a PLAY variable, never as
         // `-e site_id`: an extra var sets every host's site_id to this site,
         // and the Spock roles' inventory walk then finds no peer.
+        self.require_bootstrap_env(ev);
         let bs = crate::standup::bootstrap_play(repo, site);
         let p1 = if intra_pair { format!("{ev_secrets} -e participates_in_spock=false") } else { format!("{ev_secrets} -e participates_in_spock=false -e has_durable_independent_state=true") };
         // Pass 1 runs site-bootstrap's `stack` plays only, as standup's
@@ -2722,6 +2723,22 @@ impl Converge<'_> {
         Ok(())
     }
 
+    /// site-bootstrap.yml asserts every name in the site's `required_env_vars`,
+    /// else its `mgmt_stack_profile`'s list, before any task; no task looks those
+    /// names up, so no credential gate above finds them. Checked in phase 3,
+    /// after the joiner's secrets step and before phase 4 changes the node, by
+    /// the code standup's phase 1 reads the same list with
+    /// (standup-required-inputs.py --env-gate). A site that declares neither
+    /// key has no list to check.
+    fn require_bootstrap_env(&self, ev: &mut Vec<Phase>) {
+        let Converge { r, gv, site_group, .. } = *self;
+        if !gv_matches(gv, "required_env_vars", "") && !gv_matches(gv, "mgmt_stack_profile", "") {
+            return;
+        }
+        let at = ev.iter().position(|x| x.n > 3).unwrap_or(ev.len());
+        ev.insert(at, Phase { n: 3, kind: "GATE", label: format!("[site-bootstrap] every name its required env vars gate asserts (group_vars/{site_group} required_env_vars, else the profile's list) resolves under the secrets posture, before the node changes; phase 13 runs the play"), cmd: format!("'{r}/ops/scripts/with-secrets' python3 '{r}/ops/scripts/standup-required-inputs.py' {} --env-gate", sh_word(self.o.site)), writes: Vec::new() });
+    }
+
     /// The founder site's core node. Standup builds the founder's first core,
     /// so a core joined here is a second one at the same site, and the only
     /// second core a site runs is its streaming standby (`intra_site_pair`).
@@ -2744,6 +2761,7 @@ impl Converge<'_> {
         // unattended joiner run has no OWNER_EMAIL to set.
         let ev_secrets = self.ev_secrets();
         let ev_bootstrap = format!("-e site_id={site} -e bootstrap_owner_email=\"$OWNER_EMAIL\" {ev_secrets}");
+        self.require_bootstrap_env(ev);
         ev.push(p13("A", "[core, founder site] site-bootstrap on the node (intra_site_pair: the A→B streaming standby is phase 6A of the play)", format!("cd '{r}/ops/ansible' && {pre} {inv} -l {node} site-bootstrap.yml {ev_bootstrap}")));
     }
 }
@@ -6537,6 +6555,37 @@ mod tests {
         assert!(plan(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap().iter().all(|p| !p.cmd.contains("join-site-secrets.py")));
         std::fs::write(t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml"), "goatnet_founder: true\nsite_enrollment_dns: netbird.example.net\nsite_dns_zone: zagros.example.org\n").unwrap();
         assert!(plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap().iter().all(|p| !p.cmd.contains("join-site-secrets.py")), "a founder's come from standup");
+    }
+
+    /// GBI-16: site-bootstrap.yml asserts the site's required_env_vars (else its
+    /// profile's list) before any task, and phase 13 runs it. join-node checks
+    /// the same list in phase 3, with the code standup's phase 1 uses, after the
+    /// joiner's secrets step and before phase 4, so an unset name stops the run
+    /// before the node changes. A founder site's standby is checked the same way;
+    /// a site that declares neither key has no list.
+    #[test]
+    fn site_bootstraps_required_env_vars_are_checked_in_phase_3() {
+        let t = joiner_checkout();
+        let gate = |ph: &[Phase]| ph.iter().position(|p| p.kind == "GATE" && p.cmd.contains("/ops/scripts/standup-required-inputs.py' "));
+        assert!(gate(&plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap()).is_none(), "no required_env_vars, no profile: no list");
+        let vars = t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml");
+        let joiner = std::fs::read_to_string(&vars).unwrap();
+        std::fs::write(&vars, format!("{joiner}mgmt_stack_profile: full\n")).unwrap();
+        let ph = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
+        let at = gate(&ph).expect("phase 3 checks site-bootstrap's required env vars");
+        assert_eq!(ph[at].n, 3);
+        assert!(ph[at].cmd.ends_with("/ops/scripts/standup-required-inputs.py' zagros-b --env-gate") && ph[at].cmd.contains("/ops/scripts/with-secrets' python3 "), "{}", ph[at].cmd);
+        let secrets = ph.iter().position(|p| p.cmd.contains("join-site-secrets.py")).expect("a secrets step");
+        assert!(secrets < at && at < ph.iter().position(|p| p.n == 4).unwrap(), "after the secrets step, before phase 4");
+        assert!(ph.iter().any(|p| p.n == 13 && p.cmd.contains("--skip-tags after-ory")), "phase 13 still runs site-bootstrap");
+        std::fs::write(&vars, format!("{joiner}required_env_vars:\n  - ZAGROS_B_PG_PASS\n")).unwrap();
+        assert!(gate(&plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap()).is_some(), "an explicit list alone is checked");
+        let gvf = t.path().join("ops/ansible/group_vars/zagros_hosts");
+        std::fs::create_dir_all(&gvf).unwrap();
+        std::fs::write(gvf.join("vars.yml"), "goatnet_founder: true\nintra_site_pair: true\nmgmt_stack_profile: full\n").unwrap();
+        let ph = plan(t.path(), &opts("zagros", "core", "zagros")).unwrap();
+        let at = gate(&ph).expect("a founder site's standby is checked too");
+        assert!(ph[at].n == 3 && ph[at].cmd.ends_with("' zagros --env-gate"), "{}", ph[at].cmd);
     }
 
     /// `goatnet_founder` is read as site-bootstrap reads it

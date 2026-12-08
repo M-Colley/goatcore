@@ -501,5 +501,35 @@ class RequiredEnvVarsGate(unittest.TestCase):
         self.assertIn("ZAGROS_INLINE_PASS", envs)
 
 
+    def env_gate(self, group_vars, env):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        (d / "inventory").mkdir()
+        (d / "inventory" / "hosts.ini").write_text("[zagros_hosts]\ncore-a ansible_host=192.0.2.10\n")
+        (d / "group_vars" / "zagros_hosts").mkdir(parents=True)
+        (d / "group_vars" / "zagros_hosts" / "vars.yml").write_text(group_vars)
+        (d / "vars").mkdir()
+        (d / "vars" / "site-required-env-vars.yml").write_text(
+            (HERE.parent / "ansible" / "vars" / "site-required-env-vars.yml").read_text())
+        return subprocess.run([sys.executable, str(SCRIPT), "zagros", "--ansible-dir", str(d), "--env-gate"],
+                              capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", **env})
+
+    def test_the_env_gate_alone_names_each_unset_name_of_the_same_list(self):
+        # join-node reads no standup plan: --env-gate checks the gate's effective
+        # list by itself, the group's override first, else the profile's default.
+        r = self.env_gate("mgmt_stack_profile: full\nrequired_env_vars:\n  - ZAGROS_PG_PASS\n  - ZAGROS_SIGNAL_TOKEN\n", {"ZAGROS_PG_PASS": "x"})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("ZAGROS_SIGNAL_TOKEN is not set", r.stderr)
+        self.assertNotIn("ZAGROS_PG_PASS is not set", r.stderr)
+        r = self.env_gate("mgmt_stack_profile: full\n", {})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("ZAGROS_A_LUKS_PASS is not set", r.stderr)
+        self.assertNotIn("ZAGROS_A_HOST", r.stderr)
+        names = sri.required_env_names({"mgmt_stack_profile": "full", "site_id": "zagros"})
+        r = self.env_gate("mgmt_stack_profile: full\n", {n: "x" for n in names})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{len(names)} required env var(s) available", r.stdout)
+
+
 if __name__ == "__main__":
     unittest.main()
