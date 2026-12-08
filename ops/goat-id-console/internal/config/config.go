@@ -354,6 +354,16 @@ type Config struct {
 	MTLSOnboardBundleFile       string   // SPIRE trust bundle
 	MTLSOnboardAllowedClientIDs []string // runner SPIFFE ID(s) allowed to mint
 
+	// --- Front door to console: mutual TLS (ADR 1302 decisions 1 and 2) ---
+	// Default OFF. When enabled, the console starts a third listener
+	// (FrontDoorTLSAddr) for the front door (Traefik), on the same routes. It
+	// presents the console's SVID (the MTLSOnboard* files above) and requires a
+	// client SVID whose SPIFFE ID is in FrontDoorAllowedClientIDs. Its
+	// key-exchange list is spiffemtls's. The :8080 listener is unchanged.
+	FrontDoorTLSEnabled       bool
+	FrontDoorTLSAddr          string   // e.g. ":8443"
+	FrontDoorAllowedClientIDs []string // front door SPIFFE ID(s), e.g. spiffe://<td>/traefik
+
 	// RepoAccessConfigPath points at the declarative role/identity → GitHub repo
 	// collaborator policy (docs/design/onboarding-github-repo-grants.md). The
 	// console reads it fresh at each provision. Absent file = feature off.
@@ -573,6 +583,10 @@ func Load() (*Config, error) {
 	c.MTLSOnboardKeyFile = envOr("MTLS_ONBOARD_KEY_FILE", "/svid/goat-id-console-key.pem")
 	c.MTLSOnboardBundleFile = envOr("MTLS_ONBOARD_BUNDLE_FILE", "/svid/spire-bundle.pem")
 	c.MTLSOnboardAllowedClientIDs = parseCommaList(os.Getenv("MTLS_ONBOARD_ALLOWED_CLIENT_IDS"))
+
+	c.FrontDoorTLSEnabled = envBool("FRONTDOOR_TLS_ENABLED")
+	c.FrontDoorTLSAddr = envOr("FRONTDOOR_TLS_ADDR", ":8443")
+	c.FrontDoorAllowedClientIDs = parseCommaList(os.Getenv("FRONTDOOR_TLS_ALLOWED_CLIENT_IDS"))
 
 	c.TrustedProxyHosts, c.TrustNoProxy = trustedProxyHosts()
 	return c, nil

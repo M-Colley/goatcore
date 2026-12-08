@@ -1602,6 +1602,9 @@ export FOUNDER_TP_MB=""
 # ops/e2e/vm/founder.sh
 export FOUNDER_VG_MB=""
 
+# ops/goat-id-console/internal/config/config.go
+export FRONTDOOR_TLS_ALLOWED_CLIENT_IDS=""
+
 # ops/ci/ansible-galaxy-install.sh
 export GALAXY_ATTEMPTS=""
 

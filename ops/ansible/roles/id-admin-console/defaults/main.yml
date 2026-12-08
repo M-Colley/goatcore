@@ -296,6 +296,15 @@ id_admin_console_onboard_sectors_nongov_enabled: false
 # the console side FIRST, then the runner (onboard_runner_mtls_enabled) — the
 # runner fails closed if the console listener isn't up yet.
 id_admin_console_mtls_onboard_enabled: false
+# Mutual TLS from the front door (Traefik) to the console, ADR 1302 decisions 1
+# and 2. Default OFF. When true the console starts a front-door listener on
+# id_admin_console_frontdoor_tls_addr that presents the console's SVID and
+# admits only the front door's SPIFFE ID, and the front door's onboard route
+# (traefik-acme/mgmt-dynamic.yml.j2) dials it over a SPIFFE serversTransport
+# (traefik_backend_mtls). It reuses the SVID wiring above, so it needs
+# id_admin_console_mtls_onboard_enabled; the role refuses the switch without it.
+id_admin_console_frontdoor_tls_enabled: false
+id_admin_console_frontdoor_tls_addr: ":8443"
 # spiffe-helper sidecar wiring (mirrors the fabric-health role). The helper runs
 # as the console's UID so the 0600 SVID key it writes is readable by the console.
 # The sidecar image is the digest-pinned fabric_health_spiffe_helper_image from

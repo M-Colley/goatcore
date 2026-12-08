@@ -26,6 +26,18 @@
       run single-site (docs/design/island-mode-multi-writer.md §9.1 P5).
     quiet: true
 
+- name: Require the console's SVID wiring when the front door dials it over mutual TLS
+  ansible.builtin.assert:
+    that:
+      - not (id_admin_console_frontdoor_tls_enabled | default(false) | bool)
+        or (id_admin_console_mtls_onboard_enabled | default(false) | bool)
+    fail_msg: >-
+      id_admin_console_frontdoor_tls_enabled is true and id_admin_console_mtls_onboard_enabled
+      is false on {{ inventory_hostname }}: the front-door listener presents the SVID that the
+      onboarding leg's spiffe-helper writes. Turn on id_admin_console_mtls_onboard_enabled, or
+      turn off id_admin_console_frontdoor_tls_enabled.
+    quiet: true
+
 - name: Require id-admin-console inputs
   ansible.builtin.assert:
     that:

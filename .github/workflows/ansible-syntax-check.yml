@@ -476,3 +476,7 @@ jobs:
         run: |
           python3 ops/ansible/tests/dashboard-client-at-hub/test_dashboard_client_at_hub.py
           python3 ops/ansible/tests/dashboard-client-at-hub/test_dashboard_client_secret.py
+
+      - name: The front door reaches goat-id-console over mutual TLS with SPIFFE certificates (render, localhost only)
+        run: |
+          python3 ops/ansible/tests/backend-mtls/test_backend_mtls_render.py

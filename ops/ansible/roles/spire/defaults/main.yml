@@ -254,6 +254,17 @@ spire_registration_entries:
     selector: "docker:label:com.docker.compose.service:goat-id-console-spiffe-helper"
     x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
 
+  # --- front door to backends, mutual TLS (ADR 1302 decision 2) ------------
+  # Traefik reads its SVID straight from the Workload API
+  # (--spiffe.workloadAPIAddr, traefik-acme/docker-compose.acme.yml.j2), so the
+  # selector is Traefik's own compose service, not a helper. Backends admit
+  # spiffe://<trust_domain>/traefik (e.g. FRONTDOOR_TLS_ALLOWED_CLIENT_IDS on
+  # goat-id-console). Inert until traefik_backend_mtls mounts the socket.
+  - spiffe_id: "traefik"
+    cn_dns_name: "traefik"
+    selector: "docker:label:com.docker.compose.service:traefik"
+    x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
+
 # Is THIS host the goatnet's SPIRE server? Default FALSE — the role refuses to
 # run unless a host_vars file says otherwise. A server mints a CA, so exactly one
 # member of a goatnet may hold this. See the entry guard in tasks/main.yml.

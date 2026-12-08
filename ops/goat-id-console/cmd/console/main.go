@@ -347,6 +347,37 @@ func run() error {
 		}()
 	}
 
+	// Front-door listener (Traefik -> console), default OFF: the same routes over
+	// mutual TLS, admitting only the front door's SPIFFE ID (ADR 1302 decision
+	// 2). Fail-closed like the onboarding listener.
+	var frontDoorServer *http.Server
+	if cfg.FrontDoorTLSEnabled {
+		tlsCfg, err := spiffemtls.ServerConfig(
+			cfg.MTLSOnboardCertFile, cfg.MTLSOnboardKeyFile, cfg.MTLSOnboardBundleFile,
+			cfg.FrontDoorAllowedClientIDs,
+		)
+		if err != nil {
+			return fmt.Errorf("front-door mTLS listener: %w", err)
+		}
+		frontDoorServer = &http.Server{
+			Addr:              cfg.FrontDoorTLSAddr,
+			Handler:           srv.Routes(),
+			TLSConfig:         tlsCfg,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+		go func() {
+			slog.Info("front-door mTLS listener",
+				slog.String("addr", frontDoorServer.Addr),
+				slog.Any("allowed_client_spiffe_ids", cfg.FrontDoorAllowedClientIDs))
+			if err := frontDoorServer.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
+
 	select {
 	case <-ctx.Done():
 		slog.Info("shutdown signal received")
@@ -359,6 +390,11 @@ func run() error {
 	if mtlsServer != nil {
 		if err := mtlsServer.Shutdown(shutdownCtx); err != nil {
 			slog.Warn("mTLS listener shutdown", slog.String("err", err.Error()))
+		}
+	}
+	if frontDoorServer != nil {
+		if err := frontDoorServer.Shutdown(shutdownCtx); err != nil {
+			slog.Warn("front-door mTLS listener shutdown", slog.String("err", err.Error()))
 		}
 	}
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {

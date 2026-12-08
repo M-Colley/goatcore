@@ -72,6 +72,13 @@ services:
       # Order is deliberate: ratelimit first so a rejected request is
       # never compressed, then compress what survives.
       - --entrypoints.websecure.http.middlewares=goat-entrypoint-ceiling@file,goat-compress@file
+{% if traefik_backend_mtls | default(false) | bool %}
+      # Front door to backends over mutual TLS (ADR 1302 decision 2): Traefik
+      # takes its own SVID from the SPIRE agent's Workload API and presents it
+      # on every serversTransport with a `spiffe` block (mgmt-dynamic.yml.j2).
+      # SPIRE entry: spiffe://<trust domain>/traefik (roles/spire defaults).
+      - --spiffe.workloadAPIAddr=unix://{{ traefik_spire_socket_dir | default('/run/spire/sockets') }}/agent.sock
+{% endif %}
       - --log.level=INFO
       - --accesslog=true
       - --accesslog.format=json
@@ -136,3 +143,7 @@ services:
       # Persist acme.json on the host so cert state survives container
       # recreates. Mode 0700 root:root enforced by the playbook.
       - {{ le_dir }}:/letsencrypt
+{% if traefik_backend_mtls | default(false) | bool %}
+      # The SPIRE agent's Workload API socket, for the flag above.
+      - {{ traefik_spire_socket_dir | default('/run/spire/sockets') }}:{{ traefik_spire_socket_dir | default('/run/spire/sockets') }}:ro
+{% endif %}
