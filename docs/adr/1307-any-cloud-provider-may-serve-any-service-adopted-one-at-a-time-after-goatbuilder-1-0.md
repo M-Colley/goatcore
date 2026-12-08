@@ -2,8 +2,8 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted — designed: no alternative provider is built; the defaults named below are what goat runs |
-| Date | 2026-12-08 |
+| Status | Accepted — designed: no alternative provider is built; the defaults named below are what goat runs; decision 5 amended 2026-12-08: adoption opens when the 1.0 gate closes, Azure DNS-01 (#2753) first |
+| Date | 2026-12-08; decision 5 amended 2026-12-08 (below) |
 | Deciders | maintainer |
 | Repo scope | goat core |
 | Amends | [ADR 0202](0202-three-vps-relay-topology.md) (relays on AWS, managed through SSM, secrets in Secrets Manager), [ADR 0312](0312-dns-two-tier.md) (Cloudflare as the public DNS tier), [ADR 0814](0814-traefik-caddy-two-layer-proxy.md) (Let's Encrypt DNS-01 through the Cloudflare API), [ADR 1140](1140-tls-issuer-of-record-public-ca-vs-sovereign-ca.md) (the issuer table keyed to Cloudflare zones), [ADR 1001](1001-bootstrap-vs-refresh.md) (management-host bootstrap over AWS SSM), [ADR 1002](1002-two-phase-enrollment.md) (phase 1 is an EC2 instance reachable through SSM), [ADR 1029](1029-compliance-dashboard-mesh-fronting.md) (the compliance dashboard behind an AWS Function URL), [ADR 1117](1117-per-env-doors-cross-env-management.md) (the cloud door is an SSM port-forward), [ADR 1131](1131-network-jump-class-and-herd-gear-scope.md) (device credentials in Secrets Manager), [ADR 0203](0203-bridge-vpses-separate-from-relays.md) (an AWS Elastic IP per bridge), [ADR 1192](1192-wg-cp0-paused-public-dns-entry-point.md) (a goatnet zone signed through a `cloudflare_zone_dnssec` resource) |
@@ -13,7 +13,7 @@
 
 ## TL;DR (for a layperson)
 
-goat may use any cloud provider for any service it runs or depends on: public DNS, the certificate challenge, relay servers, their secrets and the rest. The providers goat uses today stay the default, so a goatnet that changes nothing keeps working exactly as it does. Another provider is added for one service at a time, each addition with its own tests, and none is added until goatbuilder 1.0 has shipped. An organisation that must run on a particular cloud can then use goat there, without goat taking on every provider's differences at once.
+goat may use any cloud provider for any service it runs or depends on: public DNS, the certificate challenge, relay servers, their secrets and the rest. The providers goat uses today stay the default, so a goatnet that changes nothing keeps working exactly as it does. Another provider is added for one service at a time, each addition with its own tests, and none is added until the goatbuilder 1.0 gate has closed. An organisation that must run on a particular cloud can then use goat there, without goat taking on every provider's differences at once.
 
 ## Context
 
@@ -66,14 +66,14 @@ goatbuilder 1.0 (`docs/design/goatbuilder-v1-gate.md`) is the first release that
 
    The next adoption starts once the previous one is measured on a goatnet, not in CI alone.
 
-5. **After goatbuilder 1.0.** No alternative provider merges until goatbuilder 1.0 is released. #2747 and #2753 stay drafts until then.
+5. **After the goatbuilder 1.0 gate closes.** No alternative provider merges until every row of `docs/design/goatbuilder-v1-gate.md` has passed on `main`. The gate closed at 79 of 79 on `main` at `c105b6f1` (#2835), on the closing release 0.18.8; adoption does not wait for the 1.0.0 tag. The first adoption is Azure DNS for the management certificate's DNS-01 challenge (#2753). The Azure relay tier (#2747) follows as its own adoption, and the relays' own DNS-01 challenge through Azure DNS, which #2747 carries, rides with #2753 or after it.
 
 6. **When an adoption needs its own ADR.** An adoption that only changes which provider serves a service needs no further ADR; this record covers it. One that also changes trust (a new certificate authority, a new identity provider in the authorization path, or mission data on a new path) needs its own.
 
 ## Alternatives considered
 
 - **Keep one provider per service.** Rejected: organisations bring mandated clouds, and the only way for them to use goat would be a fork. ADR 1179 already rejected "AWS only" for hosts for the same reason.
-- **Allow any provider now, before goatbuilder 1.0.** Rejected: each provider adds code paths, credentials and external services to the surface the 1.0 tests decide. The value of the alternatives does not depend on landing them first.
+- **Allow any provider before the goatbuilder 1.0 gate closes.** Rejected: each provider adds code paths, credentials and external services to the surface the 1.0 tests decide. The value of the alternatives does not depend on landing them first.
 - **Build a provider abstraction for every service first, then add providers.** Rejected: it designs an interface before a second implementation exists. A common shape is drawn out of a service once two providers serve it.
 - **Require two providers per service (ADR 0220's posture, extended).** Not decided here. This record allows a second provider; it does not require one. ADR 0220 stays Proposed and separate.
 
@@ -87,7 +87,7 @@ goatbuilder 1.0 (`docs/design/goatbuilder-v1-gate.md`) is the first release that
 **Negative.**
 - Every adopted provider is a path to keep tested for as long as it is supported, and an external service in the dependencies register.
 - An organisation that needs several services on a new provider waits for each to be adopted and measured in turn.
-- Contributions that arrive before goatbuilder 1.0 wait as drafts and need rebasing when their turn comes.
+- Contributions that arrive before the gate closes wait as drafts and need rebasing when their turn comes.
 
 ## Assessor view (SCA-R)
 
@@ -99,3 +99,14 @@ Each adoption is a reviewed configuration change with its own tests (CM-3, CM-4)
 - A mandated provider cannot meet a property in decision 2 for a service.
 - Two or more providers serve the same service and their paths share enough to draw a common interface out of them.
 - The number of supported providers for one service outgrows what CI can test on every pull request.
+
+## Amendment 2026-12-08 — the gate's closing opens adoption; Azure DNS-01 is the first adoption
+
+**What changed.** Decision 5 held every alternative provider until goatbuilder 1.0 was released. It now holds them until the 1.0 gate closes: every gate row passed on `main`. That happened at 79 of 79 on `main` at `c105b6f1` (#2835), on the closing release 0.18.8. The 1.0.0 tag is not awaited. Decision 5 also names the order of the first adoptions:
+1. Azure DNS for the management certificate's DNS-01 challenge (#2753).
+2. The Azure relay tier (#2747). The relays' own DNS-01 challenge through Azure DNS is a second service in #2747; under decision 4 it rides with #2753 or after it.
+
+**Why.** Decision 5 exists so that no provider path is added to the surface the 1.0 tests decide before those tests have passed. They have all passed on `main`, on a 0.x release. The 1.0.0 tag follows after settling and revalidation, and it adds no test. #2753 goes first because it is the smallest: one variable, one Traefik provider, one credential, and no new hosts.
+
+**What does not change.** Decisions 1 to 4 and 6 stand. Each adoption still brings its CI tests, a test that the default path renders unchanged, its design document, its row in `docs/design/pluggable-dependencies.md` and its credentials in the deploy preflight. The next adoption still starts only once the previous one is measured on a goatnet.
+
