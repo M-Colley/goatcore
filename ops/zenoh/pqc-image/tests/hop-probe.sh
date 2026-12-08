@@ -4,7 +4,7 @@
 #
 #   hop-probe.sh --endpoint HOST:PORT --ca FILE --cert FILE --key FILE
 #                [--name SERVER_NAME] [--log FILE | --container NAME]
-#                [--group NAME]
+#                [--group NAME] [--pq-only]
 #
 # --endpoint  the router's TLS listener (a goatnet's is tls/<address>:7447)
 # --ca        the root the router's certificate chains to, and that it
@@ -16,6 +16,8 @@
 # --container the router's container on this host, whose log is read
 # --group     the group the hop must negotiate (default SecP256r1MLKEM768,
 #             ADR 1305 decision 1)
+# --pq-only   the router runs with GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305
+#             decision 5 step 3): it accepts SecP256r1MLKEM768 alone
 #
 # Parts, each printed PASS or FAIL:
 #   1. The module. The router's log carries the marker the FIPS image prints
@@ -40,6 +42,14 @@
 #      the client certificate is accepted, so clients not yet moved keep
 #      connecting. Needs openssl 3.5 or later for the hybrid names.
 #
+# With --pq-only the parts follow step 3. The module marker must also say
+# "SecP256r1MLKEM768 only key exchange". The approved handshake, the TLS 1.3
+# ChaCha20 offer and the offer without a client certificate use
+# SecP256r1MLKEM768, so each refusal tests one thing. Two more refusals: key
+# exchange offering only P-256, and only X25519MLKEM768. The check that an
+# X25519MLKEM768-only client is accepted is not run. A client offering
+# SecP256r1MLKEM768 first still ends on --group.
+#
 # A refused handshake is one that ends without the router accepting the
 # session: an alert, a closed connection, or no negotiated cipher. Under
 # TLS 1.3 a server that wants a client certificate sends its refusal after
@@ -51,8 +61,10 @@ set -euo pipefail
 
 ENDPOINT="" CA="" CERT="" KEY="" NAME="" LOG="" CONTAINER=""
 GROUP="SecP256r1MLKEM768"
+PQ_ONLY=0
 HOLD_S="${HOLD_S:-3}"
 MARKER="goat FIPS: AWS-LC FIPS module active"
+PQ_MARKER="SecP256r1MLKEM768 only key exchange"
 
 usage() { sed -n '4,7p' "$0" >&2; exit 2; }
 while [ $# -gt 0 ]; do
@@ -65,6 +77,7 @@ while [ $# -gt 0 ]; do
         --log) LOG="$2"; shift 2 ;;
         --container) CONTAINER="$2"; shift 2 ;;
         --group) GROUP="$2"; shift 2 ;;
+        --pq-only) PQ_ONLY=1; shift ;;
         *) usage ;;
     esac
 done
@@ -73,6 +86,11 @@ for f in "$CA" "$CERT" "$KEY"; do
     [ -r "$f" ] || { echo "FATAL cannot read $f"; exit 2; }
 done
 [ -n "$NAME" ] || NAME="${ENDPOINT%:*}"
+# OKG: the group of the approved handshake. CHG: the group the ChaCha20 offer
+# names, empty for openssl's default list; under step 3 the router takes
+# SecP256r1MLKEM768 alone, so both name it.
+OKG=P-256 CHG=""
+[ "$PQ_ONLY" -eq 0 ] || { OKG=SecP256r1MLKEM768; CHG=SecP256r1MLKEM768; }
 
 FAILS=0
 pass() { printf 'PASS  %s\n' "$*"; }
@@ -99,7 +117,11 @@ attempt() {
     fi
 }
 
-echo "hop-probe: $ENDPOINT (name $NAME)"
+if [ "$PQ_ONLY" -eq 1 ]; then
+    echo "hop-probe: $ENDPOINT (name $NAME), SecP256r1MLKEM768 only (ADR 1305 step 3)"
+else
+    echo "hop-probe: $ENDPOINT (name $NAME)"
+fi
 
 # 1. The module.
 if [ -n "$CONTAINER" ]; then
@@ -107,7 +129,13 @@ if [ -n "$CONTAINER" ]; then
     LOG="$WORK/router.log"
 fi
 if [ -n "$LOG" ]; then
-    if grep -qF "$MARKER" "$LOG"; then
+    if [ "$PQ_ONLY" -eq 1 ] && grep -qF "$MARKER" "$LOG"; then
+        if grep -F "$MARKER" "$LOG" | grep -qF "$PQ_MARKER"; then
+            pass "module: the router's log carries \"$MARKER; $PQ_MARKER\""
+        else
+            fail "module: the router's log carries \"$MARKER\" without \"$PQ_MARKER\""
+        fi
+    elif grep -qF "$MARKER" "$LOG"; then
         pass "module: the router's log carries \"$MARKER\""
     else
         fail "module: the router's log has no \"$MARKER\""
@@ -118,12 +146,12 @@ else
 fi
 
 # 2. An approved handshake.
-r=$(attempt approved -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups P-256 -cert "$CERT" -key "$KEY")
+r=$(attempt approved -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups "$OKG" -cert "$CERT" -key "$KEY")
 if [ "$r" = accepted ] && grep -q 'Verify return code: 0 (ok)' "$WORK/approved" \
     && grep -q 'TLS_AES_256_GCM_SHA384' "$WORK/approved"; then
-    pass "approved: TLS 1.3, TLS_AES_256_GCM_SHA384, P-256, client certificate, router certificate verified"
+    pass "approved: TLS 1.3, TLS_AES_256_GCM_SHA384, $OKG, client certificate, router certificate verified"
 else
-    fail "approved: TLS 1.3, TLS_AES_256_GCM_SHA384, P-256 with a client certificate was not accepted"
+    fail "approved: TLS 1.3, TLS_AES_256_GCM_SHA384, $OKG with a client certificate was not accepted"
     sed -n '1,40p' "$WORK/approved"
 fi
 
@@ -140,13 +168,19 @@ refuse() {
     fi
 }
 refuse chacha13 "TLS 1.3 offering only TLS_CHACHA20_POLY1305_SHA256" \
-    -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -cert "$CERT" -key "$KEY"
+    -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 ${CHG:+-groups} ${CHG:+"$CHG"} -cert "$CERT" -key "$KEY"
 refuse chacha12 "TLS 1.2 offering only ECDHE-ECDSA-CHACHA20-POLY1305 and ECDHE-RSA-CHACHA20-POLY1305" \
     -tls1_2 -cipher ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305 -cert "$CERT" -key "$KEY"
 refuse x25519 "key exchange offering only X25519" \
     -tls1_3 -groups X25519 -cert "$CERT" -key "$KEY"
 refuse nocert "an approved handshake with no client certificate" \
-    -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups P-256
+    -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups "$OKG"
+if [ "$PQ_ONLY" -eq 1 ]; then
+    refuse p256 "key exchange offering only P-256 (ADR 1305 step 3)" \
+        -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups P-256 -cert "$CERT" -key "$KEY"
+    refuse xonly "key exchange offering only X25519MLKEM768 (ADR 1305 step 3)" \
+        -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups X25519MLKEM768 -cert "$CERT" -key "$KEY"
+fi
 
 # 4. The negotiated group.
 r=$(attempt group -tls1_3 -groups SecP256r1MLKEM768:X25519MLKEM768:P-256 -cert "$CERT" -key "$KEY")
@@ -156,12 +190,14 @@ if [ "$r" = accepted ] && [ "$got" = "$GROUP" ]; then
 else
     fail "group: offered SecP256r1MLKEM768 first, negotiated ${got:-none}, must be $GROUP"
 fi
-r=$(attempt xonly -tls1_3 -groups X25519MLKEM768 -cert "$CERT" -key "$KEY")
-got=$(sed -n 's/^Negotiated TLS1\.3 group: *//p' "$WORK/xonly" | head -1)
-if [ "$r" = accepted ] && [ "$got" = X25519MLKEM768 ]; then
-    pass "group: a client offering only X25519MLKEM768 is accepted (ADR 1305 steps 1 and 2)"
-else
-    fail "group: a client offering only X25519MLKEM768 was not accepted (ADR 1305 steps 1 and 2)"
+if [ "$PQ_ONLY" -eq 0 ]; then
+    r=$(attempt xonly -tls1_3 -groups X25519MLKEM768 -cert "$CERT" -key "$KEY")
+    got=$(sed -n 's/^Negotiated TLS1\.3 group: *//p' "$WORK/xonly" | head -1)
+    if [ "$r" = accepted ] && [ "$got" = X25519MLKEM768 ]; then
+        pass "group: a client offering only X25519MLKEM768 is accepted (ADR 1305 steps 1 and 2)"
+    else
+        fail "group: a client offering only X25519MLKEM768 was not accepted (ADR 1305 steps 1 and 2)"
+    fi
 fi
 
 if [ "$FAILS" -eq 0 ]; then
