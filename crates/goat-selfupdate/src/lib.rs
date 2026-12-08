@@ -40,7 +40,11 @@ pub fn platform() -> Option<&'static str> {
 /// `goatbuilder-linux-amd64`, `goat-windows-amd64.exe`.
 pub fn asset_name(bin: &str) -> Option<String> {
     let p = platform()?;
-    Some(if p.starts_with("windows") { format!("{bin}-{p}.exe") } else { format!("{bin}-{p}") })
+    Some(if p.starts_with("windows") {
+        format!("{bin}-{p}.exe")
+    } else {
+        format!("{bin}-{p}")
+    })
 }
 
 /// True when `current` is strictly older than `latest`, by semver precedence
@@ -152,7 +156,10 @@ pub fn verify(bytes: &[u8], want: &str) -> Result<(), Mismatch> {
     if got == want {
         Ok(())
     } else {
-        Err(Mismatch { want: want.to_string(), got })
+        Err(Mismatch {
+            want: want.to_string(),
+            got,
+        })
     }
 }
 
@@ -161,19 +168,36 @@ pub fn verify(bytes: &[u8], want: &str) -> Result<(), Mismatch> {
 #[derive(Debug)]
 pub enum InstallError {
     /// The temp file next to the binary could not be created, written or made executable.
-    Stage { tmp: PathBuf, source: std::io::Error },
+    Stage {
+        tmp: PathBuf,
+        source: std::io::Error,
+    },
     /// Windows: the running binary could not be moved aside.
-    MoveAside { exe: PathBuf, source: std::io::Error },
+    MoveAside {
+        exe: PathBuf,
+        source: std::io::Error,
+    },
     /// The new binary could not be renamed into place.
-    Replace { exe: PathBuf, source: std::io::Error },
+    Replace {
+        exe: PathBuf,
+        source: std::io::Error,
+    },
 }
 
 impl std::fmt::Display for InstallError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            InstallError::Stage { tmp, source } => write!(f, "write {} ({source}) — need write access to the install dir", tmp.display()),
+            InstallError::Stage { tmp, source } => write!(
+                f,
+                "write {} ({source}) — need write access to the install dir",
+                tmp.display()
+            ),
             InstallError::MoveAside { exe, source } => {
-                write!(f, "move the running {} aside ({source}) — need write access to the install dir", exe.display())
+                write!(
+                    f,
+                    "move the running {} aside ({source}) — need write access to the install dir",
+                    exe.display()
+                )
             }
             InstallError::Replace { exe, source } => {
                 write!(f, "replace {} ({source}) — need write permission on the install dir; the previous binary is in place", exe.display())
@@ -211,17 +235,25 @@ pub fn install(exe: &Path, bytes: &[u8], tag: &str) -> Result<Option<PathBuf>, I
     {
         let old = exe.with_file_name(format!(
             "{}.old",
-            exe.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+            exe.file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default()
         ));
         let _ = std::fs::remove_file(&old); // a prior update's leftover, unlocked now
         if let Err(source) = std::fs::rename(exe, &old) {
             let _ = std::fs::remove_file(&tmp);
-            return Err(InstallError::MoveAside { exe: exe.to_path_buf(), source });
+            return Err(InstallError::MoveAside {
+                exe: exe.to_path_buf(),
+                source,
+            });
         }
         if let Err(source) = std::fs::rename(&tmp, exe) {
             let _ = std::fs::rename(&old, exe);
             let _ = std::fs::remove_file(&tmp);
-            return Err(InstallError::Replace { exe: exe.to_path_buf(), source });
+            return Err(InstallError::Replace {
+                exe: exe.to_path_buf(),
+                source,
+            });
         }
         Ok(Some(old))
     }
@@ -229,7 +261,10 @@ pub fn install(exe: &Path, bytes: &[u8], tag: &str) -> Result<Option<PathBuf>, I
     {
         if let Err(source) = std::fs::rename(&tmp, exe) {
             let _ = std::fs::remove_file(&tmp);
-            return Err(InstallError::Replace { exe: exe.to_path_buf(), source });
+            return Err(InstallError::Replace {
+                exe: exe.to_path_buf(),
+                source,
+            });
         }
         Ok(None)
     }
@@ -270,25 +305,49 @@ mod tests {
         assert!(is_outdated("1.0.0-rc.1", "1.0.0"));
         assert!(is_outdated("1.0.0-rc.1", "1.0.0-rc.2"));
         assert!(is_outdated("goatbuilder/v1.0.0-rc.1", "v1.0.0-rc.2"));
-        assert!(!is_outdated("goat-cli-v0.4.8", "0.4.8"), "a tag prefix is not a pre-release");
+        assert!(
+            !is_outdated("goat-cli-v0.4.8", "0.4.8"),
+            "a tag prefix is not a pre-release"
+        );
         assert!(is_outdated("goat-cli-v0.4.8-rc.1", "goat-cli-v0.4.8"));
-        assert!(is_outdated("1.0.0-rc.2", "1.0.0-rc.10"), "numeric identifiers compare as numbers");
-        assert!(is_outdated("1.0.0-alpha", "1.0.0-alpha.1"), "a longer set of identifiers is newer");
-        assert!(is_outdated("1.0.0-alpha.1", "1.0.0-alpha.beta"), "a number is older than a word");
+        assert!(
+            is_outdated("1.0.0-rc.2", "1.0.0-rc.10"),
+            "numeric identifiers compare as numbers"
+        );
+        assert!(
+            is_outdated("1.0.0-alpha", "1.0.0-alpha.1"),
+            "a longer set of identifiers is newer"
+        );
+        assert!(
+            is_outdated("1.0.0-alpha.1", "1.0.0-alpha.beta"),
+            "a number is older than a word"
+        );
         assert!(is_outdated("1.0.0-alpha.beta", "1.0.0-beta"));
         assert!(is_outdated("1.0.0-beta.11", "1.0.0-rc.1"));
         assert!(is_outdated("0.9.9", "1.0.0-rc.1"));
-        assert!(!is_outdated("1.0.0", "1.0.0-rc.1"), "a release is never behind its own candidate");
+        assert!(
+            !is_outdated("1.0.0", "1.0.0-rc.1"),
+            "a release is never behind its own candidate"
+        );
         assert!(!is_outdated("1.0.0-rc.2", "1.0.0-rc.1"));
         assert!(!is_outdated("1.0.0-rc.1", "1.0.0-rc.1"));
-        assert!(!is_outdated("1.0.0+build.5", "1.0.0+build.6"), "build metadata has no precedence");
-        assert!(!is_outdated("1.0.0-rc.1", "1.0.0-rc..1"), "an empty identifier is not a version");
+        assert!(
+            !is_outdated("1.0.0+build.5", "1.0.0+build.6"),
+            "build metadata has no precedence"
+        );
+        assert!(
+            !is_outdated("1.0.0-rc.1", "1.0.0-rc..1"),
+            "an empty identifier is not a version"
+        );
     }
 
     #[test]
     fn checksum_file_takes_the_first_field_and_only_a_digest() {
         let d = "38030e737cd8034cae5e4192fc1d9ab653656dd6598615b59ce1552441454d0c";
-        assert_eq!(parse_checksum(&format!("{d}  goatbuilder-darwin-arm64\n")).as_deref(), Some(d));
+        assert_eq!(
+            parse_checksum(&format!("{d}  goatbuilder-darwin-arm64\n")).as_deref(),
+            Some(d)
+        );
         assert_eq!(parse_checksum(&d.to_uppercase()).as_deref(), Some(d));
         assert_eq!(parse_checksum("<html>404</html>"), None);
         assert_eq!(parse_checksum(""), None);
@@ -323,7 +382,10 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            assert_eq!(std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777, 0o755);
+            assert_eq!(
+                std::fs::metadata(&exe).unwrap().permissions().mode() & 0o777,
+                0o755
+            );
         }
     }
 
