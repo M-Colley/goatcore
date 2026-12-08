@@ -1705,7 +1705,8 @@ phases:
     used once;
     in the checkout,
     the node's mesh address (ops/ansible/inventory/mgmt-hosts-mesh.ini,
-    and for a core node the site's group_vars and certificate manifest).
+    for a core node the site's group_vars and certificate manifest,
+    and for another class the mesh_ip_a/b its own group's vars.yml declares).
   verify: >-
     `netbird status` on the node shows Interface type:
     Kernel,

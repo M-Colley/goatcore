@@ -155,6 +155,33 @@ class Run(Site):
         self.assertIn("obs-demo-01 ansible_host=100.127.0.60", (self.repo / "ops/ansible/inventory/mgmt-hosts-mesh.ini").read_text())
         self.assertFalse(self.log.exists(), "nothing is minted for another class")
 
+    def test_a_node_of_another_class_fills_the_mesh_ip_its_group_declares(self):
+        # An obs group is scaffolded with mesh_ip_a: TBD_<SITE>_OBS_MESH_IP_A;
+        # join-node phase 12 refuses any TBD_ value left in the node's group,
+        # so phase 10 records it there. A key the group does not declare is not added.
+        obs = self.repo / "ops/ansible/group_vars/demo_obs_hosts"
+        obs.mkdir()
+        (obs / "vars.yml").write_text("site_id: demo\nmesh_ip_a: TBD_DEMO_OBS_MESH_IP_A   # this host's wt0\ncore_mesh_ip_a: \"100.127.0.41\"\n")
+        smr.site_hosts = lambda repo, group: ["obs-demo-01"] if group == "demo_obs_hosts" else ["mgmt-demo-01", "mgmt-demo-02"]
+        self.ips.write_text(json.dumps({"obs-demo-01": "100.127.0.60"}))
+        self.assertEqual(self.run_it("--group", "demo_obs_hosts", "--add-missing", "--no-mint"), 0)
+        text = (obs / "vars.yml").read_text()
+        self.assertIn('mesh_ip_a: "100.127.0.60"', text)
+        self.assertNotIn("TBD_", text)
+        self.assertNotIn("mesh_ip_b", text)
+        self.assertIn('core_mesh_ip_a: "100.127.0.41"', text)
+        self.assertEqual((self.repo / "ops/ansible/group_vars/demo_hosts/vars.yml").read_text(), GV)
+        # A second run changes nothing; a group that declares no mesh_ip_a gains none.
+        self.assertEqual(self.run_it("--group", "demo_obs_hosts", "--add-missing", "--no-mint"), 0)
+        self.assertEqual((obs / "vars.yml").read_text(), text)
+        bg = self.repo / "ops/ansible/group_vars/demo_breakglass_hosts"
+        bg.mkdir()
+        (bg / "vars.yml").write_text("site_id: demo\n")
+        smr.site_hosts = lambda repo, group: ["bg-demo-1"]
+        self.ips.write_text(json.dumps({"bg-demo-1": "100.127.0.70"}))
+        self.assertEqual(self.run_it("--group", "demo_breakglass_hosts", "--add-missing", "--no-mint"), 0)
+        self.assertEqual((bg / "vars.yml").read_text(), "site_id: demo\n")
+
     def test_a_node_with_no_mesh_line_gains_one_only_when_asked(self):
         # join-node reaches the node at its mesh address from phase 12, so it
         # asks for the line; without --add-missing nothing is added, as before.

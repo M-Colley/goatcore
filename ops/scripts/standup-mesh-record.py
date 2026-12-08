@@ -34,8 +34,11 @@ mesh_ip_a and mesh_ip_b follow each host's place in the site's inventory, not
 its place in the IP file, so recording one node that joins a site already
 running (join-node phase 10) never moves another host's address. With
 --group <group>, a node of another class (obs, breakglass, network-jump) at the
-site, only its line in the mesh inventory is set: mesh_ip_a/b and the router
-leaf belong to the site's core pair. With --no-mint and no cert manifest,
+site, the site's mesh_ip_a/b and the router leaf are left alone: they belong to
+the site's core pair. Its mesh inventory line is set, and so is mesh_ip_a (the
+group's first host) or mesh_ip_b (its second) in group_vars/<group>/vars.yml
+where that file already declares the key; a key the file does not declare is
+not added. join-node phase 12 refuses a TBD_ value left in the node's group. With --no-mint and no cert manifest,
 nothing about the certificate is done, and that is not a refusal.
 
 usage: standup-mesh-record.py <site> --ips <file> [--group <group>] [--add-missing] [--no-mint] [--repo <dir>]
@@ -273,6 +276,32 @@ def record_door(repo, site, group, hosts, ips, add):
         record_written(repo, [reg])
 
 
+def record_own_group(repo, group, every, hosts, ips):
+    """A node of another class: mesh_ip_a / mesh_ip_b in its own group's
+    vars.yml, by the host's place in the group, only where the file declares
+    the key (an obs group is scaffolded with mesh_ip_a: TBD_<SITE>_OBS_MESH_IP_A).
+    Returns whether the file changed."""
+    gv = repo / "ops/ansible/group_vars" / group / "vars.yml"
+    if not gv.is_file():
+        return False
+    was = gv.read_text()
+    text = was
+    for host in hosts:
+        place = every.index(host)
+        if place > 1:
+            continue
+        key = ("mesh_ip_a", "mesh_ip_b")[place]
+        if not re.search(rf'^{key}:', text, re.M):
+            continue
+        text, prev = set_gv(text, key, ips[host], f"{host} wt0, recorded by join-node phase 10")
+        print(f"  {key} = {ips[host]} ({host}) in {gv.relative_to(repo)}{'' if prev != ips[host] else ' — unchanged'}")
+    if text == was:
+        return False
+    gv.write_text(text)
+    record_written(repo, [gv])
+    return True
+
+
 def main(argv):
     ap = argparse.ArgumentParser()
     ap.add_argument("site")
@@ -332,6 +361,8 @@ def main(argv):
                 obs_gv.write_text(otext)
                 record_written(repo, [obs_gv])
                 print(f"  core_mesh_ip_a/b recorded in {obs_gv.relative_to(repo)}")
+    else:
+        changed |= record_own_group(repo, group, every, hosts, ips)
 
     inv = repo / "ops/ansible/inventory/mgmt-hosts-mesh.ini"
     if inv.exists() or a.add_missing:

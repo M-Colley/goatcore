@@ -3140,20 +3140,22 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
     let mint_group = if joiner && !founder_group.is_empty() { founder_group.clone() } else { site_group.clone() };
     let mesh_ips = format!("{}/join-node-{site}-{node}-mesh-ips.json", crate::settings::state_dir_abs(repo));
     // The node's mesh address, into the checkout: the one edit a person made
-    // between phases 10 and 12. A node of another class sets only its mesh
-    // inventory line; the core pair's addresses are the core node's.
+    // between phases 10 and 12. A node of another class sets its mesh
+    // inventory line and the mesh_ip_a/b its own group's vars.yml declares
+    // (phase 12 refuses a TBD_ left there); the core pair's addresses are the
+    // core node's.
     let record = {
         let group_arg = if converge == "core" { String::new() } else { format!(" --group {group}") };
-        let mut writes = vec!["ops/ansible/inventory/mgmt-hosts-mesh.ini".to_string()];
+        let mut writes = vec![format!("ops/ansible/group_vars/{group}/vars.yml"), "ops/ansible/inventory/mgmt-hosts-mesh.ini".to_string()];
         if converge == "core" {
-            writes.insert(0, format!("ops/ansible/group_vars/{site_group}/vars.yml"));
             writes.push(format!("ops/enrollment/manifests/{site}-certs.yaml"));
         }
+        let what = if converge == "core" { "group_vars, mesh inventory".to_string() } else { format!("mesh inventory, and mesh_ip_a/b where group_vars/{group}/vars.yml declares them") };
         // From phase 12 the node is reached at its mesh address (phase 14 reads
         // it from the mesh inventory), and phase 12 holds its mesh row owed
         // whichever way this machine reaches it: a node with no line there
         // gains one.
-        Phase { n: 10, kind: "T", label: "record the node's mesh address in the checkout (group_vars, mesh inventory) for phase 12; the router certificate is left as it is".into(), cmd: format!("python3 '{r}/ops/scripts/standup-mesh-record.py' {site} --ips {}{group_arg} --add-missing --no-mint", sh_quote(&mesh_ips)), writes }
+        Phase { n: 10, kind: "T", label: format!("record the node's mesh address in the checkout ({what}) for phase 12; the router certificate is left as it is"), cmd: format!("python3 '{r}/ops/scripts/standup-mesh-record.py' {site} --ips {}{group_arg} --add-missing --no-mint", sh_quote(&mesh_ips)), writes }
     };
     // Phase 1 checks the node answers before anything is done on it, and goes
     // on (gate row H1: one run from phase 1 to 15). It stops only when the node
@@ -3402,9 +3404,9 @@ fn plan(repo: &Path, o: &Options) -> Result<Vec<Phase>> {
         // Over the mesh, the declared address is held apart from the one phase 10
         // recorded; through an env door, the mesh inventory is not this run's.
         let mesh_cmp = if o.via == "door" { " && [ -n \"$d\" ]".to_string() } else { format!(" && m=$(python3 ../scripts/inventory-hosts.py {group} --inventory inventory/mgmt-hosts-mesh.ini --ssh-target --user {user_w} --host {node}) && [ -n \"$d\" ] && [ \"$d\" != \"$m\" ]") };
-        ev.push(p(12, "GATE", "preflight passes with no TBD_, and the node is still declared at its LAN or out-of-band address in the type's inventory, not at the mesh address phase 10 recorded (nothing may reach it over the mesh, ADR 1131)", format!("python3 '{r}/ops/scripts/standup-config-preflight.py' {preflight_target} && ! grep -rqnE {TBD_VALUE} '{r}/ops/ansible/group_vars/{group}/' && cd '{r}/ops/ansible' && {{ d=$(python3 ../scripts/inventory-hosts.py {group} --inventory {typed_file} --ssh-target --user {user_w} --host {node}){mesh_cmp} || {{ echo {missing} >&2; exit 1; }}; }}")));
+        ev.push(p(12, "GATE", "preflight passes with no TBD_, and the node is still declared at its LAN or out-of-band address in the type's inventory, not at the mesh address phase 10 recorded (nothing may reach it over the mesh, ADR 1131)", format!("python3 '{r}/ops/scripts/standup-config-preflight.py' {preflight_target} && ! grep -rnE {TBD_VALUE} '{r}/ops/ansible/group_vars/{group}/' >&2 && cd '{r}/ops/ansible' && {{ d=$(python3 ../scripts/inventory-hosts.py {group} --inventory {typed_file} --ssh-target --user {user_w} --host {node}){mesh_cmp} || {{ echo {missing} >&2; exit 1; }}; }}")));
     } else {
-        ev.push(p(12, "GATE", "mesh_ip + the mesh inventory filled in one change (mesh IPs are not stable across re-enrolment) — preflight passes with no TBD_", format!("python3 '{r}/ops/scripts/standup-config-preflight.py' {preflight_target} && ! grep -rqnE {TBD_VALUE} '{r}/ops/ansible/group_vars/{group}/' && ! grep -n 'TBD_' '{r}/ops/ansible/inventory/mgmt-hosts-mesh.ini' | grep -qw {node}")));
+        ev.push(p(12, "GATE", "mesh_ip + the mesh inventory filled in one change (mesh IPs are not stable across re-enrolment) — preflight passes with no TBD_", format!("python3 '{r}/ops/scripts/standup-config-preflight.py' {preflight_target} && ! grep -rnE {TBD_VALUE} '{r}/ops/ansible/group_vars/{group}/' >&2 && ! grep -n 'TBD_' '{r}/ops/ansible/inventory/mgmt-hosts-mesh.ini' | grep -qw {node}")));
     }
     // What the type converges as: its file's phases, in order.
     let cx = Converge { repo, r: &r, o, gv: &gv, site_group: &site_group, group: &group, upper: &upper, founder_site: &founder_site, founder_group: &founder_group, pre: &pre, inv: &inv_after };
@@ -5674,11 +5676,13 @@ mod tests {
         assert_eq!(p10[2].writes[0], "ops/ansible/group_vars/zagros_b_hosts/vars.yml");
         let p2 = ph.iter().find(|p| p.n == 2).unwrap();
         assert!(p2.cmd.contains("/ops/scripts/with-secrets' '") && p2.cmd.contains("seed-ssh-key.sh' "), "the password resolves through the injector: {}", p2.cmd);
-        // An obs node records only its mesh inventory line.
+        // An obs node records its mesh inventory line and the mesh_ip_a its
+        // own group declares, never the core group's.
         let ph = plan1(t.path(), &opts("zagros-b", "obs", "zagros")).unwrap();
         let rec = ph.iter().find(|p| p.n == 10 && p.kind == "T").unwrap();
         assert!(rec.cmd.contains(" --group zagros_b_obs_hosts --add-missing --no-mint"), "{}", rec.cmd);
-        assert_eq!(rec.writes, vec!["ops/ansible/inventory/mgmt-hosts-mesh.ini".to_string()]);
+        assert_eq!(rec.writes, vec!["ops/ansible/group_vars/zagros_b_obs_hosts/vars.yml".to_string(), "ops/ansible/inventory/mgmt-hosts-mesh.ini".to_string()]);
+        assert!(rec.label.contains("mesh_ip_a/b where group_vars/zagros_b_obs_hosts/vars.yml declares them"), "{}", rec.label);
         // A founder site's node mints on its own site's first host.
         let gvf = t.path().join("ops/ansible/group_vars/zagros_hosts");
         std::fs::create_dir_all(&gvf).unwrap();
@@ -8889,7 +8893,7 @@ mod tests {
         let r = join_node(&repo(), &opts("uk", "core", "zagros")).unwrap();
         let cmds: Vec<&str> = r.checks.iter().filter(|c| c.name == "cmd").map(|c| c.detail.as_str()).collect();
         let p12 = cmds.iter().find(|c| c.contains("TBD_")).unwrap();
-        assert!(p12.contains("! grep -rqnE '^[^#]*TBD_'") && p12.contains("_hosts/' && ! grep -n 'TBD_'"), "{p12}");
+        assert!(p12.contains("! grep -rnE '^[^#]*TBD_'") && p12.contains("_hosts/' >&2 && ! grep -n 'TBD_'"), "{p12}");
         let p7 = cmds.iter().find(|c| c.contains("ca_id:")).unwrap();
         assert!(p7.contains("-goat-ca-") && !p7.contains("\"?dev-'"), "{p7}");
     }
@@ -8903,7 +8907,7 @@ mod tests {
         let t = joiner_checkout();
         let phases = plan(t.path(), &opts("zagros-b", "core", "zagros")).unwrap();
         let p12 = &phases.iter().find(|p| p.n == 12 && p.cmd.contains("TBD_")).expect("phase 12's TBD_ gate").cmd;
-        let start = p12.find("! grep -rq").expect("the gate's grep");
+        let start = p12.find("! grep -rnE").expect("the gate's grep");
         let gate = &p12[start..start + p12[start..].find(" && ").unwrap()];
         let g = t.path().join("ops/ansible/group_vars/zagros_b_hosts");
         let passes = || std::process::Command::new("sh").arg("-c").arg(gate).status().unwrap().success();
@@ -8913,6 +8917,10 @@ mod tests {
         assert!(!passes(), "a TBD_ value refuses: {gate}");
         std::fs::write(g.join("spire.yml"), "  mesh_ip_a: TBD_ZAGROS_B_MESH_IP_A\n").unwrap();
         assert!(!passes(), "an indented TBD_ value refuses: {gate}");
+        // The refusal names the file, the line and the key it found.
+        let out = std::process::Command::new("sh").arg("-c").arg(gate).output().unwrap();
+        let err = String::from_utf8_lossy(&out.stderr);
+        assert!(err.contains("zagros_b_hosts/") && err.contains("spire.yml:1:") && err.contains("mesh_ip_a: TBD_ZAGROS_B_MESH_IP_A"), "{err}");
     }
 
     /// No secret is expanded onto a command line: phase 13 reads them inside
