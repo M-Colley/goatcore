@@ -1,0 +1,156 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# One registration entry, reconciled: created when missing, updated when its
+# selector, DNS name or SVID lifetime differ, deleted when the caller says
+# absent. For a workload a play stands up per service (door-admit-<name>,
+# oauth2-proxy-ext-<name>), where the role's static `spire_registration_entries`
+# list (tasks/entries.yml) has no row to hold it.
+#
+# Call it with include_tasks, not include_role: the role's meta dependency
+# records a SPIRE deploy in the rollback ledger, which registering one entry is
+# not.
+#
+#   - ansible.builtin.include_tasks: "{{ playbook_dir }}/roles/spire/tasks/entry.yml"
+#     vars:
+#       spire_entry_spiffe_id: "door-admit-{{ ext.name }}"   # -> spiffe://<trust domain>/door-admit-<name>
+#       spire_entry_selector: "docker:label:com.docker.compose.service:door-admit-{{ ext.name }}-spiffe-helper"
+#       spire_entry_dns_name: "door-admit-{{ ext.name }}"     # first DNS SAN, also the SVID Subject CN
+#       spire_entry_state: present                            # or absent
+#
+# The server is the one this host's play already reaches: `docker exec
+# spire-server` where the task runs, as tasks/entries.yml does. A play whose
+# server runs on another host runs the include with delegate_to; nothing here
+# names a server. The parent is this host's agent (`spire_agent_node_path`),
+# the agent that serves the workloads the play starts on this host.
+#
+# Inputs, each with the role default it mirrors:
+#   spire_entry_spiffe_id             path under the trust domain (required)
+#   spire_entry_selector              one selector, type:value (required when present)
+#   spire_entry_dns_name              optional
+#   spire_entry_x509_svid_ttl_seconds integer seconds (spire_default_svid_ttl_seconds, 3600)
+#   spire_entry_state                 present (default) or absent
+#   spire_entry_parent_path           spire_agent_node_path (agent/<inventory_hostname>)
+#   spire_trust_domain, spire_bin_dir the role's values
+
+- name: spire entry | the inputs
+  ansible.builtin.set_fact:
+    _spire_entry_td: "{{ spire_trust_domain if spire_trust_domain is defined else (site_id | mandatory) ~ '.' ~ (site_dns_zone | mandatory) }}"
+    _spire_entry_bin: "{{ spire_bin_dir | default('/opt/spire/bin') }}"
+    _spire_entry_parent: "{{ spire_entry_parent_path | default(spire_agent_node_path | default('agent/' ~ inventory_hostname)) }}"
+    _spire_entry_state: "{{ spire_entry_state | default('present') }}"
+    _spire_entry_dns: "{{ spire_entry_dns_name | default('') }}"
+    _spire_entry_ttl: "{{ (spire_entry_x509_svid_ttl_seconds | default(spire_default_svid_ttl_seconds | default(3600))) | int }}"
+
+- name: spire entry | refuse incomplete inputs
+  ansible.builtin.assert:
+    that:
+      - spire_entry_spiffe_id is defined
+      - spire_entry_spiffe_id is regex('^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$')
+      - _spire_entry_state in ['present', 'absent']
+      - _spire_entry_state == 'absent' or (spire_entry_selector | default('')) is regex('^[a-z0-9_]+:.+$')
+      - _spire_entry_ttl | int > 0
+    fail_msg: >-
+      spire entry: spire_entry_spiffe_id is a path under the trust domain
+      (letters, digits, dot, underscore, hyphen, slash-separated), spire_entry_state
+      is present or absent, a present entry has spire_entry_selector as type:value,
+      and the SVID lifetime is a positive number of seconds.
+    quiet: true
+
+# Filtered by parent and SPIFFE ID, the pair the create writes, as in
+# tasks/entries.yml: an entry with the same ID under another agent is not this
+# agent's and is left alone.
+- name: spire entry | read the entry under this host's agent
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ _spire_entry_bin }}/spire-server"
+      - entry
+      - show
+      - -parentID
+      - "spiffe://{{ _spire_entry_td }}/{{ _spire_entry_parent }}"
+      - -spiffeID
+      - "spiffe://{{ _spire_entry_td }}/{{ spire_entry_spiffe_id }}"
+      - -output
+      - json
+  register: _spire_entry_show
+  changed_when: false
+
+- name: spire entry | what the server holds and what is wanted
+  ansible.builtin.set_fact:
+    _spire_entry_held: "{{ (_spire_entry_show.stdout | from_json).entries | default([], true) }}"
+    _spire_entry_want:
+      selectors: "{{ [spire_entry_selector | default('')] }}"
+      dns_names: "{{ [_spire_entry_dns] if _spire_entry_dns | length > 0 else [] }}"
+      x509_svid_ttl: "{{ _spire_entry_ttl | int }}"
+
+- name: spire entry | refuse more than one entry for the same parent and ID
+  ansible.builtin.fail:
+    msg: >-
+      spire entry: the server holds {{ _spire_entry_held | length }} entries for
+      spiffe://{{ _spire_entry_td }}/{{ spire_entry_spiffe_id }} under
+      spiffe://{{ _spire_entry_td }}/{{ _spire_entry_parent }}
+      ({{ _spire_entry_held | map(attribute='id') | join(', ') }}). Which one to
+      keep is not this task's to guess: delete the extra ones
+      (spire-server entry delete -entryID <id>), then run the play again.
+  when: _spire_entry_held | length > 1
+
+- name: spire entry | the held entry, in the form compared
+  ansible.builtin.set_fact:
+    _spire_entry_have:
+      selectors: "{{ _spire_entry_held[0].selectors | default([], true) | map(attribute='type') | zip(_spire_entry_held[0].selectors | default([], true) | map(attribute='value')) | map('join', ':') | list }}"
+      dns_names: "{{ _spire_entry_held[0].dns_names | default([], true) }}"
+      x509_svid_ttl: "{{ _spire_entry_held[0].x509_svid_ttl | default(0) | int }}"
+  when: _spire_entry_held | length == 1
+
+# SPIRE 1.11: the first -dns becomes the SVID Subject CN; -x509SVIDTTL takes
+# integer seconds (tasks/entries.yml).
+- name: spire entry | create
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', 'spire-server', _spire_entry_bin ~ '/spire-server', 'entry', 'create',
+          '-parentID', 'spiffe://' ~ _spire_entry_td ~ '/' ~ _spire_entry_parent,
+          '-spiffeID', 'spiffe://' ~ _spire_entry_td ~ '/' ~ spire_entry_spiffe_id,
+          '-selector', spire_entry_selector]
+         + (['-dns', _spire_entry_dns] if _spire_entry_dns | length > 0 else [])
+         + ['-x509SVIDTTL', _spire_entry_ttl | string] }}
+  changed_when: true
+  when:
+    - _spire_entry_state == 'present'
+    - _spire_entry_held | length == 0
+
+- name: spire entry | update
+  ansible.builtin.command:
+    argv: >-
+      {{ ['docker', 'exec', 'spire-server', _spire_entry_bin ~ '/spire-server', 'entry', 'update',
+          '-entryID', _spire_entry_held[0].id,
+          '-parentID', 'spiffe://' ~ _spire_entry_td ~ '/' ~ _spire_entry_parent,
+          '-spiffeID', 'spiffe://' ~ _spire_entry_td ~ '/' ~ spire_entry_spiffe_id,
+          '-selector', spire_entry_selector]
+         + (['-dns', _spire_entry_dns] if _spire_entry_dns | length > 0 else [])
+         + ['-x509SVIDTTL', _spire_entry_ttl | string] }}
+  changed_when: true
+  when:
+    - _spire_entry_state == 'present'
+    - _spire_entry_held | length == 1
+    - (_spire_entry_have.selectors | sort) != (_spire_entry_want.selectors | sort)
+      or _spire_entry_have.dns_names != _spire_entry_want.dns_names
+      or (_spire_entry_have.x509_svid_ttl | int) != (_spire_entry_want.x509_svid_ttl | int)
+
+- name: spire entry | delete
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ _spire_entry_bin }}/spire-server"
+      - entry
+      - delete
+      - -entryID
+      - "{{ _spire_entry_held[0].id }}"
+  changed_when: true
+  when:
+    - _spire_entry_state == 'absent'
+    - _spire_entry_held | length == 1
