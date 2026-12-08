@@ -5245,8 +5245,8 @@ const _: () = assert!(
 /// (docs/design/goatbuilder-v1-gate.md, decided 8 Dec 2026). The same default
 /// is stated in `netbird.handset_limit` of both copies of
 /// operator-manifest.schema.json and set in the console's
-/// onboard-intake-form.json, which still say 1 until their change to 0 merges
-/// after the G3 freeze; keep all of them equal from then on.
+/// onboard-intake-form.json; tests/test_handset_limit_default_agrees.py
+/// keeps all of them equal.
 const DEFAULT_HANDSET_LIMIT: u32 = 0;
 /// Upper bound on `netbird.handset_limit` — matches the schema's `maximum`.
 const MAX_HANDSET_LIMIT: u32 = 5;

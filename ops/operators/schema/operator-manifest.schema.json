@@ -331,7 +331,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 5,
-          "description": "How many phones or tablets this person may enroll on a SEPARATE handset setup key, minted OBSERVER-only with this reuse count and the same peer-name prefix as the device key. Default 1 when omitted; 0 mints no handset key. Capacity, not authorization (ADR 1175)."
+          "description": "How many phones or tablets this person may enroll on a SEPARATE handset setup key, minted OBSERVER-only with this reuse count and the same peer-name prefix as the device key. Default 0 when omitted: no handset key is minted. Capacity, not authorization (ADR 1175)."
         },
         "auto_groups": {
           "type": "array",

@@ -314,8 +314,8 @@ building runs alongside 1.0 and never takes a 1.0 slot. Decided 15 Nov: the
 pull converger and the phone peer profile follow them, in that order
 (group D). Each is designed and none is built.
 Decided 8 Dec 2026: handset and phone work follows goatbuilder 1.0. The
-goat CLI's default handset limit is 0; the console intake form's default
-of 0 is designed and follows when the G3 freeze lifts.
+goat CLI's default handset limit is 0, and so is the console intake
+form's (built).
 
 | Item | Design |
 |---|---|
