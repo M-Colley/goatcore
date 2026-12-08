@@ -30,7 +30,43 @@
     lan_cert_src: "{{ 'mgmt-identity-cert.pem' | goat_leaf(site_id) }}"   # state dir first, checkout fallback (#2165)
     lan_key_src: "{{ 'mgmt-identity-key.pem' | goat_leaf(site_id) }}"
     tls_root: "{{ traefik_tls_root | default((goat_host_etc_dir | default('/etc/goat')) ~ '/tls') }}"
+    # Whether this run asks the site's LAN DNS for the identity console's name.
+    # A play var outranks group_vars and host_vars, so a site file cannot turn
+    # the check off; only a caller's -e does (join-node's front door, when the
+    # same run also plans the console's own Traefik run, which passes true).
+    lan_routes_check_console_dns: true
   tasks:
+    # A site file that sets the switch is refused rather than ignored: it would
+    # read as if it turned the check off. ansible-inventory --host prints the
+    # inventory's own values (group_vars and host_vars, beside the inventory and
+    # the playbook) and never a caller's -e.
+    - name: lan-routes | read whether the inventory sets lan_routes_check_console_dns
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+      delegate_to: localhost
+      become: false
+      ansible.builtin.command:
+        # The controller's own ansible-inventory, beside the Python running this play.
+        argv: "{{ [(ansible_playbook_python | dirname) ~ '/ansible-inventory'] + (ansible_inventory_sources | map('regex_replace', '^', '--inventory=') | list) + ['--playbook-dir', playbook_dir, '--host', inventory_hostname] }}"
+        chdir: "{{ playbook_dir }}"
+      register: lan_routes_inventory_vars
+      changed_when: false
+
+    - name: lan-routes | refuse lan_routes_check_console_dns from the inventory
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+        - "'lan_routes_check_console_dns' in (lan_routes_inventory_vars.stdout | from_json)"
+      ansible.builtin.fail:
+        msg: >-
+          GB-642 {{ inventory_hostname }}'s inventory sets lan_routes_check_console_dns
+          (in its group_vars or host_vars). The switch is for a caller's -e only:
+          join-node passes it to a front door whose run also plans the identity
+          console's own Traefik run, which checks the name. Remove the key from the
+          site's files; the play asks the site's LAN DNS for
+          admin.auth.{{ site_id }}.{{ site_dns_zone }} unless a caller says otherwise.
+
     - name: lan-routes | assert controller-side cert material exists
       delegate_to: localhost
       become: false
@@ -238,10 +274,16 @@
     # (lan-coredns, on lan_bind_ip) for it, as the role's own smoke test asks for
     # the mgmt host. A zone file rendered before the console was named lacks it,
     # and nothing rewrites an existing zone.
+    #
+    # lan_routes_check_console_dns=false (join-node's front door, only when the
+    # same run plans the console's own Traefik run) leaves this query and its
+    # refusal out of one run: that run comes before the site's lan-coredns is
+    # deployed, and the run after the console's play asks.
     - name: lan-routes | the site's LAN DNS answers the identity console's name
       when:
         - id_admin_console_enabled | default(false) | bool
         - lan_coredns_enabled | default(false) | bool
+        - lan_routes_check_console_dns | bool
       vars:
         lan_console_name: "admin.auth.{{ site_id }}.{{ site_dns_zone }}"
         lan_dns_server: "{{ lan_bind_ip | default(ansible_host | default(inventory_hostname)) }}"
@@ -261,16 +303,31 @@
         - not (lan_coredns_enabled | default(false) | bool)
       ansible.builtin.debug:
         msg: >-
-          NOT CHECKED: admin.auth.{{ site_id }}.{{ site_dns_zone }} in DNS. This site
+          goatbuilder-owed: NOT CHECKED: admin.auth.{{ site_id }}.{{ site_dns_zone }} in DNS. This site
           does not run lan-coredns (lan_coredns_enabled is not true), so this play
           has no DNS of the site's to ask. The site's own DNS must answer that name
           with the host's LAN address, or a person cannot reach the console by name
           (docs/operations/host-site-node-credentialing.md).
 
+    - name: lan-routes | the identity console's name is checked in DNS by a later run (its LAN DNS is not deployed yet)
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+        - not (lan_routes_check_console_dns | bool)
+      ansible.builtin.debug:
+        msg: >-
+          goatbuilder-warning: NOT CHECKED in this run: admin.auth.{{ site_id }}.{{ site_dns_zone }} in DNS.
+          lan_routes_check_console_dns is false: this run comes before the site's
+          lan-coredns is deployed, so nothing answers on
+          {{ lan_bind_ip | default(ansible_host | default(inventory_hostname)) }}:{{ lan_coredns_port | default(53) }} yet.
+          The run of this play after the identity console's play asks lan-coredns
+          for the name and refuses with GB-641 when it has no answer.
+
     - name: lan-routes | refuse when the site's LAN DNS does not answer the identity console's name
       when:
         - id_admin_console_enabled | default(false) | bool
         - lan_coredns_enabled | default(false) | bool
+        - lan_routes_check_console_dns | bool
         - lan_console_dns.rc != 0 or (lan_console_dns.stdout | trim) == ''
       ansible.builtin.fail:
         msg: >-

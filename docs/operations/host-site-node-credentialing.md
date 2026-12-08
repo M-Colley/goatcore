@@ -133,9 +133,15 @@ must be on the leaf and in the site's DNS. A manifest and zone files rendered by
 nothing rewrites either (`mint-site-certs.sh` keeps a leaf that already exists).
 `lan-traefik-routes.yml` checks both and stops with GB-641 when either is
 missing. It checks the name in DNS only where the site runs lan-coredns
-(`lan_coredns_enabled`); elsewhere it prints `NOT CHECKED: admin.auth.<site>.<zone>
+(`lan_coredns_enabled`); elsewhere it prints `goatbuilder-owed: NOT CHECKED: admin.auth.<site>.<zone>
 in DNS`, and the site's own DNS must answer the name with the host's LAN address
-(step 4 is then that DNS's equivalent). For such a site, from the checkout, with `<site>`, `<zone>` and the
+(step 4 is then that DNS's equivalent). `join-node`'s front door runs the play
+before the joining site's lan-coredns is deployed. When the same run also plans the
+console's own Traefik run (after lan-coredns), the front door passes
+`-e lan_routes_check_console_dns=false` and prints `goatbuilder-warning: NOT CHECKED in
+this run`, and the console's Traefik run passes `true`, asks lan-coredns, and stops
+with GB-641 when it has no answer; otherwise the front door asks. The switch is for a
+caller's `-e` only: a site's group_vars or host_vars that set it are refused (GB-642). For such a site, from the checkout, with `<site>`, `<zone>` and the
 site's mgmt host filled in:
 
 1. Add the name to the leaf in `ops/enrollment/manifests/<site>-certs.yaml`,
