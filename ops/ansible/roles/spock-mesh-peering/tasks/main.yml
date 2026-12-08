@@ -14,8 +14,11 @@
 #
 # Convention:
 #   Spock node name:
+#     spock_node_name set   → that name, whatever intra_site_pair says
 #     intra_site_pair=true  → <site_id_underscored>_a    (site-a → site_a_a)
 #     intra_site_pair=false → <site_id_underscored>      (site-b → site_b)
+#     A site that adds a standby to a built single core sets
+#     spock_node_name to its live node name, so the node is not renamed.
 #     Reflects ADR 0833: only Orin-A participates in inter-site Spock at
 #     A/B-pair sites; B holds intra-site streaming replica only.
 #   Subscription name:

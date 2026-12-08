@@ -567,7 +567,7 @@ def hub_group(hub):
     for e in sorted(os.listdir(gv)) if os.path.isdir(gv) else []:
         vars_ = os.path.join(gv, e, "vars.yml")
         i = first(vars_, "site_id").replace("-", "_")
-        if i and e == i + "_hosts" and i + ("_a" if pair(vars_) else "") == hub:
+        if i and e == i + "_hosts" and (first(vars_, "spock_node_name") or i + ("_a" if pair(vars_) else "")) == hub:
             found.append(e)
     return found[0] if len(found) == 1 else None
 say = lambda k, v: print(f"{k}={shlex.quote(v)}")

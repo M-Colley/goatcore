@@ -35,7 +35,7 @@
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | derive Spock node name"
   ansible.builtin.set_fact:
     ory_spock_node_name: >-
-      {{ site_id | replace('-', '_') }}{% if intra_site_pair | default(false) | bool %}_a{% endif %}_{{ ory_spock_db }}
+      {{ spock_node_name | default((site_id | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else ''), true) }}_{{ ory_spock_db }}
 
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | create Spock node if missing"
   # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)

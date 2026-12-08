@@ -35,7 +35,7 @@
   ansible.builtin.set_fact:
     _c5_site_host: "{{ (_primaries + _site_hosts + [''])[0] }}"
     _c5_hub: "{{ (_h.goatnet_hub_site | default(goatnet_hub_site | default(''))) | string | trim }}"
-    _c5_node: "{{ ((_h.site_id | default(target_site if target_site is defined else '')) | string | trim | replace('-', '_')) ~ ('_a' if (_h.intra_site_pair | default(false) | bool) else '') }}"
+    _c5_node: "{{ _h.spock_node_name | default(((_h.site_id | default(target_site if target_site is defined else '')) | string | trim | replace('-', '_')) ~ ('_a' if (_h.intra_site_pair | default(false) | bool) else ''), true) }}"
     _c5_declared_mesh: "{{ (_h.spock_mesh_databases | default([])) | selectattr('replication_sets', 'defined') | selectattr('replication_sets', 'contains', 'netbird_mgmt') | list | length > 0 }}"
 
 - name: "Class 5: read this site's Spock subscriptions for the NetBird database"

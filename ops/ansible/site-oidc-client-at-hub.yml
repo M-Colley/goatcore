@@ -133,7 +133,7 @@
 
   vars:
     admin_write_surface: "a joining site's OAuth2 client for {{ site_oidc_surface | default('') }} (Hydra, class 5)"
-    _this_node: "{{ (site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}"
+    _this_node: "{{ spock_node_name | default((site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else ''), true) }}"
 
   pre_tasks:
     # A hard failure, never the guard's skip: a skipped host would end this

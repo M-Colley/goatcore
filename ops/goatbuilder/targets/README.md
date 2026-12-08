@@ -44,7 +44,10 @@ marker is a checkout, so it is not a control against someone who edits the tree.
 | `phases` | what `join-node` phase 13 runs, in order |
 
 A phase entry is one of four kinds. `when: founder` or `when: joiner` limits
-it to that kind of site.
+it to that kind of site. `when: standby`, allowed only in a type of the core
+group, marks an entry run only for a joining site's second core (its
+`router_role: B` host beside the site's one A host), in place of every other
+entry.
 
 - **Plays:** `label`, and `plays:`, each with `play`, `args`, and `from` when the
   play is not in this repository (`overlay`, `source`, or `owner/repository`).

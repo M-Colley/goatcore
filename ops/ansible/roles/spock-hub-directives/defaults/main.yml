@@ -10,7 +10,7 @@
 
 # This site's Spock node name, derived as spock-mesh-peering derives it.
 spock_hub_directives_site: >-
-  {{ (site_id | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}
+  {{ spock_node_name | default((site_id | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else ''), true) }}
 
 spock_hub_directives_enabled: true
 spock_hub_directives_install_dir: /usr/local/sbin

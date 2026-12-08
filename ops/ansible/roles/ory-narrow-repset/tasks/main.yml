@@ -11,6 +11,7 @@
 #
 # Convention (mirrors spock-mesh-peering):
 #   Spock node name per DB:
+#     spock_node_name set   → <spock_node_name>_<db>
 #     intra_site_pair=true  → <site_id_underscored>_a_<db>
 #     intra_site_pair=false → <site_id_underscored>_<db>
 #   Subscription name:

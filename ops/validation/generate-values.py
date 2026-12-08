@@ -154,9 +154,12 @@ def _router_cn(env, manifests_dir=None):
     return cn.group(1).strip() if cn else None
 
 
-def _spock_node_name(site_id, intra_pair):
+def _spock_node_name(site_id, intra_pair, declared=None):
     """The Spock node name for a site — spock-mesh-peering/tasks/peer-sites.yml:
-    <site_id underscored>, plus '_a' when the site is an intra-site A/B pair."""
+    its spock_node_name when declared, else <site_id underscored>, plus '_a'
+    when the site is an intra-site A/B pair."""
+    if declared and "{{" not in declared:
+        return declared
     return site_id.replace("-", "_") + ("_a" if intra_pair else "")
 
 
@@ -581,7 +584,7 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
     if joiner:
         sid = values["site_id"]
         intra = _bool(values.get("intra_site_pair"))
-        values["spock_local_node"] = _spock_node_name(sid, intra)
+        values["spock_local_node"] = _spock_node_name(sid, intra, _extract(text, "spock_node_name"))
         peers = _yaml_list(text, "inter_site_spock_peers")
         if peers:
             values["spock_peers"] = peers
@@ -637,7 +640,7 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
     if _bool(values.get("participates_in_spock")) and not joiner:
         topo = _extract(text, "inter_site_spock_topology") or "none"
         explicit = set(_yaml_list(text, "inter_site_spock_peers"))
-        local = _spock_node_name(env, _bool(_extract(text, "intra_site_pair")))
+        local = _spock_node_name(env, _bool(_extract(text, "intra_site_pair")), _extract(text, "spock_node_name"))
         subs, kratos, hydra = [], [], []
         if topo != "none":
             for g in _inventory_children(inv_path, "mgmt_hosts"):
@@ -654,7 +657,7 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
                     peer = stem
                 if topo != "full_mesh" and peer not in explicit:
                     continue
-                node = _spock_node_name(peer, _bool(_extract(ptext, "intra_site_pair")))
+                node = _spock_node_name(peer, _bool(_extract(ptext, "intra_site_pair")), _extract(ptext, "spock_node_name"))
                 subs.append(f"sub_{node}_to_{local}")
                 if _bool(_extract(text, "ory_spock_enabled")) and _bool(_extract(ptext, "ory_spock_enabled")):
                     kratos.append(f"ory_sub_{node}_kratos_to_{local}_kratos")

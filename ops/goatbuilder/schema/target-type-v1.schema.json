@@ -202,7 +202,8 @@
     "when": {
       "enum": [
         "founder",
-        "joiner"
+        "joiner",
+        "standby"
       ]
     },
     "play": {

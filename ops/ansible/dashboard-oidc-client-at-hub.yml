@@ -146,7 +146,7 @@
       {{ hostvars | dict2items | rejectattr('key', 'in', groups[joining_site_group])
          | selectattr('value.auth_audience', 'defined') | map(attribute='value.auth_audience') | unique | list }}
     _joining_url: "https://dashboard.{{ _joining_site }}.{{ _joining.site_dns_zone | default('') }}"
-    _this_node: "{{ (site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}"
+    _this_node: "{{ spock_node_name | default((site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else ''), true) }}"
 
     # Read by roles/netbird-dashboard/tasks/oidc-client.yml.
     netbird_dashboard_hydra_admin_url: "http://127.0.0.1:{{ hydra_admin_host_port | default(4445) }}"

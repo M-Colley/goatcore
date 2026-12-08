@@ -123,7 +123,7 @@
     _joining_site: "{{ _joining.site_id | default('') }}"
     _joining_zone: "{{ _joining.site_dns_zone | default('') }}"
     _joining_env: "{{ _joining_site | upper | replace('-', '_') }}"
-    _this_node: "{{ (site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}"
+    _this_node: "{{ spock_node_name | default((site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else ''), true) }}"
 
     grafana_oidc_hydra_admin: "http://127.0.0.1:{{ hydra_admin_host_port | default(4445) }}"
     grafana_oidc_hydra_public: "http://127.0.0.1:{{ hydra_public_host_port | default(4444) }}"

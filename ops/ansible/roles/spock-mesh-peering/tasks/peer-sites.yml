@@ -15,7 +15,7 @@
   # must ride the goatnet's own mesh IP instead (ADR 1084 §transport).
   ansible.builtin.set_fact:
     spock_mesh_local_node_name: >-
-      {{ (site_id | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}
+      {{ spock_node_name | default((site_id | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else ''), true) }}
     spock_mesh_local_publisher_host: >-
       {{ spock_mesh_publisher_host | default((signal_uri | default(ansible_host ~ ':10000')).split(':')[0], true) }}
 
@@ -36,7 +36,7 @@
              'site_id': hostvars[item].site_id,
              'intra_site_pair': hostvars[item].intra_site_pair | default(false) | bool,
              'publisher_host': hostvars[item].spock_mesh_publisher_host | default((hostvars[item].signal_uri | default((hostvars[item].ansible_host | default(item)) ~ ':10000')).split(':')[0], true),
-             'node_name': (hostvars[item].site_id | replace('-', '_')) ~ ('_a' if (hostvars[item].intra_site_pair | default(false) | bool) else '')
+             'node_name': hostvars[item].spock_node_name | default((hostvars[item].site_id | replace('-', '_')) ~ ('_a' if (hostvars[item].intra_site_pair | default(false) | bool) else ''), true)
            }
          }) }}
   loop: "{{ groups['mgmt_hosts'] | default([]) }}"

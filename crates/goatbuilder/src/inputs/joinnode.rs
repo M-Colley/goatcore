@@ -281,7 +281,7 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
     let names_agent = crate::targets::load(repo).ok().and_then(|t| t.get(o.class).map(|t| t.phases.iter().any(|e| e.builtin.as_deref() == Some("site-spire-agent")))).unwrap_or(false);
     if names_agent {
         let site_group = format!("{}_hosts", site.replace('-', "_"));
-        if let Ok(a) = joinnode::spire_agent_values(repo, site, &site_group, &founder, o.node) {
+        if let Ok(a) = joinnode::spire_agent_values(repo, site, &site_group, &founder, o.node, "a network-jump machine") {
             v.push(Input::new("spire_agent_ca_holder", a.server.clone(), Source::derived(format!("inventory/mgmt-hosts.ini [{site_group}]"), "its one router_role A host, else its one host: the site's SPIRE server")));
             v.push(Input::new("spire_agent_server_port", a.port.to_string(), Source::derived(format!("spire_server_host_port where Ansible reads it for the server (host_vars, inventory line, group_vars/{site_group}, all), else the spire role's default"), "the host port the site's SPIRE server publishes its attestation port on")));
             v.push(Input::new("spire_agent_server_address", format!("{{{{ hostvars[\"{}\"].spire_server_bind_address }}}}", a.server), Source::derived("spire_agent_ca_holder (above)", "the server's own spire_server_bind_address, which Ansible resolves for it")));

@@ -80,3 +80,10 @@ phases:
     when: joiner
   - builtin: founder-bootstrap
     when: founder
+  # A joining site's second core, its streaming standby (router_role B beside
+  # the site's A host): none of the joiner steps above, which build the site's
+  # primary, but a SPIRE agent attesting to the A host's server, the primary
+  # side of the pair on the A host, and site-bootstrap on the node, whose
+  # phase 6A makes it a streaming copy of the A host.
+  - builtin: joiner-standby
+    when: standby

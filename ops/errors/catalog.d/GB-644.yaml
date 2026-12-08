@@ -1,0 +1,14 @@
+code: GB-644
+tool: goatbuilder
+title: a joining site's standby core would rename the site's Spock node
+what: "join-node builds a joining site's second core, its streaming standby (router_role B beside the site's A host), only where the site declares intra_site_pair: true. The roles name a pair's Spock node <site>_a and a single core's <site> (site_id with - as _), unless the site declares spock_node_name, which every derivation reads first. A site whose A host was built as its only core runs a node named <site>, so declaring the pair without spock_node_name would rename it and orphan every subscription to it. join-node refuses the plan when spock_node_name is not declared, and a gate before anything changes refuses when the A host's live node (spock.local_node on its netbird database) is not the declared name. Nothing is changed on either machine."
+causes:
+  - "the site declared intra_site_pair: true for its standby and no spock_node_name"
+  - "spock_node_name names another node than the one the A host runs"
+fixes:
+  - "set spock_node_name in group_vars/<site>_hosts/vars.yml to the name of the node the A host runs: <site> when it was built as the site's only core, <site>_a when it was built as a pair; the gate's message prints the live name"
+  - "then run join-node for the standby again"
+read: docs/design/site-node-naming.md
+exit: 1
+matches:
+  - "GB-644: "

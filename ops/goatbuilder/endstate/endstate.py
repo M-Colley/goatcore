@@ -457,10 +457,12 @@ def gap_at(spec, decls, joiner, v=None):
 
 def is_hub(v):
     """Whether the site is the goatnet's hub: its Spock node name, derived as
-    spock-mesh-peering derives it (`site_id` with `-` as `_`, and `_a` for an
-    `intra_site_pair` site), is `goatnet_hub_site`."""
+    spock-mesh-peering derives it (`spock_node_name` when set and not templated, else `site_id`
+    with `-` as `_`, and `_a` for an `intra_site_pair` site), is
+    `goatnet_hub_site`."""
     hub = str(v.get("goatnet_hub_site") or "")
-    node = str(v.get("site_id") or "").replace("-", "_") + ("_a" if truthy(v.get("intra_site_pair")) is True else "")
+    declared = str(v.get("spock_node_name") or "")
+    node = declared if declared and "{{" not in declared else str(v.get("site_id") or "").replace("-", "_") + ("_a" if truthy(v.get("intra_site_pair")) is True else "")
     return bool(hub) and hub == node
 
 

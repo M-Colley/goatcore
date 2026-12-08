@@ -45,13 +45,13 @@
 - name: "ory-narrow-repset[sub:{{ ory_spock_sub_db }}/{{ ory_spock_sub_peer_site }}] | derive peer Spock node name"
   ansible.builtin.set_fact:
     ory_spock_sub_peer_node: >-
-      {{ ory_spock_sub_peer_site | replace('-', '_') }}{% if hostvars[ory_spock_sub_peer_host].intra_site_pair | default(false) | bool %}_a{% endif %}_{{ ory_spock_sub_db }}
+      {{ hostvars[ory_spock_sub_peer_host].spock_node_name | default((ory_spock_sub_peer_site | replace('-', '_')) ~ ('_a' if (hostvars[ory_spock_sub_peer_host].intra_site_pair | default(false) | bool) else ''), true) }}_{{ ory_spock_sub_db }}
     ory_spock_sub_peer_pg_host: "{{ hostvars[ory_spock_sub_peer_host].mesh_ip_a | default(hostvars[ory_spock_sub_peer_host].ansible_host) }}"
 
 - name: "ory-narrow-repset[sub:{{ ory_spock_sub_db }}/{{ ory_spock_sub_peer_site }}] | derive local Spock node name"
   ansible.builtin.set_fact:
     ory_spock_sub_local_node: >-
-      {{ site_id | replace('-', '_') }}{% if intra_site_pair | default(false) | bool %}_a{% endif %}_{{ ory_spock_sub_db }}
+      {{ spock_node_name | default((site_id | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else ''), true) }}_{{ ory_spock_sub_db }}
 
 - name: "ory-narrow-repset[sub:{{ ory_spock_sub_db }}/{{ ory_spock_sub_peer_site }}] | derive subscription name"
   ansible.builtin.set_fact:
