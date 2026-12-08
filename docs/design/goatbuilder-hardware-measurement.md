@@ -499,24 +499,40 @@ phase 2's time and "one run, no resume".
 ### The seven days (H8)
 
 H8 starts when H7's run ends, with the phone on power, the screen off and the
-launcher installed (`ops/phone/vm-launcher/README.md`). Once a day, from the
-operator's computer:
+launcher installed (`ops/phone/vm-launcher/README.md`). Each step of the
+week is one run of `ops/scripts/phone-node-h8.py` from the operator's
+computer. Each run adds a line to `<record>/h8.jsonl` and keeps what it read
+in a directory beside that file. `<record>` is a directory in the operator's
+private record. Built, tested in `tests/test_phone_node_h8.py`, the slot query
+run on a postgres-spock container; not run on a phone.
 
 ```bash
-# 1. the H4 checks, in the VM, over the mesh (no USB cable needed after enrolment)
-ssh <deploy user>@<node mesh address> 'bash -s' < ops/scripts/phone-node-integrity.sh
-# 2. the node as goatbuilder reads it
-goatbuilder status --env <environment> -o json > status-day<N>.json
+H8="--record <record> --env <environment> --node <node> --node-ssh <deploy user>@<node mesh address>"
+SITES="--site-ssh <management host of a replicating site> --site-ssh <...>"   # one per site
+ops/scripts/phone-node-h8.py day $H8 $SITES              # once a day
+ops/scripts/phone-node-h8.py slots --record <record> $SITES  # the day's second slot reading
+ops/scripts/phone-node-h8.py reboot $H8 $SITES --adb-reboot  # once in the week
+ops/scripts/phone-node-h8.py summary --record <record> --person-acted no
 ```
 
-Check 1 writes 512 MiB and drops the page cache, a few seconds of load on a
+`day` runs the H4 checks in the VM over the mesh
+(`ops/scripts/phone-node-integrity.sh` through `ssh ... bash -s`; no USB cable
+is needed after enrolment). It reads the node's rows in
+`goatbuilder status --env <environment> -o json` and takes each site's slot
+readings ("How long a phone may be off", below). The integrity check writes 512 MiB and drops the page cache, a few seconds of load on a
 running node. Each day keeps the check's exit code (0, or its one
-`integrity: <what>` line), the node's `status` rows, and the time.
+`integrity: <what>` line), the node's `status` rows, and the time. A day
+passes when the check exits 0 and every `status` row whose host is the node
+reads `converged`. A site that cannot be read is kept as an error and does
+not fail the day.
 
-**The reboot.** Once during the week, reboot the phone and record three
-times: the reboot, the VM running again (`adb shell` finds the VM's address,
-or the node answers on the mesh), and the node's rows converged in `status`
-again. "Without a person" is met only when nobody touches the phone. The
+**The reboot.** Once during the week, reboot the phone and record its
+times: the reboot, the node going away, the node answering on the mesh again,
+and its `status` rows converged again. `reboot` records them; it starts the
+reboot with `adb reboot` when given `--adb-reboot`, and is otherwise started
+as the phone is rebooted. While the node is away it takes each site's slot
+readings, and the slots read inactive then are the phone's. A node that
+never stops answering fails the step. "Without a person" is met only when nobody touches the phone. The
 launcher starts the VM at the first unlock, and Android delivers its start
 signal at boot only on a phone with no lock screen. A node phone with no lock
 screen is a decision about the phone's own security. Decided
@@ -526,6 +542,9 @@ unlock, and H8 is not met as written.
 
 **It passes** when every day's integrity check exits 0, the node's `status`
 rows are converged on every day, and the node came back after the reboot.
+`summary` lists the days and the reboot, computes each site's WAL rate and the
+phone's off-time budget, and ends with `h8: met as written` (exit 0) or
+`h8: not met:` and the reasons.
 
 ### How long a phone may be off
 
@@ -562,6 +581,10 @@ containers, a slot past the cap reads `unreserved` and is invalidated at the
 next checkpoint, so the budget is the cap over the rate, with no allowance
 (below). The H8 record
 keeps the readings, each site's rate, and the budget computed from them.
+`phone-node-h8.py` runs both queries in `day`, `slots` and `reboot`, and its
+`summary` computes the rate from each site's first and last readings and the
+budget as the cap over the rate, the smallest over the sites that hold one of
+the phone's slots.
 
 #### Measured on lab containers
 
@@ -981,7 +1004,7 @@ triggers).
 | Field | Content |
 |---|---|
 | Days | each day's integrity exit code or line, and the node's `status` rows |
-| Reboot | the three times, and whether a person touched the phone |
+| Reboot | the times (the reboot, the node away, answering, converged), and whether a person touched the phone |
 | Slots | each reading of the two queries, per site |
 | Budget | each site's WAL rate and live cap, and the phone's off-time budget |
 | Unmeasured | anything not watched: battery, Doze, heat, a mobile-data uplink (phone-node.md, "Staying up") |
