@@ -186,7 +186,7 @@ func loadTaxonomy(path string) ([]string, map[string]bool, error) {
 		return nil, nil, fmt.Errorf("read taxonomy %s: %w", path, err)
 	}
 	var doc taxonomyDoc
-	if err := yaml.Unmarshal(raw, &doc); err != nil {
+	if err := unmarshalLastKeyWins(raw, &doc); err != nil {
 		return nil, nil, fmt.Errorf("parse taxonomy %s: %w", path, err)
 	}
 	gear := make(map[string]bool, len(doc.GearTemplate.Groups))
@@ -239,4 +239,37 @@ func refuseHandTypedGearGroups(taxonomyPath string, groups []string) error {
 		}
 	}
 	return nil
+}
+
+// unmarshalLastKeyWins decodes YAML as Ansible reads it: a key repeated in one
+// mapping keeps its last value. A goatlite's taxonomy declares its site again in
+// its own marker block (ops/scripts/goatlite-render.py, `# BEGIN goatlite <name>`)
+// over the checkout's entry of that name; yaml.v3 refuses the repeated key, and
+// every machine enrolment then failed "mapping key ... already defined".
+func unmarshalLastKeyWins(raw []byte, out any) error {
+	var n yaml.Node
+	if err := yaml.Unmarshal(raw, &n); err != nil {
+		return err
+	}
+	lastKeyWins(&n)
+	return n.Decode(out)
+}
+
+func lastKeyWins(n *yaml.Node) {
+	if n.Kind == yaml.MappingNode {
+		last := make(map[string]int, len(n.Content)/2)
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			last[n.Content[i].Value] = i
+		}
+		kept := make([]*yaml.Node, 0, len(n.Content))
+		for i := 0; i+1 < len(n.Content); i += 2 {
+			if last[n.Content[i].Value] == i {
+				kept = append(kept, n.Content[i], n.Content[i+1])
+			}
+		}
+		n.Content = kept
+	}
+	for _, c := range n.Content {
+		lastKeyWins(c)
+	}
 }

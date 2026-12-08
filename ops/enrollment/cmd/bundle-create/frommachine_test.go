@@ -271,3 +271,34 @@ func TestRun_ACLGroups_GearClassRefusedEndToEnd(t *testing.T) {
 		t.Fatalf("hand-typed gear group must refuse the whole run: err = %v", err)
 	}
 }
+
+// A goatlite's taxonomy declares its site again in its marker block; Ansible keeps
+// the last value of a repeated key, and so must bundle-create.
+func TestLoadTaxonomyKeepsTheLastValueOfARepeatedKey(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "netbird_acl_taxonomy.yml")
+	text := `netbird_acl_taxonomy:
+  zagros:
+    site_prefix: OLD
+  # BEGIN goatlite zagros
+  zagros:
+    site_prefix: ZAGROS
+  # END goatlite zagros
+netbird_exercise_gear_template:
+  groups:
+  - suffix: SENSOR-FEED
+`
+	if err := os.WriteFile(path, []byte(text), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	prefixes, gear, err := loadTaxonomy(path)
+	if err != nil {
+		t.Fatalf("loadTaxonomy: %v", err)
+	}
+	if len(prefixes) != 1 || prefixes[0] != "ZAGROS" {
+		t.Fatalf("prefixes = %v, want [ZAGROS]", prefixes)
+	}
+	if !gear["SENSOR-FEED"] {
+		t.Fatalf("gear = %v, want SENSOR-FEED", gear)
+	}
+}
