@@ -35,6 +35,10 @@
 # - Diverged (local commits ahead OR forked) → REFUSE; list local-only
 #                                  commits; "investigate before
 #                                  applying."
+# - Ahead of a release tag's commit → the release checkout: fresh-source's
+#                                  release arm judges it against the tag
+#                                  (goat_release_checkout), as on a detached
+#                                  HEAD; accepted, or its GB-064 refusal.
 #
 # Override sentinel
 # -----------------
@@ -765,6 +769,32 @@ goat_ghcr_parity_check() {
 }
 goat_ghcr_parity_check
 
+# A checkout on a trunk branch whose trunk commit is a release tag's commit
+# (goatbuilder/v<version>, an annotated tag): the release checkout the README
+# clones, on `main` because `main` was the tag's commit when it was cloned, with
+# the site's own commits on top (the federation page's SPIRE lines). goatbuilder
+# pins that commit for every play (GOAT_FRESH_SOURCE_TRUNK). The trunk-branch
+# check below would call it diverged; fresh-source's release arm is the judge
+# instead, the same one a detached checkout of the tag gets: what a deploy reads
+# from upstream must be the tag's, byte for byte. Prints the tag. Returns 0 when
+# fresh-source accepts it, 1 when it refuses (GB-064, said on stderr), 3 when
+# this is no release checkout (the check below then judges it).
+goat_release_checkout() { # <repo> <trunk remote> <trunk commit>
+  local repo="$1" remote="$2" trunk="$3" tag rc=0
+  [ -n "$trunk" ] || return 3
+  tag="$(git -C "$repo" for-each-ref --points-at "$trunk" --sort=-version:refname \
+    --format='%(objecttype) %(refname:strip=2)' 'refs/tags/goatbuilder/v*' 2>/dev/null \
+    | awk '$1 == "tag" { print $2; exit }')"
+  [ -n "$tag" ] || return 3
+  GOAT_FRESH_SOURCE_TRUNK="" "$SCRIPT_DIR/fresh-source.sh" --repo "$repo" --remote "$remote" \
+    --release-tag "$tag" --release-only --quiet >/dev/null || rc=$?
+  case "$rc" in
+    0) echo "$tag"; return 0 ;;
+    3) return 3 ;;
+    *) return 1 ;;
+  esac
+}
+
 # Only enforce whole-tree staleness on trunk branches. Feature-branch worktrees
 # are SUPPOSED to be ahead/behind of origin/<branch> — the safety-critical check
 # above is what covers them.
@@ -836,6 +866,19 @@ EOF
   exit 2
 fi
 
+# Ahead of a release tag's commit: the release checkout (goat_release_checkout).
+rel_rc=0
+REL_TAG="$(goat_release_checkout "$REPO_ROOT" "$TRUNK_REMOTE" "$trunk_sha")" || rel_rc=$?
+case "$rel_rc" in
+  0)
+    echo "ansible-preflight: local $BRANCH is on top of the release tag $REL_TAG; fresh-source judged it against the tag, so the trunk-branch check does not apply." >&2
+    { goat_startup_mark ansible; exec ansible-playbook "$@"; } ;;
+  3) ;;
+  *)
+    echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
+    exit 1 ;;
+esac
+
 # Diverged: local has commits not on the trunk remote (or branches forked).
 # Investigate before applying — likely a worktree mistake.
 LOCAL_ONLY_COUNT="$(git -C "$REPO_ROOT" rev-list --count "$ORIGIN_REF..HEAD" 2>/dev/null || echo "?")"
@@ -850,9 +893,12 @@ ansible-preflight: REFUSE — local $BRANCH has diverged from $ORIGIN_REF.
 
 $LOCAL_ONLY
 
-This is an unusual state on a trunk branch — investigate before
-applying. Typical cause: a local commit was made on master instead
-of a feature branch.
+This checkout carries commits $ORIGIN_REF does not have, so
+git pull --ff-only cannot fix it. Typical cause: a local commit was made
+on $BRANCH instead of a branch of its own. Keep the commits on a branch of
+their own and put $BRANCH back on the trunk:
+
+  git -C $REPO_ROOT switch -c <branch> && git -C $REPO_ROOT branch -f $BRANCH $ORIGIN_SHA
 
 If you genuinely intend to run from this state, bypass with:
 

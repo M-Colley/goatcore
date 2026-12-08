@@ -25,7 +25,7 @@
 #   <remote> cannot be fetched                       -> REFUSE (GB-065), exit 1,
 #                                                       unless --offline
 #
-# usage: fresh-source.sh [--repo DIR] [--remote NAME] [--offline] [--quiet] [--release-tag TAG]
+# usage: fresh-source.sh [--repo DIR] [--remote NAME] [--offline] [--quiet] [--release-tag TAG [--release-only]]
 #   --offline   an islanded site: do not fetch; judge against the cached
 #               <remote>/main and say so. Also GOAT_DEPLOY_OFFLINE=1, which the
 #               rollback-ledger role records in the row it writes.
@@ -50,6 +50,9 @@
 # crates/goatbuilder/Cargo.toml must carry the version the tag names. The tag's
 # commit is what it prints, so a pinned trunk judges HEAD..tag, which is empty.
 # Any other checkout is judged as below, and a refusal names both.
+# --release-only asks only that question: a checkout that is not at or on top
+# of the tag exits 3 instead of being judged against main (ansible-preflight.sh
+# asks it for a checkout on main whose trunk commit is a release tag's).
 #
 # The trunk remote: --remote, else $GOAT_ANSIBLE_TRUNK_REMOTE, else the remote
 # whose URL is the source repository the checkout declares (repo.source in
@@ -66,7 +69,7 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO="$(cd "$HERE/../.." && pwd)"
-REMOTE=""; OFFLINE="${GOAT_DEPLOY_OFFLINE:-0}"; QUIET=0; TAG=""
+REMOTE=""; OFFLINE="${GOAT_DEPLOY_OFFLINE:-0}"; QUIET=0; TAG=""; RELEASE_ONLY=0
 while [ $# -gt 0 ]; do
   case "$1" in
     --repo|--remote|--release-tag)
@@ -80,11 +83,13 @@ while [ $# -gt 0 ]; do
     # goatbuilder passes --release-tag only to a script with this arm as
     # written (a line starting "--release-tag)"): keep its form.
     --release-tag) TAG="$2"; shift 2 ;;
-    -h|--help) sed -n '2,64p' "$0"; exit 0 ;;
+    --release-only) RELEASE_ONLY=1; shift ;;
+    -h|--help) sed -n '2,67p' "$0"; exit 0 ;;
     *) echo "fresh-source: unknown argument $1" >&2; exit 2 ;;
   esac
 done
 [ "$OFFLINE" = 1 ] || OFFLINE=0
+[ "$RELEASE_ONLY" = 0 ] || [ -n "$TAG" ] || { echo "fresh-source: --release-only needs --release-tag" >&2; exit 2; }
 PATHS=(ops/ansible ops/pins)
 # The site's own config under PATHS: what a goatlite and its federation write or
 # tell the reader to edit. On a release checkout these may differ from the tag;
@@ -290,6 +295,8 @@ EOF_CHANGED
     exit 0
   fi
 fi
+# Not at or on top of the tag (or the trunk is pinned): only the release was asked.
+[ "$RELEASE_ONLY" = 0 ] || exit 3
 
 # --- the trunk commit to judge against ------------------------------------------
 SHA=""

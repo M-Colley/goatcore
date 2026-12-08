@@ -5614,9 +5614,10 @@ entries:
     what: ops/scripts/ansible-preflight.sh refuses to run a play from a tree that differs from origin/main in a safety-critical path, or from a stale trunk; ansible reads role defaults from the working tree, so a stale tree templates stale pins.
     causes:
       - local main behind origin
+      - local main ahead of origin, a commit made on main instead of a branch of its own
       - a feature branch that touches group_vars or roles
     fixes:
-      - "git pull --ff-only origin main   (the message prints the exact command)"
+      - "behind: git pull --ff-only origin main; ahead (has diverged): git switch -c <branch> && git branch -f main origin/main   (the message prints the exact command)"
     read: docs/operations/goatnet-standup.md
     matches:
       - "ansible-preflight: REFUSE"
