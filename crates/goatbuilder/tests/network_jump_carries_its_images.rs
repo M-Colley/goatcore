@@ -12,7 +12,7 @@ use std::process::Command;
 const GROUPS: [&str; 2] = ["zagros_hosts", "zagros_network_jump_hosts"];
 
 /// SPIRE's two images and herd-connector as ops/pins/fleet-pins.yaml declares
-/// them (herd-connector, which has no public image, given one here), and a
+/// them (herd-connector, which has no fleet value, given one here), and a
 /// component no network-jump machine runs.
 const COMPONENTS: &str = "  spire:\n    owns_state: true\n    rollback: none\n    var: spire_server_image\n    fleet: ghcr.io/spiffe/spire-server:1.11.2@sha256:0ca091ecef5cbc19f2900a789f68ff5c00a31b056768468c6f2d4c3160a7f03c\n  spire-agent:\n    owns_state: true\n    rollback: none\n    coupled_with: [spire]\n    var: spire_agent_image\n    fleet: ghcr.io/spiffe/spire-agent:1.11.2@sha256:7561ee91bfe07812f335d5b9e564bbb2ab77ef601558898a23177f692db15fc1\n  herd-connector:\n    owns_state: false\n    rollback: pin-revert\n    var: herd_connector_image\n    fleet: registry.example.org/herd-connector:1.0.0@sha256:1111111111111111111111111111111111111111111111111111111111111111\n  zenoh-router:\n    owns_state: true\n    rollback: pin-revert\n    var: zenoh_router_image\n    deploy_playbook: zenoh-deploy.yml\n    fleet: ghcr.io/example/zenoh@sha256:f8c8076245e2938abdb1d5b8485103eab8d19c95d44bed299222efe6f4019f93\n";
 

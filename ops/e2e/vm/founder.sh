@@ -59,8 +59,9 @@
 # With --then network-jump a sixth VM (10.88.0.6) is a network-gear jump box (ADR 1131)
 # that joins the founder's site the same way: its NetBird group is NETWORK-JUMP alone,
 # which nothing reaches (ADR 1280), so join-node finishes it at its declared LAN address.
-# Its play and role are goatstuff's at the commit the jump box's VM type pins, and the
-# pause image stands in for the connector's, which has no public build.
+# Its play and role are goatstuff's at the stand-in commit the jump box's VM type pins,
+# and the pause image stands in for the connector: this leg has no console stub, and the
+# connector stops on the placeholder SPIFFE files and SSH key the leg puts there.
 # With --then simple-boundary a seventh VM (10.88.0.7) is a simple boundary (ADR 1253)
 # that joins the founder's site the same way, into its own SIMPLE-BOUNDARY group (ADR
 # 1275 2a). A goatlite's ACL has no such class, so the harness adds it as a person adds
@@ -1564,7 +1565,7 @@ EOF
   # the jump box's VM type pins, as an assembled tree has them.
   if [ -z "$STOPPED" ] && [ "$THEN" = network-jump ]; then
     NJG="$(printf '%s' "$NET" | tr '-' '_')_network_jump_hosts"
-    GS_REF="$(sed -n 's/^GOATSTUFF_REF=//p' "$HERE/types/network-jump.sh")"
+    GS_REF="$(sed -n 's/^STAND_IN_GOATSTUFF_REF=//p' "$HERE/types/network-jump.sh")"
     GS_IMAGE="$(sed -n 's/^STAND_IN_IMAGE="\(.*\)"$/\1/p' "$HERE/types/network-jump.sh")"
     case "$GS_REF:$GS_IMAGE" in [0-9a-f]*:*@sha256:*) ;; *) STOPPED="the pins of types/network-jump.sh (got '$GS_REF', '$GS_IMAGE')" ;; esac
     # The stand-in's digest is the registry's own for that tag, read from its API (the last
@@ -1576,7 +1577,7 @@ EOF
     [ -n "$STOPPED" ] || on_laptop "set -e; d=\$(mktemp -d); git init -q \$d; git -C \$d fetch -q --depth 1 https://github.com/usareur-af/goatstuff $GS_REF; git -C \$d -c advice.detachedHead=false checkout -q FETCH_HEAD; [ \"\$(git -C \$d rev-parse HEAD)\" = $GS_REF ]; cp \$d/ops/ansible/herd-connector-deploy.yml ~/goatcore/ops/ansible/; cp -R \$d/ops/ansible/roles/herd-connector ~/goatcore/ops/ansible/roles/; rm -rf \$d" || STOPPED="goatstuff's herd-connector play at $GS_REF"
     [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore/ops/ansible && printf '[$NJG]\n$NJ ansible_host=$NJ_ADDR ansible_user=$NJ_USER\n' > inventory/$NET-network-jump.ini && printf 'has_network_jump_node: true\n' >> group_vars/${NET}_hosts/zz-vm-founder.yml && mkdir -p group_vars/$NJG && printf 'site_id: $NET\nsite_dns_zone: $zone\nplatform_family: $NJ_FAMILY\nnetbird_version: \"$NB_VERSION\"\nherd_connector_enabled: true\nherd_connector_site: $NET\nherd_connector_console_ws_url: wss://herd.$NET.example.org/ws/gear-connector\n' > group_vars/$NJG/vars.yml" || STOPPED="declaring the network-jump machine"
     DECLS+=("the network-jump machine $NJ: the network-jump class at $NET in goatbuilder.yaml, has_network_jump_node for $NET, its line in inventory/$NET-network-jump.ini under [$NJG] at its LAN address $NJ_ADDR, and group_vars/$NJG with its site (site_id, which mesh-enroll-host.yml reads to give the NetBird client the goatnet's root), its zone (site_dns_zone, which phase 13's SPIRE agent reads with site_id for its trust domain), the NetBird client the run pins ($NB_VERSION), the $NJ_FAMILY family and the connector's values but its image, which is the pin table's (below)")
-    STAND_INS+=("the network-jump machine's connector: the pause image ($GS_IMAGE) stands in for herd-connector, which has no public build (ADR 1280 decision 5), so its registration with the console is not run; goatstuff's play and role at $GS_REF brought into the tree; stand-in SPIFFE files on the machine before phase 13, where none are there")
+    STAND_INS+=("the network-jump machine's connector: the pause image ($GS_IMAGE) stands in for herd-connector, since this leg has no console stub, so its registration with the console is not run; goatstuff's play and role at $GS_REF brought into the tree; stand-in SPIFFE files on the machine before phase 13, where none are there")
     # Phase 13's SPIRE agent play reads the goatnet's SPIRE images (spire_server_image,
     # spire_agent_image), which goatbuilder pins writes only into a member group's
     # pins.yml. So the jump group joins the goatnet's members in the goatlite's pin
@@ -1587,7 +1588,7 @@ EOF
     # herd_connector_image there, since vars.yml sorts after the generated pins.yml. The
     # stand-in image is the group's deviation of herd-connector in the pin sidecar instead,
     # naming what the goatnet resolves it to without it (over:, ADR 1256; GB-358).
-    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && python3 ops/e2e/vm/lite-pins-member-deviation.py herd-connector $NJG '$GS_IMAGE' 'VM harness network-jump leg: the pause image stands in for herd-connector, which has no public build (ADR 1280 decision 5).'" || STOPPED="the stand-in image as $NJG's deviation of herd-connector in lite-pins.yaml"
+    [ -n "$STOPPED" ] || on_laptop "cd ~/goatcore && python3 ops/e2e/vm/lite-pins-member-deviation.py herd-connector $NJG '$GS_IMAGE' 'VM harness network-jump leg: the pause image stands in for herd-connector; this leg has no console stub.'" || STOPPED="the stand-in image as $NJG's deviation of herd-connector in lite-pins.yaml"
     [ -n "$STOPPED" ] || sign_intent_script nj-sign-intent.py || STOPPED="the intent signer for $NET"
     [ -n "$STOPPED" ] || step nj-pins "goatbuilder -v --offline pins --yes && python3 ~/nj-sign-intent.py $NET && goatbuilder -v --offline pins --check && grep -q ^spire_server_image: ops/ansible/group_vars/$NJG/pins.yml && grep -q ^spire_agent_image: ops/ansible/group_vars/$NJG/pins.yml && grep -q ^herd_connector_image: ops/ansible/group_vars/$NJG/pins.yml" || STOPPED="the pins and the signed intent with $NJG"
     DECLS+=("the network-jump machine's group $NJG a member of the goatnet $NET in lite-pins.yaml, the stand-in image as its deviation of herd-connector there, its pins.yml (spire_server_image, spire_agent_image, herd_connector_image) and the goatnet's intent rendered by goatbuilder pins, and the intent signed again with the goatnet's CA")

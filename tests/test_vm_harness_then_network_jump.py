@@ -3,7 +3,7 @@
 
 Its group is NETWORK-JUMP alone, which nothing reaches (ADR 1280), so join-node finishes
 it at the LAN address its line in the type's inventory declares (GB-432). Its play and
-role are goatstuff's at the commit the jump box's VM type pins, and the pause image
+role are goatstuff's at the stand-in commit the jump box's VM type pins, and the pause image
 stands in for the connector's. Its SPIRE agent (phase 13) reads the goatnet's SPIRE
 images from the group's pins.yml, which goatbuilder pins writes only for a member group
 of the goatnet, so the group joins the goatnet's members first. Each piece is run here
@@ -145,7 +145,7 @@ class ThenNetworkJump(unittest.TestCase):
         p = self.run_lines(prelude, lines)
         self.assertEqual(p.returncode, 0, p.stderr)
         self.assertIn("STOPPED=\n", p.stdout, p.stdout)
-        ref = re.search(r"^GOATSTUFF_REF=([0-9a-f]{40})$", TYPE.read_text(), re.M).group(1)
+        ref = re.search(r"^STAND_IN_GOATSTUFF_REF=([0-9a-f]{40})$", TYPE.read_text(), re.M).group(1)
         image = re.search(r'^STAND_IN_IMAGE="(.*)"$', TYPE.read_text(), re.M).group(1)
         sent = p.stdout.split("\n")[0]
         with tempfile.TemporaryDirectory() as d:
@@ -167,7 +167,7 @@ class ThenNetworkJump(unittest.TestCase):
             self.assertEqual(v["site_dns_zone"], "zagros.lan")
             self.assertTrue(v["herd_connector_enabled"])
             self.assertEqual((Path(d) / "ops/ansible/group_vars/zagros_hosts/zz-vm-founder.yml").read_text(), "has_network_jump_node: true\n")
-        self.assertIn(ref, subprocess.run(["bash", "-c", f"sed -n 's/^GOATSTUFF_REF=//p' {TYPE}"], capture_output=True, text=True).stdout)
+        self.assertIn(ref, subprocess.run(["bash", "-c", f"sed -n 's/^STAND_IN_GOATSTUFF_REF=//p' {TYPE}"], capture_output=True, text=True).stdout)
 
     def test_the_stand_in_image_is_a_member_deviation_with_what_it_overrides(self):
         """The jump group is a member of the goatnet, so its connector image is a deviation
