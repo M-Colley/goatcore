@@ -64,6 +64,8 @@ The check stores no mailbox. The record is the `/email-ok` comment you wrote. A 
 
 The check looks forward only. It reads the commits a pull request adds, and of those only commits made after the check started. It does not read or change commits already merged, and a pull request that was already open is judged on what you push to it from now on.
 
+A fork that merges its upstream's releases answers only for its own commits. When a pull request there merges an upstream tag, the fork's workflow passes that tag's commit as `COMMITS_BASE`, and the check reads every commit between it and the head (`compare/<COMMITS_BASE>...<head>`, all pages) in place of the pull request's commit list. The workflow takes the tag from tags it fetches from upstream, never from the pull request.
+
 ## What this does not change
 
 Commits already pushed keep what they carry. The steps above apply to every commit you make from now on.

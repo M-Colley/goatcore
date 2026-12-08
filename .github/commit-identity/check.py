@@ -18,6 +18,14 @@ address GitHub itself writes, an address under a domain reserved for
 examples, or a line of allowed-addresses.txt beside this file. Every other
 address is a personal mailbox.
 
+A repository that merges another project's releases (a fork syncing its
+upstream) answers only for its own commits. Its workflow passes COMMITS_BASE,
+the commit of the upstream tag the pull request merges, chosen by the workflow
+from tags fetched from upstream; the check then reads the commits of
+compare/<COMMITS_BASE>...<head>, every page of them, instead of the pull
+request's commit list. COMMITS_BASE must be an ancestor of the head, or the
+check cannot decide.
+
 A personal mailbox is cleared in one of three ways:
 
   fixed         the commit no longer carries it (the author rewrote the branch)
@@ -328,18 +336,37 @@ def paged(path: str, token: str, limit: int = 1000) -> list:
     return out
 
 
+def commit_of(c: dict) -> Commit:
+    g = c.get("commit") or {}
+    ga, gc = g.get("author") or {}, g.get("committer") or {}
+    return Commit(sha=c["sha"],
+                  author_email=ga.get("email") or "", author_name=ga.get("name") or "",
+                  author_login=(c.get("author") or {}).get("login"),
+                  committer_email=gc.get("email") or "", committer_name=gc.get("name") or "",
+                  committer_login=(c.get("committer") or {}).get("login"),
+                  message=g.get("message") or "", committed_at=gc.get("date") or "")
+
+
 def read_commits(repo: str, pr: int, token: str) -> list[Commit]:
-    out = []
-    for c in paged(f"/repos/{repo}/pulls/{pr}/commits", token, limit=250):
-        g = c.get("commit") or {}
-        ga, gc = g.get("author") or {}, g.get("committer") or {}
-        out.append(Commit(sha=c["sha"],
-                          author_email=ga.get("email") or "", author_name=ga.get("name") or "",
-                          author_login=(c.get("author") or {}).get("login"),
-                          committer_email=gc.get("email") or "", committer_name=gc.get("name") or "",
-                          committer_login=(c.get("committer") or {}).get("login"),
-                          message=g.get("message") or "", committed_at=gc.get("date") or ""))
-    return out
+    return [commit_of(c) for c in paged(f"/repos/{repo}/pulls/{pr}/commits", token, limit=250)]
+
+
+def read_commits_over(repo: str, base: str, head: str, token: str) -> list[Commit]:
+    """Every commit of compare/<base>...<head>, all pages; base must be an ancestor of head."""
+    if not re.fullmatch(r"[0-9a-f]{40}", base):
+        raise ApiError("COMMITS_BASE is not a full commit sha")
+    out: list[Commit] = []
+    page = 1
+    while True:
+        cmp = api(f"/repos/{repo}/compare/{base}...{head}?per_page=100&page={page}", token) or {}
+        if cmp.get("status") not in ("ahead", "identical"):
+            raise ApiError(f"COMMITS_BASE {base[:12]} is not an ancestor of {head[:12]} "
+                           f"(compare status {cmp.get('status')!r})")
+        chunk = cmp.get("commits") or []
+        out.extend(commit_of(c) for c in chunk)
+        if not chunk or len(out) >= int(cmp.get("total_commits") or 0):
+            return out
+        page += 1
 
 
 def own_ack_in(comments: list[dict], login: str) -> bool:
@@ -430,7 +457,12 @@ def main() -> int:
         else:
             since_file = Path(__file__).with_name("effective-from.txt")
             effective = load_effective_from(since_file.read_text()) if since_file.exists() else ""
-            findings = findings_of(read_commits(repo, pr_number, token), allowed, effective)
+            over = os.environ.get("COMMITS_BASE", "").strip()
+            commits = (read_commits_over(repo, over, head_sha, token) if over
+                       else read_commits(repo, pr_number, token))
+            if over:
+                print(f"commit-identity: reading the {len(commits)} commits over {over[:12]} (COMMITS_BASE)")
+            findings = findings_of(commits, allowed, effective)
 
         comments = paged(f"/repos/{repo}/issues/{pr_number}/comments", token, limit=1000)
         overridden = False

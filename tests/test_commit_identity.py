@@ -1,5 +1,6 @@
 """Tests for .github/commit-identity/check.py (ADR 1276)."""
 import importlib.util
+import re
 import sys
 from pathlib import Path
 
@@ -346,3 +347,87 @@ def test_summary_counts_only_where_a_member_applies():
     assert audit.summary(rows).splitlines() == [
         "public (1): identity 1/1, leak 1/1, secrets 1/1, license 1/1",
         "private (1): identity 1/1, leak n/a, secrets 0/1, license n/a"]
+
+
+# ---- COMMITS_BASE: a fork answers for the commits over the upstream tag it merges
+
+
+def _api_commit(n, email=NOREPLY):
+    return {"sha": f"{n:040x}", "author": {"login": "octocat"}, "committer": {"login": "web-flow"},
+            "commit": {"author": {"email": email, "name": "Octo Cat", "date": "2026-12-08T00:00:00Z"},
+                       "committer": {"email": A("noreply at github.com"), "name": "GitHub",
+                                     "date": "2026-12-08T00:00:00Z"},
+                       "message": f"commit {n}\n"}}
+
+
+def _compare_api(total, status="ahead", personal_at=None):
+    """A stand-in for api() serving compare pages of `total` commits; records the paths asked."""
+    asked = []
+    commits = [_api_commit(n, PERSONAL if n == personal_at else NOREPLY) for n in range(total)]
+
+    def api(path, token, method="GET", body=None):
+        asked.append(path)
+        assert "/pulls/" not in path, "the pull request's commit list must not be read"
+        page = int(re.search(r"[?&]page=(\d+)", path).group(1))
+        return {"status": status, "total_commits": total, "commits": commits[(page - 1) * 100:page * 100]}
+    return api, asked
+
+
+def test_commits_over_a_base_read_every_page_past_250(monkeypatch):
+    api, asked = _compare_api(304, personal_at=290)
+    monkeypatch.setattr(ci, "api", api)
+    got = ci.read_commits_over("o/r", "b" * 40, "c" * 40, "t")
+    assert len(got) == 304 and len({c.sha for c in got}) == 304
+    assert len(asked) == 4 and all("/compare/" + "b" * 40 + "..." + "c" * 40 in p for p in asked)
+    found = ci.findings_of(got)
+    assert [f.sha for f in found] == [f"{290:040x}"]
+
+
+def test_commits_over_a_base_that_is_not_an_ancestor_cannot_decide(monkeypatch):
+    api, _ = _compare_api(3, status="diverged")
+    monkeypatch.setattr(ci, "api", api)
+    try:
+        ci.read_commits_over("o/r", "b" * 40, "c" * 40, "t")
+    except ci.ApiError as e:
+        assert "not an ancestor" in str(e)
+    else:
+        raise AssertionError("a diverged base must not decide")
+
+
+def test_commits_base_must_be_a_full_sha(monkeypatch):
+    api, asked = _compare_api(3)
+    monkeypatch.setattr(ci, "api", api)
+    for bad in ("v0.85.0", "b" * 12, "../pulls/1"):
+        try:
+            ci.read_commits_over("o/r", bad, "c" * 40, "t")
+        except ci.ApiError:
+            pass
+        else:
+            raise AssertionError(f"{bad!r} accepted")
+    assert asked == []
+
+
+def test_main_reads_over_commits_base_instead_of_the_pull_request(monkeypatch, tmp_path):
+    api_cmp, asked = _compare_api(260, personal_at=255)
+    posted = []
+
+    def api(path, token, method="GET", body=None):
+        if path.endswith("/pulls/7"):
+            return {"head": {"sha": "c" * 40}, "base": {"ref": "main"},
+                    "user": {"login": "octocat", "id": 1, "type": "User"}}
+        if "/compare/" in path:
+            return api_cmp(path, token)
+        if "/comments" in path and method == "GET":
+            return []
+        posted.append((method, path, body))
+        return {}
+    monkeypatch.setattr(ci, "api", api)
+    monkeypatch.setattr(ci, "read_registry", lambda org, token: {})
+    monkeypatch.setattr(ci, "acknowledged_elsewhere", lambda *a: False)
+    for k, v in {"GITHUB_TOKEN": "t", "GITHUB_REPOSITORY": "o/r", "PR_NUMBER": "7", "EVENT_NAME": "pull_request_target",
+                 "COMMITS_BASE": "b" * 40, "GITHUB_STEP_SUMMARY": str(tmp_path / "s")}.items():
+        monkeypatch.setenv(k, v)
+    assert ci.main() == 0
+    status = [b for m, p, b in posted if "/statuses/" in p]
+    assert status and status[0]["state"] == "failure"
+    assert len(asked) == 3

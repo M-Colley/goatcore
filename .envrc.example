@@ -804,6 +804,9 @@ export COLLAB_KANIDM_URL=""
 # ops/onboard-runner/collab.go
 export COLLAB_SIGNIN_URL=""
 
+# .github/commit-identity/check.py
+export COMMITS_BASE=""
+
 # ops/ansible/compliance-proxy-deploy.yml
 export COMPLIANCE_FUNCTION_URL_HOST=""
 
