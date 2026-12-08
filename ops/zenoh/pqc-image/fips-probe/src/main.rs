@@ -9,29 +9,43 @@
 //!   client still gets X25519MLKEM768; the router's client against an
 //!   unchanged router gets X25519MLKEM768 after one HelloRetryRequest; a
 //!   classical ring client gets P-256.
-//! - `fips-probe --connect <host:port> <sni> <ca.pem>`: dials a live router
-//!   listener (the smoke-booted zenohd) as a FIPS client offering
-//!   SecP256r1MLKEM768 first and asserts it negotiates, fips=true; then
-//!   asserts an X25519MLKEM768-first client still gets X25519MLKEM768.
-//! - `fips-probe --serve <port> <cert.pem> <key.pem>`: serves one handshake
-//!   accepting every FIPS group, so the group negotiated is the dialling
-//!   client's first offer; the smoke points the booted zenohd's outbound
-//!   `connect` endpoint here and the probe asserts SecP256r1MLKEM768,
-//!   fips=true, with no HelloRetryRequest.
+//! - `fips-probe --connect <host:port> <sni> <ca.pem> <client.pem> <client.key>`:
+//!   dials a live mutual-TLS router listener (the smoke-booted zenohd, or an
+//!   edge's partner-facing listener) and checks ADR 1302 decision 10 parts 2
+//!   and 3 and ADR 1305 decision 7: an approved handshake (TLS 1.3,
+//!   TLS_AES_256_GCM_SHA384, P-256, client certificate) is accepted; a
+//!   ChaCha20-only offer (TLS 1.3 and TLS 1.2), an X25519-only offer and a
+//!   handshake with no client certificate are refused, each with the alert
+//!   the router sent; a FIPS client offering SecP256r1MLKEM768 first ends on
+//!   it, fips=true; an X25519MLKEM768-first client still ends on
+//!   X25519MLKEM768 (ADR 1305 decision 5 step 3 is not built).
+//! - `fips-probe --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem>`:
+//!   serves one handshake accepting every FIPS group and requiring a client
+//!   certificate that chains to <ca.pem>, so the group negotiated is the
+//!   dialling client's first offer; the smoke points the booted zenohd's
+//!   outbound `connect` endpoint here and the probe checks that it presented
+//!   <expect-client.pem> (its `connect_certificate`) and negotiated
+//!   SecP256r1MLKEM768, fips=true, with no HelloRetryRequest.
+//!
+//! The two live modes print one line per check in the shared probe format
+//! (`PASS  <part>: <what> (<evidence>)` or `FAIL  <part>: <what>`), then
+//! `fips-probe <mode>: every part passed` or `... N part(s) failed`, and exit
+//! 0 only when every part passed, 1 on a failed part, 2 on bad arguments.
 //!
 //! Every assertion is the empirical form of a claim in
 //! docs/design/zenoh-pqc-tls.md §5 and docs/design/validated-encryption-every-hop.md
 //! §7 (ADR 1305); a failure fails the image build or the smoke (fail-closed).
 
-use std::io::Write;
+use std::io::{ErrorKind, Write};
 use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
-use rustls::crypto::aws_lc_rs::{kx_group, ALL_KX_GROUPS};
+use rustls::crypto::aws_lc_rs::{cipher_suite, kx_group, ALL_KX_GROUPS};
 use rustls::crypto::CryptoProvider;
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName};
+use rustls::server::WebPkiClientVerifier;
 use rustls::{
     ClientConfig, ClientConnection, HandshakeKind, RootCertStore, ServerConfig, ServerConnection,
 };
@@ -77,14 +91,15 @@ fn kx_names(provider: &CryptoProvider) -> Vec<String> {
 struct Negotiated {
     group: String,
     group_fips: bool,
+    suite: String,
     kind: Option<HandshakeKind>,
 }
 
 impl Negotiated {
     fn line(&self) -> String {
         format!(
-            "{} fips={} handshake={:?}",
-            self.group, self.group_fips, self.kind
+            "{} fips={} suite={} handshake={:?}",
+            self.group, self.group_fips, self.suite, self.kind
         )
     }
 }
@@ -94,7 +109,99 @@ fn negotiated(common: &rustls::CommonState) -> Negotiated {
     Negotiated {
         group: g.map_or_else(|| "none".to_string(), |g| format!("{:?}", g.name())),
         group_fips: g.is_some_and(|g| g.fips()),
+        suite: common
+            .negotiated_cipher_suite()
+            .map_or_else(|| "none".to_string(), |s| format!("{:?}", s.suite())),
         kind: common.handshake_kind(),
+    }
+}
+
+/// One line per check in the shared probe format; counts the failures.
+#[derive(Default)]
+struct Report {
+    failed: usize,
+}
+
+impl Report {
+    fn check(&mut self, ok: bool, part: &str, what: &str, evidence: &str) {
+        if ok {
+            println!("PASS  {part}: {what} ({evidence})");
+        } else {
+            self.failed += 1;
+            println!("FAIL  {part}: {what} ({evidence})");
+        }
+    }
+
+    fn finish(self, probe: &str) -> ! {
+        if self.failed == 0 {
+            println!("{probe}: every part passed");
+            std::process::exit(0);
+        }
+        println!("{probe}: {} part(s) failed", self.failed);
+        std::process::exit(1);
+    }
+}
+
+/// The alert a refused handshake ended on, as the shared format writes it
+/// (`alert handshake failure, 40`).
+fn tls_error(e: &rustls::Error) -> String {
+    match e {
+        rustls::Error::AlertReceived(a) => {
+            let name = format!("{a:?}");
+            let mut words = String::new();
+            for (i, c) in name.chars().enumerate() {
+                if c.is_ascii_uppercase() && i > 0 {
+                    words.push(' ');
+                }
+                words.push(c.to_ascii_lowercase());
+            }
+            format!("alert {words}, {}", u8::from(*a))
+        }
+        other => format!("{other}"),
+    }
+}
+
+/// Dial `addr` and drive a client handshake, returning what it settled or
+/// why it ended. A TLS 1.3 server that refuses the client's certificate
+/// sends its alert after the client's Finished, so the client reads for two
+/// seconds after its handshake ends: an alert there is a refusal, silence is
+/// an accepted handshake (zenohd waits for the client's first frame).
+fn attempt(cfg: ClientConfig, sni: &str, addr: &str) -> Result<Negotiated, String> {
+    let server_name = ServerName::try_from(sni.to_string()).map_err(|e| format!("sni: {e}"))?;
+    let mut conn = ClientConnection::new(Arc::new(cfg), server_name).map_err(|e| tls_error(&e))?;
+    let mut sock = TcpStream::connect(addr).map_err(|e| format!("connect {addr}: {e}"))?;
+    sock.set_read_timeout(Some(Duration::from_secs(10)))
+        .map_err(|e| format!("socket: {e}"))?;
+    while conn.is_handshaking() {
+        if conn.wants_write() {
+            conn.write_tls(&mut sock)
+                .map_err(|e| format!("write: {e}"))?;
+        }
+        if conn.wants_read() {
+            if conn.read_tls(&mut sock).map_err(|e| format!("read: {e}"))? == 0 {
+                return Err("connection closed during the handshake".into());
+            }
+            conn.process_new_packets().map_err(|e| tls_error(&e))?;
+        }
+    }
+    while conn.wants_write() {
+        conn.write_tls(&mut sock)
+            .map_err(|e| format!("write: {e}"))?;
+    }
+    sock.flush().map_err(|e| format!("flush: {e}"))?;
+    sock.set_read_timeout(Some(Duration::from_secs(2)))
+        .map_err(|e| format!("socket: {e}"))?;
+    loop {
+        match conn.read_tls(&mut sock) {
+            Ok(0) => return Err("connection closed after the handshake, with no alert".into()),
+            Ok(_) => {
+                conn.process_new_packets().map_err(|e| tls_error(&e))?;
+            }
+            Err(e) if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) => {
+                return Ok(negotiated(&conn));
+            }
+            Err(e) => return Err(format!("read after the handshake: {e}")),
+        }
     }
 }
 
@@ -170,6 +277,13 @@ fn client_config(provider: CryptoProvider, roots: RootCertStore) -> ClientConfig
         .with_no_client_auth()
 }
 
+fn certs_from_pem(path: &str) -> Vec<CertificateDer<'static>> {
+    CertificateDer::pem_file_iter(path)
+        .unwrap_or_else(|e| panic!("read {path}: {e}"))
+        .map(|c| c.expect("parse cert pem"))
+        .collect()
+}
+
 fn roots_from_pem(path: &str) -> RootCertStore {
     let pem = std::fs::read(path).expect("read ca pem");
     let mut roots = RootCertStore::empty();
@@ -221,85 +335,223 @@ fn main() {
     );
 
     match args.get(1).map(String::as_str) {
-        Some("--connect") if args.len() >= 4 => {
-            connect(&args[2], &args[3], args.get(4).map(String::as_str))
+        Some("--connect") if args.len() == 7 => {
+            connect(&args[2], &args[3], &args[4], &args[5], &args[6])
         }
-        Some("--serve") if args.len() >= 5 => serve(&args[2], &args[3], &args[4]),
-        Some(other) => panic!("unknown mode {other}; see Cargo.toml for the modes"),
+        Some("--serve") if args.len() == 7 => {
+            serve(&args[2], &args[3], &args[4], &args[5], &args[6])
+        }
+        Some(_) => {
+            eprintln!("usage: fips-probe [--connect <host:port> <sni> <ca.pem> <client.pem> <client.key> | --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem>]");
+            std::process::exit(2);
+        }
         None => loopback_suite(),
     }
 }
 
-/// Live mode, hop 4 (program to router): dial a running router's TLS
-/// listener as a FIPS-mode client offering SecP256r1MLKEM768 first, then as
-/// one offering X25519MLKEM768 first (today's clients, still accepted).
-fn connect(addr: &str, sni: &str, ca: Option<&str>) {
-    let roots = ca.map_or_else(RootCertStore::empty, roots_from_pem);
-
-    let cfg = client_config(router_provider(), roots.clone());
-    assert!(cfg.fips(), "client config must be fips");
-    let mut sock = TcpStream::connect(addr).expect("connect");
-    let n = client_handshake(Arc::new(cfg), sni, &mut sock);
-    println!(
-        "negotiated against {addr} (SecP256r1MLKEM768-first client): {}",
-        n.line()
-    );
-    assert_eq!(
-        n.group, P256_MLKEM,
-        "the router must accept SecP256r1MLKEM768"
-    );
-    assert!(n.group_fips, "the negotiated group must be fips");
-
-    let old = client_config(x25519_first_provider(), roots);
-    let mut sock = TcpStream::connect(addr).expect("connect");
-    let o = client_handshake(Arc::new(old), sni, &mut sock);
-    println!(
-        "negotiated against {addr} (X25519MLKEM768-first client): {}",
-        o.line()
-    );
-    assert_eq!(
-        o.group, X25519_MLKEM,
-        "the router must still accept X25519MLKEM768"
-    );
-
-    println!("fips-probe: router {addr} accepts {P256_MLKEM} fips=true from a FIPS client offering it first; X25519MLKEM768 still accepted");
+/// A client with the given provider, TLS versions and, if any, a client
+/// certificate.
+fn probe_client(
+    provider: CryptoProvider,
+    versions: &[&'static rustls::SupportedProtocolVersion],
+    roots: &RootCertStore,
+    identity: Option<(&[CertificateDer<'static>], &PrivateKeyDer<'static>)>,
+) -> ClientConfig {
+    let b = ClientConfig::builder_with_provider(Arc::new(provider))
+        .with_protocol_versions(versions)
+        .expect("protocol versions")
+        .with_root_certificates(roots.clone());
+    match identity {
+        Some((certs, key)) => b
+            .with_client_auth_cert(certs.to_vec(), key.clone_key())
+            .expect("client certificate"),
+        None => b.with_no_client_auth(),
+    }
 }
 
-/// Live mode, hop 5 (router to router): serve one TLS handshake on `port`
-/// with every FIPS group accepted, so the negotiated group is the dialling
-/// client's first offer, and assert it is SecP256r1MLKEM768 with no
-/// HelloRetryRequest (the client sent its key share for it first). The smoke
-/// points the booted router's outbound `connect` endpoint here.
-fn serve(port: &str, cert_pem: &str, key_pem: &str) {
-    let certs: Vec<CertificateDer<'static>> = CertificateDer::pem_file_iter(cert_pem)
-        .expect("read cert pem")
-        .map(|c| c.expect("parse cert pem"))
-        .collect();
+/// Live mode, hops 4 and 6 (program to router, partner to edge router):
+/// dial a running mutual-TLS router listener with each client of ADR 1302
+/// decision 10 and ADR 1305 decision 7.
+fn connect(addr: &str, sni: &str, ca: &str, client_pem: &str, client_key: &str) -> ! {
+    let roots = roots_from_pem(ca);
+    let certs = certs_from_pem(client_pem);
+    let key = PrivateKeyDer::from_pem_file(client_key).expect("read client key pem");
+    let id = Some((certs.as_slice(), &key));
+    let tls13: &[&'static rustls::SupportedProtocolVersion] = &[&rustls::version::TLS13];
+    let mut r = Report::default();
+
+    // approved: the classical approved handshake, in the module, mutual.
+    let mut p = rustls::crypto::default_fips_provider();
+    p.kx_groups = vec![kx_group::SECP256R1];
+    p.cipher_suites = vec![cipher_suite::TLS13_AES_256_GCM_SHA384];
+    let cfg = probe_client(p, tls13, &roots, id);
+    assert!(cfg.fips(), "the approved client config must be fips");
+    match attempt(cfg, sni, addr) {
+        Ok(n) => r.check(
+            n.group == "secp256r1" && n.suite == "TLS13_AES_256_GCM_SHA384",
+            "approved",
+            "TLS 1.3, TLS_AES_256_GCM_SHA384, P-256, client certificate, server certificate verified",
+            &n.line(),
+        ),
+        Err(e) => r.check(false, "approved", "TLS 1.3, TLS_AES_256_GCM_SHA384, P-256, client certificate", &e),
+    }
+
+    // refused: offers the router must turn away. The clients are ring's, not
+    // the module's: a FIPS configuration cannot offer these at all.
+    let ring = rustls::crypto::ring::default_provider;
+    let mut chacha13 = ring();
+    chacha13.cipher_suites =
+        vec![rustls::crypto::ring::cipher_suite::TLS13_CHACHA20_POLY1305_SHA256];
+    let mut chacha12 = ring();
+    chacha12.cipher_suites =
+        vec![rustls::crypto::ring::cipher_suite::TLS_ECDHE_ECDSA_WITH_CHACHA20_POLY1305_SHA256];
+    let mut x25519 = ring();
+    x25519.kx_groups = vec![rustls::crypto::ring::kx_group::X25519];
+    let refusals = [
+        (
+            "TLS 1.3 ChaCha20 only",
+            probe_client(chacha13, tls13, &roots, id),
+        ),
+        (
+            "TLS 1.2 ChaCha20 only",
+            probe_client(chacha12, &[&rustls::version::TLS12], &roots, id),
+        ),
+        ("X25519 only", probe_client(x25519, tls13, &roots, id)),
+        (
+            "no client certificate",
+            probe_client(router_provider(), tls13, &roots, None),
+        ),
+    ];
+    for (what, cfg) in refusals {
+        match attempt(cfg, sni, addr) {
+            Ok(n) => r.check(false, "refused", what, &format!("accepted: {}", n.line())),
+            Err(e) => r.check(e.starts_with("alert "), "refused", what, &e),
+        }
+    }
+
+    // group: SecP256r1MLKEM768 from a FIPS client offering it first.
+    let cfg = probe_client(router_provider(), tls13, &roots, id);
+    assert!(cfg.fips(), "the group client config must be fips");
+    match attempt(cfg, sni, addr) {
+        Ok(n) => r.check(
+            n.group == P256_MLKEM && n.group_fips,
+            "group",
+            "a FIPS client offering SecP256r1MLKEM768 first ends on it",
+            &n.line(),
+        ),
+        Err(e) => r.check(
+            false,
+            "group",
+            "a FIPS client offering SecP256r1MLKEM768 first ends on it",
+            &e,
+        ),
+    }
+    // Until ADR 1305 decision 5 step 3, a client offering X25519MLKEM768
+    // first (today's clients) is still accepted.
+    let cfg = probe_client(x25519_first_provider(), tls13, &roots, id);
+    match attempt(cfg, sni, addr) {
+        Ok(n) => r.check(
+            n.group == X25519_MLKEM,
+            "group",
+            "a client offering X25519MLKEM768 first still ends on it (step 3 not built)",
+            &n.line(),
+        ),
+        Err(e) => r.check(
+            false,
+            "group",
+            "a client offering X25519MLKEM768 first still ends on it",
+            &e,
+        ),
+    }
+
+    r.finish("fips-probe --connect")
+}
+
+/// Live mode, hop 5 (router to router): serve one mutual-TLS handshake on
+/// `port` with every FIPS group accepted, so the negotiated group is the
+/// dialling client's first offer. The smoke points the booted router's
+/// outbound `connect` endpoint here: the router must present
+/// `expect_client_pem` (its `connect_certificate`, chaining to `ca`) and
+/// offer SecP256r1MLKEM768 first, with no HelloRetryRequest.
+fn serve(port: &str, chain_path: &str, key_pem: &str, ca: &str, expect_client_pem: &str) -> ! {
+    let certs = certs_from_pem(chain_path);
     let key = PrivateKeyDer::from_pem_file(key_pem).expect("read key pem");
-    let cfg = server_config(accept_all_fips_provider(), &certs, &key);
+    let expected = certs_from_pem(expect_client_pem);
+    let provider = Arc::new(accept_all_fips_provider());
+    let verifier =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(roots_from_pem(ca)), provider.clone())
+            .build()
+            .expect("client verifier");
+    let cfg = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(certs, key)
+        .expect("server certificate");
     assert!(cfg.fips(), "server config must be fips");
 
     let listener = TcpListener::bind(format!("0.0.0.0:{port}")).expect("bind");
     println!("serving one handshake on :{port}");
     std::thread::spawn(|| {
         std::thread::sleep(Duration::from_secs(60));
-        eprintln!("fips-probe: no client handshake within 60 s");
-        std::process::exit(2);
+        println!("FAIL  approved: the dialling router made no handshake within 60 s");
+        println!("fips-probe --serve: 1 part(s) failed");
+        std::process::exit(1);
     });
     let (mut sock, peer) = listener.accept().expect("accept");
-    let n = server_handshake(Arc::new(cfg), &mut sock);
-    println!("negotiated with client {peer}: {}", n.line());
-    assert_eq!(
-        n.group, P256_MLKEM,
-        "the dialling router must offer SecP256r1MLKEM768 first"
+    let mut conn = ServerConnection::new(Arc::new(cfg)).unwrap();
+    let mut r = Report::default();
+    let mut ended = None;
+    while conn.is_handshaking() && ended.is_none() {
+        if conn.wants_read() {
+            match conn.read_tls(&mut sock) {
+                Ok(0) => ended = Some("connection closed during the handshake".to_string()),
+                Ok(_) => {
+                    if let Err(e) = conn.process_new_packets() {
+                        ended = Some(tls_error(&e));
+                    }
+                }
+                Err(e) => ended = Some(format!("read: {e}")),
+            }
+        }
+        while conn.wants_write() {
+            if let Err(e) = conn.write_tls(&mut sock) {
+                ended = Some(format!("write: {e}"));
+                break;
+            }
+        }
+    }
+    if let Some(e) = ended {
+        r.check(
+            false,
+            "approved",
+            &format!("mutual handshake with the dialling router {peer}"),
+            &e,
+        );
+        r.finish("fips-probe --serve");
+    }
+    let n = negotiated(&conn);
+    let presented = conn
+        .peer_certificates()
+        .map(<[_]>::to_vec)
+        .unwrap_or_default();
+    r.check(
+        !presented.is_empty() && presented.first() == expected.first(),
+        "approved",
+        "the dialling router presents its connect_certificate, verified against the CA",
+        &format!(
+            "{} certificate(s) from {peer}; {}",
+            presented.len(),
+            n.line()
+        ),
     );
-    assert!(n.group_fips, "the negotiated group must be fips");
-    assert_eq!(
-        n.kind,
-        Some(HandshakeKind::Full),
-        "the client's first key share must be SecP256r1MLKEM768"
+    r.check(
+        n.group == P256_MLKEM && n.group_fips && n.kind == Some(HandshakeKind::Full),
+        "group",
+        "the dialling router offers SecP256r1MLKEM768 first, no HelloRetryRequest",
+        &n.line(),
     );
-    println!("fips-probe: outbound client {peer} offers {P256_MLKEM} first; negotiated fips=true, no HelloRetryRequest");
+    r.finish("fips-probe --serve")
 }
 
 /// Loopback suite: the router provider against each client the fleet holds

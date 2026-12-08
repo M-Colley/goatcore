@@ -94,12 +94,19 @@ Differences vs the non-FIPS image, all forced by the module:
 build (loopback): the module enters FIPS mode; the router's provider offers
 SecP256r1MLKEM768 first, `fips=true`; router to router negotiates it with no
 HelloRetryRequest; X25519MLKEM768-first and classical ring clients still
-connect. In the CI smoke ([`smoke-fips.sh`](smoke-fips.sh)) against the
-booted router: `--connect`, a FIPS client offering SecP256r1MLKEM768 first,
-must negotiate it (and an X25519MLKEM768-first client must still get
-X25519MLKEM768); `--serve` takes the router's own outbound handshake through
-its `connect` endpoint and must see SecP256r1MLKEM768 offered first. A build
-that cannot prove these does not publish.
+connect. In the CI smoke ([`smoke-fips.sh`](smoke-fips.sh)) the router boots
+with a listener that requires a client certificate and an outbound `connect`
+that presents its own, the shape the `goat-zenoh` and `goat-zenoh-edge` roles
+render. `--connect` dials the listener: an approved handshake (TLS 1.3,
+TLS_AES_256_GCM_SHA384, P-256, client certificate) must be accepted; a
+ChaCha20-only offer (TLS 1.3 and TLS 1.2), an X25519-only offer and a
+handshake with no client certificate must be refused with an alert; a FIPS
+client offering SecP256r1MLKEM768 first must negotiate it (and an
+X25519MLKEM768-first client must still get X25519MLKEM768). `--serve` takes
+the router's own outbound handshake through its `connect` endpoint, requires
+the router's client certificate and must see SecP256r1MLKEM768 offered
+first. Both print the shared probe format, one PASS or FAIL line per check.
+A build that cannot prove these does not publish.
 
 ## Bench harness
 

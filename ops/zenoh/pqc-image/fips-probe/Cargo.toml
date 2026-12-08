@@ -12,11 +12,15 @@ edition = "2021"
 #                                   negotiates it router<->router; X25519MLKEM768
 #                                   and classical ring clients still connect.
 #
-#   fips-probe --connect <host:port> <sni> <ca.pem>
-#                                   a live router listener negotiates
-#                                   SecP256r1MLKEM768 with a FIPS client.
-#   fips-probe --serve <port> <cert.pem> <key.pem>
-#                                   a dialling router offers it first.
+#   fips-probe --connect <host:port> <sni> <ca.pem> <client.pem> <client.key>
+#                                   a live mutual-TLS router listener accepts
+#                                   an approved handshake, refuses ChaCha20,
+#                                   X25519 and certificate-less handshakes,
+#                                   and negotiates SecP256r1MLKEM768 with a
+#                                   FIPS client.
+#   fips-probe --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem>
+#                                   a dialling router presents its client
+#                                   certificate and offers it first.
 #
 # The probe links the module zenohd links: aws-lc-fips-sys =0.13.11 (AWS-LC
 # FIPS 3.1.0, CMVP certificates 5298 dynamic / 5314 static, ML-KEM-512/768/1024
@@ -30,7 +34,7 @@ edition = "2021"
 [workspace]
 
 [dependencies]
-rustls = { version = "=0.23.43", default-features = false, features = ["std", "fips", "prefer-post-quantum", "ring", "logging"] }
+rustls = { version = "=0.23.43", default-features = false, features = ["std", "fips", "prefer-post-quantum", "ring", "logging", "tls12"] }
 aws-lc-rs = { version = "=1.17.1", features = ["fips"] }
 aws-lc-fips-sys = "=0.13.11"
 rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }

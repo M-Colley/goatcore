@@ -208,9 +208,11 @@ EXPOSE 7447
 ENTRYPOINT ["/zenohd"]
 
 # Sidecar stage for CI (and operators): the probe with the same FIPS libs, to
-# assert a LIVE listener negotiates SecP256r1MLKEM768 (and, with --serve, that
-# the router's outbound client offers it first).
-#   docker run --network host <img-probe> --connect 127.0.0.1:7447 <sni> <ca.pem>
+# check a LIVE mutual-TLS listener (approved handshake accepted, ChaCha20,
+# X25519 and certificate-less handshakes refused, SecP256r1MLKEM768
+# negotiated) and, with --serve, that the router's outbound client presents
+# its certificate and offers SecP256r1MLKEM768 first.
+#   docker run --network host <img-probe> --connect 127.0.0.1:7447 <sni> <ca.pem> <client.pem> <client.key>
 FROM debian:bookworm-slim AS probe
 COPY --from=builder /out/fips-libs/ /usr/local/lib/
 RUN ldconfig
