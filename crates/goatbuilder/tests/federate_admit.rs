@@ -265,9 +265,30 @@ fn without_a_terminal_deploy_names_the_admission_digest_and_refuses() {
     assert!(review.contains(&carry_on), "{review}");
     assert!(!w.root.path().join("core/config.json5").exists(), "nothing on the core changed");
 
-    // The command it named carries on: admitted, then 11 to 13.
-    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--approve-admission", &digest]);
+    // --review-in-pr after it stages the same admission again and names the same digest.
+    let (out, _) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--review-in-pr"]);
     assert!(out.status.success(), "{}", says(&out));
+    let reviewed = std::fs::read_to_string(w.work.join("admission/review.md")).unwrap();
+    assert!(reviewed.contains(&carry_on), "{reviewed}");
+
+    // What the refusal and the review staged under <work>/admission/ is not
+    // what the plan was made from (C4 round 3, O24): the command it named
+    // passes the plan's recheck with no second plan, admits, and runs 11 to 13.
+    assert_eq!(plan_hash(&w), plan, "plan.json is the one approved");
+    let fix = fixes.iter().find(|f| f.contains(&carry_on)).unwrap();
+    let named: Vec<&str> = fix
+        .split("goatbuilder federate ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    let (out, v) = w.run(&named);
+    assert!(out.status.success(), "{}", says(&out));
+    assert!(
+        rows(&v, "recheck").iter().any(|d| d.contains("no input changed")),
+        "{}",
+        says(&out)
+    );
     assert_eq!(phases_run(&v), [10, 11, 12, 13], "{}", says(&out));
     assert!(w.root.path().join("core/config.json5").exists());
 }
@@ -282,6 +303,13 @@ fn with_no_confirm_phase_10_stops_for_the_admission_by_hand() {
     assert_eq!(phases_run(&v), [10]);
     assert!(
         rows(&v, "note").iter().any(|d| d.contains("OPERATOR STEP")),
+        "{}",
+        says(&out)
+    );
+    // Without a terminal the command that carries on needs --yes too (GB-008).
+    assert!(
+        rows(&v, "note").iter().any(|d| d.starts_with("the command that carries on: goatbuilder federate deploy hello-ally")
+            && d.ends_with(&format!("--approve-plan {plan} --from 11 --yes"))),
         "{}",
         says(&out)
     );

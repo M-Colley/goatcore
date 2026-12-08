@@ -18,7 +18,7 @@
 //! The plan reads; it changes nothing on any host. Its only writes are under
 //! `<work>`: `plan.json` and phase 1's result files.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use anyhow::Result;
@@ -1517,7 +1517,13 @@ pub fn changed_sections(a: &Plan, b: &Plan) -> Vec<String> {
     let mut out: Vec<String> = SECTIONS
         .iter()
         .filter(|s| va[**s] != vb[**s])
-        .map(|s| s.to_string())
+        .map(|s| match *s {
+            // The inputs section is read from the process environment as well
+            // as the deployment: name each input that moved, so the person
+            // sees which variable or declaration differs from the plan's.
+            "inputs" => format!("inputs ({})", input_changes(&a.inputs, &b.inputs).join("; ")),
+            _ => s.to_string(),
+        })
         .collect();
     for k in [
         "peering",
@@ -1533,6 +1539,29 @@ pub fn changed_sections(a: &Plan, b: &Plan) -> Vec<String> {
         }
     }
     out
+}
+
+/// Each input whose value or source differs between the plan (`was`) and
+/// now, as `NAME: <value> from <source> in the plan, now <value> from <source>`.
+pub fn input_changes(was: &[Resolved], now: &[Resolved]) -> Vec<String> {
+    let show = |r: Option<&Resolved>| match r {
+        None => "not an input".to_string(),
+        Some(r) => format!(
+            "{} from {}",
+            r.value.as_deref().map(|v| format!("'{v}'")).unwrap_or_else(|| "unset".into()),
+            r.source
+        ),
+    };
+    let mut seen = BTreeSet::new();
+    was.iter()
+        .chain(now)
+        .map(|r| r.name.as_str())
+        .filter(|n| seen.insert(*n))
+        .filter_map(|n| {
+            let (w, x) = (was.iter().find(|r| r.name == n), now.iter().find(|r| r.name == n));
+            (w != x).then(|| format!("{n}: {} in the plan, now {}", show(w), show(x)))
+        })
+        .collect()
 }
 
 /// The result of rechecking a saved plan immediately before a change.
@@ -2249,6 +2278,16 @@ mod tests {
         let c = planned(r.path(), &ws);
         assert_ne!(c.hash, a.hash);
         assert_eq!(changed_sections(&a, &c), ["rendered"]);
+
+        // A changed input is named, with what the plan read and what is read now.
+        let mut e = a.clone();
+        let docker = e.inputs.iter_mut().find(|i| i.name == "FED_WORK").unwrap();
+        docker.value = None;
+        docker.source = "$FED_WORK".into();
+        assert_eq!(
+            changed_sections(&a, &e),
+            [format!("inputs (FED_WORK: '{ws}' from --work, else $FED_WORK, else /var/lib/goat-federation/<peering> in the plan, now unset from $FED_WORK)")]
+        );
     }
 
     /// The digest is the one compose prints: sha256 over the canonical bytes.

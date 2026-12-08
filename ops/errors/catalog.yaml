@@ -3302,7 +3302,9 @@ entries:
       - apply rendered the files again, or one was edited by hand
       - "the plan recorded a SKIP of a check deploy does not run again (host-allocation): the inventory names no host for this peering, or a value of another peering on a machine this peering shares does not resolve. The message says which, and what clears it"
       - "a SKIP the plan accepted (plan --accept) reads differently now: the message names what it reads now and what was accepted"
+      - "inputs: the command runs with another environment than the plan was made in (a variable such as DOCKER_HOST, FED_ROUTER_CONTAINER or a FED_* value set, unset or different) or a declaration changed; the message names each input, with what the plan read and what is read now"
     fixes:
+      - "for inputs, run deploy in the environment the plan was made in (set or unset the variable the message names), or make a new plan in this one"
       - "goatbuilder federate plan <partner>   (a new plan from what is there now; approve its hash)"
       - "for a host-allocation SKIP, do what its line says first (goatbuilder federate allocate <partner>, or name the hosts in ops/ansible/inventory/peering-edges.ini, or set the named value in group_vars), then make a new plan: a new plan alone records the same SKIP"
       - "goatbuilder federate plan <partner> --accept host-allocation   (when you have judged that SKIP: it is recorded with its exact detail, and deploy goes ahead only while it reads the same)"

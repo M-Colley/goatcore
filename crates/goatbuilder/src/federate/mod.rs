@@ -1765,7 +1765,9 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                 checks.push(row("note", format!("^ OPERATOR STEP — do the above, then re-run with --from {}", ph.n + 1)));
             }
             if let Some(again) = &s.again {
-                checks.push(row("note", format!("the command that carries on: {again} --from {}", ph.n + 1)));
+                // Without a terminal the next run needs --yes as well (GB-008).
+                let yes = if prompt::Terminal::present() || again.contains(" --yes") { "" } else { " --yes" };
+                checks.push(row("note", format!("the command that carries on: {again} --from {}{yes}", ph.n + 1)));
             }
             if let Some(r) = run.as_mut() {
                 r.end(ph, state::Outcome::Stopped, "waiting for the operator step");
