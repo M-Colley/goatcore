@@ -15,6 +15,7 @@ import (
 	"encoding/json"
 	"net"
 	"strings"
+	"regexp"
 	"testing"
 )
 
@@ -188,5 +189,20 @@ func TestGenerateAccountID(t *testing.T) {
 	// Two calls must yield different IDs.
 	if id == generateAccountID("vega") {
 		t.Error("two calls returned the same ID")
+	}
+}
+
+func TestNewPublicIDHasNetBirdsShape(t *testing.T) {
+	re := regexp.MustCompile(`^[0-9a-v]{20}$`)
+	seen := map[string]bool{}
+	for i := 0; i < 1000; i++ {
+		id := newPublicID()
+		if !re.MatchString(id) {
+			t.Fatalf("newPublicID() = %q, want 20 characters of 0-9a-v", id)
+		}
+		if seen[id] {
+			t.Fatalf("newPublicID() repeated %q", id)
+		}
+		seen[id] = true
 	}
 }

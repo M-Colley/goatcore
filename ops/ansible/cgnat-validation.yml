@@ -225,6 +225,15 @@
           INSERT INTO groups (id, account_id, name, issued)
             VALUES ('{{ site_group_id }}', '{{ site_account_id }}', 'All', 'api')
             ON CONFLICT (id) DO NOTHING;
+          -- NetBird 0.78+ reads groups.public_id as a non-null string and backfills it only
+          -- when management starts with migrations on; fill it where the column exists.
+          DO $pid$ BEGIN
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = pg_catalog.to_regclass('public.groups')
+                       AND attname = 'public_id' AND NOT attisdropped) THEN
+              UPDATE public.groups SET public_id = substr(md5(random()::text || clock_timestamp()::text || id), 1, 20)
+                WHERE public_id IS NULL OR public_id = '';
+            END IF;
+          END $pid$;
 
           -- Setup key — `key` column = base64(sha256(UPPER(uuid))), NOT plaintext.
           INSERT INTO setup_keys (
@@ -357,6 +366,15 @@
           INSERT INTO groups (id, account_id, name, issued)
             VALUES ('{{ site_group_id }}', '{{ site_account_id }}', 'All', 'api')
             ON CONFLICT (id) DO NOTHING;
+          -- NetBird 0.78+ reads groups.public_id as a non-null string and backfills it only
+          -- when management starts with migrations on; fill it where the column exists.
+          DO $pid$ BEGIN
+            IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = pg_catalog.to_regclass('public.groups')
+                       AND attname = 'public_id' AND NOT attisdropped) THEN
+              UPDATE public.groups SET public_id = substr(md5(random()::text || clock_timestamp()::text || id), 1, 20)
+                WHERE public_id IS NULL OR public_id = '';
+            END IF;
+          END $pid$;
 
           INSERT INTO setup_keys (
             id, account_id, key, key_secret, name, type,

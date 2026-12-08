@@ -11,7 +11,7 @@ control plane before it reaches a goatnet. Design and run plan:
 | Host | Runs | Script |
 |---|---|---|
 | stack host | Postgres (postgres-spock), goat signal-server, patched netbird-mgmt, NetBird relay, all at the pins of record (`pins.sh` reads `ops/pins/fleet-pins.yaml` and `ops/upstream/deps/netbird.yaml`), with the fleet's 1 CPU / 512 MiB limits on signal and management | `stack/run.sh` |
-| peer host | N NetBird clients, one network namespace each on a bridge NATed out, one systemd unit each (journal capped at 1 GiB), kernel WireGuard, uplink shaped with `tc tbf` | `peers/run.sh` |
+| peer host | N NetBird clients, one network namespace each on a bridge NATed out, one systemd unit each (journal capped at 1 GiB), kernel WireGuard, uplink shaped with `tc tbf`; the client version defaults to `version` in `ops/upstream/deps/netbird.yaml` (the source the management build uses), so a run of the client goatnets run today names it with `--client-version` | `peers/run.sh` |
 
 The stack host makes a scratch account with mgmt-host-bootstrap, one group, one
 policy between its members (`stack/seed-policy.sh`) and one reusable setup key,

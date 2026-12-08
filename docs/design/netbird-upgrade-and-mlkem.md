@@ -8,13 +8,13 @@ Status: designed, not built. No pin, setting or goatnet has changed.
 
 | Part | Today |
 |---|---|
-| NetBird version of record | v0.71.4 (`ops/upstream/deps/netbird.yaml`, `NETBIRD_REF` of the `netbird-mgmt` build) |
+| NetBird version of record | v0.85.0 (`ops/upstream/deps/netbird.yaml`, `NETBIRD_REF` of the `netbird-mgmt` build); the fleet image, host agents and goat-client stay at v0.71.4 until the rollout (step 5) |
 | Stock images | management 0.68.3, relay 0.82.0 (same file, `facts`) |
 | goat-client's embedded client | fork branch `goat/extra-root-ca` of USAREUR-AF/netbird; fork pull requests #4 to #9 sign the network map |
 | Mesh key exchange | X25519 only, on every goatnet |
 | Rosenpass | off on every goatnet (`rosenpass_enabled: false`, `ops/ansible/group_vars/all.yml`) |
 | Post-quantum probe | `ops/ci/check-rosenpass-pq-actually-negotiated.sh` (Rosenpass only) |
-| Latest upstream | stable v0.84.1, without #7098; #7098 in canary pre-releases `v0.85.0-canary.pr-7098.*` |
+| Latest upstream | stable v0.85.0 (`1cbd780b`, the #7098 merge), ML-KEM experimental and off by default |
 
 ## Steps
 
@@ -24,8 +24,8 @@ One pull request per step. Each step's record (pull request, measurement file) i
 |---|---|---|---|
 | 1 | Tracking: watch row 5, #2699 owning the whole effort, ADR 1303, this document | Merged on green main | designed (this pull request) |
 | 2 | Load-test environment of about 50 peers; first run reproduces the Rosenpass Signal saturation at the pinned version | A recorded run under `docs/measurements/` that shows the saturation | measured: run 1 reproduces the saturation (0 of 50 peers reach the full mesh, every uplink at its cap; `docs/measurements/netbird-load-test-2026-12/`) |
-| 3 | Upgrade without post-quantum: fork sync to the latest stable release, management, signal, relay, host agents and goat-client together | Load test, goat's NetBird tests and acceptance pass on the upgrade | not built |
-| 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test with the canary, then the first stable release with #7098, permissive and strict, mixed client versions, measured against the Rosenpass run | not built |
+| 3 | Upgrade without post-quantum: fork sync to the latest stable release, management, signal, relay, host agents and goat-client together | Load test, goat's NetBird tests and acceptance pass on the upgrade | built in part: the `netbird-mgmt` build at v0.85.0 with three patches; fork sync and goat-client not built |
+| 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test on v0.85.0 (the first stable release with #7098), permissive and strict, mixed client versions, measured against the Rosenpass run | not built |
 | 5 | Rollout up the ladder after goatbuilder 1.0 closes, the first development goatnet first | The probe passes on each goatnet before the next | not built |
 
 ## Load-test environment (step 2)
@@ -37,11 +37,11 @@ One pull request per step. Each step's record (pull request, measurement file) i
 | Peers | about 50 NetBird clients, one network namespace and one systemd unit each, kernel WireGuard, uplink shaped with `tc` (built: `ops/netbird-loadtest/peers/`) |
 | Churn | scripted: peers up and down, roaming between addresses, client restarts |
 | Metrics | Signal message size and rate; management and signal CPU and memory; time to first WireGuard handshake; rekey success; packet loss |
-| Runs | 1. pinned version, Rosenpass on (must show saturation); 2. upgraded version, no post-quantum; 3. canary with ML-KEM, permissive; 4. canary, strict; 5. mixed client versions; 6. first stable with #7098, permissive and strict |
+| Runs | 1. pinned version, Rosenpass on (must show saturation); 2. v0.85.0, ML-KEM off; 3. v0.85.0, ML-KEM permissive; 4. v0.85.0, strict; 5. mixed v0.71.4 and v0.85.0 clients; then a 12-hour soak on v0.85.0 with ML-KEM permissive, started as soon as runs 3 to 5 pass. v0.85.0 is the first stable release with #7098, so no canary run is needed |
 | Records | one file per run under `docs/measurements/`, with versions, peer count, churn script and the metrics above |
 | Logs | every process the environment starts logs to a size-capped journal or rotates at 10 MB × 5 |
 
-If run 1 does not show the saturation at 50 peers, the peer count or offer rate rises, or the difference from the production failure is found, before runs 2 to 6 count.
+If run 1 does not show the saturation at 50 peers, the peer count or offer rate rises, or the difference from the production failure is found, before runs 2 to 5 count.
 
 ## Settings (step 4)
 

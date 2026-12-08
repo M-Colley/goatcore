@@ -113,7 +113,7 @@ func main() {
 	}
 	fmt.Printf("registered %s ip=%s key=%s\n", name, st.IP, st.Key)
 
-	err = c.Sync(ctx, info, func(msg *proto.SyncResponse) error {
+	err = c.Sync(ctx, func(context.Context) *system.Info { return info }, func(msg *proto.SyncResponse) error {
 		nm := msg.GetNetworkMap()
 		if nm == nil {
 			return nil

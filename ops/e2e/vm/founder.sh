@@ -1365,6 +1365,15 @@ EOF
     [ -n "$STOPPED" ] || on_laptop "ssh ubuntu@10.88.0.2 'sudo docker exec -i postgres-a psql -v ON_ERROR_STOP=1 -q -U postgres -d netbird'" <<'SQL' || STOPPED="the stand-in group"
 INSERT INTO groups (id, account_id, name, issued) SELECT 'vm-founder-infra', id, 'VM-FOUNDER-INFRA', 'api' FROM accounts;
 INSERT INTO group_peers (account_id, group_id, peer_id) SELECT account_id, 'vm-founder-infra', id FROM peers;
+-- NetBird 0.78+ reads groups.public_id as a non-null string and backfills it only
+-- when management starts with migrations on; fill it where the column exists.
+DO $pid$ BEGIN
+  IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = pg_catalog.to_regclass('public.groups')
+             AND attname = 'public_id' AND NOT attisdropped) THEN
+    UPDATE public.groups SET public_id = substr(md5(random()::text || clock_timestamp()::text || id), 1, 20)
+      WHERE public_id IS NULL OR public_id = '';
+  END IF;
+END $pid$;
 SQL
     STAND_INS+=("the group of the founder's peer, which standup phase 12 makes: one group with no policy, written to the database")
   fi

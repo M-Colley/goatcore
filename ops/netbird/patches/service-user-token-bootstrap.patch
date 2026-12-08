@@ -1,11 +1,11 @@
 diff --git a/management/cmd/root.go b/management/cmd/root.go
-index fc43d31..b181482 100644
+index 466ee133..999e0040 100644
 --- a/management/cmd/root.go
 +++ b/management/cmd/root.go
-@@ -86,4 +86,8 @@ func init() {
- 	tc := newTokenCommands()
- 	tc.PersistentFlags().StringVar(&nbconfig.MgmtConfigPath, "config", defaultMgmtConfig, "Netbird config file location")
- 	rootCmd.AddCommand(tc)
+@@ -98,4 +98,8 @@ func init() {
+ 	ac.PersistentFlags().StringVar(&nbconfig.MgmtConfigPath, "config", defaultMgmtConfig, "Netbird config file location")
+ 	rootCmd.AddCommand(ac)
+ 	rootCmd.AddCommand(newLegacyTokenCommand())
 +
 +	su := newServiceUserCommands()
 +	su.PersistentFlags().StringVar(&nbconfig.MgmtConfigPath, "config", defaultMgmtConfig, "Netbird config file location")
@@ -13,7 +13,7 @@ index fc43d31..b181482 100644
  }
 diff --git a/management/cmd/service_user.go b/management/cmd/service_user.go
 new file mode 100644
-index 0000000..49cd139
+index 00000000..1b9844a2
 --- /dev/null
 +++ b/management/cmd/service_user.go
 @@ -0,0 +1,674 @@
@@ -174,7 +174,7 @@ index 0000000..49cd139
 +			panic(err)
 +		}
 +	}
-+	suCmd.PersistentFlags().StringVar(&tokenDatadir, "datadir", "", "Override the data directory from config (where store.db is located)")
++	suCmd.PersistentFlags().StringVar(&adminDatadir, "datadir", "", "Override the data directory from config (where store.db is located)")
 +	return suCmd
 +}
 +
@@ -211,8 +211,8 @@ index 0000000..49cd139
 +		return fmt.Errorf("load config: %w", err)
 +	}
 +	datadir := config.Datadir
-+	if tokenDatadir != "" {
-+		datadir = tokenDatadir
++	if adminDatadir != "" {
++		datadir = adminDatadir
 +	}
 +	if err := activityStoreReady(datadir); err != nil {
 +		return err
@@ -693,7 +693,7 @@ index 0000000..49cd139
 +}
 diff --git a/management/cmd/service_user_test.go b/management/cmd/service_user_test.go
 new file mode 100644
-index 0000000..1f72e66
+index 00000000..1f72e66c
 --- /dev/null
 +++ b/management/cmd/service_user_test.go
 @@ -0,0 +1,784 @@

@@ -135,6 +135,15 @@
                 '[{"IP":"{{ mesh_ip_a }}","NSType":1,"Port":{{ account_init_mesh_dns_port }}}]',
                 '["{{ nb_all_group_id }}"]', false, '["{{ site_dns_zone }}"]', true, false)
         ON CONFLICT (id) DO NOTHING;
+        -- NetBird 0.78+ reads name_server_groups.public_id as a non-null string and backfills it only
+        -- when management starts with migrations on; fill it where the column exists.
+        DO \$pid\$ BEGIN
+          IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = pg_catalog.to_regclass('public.name_server_groups')
+                     AND attname = 'public_id' AND NOT attisdropped) THEN
+            UPDATE public.name_server_groups SET public_id = substr(md5(random()::text || clock_timestamp()::text || id), 1, 20)
+              WHERE public_id IS NULL OR public_id = '';
+          END IF;
+        END \$pid\$;
         COMMIT;
         SQL
       register: nb_seed
