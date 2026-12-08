@@ -509,6 +509,15 @@ fn next_step(
     }
     let on = ended_on(st, &last.id);
     match (last.outcome.as_str(), on.clone()) {
+        // Phase 5 resumes by running it again: it reads the package the
+        // exchange placed and binds the keys read aloud. `--from 6` records it
+        // as done only while it reads what it read when it stopped, which a
+        // hand exchange changes.
+        ("stopped", Some((5, _))) => {
+            return format!(
+                "once the partner's package is in place, run phase 5 again: {again} --from 5   (at a terminal, or with --partner-key <key> --partner-ca-fingerprint <fingerprint>)"
+            )
+        }
         ("stopped", Some((n, _))) => {
             return format!(
                 "do the operator step of phase {n}, then: {again} --from {}",

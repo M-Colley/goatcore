@@ -264,7 +264,7 @@ address, or set `goat_federation_probe_rest_ip` to that address.
 
    | Phase | It asks | You check |
    |---|---|---|
-   | 5 | type the verifying key the partner reads aloud; confirm they read their CA fingerprint | the key and fingerprint they read, not the ones the directory delivered. If their package is not in the directory yet, the run says so: run the same command again once they have run theirs |
+   | 5 | type the verifying key the partner reads aloud; confirm they read their CA fingerprint | the key and fingerprint they read, not the ones the directory delivered. If their package is not in the directory yet, the run says so: run the same command again once they have run theirs. With the hand exchange, phase 5 stops and names the files to send and where to put theirs; once they are in place, run the same command again, not `--from 6`: phase 5 then reads what you placed, asks for the key and fingerprint, and carries on. Without a terminal, give them as `--partner-key <key> --partner-ca-fingerprint <fingerprint>` |
    | 6 | is the agreement digest the same on both sides | read yours aloud; theirs must match digit for digit. Without a terminal, pass it as `--agreement-digest <digest>`; a run without it names the digest at phase 6, and `deploy` refuses (GB-194) until it is compared, naming the command |
    | 10 | approve the plan's hash; then approve what your core admits | the plan's changes, and the access rules, certificates and files the summary lists. On a goatlite core (the goat-zenoh role in `per-uuid-slot-pool` mode) the rules are the role's dry run of your core's configuration with the partner's entry, and the agreed fragment follows as what was agreed. Typing `pr` writes the summary for review instead, and stops. Without a terminal, `deploy <partner> --yes --approve-plan <plan hash>` prints the summary and its digest and refuses (GB-630); the same command with `--approve-admission <digest>` carries on |
 
@@ -351,7 +351,7 @@ identities, so they do not go into a public repository):
 | the partner's result, as imported | `<work>/evidence/acceptance/peer/<partner>/`, which `import` marks peer-reported and unauthenticated: it is what the partner reports, not something you observed |
 | the combined bilateral result | `<work>/evidence/acceptance/bilateral/<session id>.json` and `.md` |
 | the existing-partnership checks, before and after | `<work>/evidence/acceptance/before/`, and the existing-partnership rows of the result above (only when the core carries other peerings) |
-| the run journal, and what `status` says afterwards | `<work>/state.json`; `goatbuilder federate status <partner> -o json` |
+| the run journal, and what `status` says afterwards | `<work>/state.json`; `goatbuilder federate status <partner> -o json`. `status` reads only this side's journal and local acceptance result: after the session it still shows phase 14 failed, `ACCEPTANCE INCOMPLETE`, and a `Next:` line that names phase 14 again. The combined bilateral result above is the verdict; nothing needs re-running |
 
 What goes into the public gate row B9 is only: both acceptance run ids, the session id, the
 combined result's verdict, the agreement digest, and the goatbuilder version and goatcore commit.
