@@ -19,7 +19,9 @@
 // claims without verifying its signature again (decision 5). An https upstream is
 // verified against the SPIRE bundle and the upstream's SPIFFE ID, with door-admit's
 // SVID as the client certificate. --plain-listen serves the same check over plain
-// HTTP for the window while a door's oauth2-proxy moves to TLS; it is off unless set.
+// HTTP, for a door whose oauth2-proxy does not reach it over TLS yet; it is off unless
+// set. With --listen empty there is no mutual-TLS listener, and door-admit needs no
+// SVID: it serves plain HTTP only, to an http upstream.
 //
 // --health-listen (127.0.0.1:8081 by default) answers only the health path, on the
 // container's own loopback, so a deploy can check the process without a client
@@ -41,6 +43,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"sort"
 	"strings"
 	"time"
 )
@@ -70,7 +73,7 @@ type config struct {
 func parseFlags(args []string) (config, error) {
 	var c config
 	fs := flag.NewFlagSet("door-admit", flag.ContinueOnError)
-	fs.StringVar(&c.listen, "listen", "0.0.0.0:8443", "mutual-TLS listen address")
+	fs.StringVar(&c.listen, "listen", "0.0.0.0:8443", "mutual-TLS listen address; empty: no mutual-TLS listener")
 	fs.StringVar(&c.plainListen, "plain-listen", "", "plain-HTTP listen address, only while the door's oauth2-proxy moves to TLS; empty: off")
 	fs.StringVar(&c.healthListen, "health-listen", defaultHealthListen, "loopback address that answers only the health path; empty: off")
 	fs.StringVar(&c.upstream, "upstream", "", "https://host:port (or http://host:port) of the service")
@@ -87,14 +90,32 @@ func parseFlags(args []string) (config, error) {
 		return c, err
 	}
 	c.timeout = time.Duration(*timeout * float64(time.Second))
+	if c.listen == "" && c.plainListen == "" {
+		return c, errors.New("no listener: set --listen, --plain-listen or both")
+	}
+	httpsUp := strings.HasPrefix(c.upstream, "https://")
+	if c.listen == "" {
+		// Without the mutual-TLS listener these flags would be accepted and ignored.
+		if len(c.allowClients) > 0 {
+			return c, errors.New("--allow-client-id needs the mutual-TLS listener: --listen is empty")
+		}
+		if !httpsUp && (c.id.cert != "" || c.id.key != "" || c.id.bundle != "") {
+			return c, errors.New("--tls-cert, --tls-key and --tls-bundle need the mutual-TLS listener or an https upstream: --listen is empty and the upstream is not https")
+		}
+	}
+	required := map[string]string{"--upstream": c.upstream, "--rules": c.rules}
+	// The SVID is needed by the mutual-TLS listener and by an https upstream.
+	if c.listen != "" || httpsUp {
+		required["--tls-cert"], required["--tls-key"], required["--tls-bundle"] = c.id.cert, c.id.key, c.id.bundle
+	}
 	var missing []string
-	for name, v := range map[string]string{"--upstream": c.upstream, "--rules": c.rules,
-		"--tls-cert": c.id.cert, "--tls-key": c.id.key, "--tls-bundle": c.id.bundle} {
+	for name, v := range required {
 		if v == "" {
 			missing = append(missing, name)
 		}
 	}
 	if len(missing) > 0 {
+		sort.Strings(missing)
 		return c, fmt.Errorf("missing %s", strings.Join(missing, ", "))
 	}
 	return c, nil
@@ -163,12 +184,15 @@ func build(c config) (*door, *http.Server, *http.Server, error) {
 		tr = upstreamTransport(c.timeout, nil)
 	}
 	d := &door{rules: rules, upstream: up, transport: tr, timeout: c.timeout, maxBody: c.maxBody, log: os.Stdout}
-	tlsConf, err := serverTLS(c.id, c.allowClients)
-	if err != nil {
-		return nil, nil, nil, err
+	var srv *http.Server
+	if c.listen != "" {
+		tlsConf, err := serverTLS(c.id, c.allowClients)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		srv = &http.Server{Addr: c.listen, Handler: d, TLSConfig: tlsConf, ReadHeaderTimeout: c.timeout,
+			IdleTimeout: 120 * time.Second, TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}}
 	}
-	srv := &http.Server{Addr: c.listen, Handler: d, TLSConfig: tlsConf, ReadHeaderTimeout: c.timeout,
-		IdleTimeout: 120 * time.Second, TLSNextProto: map[string]func(*http.Server, *tls.Conn, http.Handler){}}
 	var plain *http.Server
 	if c.plainListen != "" {
 		plain = &http.Server{Addr: c.plainListen, Handler: d, ReadHeaderTimeout: c.timeout, IdleTimeout: 120 * time.Second}
@@ -197,7 +221,9 @@ func main() {
 		"health_listen":   c.healthListen,
 		"allowed_clients": c.allowClients, "upstream_tls": d.upstream.Scheme == "https"})
 	errs := make(chan error, 3)
-	go func() { errs <- srv.ListenAndServeTLS("", "") }()
+	if srv != nil {
+		go func() { errs <- srv.ListenAndServeTLS("", "") }()
+	}
 	if plain != nil {
 		go func() { errs <- plain.ListenAndServe() }()
 	}
