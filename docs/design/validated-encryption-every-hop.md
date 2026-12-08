@@ -91,6 +91,8 @@ These hops are named so that no document counts them as validated encryption. Ea
 | clevis to tang in the initramfs | the blinded key-recovery exchange that unlocks a disk | the tang protocol keeps the disk key off the wire; inside WireGuard | no |
 | rathole carrier | the client's own TLS to the front door, untouched | Noise on the carrier; the TLS inside it | the payload, once row 7 lands; the carrier, no |
 | The Unix socket inside `postgres-a` | `pg_isready` health checks and operator and script sessions through `docker exec ... psql`; never leaves the container | the container boundary; no network path (ADR 1302 decision 1 covers network hops) | not a network hop |
+| ntp-health-agent's state socket, `/run/ntp-health.sock` on each host (`ntp_health_agent_unix_socket`) | the agent's current clock state as JSON, to local readers; the management registration clock check and the Zenoh producer read of [`universal-ntp-hygiene.md`](universal-ntp-hygiene.md) and [`zenoh-ntp-integration.md`](zenoh-ntp-integration.md) are designed readers | the host boundary and the socket's mode, 0660 (`ops/time-hygiene/cmd/ntp-health-agent/main.go:382`); no network path (ADR 1302 decision 1) | not a network hop |
+| chronyd's control socket, `/run/chrony/chronyd.sock` on each host (`ntp_health_agent_chrony_socket`) | ntp-health-agent's queries to chronyd and chronyd's answers: tracking and source state | the host boundary; no network path (ADR 1302 decision 1) | not a network hop |
 | Operator SSH | administrative sessions, service data in the fullest sense | OpenSSH | only on a host whose OpenSSH uses a validated OpenSSL FIPS provider; recorded per host class in §4.1, and a host class without it is residual risk |
 
 ### 4.1 Operator SSH per host class
@@ -296,7 +298,7 @@ The groups are ADR 1302's inventory. A group is validated when the probes for bo
 | Browser to the front door | browser; Traefik | Traefik's (row 8). The browser's end makes no FIPS claim (§7.2) |
 | Front door to web services, sidecars and second-layer proxies | Traefik; each backend | rows 7 and 8, and each backend's own |
 | Sign-in sidecars and other callers to the sign-in issuer | oauth2-proxy, consoles; Hydra through Traefik | rows 1, 7 and 8 |
-| Sign-in services to each other and to their admin ports | Kratos, Hydra, the consent UI | row 1 (built, measured in CI); the consent UI has no row |
+| Sign-in services to each other and to their admin ports | Kratos, Hydra, the consent UI; `goat-zenoh-portal` calls Kratos's admin port | row 1 (built, measured in CI); the consent UI has no row; the portal's end is plain HTTP until Kratos's ports get TLS (row 7) |
 | Every service to the database; replication | each service; Postgres | row 5 and the client's own row |
 | Mesh control | NetBird management, `signal-server`, relay; clients | row 8 |
 | Peers to the relays | NetBird clients; `goat-relay`, NetBird relay | row 8 for NetBird; no row for `goat-relay` |
