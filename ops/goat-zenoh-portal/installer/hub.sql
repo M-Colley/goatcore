@@ -181,7 +181,12 @@ REVOKE ALL ON FUNCTION goat_installer.enrolment_mark(), goat_installer.enrolment
 -- The registry is in schema portal_registry where it shares goat_admin with the
 -- other admin stores (ADR 1296), otherwise in its own database's public schema.
 -- Anything else reads 'unknown'. Runs as the installer, which reads the spock
--- catalogs; no role but the installer may call it.
+-- catalogs. Besides the installer, only the installer's owner role for the
+-- registry's tables (portal_db_owner, which cannot log in) may call it, with
+-- forwards_origins(), hub_site() and site_name() (goat-zenoh-portal-store
+-- tasks/hub-record.yml): Spock runs a table's apply triggers (schema version
+-- 22) as the table's owner. The portal's login may not call it, and a registry
+-- whose tables the login owns is refused where it replicates.
 CREATE OR REPLACE FUNCTION goat_installer.sending_node() RETURNS text
 LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path = pg_catalog, pg_temp AS $$
 DECLARE
@@ -232,6 +237,23 @@ BEGIN
   RETURN f;
 END $$;
 REVOKE ALL ON FUNCTION goat_installer.sending_node(), goat_installer.forwards_origins() FROM PUBLIC;
+
+-- A role with USAGE on the schema may call only the functions granted to it by
+-- name: no function here, including one added later, is PUBLIC's to execute
+-- (a function's default ACL grants EXECUTE to PUBLIC); otherwise nothing above
+-- is kept.
+DO $$
+DECLARE f text;
+BEGIN
+  SELECT pg_catalog.string_agg(p.oid::regprocedure::text, ', ') INTO f
+    FROM pg_catalog.pg_proc p
+   WHERE p.pronamespace = 'goat_installer'::regnamespace
+     AND (p.proacl IS NULL OR EXISTS (SELECT 1 FROM pg_catalog.aclexplode(p.proacl) a
+                                       WHERE a.grantee = 0 AND a.privilege_type = 'EXECUTE'));
+  IF f IS NOT NULL THEN
+    RAISE EXCEPTION 'goat_installer: PUBLIC may execute %; revoke it where the function is made', f;
+  END IF;
+END $$;
 
 -- Every object in the schema is the installer's; otherwise nothing above is kept.
 DO $$

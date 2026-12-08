@@ -778,8 +778,14 @@ while any site is below version 27 (`spock_mesh_schema_floor`; version 19 is §5
     provider that `goat_reseed_copy` names for the copying session. While any subscription
     forwards origins (`goat_installer.forwards_origins()`), or the sender is unknown, or the
     readers are not the installer's (version 11's ownership check), nothing is applied.
-    Both readers are `SECURITY DEFINER` with a fixed `search_path`, in `installer/hub.sql`,
-    and only the installer calls them. A node is a site by exact name, `<site>` or
+    Both readers are `SECURITY DEFINER` with a fixed `search_path`, in `installer/hub.sql`.
+    Spock runs a table's apply triggers as the table's owner, so where the installer
+    installs the schema, the role that owns the registry's tables (`portal_db_owner`,
+    which cannot log in) may call these two and `hub_site()` and `site_name()`
+    (`goat-zenoh-portal-store` `tasks/hub-record.yml`, which fails the deploy without
+    them). No other role may, the portal's login included. A registry whose tables the
+    login owns (`portal_store_install_sql` false) gets none, and the deploy refuses it
+    where its database has a Spock subscription. A node is a site by exact name, `<site>` or
     `<site>_<database>` (`portal_node_is_site`).
   - Nothing raises. Each change not applied is a row of `portal_apply_refused` (local),
     with the sending node, the reason (`not_owner`, `not_hub`, `forwarding`, `unknown`),

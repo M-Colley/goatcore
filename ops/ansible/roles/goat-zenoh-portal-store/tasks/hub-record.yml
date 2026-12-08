@@ -13,7 +13,15 @@
 # record (schema version 11), and its site from it where it names one (schema
 # version 13), never from a setting. Only portal_db_user may call the
 # readers and the enrolment writers' mark (enrolment_mark(), enrolment_unmark(),
-# enrolment_marked()); it can neither read nor write the tables. hub.sql
+# enrolment_marked()); it can neither read nor write the tables. Where the
+# installer installs the schema (portal_store_install_sql), the role that owns
+# the registry's tables (portal_db_owner, which cannot log in) may call the four
+# readers Spock's apply triggers read (schema version 22): sending_node(),
+# forwards_origins(), hub_site() and site_name(). Spock runs a table's triggers
+# as the table's owner, and without them every change that arrives at a
+# registry table with an apply trigger is dropped. A registry the portal's
+# login owns gets none of them, and the task fails there if the database has a
+# Spock subscription: its apply could not read the sending node. hub.sql
 # refuses to install over objects another role made, and the task fails
 # unless the postgres role owns the schema, the tables and the readers, and
 # goat_installer_mark, a role without login, owns mark() and unmark(). Its
@@ -79,6 +87,10 @@
       - "site={{ gzps_site }}"
       - -v
       - "login={{ portal_db_user }}"
+      - -v
+      # The role Spock's apply runs the registry's triggers as, where the installer
+      # installs the schema; empty where the portal's login owns the tables.
+      - "owner={{ portal_db_owner if (portal_store_install_sql | default(false) | bool) else '' }}"
       - -qtA
     stdin: |
       SET search_path = pg_catalog, pg_temp;
@@ -114,7 +126,32 @@
       GRANT USAGE ON SCHEMA goat_installer TO :"login";
       GRANT EXECUTE ON FUNCTION goat_installer.hub_site(), goat_installer.hub_epoch(), goat_installer.site_name(),
         goat_installer.enrolment_mark(), goat_installer.enrolment_unmark(), goat_installer.enrolment_marked() TO :"login";
+      -- The readers Spock's apply triggers read, run as the tables' owner (schema version 22),
+      -- granted only where the installer's owner role owns the tables.
+      SELECT :'owner' <> '' AS owner_path \gset
+      \if :owner_path
+      GRANT USAGE ON SCHEMA goat_installer TO :"owner";
+      GRANT EXECUTE ON FUNCTION goat_installer.sending_node(), goat_installer.forwards_origins(),
+        goat_installer.hub_site(), goat_installer.site_name() TO :"owner";
+      \endif
       COMMIT;
+      \if :owner_path
+      SELECT 'owner_role=' || coalesce((SELECT NOT r.rolcanlogin AND NOT r.rolsuper
+          AND NOT EXISTS (SELECT 1 FROM pg_catalog.pg_auth_members m WHERE m.roleid = r.oid)
+          FROM pg_catalog.pg_roles r WHERE r.rolname = :'owner'), false)::text;
+      SELECT 'apply=' || (pg_catalog.has_schema_privilege(:'owner', 'goat_installer', 'USAGE')
+          AND pg_catalog.has_function_privilege(:'owner', 'goat_installer.sending_node()', 'EXECUTE')
+          AND pg_catalog.has_function_privilege(:'owner', 'goat_installer.forwards_origins()', 'EXECUTE')
+          AND pg_catalog.has_function_privilege(:'owner', 'goat_installer.hub_site()', 'EXECUTE')
+          AND pg_catalog.has_function_privilege(:'owner', 'goat_installer.site_name()', 'EXECUTE'))::text;
+      \else
+      SELECT pg_catalog.to_regclass('spock.subscription') IS NOT NULL AS has_spock \gset
+      \if :has_spock
+      SELECT 'apply=' || CASE WHEN EXISTS (SELECT 1 FROM spock.subscription) THEN 'login_replicates' ELSE 'login' END;
+      \else
+      SELECT 'apply=login';
+      \endif
+      \endif
       SELECT 'state=' || coalesce((SELECT site || '|' || coalesce(epoch, '') FROM goat_installer.hub), '') || '|' ||
         pg_catalog.has_function_privilege(:'login', 'goat_installer.hub_site()', 'EXECUTE')::text;
       SELECT 'site=' || coalesce((SELECT name FROM goat_installer.site), '') || '|' ||
@@ -140,7 +177,33 @@
     (gzps_hub_record.stdout_lines | select('match', '^site=') | list | unique | length) > 1
   failed_when: >-
     gzps_hub_record.rc != 0 or 'not_installer_owned=0' not in gzps_hub_record.stdout_lines or
-    'mark=1' not in gzps_hub_record.stdout_lines
+    'mark=1' not in gzps_hub_record.stdout_lines or
+    (gzps_hub_record.stdout_lines | select('match', '^apply=(true|login|login_replicates)$') | list | length) == 0
+
+# The owner the four readers are granted to runs them only through its own
+# functions and triggers: it cannot log in, is no superuser and has no member.
+# schema-install.yml makes it so only when it creates the role.
+- name: goat-zenoh-portal-store | the registry's owner cannot log in and has no member
+  ansible.builtin.assert:
+    that: "'owner_role=true' in gzps_hub_record.stdout_lines"
+    fail_msg: >-
+      {{ portal_db_owner }} owns the registry's tables and may call goat_installer's apply readers, so it
+      must not log in, be a superuser or have a member role; it does one of these. Make it NOLOGIN
+      NOSUPERUSER and revoke its membership from every role.
+    quiet: true
+  when: portal_store_install_sql | default(false) | bool
+
+# A registry the portal's login owns cannot take a replicated change: its apply
+# triggers run as the login, which may not read the sending node.
+- name: goat-zenoh-portal-store | a registry the portal's login owns does not replicate
+  ansible.builtin.assert:
+    that: "'apply=login_replicates' not in gzps_hub_record.stdout_lines"
+    fail_msg: >-
+      {{ portal_db_database | default(portal_db_name) }} has a Spock subscription and its tables belong to the
+      portal's login ({{ portal_db_user }}; portal_store_install_sql is false). Spock runs the registry's apply
+      triggers as the tables' owner, and only portal_db_owner may read the sending node they need: every
+      replicated change would be dropped. Install the schema with portal_store_install_sql.
+    quiet: true
 
 - name: goat-zenoh-portal-store | a recorded site name is left as it is
   ansible.builtin.debug:

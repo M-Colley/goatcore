@@ -42,7 +42,8 @@ REMOVE = P + 'remove the postgres env file'
 # order the role ran before the installer path. HUB appears twice, once for the
 # include and once for the task inside tasks/hub-record.yml.
 OFF = [OWNER, HAND, SPOCK, SPOCK_REFUSE, LEDGER, HUB, SITE,
-       'goat-zenoh-portal-store | the hub this record holds (none until this site is named)', HUB, REMOVE]
+       'goat-zenoh-portal-store | the hub this record holds (none until this site is named)', HUB,
+       "goat-zenoh-portal-store | a registry the portal's login owns does not replicate", REMOVE]
 
 
 def sequence(install_sql):

@@ -74,7 +74,7 @@ all="$* $input"
 case "$all" in
   # The store role's hub record (tasks/hub-record.yml); its stdin also holds
   # pg_get_userbyid and pg_roles, so it is answered first.
-  *'not_installer_owned='*) printf 'state=absent\nstate=site_a|\nmark=1\nnot_installer_owned=0\n' ;;
+  *'not_installer_owned='*) printf 'state=absent\nstate=site_a|\nmark=1\napply=true\nnot_installer_owned=0\n' ;;
   *'token generate'*) echo 'Token: Ud4Ye-joinTokSynthetic' ;;
   *server_version_num*) echo '160004|16.4' ;;
   *pg_is_in_recovery*) echo f ;;

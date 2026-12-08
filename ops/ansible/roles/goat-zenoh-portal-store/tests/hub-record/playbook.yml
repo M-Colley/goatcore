@@ -9,6 +9,8 @@
     portal_db_container: postgres-a
     portal_db_name: portal_registry
     portal_db_user: portal
+    portal_store_install_sql: true
+    portal_db_owner: portal_registry_owner
     portal_pg_env: {path: /dev/null}
     portal_hub_installer_sql: "{{ playbook_dir }}/../../../../../goat-zenoh-portal/installer/hub.sql"
   tasks:
