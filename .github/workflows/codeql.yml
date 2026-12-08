@@ -1,9 +1,10 @@
 name: codeql
 
 # Keep the same language categories on pull requests and main so GitHub can
-# compare every baseline configuration. No path filter: every pull request
-# and every push to main is analyzed, so every merged commit carries a
-# code-scanning result. Go builds every module; Python, JavaScript, Actions and Rust read source.
+# compare every baseline configuration, except Rust on a pull request that
+# changes no Rust (detect, below). No path filter: every pull request and every
+# push to main is analyzed, so every merged commit carries a code-scanning
+# result. Go builds every module; Python, JavaScript, Actions and Rust read source.
 # The separately managed Code Quality scan may also run until disabled by an admin.
 
 on:
@@ -43,9 +44,31 @@ jobs:
           set -euo pipefail
           # Every tracked Go module, as the directory holding its go.mod.
           all_modules=$(git ls-files -- '*/go.mod' 'go.mod' | xargs -n1 dirname | sort -u)
-          echo 'languages=["go","python","javascript-typescript","actions","rust"]' >> "$GITHUB_OUTPUT"
           echo "go_modules=$(tr '\n' ' ' <<<"$all_modules")" >> "$GITHUB_OUTPUT"
-          echo "full baseline coverage ($EVENT)"
+          # Rust is the longest analysis (about 24 minutes on a pull request).
+          # A pull request whose diff holds no Rust input leaves it out: no .rs
+          # file, Cargo manifest or lock file, toolchain file or .cargo/ entry
+          # anywhere, nothing under crates/, and neither this workflow nor the
+          # CodeQL config. Pushes to main, the schedule and manual runs analyze
+          # every language, so main's Rust baseline stays current. A diff that
+          # cannot be read keeps Rust in.
+          rust=true
+          if [ "$EVENT" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD); then
+            rust=false
+            while IFS= read -r f; do
+              case "$f" in
+                *.rs|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain*|*/rust-toolchain*|.cargo/*|*/.cargo/*|crates/*|.github/codeql/*|.github/workflows/codeql.yml)
+                  rust=true; echo "Rust input: $f" ;;
+              esac
+            done <<< "$files"
+          fi
+          if [ "$rust" = true ]; then
+            echo 'languages=["go","python","javascript-typescript","actions","rust"]' >> "$GITHUB_OUTPUT"
+            echo "full baseline coverage ($EVENT)"
+          else
+            echo 'languages=["go","python","javascript-typescript","actions"]' >> "$GITHUB_OUTPUT"
+            echo "no Rust input in this pull request: Rust left out ($EVENT)"
+          fi
 
   analyze:
     name: Analyze (${{ matrix.language }})

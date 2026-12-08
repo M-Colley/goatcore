@@ -1,8 +1,9 @@
 # CodeQL coverage
 
 Built: `.github/workflows/codeql.yml` uses the same Go, Python,
-JavaScript/TypeScript and Rust analysis categories for every triggered
-pull-request, main, scheduled and manual run. Go traces builds of all tracked
+JavaScript/TypeScript and Rust analysis categories for every main, scheduled
+and manual run, and for every pull request that changes Rust. A pull request
+that changes no Rust is analyzed for the other languages. Go traces builds of all tracked
 modules on both branches. Python, JavaScript/TypeScript and Rust use source
 extraction.
 
@@ -23,8 +24,26 @@ a repository administrator can delete that configuration there.
 
 Selecting only changed languages on a pull request leaves configurations
 present on main without matching results. GitHub then reports incomplete
-coverage, even when the selected language analysis succeeds. Language
-selection within a run must preserve the baseline categories.
+coverage, even when the selected language analysis succeeds. The workflow
+accepts that for one language. Built: on a pull request whose diff holds no
+Rust input (no `.rs` file, Cargo manifest or lock file, toolchain file or
+`.cargo/` entry anywhere, nothing under `crates/`, and neither the workflow nor
+`.github/codeql/`), the `detect` job leaves Rust out of the matrix. Rust is
+about 24 of the workflow's 28 minutes on such a pull request, and a change
+with no Rust source cannot add a Rust alert. The pull request's CodeQL check
+then names `/language:rust` as a configuration it did not find. Go, Python,
+JavaScript/TypeScript and Actions keep their categories on every pull
+request, so every pull request still carries a CodeQL result. Pushes to `main`
+analyze Rust on every commit. Over the 40 pull requests in
+`ops/ci/ci-minutes/baseline-2026-12-03-to-2026-12-06.md`, 26 changed no Rust
+input and the change saves 21 runner-minutes per merged pull request on
+average.
+
+The two CodeQL rulesets on `main` (`codeql-gate-high` and
+`codeql-gate-strict`) are in Evaluate mode. Before either is made Active,
+Rule Insights shows whether a pull request with Rust left out would have been
+held for the missing configuration; if so, Rust goes back into every
+pull-request run in the same change that activates the ruleset.
 
 The workflow has no path filter. It runs for every pull request and every
 push to `main`, whatever files changed, so that every merged commit
