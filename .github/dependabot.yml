@@ -21,6 +21,7 @@ updates:
       - /ops/base-images/runtime-static
       - /ops/base-images/rust-build
       - /ops/ci/peering-fixtures
+      - /ops/door-admit
       - /ops/e2e/canary
       - /ops/e2e/host
       - /ops/e2e/vm

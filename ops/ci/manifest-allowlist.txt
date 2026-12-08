@@ -51,6 +51,7 @@ ops/zenoh/prov-bench/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: per-samp
 
 # --- Go (ADR 0112)
 ops/admit-audit/go.mod | @USAREUR-AF/goat-owners | Go service: NetBird management audit sidecar
+ops/door-admit/go.mod | @USAREUR-AF/goat-owners | Go service: door admission check on the Go Cryptographic Module (ADR 1254, ADR 1302); standard library only
 ops/enrollment/go.mod | @USAREUR-AF/goat-owners | Go module: machine enrollment and intent signing (ADR 1096)
 ops/federation/reference/go.mod | @USAREUR-AF/goat-owners | Go module: federation package v1 reference implementation
 ops/goat-id-console/go.mod | @USAREUR-AF/goat-owners | Go service: identity admin console

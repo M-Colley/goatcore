@@ -1,0 +1,90 @@
+name: door-admit-image
+# Builds ops/door-admit/Dockerfile: the admission check behind an external
+# service's sign-in door (ADR 1254), on the Go Cryptographic Module (ADR 1302;
+# docs/design/validated-encryption-every-hop.md, door-admit row).
+#
+# Tag scheme:
+#   - On main push:              :latest + :sha-<short>
+#   - On door-admit/v* tag:      :<tag-name>
+#   - On any build:              :sha-<short>
+#
+# Build body: .github/workflows/_image-build.yml (shared).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/door-admit/**'
+      - '.github/workflows/door-admit-image.yml'
+    tags: ['door-admit/v*']
+  pull_request:
+    paths:
+      - 'ops/door-admit/**'
+      - '.github/workflows/door-admit-image.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  # The Go tests, among them the differential test that runs door_admit.py on the
+  # same recorded requests and requires the same decisions, once as built by
+  # default and once on the module under fips140=only.
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: ops/door-admit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ops/door-admit/go.mod
+          cache: false
+      - name: go vet
+        run: go vet ./...
+      - name: go test -race
+        run: go test -race -count=1 ./...
+      - name: go test on the Go Cryptographic Module, fips140=only
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
+          GODEBUG: fips140=only
+        run: go test -count=1 ./...
+
+  # The module and the mutual-TLS listener of the built image, on both architectures.
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs-on: ubuntu-24.04
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    name: probe (${{ matrix.arch }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the image
+        run: docker build -t door-admit:probe ops/door-admit
+      - name: Probe the module, the mutual-TLS listener and its key-exchange group
+        run: bash ops/door-admit/tests/fips-probe.sh door-admit:probe
+
+  image:
+    needs: [test, probe]
+    uses: ./.github/workflows/_image-build.yml
+    permissions:
+      contents: read
+      packages: write
+    secrets: inherit
+    with:
+      image_name: door-admit
+      tag_prefix: door-admit
+      context: ops/door-admit
+      description: "Admission check behind an external service's sign-in door (ADR 1254), on the Go Cryptographic Module"

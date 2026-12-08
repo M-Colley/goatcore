@@ -772,6 +772,7 @@ jobs:
       matrix:
         module:
           - ops/admit-audit
+          - ops/door-admit
           - ops/enrollment
           - ops/federation/reference
           - ops/goat-id-console
