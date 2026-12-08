@@ -185,7 +185,7 @@ if [ "${PIPESTATUS[0]}" != 0 ]; then
 fi
 
 say "the republisher image, from this checkout"
-docker build --progress=plain -t "$RP_TAG" "$SRC/ops/federation/republisher"
+docker build --progress=plain --build-context vendor="$SRC/vendor" -t "$RP_TAG" "$SRC/ops/federation/republisher"
 # The image's config digest: the id a classic image store (each host's dockerd) gives
 # it after `docker load`. A containerd image store on the runner reports the manifest
 # digest as .Id instead, which the hosts would not know.

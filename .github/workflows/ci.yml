@@ -817,8 +817,8 @@ jobs:
   zenoh-tls-link-lockfiles:
     # Finding F-614: the published zenoh-link-tls shares one TLS stream
     # between its read and write tasks; rustls >= 0.23.46 breaks links with
-    # that. Keeps the published crate out of such workspaces and the patched
-    # copies identical. The concurrency test for the patched crate runs in
+    # that. Keeps the published crate out of such workspaces and every
+    # workspace on the one patched copy, vendor/zenoh-link-tls. The concurrency test for the patched crate runs in
     # goatstuff (ops/flashlight/tests/tls_link_concurrent_io.rs).
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -826,7 +826,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: no lockfile pairs published zenoh-link-tls with rustls >= 0.23.46
         run: python3 ops/ci/check-zenoh-link-tls-rustls.py
-      - name: every patched zenoh-link-tls copy is identical and carries the stream change
+      - name: one patched zenoh-link-tls copy, carrying the stream change, and every patch points at it
         run: bash ops/ci/check-vendored-zenoh-link-tls.sh
 
   no-identifiers:

@@ -51,6 +51,7 @@ on:
       - 'ops/consistency/grammar.yaml'
       - 'ops/consistency/testdata/**'
       - 'ops/consistency/Dockerfile.console'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/consistency-console-image.yml'
     tags: ['consistency-console/v*']
   pull_request:
@@ -59,6 +60,7 @@ on:
       - 'ops/consistency/grammar.yaml'
       - 'ops/consistency/testdata/**'
       - 'ops/consistency/Dockerfile.console'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/consistency-console-image.yml'
   workflow_dispatch:
 
@@ -98,5 +100,7 @@ jobs:
       image_name: goat-consistency-console
       tag_prefix: consistency-console
       context: ops/consistency
+      # The patched zenoh-link-tls (finding F-614): the repository's one copy.
+      build_contexts: vendor=vendor
       file: ops/consistency/Dockerfile.console
       description: "CF-6 consistency console \u2014 stateless projection of the consistency rollup (consistency-foundation.md \u00a77 / ADR 1110 D5)"

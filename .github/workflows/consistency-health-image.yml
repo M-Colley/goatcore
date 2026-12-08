@@ -51,6 +51,7 @@ on:
       - 'ops/consistency/grammar.yaml'
       - 'ops/consistency/testdata/**'
       - 'ops/consistency/Dockerfile'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/consistency-health-image.yml'
     tags: ['consistency-health/v*']
   pull_request:
@@ -59,6 +60,7 @@ on:
       - 'ops/consistency/grammar.yaml'
       - 'ops/consistency/testdata/**'
       - 'ops/consistency/Dockerfile'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/consistency-health-image.yml'
   workflow_dispatch:
 
@@ -105,4 +107,6 @@ jobs:
       image_name: goat-consistency-health
       tag_prefix: consistency-health
       context: ops/consistency
+      # The patched zenoh-link-tls (finding F-614): the repository's one copy.
+      build_contexts: vendor=vendor
       description: "Net domain of the environment-health surface (node-net-health.md/ADR 1036)"

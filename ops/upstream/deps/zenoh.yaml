@@ -70,8 +70,8 @@ patches:
     purpose: >-
       zenoh-link-tls holds the TLS stream behind a Mutex instead of sharing it
       between the read and write tasks (GHSA-g8qm-wc43-r83h). The same change is
-      carried as vendored copies of the crate (vendor/zenoh-link-tls and one per
-      service workspace); drop both at the release containing upstream #2910
+      carried as the vendored crate at vendor/zenoh-link-tls, which every Rust
+      workspace patches in; drop both at the release containing upstream #2910
     upstream_pr: 2910
     fixed_in: null
   - file: ops/zenoh/pqc-image/patches/zenohd-pqc-aws-lc-rs.patch

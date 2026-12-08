@@ -80,8 +80,9 @@ hex = "0.4"
 time = "0.3"
 
 # Finding F-614: the published zenoh-link-tls shares one TLS stream between
-# its read and write tasks. This patched 1.9.0 copy fixes that; every other
-# zenoh crate stays on the published =1.9.0. Remove with the copy (see its
-# README.md) once a zenoh release ships the fix.
+# its read and write tasks. The patched 1.10.2 copy at the repository root
+# fixes that; every other zenoh crate stays on the published =1.10.2. The image
+# build passes the root vendor/ in as the named build context `vendor`. Remove
+# with the copy (see its README.md) once a zenoh release ships the fix.
 [patch.crates-io]
-zenoh-link-tls = { path = "vendor/zenoh-link-tls" }
+zenoh-link-tls = { path = "../../../vendor/zenoh-link-tls" }

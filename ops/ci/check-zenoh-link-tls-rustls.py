@@ -53,8 +53,8 @@ def main():
             "Fix: add to the workspace's Cargo.toml\n"
             "  [patch.crates-io]\n"
             '  zenoh-link-tls = { path = "<relative>/vendor/zenoh-link-tls" }\n'
-            "(a service whose image builds from its own directory keeps an identical\n"
-            "copy at <service>/vendor/zenoh-link-tls), then `cargo update -p zenoh-link-tls`."
+            "(an image built from a service directory takes vendor/ as the named build\n"
+            "context `vendor`), then `cargo update -p zenoh-link-tls`."
         )
         return 1
     print(f"ok: {len(files)} lockfiles checked")

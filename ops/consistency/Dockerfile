@@ -4,8 +4,9 @@
 # surface (consistency-foundation.md §5, ADR 1110 / ADR 1036).
 #
 # THE BUILD CONTEXT IS ops/consistency/, not the crate directory, and the image
-# reproduces the repo's directory layout exactly (/build/grammar.yaml +
-# /build/rust/…). That is deliberate rather than incidental: the grading library
+# reproduces the repo's directory layout exactly (/build/ops/consistency/grammar.yaml
+# + /build/ops/consistency/rust/…, and the root vendor/ at /build/vendor/ from the
+# named build context `vendor`). That is deliberate rather than incidental: the grading library
 # compiles the committed grammar in with
 # `include_str!("../../../grammar.yaml")`, so a layout that merely "put the file
 # somewhere findable" would work until someone moved a crate and then fail at
@@ -26,15 +27,17 @@ ARG BASE_RUNTIME_CC=cgr.dev/chainguard/glibc-dynamic:latest@sha256:671a621016fb3
 
 FROM ${BASE_RUST_BUILD} AS rust-builder
 USER root
-WORKDIR /build/rust
+WORKDIR /build/ops/consistency/rust
 
 # Warm the dependency cache on the manifests alone (the sibling env-health
 # crates' pattern), then build for real. The workspace manifest names every
 # member, so every member's Cargo.toml must exist for `cargo fetch` — the
 # console crate is copied here too even though this image builds the meter.
 COPY rust/Cargo.toml rust/Cargo.lock* ./
-# Patched zenoh-link-tls ([patch.crates-io] in Cargo.toml; finding F-614).
-COPY rust/vendor ./vendor
+# Patched zenoh-link-tls ([patch.crates-io] in Cargo.toml; finding F-614): the
+# repository's one copy, passed in as the named build context `vendor`
+# (--build-context vendor=vendor), at the path the patch names.
+COPY --from=vendor zenoh-link-tls /build/vendor/zenoh-link-tls
 COPY rust/goat-consistency/Cargo.toml goat-consistency/
 COPY rust/goat-consistency-wire/Cargo.toml goat-consistency-wire/
 COPY rust/goat-consistency-health/Cargo.toml goat-consistency-health/
@@ -47,7 +50,7 @@ RUN mkdir -p goat-consistency/src goat-consistency-wire/src goat-consistency-hea
  && cargo fetch \
  && rm -rf goat-consistency/src goat-consistency-wire/src goat-consistency-health/src goat-consistency-console/src
 
-COPY grammar.yaml /build/grammar.yaml
+COPY grammar.yaml /build/ops/consistency/grammar.yaml
 COPY rust/goat-consistency/ goat-consistency/
 COPY rust/goat-consistency-wire/ goat-consistency-wire/
 COPY rust/goat-consistency-health/ goat-consistency-health/
@@ -56,5 +59,5 @@ RUN cargo build --release --locked -p goat-consistency-health
 
 FROM ${BASE_RUNTIME_CC}
 WORKDIR /
-COPY --from=rust-builder /build/rust/target/release/goat-consistency-health /usr/local/bin/goat-consistency-health
+COPY --from=rust-builder /build/ops/consistency/rust/target/release/goat-consistency-health /usr/local/bin/goat-consistency-health
 ENTRYPOINT ["/usr/local/bin/goat-consistency-health"]

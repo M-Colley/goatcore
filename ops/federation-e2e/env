@@ -100,7 +100,11 @@ build() { # $1 sha: the tree, the binaries, the republisher image; prints nothin
   fi
   if ! docker image inspect "$tag" >/dev/null 2>&1; then
     say "build the republisher image at ${sha:0:12}"
-    docker build -q -t "$tag" "$src/ops/federation/republisher" >/dev/null \
+    # The patched zenoh-link-tls is the named build context `vendor`; a ref older than
+    # vendor/ carries its own copy inside the republisher directory.
+    local vctx=()
+    [ -d "$src/vendor" ] && vctx=(--build-context "vendor=$src/vendor")
+    docker build -q ${vctx[@]+"${vctx[@]}"} -t "$tag" "$src/ops/federation/republisher" >/dev/null \
       || { unlock "$FE2E_HOME/locks/build"; die "the republisher image did not build at ${sha:0:12}"; }
   fi
   local htag; htag="fe2e-host:$(cd "$HERE/host" && cat Dockerfile daemon.json fed-e2e-keys.service | sha256sum | cut -c1-12)"

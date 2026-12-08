@@ -16,6 +16,7 @@ on:
     paths:
       - 'ops/grant-crypto/**'
       - '.golangci.yml'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/grant-crypto.yml'
       - 'tests/rustcrypto_wire_interop.sh'
       - 'ops/goat-zenoh-portal/internal/certmint/**'

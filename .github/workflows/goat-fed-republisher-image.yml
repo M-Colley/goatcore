@@ -14,11 +14,13 @@ on:
     branches: [main]
     paths:
       - 'ops/federation/republisher/**'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/goat-fed-republisher-image.yml'
     tags: ['goat-fed-republisher/v*']
   pull_request:
     paths:
       - 'ops/federation/republisher/Dockerfile'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/goat-fed-republisher-image.yml'
   workflow_dispatch:
 
@@ -40,5 +42,7 @@ jobs:
       image_name: goat-fed-republisher
       tag_prefix: goat-fed-republisher
       context: ops/federation/republisher
+      # The patched zenoh-link-tls (finding F-614): the repository's one copy.
+      build_contexts: vendor=vendor
       file: ops/federation/republisher/Dockerfile
       description: "goat-fed-republisher — lifts a peering's offered release sets onto the wire name from/<sovereign>/"

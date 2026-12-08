@@ -35,6 +35,7 @@ on:
       - 'crates/goat-federation/**'
       - 'crates/goat-cli/src/cmd/federate.rs'
       - 'ops/ci/check-federation-e2e-prepare.sh'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/federation-e2e.yml'
   schedule:
     - cron: '37 4 * * *'

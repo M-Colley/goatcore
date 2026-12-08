@@ -21,10 +21,12 @@ on:
     branches: [main]
     paths:
       - 'ops/federation/republisher/**'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/federation-republisher.yml'
   pull_request:
     paths:
       - 'ops/federation/republisher/**'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/federation-republisher.yml'
   workflow_dispatch:
 
