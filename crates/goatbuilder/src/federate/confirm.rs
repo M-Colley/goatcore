@@ -1393,6 +1393,41 @@ pub fn compose_verb_guard(packages: &[&Path]) -> anyhow::Result<()> {
 
 /// Whether the agreement on disk is the one whose digest was compared with
 /// the partner at phase 6 (journaled as the agreement confirmation).
+/// The command that compares the agreement digest (phase 6 alone), with the
+/// run's scope: `--env`, and `--edge-group` and `--work` when not the
+/// defaults; `--yes` when there is no terminal (GB-008).
+pub fn agreement_command(
+    with: &str,
+    env: Option<&str>,
+    edge_group: &str,
+    work: &Path,
+    digest: &str,
+    yes: bool,
+) -> String {
+    let mut c = format!("goatbuilder federate {with}");
+    if let Some(e) = env.filter(|e| !e.is_empty()) {
+        c.push_str(&format!(" --env {e}"));
+    }
+    if edge_group != format!("{with}_edge") {
+        c.push_str(&format!(" --edge-group {edge_group}"));
+    }
+    if work != Path::new(&format!("/var/lib/goat-federation/{with}")) {
+        c.push_str(&format!(" --work {}", work.display()));
+    }
+    c.push_str(&format!(" --from 6 --to 6 --agreement-digest {digest}"));
+    if yes {
+        c.push_str(" --yes");
+    }
+    c
+}
+
+/// The agreement in place, when its digest has not been compared with the
+/// partner: its digest. None when it was, or there is no agreement yet.
+pub fn agreement_unconfirmed(paths: &Paths, st: &State) -> Option<String> {
+    let d = sha256(&std::fs::read(&paths.agreement).ok()?);
+    st.confirmed("agreement", 6, &d).is_none().then_some(d)
+}
+
 pub fn agreement_unchanged(paths: &Paths, st: &State) -> bool {
     std::fs::read(&paths.agreement)
         .map(|b| st.confirmed("agreement", 6, &sha256(&b)).is_some())

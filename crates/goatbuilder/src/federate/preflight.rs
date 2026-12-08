@@ -613,9 +613,11 @@ pub fn plan_rows(inputs: &[Input]) -> Vec<Check> {
         let set = crate::federate::runenv::var(i.name)
             .ok()
             .filter(|v| !v.is_empty());
+        // A URL's userinfo is never printed (GB-188's changed inputs agree).
+        let shown = |v: &str| crate::inputs::redact_userinfo(v);
         let detail = match (&set, &i.value) {
-            (Some(v), _) => format!("{}={v}  (set in the environment; it wins)", i.name),
-            (None, Some(v)) => format!("{}={v}  (from {})", i.name, i.source),
+            (Some(v), _) => format!("{}={}  (set in the environment; it wins)", i.name, shown(v)),
+            (None, Some(v)) => format!("{}={}  (from {})", i.name, shown(v), i.source),
             (None, None) => format!("{} not derived; declare {}", i.name, i.source),
         };
         rows.push(Check {

@@ -1548,7 +1548,11 @@ pub fn input_changes(was: &[Resolved], now: &[Resolved]) -> Vec<String> {
         None => "not an input".to_string(),
         Some(r) => format!(
             "{} from {}",
-            r.value.as_deref().map(|v| format!("'{v}'")).unwrap_or_else(|| "unset".into()),
+            // A URL's userinfo (a user, a password, a token) is never printed.
+            r.value
+                .as_deref()
+                .map(|v| format!("'{}'", crate::inputs::redact_userinfo(v)))
+                .unwrap_or_else(|| "unset".into()),
             r.source
         ),
     };
@@ -2287,6 +2291,21 @@ mod tests {
         assert_eq!(
             changed_sections(&a, &e),
             [format!("inputs (FED_WORK: '{ws}' from --work, else $FED_WORK, else /var/lib/goat-federation/<peering> in the plan, now unset from $FED_WORK)")]
+        );
+
+        // A URL's userinfo is not printed: neither the password nor the user.
+        let mut f = a.clone();
+        let docker = f
+            .inputs
+            .iter_mut()
+            .find(|i| i.name == "DOCKER_HOST")
+            .unwrap();
+        docker.value = Some("ssh://u:secret@192.0.2.20".into());
+        let said = changed_sections(&a, &f).join("; ");
+        assert!(!said.contains("secret") && !said.contains("u:"), "{said}");
+        assert!(
+            said.contains("'ssh://<redacted>@192.0.2.20' from $DOCKER_HOST"),
+            "{said}"
         );
     }
 

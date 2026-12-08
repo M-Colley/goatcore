@@ -187,7 +187,13 @@ fn another_digest_or_an_unconfirmed_agreement_changes_nothing() {
     assert!(says(&out).contains("GB-194"), "{}", says(&out));
 
     // The right digest, but the agreement was never compared with the partner.
-    let (_, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan, "--confirm"]);
+    let (_, v) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--review-in-pr",
+    ]);
     let digest = admission_digest(&v);
     w.clear_log();
     let (out, _) = w.run(&[
@@ -291,6 +297,96 @@ fn without_a_terminal_deploy_names_the_admission_digest_and_refuses() {
     );
     assert_eq!(phases_run(&v), [10, 11, 12, 13], "{}", says(&out));
     assert!(w.root.path().join("core/config.json5").exists());
+}
+
+/// Phase 6 without a terminal and without --agreement-digest compares nothing
+/// (C4 round 3, O21). The run names the digest at phase 6, and deploy without
+/// a terminal refuses with GB-194 before GB-630, naming the digest and the
+/// command that compares it. That command, then the admission digest, carry
+/// on through phase 13 on the same plan.
+#[test]
+fn without_a_terminal_an_uncompared_agreement_digest_is_named_with_its_command() {
+    let w = world();
+    let (fp, key) = (sha256_hex(b"fake-ca-der"), public_b64("xab"));
+    let (out, _) = w.run(&[
+        "hello-ally",
+        "--to",
+        "5",
+        "--partner-key",
+        &key,
+        "--partner-ca-fingerprint",
+        &fp,
+    ]);
+    assert!(out.status.success(), "{}", says(&out));
+    let agreement = sha256_file(&w.root.path().join("fake/agreement.json"));
+    let (out, v) = w.run(&["hello-ally", "--from", "6", "--to", "9"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let compare = format!(
+        "--work {} --from 6 --to 6 --agreement-digest {agreement} --yes",
+        w.work.display()
+    );
+    assert!(
+        rows(&v, "note")
+            .iter()
+            .any(|d| d.contains("is not compared with the partner yet")
+                && d.contains("then run: goatbuilder federate hello-ally ")
+                && d.ends_with(&compare)),
+        "phase 6 names the digest and the command: {}",
+        says(&out)
+    );
+    let (out, _) = w.run(&["plan", "hello-ally"]);
+    assert!(out.status.success(), "{}", says(&out));
+    let plan = plan_hash(&w);
+
+    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan]);
+    let text = says(&out);
+    assert_eq!(out.status.code(), Some(1), "{text}");
+    assert!(
+        rows(&v, "failed")
+            .iter()
+            .any(|d| d.starts_with("GB-194") && d.contains(&agreement)),
+        "{text}"
+    );
+    assert!(!text.contains("GB-630"), "the agreement first: {text}");
+    let fix = v["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == "failed")
+        .filter_map(|c| c["fix"].as_str())
+        .next()
+        .unwrap()
+        .to_string();
+    assert!(
+        fix.contains("then run: goatbuilder federate hello-ally ") && fix.ends_with(&compare),
+        "{fix}"
+    );
+    assert!(
+        !w.root.path().join("core/config.json5").exists(),
+        "nothing on the core changed"
+    );
+
+    let named: Vec<&str> = fix
+        .split("goatbuilder federate ")
+        .nth(1)
+        .unwrap()
+        .split_whitespace()
+        .collect();
+    let (out, _) = w.run(&named);
+    assert!(out.status.success(), "{}", says(&out));
+    let (out, v) = w.run(&["deploy", "hello-ally", "--approve-plan", &plan]);
+    assert!(says(&out).contains("GB-630"), "{}", says(&out));
+    let digest = admission_digest(&v);
+    let (out, v) = w.run(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--approve-admission",
+        &digest,
+    ]);
+    assert!(out.status.success(), "{}", says(&out));
+    assert_eq!(phases_run(&v), [10, 11, 12, 13], "{}", says(&out));
 }
 
 /// --no-confirm keeps the admission by hand: phase 10 stops for the operator.
@@ -3235,4 +3331,75 @@ fn install_certs_set_in_peering_edges_says_where_their_ca_goes() {
         out.status.success() && rows(&v, "stopped").iter().any(|d| d.starts_with("GB-197")),
         "phase 10 reaches its approval stop: {said}"
     );
+}
+
+/// GB-188 names a changed input with what the plan read and what is read now,
+/// and a URL's userinfo is never printed: here DOCKER_HOST carries a password
+/// (a lead review nit on #2767). Neither the refusal nor the printed plan
+/// holds it.
+#[test]
+fn a_changed_input_with_a_password_is_named_without_it() {
+    let w = world();
+    let plan = ready(&w, true);
+    let with_secret = |args: &[&str]| {
+        let out = w
+            .command(args)
+            .env("DOCKER_HOST", "ssh://u:secret@192.0.2.20")
+            .output()
+            .unwrap();
+        format!(
+            "{}{}",
+            String::from_utf8_lossy(&out.stdout),
+            String::from_utf8_lossy(&out.stderr)
+        )
+    };
+    let said = with_secret(&[
+        "deploy",
+        "hello-ally",
+        "--approve-plan",
+        &plan,
+        "--approve-admission",
+        "sha256:00",
+    ]);
+    assert!(
+        said.contains("GB-188")
+            && said.contains("DOCKER_HOST: unset from $DOCKER_HOST in the plan"),
+        "{said}"
+    );
+    assert!(said.contains("ssh://<redacted>@192.0.2.20"), "{said}");
+    assert!(!said.contains("secret"), "{said}");
+    let printed = with_secret(&["plan", "hello-ally"]);
+    assert!(!printed.contains("secret"), "{printed}");
+}
+
+/// The dry run lists every phase-1 input with its value, and each phase's
+/// command, in -o json and in the tutor's log; a URL's userinfo in an input is
+/// never printed there.
+#[test]
+fn the_dry_run_lists_inputs_without_their_passwords() {
+    let w = world();
+    let ws = w.root.path().join("tutor");
+    std::fs::create_dir_all(&ws).unwrap();
+    std::fs::write(ws.join(".goatbuilder-tutor"), "").unwrap();
+    let out = w
+        .command(&["hello-ally", "--dry-run"])
+        .env("GOATBUILDER_TUTOR", &ws)
+        .env("FED_DIRECTORY_URL", "https://u:hunter2@dir.example/d")
+        .env("FED_PACKAGE_URL", "https://ghp_hunter2@pkg.example/p")
+        .env("FED_ROUTER_DOCKER_HOST", "ssh://u:ab/hunter2@192.0.2.20")
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "{}", says(&out));
+    let json = String::from_utf8_lossy(&out.stdout).to_string();
+    let log = std::fs::read_to_string(ws.join("log.jsonl")).unwrap();
+    for (what, text) in [("-o json", &json), ("tutor log", &log)] {
+        for row in [
+            "FED_DIRECTORY_URL=https://<redacted>@dir.example/d",
+            "FED_PACKAGE_URL=https://<redacted>@pkg.example/p",
+            "FED_ROUTER_DOCKER_HOST=ssh://<redacted>@192.0.2.20",
+        ] {
+            assert!(text.contains(row), "{what} lacks {row}: {text}");
+        }
+        assert!(!text.contains("hunter2"), "{what}: {text}");
+    }
 }

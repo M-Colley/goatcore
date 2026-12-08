@@ -252,8 +252,12 @@ fn url_spans(value: &str) -> Vec<(usize, usize)> {
 /// the last `@` before the next URL's scheme (or the value's end), whatever
 /// characters the password holds (`postgres://u:p,ss@h/db` becomes
 /// `postgres://<redacted>@h/db`); a DSN word's (`u:p@ss@tcp(h:3306)/db`) to its
-/// last `@`. A value with a `@` after its host loses more than it needs to;
-/// that is the safe direction.
+/// last `@`. A scheme-less word that is not a path (it does not start with
+/// `/`, `./`, `../` or `~`) loses everything before its last `@` when it holds
+/// a `:` on either side of an `@`: a DSN (`u:ab/cd@tcp(h)/db`) or an scp
+/// address (`token@host:o/r.git`, `u:s@host:/a@b`). A value with a `@` after
+/// its host loses more than it needs to; that is the safe direction. A bare
+/// `user@host` names no secret and is left as it is.
 pub fn redact_userinfo(value: &str) -> String {
     let mut out = String::new();
     let mut at = 0;
@@ -269,16 +273,14 @@ pub fn redact_userinfo(value: &str) -> String {
         at = end;
     }
     out.push_str(&value[at..]);
-    // A scheme-less DSN: a word whose part before its last `@` has a `:`.
+    // A scheme-less DSN or scp address: a word, not a path, with a `:` on
+    // either side of an `@`.
     out.split_inclusive(char::is_whitespace)
         .map(|w| {
             let body = w.trim_end();
+            let path = ["/", "./", "../", "~"].iter().any(|p| body.starts_with(p));
             match body.rfind('@') {
-                Some(k)
-                    if !body.contains("://")
-                        && body[..k].contains(':')
-                        && !body[..k].contains('/') =>
-                {
+                Some(k) if !body.contains("://") && !path && body.contains(':') => {
                     format!("<redacted>{}", &w[k..])
                 }
                 _ => w.to_string(),
@@ -932,6 +934,16 @@ mod tests {
             ("postgres://u:p'ss@h/db", "p'ss"),
             ("postgres://u:p ss@h/db", " ss@"),
             ("user:p@ss@h:22", "p@ss"),
+            // Scheme-less: a `/` in the password, a `@` in the path, a DSN
+            // with a `/`, and a token as the scp user.
+            ("u:ab/cd@host:path", "ab/cd"),
+            ("u:s@host:/a@b", "u:s"),
+            ("u:ab/cd@tcp(h)/db", "ab/cd"),
+            ("token@host:path", "token"),
+            ("u:ab/cd@host:o/r.git", "ab/cd"),
+            ("u:secret@host:/srv/a@b", "secret"),
+            ("u:ab/cd@tcp(h:3306)/db", "ab/cd"),
+            ("ghp_tok@github.com:o/r.git", "ghp_tok"),
         ] {
             let r = redact_userinfo(value);
             assert!(!r.contains(gone), "{value} -> {r}");
@@ -942,6 +954,15 @@ mod tests {
             redact_userinfo("https://a:x@one.example.org/ https://b:y@two.example.org/"),
             "https://<redacted>@one.example.org/ https://<redacted>@two.example.org/"
         );
+        // A scheme-less word loses everything before its last `@`.
+        for (value, want) in [
+            ("u:ab/cd@host:path", "<redacted>@host:path"),
+            ("u:s@host:/a@b", "<redacted>@b"),
+            ("u:ab/cd@tcp(h)/db", "<redacted>@tcp(h)/db"),
+            ("token@host:path", "<redacted>@host:path"),
+        ] {
+            assert_eq!(redact_userinfo(value), want, "{value}");
+        }
     }
 
     /// A deploy setting is sourced to its line only when the line holds a
@@ -1214,6 +1235,9 @@ mod tests {
             "no-url",
             "/srv/fed/ca.pem",
             "a:b",
+            "/srv/a@b:c",
+            "./a@b:c",
+            "~/a@b:c",
         ] {
             assert_eq!(redact_userinfo(plain), plain);
         }

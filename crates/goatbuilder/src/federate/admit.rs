@@ -1763,6 +1763,34 @@ pub fn admit(
             format!("open a pull request with {} and {}, and after it is approved run: {approve_cmd}", file.display(), staged.display()),
         )
     };
+    // Confirmation 1 has to be done for the agreement in place: the command
+    // that does it, with this run's scope and the digest itself.
+    let phase6_cmd = super::confirm::agreement_command(
+        with,
+        Some(env_name),
+        edge_group,
+        &paths.work,
+        &agreement_digest,
+        !terminal,
+    );
+    let unconfirmed = || {
+        fail(
+            "GB-194",
+            format!("the agreement digest {agreement_digest} has not been confirmed with the partner, so the edge is not admitted"),
+            format!("read the digest to the partner and compare it with theirs, then run: {phase6_cmd}"),
+        )
+    };
+    // Without a terminal and without an approval, the run says first which
+    // value it lacks for the step before admission: the agreement digest.
+    if st.confirmed("agreement", 6, &agreement_digest).is_none()
+        && s.admission.approve.is_none()
+        && !s.admission.review_in_pr
+        && !interactive
+    {
+        let mut step = unconfirmed();
+        step.rows.insert(0, ok("admission", sum));
+        return step;
+    }
     let how = match s.admission.approve.clone() {
         Some(v) if prompt::same_value(&v, &digest) => "flag",
         Some(v) => {
@@ -1799,11 +1827,7 @@ pub fn admit(
 
     // Confirmation 1 has to be done for the agreement in place.
     if st.confirmed("agreement", 6, &agreement_digest).is_none() {
-        return fail(
-            "GB-194",
-            format!("the agreement digest {agreement_digest} has not been confirmed with the partner, so the edge is not admitted"),
-            format!("compare the digest with the partner: goatbuilder federate {with} --from 6 --to 6 --agreement-digest <digest>"),
-        );
+        return unconfirmed();
     }
     st.confirm(
         run,

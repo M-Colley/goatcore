@@ -3304,7 +3304,7 @@ entries:
       - apply rendered the files again, or one was edited by hand
       - "the plan recorded a SKIP of a check deploy does not run again (host-allocation): the inventory names no host for this peering, or a value of another peering on a machine this peering shares does not resolve. The message says which, and what clears it"
       - "a SKIP the plan accepted (plan --accept) reads differently now: the message names what it reads now and what was accepted"
-      - "inputs: the command runs with another environment than the plan was made in (a variable such as DOCKER_HOST, FED_ROUTER_CONTAINER or a FED_* value set, unset or different) or a declaration changed; the message names each input, with what the plan read and what is read now"
+      - "inputs: the command runs with another environment than the plan was made in (a variable such as DOCKER_HOST, FED_ROUTER_CONTAINER or a FED_* value set, unset or different) or a declaration changed; the message names each input, with what the plan read and what is read now (a URL's userinfo shown as <redacted>)"
     fixes:
       - "for inputs, run deploy in the environment the plan was made in (set or unset the variable the message names), or make a new plan in this one"
       - "goatbuilder federate plan <partner>   (a new plan from what is there now; approve its hash)"
@@ -3433,7 +3433,7 @@ entries:
       - FED_CORE_ACL_SEED or FED_CORE_ACL_OUT is set for a goat-zenoh role core in per-uuid-slot-pool mode, which renders its whole configuration from the role
       - "on a slot-pool role core: a zenoh_sovereign_peerings entry has a sovereign id other than 2 to 16 of a-z, 0-9 and '-', a cn or republisher_cn with a character other than A-Z, a-z, 0-9, '.' and '-', a cn another entry also has, or a release_key_exprs, release_interest_key_exprs or republisher_release_key_exprs that is not a list of key expressions of printable ASCII without space, quote or backslash; or the role's dry run now shows other changes than the ones approved, which the approval digest covers with the partner's entries"
     fixes:
-      - "compare the digest with the partner: goatbuilder federate <partner> --from 6 --to 6 --agreement-digest <digest>"
+      - "compare the digest with the partner, then run the command the refusal names: goatbuilder federate <partner> --from 6 --to 6 --agreement-digest <digest> (with --yes without a terminal); without a terminal, deploy names this before the admission digest (GB-630)"
       - "read the summary again and approve the digest it shows now"
       - "set the FED_CORE_* settings in the deployment's environment, or run deploy with --no-confirm so phase 10 stops, admit by hand, and run --from 11"
       - "on a slot-pool role core, unset FED_CORE_ACL_SEED and FED_CORE_ACL_OUT"

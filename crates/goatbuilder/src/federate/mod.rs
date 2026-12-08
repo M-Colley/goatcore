@@ -1036,7 +1036,9 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
             continue;
         }
         checks.push(row("phase", format!("=== Phase {} [{}] {} ===", ph.n, ph.kind, ph.label)));
-        checks.push(row("cmd", ph.cmd.clone()));
+        // The row goes to -o json and the tutor's log: phase 3's DOCKER_HOST
+        // (FED_ROUTER_DOCKER_HOST) is shown without its userinfo there.
+        checks.push(row("cmd", crate::inputs::redact_userinfo(&ph.cmd)));
         if o.dry_run {
             continue;
         }
@@ -1908,6 +1910,21 @@ pub fn federate_with(repo: &Path, o: &Options, s: &mut Surface) -> Result<Report
                         exit = EXIT_REFUSED;
                         break;
                     }
+                }
+            } else if ph.n == 6 {
+                // Not asked in this run (no terminal, no confirmation flag): the
+                // digest is named here, since phase 10 admits only an agreement
+                // whose digest was compared with the partner (GB-194).
+                if let Some(d) = confirm::agreement_unconfirmed(&r.paths, &r.state) {
+                    let cmd = confirm::agreement_command(
+                        o.with,
+                        o.env,
+                        &edge_group,
+                        &r.paths.work,
+                        &d,
+                        !prompt::Terminal::present(),
+                    );
+                    checks.push(row("note", format!("the agreement digest {d} is not compared with the partner yet, and phase 10 admits only after it is: read it to the partner, compare it with theirs, then run: {cmd}")));
                 }
             }
             if let Some((record, marker)) = &signed_record {

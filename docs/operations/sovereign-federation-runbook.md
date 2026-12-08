@@ -113,7 +113,11 @@ A run that stops for a value it does not have yet (their key at phase 5, the agr
 phase 6, the admission digest at 10) says which, and the same command with it carries on. At 10,
 `deploy` without `--approve-admission` prints what your core would admit, writes the same summary
 to `<work>/admission/review.md`, and refuses with GB-630, naming the digest and the command that
-carries on; nothing on the core changes. Read the summary, then run that command.
+carries on; nothing on the core changes. Read the summary, then run that command. A run of
+phases 6 to 9 without `--agreement-digest` compares nothing: phase 6 names the digest, and
+`deploy` refuses with GB-194 before anything else, naming the digest and the command that
+compares it (`goatbuilder federate <partner> --from 6 --to 6 --agreement-digest <digest> --yes`).
+Compare it with the partner, run that command, then `deploy` again.
 
 You make one decision and answer the run's prompts at phases 5, 6 and 10; the commands do, check
 and record the rest. At phase 5 you type the verifying key the partner reads aloud and confirm
