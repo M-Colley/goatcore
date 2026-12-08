@@ -39,6 +39,12 @@ synthetic and generated per run. Both sides remove what they started.
 | `signal-messages.tsv` | peers | offers and answers per 10 s, as the clients sent them (`sending offer` / `sending answer`, logged at debug from 0.85, so empty for those clients) and as they received them (`received offer` / `received answer`, logged at info by every version). The signal-server counts only messages it delivered (`signal_server_deliver_duration_seconds_count` in `signal-metrics-final.txt`) |
 | `journal-counts.tsv` | peers | client log lines matching failure and message patterns, `WARN.*pqkem` (ML-KEM warnings) and `rekey failed` included |
 
+`signal-messages.tsv` and `journal-counts.tsv` are built from the clients' journal
+exported from a cursor every 600 s during the run (`--journal-every-s`), set at the
+journal's last entry before the first client starts, and once more after quiet. The
+peer host's journal is capped at 1 GiB, and on a run of hours it rotates out the first
+hours before the run ends; the chunks keep the whole run.
+
 `report.py label=<stack dir>,<peers dir> ...` prints one Markdown table, a
 column per run, per phase: signal Mbit/s in and out, messages per
 second as offers and answers sent and received, Signal bytes in per offer or answer, CPU and memory, time to first handshake,

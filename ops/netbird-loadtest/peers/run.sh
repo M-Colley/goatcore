@@ -15,13 +15,17 @@
 #          [--peers 50] [--rosenpass off|on|permissive] [--pq-mlkem off|on|strict] [--uplink 2mbit]
 #          [--warm-s 300] [--churn-s 900] [--quiet-s 300] [--churn-every-s 10]
 #          [--seed 1] [--sample-s 30] [--client-version X.Y.Z] [--mixed-client-version X.Y.Z] [--run-id run]
+#          [--journal-every-s 600]
 # --mixed-client-version runs every even-numbered peer on that version instead, without the
 # ML-KEM flags (a client before 0.85.0 has none), so a mixed run measures old and new together.
+# The clients' journal is exported from a cursor every --journal-every-s seconds during the
+# run, so the summary covers the whole run however long it is: the host's journal is capped,
+# and on a run of hours it rotates out the first hours before the run ends.
 # Exit:  0 run completed (whatever the metrics show) · 1 harness failure · 2 usage
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 STACK_ADDR="" PEERS_ADDR="" OUT="" N=50 RP=off PQ=off UPLINK=2mbit WARM_S=300 CHURN_S=900 QUIET_S=300
-CHURN_EVERY_S=10 SEED=1 SAMPLE_S=30 VER="" MIXED="" KEY_PORT=8099 RUN_ID=run
+CHURN_EVERY_S=10 SEED=1 SAMPLE_S=30 VER="" MIXED="" KEY_PORT=8099 RUN_ID=run JOURNAL_EVERY_S=600
 while [ $# -gt 0 ]; do
   case "$1" in
     --stack-addr) STACK_ADDR="$2"; shift 2 ;;
@@ -40,6 +44,7 @@ while [ $# -gt 0 ]; do
     --client-version) VER="$2"; shift 2 ;;
     --mixed-client-version) MIXED="$2"; shift 2 ;;
     --run-id) RUN_ID="$2"; shift 2 ;;
+    --journal-every-s) JOURNAL_EVERY_S="$2"; shift 2 ;;
     *) sed -n '/^# Usage/,/^# Exit/p' "$0" >&2; exit 2 ;;
   esac
 done
@@ -60,6 +65,7 @@ peer_ver() { if [ -n "$MIXED" ] && [ $(( $1 % 2 )) -eq 0 ]; then echo "$MIXED"; 
 peer_nb() { echo "/opt/nb/$(peer_ver "$1")/netbird"; }
 SRV=/srv/pqc RUNS=/run/pqc
 serve="$(mktemp -d)"
+jdir="$(mktemp -d)"  # the clients' journal, one gzipped chunk per export
 mkdir -p "$serve/$RUN_ID"
 step() { echo "peers: $(date -u +%FT%TZ) $*"; }
 setstate() { echo "$1" > "$serve/$RUN_ID/state"; }
@@ -69,13 +75,14 @@ teardown() {
   torn=1
   step "teardown"
   [ -n "${sampler_pid:-}" ] && kill "$sampler_pid" 2>/dev/null || true
+  [ -n "${journal_pid:-}" ] && kill "$journal_pid" 2>/dev/null || true
   for i in $(seq 1 "$N"); do sudo -n systemctl stop "pqc-nb-$i" 2>/dev/null || true; done
   for i in $(seq 1 "$N"); do sudo -n ip netns del "pqc$i" 2>/dev/null || true; sudo -n ip link del "pqcv$i" 2>/dev/null || true; done
   sudo -n iptables -t nat -D POSTROUTING -s 10.200.0.0/16 ! -o pqcbr0 -j MASQUERADE 2>/dev/null || true
   sudo -n ip link del pqcbr0 2>/dev/null || true
   sudo -n rm -rf "$SRV" "$RUNS"
   [ -n "${serve_pid:-}" ] && { sleep 30; kill "$serve_pid" 2>/dev/null || true; }
-  rm -rf "$serve"
+  rm -rf "$serve" "$jdir"
 }
 fail() { step "FAILED: $*"; setstate "failed: $*"; teardown; exit 1; }
 trap 'fail "interrupted"' INT TERM
@@ -150,6 +157,26 @@ nb_up() {  # <peer>
   sudo -n timeout 180 "$(peer_nb "$1")" up --daemon-addr "unix://$RUNS/nb$1.sock" -m "http://$STACK_ADDR:8080" \
     --setup-key-file "$RUNS/setup-key" -n "pqc-peer-$1" "${f[@]}" > /dev/null 2>&1
 }
+# journal_export: what the clients logged since the last export, as the next chunk.
+# journalctl keeps its place in the cursor file, which journal_start sets at the
+# journal's last entry before the first daemon starts (journalctl refuses --since
+# with --cursor-file).
+journal_start() { sudo -n journalctl --cursor-file "$jdir/cursor" -n 1 -o cat --no-pager > /dev/null; }
+journal_export() {
+  sudo -n journalctl --cursor-file "$jdir/cursor" -u 'pqc-nb-*' -q -o short-unix --no-pager 2>/dev/null \
+    | gzip > "$jdir/j-$(date +%s.%N).txt.gz" || true
+}
+# The exporter stops only between exports, so no chunk is cut short and the last
+# export after the run starts where it left off.
+journal_exporter() {
+  local s=""
+  trap '[ -z "$s" ] || kill "$s" 2>/dev/null; exit 0' TERM
+  while :; do
+    sleep "$JOURNAL_EVERY_S" & s=$!
+    wait "$s"; s=""
+    journal_export
+  done
+}
 start_daemon() {  # <peer>
   sudo -n systemd-run --quiet --unit "pqc-nb-$1" --collect \
     -p "NetworkNamespacePath=/run/netns/pqc$1" \
@@ -173,7 +200,10 @@ start_daemon() {  # <peer>
 
 step "start $N daemons and bring each up"
 echo -e "t\tpeer\tevent" > "$OUT/events.tsv"
+journal_start
 t0=$(date +%s); echo "$t0" > "$OUT/t0"
+journal_exporter &
+journal_pid=$!
 for i in $(seq 1 "$N"); do
   sudo -n ln -sfn "$(peer_nb "$i")" "$RUNS/nb$i.bin"  # the sampler's client for this peer
   start_daemon "$i"
@@ -223,9 +253,9 @@ echo "$(date +%s)" > "$OUT/t_end"
 kill "$sampler_pid" 2>/dev/null || true; wait "$sampler_pid" 2>/dev/null || true; sampler_pid=""
 
 step "journal summary"
-since="@$t0"
-# shellcheck disable=SC2024  # the record is ours; only journalctl needs root
-sudo -n journalctl --since "$since" -u 'pqc-nb-*' -o short-unix --no-pager 2>/dev/null > "$serve/j.txt" || true
+kill "$journal_pid" 2>/dev/null || true; wait "$journal_pid" 2>/dev/null || true; journal_pid=""
+journal_export
+for c in "$jdir"/j-*.txt.gz; do gzip -dc "$c"; done > "$jdir/j.txt"
 # Signal offers and answers per 10 s, as the clients sent them and as they
 # received them. Clients log sends at info before 0.85 and at debug from it;
 # they log receipts at info in both, so the received columns cover every version.
@@ -234,16 +264,16 @@ awk 'BEGIN{OFS="\t"; print "t","offers","answers","received_offers","received_an
      /sending answer with serial/{a[int($1/10)*10]++; k[int($1/10)*10]=1}
      /received offer, running version/{ro[int($1/10)*10]++; k[int($1/10)*10]=1}
      /received answer, running version/{ra[int($1/10)*10]++; k[int($1/10)*10]=1}
-     END{for (t in k) print t, o[t]+0, a[t]+0, ro[t]+0, ra[t]+0}' "$serve/j.txt" | sort -n > "$OUT/signal-messages.tsv"
+     END{for (t in k) print t, o[t]+0, a[t]+0, ro[t]+0, ra[t]+0}' "$jdir/j.txt" | sort -n > "$OUT/signal-messages.tsv"
 {
   echo -e "pattern\tlines"
   for p in rosenpass "WARN.*pqkem" "rekey failed" "sending offer" "sending answer" "received offer" "received answer" "OnRemoteOffer" "context deadline exceeded" "ICE" "connection timeout" "failed to send" "ResourceExhausted" "peer outbound channel full" "message larger than max" "rekey attempt timed out" "panic:" "Main process exited"; do
-    echo -e "$p\t$(grep -ci -- "$p" "$serve/j.txt" || true)"
+    echo -e "$p\t$(grep -ci -- "$p" "$jdir/j.txt" || true)"
   done
-  echo -e "all\t$(wc -l < "$serve/j.txt")"
+  echo -e "all\t$(wc -l < "$jdir/j.txt")"
 } > "$OUT/journal-counts.tsv"
-sudo -n journalctl --since "$since" -u pqc-nb-1 -o short-iso --no-pager 2>/dev/null | tail -500 > "$OUT/peer-1-journal.txt" || true
-rm -f "$serve/j.txt"
+sudo -n journalctl --since "@$t0" -u pqc-nb-1 -o short-iso --no-pager 2>/dev/null | tail -500 > "$OUT/peer-1-journal.txt" || true
+rm -f "$jdir/j.txt"
 setstate "done"
 teardown
 step "done"

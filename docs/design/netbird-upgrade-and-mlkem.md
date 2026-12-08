@@ -39,7 +39,7 @@ One pull request per step. Each step's record (pull request, measurement file) i
 | Metrics | Signal message size and rate; management and signal CPU and memory; time to first WireGuard handshake; rekey success; packet loss |
 | Runs | 1. pinned version, Rosenpass on (must show saturation); 2. v0.85.0, ML-KEM off; 3. v0.85.0, ML-KEM permissive; 4. v0.85.0, strict; 5. mixed v0.71.4 and v0.85.0 clients; then a 12-hour soak on v0.85.0 with ML-KEM permissive, started as soon as runs 3 to 5 pass. v0.85.0 is the first stable release with #7098, so no canary run is needed |
 | Records | one file per run under `docs/measurements/`, with versions, peer count, churn script and the metrics above |
-| Logs | every process the environment starts logs to a size-capped journal or rotates at 10 MB × 5 |
+| Logs | every process the environment starts logs to a size-capped journal or rotates at 10 MB × 5; the clients' journal is exported from a cursor every 600 s during a run, so a run of hours keeps its first hours past the cap (built: `ops/netbird-loadtest/peers/run.sh`) |
 
 If run 1 does not show the saturation at 50 peers, the peer count or offer rate rises, or the difference from the production failure is found, before runs 2 to 5 count.
 
