@@ -332,6 +332,11 @@ with no `admit_site` refused, and the post-sever list naming exactly the rows B 
 two-site Spock test, `ops/postgres/sever-list/test-two-site.sh`).
 The sever-and-restore drill on a standing goatnet is listed under "Fast follow after 1.0"
 in the gate file.
+Its sever half has a runner (built, run on no goatnet): `ops/e2e/sever-drill.py run --drill FILE`
+on a two-site goatnet, where the hub issues `sever_site` for the other site, its applier
+disables its subscriptions from that site, a row the site writes after the sever stays away
+from the hub, and the post-sever list names the row the site wrote just before it. The
+rejoin half (rebuild, re-seed from the hub, `restore_site`) is designed, not built.
 
 ---
 

@@ -250,7 +250,7 @@ cut-off sites unable to work. They were accepted together on 2026-11-14.
 | D10: the platform-admin ceiling and its guard | In 1.0, gate row I4 | designed, not built |
 | D9: `admit_site` and the join checks | After 1.0 | designed, not built |
 | D11: the post-sever list | After 1.0 | the list: built (`ops/postgres/sever-list/`, play `ops/ansible/sever-list.yml`, `ops/scripts/sever-list.py`), proven by the two-site Spock test `ops/postgres/sever-list/test-two-site.sh`, run on no standing goatnet; each listed row is revoked by hand through the ADR 1193 ledger or a directive |
-| D4's live drill: sever and restore on a standing goatnet | After 1.0 | not measured |
+| D4's live drill: sever and restore on a standing goatnet | After 1.0 | the sever half's runner: built (`ops/e2e/sever-drill.py`, tests `tests/test_sever_drill.py`), run on no goatnet; the rejoin half: designed, not built; not measured |
 
 ## Alternatives considered
 
