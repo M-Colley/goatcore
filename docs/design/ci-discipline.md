@@ -24,6 +24,10 @@ Eight workflows are listed under R4 today. `leak-gate` and `contributor-trust` a
 A workflow with a `paths` filter runs only when a change touches those paths, so an upstream change (a package withdrawn from a mirror, an image tag removed) leaves it broken until an unrelated pull request touches them. `weekly-path-filtered.yml` starts every path-filtered workflow on `main` each Monday through `workflow_dispatch` (`ops/ci/weekly-path-filtered.py`), opens one issue per red workflow and closes it when the workflow is green again. A path-filtered workflow therefore declares `workflow_dispatch`; one that reads pull-request context and cannot run on `main` is listed with its reason in `ops/ci/weekly-path-filtered-exceptions.txt` (`tests/test_weekly_path_filtered.py` enforces this).
 
 
+## A push to main runs post-merge effects, not tests again
+
+A push to `main` lands a change that its pull request, and the merge queue for the workflows that run there, already tested. A workflow's `push` trigger exists for what only `main` can do: publish an image, a release or a page, save a cache that pull requests restore, attest a run for a record (`partition-harness.yml` for the island G3 record), or analyze the default branch (`codeql.yml`). A workflow whose jobs only test has no `push` trigger and is started on `main` each week by `weekly-path-filtered.yml`. Built for `postgres-encoding-migrate.yml` (about 28 minutes a run) and `goat-id-console-integration.yml` (whose `push` had no branch filter and ran on every branch). `ci.yml` follows the same rule through its `changes` job (below).
+
 ## Merge queue
 
 `main` takes pull requests through GitHub's merge queue. A pull request is queued with `gh pr merge <N> --squash --auto` (or the "Merge when ready" button). The queue builds one commit per queued pull request: `main`, plus the entries ahead of it, plus this pull request. The required checks run on that commit, and the queue merges the entries whose checks pass. A pull request is tested against the `main` it lands on. Nobody merges `main` into a pull request only to keep it current. A push to a queued pull request takes it out of the queue.

@@ -2,11 +2,9 @@ name: goat-id-console integration tests
 
 on:
   workflow_dispatch:  # the weekly path-filtered run starts it on main
-  push:
-    paths:
-      - 'ops/goat-id-console/**'
-      - 'ops/ansible/templates/traefik-acme/**'
-      - '.github/workflows/goat-id-console-integration.yml'
+  # No push trigger: one on every branch ran the tests again for each pull
+  # request's branch, each merge-queue branch and main, after the pull request
+  # had run them on the same change. The job publishes nothing.
   pull_request:
     paths:
       - 'ops/goat-id-console/**'

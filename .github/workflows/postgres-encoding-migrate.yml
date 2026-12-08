@@ -13,9 +13,10 @@ name: postgres-encoding-migrate
 # image is the postgres-spock fleet pin (ops/pins/fleet-pins.yaml), which the
 # test reads itself, so the run covers the image a goatnet deploys.
 #
-# Triggers: a change to the migration role and playbook, to the two roles it
-# drives (postgres-streaming-replication for the standby, spock-mesh-peering
-# for the re-wire), to the wiring playbook the fixture uses, or to this file.
+# Triggers: a pull request that changes the migration role and playbook, the
+# two roles it drives (postgres-streaming-replication for the standby,
+# spock-mesh-peering for the re-wire), the wiring playbook the fixture uses, or
+# this file.
 
 on:
   pull_request:
@@ -26,15 +27,8 @@ on:
       - 'ops/ansible/postgres-encoding-migrate.yml'
       - 'ops/ansible/spock-mesh-wire.yml'
       - '.github/workflows/postgres-encoding-migrate.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'ops/ansible/roles/postgres-encoding-migrate/**'
-      - 'ops/ansible/roles/postgres-streaming-replication/**'
-      - 'ops/ansible/roles/spock-mesh-peering/**'
-      - 'ops/ansible/postgres-encoding-migrate.yml'
-      - 'ops/ansible/spock-mesh-wire.yml'
-      - '.github/workflows/postgres-encoding-migrate.yml'
+  # No push to main: the pull request ran this test on the same change, and the
+  # job publishes nothing. The weekly path-filtered run starts it on main.
   workflow_dispatch:
 
 # A newer push to the same pull request cancels the older run; a run on main
