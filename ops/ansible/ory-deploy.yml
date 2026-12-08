@@ -95,6 +95,24 @@
       no_log: true
       when: _ory_is_primary | bool
 
+    # Kratos and Hydra log in with this password over SCRAM-SHA-256, which keys an HMAC
+    # with it; the Go FIPS module refuses an HMAC key under 112 bits, so Kratos on its FIPS
+    # image (fips140=only) does not start on a shorter one. Only where that image is pinned
+    # (ory_kratos_image, the role default included): on the upstream image a short password
+    # still works. Prints the length, never the value.
+    - name: The Postgres superuser password is at least 14 bytes (a SCRAM password on the Go FIPS module)
+      ansible.builtin.assert:
+        that:
+          - postgres_superuser_password | length >= 14
+        fail_msg: >-
+          postgres_superuser_password is {{ postgres_superuser_password | length }} characters; a SCRAM
+          password of a component on the Go FIPS module is at least 14 bytes (112 bits). Rotate it to a
+          longer value (goatbuilder secrets init generates 43 characters). Nothing on the host was changed.
+        quiet: true
+      when:
+        - _ory_is_primary | bool
+        - (ory_kratos_image | default('')) is search('/goat-ory-kratos-fips[:@]')
+
     - name: Verify mgmt-host base stack is up (postgres-a)
       ansible.builtin.command:
         cmd: docker compose -f /opt/mgmt-host/docker-compose.yml ps -q postgres-a

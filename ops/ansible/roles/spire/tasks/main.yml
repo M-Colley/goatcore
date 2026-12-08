@@ -131,6 +131,23 @@
       from this phase.
     quiet: true
 
+# The SPIRE server logs in with it over SCRAM-SHA-256, which keys an HMAC with the
+# password; the Go FIPS module refuses an HMAC key under 112 bits, so on the server's
+# FIPS image (fips140=on) a shorter one is a non-approved use of the module. Only
+# where that image is pinned: on the upstream image the check does not apply, and
+# rotating is the wave-1 step of the move. Prints the length, never the value.
+- name: spire | the datastore password is at least 14 bytes (a SCRAM password on the Go FIPS module)
+  ansible.builtin.assert:
+    that:
+      - spire_db_password | length >= 14
+    fail_msg: >-
+      spire_db_password is {{ spire_db_password | length }} characters; a SCRAM password of a
+      component on the Go FIPS module is at least 14 bytes (112 bits). Rotate
+      {{ spire_db_password_env_prefix }}_SPIRE_DB_PASS to a longer value (goatbuilder secrets init
+      generates 43 characters) before this deploy.
+    quiet: true
+  when: (spire_server_image | default('')) is search('/goat-spire-server-fips[:@]')
+
 # The superuser password reaches psql through a 0600 env file that the always
 # section removes, and each role password through psql's stdin, so neither is on
 # a command line on the host, nor in ansible's output (no_log).
