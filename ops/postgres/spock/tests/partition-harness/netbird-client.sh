@@ -53,9 +53,12 @@ NBC_POLICY="harness-nbc-all-to-all"
 nbc_build() { # in the background while the sites come up; writes $NBC_BUILT on success
   exec > "$WORK/nbc-build.log" 2>&1
   local df="$REPO/ops/netbird/Dockerfile" ref go_image
-  # The commit and Go image management itself is built from.
+  # The commit and Go image management itself is built from. The builder
+  # stage may start FROM another stage (FROM source AS builder): follow the
+  # stage names back to the image.
   ref="$(awk -F'[= ]' '$1 == "ARG" && $2 == "NETBIRD_REF" { print $3; exit }' "$df")"
-  go_image="$(awk '$1 == "FROM" && $3 == "AS" && $4 == "builder" { print $2; exit }' "$df")"
+  go_image="$(awk '$1 == "FROM" && $3 == "AS" { base[$4] = $2 }
+                   END { i = base["builder"]; for (n = 0; (i in base) && n < 10; n++) i = base[i]; print i }' "$df")"
   [[ -n "$ref" && -n "$go_image" ]] || { echo "::error::no NETBIRD_REF or builder image in $df"; return 1; }
   echo "netbird $ref, $go_image"
   mkdir -p "$NBC_DIR"
