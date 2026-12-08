@@ -19,12 +19,16 @@ grant-keyd:
   # role writes each option into the daemon's config only when the group's
   # grant_keyd_image pins a digest listed under it here (GB-626): an image that does not
   # know an option refuses the config. Same shape and the same rule for appending as
-  # standby above. Empty: no image in the release ladder knows the option yet.
+  # standby above.
   #   member-hybrid-keys: the options member_hybrid_keys and member_hybrid_key_state
   #     (members' suite v2 public keys, from hybrid key packages their SVIDs sign).
   #   grant-crypto-suite: the option grant_crypto_suite (the suite new generations are
   #     wrapped with; v1-ecdh-p256 is the rollback value).
   member-hybrid-keys:
-    images: []
+    images:
+      # grant-keyd-image.yml at cb00c710 (#2723): ghcr.io/usareur-af/grant-keyd:sha-cb00c71
+      - "sha256:028e9a6d56296e516641b9fe453511536de37c7d8d25e0c81ed0a25216289a2f"
   grant-crypto-suite:
-    images: []
+    images:
+      # grant-keyd-image.yml at cb00c710 (#2723): ghcr.io/usareur-af/grant-keyd:sha-cb00c71
+      - "sha256:028e9a6d56296e516641b9fe453511536de37c7d8d25e0c81ed0a25216289a2f"

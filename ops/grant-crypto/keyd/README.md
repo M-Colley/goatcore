@@ -266,6 +266,7 @@ Self-contained: the test creates both peer sessions in-process, so no external
   (`grant_keyd_member_hybrid_keys`, `grant_keyd_crypto_suite`; built), each only
   when `ops/goatbuilder/image-features.yaml` lists the pinned image for it (GB-626).
   The image's digest is listed there in the change that brings it into the release
-  ladder; both lists are empty until then.
+  ladder; both lists name `ghcr.io/usareur-af/grant-keyd:sha-cb00c71`, built from
+  the writer's merge.
 
 [F-267]: ../../../docs/findings/F-267-e1-no-member-recipient-key-source.md
