@@ -38,6 +38,17 @@
 #      secret; its session cookie, shown to this image, is refused with 401,
 #      the answer that sends the user to sign in again, and this image logs
 #      no panic.
+#   7. Mutual TLS to the upstream (upstream-mtls.patch; ADR 1302 decisions 2
+#      and 4, ADR 1305 decision 1). An upstream in FIPS mode standing in for
+#      door-admit (tests/mtlsupstream, GODEBUG=fips140=only) requires a client
+#      certificate from a SPIFFE trust bundle that is not the web CA. Through
+#      this image, signed in: the upstream sees TLS 1.3, SecP256r1MLKEM768, and
+#      the client SPIFFE ID; the client offered SecP256r1MLKEM768 first and
+#      neither X25519MLKEM768 nor X25519; a WebSocket upgrade takes the same
+#      path; an upstream with another SPIFFE ID, and one whose certificate is
+#      from another CA, are refused (502); a client SVID rewritten in place is
+#      presented on the next request; and the image refuses to start with only
+#      some of the four options.
 #
 # oauth2-proxy v7.6.0 cannot require a client certificate on its listener;
 # the mutual half of the hop into it, and its hop to the upstream, are row 7.
@@ -59,6 +70,10 @@ GO_IMAGE="${GO_IMAGE:-$(sed -n 's/^FROM \(golang:[^ ]*\) AS gobuild$/\1/p' "$HER
 OP="${OAUTH2_PROXY_PORT:-24680}"
 OP_PREV="${OAUTH2_PROXY_PREV_PORT:-24681}"
 IP="${ISSUER_PORT:-24682}"
+OP_MTLS="${OAUTH2_PROXY_MTLS_PORT:-24683}"
+TD="example.org"
+CLIENT_SPIFFE_ID="spiffe://$TD/oauth2-proxy-ext-probe"
+UPSTREAM_SPIFFE_ID="spiffe://$TD/door-admit-probe"
 EMAIL="probe@example.org"
 CLIENT_ID="oauth2-proxy-probe"
 
@@ -74,12 +89,12 @@ die() { printf 'FATAL %s\n' "$*"; exit 1; }
 cleanup() {
     rc=$?
     if [ "$rc" -ne 0 ] || [ "$FAILS" -ne 0 ]; then
-        for c in oauth2-proxy issuer; do
+        for c in oauth2-proxy issuer mtls door-admit; do
             echo "--- last log lines: $c"
             docker logs --tail 40 "$TAG-$c" 2>&1 || true
         done
     fi
-    docker rm -f "$TAG-oauth2-proxy" "$TAG-prev" "$TAG-issuer" >/dev/null 2>&1 || true
+    docker rm -f "$TAG-oauth2-proxy" "$TAG-prev" "$TAG-issuer" "$TAG-mtls" "$TAG-door-admit" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
@@ -99,18 +114,42 @@ leaf() { # <name> <subjectAltName>
 }
 leaf oauth2-proxy "DNS:oauth2-proxy,IP:127.0.0.1"
 leaf issuer "DNS:issuer"
+# SPIFFE certificates (section 7) from their own CA, as SPIRE's bundle is not
+# the web CA, and one more CA the upstream must not be accepted from.
+mkdir -p svid
+svid_ca() { # <name>
+    openssl ecparam -name prime256v1 -genkey -noout -out "$1.key" 2>/dev/null
+    openssl req -x509 -new -key "$1.key" -sha256 -days 1 -subj "/O=$1" -out "$1.pem" 2>/dev/null
+}
+svid() { # <ca> <spiffe id> <serial> <out prefix>
+    openssl ecparam -name prime256v1 -genkey -noout -out "$4_key.pem" 2>/dev/null
+    openssl req -new -key "$4_key.pem" -subj "/O=SPIRE" -out "$4.csr" 2>/dev/null
+    printf 'subjectAltName=URI:%s\nextendedKeyUsage=serverAuth,clientAuth\nkeyUsage=digitalSignature\n' "$2" > "$4.ext"
+    openssl x509 -req -in "$4.csr" -CA "$1.pem" -CAkey "$1.key" -set_serial "$3" -days 1 -sha256 \
+        -extfile "$4.ext" -out "$4.pem" 2>/dev/null
+    rm -f "$4.csr" "$4.ext"
+}
+svid_ca spiffe-ca
+svid_ca other-ca
+cp spiffe-ca.pem svid/bundle.pem
+svid spiffe-ca "$CLIENT_SPIFFE_ID" 1 svid/svid
+svid spiffe-ca "$UPSTREAM_SPIFFE_ID" 100 etc/door-admit
+svid spiffe-ca "spiffe://$TD/someone-else" 101 etc/someone-else
+svid other-ca "$UPSTREAM_SPIFFE_ID" 102 etc/other-ca-door-admit
+cp spiffe-ca.pem etc/spiffe-ca.pem
 # oauth2-proxy sends the file's bytes as they are, a trailing newline included.
 openssl rand -hex 24 | tr -d '\n' > etc/client-secret
 # The images run as non-root users; the files are throwaway.
-chmod 0644 etc/*
+chmod 0644 etc/* svid/*
 
 # --- the FIPS client and the issuer, built once in the Go image -------------
 docker run --rm --user "$(id -u):$(id -g)" \
-    -v "$TLSGROUP_SRC:/src/tlsgroup:ro" -v "$HERE/oidcissuer:/src/oidcissuer:ro" -v "$WORK/bin:/out" \
+    -v "$TLSGROUP_SRC:/src/tlsgroup:ro" -v "$HERE/oidcissuer:/src/oidcissuer:ro" \
+    -v "$HERE/mtlsupstream:/src/mtlsupstream:ro" -v "$WORK/bin:/out" \
     -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOFIPS140="$MODULE" -e GOTOOLCHAIN=local -e CGO_ENABLED=0 \
     "$GO_IMAGE" sh -c '
         set -e
-        for p in tlsgroup oidcissuer; do
+        for p in tlsgroup oidcissuer mtlsupstream; do
             go build -trimpath -o "/out/$p" "/src/$p/main.go"
             go version -m "/out/$p" | grep -q "GOFIPS140=$GOFIPS140"
         done' || die "could not build the FIPS client and issuer with GOFIPS140=$MODULE"
@@ -125,7 +164,7 @@ docker run -d --name "$TAG-issuer" --network "$NET" --network-alias issuer \
 
 C=(curl -sS --max-time 15 --cacert "$WORK/etc/ca.pem"
    --resolve "oauth2-proxy:${OP}:127.0.0.1" --resolve "oauth2-proxy:${OP_PREV}:127.0.0.1"
-   --resolve "issuer:${IP}:127.0.0.1")
+   --resolve "oauth2-proxy:${OP_MTLS}:127.0.0.1" --resolve "issuer:${IP}:127.0.0.1")
 ready() { # <url>
     [ "$("${C[@]}" -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)" = "200" ]
 }
@@ -140,17 +179,19 @@ done
 # across an image change.
 OAUTH2_PROXY_COOKIE_SECRET="$(openssl rand -hex 16)"
 export OAUTH2_PROXY_COOKIE_SECRET
-o2p_run() { # <container> <network alias> <host port> <image>
-    name="$1"; alias="$2"; port="$3"; image="$4"
+o2p_run() { # <container> <network alias> <host port> <image> [<upstream> <flag>...]
+    name="$1"; alias="$2"; port="$3"; image="$4"; upstream="${5:-static://200}"
+    shift 4; [ $# -eq 0 ] || shift
     docker run -d --name "$name" --network "$NET" \
         --network-alias "$alias" -p "127.0.0.1:${port}:8443" -v "$WORK/etc:/etc/probe:ro" \
+        -v "$WORK/svid:/run/spiffe:ro" \
         -e OAUTH2_PROXY_COOKIE_SECRET "$image" \
         --http-address=- --https-address=:8443 \
         --tls-cert-file=/etc/probe/oauth2-proxy.crt --tls-key-file=/etc/probe/oauth2-proxy.key \
         --provider=oidc --oidc-issuer-url="https://issuer:${IP}" --provider-ca-file=/etc/probe/ca.pem \
         --client-id="$CLIENT_ID" --client-secret-file=/etc/probe/client-secret \
         --redirect-url="https://oauth2-proxy:${port}/oauth2/callback" \
-        --email-domain='*' --upstream=static://200 --code-challenge-method=S256 >/dev/null
+        --email-domain='*' --upstream="$upstream" --code-challenge-method=S256 ${1+"$@"} >/dev/null
 }
 o2p_run "$TAG-oauth2-proxy" oauth2-proxy "$OP" "$IMAGE"
 i=0
@@ -290,12 +331,107 @@ if [ "$after" = "/" ] && [ "$code" = "202" ]; then
 else
     fail "the upstream image did not sign in (callback to '${after}', /oauth2/auth $code)"
 fi
-if docker logs "$TAG-oauth2-proxy" 2>&1 | grep -q 'panic'; then
-    fail "oauth2-proxy logged a panic"
-    docker logs "$TAG-oauth2-proxy" 2>&1 | grep -A8 'panic' | head -20
+# --- 7. mutual TLS to the upstream -----------------------------------------
+docker run -d --name "$TAG-door-admit" --network "$NET" --network-alias door-admit \
+    -v "$WORK:/w:ro" -e GODEBUG=fips140=only "$GO_IMAGE" \
+    /w/bin/mtlsupstream -client-ca /w/etc/spiffe-ca.pem \
+    -listen ":9001,/w/etc/door-admit.pem,/w/etc/door-admit_key.pem" \
+    -listen ":9002,/w/etc/someone-else.pem,/w/etc/someone-else_key.pem" \
+    -listen ":9003,/w/etc/other-ca-door-admit.pem,/w/etc/other-ca-door-admit_key.pem" >/dev/null
+MTLS_FLAGS=(--upstream-tls-cert-file=/run/spiffe/svid.pem --upstream-tls-key-file=/run/spiffe/svid_key.pem
+            --upstream-ca-file=/run/spiffe/bundle.pem --upstream-spiffe-id="$UPSTREAM_SPIFFE_ID")
+# One upstream per listener, routed by path; the four options apply to all three.
+o2p_run "$TAG-mtls" oauth2-proxy-mtls "$OP_MTLS" "$IMAGE" "https://door-admit:9001/" \
+    --upstream="https://door-admit:9002/someone-else/" --upstream="https://door-admit:9003/other-ca/" \
+    "${MTLS_FLAGS[@]}" || true
+M="https://oauth2-proxy:${OP_MTLS}"
+mtls_up=1
+i=0
+until ready "$M/ping"; do
+    i=$((i + 1)); [ "$i" -lt 30 ] || { mtls_up=0; break; }; sleep 1
+done
+# The session cookie from section 5 is held by host name, so it is sent here.
+upstream_says() { # <path>; prints the upstream's JSON answer, or nothing
+    "${C[@]}" -b "$JAR" "$M$1" 2>/dev/null || true
+}
+field() { # <name>; reads the upstream's JSON answer on stdin
+    python3 -I -c '
+import json, sys
+try:
+    v = json.load(sys.stdin).get(sys.argv[1], "")
+except Exception:
+    sys.exit(0)
+print(",".join(v) if isinstance(v, list) else v)' "$1"
+}
+if [ "$mtls_up" = 1 ]; then
+    body="$(upstream_says /)"
+    ver="$(printf '%s' "$body" | field version)"
+    grp="$(printf '%s' "$body" | field group)"
+    cli="$(printf '%s' "$body" | field client)"
+    off="$(printf '%s' "$body" | field offered)"
+    ser1="$(printf '%s' "$body" | field serial)"
+    if [ "$ver" = "TLS 1.3" ] && [ "$grp" = "SecP256r1MLKEM768" ] && [ "$cli" = "$CLIENT_SPIFFE_ID" ]; then
+        pass "the upstream sees TLS 1.3, SecP256r1MLKEM768 and the client SPIFFE ID $CLIENT_SPIFFE_ID"
+    else
+        fail "the upstream saw version '${ver}', group '${grp}', client '${cli}' (answer: $(printf '%s' "$body" | head -c 200))"
+    fi
+    case "$off" in
+        *X25519*) fail "the client offered X25519 or X25519MLKEM768 ($off)" ;;
+        SecP256r1MLKEM768|SecP256r1MLKEM768,*) pass "the client offered SecP256r1MLKEM768 first, and neither X25519MLKEM768 nor X25519 ($off)" ;;
+        *) fail "the client offered '${off}', want SecP256r1MLKEM768 first" ;;
+    esac
+    hdrs="$("${C[@]}" -b "$JAR" --http1.1 --max-time 5 -o /dev/null -D - \
+        -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+        -H 'Sec-WebSocket-Key: b2F1dGgyLXByb3h5LXByb2Jl' "$M/ws" 2>/dev/null | tr -d '\r' || true)"
+    if printf '%s\n' "$hdrs" | grep -q '^HTTP/1.1 101' \
+        && printf '%s\n' "$hdrs" | grep -qix 'x-probe-group: SecP256r1MLKEM768' \
+        && printf '%s\n' "$hdrs" | grep -qix "x-probe-client: $CLIENT_SPIFFE_ID"; then
+        pass "a WebSocket upgrade reaches the upstream over the same mutual TLS"
+    else
+        fail "a WebSocket upgrade did not reach the upstream over mutual TLS (headers: $(printf '%s' "$hdrs" | tr '\n' ' ' | head -c 200))"
+    fi
+    code="$("${C[@]}" -b "$JAR" -o /dev/null -w '%{http_code}' "$M/someone-else/" || true)"
+    [ "$code" = "502" ] && pass "an upstream with another SPIFFE ID is refused (502)" \
+        || fail "an upstream with another SPIFFE ID got $code, want 502"
+    code="$("${C[@]}" -b "$JAR" -o /dev/null -w '%{http_code}' "$M/other-ca/" || true)"
+    [ "$code" = "502" ] && pass "an upstream whose certificate is from another CA is refused (502)" \
+        || fail "an upstream whose certificate is from another CA got $code, want 502"
+    # Rewrite the client SVID in place, as the SPIRE helper does on rotation.
+    (cd "$WORK" && svid spiffe-ca "$CLIENT_SPIFFE_ID" 2 svid/next && chmod 0644 svid/next.pem svid/next_key.pem \
+        && mv svid/next_key.pem svid/svid_key.pem && mv svid/next.pem svid/svid.pem)
+    ser2=""
+    i=0
+    while [ "$i" -lt 10 ]; do
+        ser2="$(upstream_says / | field serial)"
+        [ "$ser2" = "2" ] && break
+        i=$((i + 1)); sleep 1
+    done
+    [ "$ser1" = "1" ] && [ "$ser2" = "2" ] \
+        && pass "a client SVID rewritten in place is presented on the next request, without a restart" \
+        || fail "after rewriting the client SVID the upstream saw serial '${ser2}' (before: '${ser1}'), want 2 after 1"
 else
-    pass "oauth2-proxy logged no panic over the run"
+    fail "the image did not start with the four mutual-TLS upstream options"
 fi
+# Validation: only one of the four options set.
+out="$(timeout 60 docker run --rm --network "$NET" -v "$WORK/etc:/etc/probe:ro" -e OAUTH2_PROXY_COOKIE_SECRET "$IMAGE" \
+    --http-address=:4180 --provider=oidc --oidc-issuer-url="https://issuer:${IP}" --provider-ca-file=/etc/probe/ca.pem \
+    --client-id="$CLIENT_ID" --client-secret-file=/etc/probe/client-secret --email-domain='*' \
+    --upstream="https://door-admit:9001/" --upstream-spiffe-id="$UPSTREAM_SPIFFE_ID" 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q 'set together or not at all'; then
+    pass "the image refuses to start with only some of the four mutual-TLS options"
+else
+    fail "with only --upstream-spiffe-id the image exited $rc without naming the missing options ($(printf '%s' "$out" | tail -3 | tr '\n' ' ' | head -c 200))"
+fi
+
+panicked=""
+for c in oauth2-proxy mtls; do
+    if docker logs "$TAG-$c" 2>&1 | grep -q 'panic'; then
+        panicked="$panicked $c"
+        docker logs "$TAG-$c" 2>&1 | grep -A8 'panic' | head -20
+    fi
+done
+[ -z "$panicked" ] && pass "oauth2-proxy logged no panic over the run" \
+    || fail "oauth2-proxy logged a panic:$panicked"
 
 if [ "$FAILS" -ne 0 ]; then
     echo "RESULT  $FAILS check(s) failed"

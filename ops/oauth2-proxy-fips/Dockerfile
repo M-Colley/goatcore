@@ -36,8 +36,8 @@
 #                              transition.
 #
 # Source is the upstream release tag v7.6.0, checked against its commit, the
-# version every goatnet runs (ops/pins/fleet-pins.yaml), with two patches
-# (server-tls-groups.patch, fips140-only.patch). The dependencies are vendored
+# version every goatnet runs (ops/pins/fleet-pins.yaml), with three patches
+# (server-tls-groups.patch, fips140-only.patch, upstream-mtls.patch). The dependencies are vendored
 # so that the go-redis source the second patches is the source that is built. Upstream builds v7.6.0 with Go 1.21; this builds
 # it with Go 1.26.11, the first Go whose crypto/tls has SecP256r1MLKEM768.
 # Upstream builds without cgo too. `go mod edit -godebug default=go1.26` drops
@@ -49,8 +49,23 @@
 # build would accept Go's whole list, X25519MLKEM768 included, and a FIPS-mode
 # client offering X25519MLKEM768 first would end on it.
 # server-tls-groups.patch limits the listener to SecP256r1MLKEM768, P-256,
-# P-384, P-521 and X25519 (X25519 drops out under fips140). Its outbound
-# connections (to the OIDC issuer and the upstream) keep Go's own list.
+# P-384, P-521 and X25519 (X25519 drops out under fips140). Its connection to
+# the OIDC issuer keeps Go's own list.
+#
+# Mutual TLS to the upstream (ADR 1302 decisions 2 and 4, ADR 1305 decision 1):
+# v7.6.0 has no client certificate, CA file or group list for an https
+# upstream; it verifies the upstream's host name against the system roots.
+# upstream-mtls.patch adds four options, set together or not at all:
+#   --upstream-tls-cert-file / OAUTH2_PROXY_UPSTREAM_TLS_CERT_FILE  client X.509-SVID
+#   --upstream-tls-key-file  / OAUTH2_PROXY_UPSTREAM_TLS_KEY_FILE   its key
+#   --upstream-ca-file       / OAUTH2_PROXY_UPSTREAM_CA_FILE        SPIRE trust bundle
+#   --upstream-spiffe-id     / OAUTH2_PROXY_UPSTREAM_SPIFFE_ID      the upstream's SPIFFE ID
+# With them, the connection to the upstream (HTTP and WebSocket) is TLS 1.3,
+# presents the SVID, accepts the upstream only if its certificate chains to
+# the bundle and carries exactly that SPIFFE ID, and offers SecP256r1MLKEM768,
+# P-256 and P-384, in that order. The SVID, key and bundle are read again when
+# a file changes, so a rotated SVID needs no restart. Without them, the
+# upstream connection is as upstream's.
 #
 # Layout and entrypoint are the upstream image's (/bin/oauth2-proxy, the empty
 # /etc/ssl/private/jwt_signing_key.pem, user 65532, no shell), so the compose
@@ -77,21 +92,27 @@ FROM gobuild AS oauth2-proxy-build
 ARG OAUTH2_PROXY_TAG=v7.6.0
 ARG OAUTH2_PROXY_COMMIT=7af1e42788e599c2e05f0e66211c33c33287c0dc
 WORKDIR /src
-COPY server-tls-groups.patch fips140-only.patch /tmp/
+COPY server-tls-groups.patch fips140-only.patch upstream-mtls.patch /tmp/
 # git apply stops the build when a patch does not apply cleanly; the greps
-# prove the group list, the GCM cookie cipher and the go-redis change are in
-# the source that is built, and that the vendored go-redis is the version the
+# prove the group list, the GCM cookie cipher, the go-redis change and the
+# upstream mutual-TLS hook on both transports are in the source that is built, and that the vendored go-redis is the version the
 # patch was written against.
 RUN git clone --quiet --depth 1 --branch "${OAUTH2_PROXY_TAG}" https://github.com/oauth2-proxy/oauth2-proxy.git . \
  && test "$(git rev-parse 'HEAD^{commit}')" = "${OAUTH2_PROXY_COMMIT}" \
  && go mod edit -godebug default=go1.26 \
  && go mod vendor \
  && grep -qx '# github.com/redis/go-redis/v9 v9.4.0' vendor/modules.txt \
- && git apply /tmp/server-tls-groups.patch /tmp/fips140-only.patch \
+ && git apply /tmp/server-tls-groups.patch /tmp/fips140-only.patch /tmp/upstream-mtls.patch \
  && grep -q 'CurvePreferences: \[\]tls.CurveID{' pkg/http/server.go \
  && grep -q 'cipher.NewGCMWithRandomNonce' pkg/encryption/cipher.go \
  && ! grep -rq 'NewCFBCipher(' pkg/sessions pkg/cookies \
- && grep -q 'fips140.WithoutEnforcement' vendor/github.com/redis/go-redis/v9/script.go
+ && grep -q 'fips140.WithoutEnforcement' vendor/github.com/redis/go-redis/v9/script.go \
+ && test "$(grep -c 'configureSPIFFETLS(transport, upstream)' pkg/upstream/http.go)" = 2 \
+ && grep -q 'tls.SecP256r1MLKEM768, tls.CurveP256, tls.CurveP384}' pkg/upstream/spiffe_tls.go
+# The patch's own tests, in approved mode: the SVID presented, the group and
+# the client's offer, another SPIFFE ID and another bundle refused, a rotated
+# SVID used.
+RUN GODEBUG=fips140=only go test -mod=vendor -count=1 -run '^TestSPIFFETLS' ./pkg/upstream/
 RUN go build -mod=vendor \
       -ldflags "-s -w -X main.VERSION=${OAUTH2_PROXY_TAG}" \
       -o /out/oauth2-proxy github.com/oauth2-proxy/oauth2-proxy/v7 \
