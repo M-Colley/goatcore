@@ -22,31 +22,12 @@
 #
 # usage: parity-deploy.sh <path-to-goatbuilder-binary> [goatnet ...]
 #        (default goatnets: every live rung in ops/release/ladder.yaml)
+#        parity-deploy.sh --parse-script-dry-run < transcript   (the script side's facts only)
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; REPO="$(cd "$HERE/../.." && pwd)"
-BIN="${1:?usage: parity-deploy.sh <goatbuilder binary> [goatnet ...]}"; shift || true
-GOATNETS=("$@")
-if [ ${#GOATNETS[@]} -eq 0 ]; then
-  while IFS= read -r g; do [ -n "$g" ] && GOATNETS+=("$g"); done < <(python3 - "$REPO/ops/release/ladder.yaml" <<'PY'
-import sys, yaml
-for r in (yaml.safe_load(open(sys.argv[1])) or {}).get("rungs") or []:
-    if r.get("status") == "live": print(r["goatnet"])
-PY
-)
-fi
-# A dry run runs the fresh-source check; pin its trunk to this checkout's commit,
-# so no pair fetches. parity-fresh-source.sh holds that check itself.
-export GOAT_FRESH_SOURCE_TRUNK="${GOAT_FRESH_SOURCE_TRUNK:-$(git -C "$REPO" rev-parse HEAD)}"
-COMPONENTS=()
-while IFS= read -r c; do [ -n "$c" ] && COMPONENTS+=("$c"); done < <(python3 - "$REPO/ops/pins/fleet-pins.yaml" <<'PY'
-import sys, yaml
-print("\n".join(sorted((yaml.safe_load(open(sys.argv[1])) or {}).get("components") or {})))
-PY
-)
-
-# The facts, in a form both sides can be reduced to.
-script_facts() {   # <component> <goatnet>
-  "$REPO/ops/scripts/deploy-component.sh" "$1" --goatnet "$2" --dry-run 2>&1 | python3 -c '
+# The script side's parser, held once: script_facts runs it, and --parse-script-dry-run
+# runs it on a saved transcript (stdin) so test_parity_deploy_facts.py can check each line shape.
+SCRIPT_FACTS_PY='
 import re, sys
 for line in sys.stdin:
     line = line.strip()
@@ -71,7 +52,8 @@ for line in sys.stdin:
     m = re.match(r"(\S+): (GB-381 .*)", line)
     if m: print("would-refuse release", m.group(1), m.group(2)); continue
     if line.startswith("DRY: would read the file "): print("file", line[len("DRY: "):]); continue
-    m = re.match(r"DRY: then (\S+): .* -e target=(\S+)", line)
+    # the target ends at whitespace or the ")" that closes the subshell: "-e target=G) > log"
+    m = re.match(r"DRY: then (\S+): .* -e target=([^\s)]+)", line)
     if m: print("then", m.group(2), m.group(1)); continue
     m = re.search(r"DRY: a real run would refuse before any host \((.*)\)", line)
     if m: print("verdict-refused", m.group(1)); continue
@@ -83,7 +65,31 @@ for line in sys.stdin:
     if m: print("would-refuse intent", m.group(1)); continue
     m = re.match(r"(\S+): GB-382 REFUSE", line)
     if m: print("would-refuse digest", m.group(1)); continue
-' | sort
+'
+if [ "${1:-}" = --parse-script-dry-run ]; then python3 -c "$SCRIPT_FACTS_PY" | sort; exit; fi
+BIN="${1:?usage: parity-deploy.sh <goatbuilder binary> [goatnet ...]}"; shift || true
+GOATNETS=("$@")
+if [ ${#GOATNETS[@]} -eq 0 ]; then
+  while IFS= read -r g; do [ -n "$g" ] && GOATNETS+=("$g"); done < <(python3 - "$REPO/ops/release/ladder.yaml" <<'PY'
+import sys, yaml
+for r in (yaml.safe_load(open(sys.argv[1])) or {}).get("rungs") or []:
+    if r.get("status") == "live": print(r["goatnet"])
+PY
+)
+fi
+# A dry run runs the fresh-source check; pin its trunk to this checkout's commit,
+# so no pair fetches. parity-fresh-source.sh holds that check itself.
+export GOAT_FRESH_SOURCE_TRUNK="${GOAT_FRESH_SOURCE_TRUNK:-$(git -C "$REPO" rev-parse HEAD)}"
+COMPONENTS=()
+while IFS= read -r c; do [ -n "$c" ] && COMPONENTS+=("$c"); done < <(python3 - "$REPO/ops/pins/fleet-pins.yaml" <<'PY'
+import sys, yaml
+print("\n".join(sorted((yaml.safe_load(open(sys.argv[1])) or {}).get("components") or {})))
+PY
+)
+
+# The facts, in a form both sides can be reduced to.
+script_facts() {   # <component> <goatnet>
+  "$REPO/ops/scripts/deploy-component.sh" "$1" --goatnet "$2" --dry-run 2>&1 | python3 -c "$SCRIPT_FACTS_PY" | sort
 }
 binary_facts() {   # <component> <goatnet>
   "$BIN" -C "$REPO" -o json deploy --env "$2" --component "$1" --dry-run 2>&1 | python3 -c '
