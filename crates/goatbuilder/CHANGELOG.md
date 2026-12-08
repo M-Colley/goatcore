@@ -10,6 +10,91 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.8 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: a release checkout on main with the site's own commits runs past the playbook preflight
+
+A checkout cloned from `main` while `main` was the release tag's commit, with
+the site's own commit on top (the federation page's SPIRE lines), passed
+goatbuilder's fresh-source check against the tag, and then every play stopped
+in `ansible-preflight.sh` with "local main has diverged" (X-ANSIBLE-005), whose
+fix, `git pull --ff-only`, does nothing for a checkout that is ahead. When the
+trunk commit a play is judged against is an annotated `goatbuilder/v*` tag's
+commit, the preflight now asks fresh-source whether the checkout is at or on
+top of that tag (`fresh-source.sh --release-tag <tag> --release-only`): such a
+checkout runs, on `main` as on a detached HEAD, and an edited role on it is
+refused with GB-064. Any other checkout on `main` ahead of the trunk is still
+refused, and the refusal and X-ANSIBLE-005 now give the fix for that case:
+move the commits to a branch of their own and put `main` back on the trunk.
+(#2824)
+
+#### Fixed: the config preflight reads a joiner's ACL assertions at its founder's scope
+
+A joining site with `assay_probe_enabled: true` was refused whenever
+`netbird_acl_tests` had no entry under its own site id, though the assertions
+are declared per goatnet and the acceptance row `goat-acl-declaration-holds`
+already reads a joiner at its founder's scope. The preflight now reads the same
+scope: `join_founder_site` for a joiner, the site's own `site_id` for a
+founder; when the founder has no assertions, the message names the founder and
+`join_founder_site`. (#2819)
+
+#### Fixed: join-node phase 0 names a node's LUKS passphrase variable from its own groups
+
+`join-node` phase 0 built a node's LUKS passphrase variable from the site
+group's `luks_passphrase_envvar` template whatever the node's class, so at a
+joining site with LUKS on it refused an obs machine (`GB-501`) whose own
+variable was set. It now reads the node's variables in Ansible's order (its
+groups and their parents, its inventory line, its host_vars) and takes the
+passphrase names as `mgmt-host-luks.yml` does. (#2821)
+
+#### Fixed: join-node ends a read-only joiner's run with the dashboard sign-in
+
+At a joining site that runs the read-only NetBird dashboard
+(`netbird_dashboard_read_only`), the run's summary and its dry run end with a
+`sign-in` row: the dashboard's address, that the login is the one used at the
+founder (accounts replicate, so there is no bootstrap password), and the
+`/etc/hosts` line for the four names a sign-in uses where the machine does not
+resolve them. (#2822)
+
+#### Fixed: join-node checks site-bootstrap's required environment variables in phase 3
+
+`site-bootstrap.yml` asserts every name in a site's `required_env_vars` (or its
+`mgmt_stack_profile`'s list in `vars/site-required-env-vars.yml`) before any
+task, and a name nothing set stopped `join-node` in phase 13. Phase 3 now
+checks the same names, before phase 4 changes the node, as standup's phase 1
+already does. (#2823)
+
+#### Changed: GB-610 prints the line that activates the Python environment it found
+
+When `join-node` refuses a run because the `python3` on PATH cannot import
+yaml (GB-610), and the interpreter it found that can (Ansible's own) has an
+`activate` script beside it, the refusal now prints that line, for example
+`. ~/.venvs/<name>/bin/activate` written out in full. Run it in the terminal
+and re-run with the same `--from`. (#2820)
+
+### For someone contributing
+
+#### Changed: the gate records A4, A5, E1 to E3 and E5 on 0.18.7, and rows I5 and I3 from drill-7
+
+`docs/design/goatbuilder-v1-gate.md` records A4, A5, E1 to E3 and E5 measured
+on `goatbuilder/v0.18.7` (#2817), row I5 from the VM harness run drill-7 at
+`goatbuilder/v0.18.7` (#2825), and row I3's class-open half from the same run
+(#2827).
+
+#### Changed: the gate names 0.18.8 as the 0.x release that closes it
+
+With 0.18.8 the release that closes the gate, rows E1 to E3 and E5, whose
+criteria name that release, read not measured on it, with the 0.18.7 runs kept
+as earlier evidence; A4 and A5 keep their 0.18.7 measurements. Row I1 says a
+goatnet replicates the stores: drill-7 at `goatbuilder/v0.18.7` seeded
+`goat_admin` at the joining site beta and wired it into Spock. (#2830)
+
+### To be removed
+
+Nothing.
+
 ## 0.18.7 — 2026-12-08
 
 ### For someone deploying
