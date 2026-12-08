@@ -9,11 +9,16 @@ The digest-pinned upstream `eclipse/zenoh:1.9.0` image with `/zenohd` rebuilt
 from the same 1.9.0 source tag plus three patches:
 
 - [`patches/zenohd-pqc-aws-lc-rs.patch`](patches/zenohd-pqc-aws-lc-rs.patch)
-  (14 lines, confined to the `zenohd` binary crate — no zenoh library crate is
+  (confined to the `zenohd` binary crate — no zenoh library crate is
   touched). Installs the rustls **aws-lc-rs** CryptoProvider as the process
   default before any link initializes, which makes every TLS/QUIC link offer
   and prefer the **X25519MLKEM768** hybrid post-quantum key-exchange group
   while still accepting classical groups from unmodified ring-provider peers.
+  It also adds **SecP256r1MLKEM768** right after X25519MLKEM768
+  ([ADR 1305](../../../docs/adr/1305-every-mutual-tls-hop-negotiates-a-post-quantum-key-exchange-inside-its-validated-module.md)
+  decision 5 step 1), so a FIPS router or a goat client that offers it first
+  negotiates it here. Group order on this image: X25519MLKEM768,
+  SecP256r1MLKEM768, X25519, secp256r1, secp384r1.
 - [`patches/zenohd-f253-accept-throttle.patch`](patches/zenohd-f253-accept-throttle.patch)
   (goat F-253). The stock TLS accept loop
   (`zenoh-link-tls/src/unicast.rs`) sleeps 100 ms on **any** `accept()` error,
@@ -34,7 +39,7 @@ from the same 1.9.0 source tag plus three patches:
 - **Not a zenoh fork.** zenoh's link crates install ring with
   `.install_default().ok()` — first installer wins by upstream design. The
   patch exploits that seam from `main()`; rebasing it onto a future zenoh tag
-  is re-applying 14 lines.
+  is re-applying one `main()` hunk.
 - **Not a FIPS claim.** This image builds non-FIPS aws-lc-rs. The upstream
   certificate condition IS now met (CMVP #5298/#5314, June 2026, AWS-LC FIPS
   3.1.0 with ML-KEM in-boundary), and the variant built on the validated
@@ -44,7 +49,7 @@ from the same 1.9.0 source tag plus three patches:
 
 ## FIPS variant (`Dockerfile.fips` → `ghcr.io/usareur-af/zenoh-pqc-fips`)
 
-Same 14-line seam, different provider: rustls `fips` → aws-lc-rs `fips` →
+Same `main()` seam, different provider: rustls `fips` → aws-lc-rs `fips` →
 **aws-lc-fips-sys =0.13.11**, which vendors exactly the AWS-LC-FIPS-3.1.0
 source that CMVP **#5298**/**#5314** validate with ML-KEM in-boundary.
 **Never float that pin** — 0.13.12+ vendor 3.2.0/3.3.0/3.4.0, which are
@@ -71,16 +76,30 @@ Differences vs the non-FIPS image, all forced by the module:
 - **Fail-closed startup** — the patched `main()` asserts
   `try_fips_mode()` before serving and logs
   `goat FIPS: AWS-LC FIPS module active`.
+- **SecP256r1MLKEM768 first** ([ADR 1305](../../../docs/adr/1305-every-mutual-tls-hop-negotiates-a-post-quantum-key-exchange-inside-its-validated-module.md)
+  decision 5 steps 1 and 2) — `main()` puts rustls's `SECP256R1MLKEM768`
+  (ECDH P-256 + ML-KEM-768, both approved, `fips=true` in rustls 0.23.43 on
+  aws-lc-fips-sys 0.13.11) ahead of the FIPS provider's defaults. Group
+  order: SecP256r1MLKEM768, X25519MLKEM768, secp256r1, secp384r1. The
+  listener still accepts every group it accepted before, because a TLS 1.3
+  server takes the client's first group it supports; the router's outbound
+  router-to-router client offers SecP256r1MLKEM768 first. Against a router
+  without the change, that client connects on X25519MLKEM768 after one
+  HelloRetryRequest.
 - **Mixed-fleet nuance** — the FIPS provider excludes pure X25519, so
   ring clients land on P-256 with one extra HelloRetryRequest
   round trip (the non-FIPS image accepts X25519 directly).
 
-[`fips-probe/`](fips-probe/) is the verification gate: it runs inside the
-image build (loopback: module-in-FIPS-mode, X25519MLKEM768 offered
-fips=true + preferred, ring client down-negotiates to P-256) and again in
-CI smoke as `--connect` against the booted router, asserting the live
-negotiated group. A build that cannot prove the PQ-in-FIPS property does
-not publish.
+[`fips-probe/`](fips-probe/) is the verification gate. Inside the image
+build (loopback): the module enters FIPS mode; the router's provider offers
+SecP256r1MLKEM768 first, `fips=true`; router to router negotiates it with no
+HelloRetryRequest; X25519MLKEM768-first and classical ring clients still
+connect. In the CI smoke ([`smoke-fips.sh`](smoke-fips.sh)) against the
+booted router: `--connect`, a FIPS client offering SecP256r1MLKEM768 first,
+must negotiate it (and an X25519MLKEM768-first client must still get
+X25519MLKEM768); `--serve` takes the router's own outbound handshake through
+its `connect` endpoint and must see SecP256r1MLKEM768 offered first. A build
+that cannot prove these does not publish.
 
 ## Bench harness
 

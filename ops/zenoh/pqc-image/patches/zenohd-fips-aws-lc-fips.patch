@@ -1,14 +1,14 @@
 diff --git a/zenohd/Cargo.toml b/zenohd/Cargo.toml
-index 9f9028c..b41c2d7 100644
+index 9f9028c..b709a64 100644
 --- a/zenohd/Cargo.toml
 +++ b/zenohd/Cargo.toml
 @@ -30,6 +30,12 @@ default = ["zenoh/default"]
  shared-memory = ["zenoh/shared-memory"]
-
+ 
  [dependencies]
 +# goat FIPS-PQC: rustls on the aws-lc-rs FIPS backend (aws-lc-fips-sys, pinned
 +# by the image build to =0.13.11 — the exact CMVP #5298/#5314-validated
-+# AWS-LC FIPS 3.1.0 source) with X25519MLKEM768 preferred. aws-lc-rs is a
++# AWS-LC FIPS 3.1.0 source); main() puts SecP256r1MLKEM768 first. aws-lc-rs is a
 +# direct dep so main() can assert the module is really in FIPS mode.
 +rustls = { workspace = true, features = ["fips", "prefer-post-quantum"] }
 +aws-lc-rs = { version = "1", features = ["fips"] }
@@ -16,26 +16,40 @@ index 9f9028c..b41c2d7 100644
  git-version = { workspace = true }
  json5 = { workspace = true }
 diff --git a/zenohd/src/main.rs b/zenohd/src/main.rs
-index 17e52ec..8d20f3a 100644
+index 4d43a11..373e3ed 100644
 --- a/zenohd/src/main.rs
 +++ b/zenohd/src/main.rs
-@@ -77,6 +77,20 @@ struct Args {
+@@ -77,6 +77,34 @@ struct Args {
  }
-
+ 
  fn main() {
 +    // goat FIPS-PQC: assert the AWS-LC FIPS module passed its power-on
-+    // self-tests, then install the rustls FIPS CryptoProvider
-+    // (X25519MLKEM768 preferred, fips=true via the SP 800-56C rev2 hybrid
-+    // allowance; pure X25519 excluded — unmodified ring clients
-+    // down-negotiate to P-256 with one extra HelloRetryRequest round trip)
-+    // as the process default BEFORE any TLS/QUIC link initializes.
++    // self-tests, then install the rustls FIPS CryptoProvider as the process
++    // default BEFORE any TLS/QUIC link initializes. Both the TLS listener and
++    // the outbound router-to-router client build from it.
++    //
++    // Key exchange (ADR 1305 decision 5, steps 1 and 2): SecP256r1MLKEM768
++    // (ECDH P-256 + ML-KEM-768, both parts approved, fips=true) is put FIRST,
++    // ahead of the provider's defaults (X25519MLKEM768, secp256r1,
++    // secp384r1), which stay accepted. A TLS 1.3 server picks the client's
++    // first group it supports, so a client that offers X25519MLKEM768 first
++    // still gets X25519MLKEM768; our own outbound client offers
++    // SecP256r1MLKEM768 first. Pure X25519 stays excluded (not fips).
 +    // Fail-closed: a zenohd that cannot enter FIPS mode must not serve.
 +    aws_lc_rs::try_fips_mode()
 +        .expect("goat FIPS: AWS-LC FIPS module power-on self test failed");
-+    rustls::crypto::default_fips_provider()
++    let mut provider = rustls::crypto::default_fips_provider();
++    provider
++        .kx_groups
++        .insert(0, rustls::crypto::aws_lc_rs::kx_group::SECP256R1MLKEM768);
++    assert!(
++        provider.kx_groups.iter().all(|g| g.fips()),
++        "goat FIPS: every key exchange group must be fips"
++    );
++    provider
 +        .install_default()
 +        .expect("goat FIPS: FIPS CryptoProvider install must be first");
-+    eprintln!("goat FIPS: AWS-LC FIPS module active; X25519MLKEM768 preferred key exchange");
++    eprintln!("goat FIPS: AWS-LC FIPS module active; SecP256r1MLKEM768 preferred key exchange");
 +
      if let Err(e) = init_logging() {
          eprintln!("{e}. Exiting...");

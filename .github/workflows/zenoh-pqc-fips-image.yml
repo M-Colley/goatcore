@@ -3,18 +3,19 @@ name: zenoh-pqc-fips-image
 # Builds ops/zenoh/pqc-image/Dockerfile.fips — the FIPS variant of the
 # PQ-hybrid-TLS zenoh router (docs/design/zenoh-pqc-tls.md §5): zenohd on the
 # aws-lc-rs FIPS backend with aws-lc-fips-sys pinned =0.13.11 (the exact
-# CMVP #5298/#5314-validated AWS-LC FIPS 3.1.0 source), X25519MLKEM768
-# preferred. Publishes to ghcr.io/usareur-af/zenoh-pqc-fips.
+# CMVP #5298/#5314-validated AWS-LC FIPS 3.1.0 source), SecP256r1MLKEM768
+# preferred (ADR 1305). Publishes to ghcr.io/usareur-af/zenoh-pqc-fips.
 #
 # Verification is layered fail-closed:
 #   - build-time: fips-probe runs inside the builder (module enters FIPS
-#     mode; X25519MLKEM768 offered fips=true + preferred; negotiates on
-#     loopback; classical ring client down-negotiates to P-256).
+#     mode; SecP256r1MLKEM768 offered first, fips=true; negotiates on
+#     loopback; X25519MLKEM768-first and classical ring clients still connect).
 #   - smoke (ops/zenoh/pqc-image/smoke-fips.sh, per-arch): boot the image with the full baked plugin set
 #     over a real TLS listener; assert the "goat FIPS" boot marker, the
 #     F-122/F-136 plugin-ABI class, the rest plugin answering, AND a live
-#     fips-probe --connect handshake negotiating X25519MLKEM768 against the
-#     running zenohd.
+#     fips-probe --connect handshake negotiating SecP256r1MLKEM768 against the
+#     running zenohd's listener, AND fips-probe --serve seeing the running
+#     zenohd's outbound client offer SecP256r1MLKEM768 first.
 #
 # IMPORTANT (fleet pinning discipline): deploys pin the multi-arch LIST
 # digest from the merge job, never a per-arch leaf.
@@ -106,7 +107,7 @@ jobs:
       # The smoke is a script so a pipeline that builds this image from the
       # same tree (`sh <script> <image>`) runs the same assertions; without
       # PROBE_IMAGE the script builds the probe stage itself.
-      - name: Smoke — FIPS boot marker + plugin ABI + live X25519MLKEM768
+      - name: Smoke — FIPS boot marker + plugin ABI + live SecP256r1MLKEM768 in and out
         env:
           PROBE_IMAGE: zenoh-pqc-fips-probe:smoke-${{ matrix.arch }}
         run: sh ops/zenoh/pqc-image/smoke-fips.sh zenoh-pqc-fips:smoke-${{ matrix.arch }}

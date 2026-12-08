@@ -216,6 +216,16 @@ authoritative and shows the certificates issued**:
   the same tag/toolchain; baked into the image, NOT bind-mounted — see the
   Dockerfile.fips header for the role change adoption requires). The probe is
   a fail-closed gate at image build AND a live `--connect` assert in CI smoke.
+- **SecP256r1MLKEM768 first** ([ADR 1305](../adr/1305-every-mutual-tls-hop-negotiates-a-post-quantum-key-exchange-inside-its-validated-module.md)
+  decision 5 steps 1 and 2): built. The FIPS image's `main()` puts rustls's
+  `SECP256R1MLKEM768` (ECDH P-256 + ML-KEM-768, both approved, `fips=true`)
+  ahead of the FIPS provider's defaults, which stay accepted: order
+  SecP256r1MLKEM768, X25519MLKEM768, P-256, P-384. The listener negotiates it
+  with any client that offers it first; the outbound router-to-router client
+  offers it first. Measured by fips-probe: router to router on loopback at
+  image build, and against the booted router in the CI smoke, `--connect`
+  (its listener) and `--serve` (its outbound client). The non-FIPS image
+  accepts it next after X25519MLKEM768.
 - **The claim package is written** (2026-07-16):
   `../compliance/zenoh-fips-pqc-claim.md`
   — exact permitted language, the certificate→crate→image→container

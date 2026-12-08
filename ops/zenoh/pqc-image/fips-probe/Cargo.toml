@@ -4,19 +4,19 @@ version = "0.1.0"
 edition = "2021"
 
 # FIPS-PQC verification gate for the zenoh-pqc-fips image
-# (docs/design/zenoh-pqc-tls.md §5). Two modes:
+# (docs/design/zenoh-pqc-tls.md §5, ADR 1305). Three modes (src/main.rs):
 #
-#   fips-probe                      loopback suite — asserts the AWS-LC FIPS
-#                                   module enters FIPS mode, the rustls FIPS
-#                                   provider offers X25519MLKEM768 (fips=true,
-#                                   preferred), a FIPS<->FIPS handshake
-#                                   negotiates it, and a classical ring client
-#                                   still connects (down-negotiates to P-256).
+#   fips-probe                      loopback suite — the module enters FIPS
+#                                   mode; the router's provider offers
+#                                   SecP256r1MLKEM768 first (fips=true) and
+#                                   negotiates it router<->router; X25519MLKEM768
+#                                   and classical ring clients still connect.
 #
 #   fips-probe --connect <host:port> <sni> <ca.pem>
-#                                   dials a live TLS listener (the smoke-booted
-#                                   zenohd) with the FIPS provider and asserts
-#                                   the negotiated group is X25519MLKEM768.
+#                                   a live router listener negotiates
+#                                   SecP256r1MLKEM768 with a FIPS client.
+#   fips-probe --serve <port> <cert.pem> <key.pem>
+#                                   a dialling router offers it first.
 #
 # The image build pins aws-lc-fips-sys =0.13.11 — verified (crate source
 # inspected) to vendor exactly the AWS-LC-FIPS-3.1.0 tag that CMVP

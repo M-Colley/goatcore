@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed. Becomes Accepted in the first pull request that changes a hop's key exchange. Designed, being built with [ADR 1302](1302-every-hop-is-encrypted-and-authenticated-on-a-fips-140-3-validated-module.md)'s components: no hop has changed its key exchange yet. [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) §7 holds each hop's key exchange today, its target and its state |
+| Status | Accepted (2026-12-08), in the first pull request that changes a hop's key exchange. Built for the data fabric, decision 5 steps 1 and 2: the FIPS router image offers SecP256r1MLKEM768 first and still accepts its other groups, the non-FIPS router image accepts it, and `crates/panoscope-core/src/tls.rs` offers it first; measured by fips-probe against the FIPS router. Designed: every other hop, and step 3. [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) §7 holds each hop's key exchange today, its target and its state |
 | Date | 2026-12-07 |
 | Repo scope | goat core: `ops/zenoh/pqc-image/`, `crates/panoscope-core/src/tls.rs`, `ops/ory-fips/`, `ops/simple-bn/`, `ops/ansible/roles/` (Traefik, Postgres, every role that starts a TLS service); design [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) |
 | Supersedes | — |

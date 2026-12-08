@@ -29,9 +29,11 @@
 #      backend are all built here from the same tag + toolchain. zenohd still
 #      refuses mismatched plugins at startup — fail-closed, CI-smoked.
 #   3. Build-time verification gate: fips-probe/ asserts the module enters
-#      FIPS mode and X25519MLKEM768 is offered (fips=true, preferred) and
-#      negotiates, before the image can exist. The CI smoke re-asserts it
-#      live against the booted zenohd (fips-probe --connect).
+#      FIPS mode and SecP256r1MLKEM768 is offered first (fips=true) and
+#      negotiates, with X25519MLKEM768 and P-256 clients still accepted
+#      (ADR 1305), before the image can exist. The CI smoke re-asserts it
+#      live against the booted zenohd: fips-probe --connect (its listener)
+#      and fips-probe --serve (its outbound client).
 #
 # Plugin paths: libzenoh_plugin_rest.so + libzenoh_plugin_storage_manager.so
 # at / (upstream image convention, drop-in for search_dirs), the rocksdb
@@ -180,7 +182,7 @@ RUN cd /src/rocksdb-backend \
     && ls target/release/libzenoh_backend_rocksdb.so
 
 # Build-time FIPS-PQC verification gate — the image cannot exist unless the
-# pinned module enters FIPS mode and X25519MLKEM768 is offered + negotiates.
+# pinned module enters FIPS mode and SecP256r1MLKEM768 is offered first + negotiates.
 COPY fips-probe /src/fips-probe
 RUN cd /src/fips-probe && cargo build --release \
     && LD_LIBRARY_PATH=/out/fips-libs ./target/release/fips-probe
@@ -206,7 +208,8 @@ EXPOSE 7447
 ENTRYPOINT ["/zenohd"]
 
 # Sidecar stage for CI (and operators): the probe with the same FIPS libs, to
-# assert a LIVE listener negotiates X25519MLKEM768.
+# assert a LIVE listener negotiates SecP256r1MLKEM768 (and, with --serve, that
+# the router's outbound client offers it first).
 #   docker run --network host <img-probe> --connect 127.0.0.1:7447 <sni> <ca.pem>
 FROM debian:bookworm-slim AS probe
 COPY --from=builder /out/fips-libs/ /usr/local/lib/

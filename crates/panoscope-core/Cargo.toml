@@ -54,6 +54,9 @@ http = "1"
 # real portal. Already resolves transitively via reqwest's own gzip
 # feature; this just exposes it to the test.
 flate2 = "1"
+# Self-signed certificate for the in-memory TLS handshakes that prove the
+# key-exchange order in `tls` (ADR 1305). Same major as goat-cli's.
+rcgen = "0.13"
 
 [lints.rust]
 unsafe_code = "forbid"

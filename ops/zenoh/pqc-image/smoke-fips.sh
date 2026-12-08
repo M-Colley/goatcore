@@ -8,8 +8,14 @@
 #   - no plugin-ABI or boot failure is logged (F-122/F-136 class),
 #   - the "goat FIPS: AWS-LC FIPS module active" boot marker is logged,
 #   - the rest plugin answers on :8000 (zenohd and its plugins are live),
-#   - fips-probe --connect negotiates X25519MLKEM768 with the running zenohd
-#     under the FIPS provider.
+#   - fips-probe --connect, a FIPS client offering SecP256r1MLKEM768 first,
+#     negotiates SecP256r1MLKEM768 (fips=true) with the running zenohd, and a
+#     client offering X25519MLKEM768 first still negotiates X25519MLKEM768
+#     (hop 4, program to router),
+#   - the running zenohd's outbound TLS client, dialling fips-probe --serve
+#     through its `connect` endpoint, offers SecP256r1MLKEM768 first: the
+#     probe accepts every FIPS group and negotiates SecP256r1MLKEM768 with no
+#     HelloRetryRequest (hop 5, router to router).
 #
 # The probe is the `probe` stage of Dockerfile.fips beside this script. Set
 # PROBE_IMAGE to a loaded build of that stage to use it; otherwise the script
@@ -18,7 +24,7 @@
 #
 # Called by .github/workflows/zenoh-pqc-fips-image.yml before any push, and by
 # any pipeline that builds this image from the same tree. Needs docker with
-# buildx, openssl and curl; uses ports 7447 and 8000 on the host.
+# buildx, openssl and curl; uses ports 7447, 7448 and 8000 on the host.
 set -eu
 
 IMAGE=${1:?usage: smoke-fips.sh <runtime-image>}
@@ -27,7 +33,7 @@ WORK=$(mktemp -d)
 NAME=zenoh-pqc-fips-smoke-$$
 
 cleanup() {
-  docker rm -f "$NAME" >/dev/null 2>&1 || true
+  docker rm -f "$NAME" "$NAME-serve" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -56,9 +62,11 @@ cat > "$WORK/smoke.json5" <<'EOF'
 {
   mode: "router",
   listen: { endpoints: ["tls/0.0.0.0:7447"] },
+  connect: { endpoints: ["tls/localhost:7448"] },
   transport: { link: { tls: {
     listen_certificate: "/certs/cert.pem",
     listen_private_key: "/certs/key.pem",
+    root_ca_certificate: "/certs/cert.pem",
   } } },
   plugins_loading: { enabled: true, search_dirs: ["/"] },
   plugins: {
@@ -72,6 +80,12 @@ cat > "$WORK/smoke.json5" <<'EOF'
 }
 EOF
 chmod 644 "$WORK/smoke.json5"
+
+# Hop 5 listener: fips-probe --serve takes the one handshake zenohd's
+# outbound client makes to its `connect` endpoint. Started first so the
+# router's first dial reaches it.
+docker run -d --name "$NAME-serve" --network host -v "$WORK/certs:/certs:ro" \
+  "$PROBE_IMAGE" --serve 7448 /certs/cert.pem /certs/key.pem
 
 docker run -d --name "$NAME" --network host \
   -v "$WORK/smoke.json5:/smoke.json5:ro" \
@@ -91,9 +105,15 @@ grep -q 'goat FIPS: AWS-LC FIPS module active' "$WORK/smoke.log" \
 curl -sSf -o "$WORK/router.json" http://127.0.0.1:8000/@/local/router
 head -c 300 "$WORK/router.json"; echo
 
-# THE assertion: a live handshake against the booted zenohd negotiates the
-# hybrid PQ group under the FIPS provider.
+# Hop 4: a FIPS client offering SecP256r1MLKEM768 first negotiates it with
+# the booted zenohd; an X25519MLKEM768-first client is still accepted.
 docker run --rm --network host -v "$WORK/certs:/certs:ro" \
   "$PROBE_IMAGE" --connect 127.0.0.1:7447 localhost /certs/cert.pem
 
-echo "smoke-fips: $IMAGE passed (FIPS marker, plugin ABI, rest, X25519MLKEM768)"
+# Hop 5: the booted zenohd's outbound client offered SecP256r1MLKEM768 first.
+SERVE_RC=$(docker wait "$NAME-serve")
+docker logs "$NAME-serve" 2>&1
+[ "$SERVE_RC" = 0 ] \
+  || { echo "::error::zenohd outbound client did not offer SecP256r1MLKEM768 first"; exit 1; }
+
+echo "smoke-fips: $IMAGE passed (FIPS marker, plugin ABI, rest, SecP256r1MLKEM768 in and out)"

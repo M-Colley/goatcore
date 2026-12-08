@@ -2,8 +2,8 @@ name: zenoh-pqc-image
 
 # Builds ops/zenoh/pqc-image/Dockerfile — the PQ-hybrid-TLS zenoh router
 # (docs/design/zenoh-pqc-tls.md): digest-pinned upstream eclipse/zenoh 1.9.0
-# with /zenohd rebuilt from the same source tag + the 14-line aws-lc-rs
-# CryptoProvider patch (X25519MLKEM768 preferred). Publishes to
+# with /zenohd rebuilt from the same source tag + the aws-lc-rs
+# CryptoProvider patch (X25519MLKEM768 preferred, SecP256r1MLKEM768 accepted). Publishes to
 # ghcr.io/usareur-af/zenoh-pqc.
 #
 # Per-arch native build + manifest combine (same pattern as

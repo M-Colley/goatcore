@@ -18,7 +18,8 @@ static PQ_PROVIDER_INIT: Once = Once::new();
 /// runtime kill-switch (docs/design/pqc-kill-switch.md).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PqcMode {
-    /// Offer X25519MLKEM768 first (the default posture).
+    /// Offer SecP256r1MLKEM768 first, then X25519MLKEM768 and the classical
+    /// groups (the default posture, ADR 1305 decision 5 step 2).
     Pq,
     /// Offer classical groups only (X25519, secp256r1, secp384r1) — for
     /// severely degraded links where the larger PQ handshake flight is the
@@ -86,18 +87,41 @@ pub fn resolve_pqc_mode() -> (PqcMode, String) {
     (PqcMode::Pq, "default".to_string())
 }
 
+/// The aws-lc-rs provider with the key-exchange groups for `mode`.
+///
+/// [`PqcMode::Pq`] offers SecP256r1MLKEM768 first (ADR 1305 decision 5 step
+/// 2: goat's clients offer it first), followed by the provider's defaults
+/// (X25519MLKEM768, X25519, secp256r1, secp384r1). A TLS 1.3 server picks
+/// the client's first group it supports, so every server today still
+/// connects: a router that accepts SecP256r1MLKEM768 negotiates it; a router
+/// without it (an X25519MLKEM768 image) or a classical router answers with one
+/// HelloRetryRequest and negotiates its own group. This crate is not built on
+/// the FIPS module, so the order does not depend on a FIPS mode.
+pub fn pq_crypto_provider(mode: PqcMode) -> rustls::crypto::CryptoProvider {
+    use rustls::crypto::aws_lc_rs::kx_group;
+    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+    match mode {
+        PqcMode::Pq => provider.kx_groups.insert(0, kx_group::SECP256R1MLKEM768),
+        PqcMode::Classical => {
+            provider.kx_groups = vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1]
+        }
+    }
+    provider
+}
+
 /// Install the rustls CryptoProvider for this process, exactly once, choosing
-/// the key-exchange groups from [`resolve_pqc_mode`]: aws-lc-rs with
-/// X25519MLKEM768 preferred (default), or the same provider restricted to
-/// classical groups when the runtime kill-switch says `classical`.
+/// the key-exchange groups from [`resolve_pqc_mode`] through
+/// [`pq_crypto_provider`]: SecP256r1MLKEM768 first (default), or classical
+/// groups only when the runtime kill-switch says `classical`.
 ///
 /// This is the panoscope-core PQC chokepoint (ADR 1086 §4 Rust recipe): every
 /// surface that opens a `tls/` Zenoh session goes through
 /// [`apply_tls_to_zenoh_config`], so installing the provider here brings
 /// panoscope + stethoscope + flashlight into post-quantum key exchange in one
-/// place — no per-binary change. Against a PQ-capable router the session
-/// negotiates X25519MLKEM768; against a classical router it down-negotiates
-/// (TLS 1.3 group negotiation), so this is always safe.
+/// place — no per-binary change. Against a router that accepts it the session
+/// negotiates SecP256r1MLKEM768; against an X25519MLKEM768 router or a
+/// classical router it down-negotiates (TLS 1.3 group negotiation), so this
+/// is always safe.
 ///
 /// Latch semantics (verified against zenoh-link-tls 1.9.0): zenoh builds its
 /// `ClientConfig` from the PROCESS-DEFAULT provider (`utils.rs` uses
@@ -113,13 +137,7 @@ pub fn resolve_pqc_mode() -> (PqcMode, String) {
 /// `zenoh::open`; calling it while building the session Config guarantees that.
 fn ensure_pq_crypto_provider() {
     PQ_PROVIDER_INIT.call_once(|| {
-        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
-        if resolve_pqc_mode().0 == PqcMode::Classical {
-            use rustls::crypto::aws_lc_rs::kx_group;
-            provider.kx_groups =
-                vec![kx_group::X25519, kx_group::SECP256R1, kx_group::SECP384R1];
-        }
-        let _ = provider.install_default();
+        let _ = pq_crypto_provider(resolve_pqc_mode().0).install_default();
     });
 }
 
@@ -283,6 +301,96 @@ mod tests {
         assert_eq!(parse_pqc_mode(" Classical\n"), Some(PqcMode::Classical));
         assert_eq!(parse_pqc_mode("pq"), Some(PqcMode::Pq));
         assert_eq!(parse_pqc_mode("on"), Some(PqcMode::Pq));
+    }
+
+    fn group_names(p: &rustls::crypto::CryptoProvider) -> Vec<String> {
+        p.kx_groups
+            .iter()
+            .map(|g| format!("{:?}", g.name()))
+            .collect()
+    }
+
+    #[test]
+    fn pq_mode_offers_secp256r1mlkem768_first_and_keeps_the_defaults() {
+        let names = group_names(&pq_crypto_provider(PqcMode::Pq));
+        assert_eq!(names.first().map(String::as_str), Some("secp256r1MLKEM768"));
+        for kept in group_names(&rustls::crypto::aws_lc_rs::default_provider()) {
+            assert!(names.contains(&kept), "{kept} must still be offered");
+        }
+        let classical = group_names(&pq_crypto_provider(PqcMode::Classical));
+        assert_eq!(classical, ["X25519", "secp256r1", "secp384r1"]);
+    }
+
+    /// One in-memory TLS 1.3 handshake; returns the negotiated group and
+    /// whether the server sent a HelloRetryRequest.
+    fn handshake(
+        client: rustls::crypto::CryptoProvider,
+        server: rustls::crypto::CryptoProvider,
+    ) -> (String, bool) {
+        use rustls::pki_types::{CertificateDer, PrivateKeyDer};
+        use std::sync::Arc;
+        let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
+        let cert = CertificateDer::from(ck.cert.der().to_vec());
+        let key = PrivateKeyDer::try_from(ck.key_pair.serialize_der()).unwrap();
+        let mut roots = rustls::RootCertStore::empty();
+        roots.add(cert.clone()).unwrap();
+        let scfg = rustls::ServerConfig::builder_with_provider(Arc::new(server))
+            .with_protocol_versions(&[&rustls::version::TLS13])
+            .unwrap()
+            .with_no_client_auth()
+            .with_single_cert(vec![cert], key)
+            .unwrap();
+        let ccfg = rustls::ClientConfig::builder_with_provider(Arc::new(client))
+            .with_safe_default_protocol_versions()
+            .unwrap()
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        let mut c =
+            rustls::ClientConnection::new(Arc::new(ccfg), "localhost".try_into().unwrap()).unwrap();
+        let mut s = rustls::ServerConnection::new(Arc::new(scfg)).unwrap();
+        while c.is_handshaking() || s.is_handshaking() {
+            let mut buf = Vec::new();
+            while c.wants_write() {
+                c.write_tls(&mut buf).unwrap();
+            }
+            if !buf.is_empty() {
+                s.read_tls(&mut buf.as_slice()).unwrap();
+                s.process_new_packets().unwrap();
+            }
+            let mut buf = Vec::new();
+            while s.wants_write() {
+                s.write_tls(&mut buf).unwrap();
+            }
+            if !buf.is_empty() {
+                c.read_tls(&mut buf.as_slice()).unwrap();
+                c.process_new_packets().unwrap();
+            }
+        }
+        let group = format!("{:?}", c.negotiated_key_exchange_group().unwrap().name());
+        let hrr = c.handshake_kind() == Some(rustls::HandshakeKind::FullWithHelloRetryRequest);
+        (group, hrr)
+    }
+
+    #[test]
+    fn pq_mode_connects_to_every_router_kind() {
+        use rustls::crypto::aws_lc_rs::kx_group;
+        let pq = || pq_crypto_provider(PqcMode::Pq);
+
+        // A router that accepts SecP256r1MLKEM768 (the FIPS and non-FIPS
+        // router images, ops/zenoh/pqc-image/patches): negotiated directly.
+        let mut router = rustls::crypto::aws_lc_rs::default_provider();
+        router.kx_groups.insert(1, kx_group::SECP256R1MLKEM768);
+        assert_eq!(handshake(pq(), router), ("secp256r1MLKEM768".into(), false));
+
+        // A router image from before that change (X25519MLKEM768 first, no
+        // SecP256r1MLKEM768): X25519MLKEM768 after one HelloRetryRequest.
+        let before = rustls::crypto::aws_lc_rs::default_provider();
+        assert_eq!(handshake(pq(), before), ("X25519MLKEM768".into(), true));
+
+        // A classical router (upstream zenoh on ring offers these groups):
+        // X25519 after one HelloRetryRequest.
+        let classical = pq_crypto_provider(PqcMode::Classical);
+        assert_eq!(handshake(pq(), classical), ("X25519".into(), true));
     }
 
     #[test]

@@ -3285,6 +3285,7 @@ dependencies = [
  "hex",
  "http",
  "quick-xml",
+ "rcgen 0.13.2",
  "reqwest",
  "rustls",
  "rusty-s3",
