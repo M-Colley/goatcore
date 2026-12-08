@@ -9,11 +9,14 @@
 //	    One line: the group the handshake ended on, or "error <reason>". Exit 0 when the
 //	    handshake completed, 1 when it did not. Go orders the offered groups itself and sends a
 //	    key share for the first, so -groups chooses which groups are offered and which leads.
-//	tlsprobe portal -cert <pem> -key <pem> -addr-file <file> [-groups <g1,...>]
+//	tlsprobe portal -cert <pem> -key <pem> -addr-file <file> [-groups <g1,...>] [-client-ca <pem>]
 //	    Listens on 127.0.0.1, writes its address to -addr-file, and prints one line per
 //	    connection: "offered <g1,g2,...>" (the client's groups, in the order it sent them),
 //	    "handshake <version> <cipher> <group>", then "request <method> <path>" for each HTTP
-//	    request (answered 404), or "error <reason>" for a failed handshake.
+//	    request (answered 404), or "error <reason>" for a failed handshake. With -client-ca the
+//	    hop is mutual: a client certificate that CA verifies is required, and the handshake
+//	    line ends with "client <its URI SAN, or its CN>". ops/onboard-runner/tests/probe.sh
+//	    uses it as the stand-in for goat-id-console.
 //	tlsprobe freeport
 //	    Prints a free TCP port on 127.0.0.1.
 package main
@@ -151,6 +154,7 @@ func portal(args []string) error {
 	keyFile := fs.String("key", "", "server key")
 	addrFile := fs.String("addr-file", "", "file the listen address is written to")
 	groups := fs.String("groups", "", "key-exchange groups to accept (default: Go's)")
+	clientCA := fs.String("client-ca", "", "require a client certificate this CA verifies (mutual hop)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -165,6 +169,19 @@ func portal(args []string) error {
 	if err != nil {
 		return err
 	}
+	var clientPool *x509.CertPool
+	clientAuth := tls.NoClientCert
+	if *clientCA != "" {
+		pem, err := os.ReadFile(*clientCA)
+		if err != nil {
+			return err
+		}
+		clientPool = x509.NewCertPool()
+		if !clientPool.AppendCertsFromPEM(pem) {
+			return fmt.Errorf("no certificate in %s", *clientCA)
+		}
+		clientAuth = tls.RequireAndVerifyClientCert
+	}
 	ln, err := new(net.ListenConfig).Listen(context.Background(), "tcp", "127.0.0.1:0")
 	if err != nil {
 		return err
@@ -176,6 +193,7 @@ func portal(args []string) error {
 		ReadHeaderTimeout: 10 * time.Second,
 		TLSConfig: &tls.Config{
 			Certificates: []tls.Certificate{pair}, MinVersion: tls.VersionTLS12, CurvePreferences: prefs,
+			ClientAuth: clientAuth, ClientCAs: clientPool,
 			GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
 				names := make([]string, 0, len(hello.SupportedCurves))
 				for _, id := range hello.SupportedCurves {
@@ -185,7 +203,16 @@ func portal(args []string) error {
 				return nil, nil
 			},
 			VerifyConnection: func(cs tls.ConnectionState) error {
-				fmt.Printf("handshake %s %s %s\n", tls.VersionName(cs.Version), tls.CipherSuiteName(cs.CipherSuite), groupName(cs.CurveID))
+				line := fmt.Sprintf("handshake %s %s %s", tls.VersionName(cs.Version), tls.CipherSuiteName(cs.CipherSuite), groupName(cs.CurveID))
+				if len(cs.PeerCertificates) > 0 {
+					leaf := cs.PeerCertificates[0]
+					id := leaf.Subject.CommonName
+					if len(leaf.URIs) > 0 {
+						id = leaf.URIs[0].String()
+					}
+					line += " client " + id
+				}
+				fmt.Println(line)
 				return nil
 			},
 		},

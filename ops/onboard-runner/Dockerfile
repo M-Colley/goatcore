@@ -37,6 +37,8 @@ COPY go.mod go.sum ./
 RUN go mod download
 COPY *.go ./
 ENV CGO_ENABLED=0
+# The Go Cryptographic Module v1.0.0 (CMVP certificate 5247); fips.go sets fips140=only.
+ENV GOFIPS140=v1.0.0-c2097c7c
 RUN go build -trimpath -ldflags="-s -w" -o /onboard-runner .
 
 FROM ${BASE_RUNTIME_SHELL}

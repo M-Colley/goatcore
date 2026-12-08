@@ -19,11 +19,13 @@ on:
     paths:
       - 'ops/onboard-runner/**'
       - '.github/workflows/onboard-runner-image.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
     tags: ['onboard-runner/v*']
   pull_request:
     paths:
       - 'ops/onboard-runner/**'
       - '.github/workflows/onboard-runner-image.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
   workflow_dispatch:
 
 # Supersede in-flight runs for the same ref. A push during review used to
@@ -51,3 +53,47 @@ jobs:
       context: ops/onboard-runner
       file: ops/onboard-runner/Dockerfile
       description: "Pull-model onboarding auto-executor (three-stage candidate onboarding)"
+
+  fips-probe:
+    # tests/probe.sh against the binary built as the image builds it (same toolchain, GOFIPS140),
+    # then against the same program at ec8578a05f, before it ran on the module, built without
+    # GOFIPS140: that negative control must fail exactly the checks in tests/negative-control.txt.
+    name: FIPS probe (client hop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ops/onboard-runner
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The image's toolchain (Dockerfile build stage).
+          go-version: '1.26.11'
+          cache-dependency-path: ops/onboard-runner/go.*
+      - name: Build as the image does
+        env:
+          CGO_ENABLED: "0"
+          GOFIPS140: v1.0.0-c2097c7c
+        run: go build -trimpath -ldflags="-s -w" -o /tmp/onboard-runner .
+      - name: Probe
+        run: bash tests/probe.sh /tmp/onboard-runner
+      - name: Negative control, the program before the module (ec8578a05f)
+        env:
+          BEFORE: ec8578a05f76b1a08810e34e1ab58cb32f52f39b
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p /tmp/before
+          git -C "$GITHUB_WORKSPACE" archive "$BEFORE" ops/onboard-runner | tar -x -C /tmp/before
+          ( cd /tmp/before/ops/onboard-runner && CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /tmp/onboard-runner-before . )
+          set +e
+          bash tests/probe.sh /tmp/onboard-runner-before | tee /tmp/negative.out
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence, the trailing " (...)".
+          sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ ([^(]*$//' > /tmp/negative.fails
+          diff -u tests/negative-control.txt /tmp/negative.fails

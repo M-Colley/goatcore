@@ -38,7 +38,15 @@ Key exchange, ADR 1305 decision 5, step 1: release v0.1.0 (Go 1.27, language ver
 
 `tests/probe.sh` runs in job `fips-probe` of `goat-pod-api.yml`, and on the amd64 asset before every release. It proves the module, the approved handshake and the refusals on both hops, and the groups. Against release v0.1.0, the same source built without the module, it fails exactly the 12 checks listed in `tests/negative-control.txt`. Not yet deployed: a pod moves when the pod repository's pin names a release built this way. State: built, measured.
 
-Next, in this order, each designed: `ops/onboard-runner` and `ops/admit-audit`; `ops/goat-zenoh-portal`; the row 10 programs `ops/snitch`, `ops/relay-probe`, `ops/time-hygiene` (`ntp-health-agent`) and `ops/signal-federation-probe`; then the offline CA tool `ops/enrollment`.
+**onboard-runner** (`ops/onboard-runner`, the pull-model onboarding executor). The image build (`Dockerfile`) and the `Makefile` build it with `GOFIPS140=v1.0.0-c2097c7c`; `fips.go` sets `fips140=only`, and the runner refuses to start when the module is not in FIPS mode and logs the module's state when it starts. It serves no listener, so its probe prints the served parts as not applicable. Its one hop is a client hop:
+
+- **Client: the onboarding-contract leg to goat-id-console**, SPIFFE mutual TLS (`ONBOARD_MTLS_ENABLED`, `ops/onboard-runner/mtls.go`). The runner presents its SVID and accepts the console only when the SPIRE bundle verifies its certificate and its SPIFFE ID is the one expected.
+
+Key exchange, ADR 1305 decision 5, step 1: the runner's client list is unchanged. It ends on X25519MLKEM768 against a console using Go's defaults and on SecP256r1MLKEM768 against a console accepting only that group. Step 2, the runner offering SecP256r1MLKEM768 first, is designed, and the probe prints that check as N/A until it changes.
+
+`tests/probe.sh` runs the binary itself (`--once --dry-run`) against a stand-in console (`ops/goat-pod-api/tests/tlsprobe` with `-client-ca`, and openssl `s_server` for the refusals), in job `fips-probe` of `onboard-runner-image.yml`. Against the same program at `ec8578a05f`, before it ran on the module, built without `GOFIPS140`, it fails exactly the 6 checks listed in `tests/negative-control.txt`. Not yet deployed: a goatnet moves when its pin names an image built this way. State: built, measured.
+
+Next, in this order, each designed: `ops/admit-audit`; `ops/goat-zenoh-portal`; the row 10 programs `ops/snitch`, `ops/relay-probe`, `ops/time-hygiene` (`ntp-health-agent`) and `ops/signal-federation-probe`; then the offline CA tool `ops/enrollment`.
 
 ## 2. The probe every row carries
 
