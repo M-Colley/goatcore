@@ -1063,20 +1063,21 @@ Gates G2 to G4 are rows of the goatbuilder 1.0 gate, group I ([goatbuilder-v1-ga
 
 ### 8.1 The drill on a standing goatnet
 
-**Plain:** the drill that closed gate G4 ran on a two-site goatnet the VM harness built for it. The same drill on a standing two-site goatnet follows goatbuilder 1.0, on the development goatnet first. Every step that touches that goatnet is live and is run from the operator's laptop; the goatnet's own values (hosts, addresses, token files, the drill file) live in its private configuration repository, not in this document. Status: designed, not run; S4 below is designed, not built.
+**Plain:** the drill that closed gate G4 ran on a two-site goatnet the VM harness built for it. The same drill on a standing two-site goatnet follows goatbuilder 1.0, on the development goatnet first. Every step that touches that goatnet is live and is run from the operator's laptop; the goatnet's own values (hosts, addresses, token files, the drill file) live in its private configuration repository, not in this document. Status: designed, not run.
 
-**What the goatnet needs first.** In this order; each row names what does it.
+**What the goatnet needs first.** In this order, S1 to S8; each row names what does it. S9 is a follow-up the drill does not wait for.
 
 | # | Needed | Status | Done by |
 |---|---|---|---|
 | S1 | The three admin stores in `goat_admin` at each drill site ([ADR 1296](../adr/1296-admin-stores-share-one-database-one-schema-each.md) rollout step 4), after that goatnet's merge and rollback drill. A store in its own database is never replicated: the store roles refuse it (GB-538) | built: `ops/postgres/admin-stores-merge/drive.sh` and its `RUNBOOK.md`; not run on a standing goatnet | the operator, per `RUNBOOK.md` |
 | S2 | `goat_admin` in the goatnet's Spock replication between the two drill sites (§9.1 P3; ADR 1296 rollout step 5) | built in `spock-mesh-peering` (`spock_mesh_databases`, schema floors per store) | the operator, `spock-mesh-peering` at each site |
 | S3 | The goatcore commit the laptop runs from has a G3 record (`ops/ansible/files/island-write-class-g3.json`) that passes classes 1, 2 and 4 | built; preflight checks it | CI on main |
-| S4 | `assert-admin-write-host.yml` compares `island_write_classes` and the hub only among hosts that name the same `goatnet_hub_site` as the host it runs for. The inventory goatbuilder loads (`inventory/mgmt-hosts.ini`) holds every goatnet's hosts, and the guard compares over `groups['all']`: with classes set for one goatnet only, every guarded play of every goatnet refuses (`hosts that disagree`) | designed, not built | a goatcore change, tested on an inventory of two goatnets |
+| S4 | `assert-admin-write-host.yml` compares `island_write_classes` and site names only among the hosts that name the same `goatnet_hub_site` as the host it runs for, and the hub among the hosts of the play and every host of the inventory that carries a class, so a host that opens classes and names a hub of its own is refused. Its two designed limits are in S9. The inventory goatbuilder loads (`inventory/mgmt-hosts.ini`) holds every goatnet's hosts, so a comparison over the whole inventory would refuse every guarded play of every goatnet once one goatnet set its classes | built, tested on an inventory of three goatnets (`ops/ansible/tests/admin-write-guard/test_admin_write_guard.py`) | goatcore |
 | S5 | `partition-drill.py run` and `teardown` without the synthetic administrator: given none of the six seed arguments, teardown runs no tool and records `not needed`; some but not all of them is a usage error before any host is touched. The drill's steps use each site's portal operator key and never the administrator, whose tool (`ops/e2e/vm/seed-platform-admin.py`) runs only on a goatnet the VM harness built (GB-556) | built, tested against stand-in sites (`tests/test_partition_drill.py`) | goatcore |
 | S6 | In the goatnet's group_vars: `island_write_classes: [1, 2, 4]` at every host that names the goatnet's hub, a Spock member the drill leaves out included (setting it in the repository changes nothing on that member until a deploy reaches it); `goatnet_site` on each site's admin writer (§9.1 P5); `goatnet_slot_ranges`, each site's range of machine slots | `goatnet_hub_site` set; the rest not set | a change to the private repository |
 | S7 | The portal, the id console and the onboard-runner at each drill site, the hub first | built (`goatbuilder deploy`; at a joining site, gate row I3) | the operator |
 | S8 | The custodian's machine grant at the hub (`POST /api/machines/grant`, inventory P12) | built | the operator |
+| S9 | Follow-up to S4: a goatnet identity on every host, so the guard groups hosts by goatnet and not by the hub they name. Until then S4 has two designed limits: a host that carries no class and names a different hub is treated as a goatnet of its own, and two goatnets of one inventory cannot both open classes (the guard refuses them, `test_two_goatnets_that_both_open_classes_in_one_inventory_are_refused`) | designed, not built | a goatcore change; the drill on one goatnet does not need it |
 
 **A Spock member the drill leaves out.** A goatnet can have a third member that must stay untouched. The drill leaves it alone: the cut adds rules only on the core hosts of the two sites the drill file names; with `forward_origins` empty (§9.1 P2) the third member relays nothing between them while they are cut; and the agreement step reads only the two named sites. The third member's slots at the two sites keep WAL while it is away, and the drill's writes add to that WAL; the slot cap (`max_slot_wal_keep_size`) bounds it.
 
@@ -1130,7 +1131,9 @@ today. With a class in it:
 
 - `assert-admin-write-host.yml` lets the admin surfaces install at every site that
   declares a site name, instead of only on `admin_write_role`. The single-home guard stays
-  in force while the list is empty.
+  in force while the list is empty. It compares the list among the hosts of one goatnet,
+  those that name the same `goatnet_hub_site`, so an inventory that holds several
+  goatnets can open classes at one of them.
 - At a site that is not the hub, each surface refuses, with a stated reason, every write
   endpoint whose class (inventory §3 to §6) is not in the list. The hub accepts every
   write, as the single home does today.

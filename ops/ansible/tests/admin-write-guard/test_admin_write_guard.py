@@ -176,6 +176,82 @@ class AdminWriteGuard(unittest.TestCase):
         self.assertEqual(installed, [])
         self.assertIn("do not carry the same island_write_classes", out)
 
+    # ---- several goatnets in one inventory (the inventory goatbuilder loads holds every goatnet)
+
+    def three_goatnets(self, open_classes=(1, 2, 4)):
+        """Goatnet zagros opens classes at its two sites; goatnet other has a hub and no
+        class open, single-homed on router_role A; the last host names no hub at all."""
+        z = {"goatnet_hub_site": "zagros_a", "island_write_classes": list(open_classes)}
+        o = {"goatnet_hub_site": "other_a", "island_write_classes": []}
+        return {"za": dict(z, goatnet_site="zagros_a"), "zb": dict(z, goatnet_site="zagros_b"),
+                "oa": dict(o, router_role="A"), "ob": dict(o, router_role="B"),
+                "nohub": {"router_role": "A"}}
+
+    def test_a_goatnet_with_no_class_open_is_unaffected_by_another_goatnets_classes(self):
+        rc, installed, out = run(self.three_goatnets(), extra=("-l", "oa,ob"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["oa"])
+        self.assertIn("SKIPPING ob", out)
+        self.assertNotIn("do not carry the same", out)
+
+    def test_a_host_with_no_hub_is_unaffected_by_another_goatnets_classes(self):
+        rc, installed, out = run(self.three_goatnets(), extra=("-l", "nohub"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["nohub"])
+
+    def test_the_goatnet_that_opens_classes_installs_at_each_of_its_sites(self):
+        rc, installed, out = run(self.three_goatnets(), extra=("-l", "za,zb"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["za", "zb"])
+        self.assertIn("INSTALLING at zb (site zagros_b, hub zagros_a)", out)
+
+    def test_a_member_of_the_goatnet_left_out_of_the_play_must_still_carry_the_list(self):
+        # A third site of zagros that the play does not reach, its list unset: the
+        # goatnet's sites disagree, so the play refuses though it never touches that host.
+        hosts = dict(self.three_goatnets(), zc={"goatnet_hub_site": "zagros_a", "goatnet_site": "zagros_c"})
+        rc, installed, out = run(hosts, extra=("-l", "za,zb"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(installed, [])
+        self.assertIn("do not carry the same island_write_classes", out)
+        self.assertIn("zagros_a", out)
+        hosts["zc"]["island_write_classes"] = [1, 2, 4]
+        rc, installed, out = run(hosts, extra=("-l", "za,zb"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["za", "zb"])
+
+    def test_two_hosts_of_different_goatnets_may_share_a_site_name(self):
+        hosts = self.three_goatnets()
+        hosts["oa"]["goatnet_site"] = "zagros_b"
+        rc, installed, out = run(hosts, extra=("-l", "za,zb"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["za", "zb"])
+
+    def test_a_host_that_carries_the_classes_and_names_itself_hub_is_refused(self):
+        # zc carries zagros's classes but names its own site as hub: alone it would make
+        # a goatnet of one, a second hub that accepts every write.
+        hosts = dict(self.three_goatnets(),
+                     zc={"goatnet_hub_site": "zagros_c", "goatnet_site": "zagros_c", "island_write_classes": [1, 2, 4]})
+        rc, installed, out = run(hosts, extra=("-l", "zc"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(installed, [])
+        self.assertIn("different hubs", out)
+        self.assertIn("zagros_a, zagros_c", out)
+
+    def test_two_goatnets_that_both_open_classes_in_one_inventory_are_refused(self):
+        hosts = self.three_goatnets()
+        for h in ("oa", "ob"):
+            hosts[h]["island_write_classes"] = [1]
+        hosts["oa"]["goatnet_site"] = "other_a"
+        rc, installed, out = run(hosts, extra=("-l", "za,zb"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("different hubs", out)
+
+    def test_a_play_over_two_goatnets_with_a_class_open_refuses_their_two_hubs(self):
+        rc, installed, out = run(self.three_goatnets(), extra=("-l", "za,zb,oa,ob"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertNotIn("za", installed)
+        self.assertIn("different hubs", out)
+
     # ---- gate G3 per class (ops/ansible/files/island-write-class-g3.json, GB-475)
 
     def two_sites(self):
