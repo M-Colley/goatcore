@@ -91,7 +91,21 @@ These hops are named so that no document counts them as validated encryption. Ea
 | clevis to tang in the initramfs | the blinded key-recovery exchange that unlocks a disk | the tang protocol keeps the disk key off the wire; inside WireGuard | no |
 | rathole carrier | the client's own TLS to the front door, untouched | Noise on the carrier; the TLS inside it | the payload, once row 7 lands; the carrier, no |
 | The Unix socket inside `postgres-a` | `pg_isready` health checks and operator and script sessions through `docker exec ... psql`; never leaves the container | the container boundary; no network path (ADR 1302 decision 1 covers network hops) | not a network hop |
-| Operator SSH | administrative sessions, service data in the fullest sense | OpenSSH | only on a host whose OpenSSH uses a validated OpenSSL FIPS provider; recorded per host class, and a host class without it is residual risk |
+| Operator SSH | administrative sessions, service data in the fullest sense | OpenSSH | only on a host whose OpenSSH uses a validated OpenSSL FIPS provider; recorded per host class in §4.1, and a host class without it is residual risk |
+
+### 4.1 Operator SSH per host class
+
+Operator SSH is on a validated module on a host class only when its sshd, and the session process each login runs in, use a validated OpenSSL FIPS provider that is enforced. The algorithms stay as hop 8 in §7.2 records them: this record changes no host class's SSH configuration. [`ops/ssh-host-class/probe.sh`](../../ops/ssh-host-class/probe.sh) measures each Ubuntu release in a container, stock and with row 12's recipe: whether the module is mapped into the session process, the providers, what a default OpenSSH client negotiates, and which single-algorithm offers the server refuses.
+
+| Host class (goatbuilder) | Ubuntu | sshd and its crypto | Default session | On a validated module |
+|---|---|---|---|---|
+| `karbon-801`, `karbon-802`, `ec2` | 24.04 amd64 | OpenSSH 9.6p1 on OpenSSL 3.0.13, default provider, no FIPS module; Ubuntu's configuration | `sntrup761x25519-sha512@openssh.com`, `ssh-ed25519` host key, `chacha20-poly1305@openssh.com` | no: residual risk |
+| `thor` | 24.04.3 for Tegra | the same OpenSSH 9.6p1 and OpenSSL 3.0.13; `flash-jetson-ubuntu.sh` sets only `PasswordAuthentication` | as 24.04 | no: residual risk |
+| `rpi5` | 24.04 arm64, row 12 | the OpenSSL FIPS Provider 3.1.2 (CMVP 4985) enforced and mapped into the session process; `sshd_config.d/10-fips.conf` allows ECDH P-256, P-384, P-521 and DH groups 14 and 16, AES-GCM and AES-CTR, HMAC-SHA2, and RSA, ECDSA and Ed25519 host keys | `ecdh-sha2-nistp256`, `ssh-ed25519` host key, AES | in part: the key exchange, AES and SHA-2 run in the module; HMAC and the session-key derivation are OpenSSH's own code over the module's SHA-2, and the Ed25519 host key is OpenSSH's own code (row 12) |
+| `orin` | Ubuntu-for-Tegra 22.04, Ubuntu Pro `fips-updates` | Ubuntu's FIPS OpenSSL with security fixes on top of the certified packages | not measured: needs an attached Ubuntu Pro subscription | no: `fips-updates` is not the certified module (row 13's reasoning) |
+| none yet (every class: 26.04 not built) | 26.04 | OpenSSH 10.2p1 on OpenSSL 3.5.5; stock, default provider; with row 12, as `rpi5` | stock: `mlkem768x25519-sha256`, `ssh-ed25519`, `chacha20-poly1305@openssh.com`; with row 12: `ecdh-sha2-nistp256`, `ssh-ed25519`, AES-GCM | stock no; with row 12, in part, as `rpi5` (the same split holds in OpenSSH 10.2p1's source) |
+
+With row 12's recipe both releases refuse `chacha20-poly1305@openssh.com`, `curve25519-sha256` and `sntrup761x25519-sha512@openssh.com`, and 26.04 refuses `mlkem768x25519-sha256`: the hybrid post-quantum key exchange of hop 8 is not offered on a host where SSH runs in the module. The probe measures the module in the session process and what is negotiated or refused. The split in the `rpi5` row, between what runs in the module and OpenSSH's own code, comes from OpenSSH's source, the same in 9.6p1 and 10.2p1: HMAC is OpenSSH's own construction over its digest calls (`hmac.c`), the session keys come from `derive_key()` in `kex.c`, and Ed25519 signing and verification are OpenSSH's bundled implementation (`ed25519.c`, called from `ssh-ed25519.c`); the key exchange, AES and SHA-2 go through libcrypto. The probe runs on amd64; the Pi runs the same recipe on arm64, where `goat-fips-check` proves the module after the reboot (row 12).
 
 ## 5. Questions a probe settles
 
