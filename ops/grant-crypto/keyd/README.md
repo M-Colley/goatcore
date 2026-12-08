@@ -278,6 +278,8 @@ Self-contained: the test creates both peer sessions in-process, so no external
   when `ops/goatbuilder/image-features.yaml` lists the pinned image for it (GB-626).
   The image's digest is listed there in the change that brings it into the release
   ladder; both lists name `ghcr.io/usareur-af/grant-keyd:sha-cb00c71`, built from
-  the writer's merge.
+  the writer's merge, and `ghcr.io/usareur-af/grant-keyd:sha-ddd3532`, built from
+  the merge of portal-CA packages, the first that takes `member_hybrid_keys`
+  with the portal pair alone.
 
 [F-267]: ../../../docs/findings/F-267-e1-no-member-recipient-key-source.md

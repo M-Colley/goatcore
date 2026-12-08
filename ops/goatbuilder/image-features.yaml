@@ -28,7 +28,11 @@ grant-keyd:
     images:
       # grant-keyd-image.yml at cb00c710 (#2723): ghcr.io/usareur-af/grant-keyd:sha-cb00c71
       - "sha256:028e9a6d56296e516641b9fe453511536de37c7d8d25e0c81ed0a25216289a2f"
+      # grant-keyd-image.yml at ddd35323 (#2765): ghcr.io/usareur-af/grant-keyd:sha-ddd3532
+      - "sha256:b6e5e275a04bba24b65c4fa1eb3bb20f8dec12972c99e2d7b837445de19d1877"
   grant-crypto-suite:
     images:
       # grant-keyd-image.yml at cb00c710 (#2723): ghcr.io/usareur-af/grant-keyd:sha-cb00c71
       - "sha256:028e9a6d56296e516641b9fe453511536de37c7d8d25e0c81ed0a25216289a2f"
+      # grant-keyd-image.yml at ddd35323 (#2765): ghcr.io/usareur-af/grant-keyd:sha-ddd3532
+      - "sha256:b6e5e275a04bba24b65c4fa1eb3bb20f8dec12972c99e2d7b837445de19d1877"
