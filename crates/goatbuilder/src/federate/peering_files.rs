@@ -997,9 +997,23 @@ pub fn deployment_halves(
             .find(|s| s.var == "goat_fed_republisher_core_endpoint")
             .and_then(|s| s.value.as_str())
         {
+            // In `bundle` trust mode the edge's one trust store holds our CA and the
+            // partner's, so the endpoint carries no per-link override: the role
+            // refuses one naming any file but the bundle.
+            let mut look = vec![v.edge_group.clone(), "peering_edges".to_string()];
+            look.extend(groups.iter().cloned());
+            let bundle = matches!(
+                site_value(repo, &look, "goat_zenoh_edge_trust_mode"),
+                Some((serde_yaml::Value::String(m), _)) if m == "bundle"
+            );
+            let endpoint = if bundle {
+                ep.to_string()
+            } else {
+                format!("{ep}#root_ca_certificate_file={our_ca_on_edge}")
+            };
             edge.push_str(&format!(
                 "goat_zenoh_edge_core_endpoints:\n  - {}\n",
-                q(&format!("{ep}#root_ca_certificate_file={our_ca_on_edge}"))
+                q(&endpoint)
             ));
         }
         let mut core = header(&format!(
@@ -2190,6 +2204,35 @@ mod tests {
         // The rendered halves parse as YAML.
         let _: serde_yaml::Value = serde_yaml::from_str(&edge).unwrap();
         let _: serde_yaml::Value = serde_yaml::from_str(&core).unwrap();
+    }
+
+    /// With goat_zenoh_edge_trust_mode: bundle in the site's group_vars, the edge
+    /// trusts our CA and the partner's as one bundle, so the rendered core endpoint
+    /// carries no `#root_ca_certificate_file=` override, which the role refuses in
+    /// that mode for naming a file other than the bundle.
+    #[test]
+    fn in_bundle_trust_mode_the_core_endpoint_carries_no_override() {
+        let mut a = p("xab", false);
+        a["deployment"] = json!("rendered");
+        let d = repo_with_site(
+            json!([a]),
+            &format!("{SITE}goat_zenoh_edge_trust_mode: bundle\n"),
+        );
+        run(d.path(), &opts(false)).unwrap();
+        let edge = std::fs::read_to_string(
+            d.path()
+                .join("ops/ansible/group_vars/xab_edge/peering-deployment.yml"),
+        )
+        .unwrap();
+        assert!(
+            edge.contains("goat_zenoh_edge_trust_mode: \"bundle\""),
+            "{edge}"
+        );
+        assert!(
+            edge.contains("goat_zenoh_edge_core_endpoints:\n  - \"tls/192.0.2.10:7447\"\n"),
+            "{edge}"
+        );
+        assert!(!edge.contains("root_ca_certificate_file"), "{edge}");
     }
 
     /// With goat_zenoh_edge_install_certs on for the edge group, the role installs

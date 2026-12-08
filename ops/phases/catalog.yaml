@@ -396,7 +396,9 @@ phases:
     then `peering-republisher.yml` with `--limit <edge-group>:<peering>_core`,
     whose last play restarts the edge and the republisher together)
   verify: >-
-    the edge dials our core and accepts the partner's CN;
+    the edge dials our core and accepts the partner's CN
+    (when the same run restarts our core router, the check first waits for the core to answer a TLS handshake
+    on its port, up to `goat_zenoh_edge_inward_wait_seconds`, 300 s);
     the container `goat-fed-republisher-<them>` runs on the core host,
     its `/metrics` on loopback reads `goat_fed_republisher_local_subscribed 1` and `goat_fed_republisher_edge_linked 1`,
     and its log has one `release release/<set>/** -> wire from/<us>/<set>/**` line per offered set

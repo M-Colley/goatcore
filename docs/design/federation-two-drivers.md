@@ -494,7 +494,15 @@ on, each records the restart it owes on its host, and the republisher's run, lim
 one task on both hosts at once, so a stage that changes both stops the flow once. A host's mark
 is removed only after its restart succeeds, so a failed run leaves it to the next. The edge's
 check that it dialled our core (`roles/goat-zenoh-edge/tasks/inward-link-check.yml`) then runs in
-that play, on the restarted container; the edge play skips it when it defers. The edge's ledger
+that play, on the restarted container; the edge play skips it when it defers. The same task can
+restart our core router, which listens only after it has loaded its storages (about a minute for a
+goatlite core with a thousand), so the check first waits, up to `goat_zenoh_edge_inward_wait_seconds`
+(300 s), for the core to answer a TLS handshake on its port from the edge's network namespace (a
+port docker publishes accepts a TCP connection while the router behind it is still starting), then gives
+the edge `goat_zenoh_edge_inward_settle_seconds` (8 s) to dial it. It counts only a connection the edge
+opened (the core's address and port as the peer), and refuses a core that never answered apart from an
+edge that did not dial a core that answers (F-474) (**built**, `tests/test_peering_restart_together.py`).
+The edge's ledger
 entry is still promoted in the edge play, after its other gates and before the joint restart. With two drivers
 each half switches it off: the edge driver's play restarts the edge, and the controller's runs keep
 `--limit <with>_core` and restart the republisher in its own play (**built**,

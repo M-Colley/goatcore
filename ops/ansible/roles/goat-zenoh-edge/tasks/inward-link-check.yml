@@ -6,23 +6,105 @@
 # the container that runs. That play imports this file alone (not the role, whose
 # ledger dependency would record a deploy), so the role's defaults are not loaded
 # there; each use below falls back to the same default (defaults/main.yml).
-- name: edge | give the edge a moment to dial the core
-  ansible.builtin.wait_for:
-    timeout: "{{ goat_zenoh_edge_inward_settle_seconds | default(8) }}"
-
-- name: edge | read the edge container's own connections
+#
+# The same restart can include our core router (on a goatlite the core and the edge
+# share the host). A core router listens only after it has loaded its storages, about
+# a minute for a goatlite core with a thousand of them, and the edge cannot reach it
+# before then. So the check waits while our core does not yet answer a TLS handshake on
+# its port (up to goat_zenoh_edge_inward_wait_seconds), and once the core answers,
+# gives the edge goat_zenoh_edge_inward_settle_seconds to dial it. The two outcomes
+# are refused apart: a core that never answered is not the edge's fault, and an edge
+# that does not dial a core that answers is (F-474).
+- name: edge | wait for the edge to reach our core
   # From INSIDE the container's network namespace. `ss` on the host cannot see
-  # them -- the edge runs in its own compose network, so a host-side check reads
-  # empty for a healthy edge and a dead one alike.
+  # them when the edge runs in its own compose network, so a host-side check reads
+  # empty for a healthy edge and a dead one alike. Our core is tried from the
+  # same namespace, as the edge reaches it.
   ansible.builtin.shell: |
-    set -o pipefail
-    pid=$(docker inspect -f '{{ "{{" }}.State.Pid{{ "}}" }}' {{ goat_zenoh_edge_stack | default('goat-zenoh-edge-' ~ goat_zenoh_edge_partner_id) }})
-    nsenter -t "$pid" -n ss -tan 2>/dev/null || true
+    set -u
+    pid=$(docker inspect -f '{{ "{{" }}.State.Pid{{ "}}" }}' "$STACK")
+    # The addresses the edge dials: ss -n prints addresses, so a name is resolved.
+    peers=$(case "$CORE_HOST" in
+      *[!0-9.:a-fA-F]*) getent ahosts "$CORE_HOST" 2>/dev/null | awk '{print $1}' | sort -u ;;
+      *) printf '%s\n' "$CORE_HOST" ;;
+    esac)
+    # Reached means a connection the EDGE opened to the core: the core address and
+    # port as the PEER. A socket with the core port as its own local address (the
+    # core side, or a proxy in front of it) is not the link of the edge.
+    reached() {
+      printf '%s\n' "$1" | awk -v peers="$peers" -v port="$CORE_PORT" '
+        BEGIN { n = split(peers, p, "\n"); for (i = 1; i <= n; i++) if (p[i] != "") { want[p[i] ":" port] = 1; want["[" p[i] "]:" port] = 1 } }
+        $1 == "ESTAB" && ($5 in want) { found = 1 }
+        END { exit found ? 0 : 1 }'
+    }
+    # Our core answers = a TLS server replies to a handshake on its port. A bare TCP
+    # connect is not enough: a port docker publishes accepts connections while the
+    # router behind it is still starting, and closes them without a byte.
+    answers() {
+      nsenter -t "$pid" -n timeout 5 openssl s_client -connect "$CORE_TARGET" </dev/null 2>&1 \
+        | grep -Eq 'has read [1-9][0-9]* bytes'
+    }
+    start=$(date +%s)
+    open_since=""
+    core=closed
+    edge=no
+    conns=""
+    while :; do
+      now=$(date +%s)
+      if answers; then
+        core=open
+        [ -n "$open_since" ] || open_since=$now
+        conns=$(nsenter -t "$pid" -n ss -tan 2>/dev/null || true)
+        if reached "$conns"; then
+          edge=yes
+          break
+        fi
+        [ $((now - open_since)) -ge "$SETTLE" ] && break
+      else
+        core=closed
+        open_since=""
+        conns=$(nsenter -t "$pid" -n ss -tan 2>/dev/null || true)
+        [ $((now - start)) -ge "$WAIT" ] && break
+      fi
+      sleep "$INTERVAL"
+    done
+    echo "core-port: $core"
+    echo "edge-reached: $edge after $(( $(date +%s) - start ))s"
+    printf '%s\n' "$conns"
   args:
     executable: /bin/bash
+  environment:
+    STACK: "{{ goat_zenoh_edge_stack | default('goat-zenoh-edge-' ~ goat_zenoh_edge_partner_id) }}"
+    CORE_HOST: "{{ _ze_core_addr.rsplit(':', 1) | first | regex_replace('^\\[|\\]$', '') }}"
+    CORE_PORT: "{{ _ze_core_addr.rsplit(':', 1) | last }}"
+    CORE_TARGET: "{{ _ze_core_addr }}"
+    SETTLE: "{{ goat_zenoh_edge_inward_settle_seconds | default(8) }}"
+    WAIT: "{{ goat_zenoh_edge_inward_wait_seconds | default(300) }}"
+    INTERVAL: "{{ goat_zenoh_edge_inward_poll_seconds | default(2) }}"
+  vars:
+    _ze_core_addr: >-
+      {{ goat_zenoh_edge_core_endpoints | first | regex_replace('[#?].*$', '') | regex_replace('^[a-z]+/', '') }}
   register: _ze_conns
   changed_when: false
   failed_when: false
+  when: goat_zenoh_edge_verify_inward_link | default(true) | bool
+
+- name: edge | refuse an edge whose core never answered
+  ansible.builtin.fail:
+    msg: >-
+      goat-zenoh-edge refuses: our core router did not answer a TLS handshake at
+      {{ goat_zenoh_edge_core_endpoints | first | regex_replace('[#?].*$', '') }} within
+      {{ goat_zenoh_edge_inward_wait_seconds | default(300) }} s, so the edge had nothing to
+      dial. A core router listens only after it has loaded its storages. Check that
+      this is our core router's address, that its container runs and that it has
+      logged "Zenoh can be reached at", then run the stage again; for a core that
+      takes longer to start, raise goat_zenoh_edge_inward_wait_seconds. Connections
+      seen inside the edge container:
+      {{ _ze_conns.stdout_lines | default([]) | reject('search', 'State|^core-port:|^edge-reached:') | list }}
+  when:
+    - goat_zenoh_edge_verify_inward_link | default(true) | bool
+    - _ze_conns.rc | default(1) == 0
+    - _ze_conns.stdout_lines | default([]) | select('match', '^core-port:[ ]closed') | list | length > 0
 
 - name: edge | refuse an edge that never reached the core
   # THE CHECK F-474 EXISTS FOR. The edge can be Up, accept the partner's session
@@ -31,20 +113,21 @@
   # per-link config, which is the syntax this role asserts. Nothing is logged.
   # A partner reporting "connected and sending" is then telling the truth while
   # the data goes nowhere, so the only honest check is whether the connection
-  # exists.
+  # exists. Reached only when our core answers on its port.
   ansible.builtin.fail:
     msg: >-
-      goat-zenoh-edge refuses: the edge container is running but has NO connection
-      to any core endpoint {{ goat_zenoh_edge_core_endpoints }}. The inward link is
+      goat-zenoh-edge refuses: our core answers on its port, but the edge container
+      has NO connection to any core endpoint {{ goat_zenoh_edge_core_endpoints }}
+      after {{ goat_zenoh_edge_inward_settle_seconds | default(8) }} s. The inward link is
       dead and nothing will reach the fabric, however healthy the partner side
       looks. See F-474: upstream zenoh silently discards a connect endpoint
-      carrying per-link configuration, which is the syntax asserted above -- check
-      whether this image honours it. Connections seen inside the container:
-      {{ _ze_conns.stdout_lines | default([]) | reject('search', 'State') | list }}
+      carrying per-link configuration, which is the syntax asserted above. The
+      fleet router image honours it; for an image that does not, set
+      goat_zenoh_edge_trust_mode: bundle (defaults/main.yml of goat-zenoh-edge).
+      Connections seen inside the container:
+      {{ _ze_conns.stdout_lines | default([]) | reject('search', 'State|^core-port:|^edge-reached:') | list }}
   when:
     - goat_zenoh_edge_verify_inward_link | default(true) | bool
     - _ze_conns.rc | default(1) == 0
-    - _ze_conns.stdout_lines | default([])
-      | select('search', ':' ~ (goat_zenoh_edge_core_endpoints | first | regex_search(':([0-9]+)', '\\1') | first | default('7447')))
-      | select('search', 'ESTAB')
-      | list | length == 0
+    - _ze_conns.stdout_lines | default([]) | select('match', '^core-port:[ ]closed') | list | length == 0
+    - _ze_conns.stdout_lines | default([]) | select('match', '^edge-reached:[ ]yes') | list | length == 0

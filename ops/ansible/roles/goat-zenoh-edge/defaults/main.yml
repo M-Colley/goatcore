@@ -265,7 +265,14 @@ goat_zenoh_edge_acl_trace: false
 # Image-independent: whatever syntax an image accepts, a deployed edge that has
 # not reached the core is reported instead of running silently.
 goat_zenoh_edge_verify_inward_link: true
+# Once our core answers a TLS handshake on its port, how long the edge has to dial it.
 goat_zenoh_edge_inward_settle_seconds: 8
+# How long the check waits for our core to answer at all. A core router
+# restarted in the same run listens only after it has loaded its storages: about a
+# minute for a goatlite core with a thousand storages. A core that never answers is
+# refused as such, not as an edge fault.
+goat_zenoh_edge_inward_wait_seconds: 300
+goat_zenoh_edge_inward_poll_seconds: 2
 
 # HOW THE EDGE TRUSTS TWO AUTHORITIES AT ONCE.
 #

@@ -217,7 +217,10 @@ address, or set `goat_federation_probe_rest_ip` to that address.
    | 6 | is the agreement digest the same on both sides | read yours aloud; theirs must match digit for digit |
    | 10 | approve the plan's hash; then approve what your core admits | the plan's changes, and the access rules, certificates and files the summary lists. On a goatlite core (the goat-zenoh role in `per-uuid-slot-pool` mode) the rules are the role's dry run of your core's configuration with the partner's entry, and the agreed fragment follows as what was agreed. Typing `pr` writes the summary for review instead, and stops |
 
-   After phase 10 the run carries on through phase 14 by itself, and **phase 14 is reported as
+   After phase 10 the run carries on through phase 14 by itself. Phase 12 restarts your core
+   router and then waits for it to answer on its port again before it checks that the edge
+   reached it: on a goatlite core that loads a thousand storages this takes about a minute, and
+   phase 12 waits up to `goat_zenoh_edge_inward_wait_seconds` (300 s). **Phase 14 is reported as
    failed: this is expected.** Phase 14 can observe only your own side, so the checks that need
    the partner's side read BLOCKED and acceptance exits 3. goatbuilder then prints
    `!! Phase 14 (...) FAILED — exit 3 (GB-183)`, records phase 14 as failed in the journal and

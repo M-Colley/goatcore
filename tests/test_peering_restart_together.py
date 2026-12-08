@@ -33,8 +33,20 @@ case "$1" in inspect) echo 4242 ;; esac
 exit 0
 """
 
-# The restarted edge's own connections, as `nsenter -t <pid> -n ss -tan` reads them.
+# The restarted edge's own connections, as `nsenter -t <pid> -n ss -tan` reads them,
+# and whether our core answers a TLS handshake on its port from the edge's namespace
+# (`openssl s_client`: a published port whose router is still starting reads 0 bytes).
+# FAKE_CORE_CLOSED_PROBES: the number of first handshakes our core does not answer, as
+# while our core router is still starting after the restart.
 FAKE_NSENTER = """#!/usr/bin/env bash
+case "$*" in *s_client*)
+  m=$(( $(cat "$FAKE_TLS_COUNT" 2>/dev/null || echo 0) + 1 ))
+  echo "$m" > "$FAKE_TLS_COUNT"
+  if [ "${FAKE_CORE_PORT:-open}" = open ] && [ "$m" -gt "${FAKE_CORE_CLOSED_PROBES:-0}" ]; then
+    echo "SSL handshake has read 1868 bytes and written 409 bytes"
+  else echo "SSL handshake has read 0 bytes and written 409 bytes"; fi
+  exit 0 ;;
+esac
 printf '%s\\n' "$FAKE_SS"
 """
 REACHED = "State Recv-Q Send-Q Local Address:Port Peer Address:Port\nESTAB 0 0 172.18.0.2:51000 192.0.2.10:7447"
@@ -49,7 +61,8 @@ def env_for(tmp):
     (bindir / "nsenter").chmod(0o755)
     return dict(os.environ, FAKE_SS=REACHED, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCAL_TEMP=str(tmp / "ansible"),
                 ANSIBLE_ROLES_PATH=str(tmp / "roles"), PATH=f"{bindir}:{os.environ['PATH']}",
-                FAKE_DOCKER_LOG=str(tmp / "docker.log"), FAKE_DOCKER_FAIL="")
+                FAKE_DOCKER_LOG=str(tmp / "docker.log"), FAKE_DOCKER_FAIL="",
+                FAKE_TLS_COUNT=str(tmp / "tls.count"))
 
 
 def docker_calls(tmp, what="compose"):
@@ -115,8 +128,10 @@ def two_hosts(tmp):
         owed.mkdir(parents=True)
         hosts[name] = {"ansible_connection": "local", "ansible_python_interpreter": sys.executable,
                        "goat_restart_owed_dir": str(owed), "ansible_become": False}
-    hosts["edge-1"].update({"goat_zenoh_edge_partner_id": "ally", "goat_zenoh_edge_core_endpoints": ["tls/core:7447"],
-                            "goat_zenoh_edge_inward_settle_seconds": 0})
+    hosts["edge-1"].update({"goat_zenoh_edge_partner_id": "ally", "goat_zenoh_edge_core_endpoints": ["tls/192.0.2.10:7447"],
+                            "goat_zenoh_edge_inward_settle_seconds": 0,
+                            "goat_zenoh_edge_inward_wait_seconds": 4,
+                            "goat_zenoh_edge_inward_poll_seconds": 1})
     pending = tmp / "edge-1" / ".restart-pending"
     pending.write_text("")
     (tmp / "edge-1" / "owed" / "goat-zenoh-edge-ally").write_text(f"/opt/goat-zenoh-edge-ally\n{pending}\n")
@@ -126,11 +141,12 @@ def two_hosts(tmp):
     (tmp / "inventory.yml").write_text(json.dumps(inv))
 
 
-def last_play(tmp, together, fail="", ss=None):
+def last_play(tmp, together, fail="", ss=None, **fake):
     env = env_for(tmp)
     env["FAKE_DOCKER_FAIL"] = fail
     if ss is not None:
         env["FAKE_SS"] = ss
+    env.update({k.upper(): str(v) for k, v in fake.items()})
     argv = ["ansible-playbook", "-i", str(tmp / "inventory.yml"), "peering-republisher.yml",
             "--tags", "peering-restart-together", "--limit", "edge-1:core-1",
             "-e", f"goat_peering_restart_together={str(together).lower()}", "-e", "ansible_become=false"]
@@ -164,6 +180,43 @@ def test_together_an_edge_that_does_not_reach_the_core_after_the_restart_is_refu
     assert out.returncode != 0, text
     assert "goat-zenoh-edge refuses" in text and "NO connection" in text, text
     assert not (tmp_path / "core-1" / "owed" / "goat-fed-republisher-ally").exists(), "the core's restart still ran"
+
+
+@needs_ansible
+def test_together_the_check_waits_for_a_core_that_is_still_starting(tmp_path):
+    # The same restart restarts our core router, which listens only once it has
+    # loaded its storages; the edge reaches it a few reads later. The check waits
+    # for that instead of refusing on its first read.
+    two_hosts(tmp_path)
+    out = last_play(tmp_path, True, fake_core_closed_probes=2)
+    text = out.stdout
+    assert out.returncode == 0, text + out.stderr
+    assert int((tmp_path / "tls.count").read_text()) == 3, "tried again until our core answered"
+
+
+@needs_ansible
+def test_together_a_core_that_never_accepts_is_not_blamed_on_the_edge(tmp_path):
+    # Our core does not answer on its port within the wait: the refusal says so and
+    # does not send the reader to F-474 or the edge's trust configuration.
+    two_hosts(tmp_path)
+    out = last_play(tmp_path, True, ss="State Recv-Q Send-Q Local Address:Port Peer Address:Port",
+                    fake_core_port="closed")
+    text = out.stdout
+    assert out.returncode != 0, text
+    assert "our core router did not answer a TLS handshake at tls/192.0.2.10:7447" in text, text
+    assert "F-474" not in text.split("refuse an edge whose core never answered")[1], text
+
+
+@needs_ansible
+def test_together_only_a_connection_the_edge_opened_counts(tmp_path):
+    # A socket with the core's port as its LOCAL address is the core's side (or a
+    # proxy in front of it), not the edge's link to the core.
+    two_hosts(tmp_path)
+    out = last_play(tmp_path, True, ss="State Recv-Q Send-Q Local Address:Port Peer Address:Port\n"
+                    "ESTAB 0 0 192.0.2.10:7447 192.0.2.10:51000")
+    text = out.stdout
+    assert out.returncode != 0, text
+    assert "our core answers on its port, but the edge container has NO connection" in text, text
 
 
 @needs_ansible
