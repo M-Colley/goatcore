@@ -342,10 +342,21 @@ if "/dev/tcp/" in cmd:
                     world.write(site, "proposals", pid, {"id": pid, "status": "proposed", "handle": ident["handle"],
                                                         "email": ident["email"], "env": body.get("env")})
                     return self.reply(201, {"id": pid, "status": "proposed", "handle": ident["handle"]})
+                if self.path.startswith("/api/onboard/proposals/") and self.path.endswith("/sponsor-approve"):
+                    if not self.authed("console-token-"):
+                        return
+                    pid = self.path.split("/")[4]
+                    if world.stores[site]["proposals"][pid]["status"] != "proposed":
+                        return self.reply(409, {"code": "not_pending", "message": "not awaiting sponsor review"})
+                    world.write(site, "proposals", pid, dict(world.stores[site]["proposals"][pid], status="sponsor_approved"))
+                    return self.reply(200, {"id": pid, "status": "sponsor_approved"})
                 if self.path.startswith("/api/onboard/proposals/") and self.path.endswith("/approve"):
                     if not self.authed("console-token-"):
                         return
                     pid = self.path.split("/")[4]
+                    # As the console: approve only what a sponsor vouched for.
+                    if world.stores[site]["proposals"][pid]["status"] != "sponsor_approved":
+                        return self.reply(409, {"code": "not_pending", "message": "proposal is \"proposed\", not sponsor-approved"})
                     p = dict(world.stores[site]["proposals"][pid], status="onboarded")
                     world.write(site, "proposals", pid, p)
                     return self.reply(200, {"id": pid, "status": "approved"})
@@ -475,6 +486,20 @@ class Steps(unittest.TestCase):
         self.assertEqual(st["agree"]["result"], "not run")
         self.assertTrue(w.link_up())
 
+    def test_each_admission_is_vouched_for_before_it_is_approved(self):
+        w = self.world()
+        p, rec, st = self.drill(w)
+        self.assertEqual(st["admit-a"]["result"], "ok", st["admit-a"].get("why"))
+        self.assertEqual(st["admit-b"]["result"], "ok", st["admit-b"].get("why"))
+
+    def test_a_refused_vouch_stops_the_drill_naming_it(self):
+        w = self.world(refuse=_RefuseSuffix("a", "/sponsor-approve"))
+        p, rec, st = self.drill(w)
+        self.assertEqual(p.returncode, 1, p.stderr)
+        self.assertEqual(rec["stopped_at"], "admit-a")
+        self.assertIn("sponsor-approve", st["admit-a"]["why"])
+        self.assertTrue(w.link_up())
+
     def test_sites_that_do_not_agree_after_the_heal_fail_the_drill_naming_what_is_missing_where(self):
         w = self.world(drop=_DropB())
         p, rec, st = self.drill(w)
@@ -584,6 +609,24 @@ class _DropB:
     def __contains__(self, item):
         kind, key = item
         return kind == "machines" and key.startswith("slot-b-")
+
+
+class _RefuseSuffix:
+    """Refuses at one site every path ending in a suffix (the refuse map's shape)."""
+
+    def __init__(self, site, suffix):
+        self.site, self.suffix = site, suffix
+
+    def get(self, site, default=()):
+        return _Ends(self.suffix) if site == self.site else default
+
+
+class _Ends:
+    def __init__(self, suffix):
+        self.suffix = suffix
+
+    def __contains__(self, path):
+        return path.endswith(self.suffix)
 
 
 if __name__ == "__main__":

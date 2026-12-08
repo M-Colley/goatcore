@@ -354,7 +354,7 @@ admin; a divergence between sites raises an alert.
   database: the platform-admin grants that peer's guard applied without `PLATFORM-ADMIN`
   (ADR 1205 D10). It runs `goat_ceiling_refused_stamp()` first, when its user may, and
   reports the newest refused grant's commit time. `SpockCeilingRefused` (critical,
-  `ops/compose/mgmt-host/monitoring/rules/spock.yml`) alerts on an increase. Built: the count
+  `ops/compose/goat-obs/prometheus/rules/spock-ceiling.yml`, installed by the mgmt-host stack and a site's obs machine) alerts on an increase. Built: the count
   and the alert, with a promtool test; the count is run in the partition harness against the
   guard in a local run only, since the guard and this count land separately.
 - drift-watch also reports, per peer and watched table, the rows `spock.resolutions` shows

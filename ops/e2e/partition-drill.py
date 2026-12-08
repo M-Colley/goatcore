@@ -68,7 +68,7 @@ The steps after preflight:
             every address of the other site, both directions; then from each host a
             TCP connect to each of the other site's addresses on probe_port must fail.
   admit-a/b at that site's console: intake of a person (handle drill-<run>-<a|b>,
-            <handle>@example.org), approve, then wait until the proposal reads onboarded
+            <handle>@example.org), sponsor-approve (the vouch), approve, then wait until the proposal reads onboarded
             (the site's onboard-runner minted the person); the other site must not have it.
   enrol-a/b at that site's portal: enrol machine drill-<run>-<a|b> for the custodian;
             the other site must not have its slot.
@@ -282,6 +282,12 @@ def step_admit(drill, site, peer, run, side):
     if st != 201 or not isinstance(doc, dict) or not doc.get("id"):
         return {"result": "failed", "why": refusal(f"{site['name']} intake", st, doc)}
     pid = doc["id"]
+    # Intake leaves the proposal at the sponsor gate (proposed); the console approves only a
+    # proposal a sponsor has vouched for (sponsor_approved), whoever asks, an operator too.
+    st, doc = call("POST", f"{base}/api/onboard/proposals/{pid}/sponsor-approve", tok, {"note": "partition drill"})
+    if st != 200:
+        return {"result": "failed", "proposal": pid, "handle": handle,
+                "why": refusal(f"{site['name']} sponsor-approve", st, doc)}
     st, doc = call("POST", f"{base}/api/onboard/proposals/{pid}/approve", tok, {"note": "partition drill"})
     if st != 200:
         return {"result": "failed", "proposal": pid, "handle": handle, "why": refusal(f"{site['name']} approve", st, doc)}

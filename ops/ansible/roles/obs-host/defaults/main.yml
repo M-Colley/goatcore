@@ -253,6 +253,10 @@ obs_rule_files:
   # Safe on a goatnet without the alertmanager scrape job: the expr keys on
   # alertmanager_* series that do not exist there, no absent(), so silence.
   - alertmanager-health.yml
+  # A platform-admin grant not made at the hub (ADR 1205 D10): the core node's
+  # drift-watch count, scraped here. Safe where drift-watch does not run: no
+  # series, no absent(), silence.
+  - spock-ceiling.yml
   # Link utilisation + bandwidth attribution (ADR 1128). Safe on a goatnet that
   # has not deployed the attribution collector: every alert keys on a series
   # that simply does not exist there, so nothing fires. That is asserted, not

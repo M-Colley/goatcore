@@ -265,6 +265,13 @@
     mode: "0644"
   notify: Restart prometheus container
 
+- name: Copy the shared platform-admin ceiling rule (ADR 1205 D10)
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../compose/goat-obs/prometheus/rules/spock-ceiling.yml"
+    dest: "{{ compose_dir }}/monitoring/rules/spock-ceiling.yml"
+    mode: "0644"
+  notify: Restart prometheus container
+
 # ---------------------------------------------------------------------------
 # 3. Append observability-specific keys to /opt/mgmt-host/.env.
 # ---------------------------------------------------------------------------

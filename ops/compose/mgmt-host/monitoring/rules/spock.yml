@@ -238,15 +238,9 @@ groups:
           description: "An enabled subscription at peer {{ $labels.peer }} (database {{ $labels.db }}) has tables whose copy is not finished (spock.local_sync_status not 'r') for two drift-watch runs; those tables are short there. A copy that cannot finish logs 'BEGIN on target node failed' at that peer. Copy them again with spock-reseed.py (--copy-as owner where the replication login is not a superuser)."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/spock-site-rebuild.md"
 
-      - alert: SpockCeilingRefused
-        expr: increase(spock_ceiling_refused_rows[2h]) > 0
-        labels:
-          severity: critical
-          component: spock
-        annotations:
-          summary: "Peer {{ $labels.peer }} refused {{ $value | printf \"%.0f\" }} platform-admin grant(s) not made at the hub"
-          description: "The platform-admin guard at peer {{ $labels.peer }} (database {{ $labels.db }}) applied a replicated grant of PLATFORM-ADMIN without the group (ADR 1205 D10). Read goat_ceiling_refused there for the identity, the sending node (origin), the reason, the groups as received and committed_at. Reason not_hub: the sending site made the grant past its own guard; treat that site as broken into and consider the hub's sever_site (ADR 1205 D4). Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason no_hub: goat.hub_site is not set at the peer; set goatnet_hub_site and run the ory-narrow-repset role."
-          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md"
+      # SpockCeilingRefused (ADR 1205 D10) is in the shared goat-obs rules,
+      # ops/compose/goat-obs/prometheus/rules/spock-ceiling.yml, which this stack
+      # and a site's obs machine both install.
 
       # A replicated change of the portal registry arrived from a site that may
       # not write it (registry schema version 22, ADR 1295): a slot's enrolment

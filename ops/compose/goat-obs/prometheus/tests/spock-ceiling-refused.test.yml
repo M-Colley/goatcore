@@ -1,14 +1,14 @@
-# promtool unit test for SpockCeilingRefused (rules/spock.yml).
+# promtool unit test for SpockCeilingRefused (rules/spock-ceiling.yml).
 #
 # Run by .github/workflows/goat-obs-checks.yml; locally with
-#   promtool test rules ops/compose/mgmt-host/monitoring/tests/spock-ceiling-refused.test.yml
+#   promtool test rules ops/compose/goat-obs/prometheus/tests/spock-ceiling-refused.test.yml
 #
 # spock_ceiling_refused_rows is drift-watch's count of one peer's
 # goat_ceiling_refused: the platform-admin grants its guard applied without
 # PLATFORM-ADMIN (ADR 1205 D10). It is a count of the table as it stands,
 # written hourly, so the alert keys on an increase.
 rule_files:
-  - ../rules/spock.yml
+  - ../rules/spock-ceiling.yml
 
 evaluation_interval: 1m
 
