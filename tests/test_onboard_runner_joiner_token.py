@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""A joining site's onboard runner uses its founder's NetBird API token.
+"""A joining site's onboard runner uses its founder's NetBird API token and group prefix.
 
 A joining site (join_founder_site in its group_vars) replicates the founder's
 NetBird: it has no API token of its own and uses the founder's
@@ -30,7 +30,7 @@ PLAY = """- hosts: localhost
   tasks:
     - ansible.builtin.copy:
         dest: "{{{{ out }}}}"
-        content: "{{{{ {{'env': onboard_runner_netbird_token_env, 'token': onboard_runner_nb_api_token}} | to_json }}}}"
+        content: "{{{{ {{'env': onboard_runner_netbird_token_env, 'token': onboard_runner_nb_api_token, 'prefix': onboard_runner_netbird_site_prefix}} | to_json }}}}"
 """
 
 
@@ -55,11 +55,19 @@ TOKENS = {"ZAGROS_NB_API_TOKEN": "founder-token", "BETA_NB_API_TOKEN": "joiner-t
 @unittest.skipUnless(shutil.which("ansible-playbook"), "needs ansible-core (CI installs it)")
 class RoleDefaults(unittest.TestCase):
     def test_the_founder_uses_its_own_token(self):
-        self.assertEqual(rendered(TOKENS, site_id="zagros"), {"env": "ZAGROS_NB_API_TOKEN", "token": "founder-token"})
+        self.assertEqual(rendered(TOKENS, site_id="zagros"),
+                         {"env": "ZAGROS_NB_API_TOKEN", "token": "founder-token", "prefix": "ZAGROS"})
 
     def test_a_joining_site_uses_its_founders_token(self):
         self.assertEqual(rendered(TOKENS, site_id="beta", join_founder_site="zagros"),
-                         {"env": "ZAGROS_NB_API_TOKEN", "token": "founder-token"})
+                         {"env": "ZAGROS_NB_API_TOKEN", "token": "founder-token", "prefix": "ZAGROS"})
+
+    def test_a_joining_site_mints_into_the_goatnets_groups(self):
+        # The taxonomy's groups are goatnet-wide and only the hub makes one (class 5):
+        # a joining site's people go into its founder's groups, which replicate to it,
+        # so it can mint while cut off (the setup key is class 1).
+        self.assertEqual(rendered(TOKENS, site_id="beta", join_founder_site="zagros")["prefix"], "ZAGROS")
+        self.assertEqual(rendered(TOKENS, site_id="zagros-b", join_founder_site="")["prefix"], "ZAGROS-B")
 
     def test_an_empty_founder_name_is_the_sites_own(self):
         self.assertEqual(rendered(TOKENS, site_id="zagros-b", join_founder_site="")["env"], "ZAGROS_B_NB_API_TOKEN")

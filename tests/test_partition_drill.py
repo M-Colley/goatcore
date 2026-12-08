@@ -8,6 +8,7 @@ checks each against the goatnet's own group_vars and the gate G3 record in
 seconds, before any host is touched, and the drill's record names the step that
 stopped it."""
 import http.server
+import importlib.util
 import json
 import subprocess
 import sys
@@ -357,7 +358,11 @@ if "/dev/tcp/" in cmd:
                     # As the console: approve only what a sponsor vouched for.
                     if world.stores[site]["proposals"][pid]["status"] != "sponsor_approved":
                         return self.reply(409, {"code": "not_pending", "message": "proposal is \"proposed\", not sponsor-approved"})
-                    p = dict(world.stores[site]["proposals"][pid], status="onboarded")
+                    # The site's onboard runner claims only its own site's env
+                    # (--only-env={{ site_id }}); a proposal for another env stays approved.
+                    own = {"a": "zagros", "b": "beta"}[site]
+                    p = dict(world.stores[site]["proposals"][pid])
+                    p["status"] = "onboarded" if p.get("env") == own else "approved"
                     world.write(site, "proposals", pid, p)
                     return self.reply(200, {"id": pid, "status": "approved"})
                 if self.path == "/api/machines/enroll":
@@ -491,6 +496,23 @@ class Steps(unittest.TestCase):
         p, rec, st = self.drill(w)
         self.assertEqual(st["admit-a"]["result"], "ok", st["admit-a"].get("why"))
         self.assertEqual(st["admit-b"]["result"], "ok", st["admit-b"].get("why"))
+
+    def test_each_admission_names_its_own_site_so_that_sites_runner_mints_it(self):
+        w = self.world()
+        p, rec, st = self.drill(w)
+        self.assertEqual(st["admit-b"]["result"], "ok", st["admit-b"].get("why"))
+        # Each store holds both proposals after the heal; each was made at its own site.
+        envs = {k: v["env"] for k, v in w.stores["b"]["proposals"].items()}
+        self.assertEqual({k.split("-")[1]: e for k, e in envs.items()}, {"a": "zagros", "b": "beta"}, envs)
+
+    def test_the_cut_drops_container_traffic_too(self):
+        # Docker routes a container's traffic through FORWARD, past INPUT and OUTPUT:
+        # without FORWARD rules the postgres containers keep replicating through the cut.
+        spec = importlib.util.spec_from_file_location("pd", DRILL)
+        pd = importlib.util.module_from_spec(spec); spec.loader.exec_module(pd)
+        got = {tuple(r.split()[:3]) for r in pd.rules({"addresses": ["10.88.0.3"]})}
+        self.assertEqual(got, {("INPUT", "-s", "10.88.0.3"), ("OUTPUT", "-d", "10.88.0.3"),
+                               ("FORWARD", "-s", "10.88.0.3"), ("FORWARD", "-d", "10.88.0.3")})
 
     def test_a_refused_vouch_stops_the_drill_naming_it(self):
         w = self.world(refuse=_RefuseSuffix("a", "/sponsor-approve"))

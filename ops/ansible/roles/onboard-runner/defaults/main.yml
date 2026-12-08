@@ -268,7 +268,13 @@ onboard_runner_router_endpoint: "{{ portal_router_endpoint | default('', true) }
 # value is written nowhere and leaves the table's entry standing.
 onboard_runner_netbird_mgmt_url: "https://{{ public_mgmt_fqdn }}"
 onboard_runner_netbird_token_env: "{{ ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_NB_API_TOKEN' }}"
-onboard_runner_netbird_site_prefix: "{{ site_id | upper }}"
+# The goatnet's NetBird group prefix. The taxonomy's groups are goatnet-wide and
+# a joining site replicates its founder's NetBird, so a joining site mints into its
+# founder's groups (ZAGROS-DEVELOPER), which the founder's standup made and which
+# replicate to it; like the token above, it follows join_founder_site. A group is
+# made only at the hub (write class 5), so a BETA-* group would not exist at beta,
+# least of all while cut off; the setup key the mint writes is class 1.
+onboard_runner_netbird_site_prefix: "{{ (join_founder_site | default(site_id, true)) | upper }}"
 # Absent/unparseable is NOT false — goat leaves the table's value alone rather
 # than turning an intra-mesh transport on or off by omission.
 onboard_runner_netbird_rosenpass: "{{ rosenpass_enabled | default('') }}"

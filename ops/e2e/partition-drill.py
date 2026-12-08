@@ -41,7 +41,9 @@ preflight clears, before any host is touched).
 The drill file (--drill, YAML) names the goatnet's two sites and how to reach them:
 
     write_classes: [1, 2, 4]           # the classes preflight requires open and passed G3
-    goatnet: zagros                    # the console's env for the admission
+    goatnet: zagros                    # the goatnet; each admission's env is its site's name
+    probe_container: postgres-a        # optional: probe also from this container's network
+                                       # namespace, the path replication takes
     manifest: person.json              # an onboarding manifest the console lints; the drill
                                        # sets identity.handle and identity.email in it
     custodian: <handle>                # holds a machine grant at every site
@@ -210,17 +212,28 @@ def on_host(drill, host, cmd):
 
 
 def rules(peer):
+    # INPUT and OUTPUT cut the host's own traffic; FORWARD cuts its containers', which
+    # Docker routes and never passes either (Spock replication runs between the
+    # postgres containers).
     return [f"{chain} {flag} {addr} -m comment --comment {TAG} -j DROP"
-            for addr in peer["addresses"] for chain, flag in (("INPUT", "-s"), ("OUTPUT", "-d"))]
+            for addr in peer["addresses"]
+            for chain, flag in (("INPUT", "-s"), ("OUTPUT", "-d"), ("FORWARD", "-s"), ("FORWARD", "-d"))]
 
 
 def verdicts(drill, site, peer):
     """{address: REACHED | BLOCKED | why there is no verdict} for each of the other site's
     addresses, from this site's host on probe_port. The verdict is the probe's own line."""
     port, out = drill["probe_port"], {}
+    # With probe_container set, the probe runs again in that container's network
+    # namespace, the path its traffic takes; an address is REACHED if either reaches it.
+    c = drill.get("probe_container")
     for a in peer["addresses"]:
-        rc, stdout, why = on_host(drill, site["host"],
-                                  f"timeout 3 bash -c '</dev/tcp/{a}/{port}' && echo REACHED || echo BLOCKED")
+        probe = f"timeout 3 bash -c '</dev/tcp/{a}/{port}'"
+        cmd = f"{probe} && echo REACHED || echo BLOCKED"
+        if c:
+            ns = f"sudo nsenter -t $(sudo docker inspect -f '{{{{.State.Pid}}}}' {c}) -n {probe}"
+            cmd = f"({probe} || {ns}) && echo REACHED || echo BLOCKED"
+        rc, stdout, why = on_host(drill, site["host"], cmd)
         last = (stdout.strip().splitlines() or [""])[-1]
         out[a] = last if rc == 0 and last in ("REACHED", "BLOCKED") else f"no verdict ({why})"
     return out
@@ -278,7 +291,9 @@ def step_admit(drill, site, peer, run, side):
     person = json.loads(json.dumps(drill["person"]))
     person.setdefault("identity", {}).update({"handle": handle, "email": handle + "@example.org"})
     tok, base = site["tokens"]["console"], site["console"].rstrip("/")
-    st, doc = call("POST", base + "/api/onboard/intake", tok, {"manifest": person, "env": drill["goatnet"]})
+    # The env is the admitting site's: each site's onboard runner claims only its own
+    # (--only-env={{ site_id }}), and under the cut no other runner can reach it.
+    st, doc = call("POST", base + "/api/onboard/intake", tok, {"manifest": person, "env": site["name"]})
     if st != 201 or not isinstance(doc, dict) or not doc.get("id"):
         return {"result": "failed", "why": refusal(f"{site['name']} intake", st, doc)}
     pid = doc["id"]
