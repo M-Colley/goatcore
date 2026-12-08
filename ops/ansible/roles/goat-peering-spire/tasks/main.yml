@@ -81,6 +81,63 @@
 - name: peering-spire | our SPIRE server host is at the founder's site
   ansible.builtin.import_tasks: server-host-site.yml
 
+# GB-638: the inbound forward dials peering_spire_server_addr at
+# peering_spire_server_bundle_port, where roles/spire publishes the server's bundle
+# endpoint only when the server's site sets spire_federation_enabled and
+# spire_federation_publish_bundle_endpoint. Without it the forward has nothing to
+# reach, and phase 14's spire/refresh fails on both sides; phase 1 checks the same.
+- name: peering-spire | our SPIRE server publishes its bundle endpoint where the inbound forward dials it
+  when: peering_spire_half != 'edge'
+  block:
+    # Published through docker (`docker port`; with docker's userland proxy off a
+    # published port has no listening socket), or listened on directly by a server on
+    # the host network (`ss`).
+    - name: peering-spire | the ports the SPIRE server container publishes
+      ansible.builtin.command:
+        argv: [docker, port, "{{ peering_spire_container }}"]
+      delegate_to: "{{ peering_spire_server_host }}"
+      register: _ps_published
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: peering-spire | the TCP sockets listening on the bundle port on our SPIRE server host
+      ansible.builtin.command:
+        argv: [ss, -H, -l, -n, -t, "sport = :{{ peering_spire_server_bundle_port }}"]
+      delegate_to: "{{ peering_spire_server_host }}"
+      register: _ps_listening
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: peering-spire | refuse when nothing publishes the bundle endpoint there (GB-638)
+      ansible.builtin.assert:
+        that:
+          - _ps_at_target | length > 0
+        fail_msg: >-
+          GB-638: {{ peering_spire_container }} on {{ peering_spire_server_host }} publishes
+          {{ (_ps_published.stdout_lines | default([]) | join('; ')) or 'no port' }}, nothing
+          listens on its bundle port there ({{ (_ps_listening.stdout_lines | default([]) | join('; ')) or 'no socket' }}), and
+          the inbound forward dials {{ peering_spire_server_addr }}:{{ peering_spire_server_bundle_port }}:
+          our SPIRE server serves no bundle endpoint there, so the partner cannot refresh our
+          trust domain. In group_vars/<site>_hosts/spire.yml of the site that runs it set
+          spire_federation_enabled: true, spire_federation_publish_bundle_endpoint: true,
+          spire_federation_bundle_host_bind: "{{ '{{' }} mesh_ip_a {{ '}}' }}" and
+          spire_federation_bundle_host_port: "{{ peering_spire_server_bundle_port }}", deploy
+          SPIRE (goatbuilder standup <env> --site <env> --from 9 --to 9), and run phase 13
+          again. Nothing was declared on our SPIRE server.
+        quiet: true
+      vars:
+        _ps_where: >-
+          ({{ peering_spire_server_addr | regex_escape }}|0\.0\.0\.0|\*|\[::\]|::):{{ peering_spire_server_bundle_port }}
+        # `docker port` lines: "8443/tcp -> 192.0.2.10:8444", one per binding; `ss -H` lines:
+        # "LISTEN 0 4096 192.0.2.10:8444 0.0.0.0:*", the local address fourth.
+        _ps_at_target: >-
+          {{ (_ps_published.stdout_lines | default([])
+              | select('match', '^\S+/tcp -> ' ~ _ps_where ~ '$') | list)
+             + (_ps_listening.stdout_lines | default([])
+              | select('match', '^\S+\s+\S+\s+\S+\s+' ~ _ps_where ~ '\s') | list) }}
+
 - name: peering-spire | the forwards are named for the partner
   ansible.builtin.assert:
     that:

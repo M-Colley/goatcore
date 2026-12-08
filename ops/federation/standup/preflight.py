@@ -594,11 +594,22 @@ def main(argv=None):
     clock_groups = ([("edge", group, edge_hosts)] if on("edge") else []) + \
                    ([("core", core, core_hosts)] if on("core") else [])
     clock_on = want("clock")
+    # Our SPIRE server's bundle endpoint (GB-638), read on its host by the same
+    # probe when phase 13 federates SPIRE.
+    spire_on = want("spire-bundle")
+    spire_in = live.spire_bundle_inputs(a.repo, group) if spire_on else None
+    spire_label = "SPIRE bundle endpoint published"
+    spire_probe = bool(spire_in and spire_in["enabled"] and spire_in["server_host"] and spire_in["port"])
     if no_live:
         for c in port_checks:
             skipped(c, port_label[c])
         if clock_on:
             skipped("clock", "clock synchronized")
+        if spire_on:
+            if spire_in["enabled"]:
+                skipped("spire-bundle", spire_label)
+            else:
+                record(live.check_spire_bundle({}, spire_in, core_hosts))
     else:
         ports_run = bool(port_checks)
         blocked = [n for n in need_ports if n in unusable]
@@ -618,6 +629,9 @@ def main(argv=None):
         probe_edge = (ports_run and a.side != "core") or (clock_run and on("edge") and bool(edge_hosts))
         probe_core = (ports_run and "core-ports" in port_checks) or (clock_run and on("core") and bool(core_hosts))
         groups = ([group] if probe_edge else []) + ([core] if probe_core else [])
+        spire_run = spire_probe and inv.is_file()
+        if spire_run and core not in groups:
+            groups.append(core)
         if groups:
             out_dir = Path(a.work) / "preflight" / "probe"
             out_dir.mkdir(parents=True, exist_ok=True)
@@ -651,6 +665,11 @@ def main(argv=None):
             record(Result("clock", "clock synchronized", BLOCKED, f"no inventory at {inv}", "GB-143"))
         elif clock_on:
             record(live.check_clock(facts, clock_groups, budget_ms))
+        if spire_on and spire_probe and not inv.is_file():
+            record(Result("spire-bundle", spire_label, BLOCKED, f"no inventory at {inv}", "GB-143"))
+        elif spire_on:
+            record(live.check_spire_bundle(facts, spire_in, core_hosts, slot_env, hosts_group,
+                                           live.spire_site_settings(a.repo, hosts_group)))
 
     if core_na:
         record(Result("core-ports", "core metrics port free", NA,

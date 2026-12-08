@@ -262,7 +262,7 @@ and it never removes or changes another peering's resources.
 | 10 | admit the edge on our core | splices the approved fragment into the core's access control (on a goat-zenoh role core in per-uuid-slot-pool mode, which keeps no fragment, declares the partner in the role's zenoh_sovereign_peerings instead, and the role renders the rules its dry run showed), gives the core its peering certificate, restarts the core router and checks it came back | the core runs on the new access configuration |
 | 11 | open the transport the AGREEMENT selected | `wireguard` runs `peering-wg.yml`, `ipsec-fips` runs `peering-edge.yml`, with the peering's values; through a forwarder, its entry too | the link is up. It never substitutes one transport for the other, and any other transport refuses |
 | 12 | deploy the edge, then the outbound republisher (`peering-zenoh-edge.yml`, then `peering-republisher.yml` with `--limit <edge-group>:<peering>_core`, whose last play restarts the edge and the republisher together) | the roles install the peering certificates on the edge and core host | the edge dials our core and accepts the partner's CN (when the same run restarts our core router, the check first waits for the core to answer a TLS handshake on its port, up to `goat_zenoh_edge_inward_wait_seconds`, 300 s); the container `goat-fed-republisher-<them>` runs on the core host, its `/metrics` on loopback reads `goat_fed_republisher_local_subscribed 1` and `goat_fed_republisher_edge_linked 1`, and its log has one `release release/<set>/** -> wire from/<us>/<set>/**` line per offered set |
-| 13 | federate the SPIRE trust domains (ADR 1157 step 2) | runs `peering-spire.yml` | our server refreshes their trust domain across the link, or the play says the step was not done for a side with no SPIRE server |
+| 13 | federate the SPIRE trust domains (ADR 1157 step 2) | runs `peering-spire.yml` | our server refreshes their trust domain across the link, or the play says the step was not done for a side with no SPIRE server. Before it declares anything, it refuses (GB-638) when nothing publishes our SPIRE server's bundle endpoint where the inbound forward dials it, as phase 1's spire-bundle check does |
 
 <!-- END generated: phase-catalog federate deploy -->
 
@@ -432,7 +432,7 @@ from `ops/errors/catalog.yaml` and the fix. Fix the cause and run the same comma
 | 10 | the router's dry run refused, or the core did not come back | if the dry run refused, nothing restarted; otherwise the core's previous access configuration is the way back |
 | 11 | refused: no play for the selected transport | the fix is in the agreement, never the play |
 | 12 | the edge does not link to your core, or the republisher is not subscribed | read the edge log on your side; the [symptom table](#if-something-does-not-work) |
-| 13 | the SPIRE play failed | check the link from phase 11 is up |
+| 13 | the SPIRE play failed | check the link from phase 11 is up. GB-638: publish our SPIRE server's bundle endpoint (the four lines and the deploy the message names), then run phase 13 again |
 | 14 | a required check is not PASS | the bundle names the check and its evidence; read the router log on the **receiving** side |
 
 <!-- END generated: phase-catalog federate failures -->

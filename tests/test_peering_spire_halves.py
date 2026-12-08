@@ -45,9 +45,14 @@ class SpireHalves(unittest.TestCase):
         self.bin.mkdir()
         self.calls = self.tmp / "calls"
         held = self.tmp / "held"
-        # docker exec [-i] <container> <bin> bundle|federation ...
+        # What `docker port spire-server` answers: by default the bundle endpoint,
+        # published where the inbound forward dials it (GB-638).
+        self.published = self.tmp / "published"
+        self.published.write_text("8081/tcp -> 127.0.0.1:8083\n8443/tcp -> 198.51.100.5:8444\n")
+        # docker exec [-i] <container> <bin> bundle|federation ...; docker port <container>
         self.stand_in("docker", f"""
 case "$*" in
+  "port "*) cat '{self.published}'; exit 0 ;;
   *"bundle list"*"-format pem"*) [ -f '{held}' ] && {{ echo '-----BEGIN CERTIFICATE-----'; exit 0; }}; exit 1 ;;
   *"bundle list"*) [ -f '{held}' ] && {{ cat '{held}'; exit 0; }}; echo 'no such bundle' >&2; exit 1 ;;
   *"bundle set"*) cat > '{held}'; exit 0 ;;
@@ -62,6 +67,11 @@ case "$1" in
   *) exit 0 ;;
 esac""")
         self.stand_in("ip", "exit 1")
+        # `ss` on our SPIRE server host: what listens on the bundle port, by default
+        # nothing (the published port above is docker's).
+        self.listening = self.tmp / "listening"
+        self.listening.write_text("")
+        self.stand_in("ss", f"cat '{self.listening}'; exit 0")
         self.work = self.tmp / "work"
         self.work.mkdir()
         (self.work / "theirs.spiffe-bundle").write_text(BUNDLE)
@@ -128,6 +138,50 @@ esac""")
         self.assertIn("federation create", docker)
         self.assertIn("-bundleEndpointURL https://192.0.2.10:18443", docker)
         self.assertEqual(self.calls_of("systemctl"), [], "the core half touched a forward")
+
+    def test_the_core_half_refuses_when_our_server_publishes_no_bundle_endpoint(self):
+        # A goatlite's SPIRE server, deployed with spire_federation_enabled: false,
+        # publishes its admin port alone: the inbound forward would dial nothing, and
+        # phase 14's spire/refresh would fail on both sides (GB-638).
+        self.published.write_text("8081/tcp -> 127.0.0.1:8083\n")
+        r = self.play("core", {"peering_spire_outbound_listen": "192.0.2.10"}, edge_local=False)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        out = r.stdout + r.stderr
+        self.assertIn("GB-638", out)
+        self.assertIn("198.51.100.5:8444", out)
+        for line in ("spire_federation_enabled: true", "spire_federation_publish_bundle_endpoint: true",
+                     'spire_federation_bundle_host_bind: "{{ mesh_ip_a }}"',
+                     "goatbuilder standup <env> --site <env> --from 9 --to 9"):
+            self.assertIn(line, out)
+        docker = "\n".join(self.calls_of("docker"))
+        self.assertNotIn("federation create", docker, "declared the relationship before refusing")
+        self.assertNotIn("bundle set", docker, "imported a bundle before refusing")
+
+    def test_the_bundle_endpoint_on_another_address_is_refused(self):
+        self.published.write_text("8443/tcp -> 192.0.2.99:8444\n")
+        r = self.play("core", {"peering_spire_outbound_listen": "192.0.2.10"}, edge_local=False)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("GB-638", r.stdout + r.stderr)
+
+    def test_the_bundle_endpoint_on_every_address_is_where_the_forward_dials(self):
+        self.published.write_text("8443/tcp -> 0.0.0.0:8444\n8443/tcp -> [::]:8444\n")
+        r = self.play("core", {"peering_spire_outbound_listen": "192.0.2.10"}, edge_local=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_server_on_the_host_network_listening_there_passes(self):
+        # spire-server with --network host publishes nothing through docker: its own
+        # socket on the bundle port is the endpoint.
+        self.published.write_text("")
+        self.listening.write_text("LISTEN 0      4096   198.51.100.5:8444      0.0.0.0:*\n")
+        r = self.play("core", {"peering_spire_outbound_listen": "192.0.2.10"}, edge_local=False)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
+    def test_a_socket_on_another_port_is_not_the_endpoint(self):
+        self.published.write_text("")
+        self.listening.write_text("LISTEN 0      4096   198.51.100.5:18444      0.0.0.0:*\n")
+        r = self.play("core", {"peering_spire_outbound_listen": "192.0.2.10"}, edge_local=False)
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("GB-638", r.stdout + r.stderr)
 
     def test_the_core_half_needs_the_address_the_edge_listens_on(self):
         r = self.play("core", edge_local=False)

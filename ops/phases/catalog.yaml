@@ -435,7 +435,10 @@ phases:
   title: federate the SPIRE trust domains (ADR 1157 step 2)
   verify: >-
     our server refreshes their trust domain across the link,
-    or the play says the step was not done for a side with no SPIRE server
+    or the play says the step was not done for a side with no SPIRE server.
+    Before it declares anything, it refuses (GB-638) when nothing publishes our SPIRE
+    server's bundle endpoint where the inbound forward dials it, as phase 1's
+    spire-bundle check does
   what: runs `peering-spire.yml`
   why: >-
     Each side recognises the other's SPIRE trust domain (ADR 1157 step 2),
@@ -454,7 +457,9 @@ phases:
     peering-spire.yml
   read: docs/operations/sovereign-federation-runbook.md#deploy--carry-out-the-approved-plan
   failed_because: the SPIRE play failed
-  then: check the link from phase 11 is up
+  then: >-
+    check the link from phase 11 is up. GB-638: publish our SPIRE server's bundle endpoint
+    (the four lines and the deploy the message names), then run phase 13 again
 - verb: federate
   phase: 14
   id: acceptance

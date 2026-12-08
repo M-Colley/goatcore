@@ -49,6 +49,11 @@ pub const CHECKS: &[(&str, &str, &str)] = &[
         "GB-268",
     ),
     (
+        "spire-bundle",
+        "our SPIRE server publishes its bundle endpoint for phase 13",
+        "GB-638",
+    ),
+    (
         "slot-anchors",
         "the committed slot list equals the registry",
         "GB-134",

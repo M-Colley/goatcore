@@ -35,6 +35,7 @@ first driven runs hit late is checked here first, and each check names its fix:
 | `core-router` | the core router container is found, by the selection phase 3 uses | GB-138, GB-139 |
 | `ingress-stores` | once the core admits the peering, it has a receive store equal to each scope the edge admits (only when we accept data; before admission, NOT APPLICABLE) | GB-136, GB-137 |
 | `signing-ca` | our CA certificate is a CA, and the signing key phase 8 would use resolves and matches it. Which key is phase 8's own rule, `ops/federation/standup/ca_key_source.py`: a key file wins; the age-encrypted key counts only with the opt-in (`FED_CA_KEY_FROM_AGE=1`), and without it the check is BLOCKED and names the opt-in, without opening the key | GB-130, GB-140, GB-141 |
+| `spire-bundle` | when phase 13 federates SPIRE (`peering_spire_enabled`), our SPIRE server's host (`peering_spire_server_host`) publishes the server's bundle endpoint from the `spire-server` container at the address and port phase 13's inbound forward dials (`peering_spire_server_addr`, `peering_spire_server_bundle_port`). A goatlite's server is deployed without it (`spire_federation_enabled: false`); the fix names the four lines of `group_vars/<site>_hosts/spire.yml` and `goatbuilder standup <env> --site <env> --from 9 --to 9` | GB-638, GB-130, GB-133 |
 
 The checks that were already there keep running and now carry codes: the
 declaration and profile (GB-144), the signing key (GB-142), the peering
@@ -247,7 +248,7 @@ where no one machine reaches both hosts. Each live check has a side in `prefligh
 | Side | Live checks | Static checks |
 |---|---|---|
 | edge | `edge-ports` | the edge inventory (phases 2 and 11 to 13 run the edge's plays there) |
-| core | `core-ports`, `slot-anchors`, `core-router`, `ingress-stores`, `signing-ca` | the declaration, the profile certificate and CA roots, the signing key, the peering directory, the republisher inventory, the core certificate's names (`FED_CORE_SAN`) |
+| core | `core-ports`, `slot-anchors`, `core-router`, `ingress-stores`, `signing-ca`, `spire-bundle` | the declaration, the profile certificate and CA roots, the signing key, the peering directory, the republisher inventory, the core certificate's names (`FED_CORE_SAN`) |
 | both | `inputs`, `clock` (each side reads the clocks of its own group's hosts) | the working directory, one inventory name per peering, declared first, the local `docker compose` |
 
 Each side asks only for the inputs its own checks need: the edge side never asks for the CA,

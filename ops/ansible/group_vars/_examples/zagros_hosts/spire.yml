@@ -22,6 +22,8 @@ spire_trust_sync_restart_containers:
   - "zagros-zenoh-router"
 
 # Not federated: recognition is not authorization (federated-trust-model.md).
+# Federating with another goatnet publishes the bundle endpoint: federation
+# phase 1 names the four lines and the deploy (GB-638).
 spire_federation_enabled: false
 
 # The SPIRE datastore password, bound HERE and not left to the role default.

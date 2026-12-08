@@ -157,6 +157,108 @@ class CorePorts(unittest.TestCase):
         self.assertEqual(r.outcome, live.PASS, r)
 
 
+
+# Our SPIRE server's container, as `docker ps` lists it: a goatlite's server deployed
+# with spire_federation_enabled: false publishes its admin port alone (GB-638).
+SPIRE_ADMIN_ONLY = "spire-server\t127.0.0.1:8083->8081/tcp\n"
+SPIRE_ADMIN_SS = 'tcp LISTEN 0 4096 127.0.0.1:8083 0.0.0.0:* users:(("docker-proxy",pid=71,fd=8))\n'
+SPIRE_PUBLISHED = "spire-server\t127.0.0.1:8083->8081/tcp, 192.0.2.20:8444->8443/tcp\n"
+SPIRE_PUBLISHED_SS = SPIRE_ADMIN_SS + 'tcp LISTEN 0 4096 192.0.2.20:8444 0.0.0.0:* users:(("docker-proxy",pid=72,fd=8))\n'
+
+
+def write_spire_peering(repo, edge_group="xab_edge", server_host="core-1", server_addr="192.0.2.20"):
+    """What `goatbuilder federate allocate` writes for a rendered peering whose
+    phase 13 federates SPIRE, and roles/spire's publish port default."""
+    gv = Path(repo) / "ops/ansible/group_vars" / edge_group
+    gv.mkdir(parents=True, exist_ok=True)
+    (gv / "peering-values.yml").write_text(f'peering_spire_server_host: "{server_host}"\n')
+    (gv / "peering-deployment.yml").write_text(f'peering_spire_enabled: true\npeering_spire_server_addr: "{server_addr}"\n')
+    d = Path(repo) / "ops/ansible/roles/spire/defaults"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "main.yml").write_text('spire_federation_bundle_host_port: "8444"\n')
+    d = Path(repo) / "ops/ansible/roles/goat-peering-spire/defaults"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "main.yml").write_text("peering_spire_enabled: false\npeering_spire_container: spire-server\n"
+                                "peering_spire_server_bundle_port: \"{{ spire_federation_bundle_host_port | default('8444') }}\"\n")
+
+
+class SpireBundle(unittest.TestCase):
+    """GB-638 (C4 round 3, stop S8): phase 13 forwards the partner's bundle refreshes
+    to our SPIRE server's published bundle endpoint, and phase 14's spire/refresh
+    fails on both sides when nothing publishes it. Phase 1 reads it first."""
+
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.repo = Path(self.t.name)
+        write_spire_peering(self.repo)
+        self.inputs = live.spire_bundle_inputs(self.repo, "xab_edge")
+
+    def tearDown(self):
+        self.t.cleanup()
+
+    def test_inputs_are_read_where_phase_13_reads_them(self):
+        self.assertEqual(self.inputs, {"enabled": True, "server_host": "core-1", "server_addr": "192.0.2.20",
+                                       "port": "8444",
+                                       "port_from": "roles/spire default spire_federation_bundle_host_port",
+                                       "container": "spire-server"})
+
+    def test_a_server_that_publishes_no_bundle_endpoint_is_refused_with_the_lines_and_the_deploy(self):
+        gv = self.repo / "ops/ansible/group_vars/zagros_hosts"
+        gv.mkdir(parents=True)
+        (gv / "spire.yml").write_text("spire_federation_enabled: false\n")
+        facts = {"core-1": host(ss=SPIRE_ADMIN_SS, containers=SPIRE_ADMIN_ONLY, name="core-1")}
+        r = live.check_spire_bundle(facts, self.inputs, ["core-1"], "zagros", "zagros_hosts",
+                                    live.spire_site_settings(self.repo, "zagros_hosts"))
+        self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-638"), r)
+        self.assertIn("192.0.2.20:8444", r.detail)
+        self.assertIn("nothing listens there", r.detail)
+        self.assertIn("ops/ansible/group_vars/zagros_hosts/spire.yml sets spire_federation_enabled: false", r.detail)
+        for line in ("ops/ansible/group_vars/zagros_hosts/spire.yml",
+                     "  spire_federation_enabled: true\n",
+                     "  spire_federation_publish_bundle_endpoint: true\n",
+                     '  spire_federation_bundle_host_bind: "{{ mesh_ip_a }}"\n',
+                     '  spire_federation_bundle_host_port: "8444"\n',
+                     "goatbuilder standup zagros --site zagros --from 9 --to 9"):
+            self.assertIn(line, r.fix)
+
+    def test_the_published_bundle_endpoint_passes(self):
+        facts = {"core-1": host(ss=SPIRE_PUBLISHED_SS, containers=SPIRE_PUBLISHED, name="core-1")}
+        r = live.check_spire_bundle(facts, self.inputs, ["core-1"])
+        self.assertEqual(r.outcome, live.PASS, r)
+        self.assertIn("spire-server", r.detail)
+
+    def test_a_server_on_the_host_network_listening_there_passes(self):
+        ss = 'tcp LISTEN 0 4096 192.0.2.20:8444 0.0.0.0:* users:(("spire-server",pid=81,fd=9))\n'
+        facts = {"core-1": host(ss=ss, pids="81 /spire-server\n", containers="spire-server\t\n", name="core-1")}
+        r = live.check_spire_bundle(facts, self.inputs, ["core-1"])
+        self.assertEqual(r.outcome, live.PASS, r)
+
+    def test_the_bundle_endpoint_on_another_address_is_refused(self):
+        containers = "spire-server\t192.0.2.99:8444->8443/tcp\n"
+        facts = {"core-1": host(containers=containers, name="core-1")}
+        r = live.check_spire_bundle(facts, self.inputs, ["core-1"])
+        self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-638"), r)
+        self.assertIn("publishes it elsewhere", r.detail)
+
+    def test_the_port_held_by_something_else_is_refused(self):
+        ss = 'tcp LISTEN 0 4096 0.0.0.0:8444 0.0.0.0:* users:(("nginx",pid=9,fd=6))\n'
+        r = live.check_spire_bundle({"core-1": host(ss=ss, name="core-1")}, self.inputs, ["core-1"])
+        self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-638"), r)
+        self.assertIn("held by something else", r.detail)
+
+    def test_no_spire_federation_in_phase_13_is_not_applicable(self):
+        r = live.check_spire_bundle({}, dict(self.inputs, enabled=False), ["core-1"])
+        self.assertEqual(r.outcome, live.NA)
+
+    def test_no_server_host_is_blocked(self):
+        r = live.check_spire_bundle({}, dict(self.inputs, server_host=""), ["core-1"])
+        self.assertEqual((r.outcome, r.code), (live.BLOCKED, "GB-130"))
+
+    def test_no_probe_answer_is_a_failure_not_a_pass(self):
+        r = live.check_spire_bundle({}, self.inputs, ["core-1"])
+        self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-133"))
+
+
 class PortInputs(unittest.TestCase):
     def test_env_then_group_vars_then_role_default(self):
         with tempfile.TemporaryDirectory() as t:
@@ -786,6 +888,27 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(by["ingress-stores"]["outcome"], "PASS")
         self.assertIn("NOT READY", out)
 
+    def test_a_spire_server_with_no_bundle_endpoint_stops_phase_one(self):
+        # C4 round 3, stop S8: phase 13 would wire a forward to nothing, and phase 14's
+        # spire/refresh would fail on both sides.
+        write_spire_peering(self.repo)
+        rc, out, by = self.run_main({"edge-1": host(),
+                                     "core-1": host(ss=SPIRE_ADMIN_SS, containers=SPIRE_ADMIN_ONLY, name="core-1")})
+        self.assertEqual(rc, 1, out)
+        self.assertEqual((by["spire-bundle"]["outcome"], by["spire-bundle"]["code"]), ("FAIL", "GB-638"), out)
+        self.assertIn("goatbuilder standup zagros --site zagros --from 9 --to 9", out)
+        self.assertIn("NOT READY", out)
+
+    def test_a_published_bundle_endpoint_passes_phase_one(self):
+        write_spire_peering(self.repo)
+        rc, out, by = self.run_main({"edge-1": host(),
+                                     "core-1": host(ss=SPIRE_PUBLISHED_SS, containers=SPIRE_PUBLISHED, name="core-1")})
+        self.assertEqual(by["spire-bundle"]["outcome"], "PASS", out)
+
+    def test_no_spire_federation_is_not_applicable(self):
+        rc, out, by = self.run_main({"edge-1": host(), "core-1": host(name="core-1")})
+        self.assertEqual(by["spire-bundle"]["outcome"], "NOT APPLICABLE", out)
+
     def test_missing_ca_is_listed_once_and_blocks_its_check(self):
         rc, out, by = self.run_main({"edge-1": host(), "core-1": host(name="core-1")})
         self.assertEqual(by["inputs"]["outcome"], "FAIL")
@@ -926,8 +1049,8 @@ class Sides(unittest.TestCase):
         # An edge input that would block the edge's ports check is not the core's to need.
         env = {"FED_WG_LISTEN_PORT": "70000", "FED_CORE_SAN": "core-1"}
         rc, out, ids, by, seen, result = self.run_side("core", {"core-1": host(name="core-1")}, env)
-        self.assertEqual(ids, ["inputs", "core-ports", "clock", "slot-anchors", "core-router", "ingress-stores",
-                               "signing-ca"], out)
+        self.assertEqual(ids, ["inputs", "core-ports", "clock", "spire-bundle", "slot-anchors", "core-router",
+                               "ingress-stores", "signing-ca"], out)
         self.assertNotIn("FED_WG_LISTEN_PORT", by["inputs"]["detail"], out)
         self.assertEqual(by["core-ports"]["outcome"], "PASS", out)
         self.assertEqual(by["clock"]["outcome"], "PASS", out)
@@ -1063,7 +1186,9 @@ class CheckList(unittest.TestCase):
             self.assertIn(f'"{code}"', rs, code)
 
     def test_every_code_is_in_the_catalog(self):
-        cat = (REPO / "ops/errors/catalog.yaml").read_text()
+        # catalog.yaml and one file per code under catalog.d/ (ADR 1281).
+        cat = "\n".join(p.read_text() for p in [REPO / "ops/errors/catalog.yaml",
+                                                 *sorted((REPO / "ops/errors/catalog.d").glob("*.yaml"))])
         src = (HERE / "preflight_live.py").read_text() + (HERE / "preflight.py").read_text()
         import re
         for code in sorted(set(re.findall(r'"(GB-\d{3})"', src))):

@@ -43,6 +43,30 @@ same box and with nothing stood up again ([goatlite-growth.md](../design/goatlit
 2. `goatbuilder grow --dry-run`, read it, then `goatbuilder grow`. It writes
    `ops/goatbuilder/goatbuilder.yaml` and removes `goatlite.yaml`; from then on every `standup`
    names `--site`.
+3. Publish your SPIRE server's bundle endpoint. Phase 13 forwards the partner's refreshes of
+   your trust domain to it, and without it phase 14's `spire/refresh` fails on both sides. A
+   goatlite deploys its SPIRE server without one: `ops/ansible/group_vars/<name>_hosts/spire.yml`
+   says `spire_federation_enabled: false`. Replace that line with these four:
+
+   ```yaml
+   spire_federation_enabled: true
+   spire_federation_publish_bundle_endpoint: true
+   spire_federation_bundle_host_bind: "{{ mesh_ip_a }}"
+   spire_federation_bundle_host_port: "8444"
+   ```
+
+   Commit, then deploy SPIRE again with standup's phase 9, before the call:
+
+   ```bash
+   goatbuilder standup <name> --site <name> --from 9 --to 9
+   ```
+
+   Phase 9 also deploys the core router again, which is why it runs before the peering's phase
+   10 changes that router. The endpoint serves your public bundle on the box's own mesh address
+   only. Recognition is not authorization: what the partner may do stays the edge's access
+   control. Federation phase 1 checks that the endpoint is published where phase 13 forwards to
+   it (`spire-bundle`, [GB-638](../reference/errors/GB-638.md)), and phase 13 checks it again
+   before it declares anything.
 
 A goatlite has one machine. The runbook keeps the edge router off the core's machine, so a real
 peering needs a second machine on the goatnet's mesh for the edge (the `federation-boundary`
@@ -140,6 +164,9 @@ address, or set `goat_federation_probe_rest_ip` to that address.
    - `environments[].peering_directory` (the directory's `url`, and `ca_cert` if its
      certificate is not a public one);
    - the edge and core in your site inventory, if the peering does not name `hosts:`;
+   - when your goatnet runs a SPIRE server, its bundle endpoint published: the four lines of
+     step 3 above in the server site's `spire.yml`, deployed with standup's phase 9. Phase 1
+     refuses without it ([GB-638](../reference/errors/GB-638.md));
    - if your core is deployed by the goat-zenoh role and already admits other partners, each
      `zenoh_sovereign_peerings` entry's `sovereign` written as a literal id, not a template.
      Admission finds a partner's existing entry by that literal value; an entry whose
