@@ -1,0 +1,57 @@
+name: traefik-pq-groups
+
+# ADR 1305 key-exchange probe for Traefik's TLS server side: hops 1 and 2 of
+# docs/design/validated-encryption-every-hop.md section 7.2.
+#
+# Runs ops/ansible/roles/traefik/tests/pq-groups-probe.sh against every
+# Traefik image goatcore pins (the traefik role, the public mutual-TLS role
+# and the mgmt-host compose file), with option sets mirroring the ones the
+# templates render. A Go 1.26 client in FIPS mode (Go Cryptographic Module
+# v1.0.0) offering SecP256r1MLKEM768 first must negotiate it, with and without
+# client-certificate authentication; a browser-like offer must still
+# negotiate X25519MLKEM768; a P-256-only client must still be accepted.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/ansible/roles/traefik/**'
+      - 'ops/ansible/roles/goat-public-mtls-crutch/defaults/main.yml'
+      - 'ops/compose/mgmt-host/docker-compose.yml'
+      - '.github/workflows/traefik-pq-groups.yml'
+  pull_request:
+    paths:
+      - 'ops/ansible/roles/traefik/**'
+      - 'ops/ansible/roles/goat-public-mtls-crutch/defaults/main.yml'
+      - 'ops/compose/mgmt-host/docker-compose.yml'
+      - '.github/workflows/traefik-pq-groups.yml'
+  workflow_dispatch:
+
+# Supersede in-flight runs for the same ref; never cancel on main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Probe the negotiated group on each pinned Traefik image
+        run: |
+          set -euo pipefail
+          images="$(
+            {
+              sed -n 's/^traefik_image: *"\(.*\)"$/\1/p' ops/ansible/roles/traefik/defaults/main.yml
+              sed -n 's/^crutch_traefik_image: *"\(.*\)"$/\1/p' ops/ansible/roles/goat-public-mtls-crutch/defaults/main.yml
+              sed -n 's/^ *image: *\${TRAEFIK_IMAGE:-\(traefik:[^}]*\)}$/\1/p' ops/compose/mgmt-host/docker-compose.yml
+            } | sort -u
+          )"
+          test -n "$images"
+          for image in $images; do
+            bash ops/ansible/roles/traefik/tests/pq-groups-probe.sh "$image"
+          done

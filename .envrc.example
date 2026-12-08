@@ -3549,7 +3549,7 @@ export TRAEFIK_BIN=""
 # ops/compose/mgmt-host/docker-compose.yml
 export TRAEFIK_CPUS=""
 
-# ops/compose/mgmt-host/docker-compose.yml
+# .github/workflows/traefik-pq-groups.yml, ops/compose/mgmt-host/docker-compose.yml
 export TRAEFIK_IMAGE=""
 
 # ops/compose/mgmt-host/docker-compose.yml
