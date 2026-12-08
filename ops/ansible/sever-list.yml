@@ -17,14 +17,15 @@
 #   sever_list_since  a timestamp with its offset, e.g. 2026-12-08T10:00:00+00:00
 #   sever_list_out    the JSON file to write on this machine
 #   sever_list_dbs    optional: the Spock databases (default: the hub
-#                     directives applier's, netbird and, with Ory on Spock,
-#                     kratos and hydra)
+#                     directives applier's, spock_hub_directives_dbs when the
+#                     deployment sets it, else netbird and, with Ory on
+#                     Spock, kratos and hydra)
 - name: "sever-list: what the severed site committed since a time (read-only)"
   hosts: "{{ sever_list_group | default('__no_hub_group__') }}"
   gather_facts: false
   become: true
   vars:
-    _sl_dbs: "{{ sever_list_dbs | default(['netbird'] + (['kratos', 'hydra'] if (ory_spock_enabled | default(false) | bool) else [])) }}"
+    _sl_dbs: "{{ sever_list_dbs | default(spock_hub_directives_dbs | default(['netbird'] + (['kratos', 'hydra'] if (ory_spock_enabled | default(false) | bool) else []))) }}"
     _sl_container: "{{ spock_mesh_postgres_container | default('postgres-a') }}"
   tasks:
     - name: "sever-list | read each Spock database"

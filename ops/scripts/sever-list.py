@@ -63,7 +63,10 @@ def parse_since(text: str) -> dt.datetime:
 def parse_db(db: str, rc: int, stdout: str, stderr: str) -> DbList:
     """One database's output of sever-list.sql: its tab-separated lines, `done` last."""
     out = DbList()
+    malformed = []
     for line in stdout.splitlines():
+        if not line.strip():
+            continue
         f = line.split("\t")
         kind = f[0]
         if kind == "row" and len(f) == 5:
@@ -78,10 +81,16 @@ def parse_db(db: str, rc: int, stdout: str, stderr: str) -> DbList:
             out.nonode = True
         elif kind == "done" and len(f) == 3 and f[2].isdigit():
             out.read, out.tables = True, int(f[2])
+        else:
+            malformed.append(line)
     if rc != 0 or not out.read:
         out.read = False
         tail = " / ".join(l.strip() for l in stderr.splitlines() if l.strip())[-300:]
         out.error = tail or (f"psql exited {rc}" if rc != 0 else "the read stopped before its last line")
+    elif malformed:
+        # A line not understood may be a row: the list would be short, so the database counts as not read.
+        out.read = False
+        out.error = f"{len(malformed)} line(s) not understood, the first: {malformed[0][:200]!r}"
     return out
 
 
@@ -168,6 +177,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     out = Path(a.out).expanduser().resolve()
     raw = out.with_name(out.name + ".raw.json")
+    try:
+        return report_run(a, since, out, raw)
+    finally:
+        raw.unlink(missing_ok=True)
+
+
+def report_run(a: argparse.Namespace, since: dt.datetime, out: Path, raw: Path) -> int:
     facts = run_play(a.play, a.hub_group, a.node, since, raw, [d for d in (a.dbs or "").split(",") if d] or None, Path(a.repo) / "ops/ansible")
     if "_error" in facts:
         print(f"sever-list: the play wrote nothing: {facts['_error']}", file=sys.stderr)
@@ -179,10 +195,8 @@ def main(argv: list[str] | None = None) -> int:
     if all(d.read and d.nonode for d in dbs.values()):
         print(f"sever-list: no database on {host} has a Spock node named {a.node} ({', '.join(sorted(dbs))}): "
               "check --node against spock.node in netbird", file=sys.stderr)
-        raw.unlink(missing_ok=True)
         return 1
     write_private(out, json.dumps(record(a.node, since, host, dbs, dt.datetime.now(dt.timezone.utc)), indent=2) + "\n")
-    raw.unlink(missing_ok=True)
     for line in report(a.node, since, dbs):
         print(line)
     print(f"sever-list: record {out} (read on {host})")

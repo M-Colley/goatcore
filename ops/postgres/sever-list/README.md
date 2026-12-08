@@ -23,11 +23,13 @@ python3 ../scripts/sever-list.py --hub-group zagros_hosts --node zagros_b \
 ```
 
 `--since` needs its offset. `--dbs netbird,kratos` names the databases; by default they are the
-hub-directives applier's: netbird, and kratos and hydra when Ory is on Spock. In kratos and hydra
+hub-directives applier's: `spock_hub_directives_dbs` when the deployment sets it, else netbird, and
+kratos and hydra when Ory is on Spock. In kratos and hydra
 the same site's node is `<node>_<db>`; the name is matched exactly, never as a prefix.
 
 The wrapper prints one line per database and writes the record (mode 0600). It exits 1 when any
-database was not read whole: a failed read is never taken for an empty list. It also exits 1, with no
+database was not read whole: a failed read, or a line of the read it does not understand, is never
+taken for an empty list. It also exits 1, with no
 record, when no database has a Spock node of that name: a mistyped `--node` is never taken for a site
 that committed nothing.
 

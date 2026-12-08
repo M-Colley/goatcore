@@ -245,6 +245,23 @@ class Main(unittest.TestCase):
         self.assertEqual(oct(self.out.stat().st_mode & 0o777), "0o600")
         self.assertEqual(json.loads(self.out.read_text())["node"], "site_b")
 
+    def test_a_line_not_understood_leaves_the_database_not_read(self):
+        d = sl.parse_db("netbird", 0, NETBIRD_OUT.replace("done\t", "row\tnetbird\tpublic.peers\t{}\n" + "done\t"), "")
+        self.assertFalse(d.read)
+        self.assertIn("1 line(s) not understood", d.error)
+        self.assertIn("public.peers", d.error)
+
+    def test_blank_lines_are_not_malformed(self):
+        d = sl.parse_db("netbird", 0, "\n" + NETBIRD_OUT + "\n", "")
+        self.assertTrue(d.read, d.error)
+
+    def test_evaluate_stopping_the_run_removes_the_raw_file(self):
+        rc, _, err = self.run_main({"a": {"databases": {}}, "b": {"databases": {}}})
+        self.assertEqual(rc, 1)
+        self.assertIn("primary hosts", err)
+        self.assertFalse(self.out.with_name("record.json.raw.json").exists())
+        self.assertFalse(self.out.exists())
+
     def test_a_node_name_that_is_not_spocks_is_refused(self):
         rc, _, err = self.run_main(None, ["--node", "site-b; drop"])
         self.assertEqual(rc, 2)
