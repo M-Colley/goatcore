@@ -1,9 +1,10 @@
 ---
 # Build bundle-create on the controller for this host's architecture, from this
 # checkout's ops/enrollment, and install it at portal_bundle_create_bin (the
-# path the portal container bind-mounts). Included by main.yml for a host whose
-# binary is missing. Same build as cert-sign-install.yml: static, -tags nopiv
-# (no PIV/PCSC cgo dependency; the portal signs with the age-encrypted CA).
+# path the portal container bind-mounts). Included by main.yml on every run; the
+# build is reproducible (-trimpath, -buildvcs=false), so the copy changes the host
+# only when the source does. Static, -tags nopiv as cert-sign-install.yml (no
+# PIV/PCSC cgo dependency; the portal signs with the age-encrypted CA).
 - name: Build bundle-create on the controller for this host's architecture
   ansible.builtin.command:
     argv:
@@ -11,6 +12,8 @@
       - build
       - -tags
       - nopiv
+      - -trimpath
+      - -buildvcs=false
       - -o
       - "{{ playbook_dir }}/../../.bundle-create-{{ inventory_hostname }}"
       - ./cmd/bundle-create
@@ -21,7 +24,7 @@
     CGO_ENABLED: "0"
   delegate_to: localhost
   become: false
-  changed_when: true
+  changed_when: false
 
 - name: Install bundle-create on the host
   ansible.builtin.copy:
@@ -31,7 +34,7 @@
     owner: root
     group: root
   become: true
-  notify: restart goat-zenoh-portal
+  register: portal_bundle_create_installed
 
 - name: Remove the controller-side build artefact
   ansible.builtin.file:

@@ -489,9 +489,12 @@
 # The same holds for bundle-create when portal_bundle_create_bin is set: the
 # compose file bind-mounts it from the host, and a missing source becomes an
 # empty directory, so every machine enrolment answers 500 {"code": "mint"}
-# ("fork/exec .../bundle-create: permission denied"). A MISSING binary is built
-# on the controller for the host's architecture, from this checkout's
-# ops/enrollment, and installed; a DIRECTORY is refused, as for cert-sign.
+# ("fork/exec .../bundle-create: permission denied"). The binary is built on the
+# controller for the host's architecture, from this checkout's ops/enrollment, on
+# every run, and installed where it differs, so an upgrade replaces a stale one;
+# a DIRECTORY is refused, as for cert-sign. A newly installed binary recreates the
+# portal container (Bring up portal): a restart keeps the mount the container was
+# created with, and one created over the directory fails "not a directory".
 - name: Assert the host bundle-create binary exists and is a FILE
   block:
     - name: Stat the host bundle-create binary
@@ -499,9 +502,9 @@
         path: "{{ portal_bundle_create_bin }}"
       register: portal_bundle_create_stat
 
-    - name: Build and install bundle-create (missing on the host)
+    - name: Build and install bundle-create (where it is not a directory)
       ansible.builtin.include_tasks: bundle-create-install.yml
-      when: not portal_bundle_create_stat.stat.exists
+      when: not (portal_bundle_create_stat.stat.isdir | default(false))
 
     - name: Stat the host bundle-create binary again
       ansible.builtin.stat:
@@ -521,7 +524,7 @@
           The portal bind-mounts it, so every machine enrolment would 500. A
           missing binary is built and installed by the tasks above; a directory
           is removed by hand (sudo rmdir {{ portal_bundle_create_bin }}), then
-          re-run this play.
+          re-run this play, which installs the binary and recreates the portal.
         quiet: true
   when:
     - portal_bundle_create_bin | length > 0
@@ -968,6 +971,8 @@
   community.docker.docker_compose_v2:
     project_src: "{{ portal_data_dir }}"
     state: present
+    # A newly installed bundle-create needs a new container: see its block above.
+    recreate: "{{ 'always' if (portal_bundle_create_installed.changed | default(false)) else 'auto' }}"
 
 # Portal image is glibc-dynamic distroless — no curl / wget / sh inside.
 # Verify the container is Running here; full /api/health end-to-end check

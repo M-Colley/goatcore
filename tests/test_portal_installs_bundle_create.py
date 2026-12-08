@@ -36,11 +36,11 @@ class ThePortalInstallsBundleCreate(unittest.TestCase):
         self.assertEqual(self.block["when"], ["portal_bundle_create_bin | length > 0",
                                               "not (portal_cert_sign_fake | bool)"])
 
-    def test_a_missing_binary_is_built_and_a_directory_refused(self):
+    def test_the_binary_is_built_every_run_and_a_directory_refused(self):
         steps = self.block["block"]
         self.assertEqual(steps[0]["ansible.builtin.stat"]["path"], "{{ portal_bundle_create_bin }}")
         self.assertEqual(steps[1]["ansible.builtin.include_tasks"], "bundle-create-install.yml")
-        self.assertEqual(steps[1]["when"], "not portal_bundle_create_stat.stat.exists")
+        self.assertEqual(steps[1]["when"], "not (portal_bundle_create_stat.stat.isdir | default(false))")
         that = steps[3]["ansible.builtin.assert"]["that"]
         self.assertIn("portal_bundle_create_stat_after.stat.isreg | default(false)", that)
 
@@ -56,6 +56,19 @@ class ThePortalInstallsBundleCreate(unittest.TestCase):
         self.assertEqual(ts[0]["environment"]["CGO_ENABLED"], "0")
         self.assertEqual(ts[1]["ansible.builtin.copy"]["dest"], "{{ portal_bundle_create_bin }}")
         self.assertEqual(ts[1]["ansible.builtin.copy"]["mode"], "0755")
+
+    def test_a_new_binary_recreates_the_portal_and_the_build_is_reproducible(self):
+        # A restart keeps the mount the container was made with: one made over the
+        # directory docker left fails "not a directory". The copy changes the host only
+        # when the build does, which -trimpath and -buildvcs=false keep to source changes.
+        ts = tasks("bundle-create-install.yml")
+        self.assertEqual(ts[1]["register"], "portal_bundle_create_installed")
+        self.assertNotIn("notify", ts[1])
+        self.assertIn("-trimpath", ts[0]["ansible.builtin.command"]["argv"])
+        self.assertIn("-buildvcs=false", ts[0]["ansible.builtin.command"]["argv"])
+        up = named(self.main, "Bring up portal")["community.docker.docker_compose_v2"]
+        self.assertIn("portal_bundle_create_installed.changed", up["recreate"])
+        self.assertIn("'always'", up["recreate"])
 
     @unittest.skipUnless(shutil.which("go"), "needs go")
     def test_that_build_compiles(self):
