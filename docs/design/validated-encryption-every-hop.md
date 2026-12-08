@@ -193,4 +193,64 @@ Traefik's TLS is Go's `crypto/tls`, which picks the group by its own order and i
 | AWS-LC 4 Cryptographic Module (security policy version 4.0.0) | 5595 (dynamic), 5596 (static) | yes | yes | not measured; no goat image uses it |
 | OpenSSL FIPS Provider 3.1.2 | 4985 | no | no | none: no ML-KEM in the module |
 
-A Go program in FIPS mode negotiates X25519MLKEM768 unless it sets its group list, so each Go hop under ADR 1305 sets SecP256r1MLKEM768 explicitly. In Go 1.26 the group list (`tls.Config.CurvePreferences`) chooses which groups are offered or accepted, not their order: Go puts X25519MLKEM768 ahead of SecP256r1MLKEM768 whenever both are in the list, and a server takes a post-quantum group ahead of a classical one whenever the client lists one. A Go end therefore prefers SecP256r1MLKEM768 only by leaving X25519MLKEM768 out of its list. The Ory images (row 1) never accepted X25519MLKEM768, so they prefer SecP256r1MLKEM768 at step 1; a Go server that accepts X25519MLKEM768 today keeps preferring it until step 3 removes it. The SPIRE server image (row 8) is patched the same way on both its listeners, the agent API and the federation bundle endpoint: each list leaves X25519MLKEM768 out, so each prefers SecP256r1MLKEM768 at step 1.
+A Go program in FIPS mode negotiates X25519MLKEM768 unless it sets its group list, so each Go hop under ADR 1305 sets SecP256r1MLKEM768 explicitly. In Go 1.26 the group list (`tls.Config.CurvePreferences`) chooses which groups are offered or accepted, not their order: Go puts X25519MLKEM768 ahead of SecP256r1MLKEM768 whenever both are in the list, and a server takes a post-quantum group ahead of a classical one whenever the client lists one. A Go end therefore prefers SecP256r1MLKEM768 only by leaving X25519MLKEM768 out of its list. Measured on a Go 1.26 server built with `GOFIPS140`, under `fips140=only` and `fips140=on` (goat-id-console, goatcore #2855): with both groups in the server's list, a client offering both ends on X25519MLKEM768 whatever order either side gives. For a Go hop, ADR 1305 step 1 (the server accepts SecP256r1MLKEM768) therefore holds with Go's default list, but SecP256r1MLKEM768 is negotiated only once the client leaves X25519MLKEM768 out (step 2) or the server drops it (step 3). The Ory images (row 1) never accepted X25519MLKEM768, so they prefer SecP256r1MLKEM768 at step 1; a Go server that accepts X25519MLKEM768 today keeps preferring it until step 3 removes it. The SPIRE server image (row 8) is patched the same way on both its listeners, the agent API and the federation bundle endpoint: each list leaves X25519MLKEM768 out, so each prefers SecP256r1MLKEM768 at step 1.
+
+## 8. Inventory: each component, its module today, and the probe that proves it
+
+Read from goatcore `main` at `c1963824` and goatstuff `main` on 2026-12-08: each image's Dockerfile and lock file, the role defaults that name upstream images, and `ops/pins/fleet-pins.yaml`. "Module today" is what the image that goatnets run links now. A component counts as validated only when the probe in its row passes on a running goatnet (§6, validation) and its module's certificate is in §3. The probe column names the probe of §2 for that component: where it exists in the tree, its path; otherwise the design row that adds it.
+
+### 8.1 Components
+
+| Component | Source | Module today | Validated today | Probe that proves it |
+|---|---|---|---|---|
+| Data router (`zenoh-router`) | `ops/zenoh/pqc-image/Dockerfile.fips`, published as `zenoh-pqc-fips`, the fleet pin in `ops/pins/fleet-pins.yaml`. The role default is `zenoh-pqc`, without FIPS (`roles/goat-zenoh/defaults/main.yml:48`) | `zenoh-pqc-fips`: AWS-LC FIPS 3.1.0 (`aws-lc-fips-sys` 0.13.11), FIPS mode required at start, with `goat_zenoh_fips_variant: true` (set in `group_vars/_examples/zagros_hosts/vars.yml`). `zenoh-pqc`: no validated module | the router's end of hops 4, 5 and 6, on a goatnet that runs the fleet pin | `ops/zenoh/pqc-image/tests/hop-probe.sh` against the running router: module marker, approved handshake with a client certificate, the four refusals, and the negotiated group (SecP256r1MLKEM768) |
+| Kratos, Hydra | upstream `oryd/kratos`, `oryd/hydra` | Go standard crypto, not in FIPS mode | no | built, measured in CI: `ops/ory-fips/tests/probe.sh` on the row 1 images, not yet deployed |
+| SPIRE server and agent | upstream v1.11.2 images | Go standard crypto (Go 1.23.6), not in FIPS mode | no | `ops/spire-fips/tests/probe.sh` on the row 8 images, and `probe.sh --target` against a running server: built, measured on the published images (row 8), not yet deployed |
+| Traefik (front door, `obs-traefik`, crutch tier) | upstream `traefik:v3.7.16` | Go standard crypto, not in FIPS mode | no | `ops/ansible/roles/traefik/tests/pq-groups-probe.sh` checks groups only; the module and refusal parts come with row 8 |
+| oauth2-proxy (every sidecar, `compliance-proxy`, relay-health) | upstream `quay.io/oauth2-proxy/oauth2-proxy` | Go standard crypto | no | designed: row 8 |
+| NetBird management | `ops/netbird/Dockerfile`, built from upstream source on Go 1.26.11 without `GOFIPS140` | Go standard crypto | no | designed: row 8 |
+| NetBird relay, dashboard | upstream `netbirdio/relay`, `netbirdio/dashboard` | upstream build | no | designed: row 8 |
+| goat's own Go services: `signal-server`, `goat-zenoh-portal`, `goat-id-console`, `onboard-runner`, `admit-audit`, `mgmt-host-bootstrap` | their directories in goatcore, `golang` builds without `GOFIPS140` | Go standard crypto | no | designed: row 8 (`crypto/fips140.Enabled()` in the process) |
+| `goat-pod-api` | `ops/goat-pod-api`, a released binary (`goat-pod-api-release.yml`), Go 1.25 without `GOFIPS140` | Go standard crypto. Serves TLS itself (`internal/server/server.go:46-49`): TLS 1.2 minimum, client certificate verified if given; the Gatepost page needs none, every `/v1/` route answers 401 without a verified one | no | designed: row 8 (the probe's no-certificate refusal is the HTTP 401 on `/v1/status`) |
+| Liveness and metrics programs: `snitch`, `relay-probe`, `ntp-health-agent` (`ops/time-hygiene`), `signal-federation-probe` | their directories under `ops/` | Go standard crypto | no | designed: row 10 |
+| grant-keyd and the grant-crypto Rust core | `ops/grant-crypto/keyd/Dockerfile`, built with `--features fips` | envelopes, signatures and random bytes: AWS-LC FIPS 3.1.0, linked statically (row 3). Outside the module: its TLS link to the data router (rustls 0.23.46 on `ring` 0.17.14 through the vendored `zenoh-link-tls`) and SVID chain validation (`rustls-webpki` with `ring`) | suite `v1-ecdh-p256`: built, not deployed (no goatnet pin names the fips image). Suite v2 and the TLS link: no | row 3: `tests/fips_module.rs`, grant-keyd's `tests/fips.rs` and `grant-keyd --fips-status` in job `rust-fips` of `grant-crypto.yml`. Its TLS link: designed, row 10 |
+| goat's other Rust programs that dial the router: `goat-fed-republisher`, consistency health, console and aggregator, `zenoh-ingress-gateway`, `goat-ingress` | their directories in goatcore | rustls 0.23.46 on `ring` 0.17.14, the provider vendored `zenoh-link-tls` installs | no | designed: row 10 (`aws_lc_rs::try_fips_mode()` and a startup marker, as the router) |
+| `goat-relay` | `goat-relay/`, `ops/goat-relay/Dockerfile` | rustls 0.23.46 on `aws-lc-rs` 1.18.1 without `fips` (`aws-lc-sys`), and `ring` | no | no row names it |
+| `goat` CLI, `goatbuilder`, `panoscope-core` | `crates/` | rustls on `aws-lc-rs` 1.18.1 without `fips` | no | no row names them; they are clients of the front door and the router |
+| goatstuff fabric programs: audit-subscriber, crypto-posture, fabric-crawler, fabric-health, mesh-health, node-net-health, ntp-health-pub, presence-health, time-health, peer-health, microscope, netvis, stethoscope, panoscope, goat-topology, flashlight | goatstuff | rustls 0.23.46 on `ring` 0.17.14 through zenoh 1.10.2; stethoscope and panoscope also link `aws-lc-rs` 1.19.0 without `fips` | no | no row names them |
+| Postgres (`postgres-spock`) | `ops/postgres/spock/Dockerfile` on `pgedge-postgres:16-spock5-minimal` | OpenSSL default provider | no | designed: row 5 (`pg_stat_ssl`, `sslmode=disable` refused) |
+| Monitoring: Prometheus, Alertmanager, Grafana, node-exporter, blackbox-exporter, postgres-exporter, process-exporter, cAdvisor, OpenTelemetry Collector | upstream images | Go standard crypto | no | designed: row 10 |
+| Object storage: MinIO and its clients | upstream `minio/minio`, `cgr.dev/chainguard/minio` | Go standard crypto | no | designed: row 10 |
+| Mesh and LAN DNS (CoreDNS) | upstream `coredns/coredns` | none on the hop (§4 exception) | no | none: §4 |
+| Log shipping (Vector) | upstream `timberio/vector` | Rust, upstream build | no | no row names it |
+| nginx: `icam-mtls-proxy`, `onboard-intake-collector` | upstream `nginx` alpine images | OpenSSL default provider | no | no row names them; the OpenSSL FIPS provider probe of row 2 is the pattern |
+| `door-admit` | `python:3.12-alpine` | Python `ssl` on OpenSSL's default provider | no | designed: row 7 covers its upstream hop; its own end has no row |
+| Keycloak (`icam-keycloak-cac`) | upstream `quay.io/keycloak/keycloak` | the JDK's providers; no FIPS provider configured | no | no row names it |
+| Dex (`icam-mtls-proxy`) | upstream | Go standard crypto | no | no row names it |
+| Boundary host: strongSwan and the boundary monitors | `ops/simple-bn/` | Ubuntu OpenSSL, default provider | no | built, measured in CI: `ops/simple-bn/fips-probe/probe.sh` (row 2), switches off until deployment |
+| Partner IPsec edge (`goat-peering-edge`) | Ubuntu Pro `fips-updates` | not the certified module (row 13) | no | designed: row 13 |
+| Pi base image | `ops/rpi-base-image/05-enable-fips.sh` | OpenSSL FIPS Provider 3.1.2 | system OpenSSL only (row 12) | built: `goat-fips-check`, run again by the `small-computer` VM type |
+| coturn | upstream | `no-tls` (STUN, §4 exception) | no | none: §4 |
+| tang, OpenSSH, dropbear, rathole, WireGuard | upstream and the kernel | §4 | no | none: §4 |
+
+### 8.2 Hop groups and the probes that cover them
+
+The groups are ADR 1302's inventory. A group is validated when the probes for both of its ends pass on a running goatnet.
+
+| Hop group | Ends | Probes that cover it |
+|---|---|---|
+| Browser to the front door | browser; Traefik | Traefik's (row 8). The browser's end makes no FIPS claim (§7.2) |
+| Front door to web services, sidecars and second-layer proxies | Traefik; each backend | rows 7 and 8, and each backend's own |
+| Sign-in sidecars and other callers to the sign-in issuer | oauth2-proxy, consoles; Hydra through Traefik | rows 1, 7 and 8 |
+| Sign-in services to each other and to their admin ports | Kratos, Hydra, the consent UI | row 1 (built, measured in CI); the consent UI has no row |
+| Every service to the database; replication | each service; Postgres | row 5 and the client's own row |
+| Mesh control | NetBird management, `signal-server`, relay; clients | row 8 |
+| Peers to the relays | NetBird clients; `goat-relay`, NetBird relay | row 8 for NetBird; no row for `goat-relay` |
+| Programs to the data router; router to router; partner to edge router | each program; the router | the router's end: `ops/zenoh/pqc-image/tests/hop-probe.sh`; rows 3 and 10 for goat's programs; goatstuff's programs have no row |
+| The router's management interface | consoles, health services; the router | row 10 |
+| Application services to each other | key service, portal, consoles | rows 3, 8 and 10 |
+| Services to object storage | MinIO clients; MinIO | row 10 |
+| SPIRE agent to server | SPIRE | row 8 (built, measured in CI) |
+| Monitoring inside the goatnet | Prometheus and its targets, Grafana's data sources, the collector | row 10 |
+| Monitoring to outside paging, mail and log services | Alertmanager, Vector; the outside service | none; the outside end is not goat's |
+| Boundary host to its receiver and to the data router | strongSwan, the monitors; the router | rows 2 and 13; the ESP data path is the kernel's (row 2) |
