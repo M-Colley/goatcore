@@ -161,6 +161,7 @@ def steady(a):
     total = int(a.rate * a.seconds)
     print(f"run {run.hex()}: {total} frames from end {a.src} at {a.rate:g}/s, counted at end {a.dst}", flush=True)
     seen = {}  # seq -> arrival ns
+    sent_at = {}  # seq -> send ns (this process's clock, as the far end's)
 
     def take(until):
         while True:
@@ -181,13 +182,15 @@ def steady(a):
         take(start + seq / a.rate)
         now = time.time_ns()
         tx.sendto(frame(run, seq), ("127.0.0.1", qsrc))
+        sent_at[seq] = now
         first = first if first is not None else now
         last = now
     take(time.time() + a.wait)
     write_json(a.sent, {"run": run.hex(), "sent": total, "rate": float(a.rate), "send_errors": 0,
                         "first_ns": first, "last_ns": last})
     rs = ranges(seen)
-    gaps = [{"after": b, "before": c, "missing": c - b - 1, "seconds": round((seen[c] - seen[b]) / 1e9, 3)}
+    gaps = [{"after": b, "before": c, "missing": c - b - 1, "seconds": round((seen[c] - seen[b]) / 1e9, 3),
+             "after_sent_ns": sent_at[b]}
             for (_, b), (c, _) in zip(rs, rs[1:])]
     write_json(a.received, {"run": run.hex(), "received": len(seen), "ranges": rs, "gaps": gaps})
     longest = max(gaps, key=lambda g: g["missing"], default=None)

@@ -206,6 +206,19 @@ class Steady(unittest.TestCase):
             j = subprocess.run(judge + ["--mode", "inline", "--recorded", got], capture_output=True, text=True, timeout=30)
             self.assertEqual(j.returncode, 0, j.stdout + j.stderr)
             self.assertIn("PASS", j.stdout)
+            # The power cut takes the record of the frame crossing the machine: the far end's
+            # last before the outage, unrecorded, is the one in flight, read from the feed's
+            # own send times. One earlier is not.
+            (x, y), (u, v) = recv["ranges"]
+            self.assertIn("after_sent_ns", recv["gaps"][0])
+            j = subprocess.run(judge + ["--mode", "inline", "--recorded", f"{x}-{y - 1},{u}-{v}"],
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(j.returncode, 0, j.stdout + j.stderr)
+            self.assertIn(f"recorded but {y}, the one in flight at the power cut", j.stdout)
+            j = subprocess.run(judge + ["--mode", "inline", "--recorded", f"{x}-{y - 2},{y},{u}-{v}"],
+                               capture_output=True, text=True, timeout=30)
+            self.assertEqual(j.returncode, 1, j.stdout)
+            self.assertIn(f"1 not, {y - 1}", j.stdout)
             j = subprocess.run(judge + ["--mode", "listen", "--recorded", got], capture_output=True, text=True, timeout=30)
             self.assertEqual(j.returncode, 1, "the far end lost frames: a listening tap would have failed open")
             self.assertIn("FAIL far end lost no datagram", j.stdout)

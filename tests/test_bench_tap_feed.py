@@ -110,6 +110,11 @@ class Feed(unittest.TestCase):
         r = feed.report(bytes.fromhex(RUN), seen)
         self.assertEqual(r["gaps"], [{"after": 1, "before": 5, "missing": 3, "seconds": 2.0}])
 
+    def test_the_sink_gives_each_gap_the_send_time_of_the_datagram_before_it(self):
+        seen = {0: 0, 1: 10**9, 5: 3 * 10**9, 6: 4 * 10**9}
+        r = feed.report(bytes.fromhex(RUN), seen, {0: 5, 1: 900, 5: 2000, 6: 3000})
+        self.assertEqual(r["gaps"], [{"after": 1, "before": 5, "missing": 3, "seconds": 2.0, "after_sent_ns": 900}])
+
 
 class Judge(unittest.TestCase):
     def test_inline_passes_when_every_received_datagram_is_recorded_across_an_outage(self):
@@ -122,6 +127,52 @@ class Judge(unittest.TestCase):
         p = judge("inline", SENT, received((0, 399), (500, 999)), "0-399,500-900,902-999")
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn("1 not, 901", p.stdout)
+
+    # The power cut: 0.1 s between datagrams (10/s), the far end's last before its outage is
+    # 399, so 400, the first it lost, was due at 40.0 s on the sender's clock.
+    TIMED = dict(SENT, first_ns=0)
+
+    def cut(self, after_sent_ns, recorded, **more):
+        r = received((0, 399), (500, 999))
+        r["gaps"] = [{"after": 399, "before": 500, "missing": 100, "seconds": 10.0, "after_sent_ns": after_sent_ns}]
+        return judge("inline", more.get("sent", self.TIMED), r, recorded)
+
+    def test_inline_allows_the_one_datagram_in_flight_at_the_power_cut(self):
+        p = self.cut(399 * 10**8 + 3 * 10**5, "0-398,500-999")
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn("recorded but 399, the one in flight at the power cut", p.stdout)
+        self.assertIn("sent 99.7 ms before 400, the first it lost, was due", p.stdout)
+
+    def test_inline_allows_none_sent_outside_the_cut_window(self):
+        # Sent two intervals before 400 was due: not the datagram crossing the machine at the cut.
+        p = self.cut(398 * 10**8, "0-398,500-999")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("1 not, 399", p.stdout)
+
+    def test_inline_allows_none_that_is_not_the_last_before_the_outage(self):
+        p = self.cut(399 * 10**8, "0-200,202-399,500-999")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("1 not, 201", p.stdout)
+
+    def test_inline_allows_one_only(self):
+        p = self.cut(399 * 10**8, "0-397,500-999")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("2 not, 398-399", p.stdout)
+
+    def test_inline_allows_none_without_the_send_times(self):
+        r = received((0, 399), (500, 999))
+        r["gaps"] = [{"after": 399, "before": 500, "missing": 100, "seconds": 10.0}]
+        p = judge("inline", self.TIMED, r, "0-398,500-999")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        p = self.cut(399 * 10**8, "0-398,500-999", sent=SENT)  # no first_ns
+        self.assertEqual(p.returncode, 1, p.stdout)
+
+    def test_inline_allows_none_across_a_short_outage(self):
+        r = received((0, 399), (420, 999))
+        r["gaps"] = [{"after": 399, "before": 420, "missing": 20, "seconds": 2.0, "after_sent_ns": 399 * 10**8}]
+        p = judge("inline", self.TIMED, r, "0-398,420-999")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("1 not, 399", p.stdout)
 
     def test_inline_fails_with_no_outage(self):
         p = judge("inline", SENT, received((0, 999)), "0-999")
