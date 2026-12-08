@@ -268,3 +268,37 @@ other runs.
   per peer, `signal-server/internal/server/registry.go`): 7.6 % of messages in the soak,
   against 12.3 % and 10.2 % in runs 3 and 4 with six times the churn rate. Clients retry and the mesh
   forms; the buffer change is its own pull request with its own 50-peer run.
+
+## Run 6: ML-KEM permissive with the 128-message, 256 KiB signal-server queue (2026-12-08)
+
+**Question.** Runs 3 and 4 (#2761) dropped thousands of offers and answers at goat's signal-server because each peer's outbound queue held 16 messages. With the queue bounded at 128 messages and 256 KiB per peer, how many are dropped under the same load?
+
+**Method.** As run 3: the same harness commit (`ops/netbird-loadtest/`, from #2761), 50 NetBird 0.85.0 clients with `--pq-mlkem on`, the 2 Mbit/s uplinks, seed 1 churn, the v0.85.0 management build and NetBird relay 0.85.0. The one change is the signal-server image, built from this pull request's `signal-server/` (`stack-versions.tsv`). The run 2 and run 3 columns below come from their records in #2761.
+
+Data is in `data/run6-v085-pq-sigq/`. Rebuild the run 6 column with:
+
+    ops/netbird-loadtest/report.py \
+      run6=docs/measurements/netbird-load-test-2026-12/data/run6-v085-pq-sigq,docs/measurements/netbird-load-test-2026-12/data/run6-v085-pq-sigq
+
+**Results.**
+
+| Metric | run 2 (ML-KEM off, queue 16) | run 3 (permissive, queue 16) | run 6 (permissive, queue 128 / 256 KiB) |
+|---|---|---|---|
+| Messages dropped, target's queue full (`outbound_full`), whole run | 6 | 5,887 | 160 |
+| Messages the signal-server delivered, whole run | 39,487 | 42,012 | 44,460 |
+| Client log lines `ResourceExhausted` | 0 | 1,471 | 40 |
+| Client log lines `failed to send` | 7 | 852 | 25 |
+| Client log lines `WARN.*pqkem` / `rekey failed` | — | 263 / 0 | 156 / 0 |
+| warm: peers reaching the full mesh (median / p90 s) | 50 of 50 (137 / 257) | 50 of 50 (140 / 252) | 50 of 50 (161 / 259) |
+| warm / churn / quiet: peer pairs connected, % | 100.0 / 97.4 / 100.0 | 99.9 / 97.6 / 100.0 | 99.7 / 97.8 / 100.0 |
+| warm / churn / quiet: connected pairs quantum-resistant, % | 0 / 0 / 0 | 99.8 / 99.9 / 100.0 | 99.9 / 100.0 / 100.0 |
+| churn: overlay ping loss, % | 6.3 | 0.4 | 4.8 |
+| churn: signal in, peak Mbit/s | 0.7 | 3.3 | 2.5 |
+| Signal CPU peak % / memory peak, MiB of 512 | 5 / 12.4 | 7 / 12.2 | 7 / 12.2 |
+| Management memory peak, MiB | 45.5 | 46.1 | 46.0 |
+
+**What it shows.**
+- **Drops fall from 5,887 to 160**, 97 % fewer than with the 16-message queue and above run 2's 6. All 160 are in churn, in four steps of the signal-server's counter (20, 64, 60, 16), each 4 to 26 s after a peer was taken down and brought up (peers 16, 46, 47 and 33). Warm, where every peer receives the join burst, and quiet drop none. That fits messages queued for a peer that is down; the counter does not name the target peer, so this is not confirmed per peer.
+- **Clients see the same fall**: 40 `ResourceExhausted` lines against 1,471.
+- **The mesh is as in run 3**: every peer reaches the full mesh, and pairs are connected and quantum-resistant at the same rates. The signal-server's memory peak is unchanged at 12.2 MiB of its 512 MiB.
+- **Churn ping loss is 4.8 %**, between run 3's 0.4 % and run 2's 6.3 %. Ten random pings a sweep make this the noisiest row of the table.

@@ -98,6 +98,8 @@ func main() {
 	// public leg's RTT (0/unset = the 200 ms mesh default).
 	federationAuthority := strings.TrimSpace(os.Getenv("SIGNAL_FEDERATION_AUTHORITY"))
 	federationForwardTimeout := time.Duration(envInt("SIGNAL_FEDERATION_FORWARD_TIMEOUT_MS")) * time.Millisecond
+	peerQueueMessages := envInt("SIGNAL_PEER_QUEUE_MESSAGES") // per-peer outbound queue; 0/unset = 128
+	peerQueueBytes := envInt("SIGNAL_PEER_QUEUE_BYTES")       // per-peer outbound queue; 0/unset = 256 KiB
 
 	srv, err := server.New(*nodeName, logger, reg, peers, &server.Config{
 		MaxInflight:                *maxInflight,
@@ -111,6 +113,8 @@ func main() {
 		FederationForwardTimeout:   federationForwardTimeout,
 		PresenceSyncEnabled:        *presenceSync,
 		PresenceSyncInterval:       *presenceSyncInterval,
+		PeerQueueMessages:          peerQueueMessages,
+		PeerQueueBytes:             int64(peerQueueBytes),
 	})
 	if err != nil {
 		logger.Error("server setup", "err", err)

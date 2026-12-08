@@ -3,7 +3,7 @@
 //
 // grpc-go's stream.Send blocks in transport flow-control until the peer's
 // window frees. Before the fix, a client that stopped calling Recv parked
-// ConnectStream's pump indefinitely: the peer stayed registered, its 16-deep
+// ConnectStream's pump indefinitely: the peer stayed registered, its bounded
 // queue filled, and every sender was told "outbound full" while the registry
 // still reported the peer present — a permanent blackhole with no self-heal
 // (upstream netbird bounds the send and cancels the peer; the rewrite
