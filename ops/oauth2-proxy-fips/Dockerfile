@@ -9,24 +9,36 @@
 #   GOFIPS140=v1.0.0-c2097c7c  links the frozen, validated module snapshot that
 #                              ships with the Go toolchain (lib/fips140/), not the
 #                              toolchain's own crypto tree.
-#   GODEBUG=fips140=on         runs the module in approved mode; TLS negotiates
-#                              only approved versions, suites and key exchanges.
-#                              oauth2-proxy cannot run under `only`. It stops at
-#                              start: go-redis v9.4.0 computes the SHA-1 of each
-#                              Lua script at package initialisation (script.go,
-#                              NewScript, called by bsm/redislock), the
-#                              identifier Redis's EVALSHA takes, and `only`
-#                              refuses SHA-1. Past that, it encrypts the CSRF
-#                              cookie and the session cookie with AES in CFB
-#                              mode (pkg/encryption/cipher.go, NewCFBCipher),
-#                              which `only` refuses too. The probe
-#                              (tests/probe.sh) shows sign-in end to end under
-#                              `on`, and the stop at start under `only`. The
-#                              design document's section 5 records this.
+#   GODEBUG=fips140=only       runs the module in approved mode and makes every
+#                              non-approved call in the standard library's
+#                              crypto fail instead of going ahead. Upstream
+#                              v7.6.0 cannot run so; fips140-only.patch changes
+#                              the two things that stop it:
+#                              - go-redis v9.4.0 computes the SHA-1 of each Lua
+#                                script at package initialisation (script.go,
+#                                NewScript, called by bsm/redislock), the
+#                                identifier Redis's EVALSHA takes. The patch
+#                                computes it inside
+#                                crypto/fips140.WithoutEnforcement, and nothing
+#                                else.
+#                              - the CSRF cookie and the session cookie are
+#                                encrypted with AES in CFB mode
+#                                (pkg/encryption/cipher.go, NewCFBCipher). The
+#                                patch encrypts both with AES-GCM, and the GCM
+#                                cipher draws its nonce through
+#                                cipher.NewGCMWithRandomNonce, since `only`
+#                                refuses cipher.NewGCM; the ciphertext layout
+#                                (nonce, then ciphertext and tag) is unchanged.
+#                              A cookie written by an image without the patch
+#                              no longer decodes: its holder is asked to sign
+#                              in again, once. The probe (tests/probe.sh) shows
+#                              sign-in end to end under `only`, and that
+#                              transition.
 #
 # Source is the upstream release tag v7.6.0, checked against its commit, the
-# version every goatnet runs (ops/pins/fleet-pins.yaml), with one patch
-# (server-tls-groups.patch). Upstream builds v7.6.0 with Go 1.21; this builds
+# version every goatnet runs (ops/pins/fleet-pins.yaml), with two patches
+# (server-tls-groups.patch, fips140-only.patch). The dependencies are vendored
+# so that the go-redis source the second patches is the source that is built. Upstream builds v7.6.0 with Go 1.21; this builds
 # it with Go 1.26.11, the first Go whose crypto/tls has SecP256r1MLKEM768.
 # Upstream builds without cgo too. `go mod edit -godebug default=go1.26` drops
 # the compatibility settings the go 1.21 go.mod would otherwise default to
@@ -65,15 +77,22 @@ FROM gobuild AS oauth2-proxy-build
 ARG OAUTH2_PROXY_TAG=v7.6.0
 ARG OAUTH2_PROXY_COMMIT=7af1e42788e599c2e05f0e66211c33c33287c0dc
 WORKDIR /src
-COPY server-tls-groups.patch /tmp/server-tls-groups.patch
-# git apply stops the build when the patch does not apply cleanly; the grep
-# proves the group list is in the listener's source that is built.
+COPY server-tls-groups.patch fips140-only.patch /tmp/
+# git apply stops the build when a patch does not apply cleanly; the greps
+# prove the group list, the GCM cookie cipher and the go-redis change are in
+# the source that is built, and that the vendored go-redis is the version the
+# patch was written against.
 RUN git clone --quiet --depth 1 --branch "${OAUTH2_PROXY_TAG}" https://github.com/oauth2-proxy/oauth2-proxy.git . \
  && test "$(git rev-parse 'HEAD^{commit}')" = "${OAUTH2_PROXY_COMMIT}" \
- && git apply /tmp/server-tls-groups.patch \
+ && go mod edit -godebug default=go1.26 \
+ && go mod vendor \
+ && grep -qx '# github.com/redis/go-redis/v9 v9.4.0' vendor/modules.txt \
+ && git apply /tmp/server-tls-groups.patch /tmp/fips140-only.patch \
  && grep -q 'CurvePreferences: \[\]tls.CurveID{' pkg/http/server.go \
- && go mod edit -godebug default=go1.26
-RUN go build \
+ && grep -q 'cipher.NewGCMWithRandomNonce' pkg/encryption/cipher.go \
+ && ! grep -rq 'NewCFBCipher(' pkg/sessions pkg/cookies \
+ && grep -q 'fips140.WithoutEnforcement' vendor/github.com/redis/go-redis/v9/script.go
+RUN go build -mod=vendor \
       -ldflags "-s -w -X main.VERSION=${OAUTH2_PROXY_TAG}" \
       -o /out/oauth2-proxy github.com/oauth2-proxy/oauth2-proxy/v7 \
  && go version -m /out/oauth2-proxy | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c' \
@@ -82,7 +101,7 @@ RUN go build \
 FROM ${BASE_RUNTIME_STATIC} AS oauth2-proxy
 LABEL io.goat.fips140.module="Go Cryptographic Module v1.0.0-c2097c7c" \
       io.goat.fips140.cmvp="5247"
-ENV GODEBUG=fips140=on
+ENV GODEBUG=fips140=only
 COPY --from=oauth2-proxy-build --chmod=755 /out/oauth2-proxy /bin/oauth2-proxy
 COPY --from=oauth2-proxy-build /out/jwt_signing_key.pem /etc/ssl/private/jwt_signing_key.pem
 USER 65532:65532

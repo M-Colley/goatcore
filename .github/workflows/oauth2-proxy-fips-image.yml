@@ -10,8 +10,9 @@ name: oauth2-proxy-fips-image
 #         refusing ChaCha20 and X25519, the key-exchange group a FIPS-mode
 #         client ends on (SecP256r1MLKEM768 whenever it offers it, also after
 #         X25519MLKEM768; refused with X25519MLKEM768 alone; P-256 when it
-#         offers only P-256), sign-in end to end against a FIPS-mode OIDC
-#         issuer, and the CFB refusal that keeps the image on fips140=on.
+#         offers only P-256), sign-in end to end under fips140=only against a
+#         FIPS-mode OIDC issuer, and a session cookie from the upstream image
+#         refused so that its holder signs in again.
 #         The probe's FIPS client is ops/ory-fips/tests/tlsgroup, so a change
 #         there runs this workflow too.
 # image:  the shared multi-arch build (_image-build.yml). Pull requests build

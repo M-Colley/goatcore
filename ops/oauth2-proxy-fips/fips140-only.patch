@@ -1,0 +1,110 @@
+diff --git a/pkg/cookies/csrf.go b/pkg/cookies/csrf.go
+index 9840b54..0ecf46c 100644
+--- a/pkg/cookies/csrf.go
++++ b/pkg/cookies/csrf.go
+@@ -245,5 +245,6 @@ func decrypt(data []byte, opts *options.Cookie) ([]byte, error) {
+ }
+ 
+ func makeCipher(opts *options.Cookie) (encryption.Cipher, error) {
+-	return encryption.NewCFBCipher(encryption.SecretBytes(opts.Secret))
++	// goat: AES-GCM in place of AES-CFB, which GODEBUG=fips140=only refuses.
++	return encryption.NewGCMCipher(encryption.SecretBytes(opts.Secret))
+ }
+diff --git a/pkg/encryption/cipher.go b/pkg/encryption/cipher.go
+index 37e08ba..a678dda 100644
+--- a/pkg/encryption/cipher.go
++++ b/pkg/encryption/cipher.go
+@@ -99,34 +99,24 @@ func NewGCMCipher(secret []byte) (Cipher, error) {
+ }
+ 
+ // Encrypt with AES GCM on raw bytes
++//
++// goat: NewGCMWithRandomNonce draws the 96-bit nonce inside the FIPS module
++// and prepends it to the ciphertext, the layout the previous code wrote with
++// a nonce it drew itself, so ciphertexts written before this change still
++// decrypt. GODEBUG=fips140=only refuses cipher.NewGCM.
+ func (c *gcmCipher) Encrypt(value []byte) ([]byte, error) {
+-	gcm, err := cipher.NewGCM(c.Block)
++	gcm, err := cipher.NewGCMWithRandomNonce(c.Block)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-	nonce := make([]byte, gcm.NonceSize())
+-	if _, err = io.ReadFull(rand.Reader, nonce); err != nil {
+-		return nil, err
+-	}
+-	// Using nonce as Seal's dst argument results in it being the first
+-	// chunk of bytes in the ciphertext. Decrypt retrieves the nonce/IV from this.
+-	ciphertext := gcm.Seal(nonce, nonce, value, nil)
+-	return ciphertext, nil
++	return gcm.Seal(nil, nil, value, nil), nil
+ }
+ 
+ // Decrypt an AES GCM ciphertext
+ func (c *gcmCipher) Decrypt(ciphertext []byte) ([]byte, error) {
+-	gcm, err := cipher.NewGCM(c.Block)
++	gcm, err := cipher.NewGCMWithRandomNonce(c.Block)
+ 	if err != nil {
+ 		return nil, err
+ 	}
+-
+-	nonceSize := gcm.NonceSize()
+-	nonce, ciphertext := ciphertext[:nonceSize], ciphertext[nonceSize:]
+-
+-	plaintext, err := gcm.Open(nil, nonce, ciphertext, nil)
+-	if err != nil {
+-		return nil, err
+-	}
+-	return plaintext, nil
++	return gcm.Open(nil, nil, ciphertext, nil)
+ }
+diff --git a/pkg/sessions/cookie/session_store.go b/pkg/sessions/cookie/session_store.go
+index f2f4045..f3bdb74 100644
+--- a/pkg/sessions/cookie/session_store.go
++++ b/pkg/sessions/cookie/session_store.go
+@@ -147,7 +147,10 @@ func (s *SessionStore) makeCookie(req *http.Request, name string, value string,
+ // NewCookieSessionStore initialises a new instance of the SessionStore from
+ // the configuration given
+ func NewCookieSessionStore(opts *options.SessionOptions, cookieOpts *options.Cookie) (sessions.SessionStore, error) {
+-	cipher, err := encryption.NewCFBCipher(encryption.SecretBytes(cookieOpts.Secret))
++	// goat: AES-GCM in place of AES-CFB, which GODEBUG=fips140=only refuses.
++	// A cookie written by the CFB cipher no longer decodes; its holder signs
++	// in again.
++	cipher, err := encryption.NewGCMCipher(encryption.SecretBytes(cookieOpts.Secret))
+ 	if err != nil {
+ 		return nil, fmt.Errorf("error initialising cipher: %v", err)
+ 	}
+--- a/vendor/github.com/redis/go-redis/v9/script.go
++++ b/vendor/github.com/redis/go-redis/v9/script.go
+@@ -2,6 +2,7 @@
+ 
+ import (
+ 	"context"
++	"crypto/fips140"
+ 	"crypto/sha1"
+ 	"encoding/hex"
+ 	"io"
+@@ -26,12 +27,20 @@
+ 	src, hash string
+ }
+ 
++// goat: the SHA-1 of a script is the identifier Redis's EVALSHA takes, not a
++// signature or a key derivation. It is computed at package initialisation
++// (bsm/redislock), where GODEBUG=fips140=only would stop the process, so it
++// runs outside enforcement, and only it.
+ func NewScript(src string) *Script {
+-	h := sha1.New()
+-	_, _ = io.WriteString(h, src)
++	var sum []byte
++	fips140.WithoutEnforcement(func() {
++		h := sha1.New()
++		_, _ = io.WriteString(h, src)
++		sum = h.Sum(nil)
++	})
+ 	return &Script{
+ 		src:  src,
+-		hash: hex.EncodeToString(h.Sum(nil)),
++		hash: hex.EncodeToString(sum),
+ 	}
+ }
+ 

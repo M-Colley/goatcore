@@ -8,8 +8,8 @@
 # It proves, against the running container:
 #   1. The module. The binary was built with GOFIPS140=v1.0.0-c2097c7c (the
 #      snapshot CMVP certificate 5247 covers), and the container's process
-#      runs the module in approved mode, GODEBUG=fips140=on (oauth2-proxy
-#      v7.6.0 stops under `only`; see check 6 and the Dockerfile).
+#      runs the module in approved mode with every non-approved call refused,
+#      GODEBUG=fips140=only (fips140-only.patch; see the Dockerfile).
 #   2. The HTTPS listener accepts an approved handshake: TLS 1.3 with
 #      TLS_AES_256_GCM_SHA384 over ECDHE P-256 connects, and the server
 #      certificate verifies.
@@ -26,21 +26,18 @@
 #      SecP256r1MLKEM768, the server's choice; offering X25519MLKEM768 alone,
 #      it is refused (server-tls-groups.patch leaves it out); offering P-256
 #      only, it ends on P-256.
-#   5. Sign-in end to end in that mode, against an OIDC issuer that is itself
+#   5. Sign-in end to end under `only`, against an OIDC issuer that is itself
 #      in FIPS mode (tests/oidcissuer, GODEBUG=fips140=only): /oauth2/start
 #      sets the CSRF cookie and sends the browser to the issuer, the callback
 #      exchanges the code over TLS and verifies the ID token's RS256
 #      signature against the issuer's keys, and the session cookie then
 #      authenticates /oauth2/auth and /oauth2/userinfo for that identity. A
 #      request without the cookie is refused.
-#   6. Why the image runs under `on`: the same image started with
-#      GODEBUG=fips140=only stops before it serves, and its log names the
-#      refusal of SHA-1 in the Redis client library (go-redis computes each
-#      Lua script's SHA-1, the identifier Redis's EVALSHA takes, at package
-#      initialisation). Past that, sign-in would stop on the cookie cipher,
-#      AES in CFB mode (see the Dockerfile). When this check fails, find what
-#      stops the process under `only` now, and whether the image can move
-#      to `only`.
+#   6. The deployment's transition. The image the goatnets run today
+#      (UPSTREAM_IMAGE, AES-CFB cookies) signs a user in with the same cookie
+#      secret; its session cookie, shown to this image, is refused with 401,
+#      the answer that sends the user to sign in again, and this image logs
+#      no panic.
 #
 # oauth2-proxy v7.6.0 cannot require a client certificate on its listener;
 # the mutual half of the hop into it, and its hop to the upstream, are row 7.
@@ -52,13 +49,15 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 TLSGROUP_SRC="$HERE/../../ory-fips/tests/tlsgroup"
 
 IMAGE="${1:?usage: probe.sh <oauth2-proxy-image>}"
+# The image the goatnets run today, as ops/pins/fleet-pins.yaml pins it.
+UPSTREAM_IMAGE="${UPSTREAM_IMAGE:-quay.io/oauth2-proxy/oauth2-proxy:v7.6.0@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d}"
 MODULE="v1.0.0-c2097c7c"
 # The FIPS client and issuer are built in the same Go image as oauth2-proxy.
 GO_IMAGE="${GO_IMAGE:-$(sed -n 's/^FROM \(golang:[^ ]*\) AS gobuild$/\1/p' "$HERE/../Dockerfile")}"
 [ -n "$GO_IMAGE" ] || { echo "FATAL no gobuild image in $HERE/../Dockerfile"; exit 1; }
 
 OP="${OAUTH2_PROXY_PORT:-24680}"
-OP_ONLY="${OAUTH2_PROXY_ONLY_PORT:-24681}"
+OP_PREV="${OAUTH2_PROXY_PREV_PORT:-24681}"
 IP="${ISSUER_PORT:-24682}"
 EMAIL="probe@example.org"
 CLIENT_ID="oauth2-proxy-probe"
@@ -80,7 +79,7 @@ cleanup() {
             docker logs --tail 40 "$TAG-$c" 2>&1 || true
         done
     fi
-    docker rm -f "$TAG-oauth2-proxy" "$TAG-only" "$TAG-issuer" >/dev/null 2>&1 || true
+    docker rm -f "$TAG-oauth2-proxy" "$TAG-prev" "$TAG-issuer" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
@@ -125,7 +124,7 @@ docker run -d --name "$TAG-issuer" --network "$NET" --network-alias issuer \
     -client-id "$CLIENT_ID" -client-secret-file /w/etc/client-secret -email "$EMAIL" >/dev/null
 
 C=(curl -sS --max-time 15 --cacert "$WORK/etc/ca.pem"
-   --resolve "oauth2-proxy:${OP}:127.0.0.1" --resolve "oauth2-proxy:${OP_ONLY}:127.0.0.1"
+   --resolve "oauth2-proxy:${OP}:127.0.0.1" --resolve "oauth2-proxy:${OP_PREV}:127.0.0.1"
    --resolve "issuer:${IP}:127.0.0.1")
 ready() { # <url>
     [ "$("${C[@]}" -o /dev/null -w '%{http_code}' "$1" 2>/dev/null)" = "200" ]
@@ -137,11 +136,15 @@ until ready "https://issuer:${IP}/.well-known/openid-configuration"; do
     i=$((i + 1)); [ "$i" -lt 60 ] || die "the issuer did not become ready over TLS"; sleep 1
 done
 
-o2p_run() { # <container> <network alias> <host port> <docker run args...>
-    name="$1"; alias="$2"; port="$3"; shift 3
-    OAUTH2_PROXY_COOKIE_SECRET="$(openssl rand -hex 16)" docker run -d --name "$name" --network "$NET" \
+# Both containers take one cookie secret, as a deployment keeps its secret
+# across an image change.
+OAUTH2_PROXY_COOKIE_SECRET="$(openssl rand -hex 16)"
+export OAUTH2_PROXY_COOKIE_SECRET
+o2p_run() { # <container> <network alias> <host port> <image>
+    name="$1"; alias="$2"; port="$3"; image="$4"
+    docker run -d --name "$name" --network "$NET" \
         --network-alias "$alias" -p "127.0.0.1:${port}:8443" -v "$WORK/etc:/etc/probe:ro" \
-        -e OAUTH2_PROXY_COOKIE_SECRET "$@" "$IMAGE" \
+        -e OAUTH2_PROXY_COOKIE_SECRET "$image" \
         --http-address=- --https-address=:8443 \
         --tls-cert-file=/etc/probe/oauth2-proxy.crt --tls-key-file=/etc/probe/oauth2-proxy.key \
         --provider=oidc --oidc-issuer-url="https://issuer:${IP}" --provider-ca-file=/etc/probe/ca.pem \
@@ -149,7 +152,7 @@ o2p_run() { # <container> <network alias> <host port> <docker run args...>
         --redirect-url="https://oauth2-proxy:${port}/oauth2/callback" \
         --email-domain='*' --upstream=static://200 --code-challenge-method=S256 >/dev/null
 }
-o2p_run "$TAG-oauth2-proxy" oauth2-proxy "$OP"
+o2p_run "$TAG-oauth2-proxy" oauth2-proxy "$OP" "$IMAGE"
 i=0
 until ready "https://oauth2-proxy:${OP}/ping"; do
     i=$((i + 1)); [ "$i" -lt 60 ] || die "oauth2-proxy did not become ready over TLS"; sleep 1
@@ -167,10 +170,10 @@ fi
 rm -f "$bin"
 # The image has no shell to read /proc/1/environ; the container's configured
 # environment is the one its entrypoint process starts with.
-if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$TAG-oauth2-proxy" | grep -qx 'GODEBUG=fips140=on'; then
-    pass "oauth2-proxy process runs with GODEBUG=fips140=on"
+if docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$TAG-oauth2-proxy" | grep -qx 'GODEBUG=fips140=only'; then
+    pass "oauth2-proxy process runs with GODEBUG=fips140=only"
 else
-    fail "oauth2-proxy process does not run with GODEBUG=fips140=on"
+    fail "oauth2-proxy process does not run with GODEBUG=fips140=only"
 fi
 
 # --- 2 and 3. the HTTPS listener --------------------------------------------
@@ -262,22 +265,36 @@ email="$("${C[@]}" -b "$JAR" "$O/oauth2/userinfo" | python3 -I -c 'import json,s
 [ "$email" = "$EMAIL" ] && pass "/oauth2/userinfo names the signed-in identity ($EMAIL)" \
     || fail "/oauth2/userinfo named '${email}', want $EMAIL"
 
-# --- 6. why `on`: the same image under `only` -------------------------------
-o2p_run "$TAG-only" oauth2-proxy-only "$OP_ONLY" -e GODEBUG=fips140=only
-# Wait until the process has stopped or serves.
+# --- 6. the deployment's transition ---------------------------------------
+sign_in() { # <base url> <cookie jar>; prints where the callback redirected
+    to="$("${C[@]}" -c "$2" -b "$2" -o /dev/null -D - "$1/oauth2/start?rd=%2F" | location)" || true
+    cb="$("${C[@]}" -o /dev/null -D - "$to" | location)" || true
+    "${C[@]}" -c "$2" -b "$2" -o /dev/null -D - "$cb" | location || true
+}
+o2p_run "$TAG-prev" oauth2-proxy-prev "$OP_PREV" "$UPSTREAM_IMAGE"
+P="https://oauth2-proxy:${OP_PREV}"
 i=0
-while [ "$(docker inspect -f '{{.State.Running}}' "$TAG-only" 2>/dev/null)" = "true" ] \
-    && ! ready "https://oauth2-proxy:${OP_ONLY}/ping"; do
-    i=$((i + 1)); [ "$i" -lt 30 ] || break; sleep 1
+until ready "$P/ping"; do
+    i=$((i + 1)); [ "$i" -lt 60 ] || die "the upstream image did not become ready over TLS"; sleep 1
 done
-only_log="$(docker logs "$TAG-only" 2>&1 || true)"
-if [ "$(docker inspect -f '{{.State.Running}}' "$TAG-only" 2>/dev/null)" != "true" ] \
-    && printf '%s\n' "$only_log" | grep -q 'use of SHA-1 is not allowed in FIPS 140-only mode' \
-    && printf '%s\n' "$only_log" | grep -q 'go-redis'; then
-    pass "under fips140=only the process stops at start on go-redis's SHA-1 script identifier (the reason the image runs with fips140=on)"
+JAR_PREV="$WORK/jar-prev"
+after="$(sign_in "$P" "$JAR_PREV")"
+code="$("${C[@]}" -b "$JAR_PREV" -o /dev/null -w '%{http_code}' "$P/oauth2/auth" || true)"
+if [ "$after" = "/" ] && [ "$code" = "202" ]; then
+    # The jar holds the cookie by host name alone, so it is sent to this
+    # image's port as it is.
+    code="$("${C[@]}" -b "$JAR_PREV" -o /dev/null -w '%{http_code}' "$O/oauth2/auth" || true)"
+    [ "$code" = "401" ] \
+        && pass "a session cookie from the upstream image (AES-CFB) is refused with 401, so its holder signs in again" \
+        || fail "a session cookie from the upstream image got $code, want 401"
 else
-    fail "under fips140=only the process did not stop on go-redis's SHA-1 script identifier: find what stops it now, and whether the image can move to fips140=only"
-    printf '%s\n' "$only_log" | tail -20
+    fail "the upstream image did not sign in (callback to '${after}', /oauth2/auth $code)"
+fi
+if docker logs "$TAG-oauth2-proxy" 2>&1 | grep -q 'panic'; then
+    fail "oauth2-proxy logged a panic"
+    docker logs "$TAG-oauth2-proxy" 2>&1 | grep -A8 'panic' | head -20
+else
+    pass "oauth2-proxy logged no panic over the run"
 fi
 
 if [ "$FAILS" -ne 0 ]; then
