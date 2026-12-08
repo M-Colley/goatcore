@@ -130,11 +130,12 @@ join_13() {
 }
 
 # What Ansible said of the task that runs `goatrope deploy` (the play prints no output
-# of it): changed, or ok when the machine already matched.
+# of it): changed, or ok when the machine already matched. awk reads the log itself: a
+# `cat | awk` pipe fails under pipefail when awk exits before cat has written the rest.
 tap_deploy_was() {
   local f
   f="$(find "$HOME/.goat/state/runs" -maxdepth 1 -mindepth 1 | sort | tail -1)"
-  cat "$f"/logs/*-13.log | awk 'p && NF {print "goatrope deploy task: " $1; exit} /^TASK \[goatrope-tap : goatrope-tap \| goatrope deploy\]/ {p=1}'
+  awk 'p && NF {print "goatrope deploy task: " $1; exit} /^TASK \[goatrope-tap : goatrope-tap \| goatrope deploy\]/ {p=1}' "$f"/logs/*-13.log
 }
 
 # goatrope's own comparison of the machine with its declaration.
