@@ -308,7 +308,8 @@
 
 - name: simple-bn | monitor TLS - refuse without them
   ansible.builtin.assert:
-    that: "{{ _sbn_tls_files.results | map(attribute='stat.exists') | list | min }}"
+    that:
+      - _sbn_tls_files.results | rejectattr('stat.exists') | list | length == 0
     fail_msg: >-
       simple_bn_monitor_tls: true needs simple_bn_monitor_tls_cert, simple_bn_monitor_tls_key and
       simple_bn_monitor_tls_client_ca on the host; missing:

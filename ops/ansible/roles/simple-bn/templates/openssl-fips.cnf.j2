@@ -2,6 +2,8 @@
 # OpenSSL configuration for strongSwan and the boundary monitors on this host: the FIPS provider
 # and the base provider only, with fips=yes as the default property, so no algorithm can be
 # fetched from the default provider. Module: CMVP certificate {{ simple_bn_fips_cmvp_certificate }}.
+# TLS key exchange is limited to the NIST curves: the FIPS provider also supplies X25519 and X448,
+# and fips=yes alone lets a server take X25519 when a client offers it first.
 openssl_conf = openssl_init
 
 .include {{ simple_bn_fips_module_cnf }}
@@ -9,6 +11,7 @@ openssl_conf = openssl_init
 [openssl_init]
 providers = provider_sect
 alg_section = algorithm_sect
+ssl_conf = ssl_sect
 
 [provider_sect]
 fips = fips_sect
@@ -19,3 +22,9 @@ activate = 1
 
 [algorithm_sect]
 default_properties = fips=yes
+
+[ssl_sect]
+system_default = system_default_sect
+
+[system_default_sect]
+Groups = P-256:P-384:P-521

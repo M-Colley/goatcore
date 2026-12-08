@@ -86,10 +86,6 @@ jobs:
     name: boundary host on the OpenSSL FIPS provider (monitor TLS, charon)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      # OpenSSL's FIPS 140-3 validated release (CMVP certificate 4985), held to its sha256.
-      OSSL_FIPS_VERSION: "3.1.2"
-      OSSL_FIPS_SHA256: a0ce69b8b97ea6a35b96875235aa453b966ba3cba8af2de23657d8b6767d6539
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: strongSwan (the packages the role installs)
@@ -100,33 +96,21 @@ jobs:
             install -y -qq charon-systemd strongswan-swanctl
           # The probe runs its own charon; the packaged service would hold the VICI socket.
           sudo systemctl stop strongswan || true
+      # OpenSSL's FIPS 140-3 validated release, its version and sha256 named in provider.sh only.
+      - name: The provider's release
+        id: release
+        run: echo "key=ossl-fips-$(bash ops/simple-bn/fips-probe/provider.sh version | tr ' ' '-')-ubuntu-24.04-x64" >> "$GITHUB_OUTPUT"
       - name: Cache the FIPS provider build
         id: cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ossl-fips
-          key: ossl-fips-${{ env.OSSL_FIPS_VERSION }}-${{ env.OSSL_FIPS_SHA256 }}-ubuntu-24.04-x64
+          key: ${{ steps.release.outputs.key }}
       - name: Build the FIPS provider (enable-fips, make install_fips)
         if: steps.cache.outputs.cache-hit != 'true'
         timeout-minutes: 10
-        run: |
-          set -euo pipefail
-          src=$(mktemp -d)
-          curl -fsSL --retry 3 -o "$src/o.tgz" \
-            "https://github.com/openssl/openssl/releases/download/openssl-${OSSL_FIPS_VERSION}/openssl-${OSSL_FIPS_VERSION}.tar.gz"
-          echo "${OSSL_FIPS_SHA256}  $src/o.tgz" | sha256sum -c -
-          tar -xzf "$src/o.tgz" -C "$src"
-          cd "$src/openssl-${OSSL_FIPS_VERSION}"
-          ./Configure enable-fips --libdir=lib --prefix="$src/install" >/dev/null
-          make -j"$(nproc)" >/dev/null
-          make install_fips >/dev/null
-          mkdir -p "$GITHUB_WORKSPACE/ossl-fips"
-          cp "$src/install/lib/ossl-modules/fips.so" "$src/install/ssl/fipsmodule.cnf" "$GITHUB_WORKSPACE/ossl-fips/"
+        run: bash ops/simple-bn/fips-probe/provider.sh build "$GITHUB_WORKSPACE/ossl-fips"
       - name: Install the provider beside the system OpenSSL
-        run: |
-          set -euo pipefail
-          mods=$(openssl version -m | sed -E 's/^MODULESDIR: "(.*)"$/\1/')
-          sudo install -m 0644 ossl-fips/fips.so "$mods/fips.so"
-          sudo install -m 0644 ossl-fips/fipsmodule.cnf /usr/lib/ssl/fipsmodule.cnf
+        run: sudo bash ops/simple-bn/fips-probe/provider.sh install ossl-fips
       - name: Probe
         run: sudo FIPS_MODULE_CNF=/usr/lib/ssl/fipsmodule.cnf bash ops/simple-bn/fips-probe/probe.sh

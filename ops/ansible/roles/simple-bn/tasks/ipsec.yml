@@ -187,8 +187,8 @@
   ansible.builtin.shell:
     cmd: >-
       set -o pipefail;
-      pid=$(pgrep -x charon-systemd | head -1);
-      test -n "$pid" || { echo "charon-systemd is not running"; exit 1; };
+      pid=$(systemctl show -p MainPID --value strongswan);
+      test "${pid:-0}" != 0 || { echo "the strongswan service's charon is not running"; exit 1; };
       grep -q '/fips\.so$' /proc/$pid/maps || { echo "the FIPS provider is not loaded in charon"; exit 1; };
       algs=$(swanctl --list-algs);
       echo "$algs" | grep -q 'AES_GCM_16\[openssl\]' || { echo "AES_GCM_16 is not provided by the openssl plugin"; exit 1; };

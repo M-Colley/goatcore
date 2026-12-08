@@ -6,7 +6,7 @@
 - name: simple-bn | fips - the module's CMVP certificate is recorded
   ansible.builtin.assert:
     that:
-      - simple_bn_fips_cmvp_certificate | string | regex_search('^[0-9]+$')
+      - simple_bn_fips_cmvp_certificate | string is match('^[0-9]+$')
     fail_msg: >-
       simple_bn_fips: true needs simple_bn_fips_cmvp_certificate, the CMVP certificate number of the OpenSSL
       FIPS provider installed on this host. A kernel reporting fips_enabled is not a certificate.
@@ -43,8 +43,8 @@
   changed_when: false
   failed_when: >-
     _sbn_fips_providers.rc != 0
-    or not (_sbn_fips_providers.stdout | regex_search('name: OpenSSL FIPS Provider\s+version: \S+\s+status: active'))
-    or (_sbn_fips_providers.stdout | regex_search('(?m)^\s+default$'))
+    or _sbn_fips_providers.stdout is not search('name: OpenSSL FIPS Provider\s+version: \S+\s+status: active')
+    or _sbn_fips_providers.stdout is search('(?m)^\s+default$')
 
 # strongSwan: the openssl plugin in FIPS mode, and every plugin that would register a cipher, hasher,
 # PRF, XOF, DRBG or RNG outside the module (aesni, aes, rc2, sha1, sha2, md5, random, xcbc, fips-prf,

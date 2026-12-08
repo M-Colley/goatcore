@@ -3696,6 +3696,9 @@ export VM_PREPARED=""
 # ops/e2e/vm/vm.sh
 export VM_ROOT_BUS=""
 
+# ops/e2e/vm/types/simple-boundary.sh
+export VM_SBN_FIPS=""
+
 # ops/e2e/vm/vm.sh
 export VM_TAP_FAREND=""
 
