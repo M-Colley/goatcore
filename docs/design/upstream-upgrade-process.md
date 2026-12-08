@@ -42,6 +42,7 @@ carry. Those get a manifest. Everything else stays with Dependabot.
 | Zenoh (router, rocksdb plugin, Rust, Python, TypeScript clients) | 1.9.0 | 1.10.2 | 7 patch files in `ops/zenoh/pqc-image/patches/` (F-253, F-268, F-524, F-614, PQC, FIPS, one backport); vendored `zenoh-link-tls` copies | Every fabric service, partner clients, partner-facing portal text | [`zenoh.yaml`](../../ops/upstream/deps/zenoh.yaml) |
 | NetBird (management built here as netbird-mgmt; dashboard; stock fallbacks) | 0.71.4 | 0.83.2 | 7 patch files in `ops/netbird/patches/`; goat-client embeds a fork branch | Dashboard, host agents, goat-client, goat-relay | [`netbird.yaml`](../../ops/upstream/deps/netbird.yaml) |
 | Ory (Kratos, self-service UI, Hydra) | Kratos 1.3.1, Hydra 2.3.0 | 26.2.0 (one calendar version for both) | 5 patch files in `ops/ory-consent/patches/` | Consent image, goat-id-console, every sign-in | [`ory.yaml`](../../ops/upstream/deps/ory.yaml) |
+| AWS-LC FIPS (`aws-lc-fips-sys`, with `aws-lc-rs`, rustls and rustls-webpki held to it) | 0.13.11 (AWS-LC FIPS 3.1.0, CMVP 5298/5314) | set by the CMVP certificate, not the release calendar | none | the data router FIPS image and its fips-probe; every Rust crate built with `aws-lc-rs` `fips` | [`aws-lc-fips.yaml`](../../ops/upstream/deps/aws-lc-fips.yaml) |
 
 Further rows are added as each dependency's manifest lands; the full inventory with every
 pinned location is kept beside the fleet pins in the private overlay, because it names where

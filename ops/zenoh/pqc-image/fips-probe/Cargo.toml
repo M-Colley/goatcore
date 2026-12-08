@@ -18,19 +18,20 @@ edition = "2021"
 #   fips-probe --serve <port> <cert.pem> <key.pem>
 #                                   a dialling router offers it first.
 #
-# The image build pins aws-lc-fips-sys =0.13.11 — verified (crate source
-# inspected) to vendor exactly the AWS-LC-FIPS-3.1.0 tag that CMVP
-# certificates #5298 (dynamic) / #5314 (static) validate, with
-# ML-KEM-512/768/1024 approved in-boundary. Later 0.13.x versions vendor
-# 3.2.0/3.3.0/3.4.0, which are still in the CMVP queue — do NOT float this pin.
+# The probe links the module zenohd links: aws-lc-fips-sys =0.13.11 (AWS-LC
+# FIPS 3.1.0, CMVP certificates 5298 dynamic / 5314 static, ML-KEM-512/768/1024
+# inside the boundary), aws-lc-rs =1.17.1 and rustls =0.23.43, the set the
+# image's Dockerfile.fips pins. The version of record is
+# ops/upstream/deps/aws-lc-fips.yaml; upstream-pins.yml fails a second version
+# here or anywhere else. Build with --locked so the lock file cannot drift.
 
 # Standalone — not a member of the repo-root cargo workspace (Block 33);
 # the empty table stops cargo from walking up and refusing to build.
 [workspace]
 
 [dependencies]
-rustls = { version = "0.23", default-features = false, features = ["std", "fips", "prefer-post-quantum", "ring", "logging"] }
-aws-lc-rs = { version = "1", features = ["fips"] }
-aws-lc-fips-sys = "=0.13.13"
+rustls = { version = "=0.23.43", default-features = false, features = ["std", "fips", "prefer-post-quantum", "ring", "logging"] }
+aws-lc-rs = { version = "=1.17.1", features = ["fips"] }
+aws-lc-fips-sys = "=0.13.11"
 rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }
 rustls-pki-types = "1"

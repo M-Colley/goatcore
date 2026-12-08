@@ -184,7 +184,7 @@ RUN cd /src/rocksdb-backend \
 # Build-time FIPS-PQC verification gate — the image cannot exist unless the
 # pinned module enters FIPS mode and SecP256r1MLKEM768 is offered first + negotiates.
 COPY fips-probe /src/fips-probe
-RUN cd /src/fips-probe && cargo build --release \
+RUN cd /src/fips-probe && cargo build --release --locked \
     && LD_LIBRARY_PATH=/out/fips-libs ./target/release/fips-probe
 
 FROM debian:bookworm-slim AS runtime
