@@ -1274,18 +1274,27 @@ fn switching_with_retire_again_resumes_under_the_same_id() {
     assert_eq!((&again["id"], &again["retire"]), (&first["id"], &first["retire"]), "{again}");
 }
 
-/// After switch --and-retire's phase 14 has passed, retire completes it on the
-/// leaves read back from the running containers: every leaf under our next CA,
-/// the record says retired (our next CA current, no next, the old CA retired
-/// for good) and no phase runs again, since the agreement already names our
-/// next CA alone. A leaf under another CA is refused (GB-318), naming it, and
+/// Once switch --and-retire's phases 6 and 14 have passed since its record,
+/// retire completes it on the leaves read back from the running containers
+/// (phase 6 not passed since: GB-318, the record kept): every leaf under our
+/// next CA, the record says retired (our next CA current, no next, the old CA
+/// retired for good) and no phase runs again, since the agreement already
+/// names our next CA alone. A leaf under another CA is refused (GB-318), naming it, and
 /// the record is kept.
 #[test]
 fn retire_after_switch_with_retire_completes_on_the_read_back_and_runs_no_phase() {
     let a = switch_retire_world();
     a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
     set_phase(&a, 14, "passed", "2999-01-01T00:00:00Z");
+    // Phase 6 last passed before the switch was recorded: refused, record kept.
+    set_phase(&a, 6, "passed", "2000-01-01T00:00:00Z");
     readback_stand_in(&a, (false, false), &|_, _| {});
+    let before = std::fs::read(&a.record).unwrap();
+    let out = a.run(&["rotate", "hello-ally", "ca", "retire"]);
+    let t = text(&out);
+    assert!(!out.status.success() && t.contains("GB-318") && t.contains("phase 6"), "{t}");
+    assert_eq!(std::fs::read(&a.record).unwrap(), before);
+    set_phase(&a, 6, "passed", "2999-01-01T00:00:00Z");
     let out = a.run(&["rotate", "hello-ally", "ca", "retire"]);
     let t = text(&out);
     assert!(!t.contains("GB-318") && !t.contains("GB-319"), "{t}");
@@ -1301,6 +1310,7 @@ fn retire_after_switch_with_retire_completes_on_the_read_back_and_runs_no_phase(
 
     let a = switch_retire_world();
     a.run(&["rotate", "hello-ally", "ca", "switch", "--and-retire"]);
+    set_phase(&a, 6, "passed", "2999-01-01T00:00:00Z");
     set_phase(&a, 14, "passed", "2999-01-01T00:00:00Z");
     let (old_cert, old_key) = ca_pair("our old CA");
     let old_leaf = leaf_signed_by("our old CA", &old_key);

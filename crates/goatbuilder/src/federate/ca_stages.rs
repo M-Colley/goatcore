@@ -557,6 +557,12 @@ fn preconditions(stage: Stage, f: &Facts) -> Result<Option<String>> {
             if !f.phase_14_since_stage {
                 return Err(not_yet(p, w, format!("retire requires phase 14 passed since the switch recorded at {}; run goatbuilder federate {p} --from 9 until phase 14 passes, then retire. Nothing ran", r.since)));
             }
+            // retire after a switch --and-retire runs no phase: it relies on
+            // that switch's phase 6 having composed the agreement naming the
+            // next CA alone.
+            if r.retire && !f.phase_6_since_stage {
+                return Err(not_yet(p, w, format!("retire after the switch --and-retire recorded at {} runs no phase, and requires that switch's phase 6 passed since its record; run goatbuilder federate {p} --from 3 until phase 14 passes, then retire. Nothing ran", r.since)));
+            }
             Ok(Some(next))
         }
         Stage::Gap => {
@@ -673,8 +679,9 @@ fn plan(stage: Stage, o: &super::Options, f: &Facts, place: &Path, work: &Path, 
             o.from.max(3)
         ),
         Stage::Retire if f.record.as_ref().is_some_and(|r| r.retire) => format!(
-            "read back the leaves our hosts present with peering-leaf-readback.yml on {edge_group},{p}_core; when every leaf is issued by our next CA {next}, write the CA rotation record {} (stage retired, {next} current, our old CA retired) and run no phase: the switch --and-retire run already applied the agreement naming {next} alone",
-            place.display()
+            "read back the leaves our hosts present with peering-leaf-readback.yml on {edge_group},{p}_core; when every leaf is issued by our next CA {next}, write the CA rotation record {} (stage retired, {next} current, our old CA retired) and run no phase (phases 6 and 14 have passed since the switch --and-retire recorded at {})",
+            place.display(),
+            f.record.as_ref().map(|r| r.since.as_str()).unwrap_or_default()
         ),
         Stage::Switch => format!(
             "{}; run phases {} to 14, phase 8 re-issuing our leaves under our next CA {next}",
@@ -1056,6 +1063,28 @@ fn record_rotation(work: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// The record retire writes, after a switch or a switch --and-retire: stage
+/// retired, the next CA current, no next, retire cleared, a new id and time,
+/// and the CA it replaces retired for good; returned with that CA. The CA it
+/// replaces is our current CA as our package names it, or the record's when
+/// the package names none or already names the next CA. The next CA is never
+/// retired.
+fn retire_record(f: &Facts) -> (Record, String) {
+    let mut r = f.record.clone().expect("retire's preconditions require a record");
+    let next = r.next.take().expect("retire's preconditions require a next CA");
+    let recorded = std::mem::replace(&mut r.current, next.clone());
+    let old = if f.current.is_empty() || f.current == next { recorded } else { f.current.clone() };
+    if !old.is_empty() && old != next && !r.is_retired(&old) {
+        r.retired.push(old.clone());
+    }
+    r.next_cert_sha256 = None;
+    r.retire = false;
+    r.stage = "retired".into();
+    r.id = stage_id("ca-retire", &r);
+    r.since = super::state::now();
+    (r, old)
+}
+
 /// The retire run (design §2.2), once every leaf our hosts present was read
 /// back under our next CA and the profile derives it: the record first (stage
 /// retired, the next CA current, no next, the old CA retired for good, a new
@@ -1064,18 +1093,7 @@ fn record_rotation(work: &Path, id: &str) -> Result<()> {
 /// agreement naming it alone, so admission and the edge drop the old CA. A run
 /// stopped after the record carries on with the plain run.
 fn retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
-    let mut r = f.record.clone().expect("retire's preconditions require a record");
-    let next = r.next.take().expect("retire's preconditions require a next CA");
-    // Our current CA as our package names it (the record's, if there is none).
-    let recorded = std::mem::replace(&mut r.current, next);
-    let old = if f.current.is_empty() { recorded } else { f.current.clone() };
-    if !old.is_empty() && !r.is_retired(&old) {
-        r.retired.push(old);
-    }
-    r.next_cert_sha256 = None;
-    r.stage = "retired".into();
-    r.id = stage_id("ca-retire", &r);
-    r.since = super::state::now();
+    let (r, _) = retire_record(f);
     ca_rotation::write(place, &r)?;
     record_rotation(work, &r.id)?;
     let from = o.from.max(3);
@@ -1201,30 +1219,19 @@ fn switch_and_retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, w
     super::federate_with(repo, &super::Options { from, to: 14, ..*o }, &mut s)
 }
 
-/// retire after a switch --and-retire, once its phase 14 has passed and the
-/// leaves read back are each issued by our next CA: the record says retired
-/// (the next CA current, no next, the old CA retired for good, a new id and
-/// time) and no phase runs, since that run already applied the agreement
-/// naming the next CA alone.
+/// retire after a switch --and-retire, once that switch's phases 6 and 14
+/// have passed since its record and the leaves read back are each issued by
+/// our next CA: the record says retired (retire_record) and no phase runs.
 fn complete_retire(o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
-    let mut r = f.record.clone().expect("retire's preconditions require a record");
-    let next = r.next.take().expect("retire's preconditions require a next CA");
-    let recorded = std::mem::replace(&mut r.current, next.clone());
-    let old = if f.current.is_empty() || f.current == next { recorded } else { f.current.clone() };
-    if !old.is_empty() && old != next && !r.is_retired(&old) {
-        r.retired.push(old.clone());
-    }
-    r.next_cert_sha256 = None;
-    r.retire = false;
-    r.stage = "retired".into();
-    r.id = stage_id("ca-retire", &r);
-    r.since = super::state::now();
+    let since = f.record.as_ref().map(|r| r.since.clone()).unwrap_or_default();
+    let (r, old) = retire_record(f);
+    let next = r.current.clone();
     ca_rotation::write(place, &r)?;
     let mut checks = vec![crate::Check {
         name: "ca rotation".into(),
         ok: true,
         detail: format!(
-            "our CA's rotation on {} is retired: every leaf our hosts present is issued by {next}, now our current CA; {old} is retired for good (record: {}). No phase ran: the switch --and-retire run already applied the agreement naming {next} alone",
+            "our CA's rotation on {} is retired: every leaf our hosts present is issued by {next}, now our current CA; {old} is retired for good (record: {}). This run ran no phase; phases 6 and 14 have passed since the switch --and-retire recorded at {since}",
             o.with,
             place.display()
         ),
@@ -1236,6 +1243,17 @@ fn complete_retire(o: &super::Options, f: &Facts, place: &Path, work: &Path) -> 
     Ok(crate::Report::new("federate-rotate", checks, crate::EXIT_OK))
 }
 
+/// The record `switch --back` writes: stage switched-back, a new id and time;
+/// retire is cleared: the switch it belonged to is undone, so the next switch
+/// decides it again.
+fn back_record(mut r: Record) -> Record {
+    r.stage = "switched-back".into();
+    r.retire = false;
+    r.id = stage_id("ca-back", &r);
+    r.since = super::state::now();
+    r
+}
+
 /// `switch --back`: before phase 14 has passed after a switch, put back the
 /// pairs it replaced, by rename from `<work>/pki/.switch-previous`; the record
 /// first (stage switched-back), then the pairs, then phases 8 to 14, whose
@@ -1243,7 +1261,7 @@ fn complete_retire(o: &super::Options, f: &Facts, place: &Path, work: &Path) -> 
 /// FED_CA_SIGNING). They still verify: the partner holds both of our CAs.
 fn switch_back(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
     let p = &f.partner;
-    let Some(mut r) = f.record.clone() else {
+    let Some(r) = f.record.clone() else {
         ca_rotation::require(place, "switch")?;
         unreachable!("switch never runs without a record");
     };
@@ -1270,9 +1288,7 @@ fn switch_back(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &
             o.from.max(8)
         )));
     }
-    r.stage = "switched-back".into();
-    r.id = stage_id("ca-back", &r);
-    r.since = super::state::now();
+    let r = back_record(r);
     ca_rotation::write(place, &r)?;
     for f in &files {
         let name = f.file_name().expect("a file in the kept pairs");
@@ -1566,6 +1582,53 @@ mod tests {
     }
 
     // --- retire -------------------------------------------------------------------
+
+    const NEXT: &str = "sha256:2222222222222222222222222222222222222222222222222222222222222222";
+
+    /// retire moves the next CA to current and retires the CA it replaces,
+    /// whichever CA our package names: the next CA is never retired, and our
+    /// current CA is never one the record lists as retired.
+    #[test]
+    fn retire_retires_the_replaced_ca_and_never_the_next_one() {
+        for package_names in [OURS, NEXT, ""] {
+            let mut f = facts(true, Some(record("switched", Some(NEXT))));
+            f.current = package_names.into();
+            let (r, old) = retire_record(&f);
+            assert_eq!(old, OURS, "package names {package_names:?}");
+            assert_eq!(r.current, NEXT, "package names {package_names:?}");
+            assert_eq!(r.retired, vec![OURS.to_string()], "package names {package_names:?}");
+            assert!(!r.is_retired(&r.current), "package names {package_names:?}");
+        }
+    }
+
+    /// `switch --back` undoes the whole switch, retire included: a later
+    /// plain switch runs the plain retire, which runs phases 3 to 14.
+    #[test]
+    fn switch_back_clears_the_retire_of_a_switch_and_retire() {
+        let mut r = record("switched", Some(NEXT));
+        r.retire = true;
+        let r = back_record(r);
+        assert_eq!(r.stage, "switched-back");
+        assert!(!r.retire);
+    }
+
+    /// retire after a switch --and-retire runs no phase, so it needs that
+    /// switch's phase 6 (the agreement naming the next CA alone) passed since
+    /// its record, as well as its phase 14.
+    #[test]
+    fn retire_after_a_switch_and_retire_needs_its_phase_6_passed_since_the_record() {
+        let mut r = record("switched", Some(NEXT));
+        r.retire = true;
+        let mut f = facts(true, Some(r));
+        f.profile_ca = Ok(NEXT.into());
+        f.phase_14_since_stage = true;
+        f.leaves = Some(vec![("edge outward".into(), NEXT.into()), ("core republisher".into(), NEXT.into())]);
+        let e = check(Stage::Retire, &f).unwrap_err();
+        assert_eq!(code(&e), "GB-318");
+        assert!(e.to_string().contains("phase 6") && e.to_string().contains("Nothing ran"), "{e}");
+        f.phase_6_since_stage = true;
+        assert_eq!(check(Stage::Retire, &f).unwrap(), Some(NEXT.to_string()));
+    }
 
     #[test]
     fn retire_needs_every_leaf_read_back_under_the_next_ca() {

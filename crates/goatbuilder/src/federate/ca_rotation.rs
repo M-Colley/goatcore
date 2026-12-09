@@ -89,7 +89,8 @@ pub struct Record {
     pub partner_replaced: Vec<PartnerReplaced>,
     /// Set by `switch --and-retire`: this switch also retires our old CA in
     /// the same run (phases 3 to 14, the agreement naming the next CA alone);
-    /// `retire` completes it on the leaves read back, running no phase.
+    /// `retire` completes it on the leaves read back, running no phase, once
+    /// that run's phases 6 and 14 have passed. `switch --back` clears it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub retire: bool,
 }
