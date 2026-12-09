@@ -1,0 +1,48 @@
+# dco: every commit a pull request adds carries a Developer Certificate of
+# Origin sign-off (`Signed-off-by:`) whose name or address is the commit
+# author's. CONTRIBUTING.md, "Commits" and "Policy".
+#
+# pull_request_target runs this file, and the check from main, as they are on
+# main. The pull request's code is never checked out, built or run: the
+# script reads each commit's author and message from the API. The checkout
+# takes no ref from the event, so a pull request cannot change its own gate;
+# a change to this check takes effect only after it merges
+# (docs/design/ci-discipline.md, rule W4).
+#
+# The check looks forward only: commits made before the time in
+# .github/dco/effective-from.txt are not read.
+name: dco
+
+on:
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] runs this file and its scripts from the base branch; never checks out or runs pull-request code (W4)
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read   # the pull request and its commit list
+
+concurrency:
+  group: dco-${{ github.event.pull_request.number || github.event.merge_group.head_ref }}
+  cancel-in-progress: false
+
+jobs:
+  dco:
+    name: dco
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: the check, from main
+        # nosemgrep: yaml.github-actions.security.pull-request-target-code-checkout.pull-request-target-code-checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          sparse-checkout: .github/dco
+          persist-credentials: false
+
+      - name: decide
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: python3 .github/dco/check.py

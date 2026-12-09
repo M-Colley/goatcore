@@ -17,3 +17,4 @@ island-g3-record.yml    # a change to any path that decided an attested delay ru
 kratos-admin-callers.yml # a new caller of the Kratos admin identity or recovery endpoints can appear in any file; the check is a sub-second Python scan
 threat-model.yml        # ADR 1312 D4/D6: a cited control or test can move in any path, and the check must fail in that pull request; it reads three files in under a second
 contract-gates.yml      # contract-gates-result is a required check on main, so it must report on every pull request; the changes job decides whether the gates run (ADR 1315)
+dco.yml                 # reads every commit a pull request adds from the API for its DCO sign-off; a commit touches any path; under a minute

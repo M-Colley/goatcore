@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | The checks built, including the self-hosted pool check (S1 to S4), and run on every pull request by the `ops-ci-guards` job in `ci.yml`. The allowlisted guards are not built into CI; each section of the allowlist says what wiring it waits for. Rules W1 to W4 for writing a workflow are written here and no check enforces them. |
+| Status | The checks built, including the self-hosted pool check (S1 to S4), and run on every pull request by the `ops-ci-guards` job in `ci.yml`. The allowlisted guards are not built into CI; each section of the allowlist says what wiring it waits for. Rules W1 to W4 for writing a workflow are written here and no check enforces them. The `dco` sign-off check is built and is not a required check. |
 | Related | [ci-results-follow-inputs.md](ci-results-follow-inputs.md) · [ci-redundant-rebuild-guard.md](ci-redundant-rebuild-guard.md) · [openssf-scorecard.md](openssf-scorecard.md) · [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) |
 
 ## Workflow rules
@@ -17,7 +17,7 @@
 | R4 | A pull-request workflow with no `paths` or `paths-ignore` filter is listed in `ops/ci/unfiltered-pr-workflows.txt` with its reason, and every listed file exists. | A workflow that runs on every pull request is a decision, so it is written down. The list shrinks; it does not rot. |
 | R5 | Every export to the GitHub Actions cache (`cache-to: type=gha...` or a `--cache-to type=gha...` argument) carries `ignore-error=true`. A workflow not yet changed is listed in `ops/ci/gha-cache-export-exceptions.txt` with its reason; a listed file that complies, or that no longer exists, fails. | The cache service can lose a blob between listing and reading it. Buildx then fails the whole build on the export with `404 BlobNotFound`, though the image built. A cache is an optimisation, so losing it must not fail a build. Import already tolerates it: buildx logs a failed `cache-from` and builds without that cache. |
 
-Eight workflows are listed under R4 today. `leak-gate` and `contributor-trust` are required checks on `main` and must report on every pull request. `ci`, `agent-references` and `slot-wal-cap` scan whatever a change touches. `codeql` analyzes Go, Python, JavaScript/TypeScript and GitHub Actions workflows on every pull request and every push to `main`, so that every merged commit carries a code-scanning result, and Rust on every push to `main` and every pull request that changes Rust ([codeql-coverage.md](codeql-coverage.md)); Rust takes about 24 minutes and the others about three. `acl-assertions` always reports and decides inside its jobs whether to build. `stable-guard` is filtered by branch instead of by path.
+Among the workflows listed under R4: `leak-gate` and `contributor-trust` are required checks on `main` and must report on every pull request. `ci`, `agent-references` and `slot-wal-cap` scan whatever a change touches. `codeql` analyzes Go, Python, JavaScript/TypeScript and GitHub Actions workflows on every pull request and every push to `main`, so that every merged commit carries a code-scanning result, and Rust on every push to `main` and every pull request that changes Rust ([codeql-coverage.md](codeql-coverage.md)); Rust takes about 24 minutes and the others about three. `dco` reads every commit a pull request adds, and a commit can touch any path. `acl-assertions` always reports and decides inside its jobs whether to build. `stable-guard` is filtered by branch instead of by path.
 
 ## Path-filtered workflows run weekly on main
 
@@ -40,6 +40,7 @@ Every required check and required workflow must report on the queue's commit, or
 | `contributor-trust` | `contributor-trust.yml` | Reads the pull request number from the queue's branch name (`gh-readonly-queue/main/pr-<N>-<sha>`) and decides again for that pull request, with the check from `main`. A `security-reviewed` label removed while the pull request is queued still stops it. |
 | `commit-identity` | `commit-identity.yml` | Sets its status on the merge group's head commit. |
 | `no-merge-commits` | `no-merge-commits.yml` | Passes: the pull request's own commits were checked before it was queued. On a pull request it fails when any commit has two or more parents, and names each one: a branch is brought up to date by rebasing onto `main`, never by merging `main` into it. |
+| `dco` | `dco.yml` | Passes: a push to a queued pull request takes it out of the queue, so its commits were decided on the pull request. Not a required check. |
 | every commit is signed and verified | `verified-commits.yml` (organization `.github`) | Passes: GitHub creates and signs the queue's commits. |
 | `island-g3-record` | `island-g3-record.yml` | Checks the island write-class G3 record on the queue's commit against `origin/main`, with its delay-run attestations: an entry that changes a path that decided an attested run holds that class, and the stale record fails the check. It reads no pull request context. |
 | `contract-gates-result` | `contract-gates.yml` | Its `changes` job diffs the entry from the merge group's base to its head and runs the five contract gates ([contract-compatibility-gates.md](contract-compatibility-gates.md)) when the entry touches their inputs; `contract-gates-result` fails when any of them failed or was cancelled, and passes when they were skipped. |
@@ -97,7 +98,7 @@ How to follow each rule:
 
 - **W1.** Find the commit a version tag points at with `gh api repos/<owner>/<action>/commits/<tag> --jq .sha`, and write the tag in the comment. Dependabot moves the SHA and the comment together when the action publishes a new version.
 - **W2 and W3.** A top-level `permissions` block sets every scope it does not name to `none`. A job that needs more declares its own `permissions` with every scope it uses, `contents: read` included. A job that pulls from the package registry, for example through `.github/actions/apt-failover`, declares `packages: read`. A job that calls a reusable workflow grants every scope the called workflow asks for; `ops/ci/check-reusable-workflow-permissions.py` refuses a caller that grants less.
-- **W4.** `leak-gate.yml` checks out with no `ref` and keeps that trusted base-branch scanner throughout the run. It passes `github.event.pull_request.base.sha` through `env:` as a comparison input and fetches missing commits without checking them out. `agent-references.yml` also checks out with no `ref`, then moves its working tree to the recorded base commit. `contributor-trust.yml` checks out `github.base_ref`, the base branch by name. The pull request's head is fetched as data for the scan and is never executed.
+- **W4.** `leak-gate.yml` checks out with no `ref` and keeps that trusted base-branch scanner throughout the run. It passes `github.event.pull_request.base.sha` through `env:` as a comparison input and fetches missing commits without checking them out. `agent-references.yml` also checks out with no `ref`, then moves its working tree to the recorded base commit. `contributor-trust.yml` checks out `github.base_ref`, the base branch by name. `commit-identity.yml` and `dco.yml` check out `main` by name, sparse, only the check's own directory, and read the pull request from the API. The pull request's head is fetched as data for the scan and is never executed.
 
 Status of the rules on `main`:
 
@@ -105,7 +106,7 @@ Status of the rules on `main`:
 |---|---|
 | W1 | Built in every external action reference, and `.github/dependabot.yml` keeps the pins current through its `github-actions` entry. See [`.github/ACTION-PINS.md`](../../.github/ACTION-PINS.md). |
 | W2, W3 | Built in every workflow. Write scopes stay on the jobs that need them. |
-| W4 | Built in the three `pull_request_target` workflows that check out code: `leak-gate.yml`, `agent-references.yml` and `contributor-trust.yml`. `stable-guard.yml` runs no checkout under `pull_request_target`. |
+| W4 | Built in the five `pull_request_target` workflows that check out code: `leak-gate.yml`, `agent-references.yml`, `contributor-trust.yml`, `commit-identity.yml` and `dco.yml`. `stable-guard.yml` runs no checkout under `pull_request_target`. |
 
 `.github/workflows/workflow-lint.yml` runs on every pull request that changes `.github/`, and on main:
 
@@ -138,6 +139,7 @@ Since 2 December 2026, GitHub blocks `pull_request_target` workflows in public r
 | `commit-identity.yml` | commit metadata and comments, from the API |
 | `contributor-trust.yml` | the author and the changed paths, from the API |
 | `credential-scan.yml` | the added commits, fetched as git objects and read by gitleaks |
+| `dco.yml` | each added commit's author and message, from the API. Designed: an owner adds it to the policy; until then GitHub does not run it |
 | `leak-gate.yml` | the added lines, the commit messages, the title, the body and the branch name |
 | `stable-guard.yml` | nothing: it closes a pull request opened against `stable` |
 | `verified-commits.yml` | each commit's signature verification, from the API |
@@ -147,6 +149,21 @@ Since 2 December 2026, GitHub blocks `pull_request_target` workflows in public r
 The reason is rule W4: each of these files runs its checks from the base branch or from goatcore `main` and reads the pull request only as data. None checks out, builds or runs the pull request's code while it holds a secret or a token that can write. A pull request that adds a `pull_request_target` workflow under another name gets no run from it until an owner adds the file to the policy. An owner adds it only after reading the workflow and the scripts it runs against W4.
 
 **Built:** the policy, in the organization's Actions settings.
+
+## DCO sign-off on every commit
+
+**Built:** `dco.yml` runs `.github/dco/check.py` from `main` under `pull_request_target` and `merge_group`. For every commit a pull request adds, it reads the author and the message from the API and requires a `Signed-off-by:` trailer whose name or address is the commit author's. The trailer must sit in the message's trailer block, the last paragraph as `git interpret-trailers --parse` reads it; a sign-off quoted in the body does not count. Merge commits are read like any other. The job fails on a commit without one, names it, and says how to add the sign-off (`git rebase --signoff origin/main`). It exits 2, never 0, when it cannot read the whole commit list.
+
+| Rule | What it does | Why |
+|---|---|---|
+| Runs from `main` | The checkout takes `ref: main`, sparse, `.github/dco` only, and the pull request's code is never checked out or run. | A pull request cannot edit its own gate (W4). |
+| Looks forward only | A commit whose committer time is before `.github/dco/effective-from.txt` is not read. | Pull requests already open are judged on what is pushed to them afterwards, as `commit-identity` does. |
+| One exemption | A commit whose GitHub author is `dependabot[bot]`, in a pull request `dependabot[bot]` opened. The same automation list as `contributor-trust`. | Dependabot cannot sign off. The same identity in anyone else's pull request is read like any other commit. |
+| Not a commit | Comments on documentation and issues are not commits, so the check never sees them. | CONTRIBUTING.md exempts them from the DCO. |
+
+**Measured:** `tests/test_dco.py` covers the trailer rule, the exemption and its scope, the effective-from time, and the failure paths (a short commit list and an API error never pass).
+
+**Not built:** `dco` as a required check. That is a change to the `main-protection` ruleset, made by an owner.
 
 ## Leak-gate on edits to older pull requests
 
