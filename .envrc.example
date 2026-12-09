@@ -3294,6 +3294,9 @@ export SERVICE_IMAGE=""
 # ops/loadtest/rca-throughput-decomposition.sh
 export SESSIONS=""
 
+# ops/ci/spock-ceiling-alert-stack.sh
+export SETUP=""
+
 # ops/scripts/test_sever_list.py
 export SEVER_LIST_FAKE_ARGS=""
 
@@ -3371,6 +3374,9 @@ export SKIP_CHARON=""
 
 # ops/scripts/deploy-component.sh
 export SKIP_REASON=""
+
+# ops/ci/spock-ceiling-alert-stack.sh
+export SLOT=""
 
 # ops/scripts/small-computer-endstate.py
 export SMALL_COMPUTER_HOME=""
@@ -3792,7 +3798,7 @@ export WG_PEER_ENDPOINT=""
 # ops/ansible/roles/goat-peering-wg/templates/goat-peering-wg-link.sh.j2
 export WG_PEER_KEEPALIVE=""
 
-# ops/federation-e2e/lib/unit.sh
+# ops/ci/spock-ceiling-alert-stack.sh, ops/federation-e2e/lib/unit.sh
 export WORK=""
 
 # ops/ci/check-env-coverage.sh

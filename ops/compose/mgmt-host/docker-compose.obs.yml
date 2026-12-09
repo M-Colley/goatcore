@@ -141,10 +141,15 @@ services:
       - --path.sysfs=/host/sys
       - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|var/lib/docker/.+)($$|/)
       - --web.listen-address=:9100
+      # Metrics other roles write as files: spock-drift-watch's Spock checks
+      # (spock_ceiling_refused_rows and the rest) among them. The directory is
+      # the one the node-exporter role mounts, so the same writers serve here.
+      - --collector.textfile.directory=/textfile
     volumes:
       - /:/host:ro,rslave
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      - /var/lib/node_exporter/textfile:/textfile:ro
     ports:
       # 0.0.0.0 intentional — the peer mgmt-host scrapes us via our
       # Netbird mesh IP. Mesh ACLs restrict who can reach port 9100.

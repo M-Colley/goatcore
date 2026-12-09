@@ -362,7 +362,11 @@ admin; a divergence between sites raises an alert.
   reports the newest refused grant's commit time. `SpockCeilingRefused` (critical,
   `ops/compose/goat-obs/prometheus/rules/spock-ceiling.yml`, installed by the mgmt-host stack and a site's obs machine) alerts on an increase. Built: the count
   and the alert, with a promtool test; the count is run in the partition harness against the
-  guard in a local run only, since the guard and this count land separately.
+  guard in a local run only, since the guard and this count land separately. Measured end to
+  end on a deployed monitoring stack (`ops/ci/spock-ceiling-alert-stack.sh`): a refused grant
+  reaches Alertmanager's `critical-fanout` through either node-exporter a mgmt host runs. Both
+  read drift-watch's directory, `/var/lib/node_exporter/textfile`; the observability role's
+  `docker-compose.obs.yml` mounts it at `/textfile`.
 - drift-watch also reports, per peer and watched table, the rows `spock.resolutions` shows
   last-write-wins replaced with different content (`spock_ace_lww_lost_rows`): a heal can
   leave both sites equal with one site's row gone, which the row compare alone passes.
