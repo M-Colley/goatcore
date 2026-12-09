@@ -4,7 +4,7 @@
 |---|---|
 | Status | **Built** (2026-10-28): the secrets posture with six stores, one resolver for both avenues, `goatbuilder secrets init` for the quickstart's env file, `with-aws` and `image-digest` fallbacks. **Measured** on zagros_dev: an env file generated for every variable the goatnet's plays template, then read by `goatbuilder doctor` and injected by `ops/scripts/with-secrets`. The local-registry and SMTP-sink recipes and the off-when-empty alert channels are **built**. The forge interface (rows 19, 20) is **built** with `github` its only value (`crates/goatbuilder/src/forge.rs`, ADR 1308); a second forge value is **designed**, not built |
 | Decision | [ADR 1204](../adr/1204-declared-secrets-posture-and-zero-saas-quickstart.md), amending [ADR 1186](../adr/1186-credentials-at-rest-are-references-only.md) for teams other than goat's own |
-| Related | [secret-store-requirements.md](secret-store-requirements.md) (what a store must do), ADR 1203 (the self-hosted OpenBao store, run beside 1Password), ADR 1201 (both avenues stay functional) |
+| Related | [secret-store-requirements.md](secret-store-requirements.md) (what a store must do), [ADR 1212](../adr/1212-team-secrets-never-decryptable-on-the-server.md) (the self-hosted store, run beside 1Password, never decrypts on its server), [secret-store-openbao-injector.md](secret-store-openbao-injector.md) (the OpenBao injector in this repository), ADR 1201 (both avenues stay functional) |
 
 ## What this is
 
@@ -25,7 +25,7 @@ This design must:
 | Store | What is on the laptop | How a command gets values | What the team gives up |
 |---|---|---|---|
 | `1password` | references (`NAME=op://vault/item/field`) in `.envrc.local.d/*.refs` | `op run` per command, against the pinned `op_account` | nothing: goat's posture |
-| `openbao` | references (`bao://mount/path/field`) | the store's injector, `ops/secrets/openbao/run` (ADR 1203) | nothing beyond running the store |
+| `openbao` | references (`bao://mount/path/field`) | the store's injector, `ops/secrets/openbao/run` ([ADR 1212](../adr/1212-team-secrets-never-decryptable-on-the-server.md)) | nothing beyond running the store |
 | `custom` | references for another store | `$GOAT_SECRET_RUN` (e.g. `bws run --`) | depends on the store |
 | `sops` | values encrypted in a committed dotenv file (`secrets.sops.env`) | `sops -d` into the command's environment, never to disk | revoking a person means rotating every value they could decrypt |
 | `git-crypt` | values in a committed dotenv file under a git-crypt filter (`secrets/goat.env`), readable once unlocked | read from the unlocked file | the same, and the unlocked file is plaintext on that disk |
@@ -67,7 +67,7 @@ Credential management and command-line use are symmetric for 1Password and OpenB
 | Run verb | symmetric | `ops/scripts/with-secrets <cmd>` on the scripts avenue, `goatbuilder secrets exec -- <cmd>` on the CLI; each scheme present is resolved by its own injector, chained — `op run -- ops/secrets/openbao/run -- <cmd>` — and each touches only its own references. The name `with-secrets` is kept: it is in every runbook |
 | Doctor | symmetric | per backend in play: installed, signed in (`op whoami`; `bao token lookup`), references well-formed. Neither resolves every value: each read is attributed per value, and the run resolves them anyway |
 | Sign-in fix text | symmetric | `sign in: eval $(op signin)`; `sign in: bao login -method=oidc` |
-| Authentication | different | 1Password approves a session through the desktop app; OpenBao issues a token from SSO against the team's identity provider, a YubiKey certificate, or a password with a one-time code (`ops/secrets/openbao/people.py`, ADR 1203), and machines use AppRole. The ways differ, so the commands do |
+| Authentication | different | 1Password approves a session through the desktop app; OpenBao issues a token from SSO against the team's identity provider, a YubiKey certificate, or a password with a one-time code (`ops/secrets/openbao/people.py`, [ADR 1212](../adr/1212-team-secrets-never-decryptable-on-the-server.md)), and machines use AppRole. The ways differ, so the commands do |
 | Where the store lives | different | 1Password is a hosted service reached over the internet; OpenBao is reached at its certificate-only public edge (`BAO_ADDR=https://store.team.goat.example:8443`, a card or team YubiKey certificate completes the handshake) or, for admins, through a Session Manager port-forward to its private address; it is never inside a goatnet. Only OpenBao's doctor checks `BAO_ADDR` |
 | CA certificate | different (OpenBao only) | the OpenBao instance presents its own CA; `BAO_CACERT` names it, and the doctor checks it exists |
 | Offline cache | different (OpenBao only) | OpenBao's injector keeps an age-encrypted per-laptop cache (`GOAT_SECRET_CACHE`, `GOAT_SECRET_CACHE_RECIPIENT`). 1Password offers no seam for one; building it would mean reading every value out of `op` and writing it to disk, which is the thing ADR 1186 forbids for goat's team |
@@ -118,7 +118,7 @@ goatbuilder doctor --env <goatnet>              # secrets:env-file ok; every com
 |---|---|
 | posture key, schema, `posture.py`, `with-secrets` dispatch (per-scheme for references), preflight routing, the shared reference grammar in the loader and preflight, both preflights and both fix texts | built; 22 tests in `tests/test_secret_posture.py`; the parity gates re-run green |
 | `goatbuilder secrets` (`store`, `available`, `missing`, `hint`, `doctor`, `init`, `exec`) and the `secrets:*` doctor rows | built; measured on zagros_dev |
-| `openbao` store | the dispatch is built: `with-secrets` runs `ops/secrets/openbao/run -- <cmd>` for `bao://` references, which ADR 1203 provides. That injector is not in this repository: a `bao://` reference stops the run naming the missing injector, and the doctor's `secrets:openbao` row says so. |
+| `openbao` store | the dispatch is built: `with-secrets` runs `ops/secrets/openbao/run -- <cmd>` for `bao://` references. That injector is built in a private overlay and not in this repository; moving it here is designed in [secret-store-openbao-injector.md](secret-store-openbao-injector.md). Until it moves, a `bao://` reference stops the run naming the missing injector, and the doctor's `secrets:openbao` row says so. |
 | `with-aws`, `image-digest` | built; probed on this laptop (profile, none, a real digest) |
 | row 8 store-generic generator | built 2026-11-02 |
 | rows 13, 14, 16 recipes | built (rows above) |

@@ -27,7 +27,7 @@ PLANES = (
     "netbird-user", "fabric-slot", "sponsorship", "ory", "collab-kanidm",
     "public-door-kanidm", "onepassword", "github",
 )
-# The team credential store (ADR 1203) is a plane only where this host is
+# The team credential store (ADR 1212) is a plane only where this host is
 # pointed at one (BAO_ADDR) or the operator names the person's store login.
 STORE_PLANES = PLANES[:11] + ("openbao",) + PLANES[11:]
 CHECKED, NOT_RUN, CHECK_FAILED = "removed-and-checked", "not-run", "check-failed"
@@ -1555,7 +1555,7 @@ what it does NOT do (ADR 1187 section 7):
                               "no selected manifest names identity.github"))
     parser.add_argument("--openbao-user", default="",
                         help=("the person's sign-in name in the team credential store "
-                              "(ADR 1203); required when BAO_ADDR is set"))
+                              "(ADR 1212); required when BAO_ADDR is set"))
     parser.add_argument("--operator", default=os.getenv("GOAT_OPERATOR_HANDLE", ""),
                         help="kebab-case operator handle for per-plane audit attribution")
     parser.add_argument("--pubkey-file", action="append", default=[],

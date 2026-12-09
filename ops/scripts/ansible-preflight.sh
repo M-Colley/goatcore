@@ -371,7 +371,7 @@ GIT_COMMON="$(git -C "$SECRETS_FROM" rev-parse --path-format=absolute --git-comm
 if [ -n "$GIT_COMMON" ]; then
   MASTER_ROOT="$(cd "$(dirname "$GIT_COMMON")" 2>/dev/null && pwd || echo "")"
   SECRET_DIR="$MASTER_ROOT/.envrc.local.d"
-  # Blue/green (ADR 1203): the green store keeps its reference tree one
+  # Blue/green (ADR 1212): the green store keeps its reference tree one
   # directory down, and its references start with bao://.
   if [ "${GOAT_SECRET_STORE:-1password}" = "openbao" ]; then
     SECRET_DIR="$SECRET_DIR/openbao"

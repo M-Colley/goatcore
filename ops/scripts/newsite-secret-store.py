@@ -339,7 +339,7 @@ def main():
     root = Path(common).parent
     refs_dir = root / ".envrc.local.d"
     if store == "openbao":
-        refs_dir = refs_dir / "openbao"       # the green reference tree (ADR 1203)
+        refs_dir = refs_dir / "openbao"       # the green reference tree (ADR 1212)
     # GOAT_REFS_DIR names the reference directory in place of the checkout's
     # .envrc.local.d, as with-secrets reads it, for every store.
     loader_dir = root / ".envrc.local.d"

@@ -19,7 +19,7 @@ Where the posture comes from, first match wins:
 
 Stores:
   1password  references (op://) in the environment, resolved by `op run`   (goat's posture)
-  openbao    references (bao://), resolved by ops/secrets/openbao/run      (ADR 1203)
+  openbao    references (bao://), resolved by ops/secrets/openbao/run      (ADR 1212)
   vaultwarden references (bw://), resolved by ops/secrets/vaultwarden/run  (ADR 1212)
   custom     references, resolved by $GOAT_SECRET_RUN
   sops       values in a sops-encrypted dotenv file, decrypted per command
@@ -732,13 +732,13 @@ def _op_rows() -> list:
 
 
 def _bao_rows(repo: str) -> list:
-    # The store's contract (ADR 1203): references bao://<mount>/<path>/<field> (mount
+    # The store's contract (ADR 1212): references bao://<mount>/<path>/<field> (mount
     # 'goat'); BAO_ADDR is the store's certificate-only public edge (or an admin tunnel to its private address); BAO_CACERT is
     # the instance's CA certificate; the token comes from `bao login -method=oidc`
     # (~/.vault-token) or BAO_TOKEN; machines use AppRole.
     rows = []
     if not os.path.isfile(os.path.join(repo, "ops/secrets/openbao/run")):
-        rows.append((False, "secrets:openbao", "the openbao store's injector (ops/secrets/openbao/run) is not on this checkout yet (ADR 1203)", "use another store until it lands"))
+        rows.append((False, "secrets:openbao", "the openbao store's injector (ops/secrets/openbao/run) is not on this checkout yet (ADR 1212)", "use another store until it lands"))
     addr = os.environ.get("BAO_ADDR", "")
     if not addr:
         rows.append((False, "secrets:openbao-addr", "BAO_ADDR is not set", "export BAO_ADDR=https://store.team.<zone>:8443 (a card or YubiKey certificate completes the handshake) or an admin tunnel to the private address"))

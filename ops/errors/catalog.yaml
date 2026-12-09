@@ -6169,7 +6169,7 @@ entries:
   - code: X-SECRETS-004
     tool: with-secrets
     title: "bao:// references need the OpenBao injector"
-    what: "the environment holds bao:// references, and ops/secrets/openbao/run (the OpenBao store's injector, ADR 1203) is not on this checkout."
+    what: "the environment holds bao:// references, and ops/secrets/openbao/run (the OpenBao store's injector, ADR 1212) is not on this checkout."
     causes:
       - a .refs file holds bao:// lines on a checkout that predates the OpenBao store
     fixes:

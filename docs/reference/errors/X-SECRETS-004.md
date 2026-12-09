@@ -4,7 +4,7 @@ Generated from `ops/errors/catalog.yaml` by `ops/ci/check-error-catalog.py --wri
 
 ## What it means
 
-the environment holds bao:// references, and ops/secrets/openbao/run (the OpenBao store's injector, ADR 1203) is not on this checkout.
+the environment holds bao:// references, and ops/secrets/openbao/run (the OpenBao store's injector, ADR 1212) is not on this checkout.
 
 ## Why it happens
 
