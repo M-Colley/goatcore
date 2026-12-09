@@ -36,17 +36,18 @@
 #      ECDHE-ECDSA-CHACHA20-POLY1305, and key exchange offering only X25519
 #      are each refused. A Go TLS server outside approved mode accepts all
 #      three, so the refusal is the module enforcing approved mode at runtime.
-#   4. The key-exchange group (ADR 1305 decision 7), on both of the
+#   4. The key-exchange group (ADR 1305 decision 1), on both of the
 #      server's TLS listeners: the agent API port and the federation bundle
-#      endpoint (https_spiffe profile). A TLS client in FIPS mode
+#      endpoint (https_spiffe profile), whose list tls-groups.patch sets to
+#      SecP256r1MLKEM768, P-256 and P-384. A TLS client in FIPS mode
 #      (tests/tlsgroup, built with GOFIPS140 and run with GODEBUG=fips140=only
 #      in the Dockerfile's Go image, in the server's network namespace)
-#      connects four times to each: offering SecP256r1MLKEM768 first, it ends
-#      on SecP256r1MLKEM768 (decision 5, step 1); offering X25519MLKEM768
-#      first and SecP256r1MLKEM768 second, it ends on SecP256r1MLKEM768, the
-#      server's choice; offering X25519MLKEM768 alone, it is refused
-#      (server-tls-groups.patch leaves X25519MLKEM768 out of both listeners'
-#      lists); offering P-256 only, it ends on P-256.
+#      connects seven times to each: offering SecP256r1MLKEM768 first, it ends
+#      on SecP256r1MLKEM768; offering X25519MLKEM768 first and
+#      SecP256r1MLKEM768 second, it ends on SecP256r1MLKEM768, the server's
+#      choice; offering P-256 only, it ends on P-256; offering P-384 only, on
+#      P-384; offering X25519MLKEM768, P-521 or SecP384r1MLKEM1024 alone, it
+#      is refused.
 #   5. SPIRE works end to end in that mode. An agent from the agent image
 #      attests with a join token, and then fetches an X.509-SVID for a
 #      registered workload over its Workload API, which the agent obtains
@@ -56,10 +57,10 @@
 #      through tests/tlsrelay, which copies the bytes untouched, reads the
 #      group from the server's ServerHello and what the agent offers from its
 #      ClientHello: the agent from the agent image offers only the cipher
-#      suites and groups the module allows in approved mode (AES-GCM suites;
-#      the ML-KEM hybrids and the NIST curves, no X25519) and, with Go's
-#      default FIPS list, ends on SecP256r1MLKEM768; the upstream agent ends
-#      on P-256.
+#      suites the module allows in approved mode (AES-GCM) and, in every
+#      ClientHello, exactly SecP256r1MLKEM768, P-256 and P-384 in that order
+#      (tls-groups.patch), and ends on SecP256r1MLKEM768; the upstream agent
+#      ends on P-256.
 #
 # Needs: docker, openssl. Runs on bash 3.2.
 set -euo pipefail
@@ -294,7 +295,7 @@ got="$(tls -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups X25519)"
     || fail "agent API accepted X25519-only key exchange ($got)"
 
 # --- 4. the key-exchange group, on both listeners ----------------------------
-OFFERS="SecP256r1MLKEM768,CurveP256 X25519MLKEM768,SecP256r1MLKEM768,CurveP256 X25519MLKEM768 CurveP256"
+OFFERS="SecP256r1MLKEM768,CurveP256 X25519MLKEM768,SecP256r1MLKEM768,CurveP256 X25519MLKEM768 CurveP256 CurveP384 CurveP521 SecP384r1MLKEM1024"
 TARGETS="agent-api=127.0.0.1:8081"
 LISTENERS="agent-api"
 if [ -n "$BUNDLE_PORT" ]; then
@@ -334,6 +335,17 @@ for l in $LISTENERS; do
     [ "$got" = "CurveP256" ] \
         && pass "$l still accepts a FIPS client offering P-256 only" \
         || fail "$l with a FIPS client offering P-256 only ended on '${got}'"
+    got="$(group_of CurveP384 "$l")"
+    [ "$got" = "CurveP384" ] \
+        && pass "$l accepts a FIPS client offering P-384 only" \
+        || fail "$l with a FIPS client offering P-384 only ended on '${got}'"
+    for g in CurveP521 SecP384r1MLKEM1024; do
+        got="$(group_of "$g" "$l")"
+        case "$got" in
+            error*) pass "$l refuses a FIPS client offering $g alone" ;;
+            *) fail "$l with a FIPS client offering $g alone ended on '${got}'" ;;
+        esac
+    done
 done
 if [ "$FAILS" -ne 0 ]; then
     echo "--- FIPS client output"
@@ -393,13 +405,14 @@ else
     fi
     got="$(relay_groups agent)"
     [ "$got" = "SecP256r1MLKEM768" ] \
-        && pass "agent from the agent image (Go's default FIPS list) ends on SecP256r1MLKEM768 on every connection" \
+        && pass "agent from the agent image ends on SecP256r1MLKEM768 on every connection" \
         || fail "agent from the agent image ended on '${got}'"
 
     # What the agent offers, from each of its ClientHellos: only the cipher
-    # suites and groups the module allows in approved mode.
+    # suites the module allows in approved mode, and exactly the group list
+    # tls-groups.patch sets, in that order.
     APPROVED_SUITES=",TLS_AES_128_GCM_SHA256,TLS_AES_256_GCM_SHA384,TLS_ECDHE_ECDSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,TLS_ECDHE_RSA_WITH_AES_128_GCM_SHA256,TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,"
-    APPROVED_GROUPS=",SecP256r1MLKEM768,X25519MLKEM768,SecP384r1MLKEM1024,CurveP256,CurveP384,CurveP521,"
+    AGENT_GROUPS="SecP256r1MLKEM768,CurveP256,CurveP384"
     hello_field() { # <name> <suites|groups>; every value that name's ClientHellos offered, one per line
         docker logs "$TAG-relay" 2>/dev/null | awk -v n="$1" -v f="$2=" '$1 == "hello" && $2 == n {
             for (i = 3; i <= NF; i++) if (index($i, f) == 1) print substr($i, length(f) + 1) }' \
@@ -417,12 +430,12 @@ else
     else
         fail "agent from the agent image offers cipher suites outside approved mode: $bad"
     fi
-    offered="$(hello_field agent groups)"
-    bad="$(printf '%s\n' "$offered" | outside "$APPROVED_GROUPS")"
-    if [ -n "$offered" ] && [ -z "$bad" ]; then
-        pass "agent from the agent image offers only approved groups: $(printf '%s\n' "$offered" | tr '\n' ' ')"
+    lists="$(docker logs "$TAG-relay" 2>/dev/null | awk '$1 == "hello" && $2 == "agent" {
+        for (i = 3; i <= NF; i++) if (index($i, "groups=") == 1) print substr($i, 8) }' | sort -u)"
+    if [ "$lists" = "$AGENT_GROUPS" ]; then
+        pass "agent from the agent image offers $AGENT_GROUPS, in that order, in every ClientHello"
     else
-        fail "agent from the agent image offers groups outside approved mode: ${bad:-none read}"
+        fail "agent from the agent image offers group lists other than $AGENT_GROUPS: $(printf '%s\n' "${lists:-none read}" | tr '\n' ' ')"
     fi
 
     if [ -n "$UPSTREAM_AGENT_IMAGE" ]; then

@@ -27,7 +27,7 @@
 #                              through node attestation and SVID issuance.
 #
 # Source is the upstream release tag v1.11.2, checked against its commit, the
-# version ops/pins/fleet-pins.yaml runs, with one patch (server-tls-groups.patch).
+# version ops/pins/fleet-pins.yaml runs, with one patch (tls-groups.patch).
 # Upstream builds v1.11.2 with Go 1.23.6; this builds it with Go 1.26.11, the first Go whose crypto/tls has
 # SecP256r1MLKEM768. Upstream links with cgo only for the sqlite datastore
 # (github.com/mattn/go-sqlite3). goat runs SPIRE on Postgres, so this builds
@@ -37,23 +37,23 @@
 # go 1.23.6 go.mod would otherwise default to (among them tlsmlkem=0), and
 # keeps tlssecpmlkem at its Go 1.26 default, on.
 #
-# Key exchange (ADR 1305 decision 5, step 1): SPIRE's server sets no group
-# list on either of its TLS listeners, the agent API port
+# Key exchange (ADR 1305 decision 1): SPIRE sets no group list on the
+# server's two TLS listeners, the agent API port
 # (pkg/server/endpoints/endpoints.go, getTLSConfig) and the federation bundle
-# endpoint (pkg/server/endpoints/bundle/server.go), nor does go-spiffe
-# v2.5.0's tlsconfig, so a Go 1.26 build would accept Go's whole list,
-# X25519MLKEM768 included, which the upstream build never accepted.
-# server-tls-groups.patch sets the list on both listeners to
-# SecP256r1MLKEM768, P-256, P-384, P-521 and X25519 (X25519 drops out under
-# fips140). Go's server takes a post-quantum group first whenever the client
-# lists one, so a client that lists SecP256r1MLKEM768, as Go's default FIPS
-# list does, ends on it, and a classical-only client still connects. The
-# agent keeps Go's own list; leaving X25519MLKEM768 out of it is step 2. An
-# agent from the upstream image has no hybrid group in common with this
-# server and ends on P-256, so server and agents move to these images
-# together. The experimental `require_pq_kem` setting must stay off: it
-# replaces the agent API list with x25519Kyber768Draft00, a draft group Go
-# 1.26 does not have.
+# endpoint (pkg/server/endpoints/bundle/server.go), nor on the agent's
+# connections to the server (pkg/agent/client/dial.go, and the
+# insecure-bootstrap dial in pkg/agent/attestor/node/node.go), nor does
+# go-spiffe v2.5.0's tlsconfig, so a Go 1.26 build would take Go's whole list
+# on each, X25519MLKEM768 included. tls-groups.patch sets every one of those
+# lists to SecP256r1MLKEM768, P-256 and P-384: the agent offers those three,
+# SecP256r1MLKEM768 first, and ends on it; the server accepts only those
+# three, so a classical client still connects on P-256 or P-384, and
+# X25519MLKEM768, X25519, P-521 and SecP384r1MLKEM1024 offered alone are
+# refused. An agent from the upstream image has no hybrid group in common
+# with this server and ends on P-256, so server and agents move to these
+# images together. The experimental `require_pq_kem` setting must stay off:
+# it replaces the list with x25519Kyber768Draft00, a draft group Go 1.26 does
+# not have.
 #
 # Layout, users and entrypoints are the upstream images' (/opt/spire/bin,
 # server as 1000:1000, agent as root), so the compose files and their
@@ -80,14 +80,18 @@ FROM gobuild AS spire-build
 ARG SPIRE_TAG=v1.11.2
 ARG SPIRE_COMMIT=eaffdfae909c9508f77a54d42100c678140478fe
 WORKDIR /src
-COPY server-tls-groups.patch /tmp/server-tls-groups.patch
+COPY tls-groups.patch /tmp/tls-groups.patch
 # git apply stops the build when the patch does not apply cleanly; the greps
-# prove the group list is in both listeners' source that is built.
+# prove the group list is in the source that is built: both listeners and
+# both agent dials.
 RUN git clone --quiet --depth 1 --branch "${SPIRE_TAG}" https://github.com/spiffe/spire.git . \
  && test "$(git rev-parse 'HEAD^{commit}')" = "${SPIRE_COMMIT}" \
- && git apply /tmp/server-tls-groups.patch \
+ && git apply /tmp/tls-groups.patch \
  && grep -q 'spiffeTLSConfig.CurvePreferences = \[\]tls.CurveID{' pkg/server/endpoints/endpoints.go \
  && grep -q 'tlsConfig.CurvePreferences = \[\]tls.CurveID{' pkg/server/endpoints/bundle/server.go \
+ && grep -q 'tlsConfig.CurvePreferences = \[\]tls.CurveID{' pkg/agent/client/dial.go \
+ && grep -q 'CurvePreferences: \[\]tls.CurveID{' pkg/agent/attestor/node/node.go \
+ && ! grep -n 'tls.CurveP521\|tls.X25519' pkg/server/endpoints/endpoints.go pkg/server/endpoints/bundle/server.go pkg/agent/client/dial.go pkg/agent/attestor/node/node.go \
  && go mod edit -godebug default=go1.26
 RUN go build \
       -ldflags "-s -w -X github.com/spiffe/spire/pkg/common/version.gittag=${SPIRE_TAG#v} -X github.com/spiffe/spire/pkg/common/version.githash=${SPIRE_COMMIT}" \
