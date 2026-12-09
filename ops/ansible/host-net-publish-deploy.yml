@@ -8,7 +8,7 @@
 #
 # Required group_vars (per host group, e.g. group_vars/<site>_hosts/vars.yml):
 #   host_net_publish_enabled: true
-#   host_net_goatnet: <site>
+#   host_net_goatnet: <goatnet>   (defaults to goatnet_name)
 #   host_net_ingest_urls: https://relay-health.<zone>/host-net-ingest
 #   relay_metrics_bearer_token
 #

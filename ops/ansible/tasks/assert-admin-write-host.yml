@@ -69,20 +69,33 @@
 # all carry the same list: two sites that disagree about which classes are open
 # would each accept writes the other refuses to make. Declare it once, in the
 # goatnet's group_vars, never in a site's or a host's vars. With a class open,
-# the guard also refuses different hubs named by the hosts of the play or by the
-# hosts of the inventory that carry a class, two hosts of the goatnet that
-# declare the same `goatnet_site` (two writers at one site), and a surface's own
-# site, hub or list variable set apart from the goatnet's.
+# the guard also refuses different hubs within the goatnet (below), two hosts
+# of the goatnet that declare the same `goatnet_site` (two writers at one
+# site), and a surface's own site, hub or list variable set apart from the
+# goatnet's.
 #
-# THE HOSTS OF THE GOATNET are the hosts of the inventory that name the same
-# `goatnet_hub_site` as the host the guard runs for (hosts that name no hub are
-# one set). An inventory can hold several goatnets, each with its own hub
-# (ADR 1205 D1) and its own list, so the lists and site names are compared
-# within one goatnet, never across goatnets. The hub itself is compared across
-# the hosts of the play and every host of the inventory that carries a class:
-# a host that opens classes and names a hub of its own is refused, not taken
-# for a goatnet of one. Two goatnets of one inventory that both open classes
-# are refused for the same reason.
+# THE HOSTS OF THE GOATNET. An inventory can hold several goatnets, each with
+# its own hub (ADR 1205 D1) and its own list, so the lists, site names and hubs
+# are compared within one goatnet, never across goatnets. A goatnet is known by
+# `goatnet_name`, declared once in the goatnet's group_vars beside
+# `goatnet_hub_site`:
+#
+#   host declares `goatnet_name`     -> the hosts of its goatnet are the hosts
+#       of the inventory with the same name. Every hub they name must be the
+#       same, whether or not the host carries a class. Two named goatnets may
+#       both open classes in one inventory, and a play over hosts of two named
+#       goatnets checks each host against its own goatnet.
+#   host declares no `goatnet_name`  -> the hosts of its goatnet are the
+#       unnamed hosts that name the same `goatnet_hub_site` (hosts that name no
+#       hub are one set). The hub is compared across the unnamed hosts of the
+#       play and every unnamed host of the inventory that carries a class: a
+#       host that opens classes and names a hub of its own is refused, not
+#       taken for a goatnet of one, and two unnamed goatnets of one inventory
+#       that both open classes are refused for the same reason.
+#
+# A hub named by hosts of more than one goatnet (two names, or a name and no
+# name) is refused once any host that names it carries a class: a hub is the
+# hub of one goatnet, and a mistyped or missing name would split it.
 # It also refuses (GB-475) a listed class whose gate G3 has not passed in
 # files/island-write-class-g3.json, the record ops/ci/island-g3-record.py
 # computes from the write inventory and the partition harness. The surfaces'
@@ -97,15 +110,42 @@
 #       vars:
 #         admin_write_island_surface: true
 
-- name: "admin-write guard | the hosts of this goatnet: those that name its hub"
+- name: "admin-write guard | the hosts of this goatnet: those that carry its name, or, unnamed, those that name its hub"
   ansible.builtin.set_fact:
+    _admin_write_goatnet_name: "{{ goatnet_name | default('') | string | trim }}"
     _admin_write_goatnet_hosts: >-
+      {%- set myname = goatnet_name | default('') | string | trim -%}
       {%- set mine = goatnet_hub_site | default('') | string | trim -%}
       {%- set out = [] -%}
       {%- for h in groups['all'] -%}
-      {%- if (hostvars[h].goatnet_hub_site | default('') | string | trim) == mine -%}{%- set _ = out.append(h) -%}{%- endif -%}
+      {%- set hname = hostvars[h].goatnet_name | default('') | string | trim -%}
+      {%- if (myname | length > 0 and hname == myname)
+             or (myname | length == 0 and hname | length == 0
+                 and (hostvars[h].goatnet_hub_site | default('') | string | trim) == mine) -%}{%- set _ = out.append(h) -%}{%- endif -%}
       {%- endfor -%}
       {{ out }}
+    # The goatnet names (empty: unnamed) of every host of the inventory that names
+    # this host's hub, and whether any of them carries a class.
+    _admin_write_hub_names: >-
+      {%- set mine = goatnet_hub_site | default('') | string | trim -%}
+      {%- set seen = [] -%}
+      {%- if mine | length > 0 -%}
+      {%- for h in groups['all'] -%}
+      {%- if (hostvars[h].goatnet_hub_site | default('') | string | trim) == mine -%}{%- set _ = seen.append(hostvars[h].goatnet_name | default('') | string | trim) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- endif -%}
+      {{ seen | unique | list }}
+    _admin_write_hub_open: >-
+      {%- set mine = goatnet_hub_site | default('') | string | trim -%}
+      {%- set ns = namespace(open=false) -%}
+      {%- if mine | length > 0 -%}
+      {%- for h in groups['all'] -%}
+      {%- set open = hostvars[h].island_write_classes | default([]) -%}
+      {%- if (hostvars[h].goatnet_hub_site | default('') | string | trim) == mine
+             and open is iterable and open is not string and open is not mapping and open | length > 0 -%}{%- set ns.open = true -%}{%- endif -%}
+      {%- endfor -%}
+      {%- endif -%}
+      {{ ns.open }}
 
 - name: "admin-write guard | read island_write_classes"
   ansible.builtin.set_fact:
@@ -117,16 +157,26 @@
       {%- set _ = seen.append(hostvars[h].island_write_classes | default([]) | map('string') | sort | join(',')) -%}
       {%- endfor -%}
       {{ seen | unique | list }}
-    # Every distinct hub named by a host of the play or by any host of the inventory
-    # that carries a class: a host that opens classes and names a hub of its own
-    # would otherwise make a goatnet of one, a second hub.
+    # Every distinct hub this host's goatnet is held to. A named goatnet: the hubs
+    # its hosts name. An unnamed host: the hubs named by the unnamed hosts of the
+    # play and by every unnamed host of the inventory that carries a class, since
+    # without a name a host that opens classes and names a hub of its own would
+    # otherwise make a goatnet of one, a second hub.
     _admin_write_island_hubs: >-
       {%- set seen = [] -%}
+      {%- if (goatnet_name | default('') | string | trim) | length > 0 -%}
+      {%- for h in _admin_write_goatnet_hosts -%}
+      {%- set v = hostvars[h].goatnet_hub_site | default('') | string | trim -%}
+      {%- if v | length > 0 -%}{%- set _ = seen.append(v) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- else -%}
       {%- for h in groups['all'] -%}
       {%- set v = hostvars[h].goatnet_hub_site | default('') | string | trim -%}
       {%- set open = hostvars[h].island_write_classes | default([]) -%}
-      {%- if v | length > 0 and (h in ansible_play_hosts_all or (open is iterable and open is not string and open | length > 0)) -%}{%- set _ = seen.append(v) -%}{%- endif -%}
+      {%- if v | length > 0 and (hostvars[h].goatnet_name | default('') | string | trim) | length == 0
+             and (h in ansible_play_hosts_all or (open is iterable and open is not string and open | length > 0)) -%}{%- set _ = seen.append(v) -%}{%- endif -%}
       {%- endfor -%}
+      {%- endif -%}
       {{ seen | unique | list }}
     # Each site name declared by more than one host of this goatnet.
     _admin_write_island_shared_sites: >-
@@ -196,10 +246,22 @@
     (lookup('vars', item, default=_admin_write_island_classes) | map('string') | sort | list)
     != (_admin_write_island_classes | map('string') | sort | list)
 
+- name: "admin-write guard | refuse a hub named by the hosts of more than one goatnet"
+  ansible.builtin.fail:
+    msg: >-
+      REFUSING: hub '{{ goatnet_hub_site | trim }}' is named by hosts of more than one goatnet
+      (goatnet_name {{ _admin_write_hub_names | sort | map('regex_replace', '^$', '(none)') | join(', ') }}),
+      and a class is open there. A hub is the hub of one goatnet (ADR 1205 D1): declare
+      goatnet_name once, in the goatnet's group_vars, so every host that names this hub
+      carries the same name.
+  when:
+    - _admin_write_hub_names | length > 1
+    - _admin_write_hub_open | bool
+
 - name: "admin-write guard | refuse hosts that disagree about island_write_classes"
   ansible.builtin.fail:
     msg: >-
-      REFUSING: the hosts of this goatnet (those naming hub '{{ goatnet_hub_site | default('') }}') do not carry the same island_write_classes
+      REFUSING: the hosts of this goatnet ({% if _admin_write_goatnet_name | length > 0 %}goatnet_name '{{ _admin_write_goatnet_name }}'{% else %}those naming hub '{{ goatnet_hub_site | default('') }}'{% endif %}) do not carry the same island_write_classes
       ({{ _admin_write_island_lists | map('regex_replace', '^$', '(empty)') | join(' / ') }}).
       Two sites that disagree about which write classes are open would each accept
       writes the other refuses to make. Declare the list once, in the goatnet's
@@ -210,7 +272,10 @@
   ansible.builtin.fail:
     msg: >-
       REFUSING: island_write_classes is {{ _admin_write_island_classes | to_json }} and
-      {%- if _admin_write_island_hubs | length > 1 %} the hosts of the play and the
+      {%- if _admin_write_island_hubs | length > 1 and _admin_write_goatnet_name | length > 0 %} the hosts of
+      goatnet '{{ _admin_write_goatnet_name }}' name different hubs ({{ _admin_write_island_hubs | join(', ') }}): goatnet_hub_site is
+      declared once, in the goatnet's group_vars (ADR 1205 D1).
+      {%- elif _admin_write_island_hubs | length > 1 %} the hosts of the play and the
       hosts that carry island_write_classes name different hubs ({{ _admin_write_island_hubs | join(', ') }}): goatnet_hub_site is
       declared once, in the goatnet's group_vars (ADR 1205 D1).
       {%- elif _admin_write_island_shared_sites | length > 0 %} more than one host

@@ -252,6 +252,93 @@ class AdminWriteGuard(unittest.TestCase):
         self.assertNotIn("za", installed)
         self.assertIn("different hubs", out)
 
+    # ---- goatnets known by goatnet_name: the guard groups by name, not by the hub named
+
+    def named_goatnets(self, other_classes=(1,)):
+        """Goatnets zagros and other, each named, each opening classes at its two sites."""
+        z = {"goatnet_name": "zagros", "goatnet_hub_site": "zagros_a", "island_write_classes": [1, 2, 4]}
+        o = {"goatnet_name": "other", "goatnet_hub_site": "other_a", "island_write_classes": list(other_classes)}
+        return {"za": dict(z, goatnet_site="zagros_a"), "zb": dict(z, goatnet_site="zagros_b"),
+                "oa": dict(o, router_role="A", goatnet_site="other_a"),
+                "ob": dict(o, router_role="B", goatnet_site="other_b")}
+
+    def test_two_named_goatnets_may_both_open_classes_in_one_inventory(self):
+        hosts = self.named_goatnets()
+        rc, installed, out = run(hosts, extra=("-l", "za,zb"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["za", "zb"])
+        rc, installed, out = run(hosts, extra=("-l", "oa,ob"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["oa", "ob"])
+        self.assertIn("INSTALLING at ob (site other_b, hub other_a)", out)
+
+    def test_a_play_over_two_named_goatnets_checks_each_host_against_its_own(self):
+        rc, installed, out = run(self.named_goatnets(), extra=("-l", "za,zb,oa,ob"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["oa", "ob", "za", "zb"])
+        # other with no class open stays single-homed on router_role A.
+        rc, installed, out = run(self.named_goatnets(other_classes=()), extra=("-l", "za,zb,oa,ob"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["oa", "za", "zb"])
+        self.assertIn("SKIPPING ob", out)
+
+    def test_a_named_goatnet_refuses_a_host_that_names_another_hub_with_no_class(self):
+        # zc is of goatnet zagros but names its own hub and carries no class: unnamed it
+        # would be a goatnet of its own; named, zagros's sites disagree with it.
+        hosts = dict(self.named_goatnets(), zc={"goatnet_name": "zagros", "goatnet_hub_site": "zagros_c"})
+        for limit in ("za,zb", "zc"):
+            rc, installed, out = run(hosts, extra=("-l", limit))
+            self.assertNotEqual(rc, 0, out)
+            self.assertEqual(installed, [])
+            self.assertIn("goatnet_name 'zagros'", out)
+            self.assertIn("do not carry the same island_write_classes", out)
+
+    def test_a_named_goatnet_refuses_two_hubs_among_its_hosts(self):
+        hosts = dict(self.named_goatnets(), zc={"goatnet_name": "zagros", "goatnet_hub_site": "zagros_c",
+                                                 "goatnet_site": "zagros_c", "island_write_classes": [1, 2, 4]})
+        rc, installed, out = run(hosts, extra=("-l", "za,zb"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(installed, [])
+        self.assertIn("the hosts of goatnet 'zagros' name different hubs (zagros_a, zagros_c)", out)
+
+    def test_a_hub_named_by_hosts_of_two_goatnets_is_refused(self):
+        # zc names zagros's hub under a mistyped goatnet name.
+        hosts = dict(self.named_goatnets(), zc={"goatnet_name": "zgros", "goatnet_hub_site": "zagros_a"})
+        for limit in ("za,zb", "zc"):
+            rc, installed, out = run(hosts, extra=("-l", limit))
+            self.assertNotEqual(rc, 0, out)
+            self.assertEqual(installed, [])
+            self.assertIn("hub 'zagros_a' is named by hosts of more than one goatnet (goatnet_name", out)
+
+    def test_a_half_named_goatnet_with_a_class_open_is_refused(self):
+        hosts = self.named_goatnets()
+        del hosts["zb"]["goatnet_name"]
+        rc, installed, out = run(hosts, extra=("-l", "za,zb"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertEqual(installed, [])
+        self.assertIn("(goatnet_name (none), zagros)", out)
+
+    def test_a_half_named_goatnet_with_no_class_open_stays_single_homed(self):
+        hosts = self.named_goatnets(other_classes=())
+        del hosts["ob"]["goatnet_name"]
+        rc, installed, out = run(hosts, extra=("-l", "oa,ob"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["oa"])
+        self.assertIn("SKIPPING ob", out)
+
+    def test_an_unnamed_goatnet_is_unaffected_by_a_named_goatnets_classes(self):
+        # The S4 rule for unnamed hosts compares hubs only among unnamed hosts.
+        hosts = self.named_goatnets()
+        for h in ("oa", "ob"):
+            del hosts[h]["goatnet_name"]
+            hosts[h]["island_write_classes"] = []
+        rc, installed, out = run(hosts, extra=("-l", "oa,ob"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["oa"])
+        rc, installed, out = run(hosts, extra=("-l", "za,zb"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual(installed, ["za", "zb"])
+
     # ---- gate G3 per class (ops/ansible/files/island-write-class-g3.json, GB-475)
 
     def two_sites(self):

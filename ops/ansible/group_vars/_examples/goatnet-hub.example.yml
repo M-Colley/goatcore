@@ -2,11 +2,16 @@
 # goatnet-hub.example.yml — which site of the goatnet is its hub, as every site's own
 # configuration names it (ADR 1205 D8).
 #
-# COPY both settings into the group_vars every site of the goatnet reads. Every site
-# names the same hub; a site that joins copies them from the site it joins. The
-# goat-zenoh-portal-store role records them in the portal registry database
-# (tasks/hub-record.yml), and the portal reads the hub only from that record. Design:
-# docs/design/island-mode-multi-writer.md §5.2.
+# COPY these settings into the group_vars every host of the goatnet reads. Every site
+# names the same goatnet and the same hub; a site that joins copies them from the site
+# it joins. The goat-zenoh-portal-store role records the hub and its epoch in the
+# portal registry database (tasks/hub-record.yml), and the portal reads the hub only
+# from that record. Design: docs/design/island-mode-multi-writer.md §5.2.
+
+# The goatnet's name, the same at every host of the goatnet. The admin-write guard
+# (tasks/assert-admin-write-host.yml) compares island_write_classes, site names and
+# the hub among the hosts that carry this name; host-net-publish reports under it.
+goatnet_name: zagros
 
 # The hub's Spock node name, as spock-mesh-peering names that site's node.
 goatnet_hub_site: zagros_a
