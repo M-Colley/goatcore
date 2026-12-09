@@ -54,7 +54,7 @@ The rule check catches a break that no fixture exercises. The replay catches wha
 
 ### 3.2 Pin table (gate 3)
 
-Built: `crates/goatbuilder/tests/pins_compat.rs`, run by the `pin-table` job of `.github/workflows/contract-gates.yml` on every pull request that changes the pin files, goatbuilder's source or the test.
+Built: `crates/goatbuilder/tests/pins_compat.rs`, run by the `pin-table` job of `.github/workflows/contract-gates.yml` on every pull request that changes the pin files, goatbuilder's source or the test. It also runs in every job that runs goatbuilder's whole test suite, so those jobs check out with `fetch-depth: 0` too: `macos` in `.github/workflows/goatbuilder-pr.yml` and `rust` in `.github/workflows/ci.yml`. The binary it runs embeds files from outside the `pin-table` path filter (the error and phase catalogs, among others), and these jobs run on those changes.
 
 The pin table has no schema file. Its rules are code in `crates/goatbuilder/src/pins.rs`, so the gate runs the reader itself. The test builds a scratch tree from the release: its `ops/pins/fleet-pins.yaml`, `parity-capabilities.yaml` and `unmigrated-pins.txt`, read with `git show`, and its target types and platform families, since the table places components by them. The intent schema is this build's, because the intent the build renders is this build's output and a newer build is not held to an older reader of it. The public table declares no goatnet, so the test adds a synthetic one, `zagros`, and declares each row with no public image absent on it, the way `crates/goatbuilder/tests/first_bite_public_pins.rs` does. This build's `goatbuilder pins` must then render the tree; any nonzero exit fails the gate.
 
