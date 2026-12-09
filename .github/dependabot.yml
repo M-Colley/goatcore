@@ -29,6 +29,7 @@ updates:
       - /ops/gatewatch
       - /ops/goat-zenoh-portal
       - /ops/federation-e2e/host
+      - /ops/mgmt-host-bootstrap
       - /ops/netbird
       - /ops/oauth2-proxy-fips
       - /ops/onboard-runner

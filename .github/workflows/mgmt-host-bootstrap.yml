@@ -36,6 +36,7 @@ on:
       - 'ops/ansible/group_vars/**/vars.yml'
       - 'ops/ansible/templates/management.json.j2'
       - '.github/workflows/mgmt-host-bootstrap.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
   pull_request:
     paths:
       - 'ops/mgmt-host-bootstrap/**'
@@ -44,6 +45,7 @@ on:
       - 'ops/ansible/group_vars/**/vars.yml'
       - 'ops/ansible/templates/management.json.j2'
       - '.github/workflows/mgmt-host-bootstrap.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
   # Weekly run guards against image-side drift (Hub re-tagging, etc.) even
   # without a repo change. Saturday 03:17 UTC keeps it off the M-F path.
   schedule:
@@ -88,7 +90,10 @@ jobs:
           version: v2.12.1
           working-directory: ops/mgmt-host-bootstrap
           args: --config=${{ github.workspace }}/.golangci.yml
-      - run: go test -v -race ./...
+      - name: go test (built with GOFIPS140; the tests run under fips140=only)
+        run: go test -v -race ./...
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
 
   integration:
     name: integration test (netbird-mgmt + Postgres + real peer enrollment)
@@ -229,6 +234,9 @@ jobs:
       - name: Run integration test
         run: go test -tags=integration -v -timeout 12m -count=1 ./...
         env:
+          # buildCLI's go build inherits it: the CLI under test runs on the
+          # Go Cryptographic Module, as the image builds it.
+          GOFIPS140: v1.0.0-c2097c7c
           # Tests own their own up/down inside the test fn; this just gives
           # docker compose context.
           DOCKER_BUILDKIT: '1'
@@ -249,6 +257,51 @@ jobs:
       - name: Tear down fixture
         if: always()
         run: docker compose -f testdata/docker-compose.yml down -v || true
+
+  fips-probe:
+    # tests/probe.sh against the binary built as the image builds it (same toolchain, GOFIPS140),
+    # then against the same program at 9f79367928, before it ran on the module, built without
+    # GOFIPS140: that negative control must fail exactly the checks in tests/negative-control.txt.
+    name: FIPS probe (OTLP client hop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ops/mgmt-host-bootstrap
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The image's toolchain (Dockerfile build stage).
+          go-version: '1.26.11'
+          cache-dependency-path: ops/mgmt-host-bootstrap/go.sum
+      - name: Build as the image does
+        env:
+          CGO_ENABLED: "0"
+          GOOS: linux
+          GOFIPS140: v1.0.0-c2097c7c
+        run: go build -trimpath -ldflags="-s -w" -o /tmp/mgmt-host-bootstrap .
+      - name: Probe
+        run: bash tests/probe.sh /tmp/mgmt-host-bootstrap
+      - name: Negative control, the program before the module (9f79367928)
+        env:
+          BEFORE: 9f7936792879cb55250ed4ce7ad588090d00f800
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p /tmp/before
+          git -C "$GITHUB_WORKSPACE" archive "$BEFORE" ops/mgmt-host-bootstrap | tar -x -C /tmp/before
+          ( cd /tmp/before/ops/mgmt-host-bootstrap && CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /tmp/mgmt-host-bootstrap-before . )
+          set +e
+          bash tests/probe.sh /tmp/mgmt-host-bootstrap-before | tee /tmp/negative.out
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence, the trailing " (...)".
+          sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ ([^(]*$//' > /tmp/negative.fails
+          diff -u tests/negative-control.txt /tmp/negative.fails
 
   build-image:
     name: build container image

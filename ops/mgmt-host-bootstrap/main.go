@@ -205,6 +205,11 @@ func emitAlreadyApplied(key, prior string) {
 }
 
 func main() {
+	if err := requireFIPS(os.Stderr); err != nil {
+		fmt.Fprintln(os.Stderr, "refusing to start:", err)
+		os.Exit(1)
+	}
+
 	// Best-effort OTel init. Failure logs to stderr and continues — the CLI
 	// must never block on telemetry. Shutdown is bounded to 5s on exit so a
 	// slow / unreachable endpoint cannot stall the operator.
