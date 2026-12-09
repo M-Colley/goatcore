@@ -89,9 +89,9 @@ oauth2_proxy_surface_upstream_spiffe_id: ""
 # The build with the four upstream TLS flags (--upstream-tls-cert-file,
 # --upstream-tls-key-file, --upstream-ca-file, --upstream-spiffe-id), on the Go
 # Cryptographic Module: goat-oauth2-proxy-fips, by digest. The upstream image
-# has none of those flags and refuses to start with them. Required when the
-# switch is on.
-oauth2_proxy_surface_upstream_mtls_image: ""
+# has none of those flags and refuses to start with them. Read only when the
+# switch is on. Its pin is fleet-pins.yaml's oauth2-proxy-surface-upstream-mtls.
+oauth2_proxy_surface_upstream_mtls_image: "ghcr.io/usareur-af/goat-oauth2-proxy-fips:sha-c89182b@sha256:7ae3348c79e20d8e37ff3cef66ad6c8aa6b91a4730e8858db5e8d4c064ff9b1d"
 oauth2_proxy_surface_svid_dir: "/opt/oauth2-proxy-svid/{{ oauth2_proxy_surface_name }}"
 oauth2_proxy_surface_spire_socket_dir: "/run/spire/sockets"
 oauth2_proxy_surface_spiffe_helper_image: "{{ spire_spiffe_helper_image | default('ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9') }}"

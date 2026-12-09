@@ -483,6 +483,22 @@ components:
     ledger_component: relay-health
     deploy_playbook: relay-health-cloud-deploy.yml
     fleet: quay.io/oauth2-proxy/oauth2-proxy:v7.6.0@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d
+  # The admit door's sign-in, oauth2-proxy-ext-<name> (roles/oauth2-proxy-surface,
+  # external-service.yml), with door_admit_mtls on: the goat-oauth2-proxy-fips
+  # build, which dials door-admit over mutual TLS with a SPIFFE certificate
+  # (design row 7). With the switch off the sign-in runs oauth2_proxy_surface_image
+  # and this pin is not read.
+  oauth2-proxy-surface-upstream-mtls:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: oauth2_proxy_surface_upstream_mtls_image
+    image_workflow: .github/workflows/oauth2-proxy-fips-image.yml
+    ledger_component: oauth2-proxy-surface
+    deploy_playbook: external-service.yml
+    fleet: ghcr.io/{{ ghcr_org }}/goat-oauth2-proxy-fips:sha-c89182b@sha256:7ae3348c79e20d8e37ff3cef66ad6c8aa6b91a4730e8858db5e8d4c064ff9b1d
+    # the commit its sha-c89182b image was built from
+    source_commit: c89182b72f278b0505df6fd33c2a768ec51379e7
   # The data-flow patterns surface (gate row J28), a site service of the goatnet
   # (ADR 0860). Its play and role are goatstuff's (ops/ansible/dataflows-deploy.yml),
   # deployed in a tree that layers goatstuff. The image is the multi-arch index

@@ -16,7 +16,9 @@ galaxy_info:
         - noble
 
 # Universal deploy-rollback ledger (ADR 1060). The rollback ref is the
-# oauth2-proxy image, which is the only artifact this role pins. Note that
+# oauth2-proxy image the container runs, which is the only artifact this role
+# pins: oauth2_proxy_surface_upstream_mtls_image with the upstream mutual-TLS
+# switch on, oauth2_proxy_surface_image otherwise. Note that
 # reverting the IMAGE is not how you remove a door: for that, set
 # `<surface>_oauth2_proxy_enabled: false` and re-run the surface's own
 # playbook, which swings its Traefik route back to the container directly.
@@ -26,4 +28,4 @@ dependencies:
       rollback_component: oauth2-proxy-surface
       rollback_artifact_type: image
       rollback_promote_mode: explicit  # mid-role flush_handlers; promote after smoke
-      rollback_ref: "{{ oauth2_proxy_surface_image }}"
+      rollback_ref: "{{ oauth2_proxy_surface_upstream_mtls_image if oauth2_proxy_surface_upstream_mtls | bool else oauth2_proxy_surface_image }}"

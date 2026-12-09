@@ -49,6 +49,7 @@ The front door takes requests from browsers and goat components. The sign-in ser
 
 | ID | Threat | Control | Test |
 |---|---|---|---|
+| TM-front-1 | On the hop from an admit door's sign-in (oauth2-proxy) to door-admit, a workload that is not that sign-in sends requests to door-admit, or a false door-admit receives the signed-in user's token. | Mutual TLS 1.3 with SPIFFE SVIDs from the site's SPIRE: door-admit admits only the sign-in's SPIFFE ID and the sign-in verifies door-admit's ID (`ops/ansible/roles/oauth2-proxy-surface/templates/oauth2-proxy-surface.env.j2`, switch `oauth2_proxy_surface_upstream_mtls`); the sign-in runs the FIPS build pinned by digest (`ops/pins/fleet-pins.yaml`, component `oauth2-proxy-surface-upstream-mtls`). | `ops/ansible/roles/oauth2-proxy-surface/tests/upstream-mtls-e2e-probe.sh` (no client certificate, a wrong SPIFFE ID either way, TLS 1.3 and group; record `docs/measurements/admit-door-upstream-mtls-2026-12/probe-record.txt`); `ops/ansible/tests/oauth2-proxy-upstream-mtls/test_upstream_mtls_render.py` |
 
 ## Mesh control plane
 Key: `mesh`
@@ -128,6 +129,7 @@ Metrics, alerts, logs and the audit archive leave each service for collectors in
 | `node-exporter` | `obs` | — |
 | `relay-health` | `edge` | — |
 | `relay-health-cloud` | `edge` | — |
+| `oauth2-proxy-surface-upstream-mtls` | `front` | TM-front-1 |
 | `dataflows` | `fabric` | — |
 | `gym` | `front` | — |
 | `minio-console` | `obs` | — |

@@ -27,6 +27,10 @@ HELPER_CONF = ROLE / "templates/spiffe-helper.conf.j2"
 DEFAULTS = ROLE / "defaults/main.yml"
 TASKS = ROLE / "tasks/main.yml"
 PLAY = ANSIBLE / "external-service.yml"
+META = ROLE / "meta/main.yml"
+FLEET_PINS = ANSIBLE.parent / "pins/fleet-pins.yaml"
+RUN_IMAGE = ("{{ oauth2_proxy_surface_upstream_mtls_image if oauth2_proxy_surface_upstream_mtls | bool"
+             " else oauth2_proxy_surface_image }}")
 
 TD = "zagros-b.zagros.example.org"
 FIPS_IMAGE = "ghcr.io/usareur-af/goat-oauth2-proxy-fips@sha256:" + "a" * 64
@@ -160,6 +164,27 @@ class TasksAndPlay(unittest.TestCase):
         self.assertEqual(v["oauth2_proxy_surface_upstream_spiffe_id"], "door-admit-{{ ext.name }}")
         gone = next(t for t in tasks if t.get("name", "") == "Remove the sign-in's SPIRE entry (absent)")
         self.assertEqual(gone["vars"]["spire_entry_spiffe_id"], "oauth2-proxy-ext-{{ ext.name }}")
+
+
+class PinAndLedger(unittest.TestCase):
+    def test_the_default_is_the_fleet_pin_of_the_fips_build(self):
+        default = yaml.safe_load(DEFAULTS.read_text())["oauth2_proxy_surface_upstream_mtls_image"]
+        row = yaml.safe_load(FLEET_PINS.read_text())["components"]["oauth2-proxy-surface-upstream-mtls"]
+        self.assertEqual(row["var"], "oauth2_proxy_surface_upstream_mtls_image")
+        self.assertEqual(row["image_workflow"], ".github/workflows/oauth2-proxy-fips-image.yml")
+        self.assertTrue(row["opt_in"])
+        self.assertEqual(default, row["fleet"].replace("{{ ghcr_org }}", "usareur-af"))
+        self.assertRegex(default, r"^ghcr\.io/usareur-af/goat-oauth2-proxy-fips:sha-[0-9a-f]{7}@sha256:[0-9a-f]{64}$")
+        self.assertTrue(row["source_commit"].startswith(default.split(":sha-")[1][:7]))
+
+    def test_the_ledger_records_the_image_the_container_runs(self):
+        dep = yaml.safe_load(META.read_text())["dependencies"][0]["vars"]
+        self.assertEqual(dep["rollback_ref"], RUN_IMAGE)
+        promote = next(t for t in yaml.safe_load(TASKS.read_text())
+                       if t.get("name", "").startswith("oauth2-proxy-surface | record deploy convergence"))
+        self.assertEqual(promote["vars"]["rollback_ref"], RUN_IMAGE)
+        compose = COMPOSE.read_text()
+        self.assertIn('image: "%s"' % RUN_IMAGE, compose)
 
 
 if __name__ == "__main__":

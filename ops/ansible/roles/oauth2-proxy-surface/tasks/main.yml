@@ -377,4 +377,4 @@
     tasks_from: promote
   vars:
     rollback_component: "oauth2-proxy-surface"
-    rollback_ref: "{{ oauth2_proxy_surface_image }}"
+    rollback_ref: "{{ oauth2_proxy_surface_upstream_mtls_image if oauth2_proxy_surface_upstream_mtls | bool else oauth2_proxy_surface_image }}"
