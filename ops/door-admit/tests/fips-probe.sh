@@ -12,9 +12,10 @@
 #      answers "ok" on the loopback health listener.
 #   2. The listener, from a client in FIPS mode (tests/probeclient, built with
 #      GOFIPS140 and run under fips140=only): TLS 1.3 with a SPIFFE client
-#      certificate, the group negotiated (SecP256r1MLKEM768 when offered without
-#      X25519MLKEM768, X25519MLKEM768 for Go's default list, P-256 alone), and the
-#      refusals (X25519 alone, TLS 1.2, no client certificate, a SPIFFE ID not allowed).
+#      certificate, the group negotiated (SecP256r1MLKEM768 when offered first and
+#      for Go's default list after a retry, P-256 alone, P-384 alone), and the
+#      refusals (X25519MLKEM768 alone, X25519 alone, TLS 1.2, no client certificate,
+#      a SPIFFE ID not allowed).
 #
 # Needs: docker. Runs on bash 3.2. Exit 0 when every check passes.
 set -euo pipefail

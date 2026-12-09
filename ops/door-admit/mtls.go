@@ -13,13 +13,14 @@ import (
 	"slices"
 )
 
-// Key-exchange groups (ADR 1305 decision 5, step 1). The listener prefers
-// SecP256r1MLKEM768 (ECDH P-256 with ML-KEM-768, inside the Go Cryptographic
-// Module) and still accepts X25519MLKEM768 and P-256; X25519 alone is not
-// approved. Dropping X25519MLKEM768 and P-256 is step 3, once every client offers
-// SecP256r1MLKEM768 first. The client side offers SecP256r1MLKEM768, then P-256.
+// Key-exchange groups (ADR 1305 decision 1): a mutual-TLS hop that claims FIPS
+// neither offers nor accepts X25519MLKEM768 or X25519, which the Go Cryptographic
+// Module does not approve. The listener accepts SecP256r1MLKEM768 (ECDH P-256
+// with ML-KEM-768), then P-256 and P-384; a client that offers X25519MLKEM768
+// first is asked again (HelloRetryRequest) for one of these. The client side
+// offers SecP256r1MLKEM768, then P-256.
 var (
-	serverGroups = []tls.CurveID{tls.SecP256r1MLKEM768, tls.X25519MLKEM768, tls.CurveP256}
+	serverGroups = []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256, tls.CurveP384}
 	clientGroups = []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256}
 )
 

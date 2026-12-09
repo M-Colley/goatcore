@@ -142,8 +142,10 @@ func dial(addr, dir string) int {
 	}
 
 	accepted("SecP256r1MLKEM768 offered first, without X25519MLKEM768", conf(client, []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256}), tls.SecP256r1MLKEM768)
-	accepted("Go's default list ends on X25519MLKEM768 (accepted until ADR 1305 d5 step 3)", conf(client, nil), tls.X25519MLKEM768)
+	accepted("Go's default list (X25519MLKEM768 first) ends on SecP256r1MLKEM768 after a retry", conf(client, nil), tls.SecP256r1MLKEM768)
 	accepted("P-256 alone", conf(client, []tls.CurveID{tls.CurveP256}), tls.CurveP256)
+	accepted("P-384 alone", conf(client, []tls.CurveID{tls.CurveP384}), tls.CurveP384)
+	refused("X25519MLKEM768 alone", conf(client, []tls.CurveID{tls.X25519MLKEM768}))
 	refused("X25519 alone", conf(client, []tls.CurveID{tls.X25519}))
 	refused("TLS 1.2", func() *tls.Config { c := conf(client, nil); c.MaxVersion = tls.VersionTLS12; return c }())
 	refused("no client certificate", conf(nil, nil))

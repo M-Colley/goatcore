@@ -143,19 +143,23 @@ func TestMutualTLSListener(t *testing.T) {
 		t.Errorf("the decision line records TLS: %s", log.String())
 	}
 
-	// Go's default list (X25519MLKEM768 first) is still accepted at step 1.
-	if resp, _, err := get(t, addr, oauth2proxy.clientTLS(t, nil)); err != nil || resp.TLS.CurveID != tls.X25519MLKEM768 {
+	// Go's default list offers X25519MLKEM768 first; the listener asks again and
+	// the handshake ends on SecP256r1MLKEM768.
+	if resp, _, err := get(t, addr, oauth2proxy.clientTLS(t, nil)); err != nil || resp.TLS.CurveID != tls.SecP256r1MLKEM768 {
 		t.Errorf("Go's default groups: %v %v", err, resp)
 	}
-	// P-256 alone: accepted.
-	if resp, _, err := get(t, addr, oauth2proxy.clientTLS(t, []tls.CurveID{tls.CurveP256})); err != nil || resp.TLS.CurveID != tls.CurveP256 {
-		t.Errorf("P-256: %v", err)
+	// P-256 alone and P-384 alone: accepted.
+	for _, g := range []tls.CurveID{tls.CurveP256, tls.CurveP384} {
+		if resp, _, err := get(t, addr, oauth2proxy.clientTLS(t, []tls.CurveID{g})); err != nil || resp.TLS.CurveID != g {
+			t.Errorf("%v alone: %v", g, err)
+		}
 	}
-	if got := up.take(); len(got) != 2 {
-		t.Errorf("the two accepted handshakes forwarded %d requests", len(got))
+	if got := up.take(); len(got) != 3 {
+		t.Errorf("the three accepted handshakes forwarded %d requests", len(got))
 	}
 
 	refusals := map[string]*tls.Config{
+		"X25519MLKEM768 alone":  oauth2proxy.clientTLS(t, []tls.CurveID{tls.X25519MLKEM768}),
 		"X25519 alone":          oauth2proxy.clientTLS(t, []tls.CurveID{tls.X25519}),
 		"another SPIFFE ID":     ca.issue(t, t.TempDir(), td+"oauth2-proxy-ext-other", "x").clientTLS(t, nil),
 		"no client certificate": func() *tls.Config { c := oauth2proxy.clientTLS(t, nil); c.Certificates = nil; return c }(),
