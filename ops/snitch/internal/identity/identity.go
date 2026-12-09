@@ -41,7 +41,10 @@ func NewManager(masterKey []byte) (*Manager, error) {
 	if err != nil {
 		return nil, fmt.Errorf("aes cipher: %w", err)
 	}
-	m.gcm, err = cipher.NewGCM(block)
+	// The nonce is drawn inside the module (approved under fips140=only). The sealed form,
+	// nonce||ciphertext||tag with a 12-byte nonce, is the one Encrypt wrote before, so stored
+	// values still open.
+	m.gcm, err = cipher.NewGCMWithRandomNonce(block)
 	if err != nil {
 		return nil, fmt.Errorf("gcm: %w", err)
 	}
@@ -72,22 +75,17 @@ func (m *Manager) Tokenize(peerID string) string {
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
-// Encrypt encrypts plaintext with AES-256-GCM. Returns nonce||ciphertext.
+// Encrypt encrypts plaintext with AES-256-GCM and a random nonce. Returns nonce||ciphertext.
 func (m *Manager) Encrypt(plaintext string) ([]byte, error) {
-	nonce := make([]byte, m.gcm.NonceSize())
-	if _, err := io.ReadFull(rand.Reader, nonce); err != nil {
-		return nil, err
-	}
-	return m.gcm.Seal(nonce, nonce, []byte(plaintext), nil), nil
+	return m.gcm.Seal(nil, nil, []byte(plaintext), nil), nil
 }
 
 // Decrypt decrypts ciphertext produced by Encrypt.
 func (m *Manager) Decrypt(ciphertext []byte) (string, error) {
-	ns := m.gcm.NonceSize()
-	if len(ciphertext) < ns {
+	if len(ciphertext) < m.gcm.Overhead() {
 		return "", fmt.Errorf("ciphertext too short")
 	}
-	plain, err := m.gcm.Open(nil, ciphertext[:ns], ciphertext[ns:], nil)
+	plain, err := m.gcm.Open(nil, nil, ciphertext, nil)
 	if err != nil {
 		return "", err
 	}

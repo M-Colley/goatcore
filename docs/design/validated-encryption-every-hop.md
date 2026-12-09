@@ -91,7 +91,16 @@ Key exchange, ADR 1305 decision 5, step 1: the exporter's client list is unchang
 
 `tests/probe.sh` runs the binary itself with an Ed25519 key made by openssl, as the role makes it, and a stand-in collector (`ops/goat-pod-api/tests/tlsprobe`, and openssl `s_server` for the refusals), in job `fips-probe` of `time-hygiene.yml`. Against the same program at `9198f03c6d`, before it ran on the module, built without `GOFIPS140`, it fails exactly the 7 checks listed in `tests/negative-control.txt`. Not yet deployed: a host moves when the role next installs a build of this source. State: built with `GOFIPS140`, module measured; the OTLP client hop is measured.
 
-Next, in this order, each designed: the row 10 programs `ops/snitch`, `ops/relay-probe` and `ops/signal-federation-probe`.
+**snitch** (`ops/snitch`, the mesh health collector and the probe each peer runs). The image build (`Dockerfile`) sets `GOFIPS140=v1.0.0-c2097c7c` for the collector and the six probe binaries it serves for download, and the release builds in `snitch.yml` set it for the published binaries and check each carries it. `cmd/snitch/fips.go` sets `fips140=only`; every command refuses to start when the module is not in FIPS mode and logs the module's state when it starts. The identity store seals peer names and addresses with AES-256-GCM through `cipher.NewGCMWithRandomNonce`, which draws the nonce inside the module; the sealed form (nonce, ciphertext, tag) is unchanged, so values stored before still open (`internal/identity/identity_test.go`). The probe checks the module and the collector hop:
+
+- **Served: the collector** (`snitch serve`), plain HTTP until row 10; the probe prints its served-hop checks as not applicable.
+- **Client: the probe reporting to the collector** (`--collector`, `SNITCH_COLLECTOR`). An `https://` collector dials TLS and verifies the collector against the system trust store, with the probe key as a bearer token and no client certificate. An `http://` collector dials plain HTTP, so the client-hop checks hold for `https://` collectors only.
+
+Key exchange, ADR 1305 decision 5, step 1: the probe's client list is unchanged. It ends on X25519MLKEM768 against a collector using Go's defaults and on SecP256r1MLKEM768 against a collector accepting only that group. Step 2, the probe offering SecP256r1MLKEM768 first, is designed, and the probe prints that check as N/A until it changes.
+
+`tests/probe.sh` runs `snitch probe` itself, one heartbeat cycle (`SNITCH_PROBE_DISABLED`), against a stand-in collector (`ops/goat-pod-api/tests/tlsprobe`, and openssl `s_server` for the refusals), in job `fips-probe` of `snitch.yml`. Against the same program at `fe585c7a18`, before it ran on the module, built without `GOFIPS140`, it fails exactly the 7 checks listed in `tests/negative-control.txt`. Not yet deployed: the collector moves when its image is next built from this source, and a peer when it next downloads the probe. State: built with `GOFIPS140`, module measured; the collector client hop is measured.
+
+Next, in this order, each designed: the row 10 programs `ops/relay-probe` and `ops/signal-federation-probe`.
 
 ## 2. The probe every row carries
 

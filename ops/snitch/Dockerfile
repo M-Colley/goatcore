@@ -7,6 +7,9 @@
 # all targets — pure Go, no native deps.
 FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS build
 WORKDIR /src
+# The Go Cryptographic Module v1.0.0 (CMVP certificate 5247), for the server and the six
+# probe binaries; cmd/snitch/fips.go sets fips140=only.
+ENV GOFIPS140=v1.0.0-c2097c7c
 COPY go.mod go.sum ./
 RUN go mod download
 COPY cmd/ cmd/

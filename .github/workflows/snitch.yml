@@ -43,6 +43,8 @@ on:
       - 'ops/snitch/internal/**'
       - 'ops/snitch/go.mod'
       - 'ops/snitch/go.sum'
+      - 'ops/snitch/tests/**'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
       - '.golangci.yml'
       - '.github/workflows/snitch.yml'
     tags:
@@ -53,6 +55,8 @@ on:
       - 'ops/snitch/internal/**'
       - 'ops/snitch/go.mod'
       - 'ops/snitch/go.sum'
+      - 'ops/snitch/tests/**'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
       - '.golangci.yml'
       - '.github/workflows/snitch.yml'
   schedule:
@@ -143,6 +147,8 @@ jobs:
         working-directory: ops/snitch
     env:
       CGO_ENABLED: "0"
+      # The Go Cryptographic Module v1.0.0 (CMVP certificate 5247); cmd/snitch/fips.go sets fips140=only.
+      GOFIPS140: v1.0.0-c2097c7c
       GOOS: ${{ matrix.target.goos }}
       GOARCH: ${{ matrix.target.goarch }}
     steps:
@@ -163,6 +169,12 @@ jobs:
         run: go vet ./...
       - name: go build (cross-compile to ${{ matrix.target.goos }}/${{ matrix.target.goarch }})
         run: go build -trimpath -ldflags="-s -w" -o "${{ steps.outname.outputs.binary }}" ./cmd/snitch
+      - name: The binary carries the module
+        run: |
+          set -euo pipefail
+          go version -m "${{ steps.outname.outputs.binary }}" | tee /tmp/buildinfo
+          grep -qx "	build	GOFIPS140=$GOFIPS140" /tmp/buildinfo
+          grep -E '^	build	DefaultGODEBUG=' /tmp/buildinfo | grep -qE '(=|,)fips140=only(,|$)'
       - name: go test -c (verify per-target test compile)
         # Build-tag-split per-OS files have per-target test files (e.g.
         # dialer_log_other_test.go is !linux); compiling the test binary
@@ -197,6 +209,50 @@ jobs:
             echo "- SHA-256: \`${{ steps.sha.outputs.sha256 }}\`"
             echo "- Trimpath + stripped (\`-s -w\`)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+  fips-probe:
+    # tests/probe.sh against snitch built as the image builds it (GOFIPS140), then against the
+    # same program at fe585c7a18, before it ran on the module, built without GOFIPS140: that
+    # negative control must fail exactly the checks in tests/negative-control.txt.
+    name: FIPS probe (collector client hop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ops/snitch
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: ops/snitch/go.sum
+      - name: Build as the image does
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
+        run: go build -o /tmp/snitch ./cmd/snitch
+      - name: Probe
+        run: bash tests/probe.sh /tmp/snitch
+      - name: Negative control, the program before the module (fe585c7a18)
+        env:
+          BEFORE: fe585c7a18b2ee9e0e8feafadab0932a86c50f43
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p /tmp/before
+          git -C "$GITHUB_WORKSPACE" archive "$BEFORE" ops/snitch | tar -x -C /tmp/before
+          ( cd /tmp/before/ops/snitch && go build -o /tmp/snitch-before ./cmd/snitch )
+          set +e
+          bash tests/probe.sh /tmp/snitch-before | tee /tmp/negative.out
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence: everything from the first " (".
+          sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ (.*$//' > /tmp/negative.fails
+          diff -u tests/negative-control.txt /tmp/negative.fails
 
   checksums:
     name: aggregate SHA256SUMS

@@ -43,6 +43,14 @@ func main() {
 		cmd = "satlink-probe"
 	}
 
+	if cmd != "help" && cmd != "-h" && cmd != "--help" {
+		if err := fipsCheck(); err != nil {
+			log.Printf("refusing to start: %v", err)
+			os.Exit(2)
+		}
+		log.Print(fipsState())
+	}
+
 	switch cmd {
 	case "serve":
 		cmdServe(os.Args[2:])
