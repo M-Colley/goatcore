@@ -72,7 +72,7 @@ assemble() {   # -> $S/t
   git clone -q "$S/core" "$S/t"
   git -C "$S/t" -c advice.detachedHead=false checkout -q "$CORE"
   (cd "$S/ov" && git ls-files) | while IFS= read -r f; do
-    case "$f" in assemble.sh|README.md) continue ;; esac
+    case "$f" in assemble.sh|README.md|.github/dependabot.yml) continue ;; esac
     mkdir -p "$S/t/$(dirname "$f")"; cp -p "$S/ov/$f" "$S/t/$f"
   done
   printf 'goatcore_ref=%s\noverlay_commit=%s\noverlay_path=%s\n' "$CORE" "$(git -C "$S/ov" rev-parse HEAD)" "$S/ov" > "$S/t/.goat-assembled"
@@ -181,7 +181,7 @@ assemble_stuff() {   # <goatstuff commit> -> $S/t: goatcore, then goatstuff's op
     mkdir -p "$S/t/$(dirname "$f")"; cp -p "$S/st/$f" "$S/t/$f"
   done
   (cd "$S/ov" && git ls-files) | while IFS= read -r f; do
-    case "$f" in assemble.sh|README.md) continue ;; esac
+    case "$f" in assemble.sh|README.md|.github/dependabot.yml) continue ;; esac
     mkdir -p "$S/t/$(dirname "$f")"; cp -p "$S/ov/$f" "$S/t/$f"
   done
   printf 'goatcore_ref=%s\noverlay_commit=%s\ngoatstuff_ref=%s\noverlay_path=%s\ngoatstuff_path=%s\n' \

@@ -103,10 +103,13 @@ import tempfile
 
 MARKER = ".goat-assembled"
 # What the overlay's assemble step does not copy (it is not part of the tree).
-NOT_COPIED = {"assemble.sh", "README.md"}
+# .github/dependabot.yml configures the overlay repository's own Dependabot;
+# the tree keeps goatcore's.
+NOT_COPIED = {"assemble.sh", "README.md", ".github/dependabot.yml"}
 # Overlay paths that change no deploy: an overlay commit touching only these does
 # not make an assembled tree stale.
-NOT_DEPLOYED = [":(exclude)docs", ":(exclude)README.md", ":(exclude)assemble.sh"]
+NOT_DEPLOYED = [":(exclude)docs", ":(exclude)README.md", ":(exclude)assemble.sh",
+                ":(exclude).github/dependabot.yml"]
 # Where a goatcore file edited inside the assembled tree changes a deploy.
 CORE_DEPLOYED = ["ops", "goatcore.ref"]
 # Files a stand-up phase writes into the tree it runs from. A resume after that
