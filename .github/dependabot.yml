@@ -31,6 +31,7 @@ updates:
       - /ops/federation-e2e/host
       - /ops/mgmt-host-bootstrap
       - /ops/netbird
+      - /ops/netbird-relay-fips
       - /ops/oauth2-proxy-fips
       - /ops/onboard-runner
       - /ops/ory-fips

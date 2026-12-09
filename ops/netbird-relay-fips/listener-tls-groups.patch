@@ -1,0 +1,23 @@
+diff --git a/relay/cmd/root.go b/relay/cmd/root.go
+index f2010ab..b298619 100644
+--- a/relay/cmd/root.go
++++ b/relay/cmd/root.go
+@@ -190,6 +190,18 @@ func execute(cmd *cobra.Command, args []string) error {
+ 		log.Debugf("failed to setup TLS config: %s", err)
+ 		return fmt.Errorf("failed to setup TLS config: %s", err)
+ 	}
++	if tlsConfig != nil {
++		// goat: the groups this listener accepts (ADR 1305 decision 1). The QUIC
++		// listener clones this config, so it takes the same list. Go 1.26 applies
++		// its own preference order: a client listing SecP256r1MLKEM768 ends on it,
++		// and a client with no SecP256r1MLKEM768 ends on P-256 or P-384.
++		// X25519MLKEM768 and X25519 are left out.
++		tlsConfig.CurvePreferences = []tls.CurveID{
++			tls.SecP256r1MLKEM768,
++			tls.CurveP256,
++			tls.CurveP384,
++		}
++	}
+ 	srvListenerCfg.TLSConfig = tlsConfig
+ 
+ 	// Create STUN listeners early to fail fast
