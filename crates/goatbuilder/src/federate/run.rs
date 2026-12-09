@@ -476,11 +476,11 @@ impl Run {
                 {
                     break;
                 }
-                let done = state.phases.get(&p.n).is_some_and(|r| {
-                    r.outcome == Outcome::Passed
-                        && r.inputs == Self::inputs(&paths, p)
-                        && r.outputs == Self::outputs(&paths, p.n)
-                });
+                let done = state.passed_unchanged(
+                    p.n,
+                    || Self::inputs(&paths, p),
+                    || Self::outputs(&paths, p.n),
+                );
                 if !done {
                     break;
                 }

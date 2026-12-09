@@ -570,6 +570,21 @@ impl State {
         );
     }
 
+    /// Whether a resumed run may skip `phase`: its last record passed, and
+    /// what it read and what it left, measured again now, are what it
+    /// recorded. The digests are taken only when the record passed. The
+    /// journal never decides a phase is done on its record alone.
+    pub fn passed_unchanged(
+        &self,
+        phase: u32,
+        inputs: impl FnOnce() -> String,
+        outputs: impl FnOnce() -> String,
+    ) -> bool {
+        self.phases.get(&phase).is_some_and(|r| {
+            r.outcome == Outcome::Passed && r.inputs == inputs() && r.outputs == outputs()
+        })
+    }
+
     pub fn confirmed(&self, kind: &str, phase: u32, bound_to: &str) -> Option<&Confirmation> {
         self.confirmations
             .iter()
@@ -955,5 +970,303 @@ mod tests {
         let a = outputs_of(std::slice::from_ref(&dir));
         std::fs::set_permissions(&key, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert_ne!(a, outputs_of(std::slice::from_ref(&dir)));
+    }
+}
+
+/// Model-based property test of the run journal (ADR 1314 decision 7,
+/// docs/design/fuzzing-and-property-tests.md). Random sequences of the
+/// journal's operations run against the real `State` and a small reference
+/// model; after every step the journal must agree with the model:
+///
+/// - each phase holds its last record, and its attempt count is the number of
+///   records made for it;
+/// - a resumed run may skip a phase (`passed_unchanged`) only when that last
+///   record passed with the same input and output digests;
+/// - one confirmation is in force per kind and phase, the newest;
+/// - an owned resource is listed once, with its latest status;
+/// - every logged event is kept in order, and a save keeps the newest 1000;
+/// - run ids are unique, and a closed run carries its outcome;
+/// - a saved journal reads back as written, and a save never writes the
+///   journal in place: a second name for the old journal keeps its bytes;
+/// - a write killed before its rename leaves the previous journal readable,
+///   and `sweep_stale_temp` removes only what such writes leave.
+#[cfg(test)]
+mod model {
+    use super::*;
+    use proptest::prelude::*;
+
+    const PHASES: u32 = 5;
+    const DIGESTS: [&str; 3] = ["sha256:a", "sha256:b", ""];
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        OpenRun,
+        CloseRun { run: usize, passed: bool },
+        Log { run: usize, phase: u32, event: u8 },
+        Burst { run: usize, n: usize },
+        Record { run: usize, phase: u32, outcome: u8, inputs: usize, outputs: usize },
+        Confirm { run: usize, phase: u32, kind: u8, bound: u8, migration: bool },
+        Own { run: usize, kind: u8, value: u8, status: u8 },
+        Save,
+        KilledWrite { pid: u32, bytes: Vec<u8> },
+        Sweep,
+        Reload,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            3 => Just(Op::OpenRun),
+            2 => (any::<usize>(), any::<bool>()).prop_map(|(run, passed)| Op::CloseRun { run, passed }),
+            3 => (any::<usize>(), 0..PHASES, 0u8..3).prop_map(|(run, phase, event)| Op::Log { run, phase, event }),
+            1 => (any::<usize>(), 900usize..1100).prop_map(|(run, n)| Op::Burst { run, n }),
+            6 => (any::<usize>(), 0..PHASES, 0u8..4, 0..DIGESTS.len(), 0..DIGESTS.len()).prop_map(
+                |(run, phase, outcome, inputs, outputs)| Op::Record { run, phase, outcome, inputs, outputs }
+            ),
+            3 => (any::<usize>(), 0..PHASES, 0u8..2, 0u8..2, any::<bool>()).prop_map(
+                |(run, phase, kind, bound, migration)| Op::Confirm { run, phase, kind, bound, migration }
+            ),
+            3 => (any::<usize>(), 0u8..2, 0u8..2, 0u8..3).prop_map(|(run, kind, value, status)| Op::Own {
+                run,
+                kind,
+                value,
+                status
+            }),
+            3 => Just(Op::Save),
+            2 => (1u32..99_999, proptest::collection::vec(any::<u8>(), 0..64))
+                .prop_map(|(pid, bytes)| Op::KilledWrite { pid, bytes }),
+            1 => Just(Op::Sweep),
+            1 => Just(Op::Reload),
+        ]
+    }
+
+    fn outcome(n: u8) -> Outcome {
+        match n {
+            0 => Outcome::Passed,
+            1 => Outcome::Failed,
+            2 => Outcome::Stopped,
+            _ => Outcome::Later("deferred".into()),
+        }
+    }
+
+    /// What the journal must hold, kept by hand.
+    #[derive(Debug, Clone, Default)]
+    struct Model {
+        runs: Vec<(String, String)>,
+        /// phase -> (outcome, inputs, outputs, attempts, run)
+        phases: BTreeMap<u32, (Outcome, String, String, u32, String)>,
+        /// (kind, phase, how, bound_to, run), one per kind and phase
+        confirmations: Vec<(String, u32, String, String, String)>,
+        /// (kind, scope, value, status, run), one per kind, scope and value
+        owned: Vec<(String, String, String, String, String)>,
+        /// (run, phase, event)
+        attempts: Vec<(String, u32, String)>,
+    }
+
+    impl Model {
+        fn run(&self, i: usize) -> String {
+            if self.runs.is_empty() {
+                "no-run".into()
+            } else {
+                self.runs[i % self.runs.len()].0.clone()
+            }
+        }
+
+        fn log(&mut self, run: &str, phase: u32, event: &str) {
+            self.attempts.push((run.into(), phase, event.into()));
+        }
+    }
+
+    fn agree(s: &State, m: &Model) -> Result<(), TestCaseError> {
+        let ids: Vec<&str> = s.runs.iter().map(|r| r.id.as_str()).collect();
+        let unique: std::collections::BTreeSet<&str> = ids.iter().copied().collect();
+        prop_assert_eq!(unique.len(), ids.len(), "run ids repeat: {:?}", ids);
+        let runs: Vec<(String, String)> = s.runs.iter().map(|r| (r.id.clone(), r.outcome.clone())).collect();
+        prop_assert_eq!(&runs, &m.runs);
+        let phases: BTreeMap<u32, (Outcome, String, String, u32, String)> = s
+            .phases
+            .iter()
+            .map(|(k, r)| (*k, (r.outcome.clone(), r.inputs.clone(), r.outputs.clone(), r.attempts, r.run.clone())))
+            .collect();
+        prop_assert_eq!(&phases, &m.phases);
+        let confirmations: Vec<(String, u32, String, String, String)> = s
+            .confirmations
+            .iter()
+            .map(|c| (c.kind.clone(), c.phase, c.how.clone(), c.bound_to.clone(), c.run.clone()))
+            .collect();
+        prop_assert_eq!(&confirmations, &m.confirmations);
+        for (kind, phase, _, bound, _) in &m.confirmations {
+            prop_assert!(s.confirmed(kind, *phase, bound).is_some());
+            prop_assert!(s.confirmed(kind, *phase, "sha256:never").is_none());
+        }
+        let owned: Vec<(String, String, String, String, String)> = s
+            .owned
+            .iter()
+            .map(|o| (o.kind.clone(), o.scope.clone(), o.value.clone(), o.status.clone(), o.run.clone()))
+            .collect();
+        prop_assert_eq!(&owned, &m.owned);
+        let attempts: Vec<(String, u32, String)> =
+            s.attempts.iter().map(|a| (a.run.clone(), a.phase, a.event.clone())).collect();
+        prop_assert_eq!(&attempts, &m.attempts);
+        for phase in 0..PHASES {
+            for i in DIGESTS {
+                for o in DIGESTS {
+                    let want = m.phases.get(&phase).is_some_and(|(out, ri, ro, _, _)| {
+                        *out == Outcome::Passed && ri == i && ro == o
+                    });
+                    prop_assert_eq!(
+                        s.passed_unchanged(phase, || i.to_string(), || o.to_string()),
+                        want,
+                        "phase {} inputs {:?} outputs {:?}",
+                        phase,
+                        i,
+                        o
+                    );
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn temps(work: &Path) -> Vec<String> {
+        let mut v: Vec<String> = std::fs::read_dir(work)
+            .unwrap()
+            .flatten()
+            .filter_map(|e| e.file_name().into_string().ok())
+            .filter(|n| is_temp(n))
+            .collect();
+        v.sort();
+        v
+    }
+
+    proptest! {
+        #[test]
+        fn the_journal_agrees_with_its_model_after_every_step(ops in proptest::collection::vec(op(), 1..40)) {
+            let d = tempfile::tempdir().unwrap();
+            let work = d.path();
+            let mut s = State::new("xab");
+            let mut m = Model::default();
+            // The journal and the model as last saved; None before the first save.
+            let mut saved: Option<(serde_json::Value, Model)> = None;
+            for op in ops {
+                match op {
+                    Op::OpenRun => {
+                        let id = s.open_run("federate", 1, 99, false, "");
+                        m.runs.push((id, String::new()));
+                    }
+                    Op::CloseRun { run, passed } => {
+                        let id = m.run(run);
+                        let word = if passed { "passed" } else { "failed" };
+                        s.close_run(&id, word);
+                        if let Some(r) = m.runs.iter_mut().find(|r| r.0 == id) {
+                            r.1 = word.into();
+                        }
+                    }
+                    Op::Log { run, phase, event } => {
+                        let id = m.run(run);
+                        let ev = ["start", "skipped", "note"][event as usize];
+                        s.log(&id, phase, ev, "");
+                        m.log(&id, phase, ev);
+                    }
+                    Op::Burst { run, n } => {
+                        let id = m.run(run);
+                        for _ in 0..n {
+                            s.log(&id, 0, "note", "");
+                            m.log(&id, 0, "note");
+                        }
+                    }
+                    Op::Record { run, phase, outcome: o, inputs, outputs } => {
+                        let id = m.run(run);
+                        let o = outcome(o);
+                        let (i, out) = (DIGESTS[inputs].to_string(), DIGESTS[outputs].to_string());
+                        s.record(&id, phase, o.clone(), i.clone(), out.clone(), "");
+                        m.log(&id, phase, o.word());
+                        let attempts = m.phases.get(&phase).map(|r| r.3).unwrap_or(0) + 1;
+                        m.phases.insert(phase, (o, i, out, attempts, id));
+                    }
+                    Op::Confirm { run, phase, kind, bound, migration } => {
+                        let id = m.run(run);
+                        let kind = ["operator-step", "partner-package"][kind as usize].to_string();
+                        let bound = ["sha256:i", "sha256:j"][bound as usize].to_string();
+                        let how = if migration {
+                            s.record_migration(&id, phase, &kind, &bound, BTreeMap::new());
+                            m.log(&id, phase, "migrated");
+                            "migration"
+                        } else {
+                            s.confirm(&id, phase, &kind, "flag", &bound, BTreeMap::new());
+                            m.log(&id, phase, "confirmed");
+                            "flag"
+                        };
+                        m.confirmations.retain(|c| !(c.0 == kind && c.1 == phase));
+                        m.confirmations.push((kind, phase, how.into(), bound, id));
+                    }
+                    Op::Own { run, kind, value, status } => {
+                        let id = m.run(run);
+                        let kind = ["udp-port", "dns-name"][kind as usize].to_string();
+                        let value = ["51821", "51822"][value as usize].to_string();
+                        let status = ["claimed", "in-use", "released"][status as usize].to_string();
+                        s.own(&id, &kind, "xab_edge", &value, &status);
+                        m.log(&id, 0, &status);
+                        match m.owned.iter_mut().find(|o| o.0 == kind && o.1 == "xab_edge" && o.2 == value) {
+                            Some(o) => {
+                                o.3 = status;
+                                o.4 = id;
+                            }
+                            None => m.owned.push((kind, "xab_edge".into(), value, status, id)),
+                        }
+                    }
+                    Op::Save => {
+                        let stray = temps(work);
+                        // A second name for the journal on disk: a save that
+                        // renames a new file over it leaves these bytes; one
+                        // that writes the journal in place changes them.
+                        let held = work.join(".held-journal");
+                        let before = std::fs::read(State::path(work)).ok();
+                        if before.is_some() {
+                            std::fs::hard_link(State::path(work), &held).unwrap();
+                        }
+                        s.save(work).unwrap();
+                        if let Some(before) = before {
+                            prop_assert_eq!(std::fs::read(&held).unwrap(), before, "the save wrote the journal in place, not by rename");
+                            std::fs::remove_file(&held).unwrap();
+                        }
+                        if m.attempts.len() > ATTEMPTS_MAX {
+                            let drop = m.attempts.len() - ATTEMPTS_MAX;
+                            m.attempts.drain(..drop);
+                        }
+                        prop_assert!(s.attempts.len() <= ATTEMPTS_MAX);
+                        let back = State::load(work, "xab").unwrap();
+                        let written = serde_json::to_value(&s).unwrap();
+                        prop_assert_eq!(&serde_json::to_value(&back).unwrap(), &written);
+                        // A save leaves no temporary file of its own; what killed
+                        // writes left stays until a sweep.
+                        let own = temp_name(std::process::id());
+                        prop_assert_eq!(temps(work), stray.into_iter().filter(|n| *n != own).collect::<Vec<_>>());
+                        saved = Some((written, m.clone()));
+                    }
+                    Op::KilledWrite { pid, bytes } => {
+                        // A save killed between writing its temporary file and
+                        // the rename: the bytes are any part of a journal.
+                        std::fs::write(work.join(temp_name(pid)), &bytes).unwrap();
+                        let read = State::read(work).unwrap().map(|j| serde_json::to_value(&j).unwrap());
+                        prop_assert_eq!(read, saved.as_ref().map(|(v, _)| v.clone()));
+                    }
+                    Op::Sweep => {
+                        let before = temps(work);
+                        let journal = std::fs::read(State::path(work)).ok();
+                        let removed = sweep_stale_temp(work).unwrap();
+                        prop_assert_eq!(removed, before);
+                        prop_assert!(temps(work).is_empty());
+                        prop_assert_eq!(std::fs::read(State::path(work)).ok(), journal);
+                    }
+                    Op::Reload => {
+                        // A new run reads the journal from disk: what was not
+                        // saved is gone.
+                        s = State::load(work, "xab").unwrap();
+                        m = saved.as_ref().map(|(_, sm)| sm.clone()).unwrap_or_default();
+                    }
+                }
+                agree(&s, &m)?;
+            }
+        }
     }
 }

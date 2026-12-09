@@ -25,7 +25,7 @@
 | fleet pins reader | `crates/goatbuilder/src/pins.rs` (`read_yaml`, `load_table`) | the operator's repository (robustness) | cargo-fuzz | not built |
 | target type reader | `crates/goatbuilder/src/targets.rs` | the operator's repository and its overlay (robustness) | cargo-fuzz | not built |
 | release file pin reader | `crates/goatbuilder/src/release_file.rs` (`Pin::parse`) | the operator's repository (robustness) | cargo-fuzz | not built |
-| federation run journal | `crates/goatbuilder/src/federate/state.rs` (`<work>/state.json`) | state machine | proptest, model-based | not built |
+| federation run journal | `crates/goatbuilder/src/federate/state.rs` (`<work>/state.json`) | state machine | proptest, model-based | built: `model::the_journal_agrees_with_its_model_after_every_step` in `state.rs`; the resume rule it checks is `State::passed_unchanged`, which `federate/run.rs` calls |
 | federation key rotations | `crates/goatbuilder/src/federate/rotation.rs`, `ca_rotation.rs` | state machine | proptest, model-based | built for `rotation.rs`: `model::the_rotation_records_agree_with_their_model_after_every_step`, which found rotation ids repeating within one second; built for `ca_rotation.rs` and the `ca_stages.rs` stages: `tests::model::the_ca_rotation_record_agrees_with_its_model_after_every_step`, which found the retire and `switch --back` record rules that #2974 enforces |
 
 `goatbuilder` is a binary crate with no library target, so a fuzz crate cannot link its readers. The self-update, release-file, pins and type-file targets each move the text-in part of the reader into a function with no dependence on the rest of the binary, and expose it through a library target; that pull request settles the layout.
@@ -58,7 +58,7 @@ A scheduled job in the private overlay's CI, on throwaway runners, runs each tar
 
 ## Property tests for the state machines
 
-Each test drives the real code with a random sequence of operations, mirrors each operation in a small reference model, and checks the invariants after every step. The invariants are stated in the pull request that adds the test; for the journal they include that a phase is recorded done only after its check passes, and that a run killed between write and rename leaves the previous journal readable (`state.rs`'s write-then-rename). proptest's default of 256 cases runs in pull-request CI; a failing seed is committed in the test's `proptest-regressions` file.
+Each test drives the real code with a random sequence of operations, mirrors each operation in a small reference model, and checks the invariants after every step. The invariants are stated in the test's own documentation. For the journal: each phase holds its last record with its attempt count; a resumed run skips a phase only when that record passed with the same input and output digests (`State::passed_unchanged`); one confirmation is in force per kind and phase; an owned resource is listed once; events are kept in order and a save keeps the newest 1000; run ids are unique; a saved journal reads back as written; and a write killed before its rename leaves the previous journal readable, with `sweep_stale_temp` removing only what such writes leave. proptest's default of 256 cases runs in pull-request CI; a failing seed is committed in the test's `proptest-regressions` file.
 
 ## Running a target yourself
 
