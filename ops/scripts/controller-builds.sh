@@ -30,12 +30,13 @@ esac
 # name | source directory | artifact (relative to the repository) | build command, run in the source directory
 # time-hygiene: the Makefile cross-compiles every command for both host
 # architectures; the ntp-health-agent role copies bin/linux-<arch>/ntp-health-agent.
-# enrollment: the tools the certificate mint and the name snapshot run locally.
+# enrollment: the tools the certificate mint and the name snapshot run locally, built
+# with the Go Cryptographic Module (GOFIPS140; docs/design/validated-encryption-every-hop.md row 8).
 SPEC="time-hygiene|ops/time-hygiene|ops/time-hygiene/bin/linux-amd64/ntp-health-agent|make build
 time-hygiene-arm64|ops/time-hygiene|ops/time-hygiene/bin/linux-arm64/ntp-health-agent|make build
-cert-sign|ops/enrollment|ops/enrollment/bin/cert-sign|go build -o bin/cert-sign ./cmd/cert-sign
-ca-init|ops/enrollment|ops/enrollment/bin/ca-init|go build -o bin/ca-init ./cmd/ca-init
-name-snapshot-sign|ops/enrollment|ops/enrollment/bin/name-snapshot-sign|go build -o bin/name-snapshot-sign ./cmd/name-snapshot-sign"
+cert-sign|ops/enrollment|ops/enrollment/bin/cert-sign|env GOFIPS140=v1.0.0-c2097c7c go build -o bin/cert-sign ./cmd/cert-sign
+ca-init|ops/enrollment|ops/enrollment/bin/ca-init|env GOFIPS140=v1.0.0-c2097c7c go build -o bin/ca-init ./cmd/ca-init
+name-snapshot-sign|ops/enrollment|ops/enrollment/bin/name-snapshot-sign|env GOFIPS140=v1.0.0-c2097c7c go build -o bin/name-snapshot-sign ./cmd/name-snapshot-sign"
 
 stale() {  # stale <source dir> <artifact>: 0 when the artifact is missing or older than a Go source
   [ -f "$REPO/$2" ] || return 0

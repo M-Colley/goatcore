@@ -121,3 +121,56 @@ jobs:
           set -euo pipefail
           go test -v -count=1 -run 'TestFIPS140Issuance|TestSubjectKeyID|TestIssueCert|TestGenerateRootCert|TestLoadRootCert' ./x509ca/ | tee "$RUNNER_TEMP/fips.out"
           grep -q '^--- PASS: TestFIPS140Issuance' "$RUNNER_TEMP/fips.out"
+
+  fips-probe:
+    # tests/probe.sh against the eight binaries built with GOFIPS140, as the build
+    # sites do, then against the same programs at 2e2c95b107, before they ran on
+    # the module, built without GOFIPS140: that negative control must fail exactly
+    # the checks in tests/negative-control.txt.
+    name: FIPS probe (module, X.509 issuance)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ops/enrollment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/apt-failover
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: ops/enrollment/go.sum
+      - name: Install libpcsclite-dev (piv-go cgo dep)
+        timeout-minutes: 8
+        working-directory: ${{ github.workspace }}
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120 update
+          sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq libpcsclite-dev
+      - name: Build the eight binaries with GOFIPS140
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/bin"
+          for c in cmd/*/; do go build -trimpath -o "$RUNNER_TEMP/bin/$(basename "$c")" "./$c"; done
+      - name: Probe
+        run: bash tests/probe.sh "$RUNNER_TEMP/bin" .
+      - name: Negative control, the programs before the module (2e2c95b107)
+        env:
+          BEFORE: 2e2c95b1077f95da476296fc4e9b1039e784467b
+        run: |
+          set -euo pipefail
+          git -C "$GITHUB_WORKSPACE" fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p "$RUNNER_TEMP/before/bin"
+          git -C "$GITHUB_WORKSPACE" archive "$BEFORE" ops/enrollment | tar -x -C "$RUNNER_TEMP/before"
+          ( cd "$RUNNER_TEMP/before/ops/enrollment" && for c in cmd/*/; do go build -o "$RUNNER_TEMP/before/bin/$(basename "$c")" "./$c"; done )
+          set +e
+          bash tests/probe.sh "$RUNNER_TEMP/before/bin" "$RUNNER_TEMP/before/ops/enrollment" | tee "$RUNNER_TEMP/negative.out"
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence: everything from the first " (".
+          sed -n 's/^FAIL  //p' "$RUNNER_TEMP/negative.out" | sed 's/ (.*$//' > "$RUNNER_TEMP/negative.fails"
+          diff -u tests/negative-control.txt "$RUNNER_TEMP/negative.fails"

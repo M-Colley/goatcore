@@ -119,6 +119,8 @@ jobs:
           go-version: 'stable'
           cache-dependency-path: ops/enrollment/go.sum
       - name: Build wg-cp0
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
         run: go build -trimpath -o /tmp/wg-cp0 ./cmd/wg-cp0
       - name: wg-cp0 validate against the committed source-of-truth
         # If the committed JSON ever drifts off-schema (operator
@@ -169,6 +171,8 @@ jobs:
             echo "binary=wg-cp0" >> "$GITHUB_OUTPUT"
           fi
       - name: go build (cross-compile to ${{ matrix.target.goos }}/${{ matrix.target.goarch }})
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
         run: go build -trimpath -ldflags="-s -w" -o "${{ steps.outname.outputs.binary }}" ./cmd/wg-cp0
       - name: Compute artifact sha256
         id: sha

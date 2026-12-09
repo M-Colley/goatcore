@@ -73,6 +73,7 @@ additive-metadata (22R.2, Session C):
 const defaultPath = "ops/enrollment/wg-cp0-bundle-allowlist.json"
 
 func main() {
+	requireFIPS()
 	code := run(os.Args[1:], os.Stdout, os.Stderr)
 	os.Exit(code)
 }

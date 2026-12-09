@@ -63,6 +63,7 @@ const (
 )
 
 func main() {
+	requireFIPS()
 	in := flag.String("in", "", "Path to CBOR-encoded EnrollmentBundle (mode 0600 expected). Required.")
 	caPubPath := flag.String("ca-pubkey", "", "Path to PEM-encoded CA trust anchor. Accepts either the raw SPKI PUBLIC KEY (ops/enrollment/public-keys/<ca-id>.pem) or the X.509 CERTIFICATE (ops/enrollment/ca/dev/root-cert.pem). Required.")
 	outConf := flag.String("out-conf", "", "Output path for rendered wg-cp0.conf (mode 0600). Required.")

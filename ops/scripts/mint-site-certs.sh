@@ -193,7 +193,7 @@ build_enrollment_tool() {
   fi
   [ -z "$missing" ] || die "GB-551 $name is not on PATH, and building it from ops/enrollment/cmd/$name needs what this machine lacks: $missing. Its smart-card library (piv-go) is C code built with go. On Ubuntu: sudo apt install -y build-essential pkg-config libpcsclite-dev (docs/tutorials/00-goatlite.md, On Ubuntu 24.04), then run again"
   echo "$name not on PATH — building from ops/enrollment/cmd/$name" >&2
-  ( cd "$REPO_ROOT/ops/enrollment" && go build -o "$REPO_ROOT/ops/enrollment/bin/$name" "./cmd/$name" ) >&2 || rc=$?
+  ( cd "$REPO_ROOT/ops/enrollment" && GOFIPS140=v1.0.0-c2097c7c go build -o "$REPO_ROOT/ops/enrollment/bin/$name" "./cmd/$name" ) >&2 || rc=$?
   [ "$rc" = 0 ] || die "GB-551 $name is not on PATH, and building it from ops/enrollment/cmd/$name with $(go version 2>/dev/null || echo go) failed (exit $rc; the go output above names the cause; the build needs go ${want:-as ops/enrollment/go.mod names} or newer, a C compiler and, on Linux, pkg-config and libpcsclite-dev)"
   printf '%s' "$REPO_ROOT/ops/enrollment/bin/$name"
 }

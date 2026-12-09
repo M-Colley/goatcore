@@ -2,7 +2,7 @@
 
 > **Anchor:** [ADR 0407 — Internal X.509 CA for service TLS](../adr/0407-internal-x509-ca-for-service-tls.md).
 > Implementation tracker: `../project/implementation-plan.md` Block 22J.
-> Trust root: same Ed25519 key as ADR 0406.
+> Trust root: the offline CA key of ADR 0406, an ECDSA P-256 key (`ops/enrollment/ca/age_ca.go`).
 > First consumer: Block 22 wg-cp0 silent control plane at vega.
 
 This doc concretizes the X.509 issuance machinery and the
@@ -12,7 +12,7 @@ ADR 0407 is the *why*; this is the *how*.
 ## 1. Trust hierarchy at a glance
 
 ```
-Offline-CA Ed25519 root  (age-encrypted file in dev mode; YubiKey-PIV per [ADR 0406])
+Offline-CA ECDSA P-256 root  (age-encrypted file in dev mode; YubiKey-PIV per [ADR 0406])
   │
   ├──► CBOR-bundle signing  (offline-enrollment.md)        — existing
   │
@@ -31,11 +31,11 @@ when-to-add-an-intermediate pivot.
 
 | Artifact | Algorithm | Encoding | Format |
 |---|---|---|---|
-| Root private key | Ed25519 | PKCS8 inside age-encrypted file (dev) or YubiKey-PIV slot 9c (prod future) | unchanged from ADR 0406 |
-| Root public key | Ed25519 | PEM SubjectPublicKeyInfo | available today via `Signer.PublicKey()` |
-| Root self-signed cert | Ed25519 | X.509 v3, PEM | **new — this doc** |
-| Leaf private key | Ed25519 | PKCS8 PEM | new — generated per cert |
-| Leaf cert | Ed25519 | X.509 v3, PEM, signed by root | new |
+| Root private key | ECDSA P-256 | PKCS8 inside age-encrypted file (dev) or YubiKey-PIV slot 9c (prod future) | unchanged from ADR 0406 |
+| Root public key | ECDSA P-256 | PEM SubjectPublicKeyInfo | available today via `Signer.PublicKey()` |
+| Root self-signed cert | ECDSA P-256, signed with ECDSA SHA-256 | X.509 v3, PEM | **new — this doc** |
+| Leaf private key | ECDSA P-256 (x509ca default; Ed25519 when the caller asks for `LeafKeyEd25519`) | PKCS8 PEM | new — generated per cert |
+| Leaf cert | the leaf key's algorithm, signed with ECDSA SHA-256 | X.509 v3, PEM, signed by root | new |
 | Trust anchor for distribution | DER-encoded root cert | binary | embedded in CBOR bundle as `tls_trust_anchor` |
 
 The root cert is technically self-signed (root is its own issuer)
@@ -115,7 +115,7 @@ type Issued struct {
 
 Implementation notes:
 
-- The Ed25519 leaf keypair is generated **inside `IssueCert`** so
+- The leaf keypair (ECDSA P-256 by default, Ed25519 for `LeafKeyEd25519`) is generated **inside `IssueCert`** so
   the leaf private key never crosses a process boundary. Caller
   receives PEM bytes and writes them under their own custody.
 - SAN parsing: `net.ParseIP()` first → if nil, treat as DNS name.
@@ -157,7 +157,7 @@ CLI before exit. Audit-log line written before exit.
 ca-init --mode dev --out ops/enrollment/ca/dev/ca.key.age ...
 ```
 
-today produces an age-encrypted Ed25519 *key* but no X.509 cert.
+today produces an age-encrypted ECDSA P-256 *key* but no X.509 cert.
 We extend `ca-init` with a `--gen-root-cert <path>` flag that
 generates a self-signed X.509 v3 root cert from the just-created
 key, validity 10 years, written to the given path. Existing
@@ -350,7 +350,7 @@ alongside it. Where no CA is declared the sidecar gets neither.
 ### 7.1 First-time CA setup (one-time per environment)
 
 ```
-# 1. Generate Ed25519 root key (existing, dev mode)
+# 1. Generate the ECDSA P-256 root key (dev mode)
 ca-init --mode dev \
   --out ops/enrollment/ca/dev/ca.key.age \
   --recipients "$AGE_PUB,$AGE_BREAK_GLASS_PUB" \

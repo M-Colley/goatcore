@@ -126,7 +126,7 @@
 # DEPENDENCIES
 #
 #   - bundle-create binary at ops/enrollment/cmd/bundle-create/
-#     (built locally via `cd ops/enrollment && go build ./cmd/bundle-create`).
+#     (built locally via `cd ops/enrollment && GOFIPS140=v1.0.0-c2097c7c go build ./cmd/bundle-create`).
 #   - wg-cp0-bundle-apply binary already deployed to peers (Block 22K).
 #   - Each wg_cp0_relay_hosts member already has /etc/wireguard/wg-cp0-pub.key
 #     (i.e., wg-cp0-bootstrap.yml Pass 1A already ran against this tier).

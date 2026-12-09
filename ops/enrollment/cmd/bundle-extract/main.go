@@ -49,6 +49,7 @@ import (
 )
 
 func main() {
+	requireFIPS()
 	field := flag.String("field", "", "field name to extract (e.g. snitch_probe_key, device_id, peer_pubkey)")
 	asHex := flag.Bool("hex", false, "encode bytes as lowercase hex")
 	asBase64 := flag.Bool("base64", false, "encode bytes as standard base64 (no wrapping)")

@@ -170,7 +170,8 @@
       # Cache + build per-arch so a darwin operator + a Linux operator
       # share the same cache layout.
       ansible.builtin.set_fact:
-        _wg_cp0_bundle_apply_binary_per_arch: "{{ _wg_cp0_bundle_apply_binary }}.linux-{{ _wg_cp0_bundle_apply_goarch }}"
+        # -fips140: a binary built before GOFIPS140 is not reused by `creates:` below.
+        _wg_cp0_bundle_apply_binary_per_arch: "{{ _wg_cp0_bundle_apply_binary }}.linux-{{ _wg_cp0_bundle_apply_goarch }}-fips140"
 
     - name: Build wg-cp0-bundle-apply binary on controller (linux cross-compile per target arch)
       ansible.builtin.command:
@@ -191,6 +192,8 @@
         # CGO disabled — wg-cp0-bundle-apply is pure-Go (no cgo deps),
         # CGO-on can leak host-libc dependencies into the cross-compile.
         CGO_ENABLED: "0"
+        # The Go Cryptographic Module v1.0.0 (docs/design/validated-encryption-every-hop.md row 8).
+        GOFIPS140: v1.0.0-c2097c7c
       delegate_to: localhost
       run_once: false
       become: false

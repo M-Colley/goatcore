@@ -109,6 +109,7 @@ jobs:
       - name: Build and stage the asset and its .sha256
         env:
           EXT: ${{ matrix.goos == 'windows' && '.exe' || '' }}
+          GOFIPS140: v1.0.0-c2097c7c
         run: |
           set -euo pipefail
           out="wg-cp0-${GOOS}-${GOARCH}${EXT}"

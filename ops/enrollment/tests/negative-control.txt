@@ -1,0 +1,33 @@
+module: bundle-create: build setting GOFIPS140=v1.0.0-c2097c7c
+module: bundle-create: the binary's default GODEBUG carries fips140=on
+module: bundle-create: a run logs the module in FIPS mode before it reads a flag
+module: bundle-create: refuses to start with GODEBUG=fips140=off
+module: bundle-extract: build setting GOFIPS140=v1.0.0-c2097c7c
+module: bundle-extract: the binary's default GODEBUG carries fips140=only
+module: bundle-extract: a run logs the module in FIPS mode before it reads a flag
+module: bundle-extract: refuses to start with GODEBUG=fips140=off
+module: ca-init: build setting GOFIPS140=v1.0.0-c2097c7c
+module: ca-init: the binary's default GODEBUG carries fips140=on
+module: ca-init: a run logs the module in FIPS mode before it reads a flag
+module: ca-init: refuses to start with GODEBUG=fips140=off
+module: cert-sign: build setting GOFIPS140=v1.0.0-c2097c7c
+module: cert-sign: the binary's default GODEBUG carries fips140=on
+module: cert-sign: a run logs the module in FIPS mode before it reads a flag
+module: cert-sign: refuses to start with GODEBUG=fips140=off
+module: intent-sign: build setting GOFIPS140=v1.0.0-c2097c7c
+module: intent-sign: the binary's default GODEBUG carries fips140=on
+module: intent-sign: a run logs the module in FIPS mode before it reads a flag
+module: intent-sign: refuses to start with GODEBUG=fips140=off
+module: name-snapshot-sign: build setting GOFIPS140=v1.0.0-c2097c7c
+module: name-snapshot-sign: the binary's default GODEBUG carries fips140=on
+module: name-snapshot-sign: a run logs the module in FIPS mode before it reads a flag
+module: name-snapshot-sign: refuses to start with GODEBUG=fips140=off
+module: wg-cp0: build setting GOFIPS140=v1.0.0-c2097c7c
+module: wg-cp0: the binary's default GODEBUG carries fips140=on
+module: wg-cp0: a run logs the module in FIPS mode before it reads a flag
+module: wg-cp0: refuses to start with GODEBUG=fips140=off
+module: wg-cp0-bundle-apply: build setting GOFIPS140=v1.0.0-c2097c7c
+module: wg-cp0-bundle-apply: the binary's default GODEBUG carries fips140=on
+module: wg-cp0-bundle-apply: a run logs the module in FIPS mode before it reads a flag
+module: wg-cp0-bundle-apply: refuses to start with GODEBUG=fips140=off
+approved: x509ca issues a root, an intermediate and leaves under GOFIPS140=v1.0.0-c2097c7c and fips140=only

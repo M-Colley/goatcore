@@ -52,6 +52,7 @@ import (
 )
 
 func main() {
+	requireFIPS()
 	mode := flag.String("mode", "dev", "CA mode: dev (age-encrypted file) or prod (YubiKey PIV slot 9c per ADR 0406)")
 	out := flag.String("out", "", "Path to write the age-encrypted CA private key (dev mode only)")
 	recipientsFlag := flag.String("recipients", "", "Comma-separated age recipient public keys, all classic X25519 (age1...) or all post-quantum (age1pq1...)")

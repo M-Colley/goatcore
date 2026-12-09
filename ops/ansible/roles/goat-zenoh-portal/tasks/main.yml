@@ -477,7 +477,7 @@
           The portal bind-mounts it, so every real cert mint would 500. A missing
           binary is built and installed by the tasks above; a directory is removed
           by hand. By hand, build and install it for this host's arch, then re-run:
-            cd ops/enrollment && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+            cd ops/enrollment && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFIPS140=v1.0.0-c2097c7c \
               go build -tags nopiv -o /tmp/cert-sign ./cmd/cert-sign
             scp /tmp/cert-sign <host>:  &&  ssh <host> 'sudo rmdir /usr/local/bin/cert-sign 2>/dev/null;
               sudo install -m 0755 ~/cert-sign /usr/local/bin/cert-sign'

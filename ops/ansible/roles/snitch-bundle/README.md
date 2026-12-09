@@ -73,7 +73,7 @@ bundle.
 ## Dependencies
 
 - [`bundle-extract`](../../../enrollment/cmd/bundle-extract/) helper installed on the host (or `snitch_probe_key_inventory` set as inventory override for ad-hoc test envs).
-  The helper reads a CBOR field from the offline-enrollment bundle. Built from `ops/enrollment/cmd/bundle-extract/main.go`; deployed to the host via the same bootstrap bundle that delivers the snitch binary itself (Block 61, [`bootstrap-bundle.md` §2](../../../../docs/design/bootstrap-bundle.md)).
+  The helper reads a CBOR field from the offline-enrollment bundle. It is built from `ops/enrollment/cmd/bundle-extract` with `GOFIPS140=v1.0.0-c2097c7c` and runs the Go Cryptographic Module under `fips140=only`. The tree has no build or install path for it: the role runs it from `PATH` (`tasks/Linux.yml`, `tasks/Darwin.yml`), and that task fails on a host without it unless `snitch_probe_key_inventory` is set.
 - The offline-enrollment bundle on the host must carry the `snitch_probe_key` CBOR field (per [`offline-enrollment.md` §11.6a](../../../../docs/design/offline-enrollment.md)). Bundles issued before Block 61 don't have the field; for those peers, set `snitch_probe_key_inventory` instead and run.
 - `wg-cp0` interface up + reaching the collector. The role does NOT
   enroll the host — assume Block 22 wg-cp0-client role has already run.

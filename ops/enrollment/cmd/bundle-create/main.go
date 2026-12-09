@@ -90,6 +90,7 @@ const (
 )
 
 func main() {
+	requireFIPS()
 	site := flag.String("site", "", "Site identifier (e.g. site-a, site-b). Required.")
 	deviceID := flag.String("device-id", "", "Device identifier (e.g. mgmt-site-a-01-orin). Required.")
 	wgCP0Address := flag.String("wg-cp0-address", "", "Device's wg-cp0 interface address as CIDR (e.g. 198.18.0.6/24). Required.")
