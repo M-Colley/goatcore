@@ -41,7 +41,7 @@ Each component below has one of four words, and each word means one thing.
 | Terraform modules | `terraform/modules/` | Not run | |
 | Gates | `ops/ci/` | Tested in CI | `ci.yml` runs the ones that apply; each is a script you can run locally |
 
-**goatlite. Status: WIP, not for production use.** The gate is a person who did not write it taking a fresh Ubuntu VM to a green `goatbuilder assay` and a round-trip publish with only `docs/tutorials/00-goatlite.md`. Its rehearsal on the fixture is Tested in CI; its run on a real host is Not run. Production is the full preset in [Tutorial 1](tutorials/01-new-goatnet.md).
+**goatlite. Status: WIP, not for production use.** The gate is a person who did not write it taking a fresh Ubuntu VM to a green `goatbuilder assay` and a round-trip publish with only `docs/tutorials/00-goatlite.md`. Its rehearsal on the fixture is Tested in CI. No workflow here runs it on a real host (Not run); [goatlite.md](design/goatlite.md) records it run end to end from the tutorial on clean machines, in two runs on fresh VMs, and not yet proven for its purpose. Production is the full preset in [Tutorial 1](tutorials/01-new-goatnet.md).
 
 ## What you bring
 

@@ -165,7 +165,7 @@ goatlite is rung 4 of a ten-rung ladder from "I have a welcome package" to "I sh
 | 1 | uses an existing goatnet: enrols a laptop, reads what is published, uses the CLI | gym newcomer modules | Built |
 | 2 | builds a moon-pod and joins with it | the `moon-pod` reference implementation | Reference implementation; design Proposed |
 | 3 | rehearses a new goatnet on the fixture | `goatbuilder tutor`, tutorial 01 | Built, CI-checked |
-| 4 | stands up a goatlite and uses it | this design, [the quickstart](../tutorials/00-goatlite.md) | Run once on a fresh VM, every automated phase complete, the put/subscribe round trip passing; cold-read drill under way |
+| 4 | stands up a goatlite and uses it | this design, [the quickstart](../tutorials/00-goatlite.md) | Run end to end from the tutorial on clean machines (two runs on fresh VMs, the status line above), every automated phase complete, the put/subscribe round trip passing; cold-read drill under way |
 | 5 | grows it to an internet-enrollable goatnet | §6 (`lite.internet`); goatnet-standup.md internet profile | Render and driver built; not yet stood up against real relays |
 | 6 | breaks it, reads `goat explain`, fixes it, tears it down and rebuilds | `goat explain`, `goatbuilder assay`, `goatbuilder teardown` | Verbs built; module not written |
 | 7 | federates a first node inside it | tutorial 02, `goatbuilder federate` | Rehearsed on the fixture; no hardware run |
