@@ -97,7 +97,7 @@
     {
       "name": "measured",
       "ok": true,
-      "detail": "declared → verified: 5 components on 4 machines in 2 ms — every record names its declared ref"
+      "detail": "declared → verified: 5 components on 4 machines in 0 ms — every record names its declared ref"
     }
   ]
 }
