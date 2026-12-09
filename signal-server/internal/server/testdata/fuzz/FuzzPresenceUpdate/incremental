@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("\x0a\x06site-b\x1a\x05key-4\"\x05key-1\"\x05key-2(\x07")

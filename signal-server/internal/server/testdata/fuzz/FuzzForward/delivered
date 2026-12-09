@@ -1,0 +1,2 @@
+go test fuzz v1
+[]byte("\x12\x06peer-A\x1a\x06peer-B\"\x04ping")
