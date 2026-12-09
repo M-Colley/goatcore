@@ -34,6 +34,7 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/audittail"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/certmint"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/fipsmode"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/kratosadmin"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/schemastore"
@@ -50,12 +51,18 @@ func main() {
 		Level: slog.LevelInfo,
 	})))
 
+	if err := fipsmode.Check(); err != nil {
+		slog.Error("refusing to start: " + err.Error())
+		os.Exit(2)
+	}
+
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
 	}
 	switch os.Args[1] {
 	case "serve":
+		slog.Info(fipsmode.State())
 		if err := cmdServe(os.Args[2:]); err != nil {
 			slog.Error("serve failed", "err", err)
 			os.Exit(1)

@@ -222,7 +222,7 @@ func TestPullOnceReplayThenIncremental(t *testing.T) {
 		Bucket:       "audit-integrity",
 		Region:       "us-east-1",
 		AccessKey:    "key",
-		SecretKey:    "secret",
+		SecretKey:    "fixture-secret",
 		SubscriberID: "site-A",
 	}, r)
 	if !tl.Enabled() {
@@ -305,7 +305,7 @@ func TestPullSkipsSyntheticAndUnknownVendors(t *testing.T) {
 		Bucket:       "audit-integrity",
 		Region:       "us-east-1",
 		AccessKey:    "k",
-		SecretKey:    "s",
+		SecretKey:    "fixture-secret",
 		SubscriberID: "site-A",
 	}, r)
 
@@ -363,7 +363,7 @@ func TestPullOnceRepullDoesNotDoubleCount(t *testing.T) {
 		Bucket:       "audit-integrity",
 		Region:       "us-east-1",
 		AccessKey:    "k",
-		SecretKey:    "s",
+		SecretKey:    "fixture-secret",
 		SubscriberID: "site-A",
 	}, r)
 
@@ -420,7 +420,7 @@ func TestPullOnceMidPullFailureKeepsCompletedObjects(t *testing.T) {
 		Bucket:       "audit-integrity",
 		Region:       "us-east-1",
 		AccessKey:    "k",
-		SecretKey:    "s",
+		SecretKey:    "fixture-secret",
 		SubscriberID: "site-A",
 	}, r)
 

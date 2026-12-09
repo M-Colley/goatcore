@@ -21,11 +21,13 @@ on:
     paths:
       - 'ops/goat-zenoh-portal/**'
       - '.github/workflows/goat-zenoh-portal-image.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
     tags: ['goat-zenoh-portal/v*']
   pull_request:
     paths:
       - 'ops/goat-zenoh-portal/**'
       - '.github/workflows/goat-zenoh-portal-image.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
   workflow_dispatch:
 
 # Supersede in-flight runs for the same ref. A push during review used to
@@ -118,3 +120,53 @@ jobs:
       tag_prefix: goat-zenoh-portal
       context: ops/goat-zenoh-portal
       description: "Vendor self-service portal + inspector for a goatnet Zenoh fabric"
+
+  fips-probe:
+    # tests/fips-probe.sh against both commands built as the image builds them (same toolchain,
+    # GOFIPS140), then against the same programs at ee4047464c, before they ran on the module,
+    # built without GOFIPS140: that negative control must fail exactly the checks in
+    # tests/negative-control.txt.
+    name: FIPS probe (NetBird management and audit storage client hops)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ops/goat-zenoh-portal
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          # The image's toolchain (Dockerfile build stage).
+          go-version: '1.26.11'
+          cache-dependency-path: ops/goat-zenoh-portal/go.*
+      - name: Build as the image does
+        env:
+          CGO_ENABLED: "0"
+          GOFIPS140: v1.0.0-c2097c7c
+        run: |
+          go build -trimpath -ldflags="-s -w" -o /tmp/portal ./cmd/portal
+          go build -trimpath -ldflags="-s -w" -o /tmp/store-migrate ./cmd/store-migrate
+      - name: Probe
+        run: bash tests/fips-probe.sh /tmp/portal /tmp/store-migrate
+      - name: Negative control, the programs before the module (ee4047464c)
+        env:
+          BEFORE: ee4047464c7e2e02b8729ce924436cf0639eb20e
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p /tmp/before
+          git -C "$GITHUB_WORKSPACE" archive "$BEFORE" ops/goat-zenoh-portal | tar -x -C /tmp/before
+          ( cd /tmp/before/ops/goat-zenoh-portal &&
+            go build -trimpath -ldflags="-s -w" -o /tmp/portal-before ./cmd/portal &&
+            go build -trimpath -ldflags="-s -w" -o /tmp/store-migrate-before ./cmd/store-migrate )
+          set +e
+          bash tests/fips-probe.sh /tmp/portal-before /tmp/store-migrate-before | tee /tmp/negative.out
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence: everything from the first " (".
+          sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ (.*$//' > /tmp/negative.fails
+          diff -u tests/negative-control.txt /tmp/negative.fails

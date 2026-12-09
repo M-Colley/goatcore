@@ -659,6 +659,10 @@ func parseOperatorAPIKeys(raw string) (map[string]string, error) {
 
 // Validate returns a non-nil error when the configuration is structurally
 // incomplete. Called once at startup; fail fast.
+// MinAuditS3SecretKeyLen is the shortest audit storage secret key whose request
+// signing key ("AWS4" plus the secret) FIPS mode accepts for HMAC.
+const MinAuditS3SecretKeyLen = 10
+
 func (c *Config) Validate() error {
 	if c.Listen == "" {
 		return errors.New("listen address is required (--listen)")
@@ -713,6 +717,12 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(c.CertSignCAID) == "" {
 			return errors.New("cert-sign requires --ca-id, the id of this goatnet's signing CA (or --cert-sign-fake)")
 		}
+	}
+	// Request signing keys HMAC-SHA256 with "AWS4" plus the secret, and the Go
+	// Cryptographic Module in FIPS mode refuses an HMAC key shorter than 112 bits
+	// (14 bytes): a shorter secret would fail every signed request.
+	if n := len(c.AuditS3SecretKey); n > 0 && n < MinAuditS3SecretKeyLen {
+		return fmt.Errorf("audit storage secret key (PORTAL_AUDIT_S3_SECRET_KEY) has %d characters; at least %d are required: request signing keys HMAC-SHA256 with \"AWS4\" plus the secret, and FIPS mode refuses an HMAC key shorter than 14 bytes", n, MinAuditS3SecretKeyLen)
 	}
 	return nil
 }

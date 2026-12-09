@@ -61,7 +61,7 @@ func TestAuditMetadataWithoutClientStorageReachability(t *testing.T) {
 	s := authTestServer(t, &config.Config{
 		OperatorAPIKeys: map[string]string{"operator": "fixture-key"},
 		AuditS3Endpoint: store.URL, AuditS3CABundle: ca, AuditS3Bucket: "audit-integrity",
-		AuditS3Region: "us-east-1", AuditS3AccessKey: "fixture", AuditS3SecretKey: "fixture",
+		AuditS3Region: "us-east-1", AuditS3AccessKey: "fixture", AuditS3SecretKey: "fixture-secret",
 		AuditSubscriberID: "site",
 	})
 	portal := httptest.NewTLSServer(s.Routes())

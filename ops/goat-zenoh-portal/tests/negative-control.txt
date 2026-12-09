@@ -1,0 +1,13 @@
+module: portal: build setting GOFIPS140=v1.0.0-c2097c7c
+module: portal: the binary's default GODEBUG carries fips140=only
+module: store-migrate: build setting GOFIPS140=v1.0.0-c2097c7c
+module: store-migrate: the binary's default GODEBUG carries fips140=only
+module: the running portal runs the module in FIPS mode, enforced
+module: portal refuses to start with GODEBUG=fips140=off
+module: store-migrate refuses to start with GODEBUG=fips140=off
+refused: NetBird management API client hop: the portal does not connect to a server offering only TLS 1.3 TLS_CHACHA20_POLY1305_SHA256
+refused: audit storage client hop: the portal does not connect to a server offering only TLS 1.3 TLS_CHACHA20_POLY1305_SHA256
+refused: NetBird management API client hop: the portal does not connect to a server offering only TLS 1.2 ECDHE-ECDSA-CHACHA20-POLY1305
+refused: audit storage client hop: the portal does not connect to a server offering only TLS 1.2 ECDHE-ECDSA-CHACHA20-POLY1305
+refused: NetBird management API client hop: the portal does not connect to a server offering only X25519 key exchange
+refused: audit storage client hop: the portal does not connect to a server offering only X25519 key exchange
