@@ -31,12 +31,36 @@
   when: snitch_probe_key_inventory | length > 0
   tags: [snitch-bundle]
 
+- name: Build and install bundle-extract (Darwin)
+  ansible.builtin.include_tasks: bundle-extract.yml
+  when: snitch_probe_key_inventory | length == 0
+  tags: [snitch-bundle]
+
 - name: Extract snitch probe key from offline-enrollment bundle (Darwin)
   ansible.builtin.command:
-    cmd: bundle-extract --field snitch_probe_key --hex {{ snitch_enrollment_bundle_path }}
+    cmd: /usr/local/bin/bundle-extract --field snitch_probe_key --hex {{ snitch_enrollment_bundle_path }}
   register: bundle_extract_result
   changed_when: false
+  # stdout is the key, so this task logs nothing; the next task decides and shows stderr.
+  failed_when: false
   no_log: true
+  when: snitch_probe_key_inventory | length == 0
+  tags: [snitch-bundle]
+
+- name: Check bundle-extract ran on the Go Cryptographic Module (Darwin)
+  # bundle-extract writes the Go Cryptographic Module state on stderr before it
+  # reads a flag. A run that is not on module v1.0.0, enabled and enforced fails
+  # here: a binary built without GOFIPS140 reports "latest (GOFIPS140=none)".
+  ansible.builtin.assert:
+    that:
+      - bundle_extract_result.rc == 0
+      - >-
+        'Go Cryptographic Module v1.0.0 (GOFIPS140=v1.0.0-c2097c7c), fips140 enabled=true enforced=true'
+        in bundle_extract_result.stderr
+    fail_msg: >-
+      bundle-extract exited {{ bundle_extract_result.rc }} or did not run on the Go Cryptographic
+      Module v1.0.0 with fips140 enabled and enforced. Its stderr: {{ bundle_extract_result.stderr }}
+    quiet: true
   when: snitch_probe_key_inventory | length == 0
   tags: [snitch-bundle]
 

@@ -48,13 +48,14 @@ See `defaults/main.yml`. Key knobs:
 - `snitch_enrollment_bundle_path` — where the per-device CBOR bundle lives.
 - `snitch_collector_url` — collector URL reachable via wg-cp0.
 - `snitch_relay_urls` — comma-separated relay URLs for transport assertion.
-- `snitch_probe_key_inventory` — override for ad-hoc envs (avoids needing `bundle-extract`).
+- `snitch_probe_key_inventory` — override for ad-hoc envs (the role then builds and runs no `bundle-extract`).
 
 ## Idempotency
 
 Re-running the role on an already-onboarded host:
 
 - Binary copy: idempotent (only re-copies if bundle binary's hash differs).
+- `bundle-extract`: rebuilt on the controller each run, re-copied only if its checksum differs.
 - API key extraction: idempotent (no_log; same input → same output).
 - Service unit + env file: re-rendered; handler restarts service only on change.
 - Service: `state: started` (Linux) / `launchctl kickstart` (Darwin) is no-op if already running.
@@ -72,8 +73,8 @@ bundle.
 
 ## Dependencies
 
-- [`bundle-extract`](../../../enrollment/cmd/bundle-extract/) helper installed on the host (or `snitch_probe_key_inventory` set as inventory override for ad-hoc test envs).
-  The helper reads a CBOR field from the offline-enrollment bundle. It is built from `ops/enrollment/cmd/bundle-extract` with `GOFIPS140=v1.0.0-c2097c7c` and runs the Go Cryptographic Module under `fips140=only`. The tree has no build or install path for it: the role runs it from `PATH` (`tasks/Linux.yml`, `tasks/Darwin.yml`), and that task fails on a host without it unless `snitch_probe_key_inventory` is set.
+- Go on the controller, to build the [`bundle-extract`](../../../enrollment/cmd/bundle-extract/) helper (not needed when `snitch_probe_key_inventory` is set).
+  The helper reads a CBOR field from the offline-enrollment bundle. `tasks/bundle-extract.yml` builds it from this checkout's `ops/enrollment` for the host's OS and architecture (linux or darwin, amd64 or arm64) with `GOFIPS140=v1.0.0-c2097c7c`, refuses the build unless `go version -m` shows that setting and `fips140=only`, and installs it at `/usr/local/bin/bundle-extract` when the checksum differs. The key step fails unless the helper's start line on stderr names Go Cryptographic Module v1.0.0 (`GOFIPS140=v1.0.0-c2097c7c`), enabled and enforced.
 - The offline-enrollment bundle on the host must carry the `snitch_probe_key` CBOR field (per [`offline-enrollment.md` §11.6a](../../../../docs/design/offline-enrollment.md)). Bundles issued before Block 61 don't have the field; for those peers, set `snitch_probe_key_inventory` instead and run.
 - `wg-cp0` interface up + reaching the collector. The role does NOT
   enroll the host — assume Block 22 wg-cp0-client role has already run.

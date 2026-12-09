@@ -170,6 +170,7 @@ class EnrollmentBuildsCarryGofips140(unittest.TestCase):
             ("ops/ansible/roles/wg-cp0-client/tasks/main.yml", "./cmd/wg-cp0-bundle-apply"),
             ("ops/ansible/operator-tier-onboard.yml", "./cmd/cert-sign"),
             ("ops/scripts/mint-site-certs.sh", "./cmd/$name"),
+            ("ops/ansible/roles/snitch-bundle/tasks/bundle-extract.yml", "./cmd/bundle-extract"),
         ):
             self.assertTrue(any(r == rel and fragment in t for r, t in carried), "%s: no site found carrying GOFIPS140" % rel)
 
