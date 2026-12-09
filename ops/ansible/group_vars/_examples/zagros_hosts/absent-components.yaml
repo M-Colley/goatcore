@@ -2,6 +2,10 @@
 # for the goatnet under its `deviations:` in ops/pins/fleet-pins.yaml. A
 # scaffold from this example prints the block for the new goatnet.
 components:
+  hub-authority:
+    zagros:
+      absent: true
+      reason: not run on one core host started from this example (LITE_ABSENT in ops/scripts/goatlite-render.py says why)
   goat-fed-republisher:
     zagros:
       absent: true
