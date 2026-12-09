@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (2026-12-09), read as follows. D4 is accepted as hold-and-release: a person who failed is held and checked again; D4's sentence on returning by onboarding or enrolment as if new does not apply. D4: an element whose check fails is held, not deleted; before the rebuild the hub turns off every element of the extract, and a passing check or a signed approval turns it back on, so a person who failed is checked again rather than onboarded afresh. D1: a fabric certificate is identified by its serial number. Designed, not built: the extract, the import and the comb ([`phoenix-site-extract.md`](../design/phoenix-site-extract.md), [`phoenix-provenance.md`](../design/phoenix-provenance.md), [`phoenix-import.md`](../design/phoenix-import.md), [`phoenix-drill.md`](../design/phoenix-drill.md)) |
 | Date | 2026-11-14 |
 | Deciders | operator |
 | Repo scope | goat core (goatbuilder, the identity, mesh and workload-identity planes) |
