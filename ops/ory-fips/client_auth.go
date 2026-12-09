@@ -24,6 +24,27 @@
 // reported once on standard error. crypto/tls verifies a resumed session's
 // client chain against the bundle in use too, so a resumed session ends with
 // the CA that issued its certificate.
+//
+// The check applies to listeners that serve TLS. These serve plain HTTP and
+// take no client certificate with both settings set, as upstream builds them
+// (Kratos v1.3.1, Hydra v2.3.0):
+//
+//   - Kratos's public or admin server with no TLS certificate configured
+//     (serve.public.tls, serve.admin.tls): it has no certificate to serve TLS
+//     with, so it calls Serve, not ServeTLS (cmd/daemon/serve.go).
+//   - Kratos's courier metrics server (kratos courier watch
+//     --expose-metrics-port): always plain, for Prometheus scrapes, a
+//     monitoring hop of row 10 (cmd/courier/watch.go).
+//   - A Hydra interface listening on a Unix socket (serve.public.host or
+//     serve.admin.host set to unix:<path>): always plain, a local socket
+//     guarded by its file mode and owner, with no network hop
+//     (cmd/server/handler.go).
+//   - A Hydra interface with TLS disabled (serve.tls.enabled false, or no
+//     certificate for it): plain (cmd/server/handler.go).
+//
+// HTTP/2 is offered as before: net/http adds h2 and http/1.1 to the server's
+// own TLS configuration when ServeTLS starts, before the first handshake
+// clones it.
 
 package main
 
@@ -186,8 +207,9 @@ func (l *goatListener) configFor(*tls.ClientHelloInfo) (*tls.Config, error) {
 		c := l.base.Clone()
 		c.GetConfigForClient = nil
 		c.ClientCAs = pool
-		// net/http adds http/1.1 to its own copy of the configuration, not to
-		// the one this is cloned from.
+		// With HTTP/2 on, net/http has added h2 and http/1.1 to the server's
+		// configuration, which this is cloned from. With HTTP/2 off it adds
+		// http/1.1 only to its own copy, so it is added here.
 		if !slices.Contains(c.NextProtos, "http/1.1") {
 			c.NextProtos = append(c.NextProtos, "http/1.1")
 		}
@@ -222,7 +244,9 @@ func (a *goatClientAuth) apply(srv *http.Server) {
 	}
 	c := srv.TLSConfig
 	c.ClientAuth = tls.RequireAndVerifyClientCert
-	c.ClientCAs = a.pool
+	a.mu.Lock()
+	c.ClientCAs = a.pool // currentPool may be replacing it for a server already serving
+	a.mu.Unlock()
 	c.VerifyConnection = a.verify
 	l := &goatListener{a: a, base: c}
 	c.GetConfigForClient = l.configFor

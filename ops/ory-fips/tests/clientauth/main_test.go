@@ -279,4 +279,55 @@ func TestTwoListeners(t *testing.T) {
 	}
 }
 
+// TestHTTP2: a listener with client auth still offers h2, and a request runs
+// over HTTP/2.
+func TestHTTP2(t *testing.T) {
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "bundle.pem")
+	clientCA, serverCA := newCA(t, "client ca"), newCA(t, "server ca")
+	writeFile(t, bundle, clientCA.pem, time.Now().Add(-time.Minute))
+	id := "spiffe://example.org/traefik"
+	a, err := goatClientAuthFromEnv(bundle, id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	addr := server(t, a, serverCA.leaf(t, nil, "backend.example.org", x509.ExtKeyUsageServerAuth))
+	roots := x509.NewCertPool()
+	roots.AddCert(serverCA.cert)
+	good := clientCA.leaf(t, []string{id}, "", x509.ExtKeyUsageClientAuth)
+	cfg := &tls.Config{RootCAs: roots, ServerName: "backend.example.org", Certificates: []tls.Certificate{good}}
+	c := &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, ForceAttemptHTTP2: true}, Timeout: 10 * time.Second}
+	t.Cleanup(c.CloseIdleConnections)
+	resp, err := c.Get("https://" + addr + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.ProtoMajor != 2 {
+		t.Fatalf("request ran over %s; want HTTP/2", resp.Proto)
+	}
+}
+
+// TestApplyWhileReloading: apply on a new server while a server already
+// serving reads the rotated bundle. Run with -race: apply reads the pool that
+// currentPool replaces.
+func TestApplyWhileReloading(t *testing.T) {
+	dir := t.TempDir()
+	bundle := filepath.Join(dir, "bundle.pem")
+	ca := newCA(t, "client ca")
+	t0 := time.Now().Add(-time.Hour)
+	writeFile(t, bundle, ca.pem, t0)
+	a, err := goatClientAuthFromEnv(bundle, "spiffe://example.org/traefik")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 20; i++ {
+		writeFile(t, bundle, ca.pem, t0.Add(time.Duration(i)*time.Second))
+		done := make(chan struct{})
+		go func() { defer close(done); a.currentPool() }()
+		a.apply(&http.Server{})
+		<-done
+	}
+}
+
 func ptr(c tls.Certificate) *tls.Certificate { return &c }
