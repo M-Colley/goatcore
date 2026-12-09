@@ -1,0 +1,16 @@
+[alpha_hosts]
+alpha-core-1 ansible_host=192.0.2.10
+
+[beta_hosts]
+beta-core-1 ansible_host=192.0.2.20
+
+[gamma_hosts]
+gamma-core-1 ansible_host=192.0.2.30
+
+# delta's node is a phone: no LAN address, and a member of the class's group.
+[delta_hosts]
+delta-phone-1
+
+[class_phone]
+delta-phone-1
+ÿbeta-core-1ÿansible_host

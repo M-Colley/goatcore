@@ -43,3 +43,17 @@ path = "fuzz_targets/pins_table.rs"
 test = false
 doc = false
 bench = false
+
+[[bin]]
+name = "inventory_ini"
+path = "fuzz_targets/inventory_ini.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "host_pattern"
+path = "fuzz_targets/host_pattern.rs"
+test = false
+doc = false
+bench = false

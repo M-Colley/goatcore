@@ -4,5 +4,6 @@
 //! The binary uses each through the module that reads the file, which
 //! re-exports it, so a caller names it as before.
 
+pub mod ini_inventory;
 pub mod pins_table;
 pub mod release_pin;

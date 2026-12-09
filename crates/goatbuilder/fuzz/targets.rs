@@ -4,6 +4,9 @@
 //! expected answer to malformed input; a panic, or an accepted input that
 //! breaks a rule asserted here, is the defect.
 
+use goatbuilder::ini_inventory::{
+    host_pattern_covers, in_ini_vars, ini_group_values, ini_groups, ini_host_values, ini_section,
+};
 use goatbuilder::pins_table::{
     opted_out, parse_yaml, table_from_values, Table, OPTED_KEY, SCHEMA_REFUSED,
 };
@@ -221,11 +224,114 @@ pub fn pins_table(data: &[u8]) {
     }
 }
 
+/// The INI inventory readers (`src/ini_inventory.rs`). The input is the
+/// inventory's text, then 0xFF and a node name, then 0xFF and a key (with
+/// fewer parts the node is `node1` and the key `ansible_host`). Asserts:
+///  - every group with a `[<group>:vars]` value for the key is a group the
+///    inventory names (`ini_groups`);
+///  - a group value comes back without the whitespace around it; a host
+///    value and an `in_ini_vars` value without the quotes around them, and an
+///    `in_ini_vars` value with no space or tab in it;
+///  - a section header reads as a group and kind with no whitespace around.
+pub fn inventory_ini(data: &[u8]) {
+    let mut parts = data.splitn(3, |&b| b == 0xFF);
+    let text = String::from_utf8_lossy(parts.next().unwrap_or_default()).into_owned();
+    let node = parts
+        .next()
+        .map_or("node1".into(), |b| String::from_utf8_lossy(b).into_owned());
+    let key = parts.next().map_or("ansible_host".into(), |b| {
+        String::from_utf8_lossy(b).into_owned()
+    });
+    let texts = vec![("inventory.ini".to_string(), text.clone())];
+    let quoted = |v: &str| v.starts_with(['"', '\'']) || v.ends_with(['"', '\'']);
+
+    let groups = ini_groups(&texts);
+    for (g, v, file) in ini_group_values(&texts, &key) {
+        assert_eq!(file, "inventory.ini");
+        assert!(
+            groups.contains(&g),
+            "group {g:?} has a vars value but is not among the inventory's groups"
+        );
+        assert!(
+            v == v.trim(),
+            "group value {v:?} kept the whitespace around it"
+        );
+        if let Some(w) = in_ini_vars(&text, &g, &key) {
+            assert!(
+                !quoted(&w) && !w.contains([' ', '\t']),
+                "in_ini_vars value {w:?} kept quotes or a space"
+            );
+        }
+    }
+    for (v, file) in ini_host_values(&texts, &node, &key) {
+        assert_eq!(file, "inventory.ini");
+        assert!(!quoted(&v), "host value {v:?} kept its quotes");
+    }
+    for line in text.lines() {
+        if let Some((g, kind)) = ini_section(line) {
+            assert!(
+                g == g.trim() && kind == kind.trim(),
+                "section {line:?} read as {g:?}:{kind:?}"
+            );
+        }
+    }
+}
+
+/// Ansible host pattern matching (`host_pattern_covers`). The input is a
+/// pattern, then 0xFF and a node name (with no 0xFF the node is the pattern).
+/// Never panics, whatever the brackets, colons and bytes. A pattern with no
+/// `[`, `]` or `:` names exactly itself. A pattern with one numeric range,
+/// `<prefix>[<b>:<e>]<tail>` or `[<b>:<e>:<step>]` with b no greater than e,
+/// names the node made from its start, `<prefix><b><tail>`.
+pub fn host_pattern(data: &[u8]) {
+    let (p, n) = match data.iter().position(|&b| b == 0xFF) {
+        Some(i) => (&data[..i], &data[i + 1..]),
+        None => (data, data),
+    };
+    let (pattern, node) = (String::from_utf8_lossy(p), String::from_utf8_lossy(n));
+    let _ = host_pattern_covers(&pattern, &node);
+    if !pattern.contains(['[', ']', ':']) {
+        assert!(
+            host_pattern_covers(&pattern, &pattern),
+            "{pattern:?} does not name itself"
+        );
+    }
+    let (Some(open), Some(close)) = (pattern.find('['), pattern.find(']')) else {
+        return;
+    };
+    let (prefix, tail) = (
+        &pattern[..open],
+        &pattern.get(close + 1..).unwrap_or_default(),
+    );
+    if close < open || tail.contains(['[', ']', ':']) || prefix.contains(']') {
+        return;
+    }
+    let inner: Vec<&str> = pattern[open + 1..close].split(':').collect();
+    let digits = |s: &str| !s.is_empty() && s.len() < 19 && s.bytes().all(|c| c.is_ascii_digit());
+    let step_ok = inner
+        .get(2)
+        .is_none_or(|s| digits(s) && s.parse::<u64>().is_ok_and(|v| v > 0));
+    if !(2..=3).contains(&inner.len()) || !digits(inner[0]) || !digits(inner[1]) || !step_ok {
+        return;
+    }
+    let (b, e) = (inner[0], inner[1]);
+    if b.parse::<u64>().unwrap() > e.parse::<u64>().unwrap() {
+        return;
+    }
+    let start = format!("{prefix}{b}{tail}");
+    assert!(
+        host_pattern_covers(&pattern, &start),
+        "{pattern:?} does not name its first host {start:?}"
+    );
+}
+
 /// A target's entry point: the bytes libFuzzer generated.
 pub type Target = fn(&[u8]);
 
 /// Every target in `fuzz_targets/`, by binary name.
 pub const TARGETS: &[(&str, Target)] = &[
+    ("host_pattern", host_pattern),
+    ("inventory_ini", inventory_ini),
     ("pins_table", pins_table),
     ("pins_yaml", pins_yaml),
     ("release_pin", release_pin),

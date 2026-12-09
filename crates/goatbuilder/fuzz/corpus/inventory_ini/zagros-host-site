@@ -1,0 +1,46 @@
+# An example host site of the synthetic goatnet zagros, named under ADR 1282.
+# ops/ci/check-machine-names.py checks this file on every pull request; a
+# deployment runs the same script on its own inventory:
+#   python3 ops/ci/check-machine-names.py --inventory <its inventory.ini>
+#
+# Paired roles (core, obs) take a or b, matching router_role. Every other role
+# takes a two-digit number. zagros-jump is a machine built before the
+# convention: it keeps its host name until it is rebuilt, and declares the
+# name it takes then as machine_canonical_name.
+#
+# goat_model and site_location fill the machines' labels:
+#   goatbuilder labels zagros_site --inventory ops/bootstrap/examples/zagros-host-site.ini
+# goat_mac is declared once a machine's MAC is confirmed; until then its label
+# prints a blank MAC line.
+
+[zagros_hosts]
+core-a-lab-north-karbon ansible_host=192.0.2.10 router_role=A goat_model=karbon-801
+core-b-lab-north-pi ansible_host=192.0.2.11 router_role=B goat_model=rpi5
+
+[zagros_obs_hosts]
+obs-a-lab-north-karbon ansible_host=192.0.2.12 router_role=A goat_model=karbon-801
+obs-b-lab-north-pi ansible_host=192.0.2.13 router_role=B goat_model=rpi5
+
+[zagros_breakglass_hosts]
+breakglass-01-lab-north-karbon ansible_host=192.0.2.14 goat_model=karbon-802
+
+[zagros_network_jump_hosts]
+zagros-jump ansible_host=192.0.2.15 machine_canonical_name=jump-01-lab-north-thor goat_model=thor
+
+[zagros_relay_hosts]
+relay-01-lab-north-vm ansible_host=198.51.100.20 goat_model=ec2
+relay-02-lab-north-vm ansible_host=198.51.100.21 goat_model=ec2
+
+[zagros_site:children]
+zagros_hosts
+zagros_obs_hosts
+zagros_breakglass_hosts
+zagros_network_jump_hosts
+zagros_relay_hosts
+
+[zagros_site:vars]
+site_id=zagros
+site_name_code=north
+goatnet_rung=lab
+site_location="north hall, rack 2"
+ÿcore-b-lab-north-piÿgoat_model
