@@ -77,7 +77,7 @@
 - `goatbuilder federate init|lint|compose|diff|verify|apply` are the package verbs `goat federate` had, with the same flags and exit codes.
 - **Deprecated: `goat federate`.** It still works in 0.5.0 and tells you the goatbuilder command to run instead. It will be removed from `goat` 30 days after this release, and not before one peering between two standing environments has been completed with `goatbuilder federate`. After that, `goat federate` only answers with an error that names `goatbuilder federate`. The script `ops/scripts/peering-standup.sh` stays as it is: documented, not supported.
 
-**Assets.** `goatbuilder-linux-amd64`, `goatbuilder-linux-arm64` (both run on glibc 2.31 and later: Ubuntu 20.04, Debian 11 and later), `goatbuilder-darwin-amd64` (Intel), `goatbuilder-darwin-arm64` (Apple Silicon), each with a `.sha256`; `goatbuilder-docs.tar.gz`, the goatbuilder book built from this tag, with its `.sha256`; `SHA256SUMS` over all five; `SHA256SUMS.cosign-bundle`, a keyless cosign signature over `SHA256SUMS` made by this repository's release workflow.
+**Assets.** `goatbuilder-linux-amd64`, `goatbuilder-linux-arm64` (both run on glibc 2.31 and later: Ubuntu 20.04, Debian 11 and later), `goatbuilder-darwin-amd64` (Intel), `goatbuilder-darwin-arm64` (Apple Silicon), each with a `.sha256`; `goatbuilder-docs.tar.gz`, the goatbuilder book built from this tag, with its `.sha256`; `SHA256SUMS` over all five; `SHA256SUMS.cosign-bundle`, a keyless cosign signature over `SHA256SUMS` made by this repository's release workflow. Each asset also has `<asset>.sigstore.json`, a keyless signature over it; `goatbuilder.intoto.jsonl` holds the SLSA provenance of every asset and `goatbuilder.spdx.intoto.jsonl` the SPDX 2.3 SBOM of each binary, both signed the same way.
 
 **Download, verify, install.** Replace `<tag>` with this release's tag and `<os>-<arch>` with `linux-amd64`, `linux-arm64`, `darwin-amd64` or `darwin-arm64`.
 
@@ -93,6 +93,8 @@ goatbuilder --version
 ```
 
 The cosign step is optional and needs [cosign](https://docs.sigstore.dev/cosign/system_config/installation/); the checksum step is not.
+
+To check a binary's provenance and SBOM with the [GitHub CLI](https://cli.github.com/), download `goatbuilder.intoto.jsonl` and `goatbuilder.spdx.intoto.jsonl` beside it and run `gh attestation verify goatbuilder-<os>-<arch> --repo USAREUR-AF/goatcore --bundle goatbuilder.intoto.jsonl`, then the same with `--bundle goatbuilder.spdx.intoto.jsonl --predicate-type https://spdx.dev/Document/v2.3`.
 
 **macOS.** The binary is ad-hoc signed and not notarized. A copy downloaded with a browser carries the quarantine attribute and macOS refuses to open it; clear it once after the checksum passes: `xattr -d com.apple.quarantine ~/.local/bin/goatbuilder`. A copy fetched with `curl` has no quarantine attribute.
 

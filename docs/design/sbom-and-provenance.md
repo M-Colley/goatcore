@@ -1,8 +1,9 @@
 # SBOM and build provenance for every artifact
 
-**Status:** designed, not built. Per-asset signatures and SLSA provenance are built for three release
-workflows (`wg-cp0`, `goat-pod-api`, the grant-crypto SDK). No workflow produces an SBOM, no image is
-attested, and nothing checks either before use. Decision: [ADR 1318](../adr/1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md),
+**Status:** partly built. Per-asset signatures, SLSA provenance and SBOMs are built for `goat` and
+`goatbuilder` (`_release-binary.yml`) and are in no release yet; per-asset signatures and provenance are
+built for three more release workflows (`wg-cp0`, `goat-pod-api`, the grant-crypto SDK), without SBOMs.
+No image is attested, and nothing checks either before use. Decision: [ADR 1318](../adr/1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md),
 which amends [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) decision 5.
 Release 1.2.
 
@@ -18,11 +19,11 @@ What each publishing workflow carries today, and the pull request that brings it
 
 | Artifact | Workflow | `SHA256SUMS` signature | Per-asset signature and provenance | SBOM | Target in |
 |---|---|---|---|---|---|
-| `goat` binaries | `goat-release.yml` → `_release-binary.yml` | built | not built | not built | PR-B |
-| `goatbuilder` binaries | `goatbuilder-release.yml` → `_release-binary.yml` | built | not built | not built | PR-B |
-| `wg-cp0` | `wg-cp0-release.yml` | built | built | not built | PR-B |
-| `goat-pod-api` | `goat-pod-api-release.yml` | built | built | not built | PR-B |
-| grant-crypto SDK | `grant-crypto-sdk-release.yml` | built | built | not built | PR-B |
+| `goat` binaries | `goat-release.yml` → `_release-binary.yml` | built | built, not yet in a release | built, not yet in a release | PR-B |
+| `goatbuilder` binaries | `goatbuilder-release.yml` → `_release-binary.yml` | built | built, not yet in a release | built, not yet in a release | PR-B |
+| `wg-cp0` | `wg-cp0-release.yml` | built | built | not built | PR-B2 |
+| `goat-pod-api` | `goat-pod-api-release.yml` | built | built | not built | PR-B2 |
+| grant-crypto SDK | `grant-crypto-sdk-release.yml` | built | built | not built | PR-B2 |
 | 19 images built through `_image-build.yml` by 17 caller workflows (`admit-audit`, `consistency-console`, `consistency-health`, `door-admit`, `e2e-canary`, `goat-fed-republisher`, `goat-id-console`, `goat-relay`, `goat-zenoh-portal`, `grant-keyd`, `netbird-mgmt-fips`, `oauth2-proxy-fips`, `onboard-runner`, `ory-fips` (2), `signal-federation-probe`, `spire-fips` (2), `traefik-fips`) | each `*-image.yml` caller | — | not built: BuildKit's default unsigned provenance manifest is in each index, and nothing reads it | not built | PR-C |
 | 7 images built by their own workflow (`mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips`) | the workflow of the same name | — | not built | not built (`postgres-spock.yml` passes `--sbom=false --provenance=false`) | PR-C |
 
@@ -49,7 +50,7 @@ final and before the release job attaches anything. The pattern is `goat-pod-api
 For each asset `SHA256SUMS` names, that job:
 
 1. signs the asset: `cosign sign-blob --new-bundle-format --bundle <asset>.sigstore.json` (built for three
-   workflows; PR-B adds it to `_release-binary.yml`);
+   workflows and `_release-binary.yml`);
 2. writes SLSA provenance for every asset at once: `actions/attest-build-provenance` with
    `subject-checksums: SHA256SUMS`, kept as `<component>.intoto.jsonl`;
 3. collects the SBOM attestation of every binary into `<component>.spdx.intoto.jsonl`, one bundle per
@@ -199,7 +200,8 @@ re-pinned with their `source_commit`. The rule turns on in PR-C once all 32 pinn
 | PR | Change | Files | Status |
 |---|---|---|---|
 | PR-A | this design and ADR 1318 | `docs/design/sbom-and-provenance.md`, `docs/adr/1318-…`, `docs/adr/INDEX.md` | written |
-| PR-B | per-asset signature, provenance and SBOM in `_release-binary.yml`; the SBOM step in the three release workflows that have provenance; `cargo auditable` in the Rust builds | `_release-binary.yml`, `goat-release.yml`, `goatbuilder-release.yml`, `wg-cp0-release.yml`, `goat-pod-api-release.yml`, `grant-crypto-sdk-release.yml`, `.github/release-notes/` | designed |
+| PR-B | per-asset signature, provenance and SBOM in `_release-binary.yml`, with `cargo auditable` in its builds | `_release-binary.yml`, `goat-release.yml`, `goatbuilder-release.yml`, `.github/release-notes/goat.md`, `.github/release-notes/goatbuilder.md` | built |
+| PR-B2 | the SBOM step in the three release workflows that have provenance; `cargo auditable` in the grant-crypto SDK's Rust build | `wg-cp0-release.yml`, `goat-pod-api-release.yml`, `grant-crypto-sdk-release.yml` | designed |
 | Re-pin | `source_commit` on the 22 pins with a build record; `image_repository` on the 16 goatstuff-built pins (section 6) | `ops/pins/fleet-pins.yaml` | designed |
 | PR-C | image attestations by digest; BuildKit attestations off; the 4 pins without a build record rebuilt and re-pinned; the `source_commit` rule in `check-pin-source-commits.py` | `_image-build.yml`, its 17 callers' permissions, the 7 workflows that build their own image, `ops/pins/fleet-pins.yaml`, `ops/ci/check-pin-source-commits.py` | designed |
 | PR-D | the verifier accepts the SBOM predicate; `update`, `verify-release`, E4 and `deploy` require both | `crates/goatbuilder/src/update/attestation.rs`, `update/signature.rs`, the deploy preflight, `ops/errors/catalog.d/` | designed |

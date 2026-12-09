@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — designed, not built. Per-asset provenance is built for `wg-cp0`, `goat-pod-api` and the grant-crypto SDK (ADR 1246 decision 5); no workflow produces an SBOM; no image is attested |
+| Status | Proposed — partly built. Per-asset signatures, provenance and SBOMs are built for `goat` and `goatbuilder` (`_release-binary.yml`), in no release yet; per-asset provenance is built for `wg-cp0`, `goat-pod-api` and the grant-crypto SDK (ADR 1246 decision 5), without SBOMs; no image is attested; nothing checks them before use |
 | Date | 2026-12-08 |
 | Deciders | maintainer |
 | Repo scope | goat core (`.github/workflows/`, goatbuilder `update`, `update verify-release`, `deploy`; the goat-get serving deploy) |
