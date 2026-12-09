@@ -33,6 +33,7 @@ crates/goatbuilder/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goatbuilde
 crates/panoscope-core/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: panoscope view model shared with goatstuff
 ops/consistency/rust/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the consistency services
 ops/consistency/rust/goat-consistency/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: consistency core (ADR 1110)
+ops/consistency/rust/goat-consistency/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz target for the signed-intent read, outside the workspace, nightly toolchain only (ADR 1314)
 ops/consistency/rust/goat-consistency-console/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: consistency console service
 ops/consistency/rust/goat-consistency-health/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: consistency health publisher
 ops/consistency/rust/goat-consistency-wire/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: consistency wire types
