@@ -44,9 +44,11 @@ compose_base() {
 class Smoke(unittest.TestCase):
     def run_smoke(self, **settings):
         source = (ROOT / "ops/ansible/tests/local-smoke/smoke.sh").read_text()
-        start = source.index("pgbackrest_smoke() {")
-        end = source.index("\n}\n", start) + 3
-        function = source[start:end]
+        function = ""
+        for name in ("postgres_a_ready", "pgbackrest_smoke"):
+            start = source.index(name + "() {")
+            end = source.index("\n}\n", start) + 3
+            function += source[start:end]
         with tempfile.TemporaryDirectory() as tmp:
             folder = Path(tmp)
             (folder / "pgbackrest/etc").mkdir(parents=True)

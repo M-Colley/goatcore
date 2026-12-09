@@ -34,7 +34,15 @@ q() { "$DOCKER" exec "$PG" psql -X -q -U postgres -d "$1" -v ON_ERROR_STOP=1 -tA
 trap '"$DOCKER" rm -f "$PG" >/dev/null 2>&1; rm -f /tmp/asm-$$.out; rm -rf "$STATE_DIR"' EXIT
 
 "$DOCKER" run -d --name "$PG" -e POSTGRES_HOST_AUTH_METHOD=trust "$IMAGE" >/dev/null
-for _ in $(seq 1 60); do "$DOCKER" exec "$PG" pg_isready -q -U postgres && break; sleep 1; done
+# Wait on TCP: the image's entrypoint first runs a temporary server for initdb
+# that listens on the Unix socket only and then stops it, so a socket check can
+# pass before the real server is up.
+ready=0
+for _ in $(seq 1 90); do
+  "$DOCKER" exec "$PG" pg_isready -q -h 127.0.0.1 -p 5432 -U postgres 2>/dev/null && { ready=1; break; }
+  sleep 1
+done
+if (( ready == 0 )); then echo "FAIL  $PG did not accept TCP connections within 90s"; "$DOCKER" logs --tail 30 "$PG" 2>&1; exit 1; fi
 
 seed() { # seed <db> <owner>: tables with a sequence, a foreign key, an index and odd text
   q postgres "CREATE DATABASE $1" >/dev/null

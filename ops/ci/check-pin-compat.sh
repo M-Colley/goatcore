@@ -183,11 +183,20 @@ check_postgres_spock() {
     echo "      FAIL: could not start container ($cid)"
     return 1
   fi
-  # Give postgres a moment
-  for _ in $(seq 1 30); do
-    if docker exec "$cid" pg_isready -U postgres >/dev/null 2>&1; then break; fi
+  # Wait on TCP: the entrypoint first runs a temporary server for initdb that
+  # listens on the Unix socket only and then stops it, so a socket check can
+  # pass before the real server is up.
+  local ready=0
+  for _ in $(seq 1 90); do
+    if docker exec "$cid" pg_isready -q -h 127.0.0.1 -p 5432 -U postgres >/dev/null 2>&1; then ready=1; break; fi
     sleep 1
   done
+  if (( ready == 0 )); then
+    echo "      FAIL: postgres did not accept TCP connections within 90s"
+    docker logs --tail 30 "$cid" 2>&1 | sed 's/^/        /'
+    docker kill "$cid" >/dev/null 2>&1 || true
+    return 1
+  fi
   local rule_count
   rule_count=$(docker exec "$cid" grep -cE '^host' /etc/postgresql/pg_hba.conf 2>&1 || echo 0)
   local has_pgbackrest
