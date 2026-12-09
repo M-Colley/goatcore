@@ -3918,14 +3918,20 @@ mod tests {
         let t = tempfile::tempdir().unwrap();
         let state = t.path().join("state");
         let stop = |n: u32, c: &str, cmd: &str| (n, format!("{c} step"), c.to_string(), cmd.to_string());
+        // Each stop marks its start, then waits up to 10 s for the other's mark: run one after the other,
+        // the first finds no mark and exits 9, so the side-by-side proof reads no clock.
+        let meet = |me: &str, other: &str| {
+            format!("touch {me}-started; for _ in $(seq 100); do [ -e {other}-started ] && break; sleep 0.1; done; [ -e {other}-started ] || exit 9")
+        };
         let layers = vec![
-            vec![stop(12, "portal", "sleep 1; echo 'portal stopped'; exit 4"), stop(12, "grant-keyd", "sleep 1; printf stopped > \"$GOAT_TEARDOWN_RESULT\"")],
+            vec![
+                stop(12, "portal", &format!("{}; echo 'portal stopped'; exit 4", meet("portal", "grant-keyd"))),
+                stop(12, "grant-keyd", &format!("{}; printf stopped > \"$GOAT_TEARDOWN_RESULT\"", meet("grant-keyd", "portal"))),
+            ],
             vec![stop(9, "zenoh", "touch later-ran")],
         ];
-        let t0 = std::time::Instant::now();
         let (checks, ok) = run_teardown_steps(t.path(), state.to_str().unwrap(), "zagros", "RESUME", &layers).unwrap();
         assert!(!ok);
-        assert!(t0.elapsed().as_secs_f64() < 1.9, "the two stops ran side by side: {:?}", t0.elapsed());
         assert!(!t.path().join("later-ran").exists(), "no later layer starts after a failure");
         let failed: Vec<&Check> = checks.iter().filter(|c| c.name == "failed").collect();
         assert_eq!(failed.len(), 1, "{checks:?}");
