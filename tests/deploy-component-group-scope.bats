@@ -196,6 +196,32 @@ assert_no_operational_calls() {
   [[ "$output" != *"outside_hosts"* ]]
 }
 
+@test "deploy-component asks the data router's play for its first-render check, and no other play" {
+  python3 - "$FIXTURE/ops/pins/fleet-pins.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s += """  router:
+    var: router_image
+    fleet: example/router@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57
+    deploy_playbook: zenoh-deploy.yml
+"""
+open(p, "w").write(s)
+PY
+  printf '%s\n' 'router_image: "example/router@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"' \
+    >> "$FIXTURE/ops/ansible/group_vars/valid_hosts/pins.yml"
+  printf '%s\n' 'hosts: "{{ target }}"' > "$FIXTURE/ops/ansible/zenoh-deploy.yml"
+
+  run_deploy router --goatnet test_site --group valid_hosts --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"zenoh-deploy.yml -e target=valid_hosts -e zenoh_slot_fragment_bootstrap_if_unassigned=true"* ]]
+
+  run_deploy widget --goatnet test_site --group valid_hosts --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"widget-deploy.yml -e target=valid_hosts"* ]]
+  [[ "$output" != *"bootstrap_if_unassigned"* ]]
+}
+
 @test "deploy-component rejects a group from another goatnet before operations" {
   run_deploy widget --goatnet test_site --group outside_hosts --dry-run
 

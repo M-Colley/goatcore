@@ -20,6 +20,14 @@
 #                   has more than one host; tasks/assert-admin-write-host.yml):
 #                   the portal writes the fragment only beside its own router,
 #                   so a render here would stay unassigned for good.
+#   not-the-portal-unassigned
+#                   not the portal's host, and its live config's slot-subject
+#                   region is all unassigned (the same test as `unassigned`
+#                   below): the router has never named a certificate, so a
+#                   render without the fragment, a pin move for one, writes the
+#                   same subjects again. Bootstrap ON. With no live config, or
+#                   a certificate or an unrecognised layout in the region, the
+#                   host stays `not-the-portal`.
 #   never-rendered  no fragment, no live config, no record of the reload
 #                   watcher beside it, no portal data directory and no portal
 #                   container on the host: the router was never rendered here
@@ -152,7 +160,9 @@
   ansible.builtin.set_fact:
     _zsf_reason: >-
       {%- if _zsf_fragment.stat.exists -%}fragment
-      {%- elif not (_zsf_portal_host | bool) -%}not-the-portal
+      {%- elif not (_zsf_portal_host | bool) -%}
+      {%- if _zsf_config.stat.exists and (_zsf_one_region | bool) and not (_zsf_odd_breaks | bool) and (_zsf_rest | length == 0) -%}not-the-portal-unassigned
+      {%- else -%}not-the-portal{%- endif -%}
       {%- elif not _zsf_config.stat.exists -%}
       {%- if (_zsf_portal_seen | bool) or _zsf_container == 'present' -%}portal-here
       {%- elif _zsf_container == 'unknown' -%}docker-unknown
@@ -164,14 +174,15 @@
 - name: Slot fragment first render | turn the role's bootstrap on (nothing to cut off)
   ansible.builtin.set_fact:
     zenoh_slot_fragment_bootstrap: true
-  when: _zsf_reason in ['never-rendered', 'unassigned']
+  when: _zsf_reason in ['never-rendered', 'unassigned', 'not-the-portal-unassigned']
 
 - name: Slot fragment first render | say what was decided
   ansible.builtin.debug:
     msg: >-
       {{ {'fragment': goat_zenoh_slot_fragment_path ~ ' is on the host: the role reads it, no bootstrap',
           'never-rendered': 'no fragment, no live config at ' ~ goat_zenoh_config_path ~ ' and no portal on this host: first render, every slot unassigned until the portal writes the fragment',
-          'not-the-portal': inventory_hostname ~ ' is not the host the portal runs on (router_role ' ~ (router_role | default('unset')) ~ ', admin_write_role ' ~ (admin_write_role | default('A')) ~ ', ' ~ (ansible_play_hosts_all | length) ~ ' hosts in the play): the portal never writes a fragment here, so bootstrap stays off and the role refuses',
+          'not-the-portal': inventory_hostname ~ ' is not the host the portal runs on (router_role ' ~ (router_role | default('unset')) ~ ', admin_write_role ' ~ (admin_write_role | default('A')) ~ ', ' ~ (ansible_play_hosts_all | length) ~ ' hosts in the play), and its live config is missing or names a slot subject that is not unassigned: the portal never writes a fragment here, so bootstrap stays off and the role refuses',
+          'not-the-portal-unassigned': inventory_hostname ~ ' is not the host the portal runs on, and every slot subject in its live config is unassigned: the role renders them unassigned again',
           'portal-here': 'no fragment and no live config, but a portal or the reload watcher has run on this host: bootstrap stays off, the role refuses',
           'docker-unknown': 'no fragment and no live config, and docker cannot say whether the portal container exists: bootstrap stays off, the role refuses',
           'unassigned': 'no fragment, and every slot subject in the live config is unassigned: the role renders them unassigned again',

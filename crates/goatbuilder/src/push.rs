@@ -683,12 +683,26 @@ pub(crate) fn deploy_args(repo: &Path, inv: &[String], play: &Path, target_flag:
         args.push("-e".into());
         args.push(format!("{{\"rollback_preflight_accept\": {accept}}}"));
     }
+    // The data router's play may render a router whose live config names no
+    // certificate (a pin move on a site router the portal does not run beside):
+    // its first-render check turns the role's bootstrap on only where that render
+    // takes access from no one (tasks/zenoh-slot-fragment-first-render.yml), as
+    // standup phase 9 and join-node ask it to.
+    if play.file_name().and_then(|f| f.to_str()) == Some(ZENOH_PLAY) {
+        args.push("-e".into());
+        args.push(ZENOH_BOOTSTRAP_IF_UNASSIGNED.into());
+    }
     for e in extra {
         args.push("-e".into());
         args.push(e.clone());
     }
     args
 }
+
+/// The data router's deploy play.
+pub(crate) const ZENOH_PLAY: &str = "zenoh-deploy.yml";
+/// The extra var every run of [`ZENOH_PLAY`] carries.
+pub(crate) const ZENOH_BOOTSTRAP_IF_UNASSIGNED: &str = "zenoh_slot_fragment_bootstrap_if_unassigned=true";
 
 /// Run `ansible-preflight.sh` (or `ansible`/`ansible-inventory`) from ops/ansible under ops/scripts/with-aws, as the script does.
 pub(crate) fn ansible_cmd(repo: &Path, tool: &str, args: &[String]) -> Cmd {
@@ -1780,6 +1794,29 @@ mod tests {
             argv("-e target=", Some("true")),
             head(&["-i", "inventory/mgmt-hosts.ini", "microscope-deploy.yml", "-e", "target=zagros_dev_hosts", "-e", "{\"rollback_preflight_accept\": true}"])
         );
+    }
+
+    /// The data router's play carries the first-render flag on a deploy and a
+    /// rollback alike, before any extra vars; no other play carries it.
+    #[test]
+    fn the_data_routers_play_asks_for_the_first_render_check() {
+        let zenoh = Path::new("/r/ops/ansible/zenoh-deploy.yml");
+        let args = deploy_args(Path::new("/r"), &[], zenoh, "-e target=", "zagros_b_hosts", Some("true"), &["@/x/vars.json".to_string()]);
+        assert_eq!(
+            args[1..],
+            [
+                "-e",
+                "target=zagros_b_hosts",
+                "-e",
+                "{\"rollback_preflight_accept\": true}",
+                "-e",
+                "zenoh_slot_fragment_bootstrap_if_unassigned=true",
+                "-e",
+                "@/x/vars.json"
+            ]
+        );
+        let other = deploy_args(Path::new("/r"), &[], Path::new("/r/ops/ansible/spire-deploy.yml"), "-e target=", "zagros_b_hosts", None, &[]);
+        assert!(!other.iter().any(|a| a.contains("bootstrap_if_unassigned")), "{other:?}");
     }
 
     /// The pins resolution agrees with the script on this repository's real components.
