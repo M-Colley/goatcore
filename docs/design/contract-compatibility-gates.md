@@ -1,6 +1,6 @@
 # Contract compatibility gates
 
-**Status:** designed, being built. Five gates, one pull request each, for goatcore 1.2. Gates 2 (JSON Schema), 3 (pin table) and 4 (enrollment bundle) are built and measured; gates 5 and 6 are designed, not built. The decision is [ADR 1315](../adr/1315-every-contract-is-checked-against-the-last-release-and-a-break-ships-only-as-a-new-major-version.md).
+**Status:** designed, being built. Five gates, one pull request each, for goatcore 1.2. Gates 2 (JSON Schema), 3 (pin table), 4 (enrollment bundle) and 5 (event protobufs) are built and measured; gate 6 is designed, not built. The decision is [ADR 1315](../adr/1315-every-contract-is-checked-against-the-last-release-and-a-break-ships-only-as-a-new-major-version.md).
 
 A contract here is a format that one released binary writes and another, released separately, reads. CI compares each contract with its version in the last release and fails a pull request whose change would stop a reader at HEAD from reading what the release wrote. For the formats exchanged between machines that upgrade separately (the enrollment bundle, the event protobufs and the signal RPCs), it also fails one that would stop the released reader from reading what HEAD writes. The rules are [ADR 0506](../adr/0506-fabric-schema-evolution.md)'s: a new reader reads old data, an old reader ignores new fields, new fields are optional, a field is deprecated before it is removed, and a type never changes in place.
 
@@ -14,7 +14,7 @@ goatbuilder's own configuration, commands, output documents and error codes are 
 | 2 | JSON Schema | IntentV1; goatbuilder configuration, platform families, target types | `goatbuilder/v<x.y.z>` | built, measured |
 | 3 | Pin table | `ops/pins/fleet-pins.yaml`, `ops/pins/parity-capabilities.yaml` | `goatbuilder/v<x.y.z>` | built, measured |
 | 4 | Enrollment bundle | `EnrollmentBundle` in `ops/enrollment/bundle/bundle.go` | `goatcore/v<x.y.z>` | built, measured |
-| 5 | Event protobufs | `EnvHealthV1`, `FabricHealthV1`, `OperatorActionV1`, `CryptoPostureV1` | `goat-cli-v<x.y.z>` | designed |
+| 5 | Event protobufs | `EnvHealthV1`, `FabricHealthV1`, `OperatorActionV1`, `CryptoPostureV1` | `goat-cli-v<x.y.z>` | built, measured |
 | 6 | Signal RPC protobufs | `signal-server/proto/federation.proto`, `signalexchange.proto` | `goatcore/v<x.y.z>` | designed |
 
 A row's state changes only in the pull request that makes its gate run in CI.
@@ -92,12 +92,31 @@ A change to `Version` is the major-version path in section 4: HEAD keeps decodin
 
 ### 3.4 Event protobufs (gate 5)
 
-`goat health`, `goat top`, the consistency console and panoscope decode health and audit messages with hand-written prost structs, without protoc: `crates/goat-cli/src/health_wire.rs`, `crates/goat-cli/src/cmd/audit.rs`, `ops/consistency/rust/goat-consistency-wire/src/lib.rs` and `crates/panoscope-core/src/presence.rs`. Three of them name canonical `.proto` files that are not in goatcore (`crates/panoscope-core/src/presence.rs` names the message only). Gate 5 adds those four files to goatcore, under `proto/events/`, each checked against the structs that decode it before it is committed.
+Built: `proto/events/` holds the four canonical files, `env_health_v1.proto`, `fabric_health_v1.proto`, `operator_action_v1.proto` and `crypto_posture_v1.proto`. `ops/ci/check-event-protos.sh` and `crates/goat-cli/tests/event_protos.rs` check them, run by the `event-protos` job of `.github/workflows/contract-gates.yml` on every pull request that changes the files, the gate or a struct it compares.
 
-Two checks then run:
+`goat health`, `goat top` and the consistency console decode health and audit messages with hand-written prost structs, without protoc: `crates/goat-cli/src/health_wire.rs`, `crates/goat-cli/src/cmd/audit.rs` and `ops/consistency/rust/goat-consistency-wire/src/lib.rs`. These are the only goatcore sources that derive prost structs. The files came from the repository the services were first written in. There, `env_health_v1.proto` lagged the structs that run: `HostClockHealthV1` lacked tags 12 to 14 (a reading taken by a neighbor) and `EnvHealthV1` lacked `oneof` arm 17, the peer domain of [ADR 1232](../adr/1232-faults-on-peers-we-do-not-own-follow-one-five-stage-path.md). The structs are what goatcore runs, so the committed file was brought up to them.
 
-- `buf breaking`, category `WIRE_JSON`, against the files at the last `goat-cli-v<x.y.z>` tag. `WIRE_JSON` refuses a changed field number, a changed type and a removed field that is not `reserved`. It does not refuse a renamed message, because no generated code depends on names.
-- A Rust test reads each `.proto` file and refuses a struct whose field tags, types or `oneof` arms differ from it. A struct may declare only the arms its crate decodes; `goat-consistency-wire` declares only its own.
+Two checks run:
+
+- **`buf breaking`**, category `WIRE_JSON` (`proto/events/buf.yaml`), against the files at the last `goat-cli-v<x.y.z>` tag. `WIRE_JSON` refuses a changed field number, a changed type and a removed field whose number and name are not `reserved`. It does not refuse a renamed message, because no generated code depends on names. At the first release that carries `proto/events/` the files are new: the script says so and passes.
+- **Struct against file.** The test parses each `.proto` (the proto3 subset these files use) and each struct source (with `syn`). Each source is listed with the messages it must declare a struct for by name, the ones published on a topic (`EnvHealthV1`, `FabricHealthV1`, `ProducerFootprintV1`, `CryptoPostureV1`, `OperatorActionV1`, `ConsistencyReportV1`); a root that is renamed or removed fails the test, so it cannot drop out of the check. Every prost struct in a listed source must also be compared with some message, by its name or through a field or arm, so a published struct the list misses fails as well. A struct named after a message is compared with it by field tag, and so is every message it reaches through a field or an arm, whatever the Rust type is called. It refuses a struct field or arm the message does not declare, and a declared one whose name, type or label (`repeated`, `optional`) differs, and an enum value whose number or name differs. A struct may leave out fields and arms, since a reader skips what it does not know; `goat-consistency-wire` declares only arm 15. The test also fails when a source in goatcore derives a struct named after one of these messages and is not on its list.
+
+**Measured.** Locally, `buf` 1.76.0 and the test pass at HEAD; `check-event-protos.sh` reports the files as new since `goat-cli-v0.5.21`. Each change below fails:
+
+| Change | Fails |
+|---|---|
+| `env_health_v1.proto` as first copied, before tags 12 to 14 and arm 17 | test: no tags 12, 13, 14; no arm 17 |
+| `neighbor_offset_ms` renumbered 13 to 15 | test: no tag 13 |
+| `rms_offset_ms` `double` to `float` | test: type differs; `buf breaking`: changed type |
+| `optional` dropped from `declared_peers_absent` | test: label differs |
+| arm 15 removed | test, for both `goat-cli` and `goat-consistency-wire`: no arm 15 |
+| `CLOCK_AHEAD` renamed | test: enum value 1 differs |
+| `PeerFaultV1.zid` renamed | test: name differs |
+| struct `EnvHealthV1` or `CryptoPostureV1` renamed in `health_wire.rs` | test: required root not declared |
+| struct `ConsistencyReportV1` renamed in `goat-consistency-wire` and `intent_serial` made `uint32` | test: required root not declared; with the root left off the list, struct compared with no message |
+| arm 17 renumbered 18, against a tag that has the files | `buf breaking`: field 17 deleted without `reserved` |
+
+`buf breaking` was measured against a local tag carrying these files, since no `goat-cli` release carries them yet.
 
 ### 3.5 Signal RPC protobufs (gate 6)
 

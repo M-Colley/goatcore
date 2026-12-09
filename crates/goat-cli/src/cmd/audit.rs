@@ -33,8 +33,9 @@ const AUDIT_QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ---------------------------------------------------------------------------
 // Wire type — hand-written prost-derive struct. Keep field tags in lock-step
-// with ops/zenoh-trial-peers/operator-action-audit/proto/operator_action_v1.proto
-// (there is NO build.rs codegen — same convention as fabric-health / time-health).
+// with proto/events/operator_action_v1.proto; tests/event_protos.rs refuses a
+// difference (there is NO build.rs codegen — same convention as fabric-health /
+// time-health).
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, PartialEq, prost::Message)]

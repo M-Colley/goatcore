@@ -21,9 +21,9 @@
 // Reads only — the consumer half of the QoS "Reveal" pillar. Decodes the
 // FabricHealthV1 / ProducerFootprintV1 protobuf with hand-written
 // prost-derive structs matching
-// ops/zenoh-trial-peers/fabric-health/proto/fabric_health_v1.proto, and the
+// proto/events/fabric_health_v1.proto, and the
 // EnvHealthV1{mesh|presence|time|net|consistency|peer} envelope matching
-// ops/zenoh-trial-peers/time-health/proto/env_health_v1.proto.
+// proto/events/env_health_v1.proto.
 
 use crate::health_wire::{
     fmt_age, short_name, ConsistencyDetailV1, CryptoPostureV1, EnvDetail, EnvHealthV1,

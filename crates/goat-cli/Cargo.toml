@@ -136,6 +136,9 @@ age = { version = "0.11", default-features = false }
 libc = "0.2"
 
 [dev-dependencies]
+# tests/event_protos.rs parses the prost structs of every event decoder
+# and compares them with proto/events (ADR 1315, gate 5).
+syn = { version = "2", features = ["full"] }
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }
 trycmd = "0.15"
 insta = { version = "1", features = ["json", "yaml"] }

@@ -123,7 +123,7 @@ One protobuf envelope carries the **honesty header** every domain shares; domain
 rides a `oneof detail`. This is the single thing every renderer decodes:
 
 ```protobuf
-// canonical: ops/zenoh-trial-peers/time-health/proto/env_health_v1.proto
+// canonical: proto/events/env_health_v1.proto
 message EnvHealthV1 {
   string domain        = 1;   // "fabric"|"time"|"mesh"|"presence"|"net"|"consistency"|future "gnss"/"power"/"thermal"
   string scope         = 2;   // site tag (or host id for per-host domains)

@@ -7,7 +7,7 @@ license = "Apache-2.0"
 description = "The consistency domain of the environment-health surface (ADR 1036 / ADR 1110): a per-node convergence publisher and the passive per-goatnet rollup."
 
 # protobuf via prost-derive on hand-written structs (no protoc/build.rs); the
-# canonical schema is ops/zenoh-trial-peers/time-health/proto/env_health_v1.proto
+# canonical schema is proto/events/env_health_v1.proto
 # — the same convention every sibling env-health meter follows.
 
 [dependencies]

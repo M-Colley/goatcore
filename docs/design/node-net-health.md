@@ -199,7 +199,7 @@ problem, not a runtime one — the registry is PR-gated like any group_vars.
 
 `EnvHealthV1{domain:"net", scope:<node host_id>}` on **`ops/net/health/<node>`**,
 new `oneof detail` arm (canonical schema
-`ops/zenoh-trial-peers/time-health/proto/env_health_v1.proto`; the arm lands
+`proto/events/env_health_v1.proto`; the arm lands
 with the collector PR):
 
 ```proto

@@ -116,7 +116,7 @@ misbehaving producer cannot hide or misclassify its footprint.
 `ops/fabric/health/<site>` carries `FabricHealthV1`; `ops/fabric/footprint/<peer>` carries
 `ProducerFootprintV1`. Both are **C0** (published `Block` + high priority) so the health signal
 is never starved by the load it reports on. Schema (canonical in
-`ops/zenoh-trial-peers/fabric-health/proto/fabric_health_v1.proto`):
+`proto/events/fabric_health_v1.proto`):
 
 ```protobuf
 message ClassHealthV1 {

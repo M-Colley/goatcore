@@ -5,7 +5,8 @@
 // Hand-written prost-derive structs, no protoc and no build.rs — the convention
 // every sibling env-health meter follows. Keep field tags in LOCK-STEP with the
 // canonical schema at
-// ops/zenoh-trial-peers/time-health/proto/env_health_v1.proto (arm 15).
+// proto/events/env_health_v1.proto (arm 15);
+// crates/goat-cli/tests/event_protos.rs refuses a difference.
 //
 // The crate declares only its OWN arm on the envelope oneof (`tags = "15"`),
 // exactly as node-net-health declares only 14: a meter does not need to decode

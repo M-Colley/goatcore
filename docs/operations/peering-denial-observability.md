@@ -13,7 +13,7 @@
 |---|---|
 | Status | Built; not deployed. Gate **G-6** of cross-sovereign-federation-plan (stage S4). |
 | Components | `ops/peering-denials/pd-snapshot.py` (collector) · `ops/zenoh-trial-peers/peering-health/` (publisher) · `ops/scripts/edge-prefix-denials.sh` (the ad-hoc twin) |
-| Contract | [`environment-health-surface.md`](../design/environment-health-surface.md) ([ADR 1036](../adr/1036-environment-health-surface.md)); schema `ops/zenoh-trial-peers/time-health/proto/env_health_v1.proto`, `PeeringDetailV1`, oneof arm 16 |
+| Contract | [`environment-health-surface.md`](../design/environment-health-surface.md) ([ADR 1036](../adr/1036-environment-health-surface.md)); schema `proto/events/env_health_v1.proto`, `PeeringDetailV1`, oneof arm 16 |
 | Related | F-177 (silent at both ends) · F-448 (the measured denial tally) · [ADR 1022](../adr/1022-zenoh-denial-observability.md) (the fleet-wide expected-vs-actual monitor this complements) · [ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md) |
 
 ---
