@@ -1,7 +1,7 @@
 ---
 # Rendered by the door-admit role (ADR 1254). Do not edit on the host.
-{% set td = spire_trust_domain if spire_trust_domain is defined else (site_id ~ '.' ~ site_dns_zone) %}
 {% set mtls = door_admit_mtls | bool %}
+{% set td = (spire_trust_domain if spire_trust_domain is defined else (site_id ~ '.' ~ site_dns_zone)) if mtls else '' %}
 {% set plain = not mtls or (door_admit_plain_fallback | bool) %}
 services:
   door-admit-{{ door_admit_name }}:

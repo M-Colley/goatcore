@@ -43,6 +43,19 @@ class ComposeTest(unittest.TestCase):
         self.assertNotIn("./svid:/svid:ro", s["volumes"])
         self.assertEqual(list(services), ["door-admit-wiki"])
 
+    def test_plain_default_renders_without_site_names(self):
+        # A host with mutual TLS off needs no trust domain, so no site_id or site_dns_zone.
+        env = jinja2.Environment(loader=jinja2.FileSystemLoader(os.path.join(ROLE, "templates")),
+                                 undefined=jinja2.StrictUndefined, keep_trailing_newline=True)
+        env.filters["bool"] = lambda v: v if isinstance(v, bool) else str(v).lower() in ("1", "true", "yes", "on")
+        env.tests["match"] = lambda v, pat: re.match(pat, v) is not None
+        with open(os.path.join(ROLE, "defaults", "main.yml")) as f:
+            ctx = yaml.safe_load(f)
+        ctx.update(door_admit_name="wiki", door_admit_upstream="http://100.64.0.9:8080", door_admit_image=IMAGE,
+                   fabric_health_spiffe_helper_image=HELPER, ansible_managed="managed")
+        services = yaml.safe_load(env.get_template("docker-compose.yml.j2").render(**ctx))["services"]
+        self.assertIn("--plain-listen=0.0.0.0:8080", services["door-admit-wiki"]["command"])
+
     def test_mutual_tls_only_when_switched_on(self):
         s = compose(door_admit_mtls=True)["door-admit-wiki"]
         self.assertEqual(s["image"], IMAGE)
