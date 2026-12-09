@@ -365,6 +365,13 @@ fi
 # So: load the master worktree's secret files when the current worktree
 # has none. Loudly — file names only, never values.
 # In an assembled tree the master worktree is the overlay checkout's.
+#
+# Once per run: GOAT_PREFLIGHT_SECRETS_LOADED marks the files read, so the
+# re-entry through with-secrets does not read them again. Under a store that
+# resolves nothing (GOAT_SECRET_STORE=env) a second read would find its own
+# references still unresolved, export them, clear GOAT_SECRETS_RESOLVED and
+# re-enter again, without end. The unresolved-reference guard below refuses
+# them instead.
 SECRETS_FROM="$REPO_ROOT"
 [ "$ASSEMBLED" = 1 ] && [ -n "$OVERLAY_DIR" ] && SECRETS_FROM="$OVERLAY_DIR"
 GIT_COMMON="$(git -C "$SECRETS_FROM" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "")"
@@ -377,7 +384,8 @@ if [ -n "$GIT_COMMON" ]; then
     SECRET_DIR="$SECRET_DIR/openbao"
     : "${GOAT_SECRET_REF_PREFIX:=bao://}"; export GOAT_SECRET_REF_PREFIX
   fi
-  if [ -n "$MASTER_ROOT" ] && [ "$MASTER_ROOT" != "$REPO_ROOT" ] \
+  if [ -z "${GOAT_PREFLIGHT_SECRETS_LOADED:-}" ] \
+     && [ -n "$MASTER_ROOT" ] && [ "$MASTER_ROOT" != "$REPO_ROOT" ] \
      && [ ! -d "$REPO_ROOT/.envrc.local.d" ] && [ -d "$SECRET_DIR" ]; then
     LOADED=""
     # Validate the complete file before exporting anything. References are data,
@@ -441,6 +449,7 @@ PYREFS
       set -u
     fi
     [ -n "$LOADED" ] && echo "ansible-preflight: loaded operator secrets from the master worktree (this worktree has none):$LOADED" >&2
+    export GOAT_PREFLIGHT_SECRETS_LOADED=1
   fi
 fi
 

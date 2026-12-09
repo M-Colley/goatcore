@@ -53,7 +53,7 @@ Presence is the posture's, not the shell's. Under a value store the values live 
 
 **Plain:** `ops/scripts/with-secrets` stays the one injector; the posture only decides which store it hands the command to.
 
-**Detail.** Reference stores (`1password`, `openbao`, `custom`) keep their existing rule: no reference in the environment, the command runs unchanged. Value stores (`env-file`, `git-crypt`, `sops`) always inject. Any other store name dispatches to an executable `ops/secrets/<name>/run` — the seam the OpenBao track uses for its injector, so the two tracks add stores without editing each other's code. `ansible-preflight.sh` routes a play through `with-secrets` under a value store, so the values reach the hosts exactly once. `goatbuilder` calls the same module, so parity holds by construction.
+**Detail.** Reference stores (`1password`, `openbao`, `custom`) keep their existing rule: no reference in the environment, the command runs unchanged. Value stores (`env-file`, `git-crypt`, `sops`) always inject. Any other store name dispatches to an executable `ops/secrets/<name>/run` — the seam the OpenBao track uses for its injector, so the two tracks add stores without editing each other's code. `ansible-preflight.sh` routes a play through `with-secrets` under a value store, so the values reach the hosts exactly once. From a worktree without `.envrc.local.d`, it reads the master worktree's reference files once per run (`GOAT_PREFLIGHT_SECRETS_LOADED`), so its re-entry through `with-secrets` under a store that resolves nothing (`env`) stops at the unresolved-reference refusal, GB-368, instead of re-entering again. `goatbuilder` calls the same module, so parity holds by construction.
 
 ## 1Password and OpenBao: symmetric where the stores are alike
 

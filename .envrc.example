@@ -206,6 +206,9 @@ export GOAT_NB_API_TOKEN=""  # SECRET
 # ops/enrollment/cmd/bundle-create/main.go
 export GOAT_PORTAL_OPERATOR_KEY=""  # SECRET
 
+# ops/scripts/ansible-preflight.sh
+export GOAT_PREFLIGHT_SECRETS_LOADED=""  # SECRET
+
 # ops/oci-substrate/scripts/push-from-host.sh
 export GOAT_PUBLISHER_TOKEN=""  # SECRET
 
