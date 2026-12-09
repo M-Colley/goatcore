@@ -12,7 +12,9 @@ use crate::provenance::{Provenance, ProvenanceLog};
 /// Two sessions, one direction of data (partner -> core). Inbound to the partner is out of scope
 /// for v0 (the pod subscribes to `release/<goatnet>/**` over its own authorized session).
 pub async fn run(config: Config) -> Result<()> {
-    let provenance = Arc::new(ProvenanceLog::new(config.provenance_ndjson_path.as_deref())?);
+    let provenance = Arc::new(ProvenanceLog::new(
+        config.provenance_ndjson_path.as_deref(),
+    )?);
 
     // Core-facing session: the gateway's OWN goat identity. The core ACL scopes this to write
     // only the admit/quarantine prefix, so the gateway is the sole writer the core router sees.

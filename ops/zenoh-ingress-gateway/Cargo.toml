@@ -29,6 +29,15 @@ tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tracing-appender = "0.2"
 chrono = "0.4"
+# The provider the router links use (src/tls.rs): aws-lc-rs, SecP256r1MLKEM768
+# first (ADR 1305 decision 5 step 2). The zenoh-resolved rustls 0.23.x.
+rustls = { version = "0.23", default-features = false, features = ["std", "aws-lc-rs", "tls12", "logging"] }
+
+[dev-dependencies]
+# src/tls.rs: certificates for the in-memory handshakes, and the ring provider
+# the vendored zenoh-link-tls installs.
+rcgen = "0.14"
+rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 # Finding F-614: the published zenoh-link-tls shares one TLS stream between
 # its read and write tasks. This patched 1.9.0 copy fixes that; every other

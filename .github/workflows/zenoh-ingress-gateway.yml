@@ -1,0 +1,58 @@
+name: zenoh-ingress-gateway
+
+# Tests ops/zenoh-ingress-gateway, the goat-side receiver for data arriving over
+# a Zenoh router-to-router peering (ADR 1020). It holds two mutual-TLS sessions,
+# one out to the partner's router and one into our core router, and its
+# src/tls.rs sets the key-exchange groups both links offer: SecP256r1MLKEM768
+# first (ADR 1305 decision 5 step 2). The handshake tests there are the only
+# measurement of that order, so they run here.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/zenoh-ingress-gateway/**'
+      - 'vendor/zenoh-link-tls/**'
+      - '.github/workflows/zenoh-ingress-gateway.yml'
+  pull_request:
+    paths:
+      - 'ops/zenoh-ingress-gateway/**'
+      - 'vendor/zenoh-link-tls/**'
+      - '.github/workflows/zenoh-ingress-gateway.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: zenoh-ingress-gateway-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        with:
+          components: rustfmt, clippy
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ops/zenoh-ingress-gateway
+
+      - name: cargo fmt
+        working-directory: ops/zenoh-ingress-gateway
+        run: cargo fmt --check
+
+      - name: cargo clippy
+        working-directory: ops/zenoh-ingress-gateway
+        run: cargo clippy --all-targets -- -D warnings
+
+      - name: cargo test
+        working-directory: ops/zenoh-ingress-gateway
+        run: cargo test --all-features
