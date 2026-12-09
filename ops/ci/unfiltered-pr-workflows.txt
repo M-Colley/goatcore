@@ -14,3 +14,4 @@ upstream-pins.yml       # a pinned upstream version can sit in any file type (Ca
 commit-identity.yml     # sets the commit-identity status on every pull request (ADR 1276): reads commit metadata from the API, under a minute
 island-g3-record.yml    # a change to any path that decided an attested delay run must re-check the G3 record (island-mode-multi-writer.md §9.2); under a minute
 kratos-admin-callers.yml # a new caller of the Kratos admin identity or recovery endpoints can appear in any file; the check is a sub-second Python scan
+threat-model.yml        # ADR 1312 D4/D6: a cited control or test can move in any path, and the check must fail in that pull request; it reads three files in under a second

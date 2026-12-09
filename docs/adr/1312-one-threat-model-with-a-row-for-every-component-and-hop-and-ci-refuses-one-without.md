@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built in `ops/ci/check-threat-model.py` and `docs/security/threat-model.md` |
 | Date | 2026-12-08 |
 | Repo scope | goat core: `docs/security/threat-model.md` (new), `ops/ci/check-threat-model.py` (new) and its workflow |
 | Supersedes | — |
