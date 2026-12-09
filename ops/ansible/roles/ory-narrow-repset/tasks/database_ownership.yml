@@ -1,0 +1,45 @@
+---
+# Before any guard is installed: each database in ory_spock_ownership_databases
+# is postgres's, and nothing in it is owned by a role a login can act as.
+# Callers: main.yml (every database in ory_spock_databases) and
+# ops/ansible/hub-authority-deploy.yml (kratos).
+
+# The guard, the ceiling and the replication set run their own functions, whose
+# names resolve through the database's own path, so each database here must be
+# one postgres owns.
+- name: "ory-narrow-repset | each database is owned by postgres"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, "{{ ory_spock_postgres_container }}", psql, -X, -U, postgres, -d, postgres, -tAc,
+           "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item }}'"]
+  loop: "{{ ory_spock_ownership_databases }}"
+  register: ory_spock_db_owner
+  changed_when: false
+  failed_when: ory_spock_db_owner.rc != 0 or (ory_spock_db_owner.stdout | trim) != 'postgres'
+
+# kratos.sql gives the Kratos database's four re-assert tables to postgres, but
+# it runs after the check below. A site installed while they belonged to
+# goat_owner_receiver gets them back here first; elsewhere they are absent and
+# nothing changes. The first line printed is how many were not postgres's.
+- name: "ory-narrow-repset | the Kratos re-assert tables belong to postgres"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ ory_spock_postgres_container }}", psql, -X, -q, -v, ON_ERROR_STOP=1, -U, postgres, -d, "{{ item }}", -tA,
+           -c, "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE n.nspname = 'public' AND c.relname IN ('goat_owner_txn', 'goat_owner_reassert_due', 'goat_owner_reassert_tries', 'goat_owner_reship_short') AND c.relkind = 'r' AND c.relowner <> 'postgres'::regrole",
+           -c, "ALTER TABLE IF EXISTS public.goat_owner_txn OWNER TO postgres; ALTER TABLE IF EXISTS public.goat_owner_reassert_due OWNER TO postgres; ALTER TABLE IF EXISTS public.goat_owner_reassert_tries OWNER TO postgres; ALTER TABLE IF EXISTS public.goat_owner_reship_short OWNER TO postgres"]
+  loop: "{{ ory_spock_ownership_databases }}"
+  register: ory_spock_reassert_owner
+  changed_when: (ory_spock_reassert_owner.stdout_lines | first | default('0') | int) > 0
+
+# Postgres owning the database is not enough on its own: nothing in it (a table,
+# index, sequence, view or schema) may be owned by a role that is not a superuser
+# (pg_database_owner, which owns public, stands for postgres here), unless no
+# login can act as it: a role that cannot log in and has no members, such as
+# cj_owner, which owns the change journal (ADR 1290).
+# The failure names each object and its owner.
+- name: "ory-narrow-repset | nothing in each database is owned by a login"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ ory_spock_postgres_container }}", psql, -X, -U, postgres, -d, "{{ item }}", -tAc,
+           "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' AND (r.rolcanlogin OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid)) ORDER BY 1"]
+  loop: "{{ ory_spock_ownership_databases }}"
+  register: ory_spock_db_objects
+  changed_when: false
+  failed_when: ory_spock_db_objects.rc != 0 or (ory_spock_db_objects.stdout | trim | length > 0)

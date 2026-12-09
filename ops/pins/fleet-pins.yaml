@@ -54,6 +54,24 @@ components:
     deploy_playbook: change-journal-deploy.yml
     ledger_component: change-journal
     fleet: change-journal@sha256:1d505b29622c7eeb6c4e1cf433d4ceea81ec2eecbadd61fb05fdfc900e43d5b4
+  # The hub-authority guard (ADR 1205 D6, D8, D10) in each Spock site's Kratos
+  # database (hub-authority-deploy.yml, which runs ory-narrow-repset's
+  # tasks/hub_authority.yml). The pin is the sha256 of
+  # ops/postgres/spock/hub-authority/kratos.sql; a change to that file moves this
+  # pin with it. Not opt-in: every Spock site carries the guard, and a site
+  # bootstrap installs the same SQL. Its tables (goat_ceiling_refused, goat_hub_site,
+  # the owner tables) are each site's own. A revert runs the play from a checkout
+  # whose SQL is the earlier pin.
+  hub-authority:
+    owns_state: true
+    rollback: pin-revert
+    rollback_via: play
+    artifact_type: config
+    var: hub_authority_ref
+    image_workflow: null
+    deploy_playbook: hub-authority-deploy.yml
+    ledger_component: hub-authority
+    fleet: hub-authority@sha256:3fff8700a0b81aeb000f71d5aee7c1e7dc86fdb8746360323ef01b2a75a1af28
   signal-server:
     owns_state: false
     rollback: pin-revert

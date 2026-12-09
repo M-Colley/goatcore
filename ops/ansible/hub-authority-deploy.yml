@@ -1,0 +1,117 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Install the hub-authority guard (ADR 1205 D6, D8, D10) into a site's Kratos
+# database: ops/postgres/spock/hub-authority/kratos.sql, and this site's name for
+# the hub (goatnet_hub_site) in goat_hub_site and the server setting goat.hub_site.
+# The tasks are ory-narrow-repset's own (tasks/database_ownership.yml, then
+# tasks/hub_authority.yml), the same ones a site bootstrap runs; this play runs
+# them alone, pinned, with a ledger row, so a site bootstrapped before the guard
+# existed gets it through the ladder.
+#
+#   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/ansible-preflight.sh \
+#     -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini \
+#     -e target=<site>_hosts -e hub_authority_ref=<fleet pin> hub-authority-deploy.yml
+#   ops/scripts/deploy-component.sh hub-authority --goatnet <goatnet> --group <site>_hosts
+#
+# The guard goes on each site's Spock node: router_role A, or no router_role on
+# a single-host site. A B standby receives it by physical replication and ends
+# here. A host whose inventory sets parked_host: true is refused before anything
+# changes: target its goatnet's other groups by name.
+#
+# The SQL is idempotent (CREATE OR REPLACE, DROP TRIGGER IF EXISTS). A revert
+# runs this play from a checkout whose kratos.sql has the earlier pin's digest.
+
+- name: hub-authority — install the hub-authority guard in the Kratos database
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: false
+
+  vars:
+    # The one file this play checks and installs. Passed to the role as a
+    # parameter, which outranks inventory, so an inventory value of
+    # ory_spock_platform_admin_ceiling_sql cannot install other SQL.
+    hub_authority_sql: "{{ playbook_dir }}/../postgres/spock/hub-authority/kratos.sql"
+
+  pre_tasks:
+    - name: hub-authority | a parked host is never changed
+      ansible.builtin.assert:
+        that:
+          - not (parked_host | default(false) | bool)
+        fail_msg: >-
+          hub-authority: {{ inventory_hostname }} sets parked_host: true, and no deploy
+          changes a parked host. Nothing was installed. Target the goatnet's other groups
+          by name (deploy-component.sh hub-authority --goatnet <goatnet> --group <group>).
+        quiet: true
+
+    - name: hub-authority | a B standby receives the guard from its primary; nothing changes here
+      ansible.builtin.meta: end_host
+      when: (router_role | default('A')) != 'A'
+
+    - name: hub-authority | the guard goes only where Spock replicates, with the ceiling on
+      ansible.builtin.assert:
+        that:
+          - participates_in_spock | default(false) | bool
+          - ory_spock_platform_admin_ceiling | default(true) | bool
+        fail_msg: >-
+          hub-authority: {{ inventory_hostname }} has participates_in_spock
+          {{ participates_in_spock | default(false) }} and ory_spock_platform_admin_ceiling
+          {{ ory_spock_platform_admin_ceiling | default(true) }}; both must be true. The guard
+          judges rows Spock replicates (ADR 1205 D10). Nothing was installed.
+        quiet: true
+
+    - name: hub-authority | the pin names the SQL by its digest
+      ansible.builtin.assert:
+        that:
+          - hub_authority_ref | default('') is match('^hub-authority@sha256:[0-9a-f]{64}$')
+        fail_msg: >-
+          hub-authority: hub_authority_ref is '{{ hub_authority_ref | default('') }}'; it must be
+          hub-authority@sha256:<64 hex>, the fleet pin (ops/pins/fleet-pins.yaml, component
+          hub-authority). Nothing was installed.
+        quiet: true
+
+    - name: hub-authority | read the SQL's digest
+      ansible.builtin.stat:
+        path: "{{ hub_authority_sql }}"
+        checksum_algorithm: sha256
+      register: hub_authority_sql_stat
+      delegate_to: localhost
+      become: false
+      run_once: true
+
+    - name: hub-authority | the SQL is the pinned one
+      ansible.builtin.assert:
+        that:
+          - hub_authority_sql_stat.stat.exists
+          - ('hub-authority@sha256:' ~ hub_authority_sql_stat.stat.checksum) == hub_authority_ref
+        fail_msg: >-
+          hub-authority: ops/postgres/spock/hub-authority/kratos.sql
+          {{ ('has sha256 ' ~ hub_authority_sql_stat.stat.checksum) if hub_authority_sql_stat.stat.exists else 'does not exist' }};
+          the pin is {{ hub_authority_ref }}. Nothing was installed. Run from the checkout
+          whose SQL the pin names, or move the pin to this SQL's digest in its own change.
+        quiet: true
+
+  roles:
+    # Universal deploy-rollback ledger (ADR 1060): the row records the SQL digest
+    # installed. Written only once every check above has passed.
+    - role: rollback-ledger
+      vars:
+        rollback_component: hub-authority
+        rollback_artifact_type: config
+        rollback_ref: "{{ hub_authority_ref }}"
+
+  tasks:
+    - name: hub-authority | Kratos's database and everything in it belong to postgres
+      ansible.builtin.include_role:
+        name: ory-narrow-repset
+        tasks_from: database_ownership.yml
+      vars:
+        ory_spock_ownership_databases: [kratos]
+
+    - name: hub-authority | install the guard and write this site's name for the hub
+      ansible.builtin.include_role:
+        name: ory-narrow-repset
+        tasks_from: hub_authority.yml
+      vars:
+        ory_spock_db: kratos
+        ory_spock_platform_admin_ceiling_sql: "{{ hub_authority_sql }}"

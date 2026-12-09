@@ -1380,7 +1380,7 @@ OWNED_OBJECT_SITES = [
     ("ops/ansible/roles/revocation-ledger-bootstrap/tasks/main.yml",
      "Revocation history | nothing in the database is owned by a login at the provider or here",
      {"item": {"host": "h", "container": PG}, "revocation_database": "DB"}),
-    ("ops/ansible/roles/ory-narrow-repset/tasks/main.yml", "ory-narrow-repset | nothing in each database is owned by a login",
+    ("ops/ansible/roles/ory-narrow-repset/tasks/database_ownership.yml", "ory-narrow-repset | nothing in each database is owned by a login",
      {"ory_spock_postgres_container": PG, "item": "DB"}),
     ("ops/ansible/roles/ory/tasks/main.yml", "Nothing in the Kratos and Hydra databases is owned by a login",
      {"item": "DB"}),
@@ -1418,9 +1418,9 @@ def g_owned_objects():
             print(f"  {'ok  ' if ok else 'FAIL'} {Path(path).name}: {name} ({db}): {got}", flush=True)
 
 
-REOWN_TASK = ("ops/ansible/roles/ory-narrow-repset/tasks/main.yml",
+REOWN_TASK = ("ops/ansible/roles/ory-narrow-repset/tasks/database_ownership.yml",
               "ory-narrow-repset | the Kratos re-assert tables belong to postgres")
-CHECK_TASK = ("ops/ansible/roles/ory-narrow-repset/tasks/main.yml",
+CHECK_TASK = ("ops/ansible/roles/ory-narrow-repset/tasks/database_ownership.yml",
               "ory-narrow-repset | nothing in each database is owned by a login")
 
 

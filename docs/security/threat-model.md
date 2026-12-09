@@ -83,6 +83,7 @@ Metrics, alerts, logs and the audit archive leave each service for collectors in
 | `netbird-mgmt` | `mesh`, `state` | — |
 | `postgres-spock` | `state` | — |
 | `change-journal` | `state` | — |
+| `hub-authority` | `state`, `front` | — |
 | `signal-server` | `mesh`, `fed` | — |
 | `admit-audit` | `front` | — |
 | `mgmt-host-bootstrap` | `front` | — |

@@ -554,7 +554,7 @@ check "each table belongs to postgres" \
 OWNED_SQL="$(python3 -c 'import sys, yaml
 for t in yaml.safe_load(open(sys.argv[1])):
     if t.get("name") == "ory-narrow-repset | nothing in each database is owned by a login":
-        print(t["ansible.builtin.command"]["argv"][-1])' "$(dirname "$0")/../../../../ansible/roles/ory-narrow-repset/tasks/main.yml")"
+        print(t["ansible.builtin.command"]["argv"][-1])' "$(dirname "$0")/../../../../ansible/roles/ory-narrow-repset/tasks/database_ownership.yml")"
 check "ory-narrow-repset's ownership check finds nothing in kratos" "$(q "$OWNED_SQL" 2>&1)" ""
 for t in goat_owner_txn goat_owner_reassert_due goat_owner_reassert_tries goat_owner_reship_short; do
   check "another role: no INSERT, UPDATE or DELETE on $t" \

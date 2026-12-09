@@ -159,6 +159,18 @@ jobs:
       - name: Admin-write guard, single-homed and island mode (localhost only)
         run: python3 ops/ansible/tests/admin-write-guard/test_admin_write_guard.py
 
+      - name: hub-authority's pin is the sha256 of hub-authority/kratos.sql
+        shell: bash
+        run: |
+          set -euo pipefail
+          pin="$(awk '/^  hub-authority:/{f=1} f && /fleet:/{print; exit}' ops/pins/fleet-pins.yaml | sed -E 's/.*fleet: *//')"
+          want="hub-authority@sha256:$(sha256sum ops/postgres/spock/hub-authority/kratos.sql | cut -d' ' -f1)"
+          echo "pin:  $pin"; echo "file: $want"
+          [ "$pin" = "$want" ] || { echo "::error file=ops/pins/fleet-pins.yaml::hub-authority's pin is not the sha256 of ops/postgres/spock/hub-authority/kratos.sql; move the pin to $want"; exit 1; }
+
+      - name: hub-authority-deploy.yml installs the pinned guard and refuses a parked host (localhost only)
+        run: python3 ops/ansible/tests/hub-authority-deploy/test_hub_authority_deploy.py
+
       - name: Each surface role checks its write classes' gate G3 in every play (localhost only)
         run: python3 ops/ansible/tests/island-write-class-g3/test_role_g3.py
 

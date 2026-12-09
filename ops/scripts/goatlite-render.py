@@ -1308,6 +1308,10 @@ LITE_ABSENT = {
     # read as "no ledger on the host" and failed deploy-ledgers-match-main and
     # `status`. tests/test_goatlite_absent_components.py keeps this list whole.
     "peer-health",
+    # The hub-authority guard judges rows Spock replicates (ADR 1205 D10), and a
+    # goatlite runs no Spock (participates_in_spock: false below), so
+    # hub-authority-deploy.yml refuses the box and no standup phase runs it.
+    "hub-authority",
 }
 
 
