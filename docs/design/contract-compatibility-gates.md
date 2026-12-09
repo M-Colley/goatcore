@@ -149,4 +149,6 @@ A field or a whole contract is removed only after it is deprecated. `ops/contrac
 
 ## 5. Where the gates run
 
-Each gate runs locally with the same result: a script under `ops/ci/` or a test in the crate or module that reads the contract. CI runs it on every pull request that changes the contract, one of its fixtures or one of its readers, and a tag push runs all five before the release is published. The `contract-gates` checks become a required status once all five gates run on main and have stayed green across several merges. With gate 6, all five are built.
+Each gate runs locally with the same result: a script under `ops/ci/` or a test in the crate or module that reads the contract. In CI, `.github/workflows/contract-gates.yml` runs on every pull request and on the merge queue's commit, with no path filter. Its `changes` job holds the gates' inputs (each contract, its fixtures, its readers and the gate itself) and runs the five gates when the change touches one of them; otherwise they are skipped. A push to main, a tag push and `workflow_dispatch` run all five, so a tag push checks the release before it is published.
+
+One job, `contract-gates-result`, always runs and fails when the `changes` job or any gate failed or was cancelled; a skipped gate passes. It is the one check to require on main, because it reports on every pull request and on the queue's commit, where a path-filtered check would not. Built; it becomes a required status of the `main-protection` ruleset after it has run green on main and in the merge queue (an owner step).

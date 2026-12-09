@@ -2811,6 +2811,9 @@ export PAGERDUTY_EVENTS_URL=""
 # ops/bootstrap/publish-containers.sh
 export PART_MB=""
 
+# .github/workflows/contract-gates.yml
+export PATHS=""
+
 # ops/loadtest/rca-throughput-decomposition.sh
 export PAYLOAD_BYTES=""
 

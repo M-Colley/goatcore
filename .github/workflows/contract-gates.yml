@@ -7,39 +7,8 @@ name: contract-gates
 on:
   workflow_dispatch:  # the weekly path-filtered run starts it on main
   pull_request:
-    paths:
-      - 'ops/consistency/schema/**'
-      - 'ops/consistency/testdata/generations/**'
-      - 'ops/goatbuilder/schema/**'
-      - 'ops/goatbuilder/families/**'
-      - 'ops/goatbuilder/targets/**'
-      - 'ops/goatbuilder/compat/documents/fixtures/**'
-      - 'ops/goatbuilder/fixtures/**'
-      - 'crates/goatbuilder/tests/compat/configs/**'
-      - 'ops/contracts/**'
-      - 'ops/ci/check-schema-compat.py'
-      - 'ops/pins/**'
-      - 'crates/goatbuilder/src/**'
-      - 'crates/goatbuilder/Cargo.toml'
-      - 'crates/goat-errors/**'        # goatbuilder's path dependencies
-      - 'crates/goat-federation/**'
-      - 'crates/goat-selfupdate/**'
-      - 'crates/goat-fun/**'
-      - 'crates/goatbuilder/tests/pins_compat.rs'
-      - 'crates/Cargo.lock'
-      - 'ops/enrollment/bundle/**'
-      - 'ops/enrollment/go.mod'
-      - 'ops/enrollment/go.sum'
-      - 'proto/events/**'
-      - 'ops/ci/check-event-protos.sh'
-      - 'crates/goat-cli/tests/event_protos.rs'
-      - 'crates/goat-cli/src/health_wire.rs'   # the structs gate 5 compares
-      - 'crates/goat-cli/src/cmd/audit.rs'
-      - 'ops/consistency/rust/goat-consistency-wire/src/**'
-      - 'signal-server/proto/**'
-      - 'buf.yaml'
-      - 'ops/ci/check-signal-protos.sh'
-      - '.github/workflows/contract-gates.yml'
+  # The required check: the queue's commit must report contract-gates-result.
+  merge_group:
   push:
     branches: [main]
     tags: ['goatbuilder/v*', 'goatcore/v*', 'goat-cli-v*']
@@ -52,8 +21,93 @@ concurrency:
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
+  # Decides whether the gates run. pull_request and merge_group take no path
+  # filter here, so that contract-gates-result reports on every pull request
+  # and on the queue's commit; the gates run when the change touches one of
+  # these paths, and a push to main, a tag push or workflow_dispatch runs them
+  # all. A skipped gate counts as passed.
+  changes:
+    name: Which contract gates this change needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      # A pull_request checkout is the test merge commit; its first parent is
+      # the base, so depth 2 diffs the pull request's own changes. The merge
+      # group's base is fetched.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          # The gates' inputs: each gate's contract, its fixtures, its readers
+          # and the gate itself (docs/design/contract-compatibility-gates.md).
+          PATHS: |
+            ops/consistency/schema/**
+            ops/consistency/testdata/generations/**
+            ops/goatbuilder/schema/**
+            ops/goatbuilder/families/**
+            ops/goatbuilder/targets/**
+            ops/goatbuilder/compat/documents/fixtures/**
+            ops/goatbuilder/fixtures/**
+            crates/goatbuilder/tests/compat/configs/**
+            ops/contracts/**
+            ops/ci/check-schema-compat.py
+            ops/pins/**
+            crates/goatbuilder/src/**
+            crates/goatbuilder/Cargo.toml
+            crates/goat-errors/**   # goatbuilder's path dependencies
+            crates/goat-federation/**
+            crates/goat-selfupdate/**
+            crates/goat-fun/**
+            crates/goatbuilder/tests/pins_compat.rs
+            crates/Cargo.lock
+            ops/enrollment/bundle/**
+            ops/enrollment/go.mod
+            ops/enrollment/go.sum
+            proto/events/**
+            ops/ci/check-event-protos.sh
+            crates/goat-cli/tests/event_protos.rs
+            crates/goat-cli/src/health_wire.rs   # the structs gate 5 compares
+            crates/goat-cli/src/cmd/audit.rs
+            ops/consistency/rust/goat-consistency-wire/src/**
+            signal-server/proto/**
+            buf.yaml
+            ops/ci/check-signal-protos.sh
+            .github/workflows/contract-gates.yml
+        run: |
+          case "$EVENT" in
+            pull_request) base=HEAD^1 ;;
+            merge_group)
+              git cat-file -e "$MERGE_GROUP_BASE^{commit}" 2>/dev/null ||
+                git fetch -q --depth=1 origin "$MERGE_GROUP_BASE"
+              base=$MERGE_GROUP_BASE ;;
+            *) echo "run=true" >> "$GITHUB_OUTPUT"; echo "$EVENT: every gate runs"; exit 0 ;;
+          esac
+          # --no-renames: a file moved out of a gate path is listed by its old path too.
+          git diff --no-renames --name-only "$base" HEAD > "$RUNNER_TEMP/changed"
+          python3 - "$RUNNER_TEMP/changed" <<'PY' >> "$GITHUB_OUTPUT"
+          import os, re, sys
+          def rx(glob):
+              out = ""
+              for part in re.split(r"(\*\*|\*)", glob):
+                  out += ".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part)
+              return re.compile(out + "$")
+          globs = [l.split()[0] for l in os.environ["PATHS"].splitlines() if l.strip()]
+          pats = [rx(g) for g in globs]
+          hits = [f for f in open(sys.argv[1]).read().splitlines() if any(p.match(f) for p in pats)]
+          for f in hits:
+              print(f"gate input changed: {f}", file=sys.stderr)
+          print(f"run={'true' if hits else 'false'}")
+          PY
+
   json-schema:
     name: JSON Schema contracts against the last release
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -74,6 +128,8 @@ jobs:
 
   pin-table:
     name: The pin table of the last release, through this build
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     defaults:
@@ -111,6 +167,8 @@ jobs:
 
   enrollment-bundle:
     name: The enrollment bundle of the last release, both ways
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     defaults:
@@ -131,6 +189,8 @@ jobs:
 
   event-protos:
     name: The event protobufs against the last goat-cli release, and their structs
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -175,6 +235,8 @@ jobs:
 
   signal-protos:
     name: The signal RPC protobufs, linted and against the last goatcore release
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -193,3 +255,22 @@ jobs:
           chmod +x "$RUNNER_TEMP/buf"
       - name: buf lint, and buf breaking (FILE) against the last goatcore release (ADR 1315, gate 6)
         run: BUF="$RUNNER_TEMP/buf" bash ops/ci/check-signal-protos.sh
+
+  # The one check main-protection requires. It fails when the decision or any
+  # gate failed or was cancelled; a skipped gate passes.
+  contract-gates-result:
+    name: contract-gates-result
+    if: always()
+    needs: [changes, json-schema, pin-table, enrollment-bundle, event-protos, signal-protos]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every gate passed or was not needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | python3 -c '
+          import json, sys
+          bad = {k: v["result"] for k, v in json.load(sys.stdin).items() if v["result"] not in ("success", "skipped")}
+          print(bad or "every gate passed or was not needed")
+          sys.exit(1 if bad else 0)'
