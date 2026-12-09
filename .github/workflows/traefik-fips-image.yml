@@ -9,8 +9,9 @@ name: traefik-fips-image
 #         runtime, TLS on the front-door and mutual-TLS option sets accepting
 #         an approved handshake and refusing ChaCha20, X25519 and (mutual TLS)
 #         a client with no certificate, and the key-exchange group a FIPS-mode
-#         client ends on (SecP256r1MLKEM768 when it offers it first, P-256
-#         when it offers only P-256).
+#         client ends on (SecP256r1MLKEM768 or X25519MLKEM768, whichever it
+#         offers first; P-256 when it offers only P-256), and ACME issuance by
+#         DNS-01 from a lab Pebble ACME server under fips140=only.
 # image:  the shared multi-arch build (_image-build.yml). Pull requests build
 #         only; a main push publishes goat-traefik-fips.
 
