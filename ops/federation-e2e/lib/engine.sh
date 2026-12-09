@@ -73,8 +73,8 @@ export SRC A B C D PARTIES HP NP NB LAB FE2E_CORE FE2E_CORE_IDENTITY FE2E_DRIVER
 # (a public one declares no goatnet there, but keeps every component). Both pull
 # anonymously.
 ZENOH_IMAGE="ghcr.io/usareur-af/zenoh-pqc@sha256:2331b1489a8e3503184267399b6765ece02e7b4fcefcaaff722bf2edc3ba0af0"
-SPIRE_IMAGE="$(python3 -c 'import sys, yaml; print(((yaml.safe_load(open(sys.argv[1])).get("components") or {}).get("spire") or {}).get("fleet") or "")' "$SRC/ops/pins/fleet-pins.yaml" 2>/dev/null || true)"
-[[ "$SPIRE_IMAGE" =~ ^ghcr\.io/spiffe/spire-server:[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]] || { echo "run.sh: ops/pins/fleet-pins.yaml declares no digest-pinned SPIRE image (components.spire.fleet)" >&2; exit 2; }
+SPIRE_IMAGE="$(python3 -c 'import sys, yaml; print(str(((yaml.safe_load(open(sys.argv[1])).get("components") or {}).get("spire") or {}).get("fleet") or "").replace("{{ ghcr_org }}", "usareur-af"))' "$SRC/ops/pins/fleet-pins.yaml" 2>/dev/null || true)"
+[[ "$SPIRE_IMAGE" =~ ^ghcr\.io/(spiffe/spire-server|usareur-af/goat-spire-server-fips):[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]] || { echo "run.sh: ops/pins/fleet-pins.yaml declares no digest-pinned SPIRE image (components.spire.fleet)" >&2; exit 2; }
 HOST_IMAGE="${FE2E_HOST_IMAGE:-fed-e2e-host}"
 # The peering directory both edges reach, and the TLS front that issues its certificate
 # from a local CA: saltlick refuses a pointer whose package_url is not https. The pinned
@@ -82,6 +82,8 @@ HOST_IMAGE="${FE2E_HOST_IMAGE:-fed-e2e-host}"
 # counterparty, a hosted package v1 or v2); FE2E_SALTLICK_IMAGE names another (env
 # --directory-ref builds one from a saltlick commit).
 SALTLICK_IMAGE="${FE2E_SALTLICK_IMAGE:-ghcr.io/usareur-af/saltlick@sha256:3ecde5262775ac467360b5af43d829ebabf90160f40413078cfe191dbe60ee9f}"
+# SPIRE's datastore: Postgres, as on a goatnet (ops/spire-fips/tests/probe.sh runs the same).
+SPIRE_DB_IMAGE="postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412"
 DIRECTORY_TLS_IMAGE="caddy@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb"
 DIRECTORY_IP="$NB.3.40"; export DIRECTORY_IP
 # The republisher, built from this checkout and loaded into each core host's dockerd.
@@ -496,15 +498,25 @@ PY
 }
 
 start_spire() { # $1 sovereign: the SPIRE server on its core host
-  local s="$1" h="$HP-$1-core"
+  local s="$1" h="$HP-$1-core" pw
   python3 "$HERE/render-spire.py" "$SRC/ops/ansible/roles/spire/templates/server.conf.j2" "$(td "$s")" "$WORK/$s/server.conf"
   host_exec "$h" sh -c 'install -d -m 0755 /opt/spire/config; install -d -o 1000 -g 1000 -m 0750 /opt/spire/data /opt/spire/data/server'
   docker cp -q "$WORK/$s/server.conf" "$h:/opt/spire/config/server.conf"
+  # The datastore: Postgres on the core host, named postgres-a as the template's connection
+  # string names a goatnet's. The password reaches the server by name, expanded by -expandEnv.
+  pw="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+  host_exec "$h" docker network create spire-net >/dev/null
+  host_exec "$h" docker run -d --name spire-db --restart unless-stopped --network spire-net --network-alias postgres-a \
+    -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=spire "$SPIRE_DB_IMAGE" >/dev/null
+  for _ in $(seq 1 60); do
+    host_exec "$h" docker exec spire-db pg_isready -U postgres -d spire -h 127.0.0.1 >/dev/null 2>&1 && break
+    sleep 1
+  done
   # The bundle endpoint (container 8443) on host port 8444, where roles/spire publishes
   # it (spire_federation_bundle_host_port) and the edge's inbound forward reaches it.
-  host_exec "$h" docker run -d --name spire-server --restart unless-stopped \
+  host_exec "$h" docker run -d --name spire-server --restart unless-stopped --network spire-net -e "SPIRE_DB_PASSWORD=$pw" \
     -p 8444:8443 -v /opt/spire/config:/opt/spire/config:ro -v /opt/spire/data:/opt/spire/data \
-    "$SPIRE_IMAGE" -config /opt/spire/config/server.conf >/dev/null
+    "$SPIRE_IMAGE" -config /opt/spire/config/server.conf -expandEnv >/dev/null
   for _ in $(seq 1 30); do
     host_exec "$h" docker exec spire-server /opt/spire/bin/spire-server healthcheck >/dev/null 2>&1 && return 0
     sleep 2

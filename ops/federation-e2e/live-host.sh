@@ -32,6 +32,9 @@ VERB="${1:?verb}"; shift
 D=/opt/fed-live
 K=$D/keys
 PY=/opt/goat-ansible/bin/python
+# SPIRE's datastore: Postgres, as on a goatnet (the same image lib/engine.sh runs).
+SPIRE_DB_IMAGE="postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412"
+SPIRE_DB_ADDR=127.0.0.1:15432
 die() { echo "live-host: $*" >&2; exit 1; }
 need_images() {
   case "${FED_ZENOH_IMAGE:-}${FED_SPIRE_IMAGE:-}" in *@sha256:*@sha256:*) ;; *) die "FED_ZENOH_IMAGE and FED_SPIRE_IMAGE must both be digest-pinned" ;; esac
@@ -85,7 +88,7 @@ images)
   need_images
   case "${FED_REPUBLISHER_IMAGE:-}" in *@sha256:*) ;; *) die "FED_REPUBLISHER_IMAGE must be digest-pinned" ;; esac
   # A reference by digest names one content: docker finds it here only at that digest.
-  for img in "$FED_ZENOH_IMAGE" "$FED_SPIRE_IMAGE" "$FED_REPUBLISHER_IMAGE"; do
+  for img in "$FED_ZENOH_IMAGE" "$FED_SPIRE_IMAGE" "$FED_REPUBLISHER_IMAGE" "$SPIRE_DB_IMAGE"; do
     if docker image inspect "$img" >/dev/null 2>&1; then echo "present: $img"; else docker pull -q "$img" >/dev/null; echo "pulled: $img"; fi
   done
   echo "images ok: $FED_ZENOH_IMAGE, $FED_SPIRE_IMAGE, $FED_REPUBLISHER_IMAGE"
@@ -172,15 +175,24 @@ UNIT
     -e RUST_LOG=zenoh=info,zenoh::net::routing::interceptor::access_control=trace \
     -v /etc/goat-core:/etc/goat-core:ro "$FED_ZENOH_IMAGE" -c /etc/goat-core/config.json5 >/dev/null
   install -d -m 0755 /opt/spire/config; install -d -o 1000 -g 1000 -m 0750 /opt/spire/data /opt/spire/data/server
+  # The datastore: Postgres on host loopback ($SPIRE_DB_ADDR), its data and password kept
+  # under /opt/spire across runs, as the server's own data is.
+  install -d -m 0700 /opt/spire/db
+  [ -s /opt/spire/db.pw ] || (umask 077; "$PY" -c 'import secrets; print(secrets.token_hex(16))' > /opt/spire/db.pw)
+  SPIRE_DB_PASSWORD="$(cat /opt/spire/db.pw)"; export SPIRE_DB_PASSWORD
+  docker rm -f spire-db >/dev/null 2>&1 || true
+  docker run -d --name spire-db --restart unless-stopped --network host -e "POSTGRES_PASSWORD=$SPIRE_DB_PASSWORD" -e POSTGRES_DB=spire \
+    -v /opt/spire/db:/var/lib/postgresql/data "$SPIRE_DB_IMAGE" -c listen_addresses=127.0.0.1 -c "port=${SPIRE_DB_ADDR##*:}" >/dev/null
+  for _ in $(seq 1 60); do docker exec spire-db pg_isready -U postgres -d spire -h 127.0.0.1 -p "${SPIRE_DB_ADDR##*:}" >/dev/null 2>&1 && break; sleep 1; done
   # On the host network the server listens on the host port roles/spire publishes the
   # bundle endpoint on (spire_federation_bundle_host_port, 8444), which the edge's
   # inbound forward reaches.
-  "$PY" /opt/goat/ops/federation-e2e/render-spire.py /opt/goat/ops/ansible/roles/spire/templates/server.conf.j2 \
+  SPIRE_DB_ADDR="$SPIRE_DB_ADDR" "$PY" /opt/goat/ops/federation-e2e/render-spire.py /opt/goat/ops/ansible/roles/spire/templates/server.conf.j2 \
     "$(td "$us")" /opt/spire/config/server.conf "$core" 8444
   docker rm -f spire-server >/dev/null 2>&1 || true
-  docker run -d --name spire-server --restart unless-stopped --network host \
+  docker run -d --name spire-server --restart unless-stopped --network host -e SPIRE_DB_PASSWORD \
     -v /opt/spire/config:/opt/spire/config:ro -v /opt/spire/data:/opt/spire/data \
-    "$FED_SPIRE_IMAGE" -config /opt/spire/config/server.conf >/dev/null
+    "$FED_SPIRE_IMAGE" -config /opt/spire/config/server.conf -expandEnv >/dev/null
   for _ in $(seq 1 30); do
     if docker exec spire-server /opt/spire/bin/spire-server healthcheck >/dev/null 2>&1; then echo "core ok: zenohd on $core:7447, REST on 127.0.0.1:8000, spire-server healthy"; exit 0; fi
     sleep 2
@@ -294,7 +306,7 @@ reset)
   systemctl stop fed-live-responder goat-peering-bundle-in.socket goat-peering-bundle-out.socket \
     goat-peering-bundle-in.service goat-peering-bundle-out.service 'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
   systemctl disable goat-peering-bundle-in.socket goat-peering-bundle-out.socket 'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
-  ids="$( { docker ps -aq --filter name=goat-zenoh --filter name=spire-server --filter name=fed-probe-; docker ps -aq --filter label=org.goat.component=zenoh-core; } 2>/dev/null | sort -u || true)"
+  ids="$( { docker ps -aq --filter name=goat-zenoh --filter name=spire-server --filter name=spire-db --filter name=fed-probe-; docker ps -aq --filter label=org.goat.component=zenoh-core; } 2>/dev/null | sort -u || true)"
   [ -z "$ids" ] || docker rm -f $ids >/dev/null
   for c in /opt/goat-zenoh-edge-*; do [ -d "$c" ] && (cd "$c" && docker compose down -v >/dev/null 2>&1 || true); done
   ip link del wg-fed0 >/dev/null 2>&1 || true

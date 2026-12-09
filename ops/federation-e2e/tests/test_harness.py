@@ -1550,6 +1550,13 @@ def prepare_only_runs_no_docker_checks():
         calls = read_text(log).splitlines() if os.path.exists(log) else []
         check(p.returncode in (0, 1) and "spire image:" in p.stdout and not calls,
               f"prepare-only: rc {p.returncode}, docker called {len(calls)} time(s): {calls[:2]}")
+        # The SPIRE image is components.spire.fleet as the fleet pins it, the org filled in: the
+        # upstream server or the FIPS build (ops/spire-fips).
+        pin = str(((yaml.safe_load(read_text(os.path.join(ROOT, "..", "pins", "fleet-pins.yaml"))).get("components") or {})
+                   .get("spire") or {}).get("fleet") or "").replace("{{ ghcr_org }}", "usareur-af")
+        shown = re.search(r"^spire image: (\S+)$", p.stdout, re.M)
+        check(shown is not None and shown.group(1) == pin,
+              f"prepare-only: the SPIRE image is not the fleet pin {pin!r}: {shown.group(1) if shown else None!r}")
         # The negative control: the teardown the full run's exit runs does reach the stand-in.
         script = (f'set -euo pipefail; HERE={ROOT}; REPO={os.path.dirname(os.path.dirname(ROOT))}; WORK={d}/work; '
                   f'RECORD={d}/rec; GOAT=; GB=; KEEP=0; ONLY=; . {ROOT}/lib/engine.sh; sleep() {{ :; }}; final || true')

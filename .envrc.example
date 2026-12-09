@@ -3393,6 +3393,9 @@ export SNITCH_THROUGHPUT_TARGET=""
 # ops/compose/mgmt-host/docker-compose.spire-agent.yml, ops/compose/mgmt-host/docker-compose.spire.yml
 export SPIRE_AGENT_IMAGE=""
 
+# ops/federation-e2e/render-spire.py
+export SPIRE_DB_ADDR=""
+
 # ops/compose/mgmt-host/docker-compose.spire.yml
 export SPIRE_SERVER_BIND=""
 
