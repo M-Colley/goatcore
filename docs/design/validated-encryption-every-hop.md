@@ -100,7 +100,11 @@ Key exchange, ADR 1305 decision 5, step 1: the probe's client list is unchanged.
 
 `tests/probe.sh` runs `snitch probe` itself, one heartbeat cycle (`SNITCH_PROBE_DISABLED`), against a stand-in collector (`ops/goat-pod-api/tests/tlsprobe`, and openssl `s_server` for the refusals), in job `fips-probe` of `snitch.yml`. Against the same program at `fe585c7a18`, before it ran on the module, built without `GOFIPS140`, it fails exactly the 7 checks listed in `tests/negative-control.txt`. Not yet deployed: the collector moves when its image is next built from this source, and a peer when it next downloads the probe. State: built with `GOFIPS140`, module measured; the collector client hop is measured.
 
-Next, in this order, each designed: the row 10 programs `ops/relay-probe` and `ops/signal-federation-probe`.
+**relay-probe** (`ops/relay-probe`). The `goat-relay` role's controller build and CI build it with `GOFIPS140=v1.0.0-c2097c7c`; `fips.go` sets `fips140=only`, and `publish` and `probe` refuse to start when the module is not in FIPS mode and log the module's state when they start.
+
+`tests/probe.sh` checks the module only: it reads the build settings, starts `relay-probe publish` with an empty environment (the command logs the module's state, then stops on its missing configuration before any connection), and starts it again with `GODEBUG=fips140=off`. It runs in job `fips-probe` of `relay-probe.yml`. Against the same program at `c89182b72f`, before it ran on the module, built without `GOFIPS140`, it fails exactly the 4 checks listed in `tests/negative-control.txt`. Its hop checks are designed. Not yet deployed: a relay moves when the `goat-relay` role next builds and installs this source. State: built with `GOFIPS140`, module measured.
+
+Next, designed: the row 10 program `ops/signal-federation-probe`.
 
 ## 2. The probe every row carries
 

@@ -357,6 +357,8 @@
         GOOS: linux
         GOARCH: "{{ relay_probe_go_arch }}"
         CGO_ENABLED: "0"
+        # The Go Cryptographic Module v1.0.0 (CMVP certificate 5247); fips.go sets fips140=only.
+        GOFIPS140: v1.0.0-c2097c7c
       delegate_to: localhost
       changed_when: true
       when: relay_metrics_publisher == 'binary'
