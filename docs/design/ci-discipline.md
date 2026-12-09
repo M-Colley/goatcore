@@ -87,9 +87,24 @@ Status of the rules on `main`:
 | W2, W3 | Built in every workflow. Write scopes stay on the jobs that need them. |
 | W4 | Built in the three `pull_request_target` workflows that check out code: `leak-gate.yml`, `agent-references.yml` and `contributor-trust.yml`. `stable-guard.yml` runs no checkout under `pull_request_target`. |
 
-No check refuses a workflow that breaks W1 to W4. Before you push a workflow change, run Scorecard on your checkout:
+`.github/workflows/workflow-lint.yml` runs on every pull request that changes `.github/`, and on main:
+
+| Job | What it refuses | Status |
+|---|---|---|
+| `actionlint` | a workflow syntax or expression error, and a shellcheck warning or error in a `run:` step (style and info notes are not gated) | built |
+| `zizmor` | a finding of medium severity or above: an unpinned action (W1), a workflow with no `permissions` (W2) or a write scope it does not use (W3), template injection, a `pull_request_target` or `issue_comment` trigger (W4), a cache restored into a job whose output is published | built |
+
+An accepted zizmor finding carries its reason where it is accepted. A rule accepted for the whole repository is disabled in `.github/zizmor.yml` with the reason beside it: `artipacked` (no step uploads the checkout or `.git`) and `secrets-inherit` (every caller passes secrets to the in-repository `_image-build.yml`). A single accepted finding is marked on its line with `# zizmor: ignore[<rule>] <reason>`, as on each `pull_request_target` trigger in the table below. A job whose output is published (a release asset, a released library) restores no build cache.
+
+`.github/workflows/dependency-review.yml` fails a pull request that adds a dependency with a high or critical advisory. It runs when a manifest, a lock file or a workflow changes. Built.
+
+`.github/dependabot.yml` proposes updates weekly for actions, base images, every Cargo workspace with a `Cargo.lock` and every Go module, each after a seven-day cooldown. Zenoh crates and `aws-lc-fips-sys` are left to `ops/upstream/upstream.py`. Built.
+
+Before you push a workflow change, run the same tools on your checkout, and Scorecard:
 
 ```bash
+SHELLCHECK_OPTS=--severity=warning actionlint .github/workflows/*.yml
+zizmor --min-severity medium .
 scorecard --local=. --checks=Pinned-Dependencies,Token-Permissions,Dangerous-Workflow --show-details
 ```
 

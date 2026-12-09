@@ -19,11 +19,11 @@
 name: commit-identity
 
 on:
-  pull_request_target:
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] runs this file and its scripts from the base branch; never checks out or runs pull-request code (W4)
     # `labeled` lets an owner make the check run on a pull request that was
     # opened before the ruleset existed, without a push: add any label.
     types: [opened, synchronize, reopened, ready_for_review, labeled]
-  issue_comment:
+  issue_comment:  # zizmor: ignore[dangerous-triggers] runs this file and its scripts from the base branch; never checks out or runs pull-request code (W4)
     types: [created, deleted]
   merge_group:
 

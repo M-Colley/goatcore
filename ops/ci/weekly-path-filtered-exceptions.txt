@@ -4,3 +4,4 @@
 docs-guards.yml       # reads the pull request number to compare the change with its base
 goatbuilder-pr.yml    # diffs the change against github.base_ref
 ansible-syntax-check.yml  # gains workflow_dispatch in a separate change
+dependency-review.yml # compares a pull request's dependencies with its base; there is no base on main

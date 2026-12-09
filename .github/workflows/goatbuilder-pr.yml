@@ -269,7 +269,7 @@ jobs:
         working-directory: ${{ github.workspace }}
         run: |
           python3 ops/ci/check-one-door-allow-shrinks.py --self-test
-          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          git fetch --no-tags --depth=1 origin "${GITHUB_BASE_REF}"
           python3 ops/ci/check-one-door-allow-shrinks.py --base FETCH_HEAD
       - name: cargo test (whole-flow integration; a skipped flow fails the job)
         if: env.FULL == 'true'
@@ -384,7 +384,7 @@ jobs:
           # from goatstuff or goatrodeo; those are judged on an assembled tree. Its allowlist
           # (known gaps and reviewed home: rows) only shrinks against the pull request's base.
           python3 ops/ci/check-role-honours-presence-flag.py --self-test
-          git fetch --no-tags --depth=1 origin "${{ github.base_ref }}"
+          git fetch --no-tags --depth=1 origin "${GITHUB_BASE_REF}"
           python3 ops/ci/check-role-honours-presence-flag.py --base FETCH_HEAD
       - name: Fresh source on an assembled tree — goatcore at goatcore.ref plus an overlay is judged against that pair (C3)
         if: env.FULL == 'true'

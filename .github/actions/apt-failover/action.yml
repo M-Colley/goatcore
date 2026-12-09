@@ -48,7 +48,7 @@ runs:
         SERVICE_HOST: ${{ inputs.service-host }}
         PROBE_SECONDS: ${{ inputs.probe-seconds }}
         FORCE: ${{ inputs.force }}
-      run: |
+      run: |  # zizmor: ignore[github-env] writes this action's own inputs and mirror URLs from its probe list, no event text
         # The checks below decide; GitHub runs this under bash -e, which must not cut them short.
         set +e -uo pipefail
         SUDO=""; [ "$(id -u)" = 0 ] || SUDO="sudo"

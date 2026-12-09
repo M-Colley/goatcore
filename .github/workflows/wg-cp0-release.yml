@@ -110,7 +110,9 @@ jobs:
           # 'stable', as wg-cp0-accessor.yml: a pinned patch level goes stale
           # on standard-library security fixes.
           go-version: 'stable'
-          cache-dependency-path: ops/enrollment/go.sum
+          # These binaries become release assets: build them from a clean
+          # module download, never from a restored cache (cache poisoning).
+          cache: false
       - name: go vet (this target's build tags)
         run: go vet ./cmd/wg-cp0/...
       - name: the test binary compiles for this target

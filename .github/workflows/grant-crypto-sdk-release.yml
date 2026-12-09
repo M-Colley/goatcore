@@ -215,10 +215,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
         with:
           targets: ${{ matrix.rust_target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: ops/grant-crypto/sdk
-          key: sdk-release-${{ matrix.rust_target }}
+      # No build cache here: the library becomes a release asset, so it is
+      # built from a clean target directory (cache poisoning).
       - name: cargo-auditable, which records the library's crates in its .dep-v0 section (the SBOM's source)
         env:
           CARGO_AUDITABLE_VERSION: '0.7.8'

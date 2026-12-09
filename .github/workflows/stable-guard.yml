@@ -13,7 +13,7 @@
 name: stable-guard
 
 on:
-  pull_request_target:
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] runs this file and its scripts from the base branch; never checks out or runs pull-request code (W4)
     branches: [stable]
     types: [opened, reopened]
   push:

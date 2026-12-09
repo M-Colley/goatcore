@@ -48,6 +48,7 @@ jobs:
         uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
       - name: Cache cargo registry + git deps
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           path: |
             ~/.cargo/registry/index
@@ -58,6 +59,7 @@ jobs:
             cargo-goatbuilder-upgrade-macos-intel-
       - name: Cache cargo build target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           path: crates/target
           key: target-goatbuilder-upgrade-macos-intel-${{ hashFiles('crates/Cargo.lock') }}
@@ -67,6 +69,7 @@ jobs:
         run: python3 -m pip install --quiet --break-system-packages pyyaml jsonschema || python3 -m pip install --quiet pyyaml jsonschema
       - name: Cache the released goatbuilder binaries the upgrade test runs
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           path: ~/.cache/goatbuilder-upgrade
           key: goatbuilder-upgrade-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/goatbuilder/tests/upgrade/releases.sha256', 'crates/goatbuilder/tests/upgrade/signatures.sha256') }}

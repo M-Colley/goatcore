@@ -112,12 +112,14 @@ jobs:
 
       - name: Override netbird-mgmt image (workflow_dispatch override)
         if: ${{ inputs.netbird_mgmt_image != '' }}
+        env:
+          NETBIRD_MGMT_IMAGE: ${{ inputs.netbird_mgmt_image }}
         run: |
           # Replace the pinned netbirdio/management line with the override.
           # sed -E pattern matches the existing image: ... line for the management service.
-          sed -i -E "s|image: netbirdio/management:.*|image: ${{ inputs.netbird_mgmt_image }}|" \
+          sed -i -E "s|image: netbirdio/management:.*|image: ${NETBIRD_MGMT_IMAGE}|" \
             testdata/docker-compose.yml
-          echo "::notice::overrode netbird-mgmt image to ${{ inputs.netbird_mgmt_image }}"
+          echo "::notice::overrode netbird-mgmt image to ${NETBIRD_MGMT_IMAGE}"
           grep "image:" testdata/docker-compose.yml
 
       - name: Pull fixture images (warm cache)

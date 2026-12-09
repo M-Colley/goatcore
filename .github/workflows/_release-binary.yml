@@ -173,10 +173,8 @@ jobs:
       - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
         with:
           targets: ${{ matrix.rust_target }}
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: crates
-          key: release-${{ inputs.package }}-${{ matrix.rust_target }}
+      # No build cache: what this job builds is published, so it is built
+      # from a clean target directory, never a restored cache (cache poisoning).
 
       - name: NASM (Windows), which ring's x86_64 assembly needs under MSVC
         if: runner.os == 'Windows'
@@ -270,6 +268,7 @@ jobs:
         env:
           BIN: target/${{ matrix.rust_target }}/release/${{ inputs.bin }}${{ matrix.ext }}
           PREFIX: ${{ inputs.tag_prefix }}
+          PACKAGE: ${{ inputs.package }}
         run: |
           set -euo pipefail
           got="$("$BIN" --version | awk '{print $2}')"
@@ -277,7 +276,7 @@ jobs:
             want="${GITHUB_REF_NAME#"$PREFIX"}"
             echo "binary says $got, tag says $want"
             if [ "$got" != "$want" ]; then
-              echo "::error::the binary reports $got and the tag is $want: bump the version in crates/${{ inputs.package }}/Cargo.toml before tagging"
+              echo "::error::the binary reports $got and the tag is $want: bump the version in crates/${PACKAGE}/Cargo.toml before tagging"
               exit 1
             fi
           else
@@ -395,10 +394,8 @@ jobs:
             *) echo "::error::docs_script is set, so docs_asset must name a .tar.gz (got '${DOCS_ASSET}')"; exit 1 ;;
           esac
       - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-        with:
-          workspaces: crates
-          key: docs-${{ inputs.package }}
+      # No build cache: what this job builds is published, so it is built
+      # from a clean target directory, never a restored cache (cache poisoning).
       - name: cargo build --release --locked -p ${{ inputs.package }} (the book carries this binary's --help)
         working-directory: crates
         env:
@@ -426,7 +423,8 @@ jobs:
             eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install gettext
             echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
-            export PATH="$(brew --prefix gettext)/bin:$PATH"
+            gettext_bin="$(brew --prefix gettext)/bin"
+            export PATH="$gettext_bin:$PATH"
           fi
           msgfmt --version | head -1
           cargo install --locked mdbook-i18n-helpers --version "=${MDBOOK_I18N_HELPERS_VERSION}"

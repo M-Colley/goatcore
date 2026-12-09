@@ -77,7 +77,7 @@ name: agent-references
 # that token cannot write.
 
 on:
-  pull_request_target:
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] runs this file and its scripts from the base branch; never checks out or runs pull-request code (W4)
   push:
     branches: [main]
 
@@ -134,7 +134,7 @@ jobs:
 
       - name: Compute the range this run is responsible for
         id: changed
-        run: |
+        run: |  # zizmor: ignore[github-env] the values written are commit SHAs, fixed refs or this repository's own inputs, not attacker-controlled text
           set -euo pipefail
           if [ "${{ github.event_name }}" = "pull_request_target" ]; then
             RANGE_BASE="${{ github.event.pull_request.base.sha }}"

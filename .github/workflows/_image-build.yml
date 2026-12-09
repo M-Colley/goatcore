@@ -87,9 +87,12 @@ jobs:
       # ghcr rejects uppercase, so the owner is lowercased here rather than
       # hardcoded — each repo publishes to its OWN namespace.
       - name: Resolve self-referential registry namespace (lowercased)
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          TITLE: ${{ inputs.title != '' && inputs.title || inputs.image_name }}
         run: |
-          echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ inputs.image_name }}" >> "$GITHUB_ENV"
-          echo "IMAGE_TITLE=${{ inputs.title != '' && inputs.title || inputs.image_name }}" >> "$GITHUB_ENV"
+          echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
+          echo "IMAGE_TITLE=${TITLE}" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -172,7 +175,9 @@ jobs:
       digest: ${{ steps.index.outputs.digest }}
     steps:
       - name: Resolve self-referential registry namespace (lowercased)
-        run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ inputs.image_name }}" >> "$GITHUB_ENV"
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+        run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -207,13 +212,14 @@ jobs:
         env:
           META_JSON: ${{ steps.meta.outputs.json }}
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$META_JSON") \
-            $(printf "${{ env.REGISTRY_IMAGE }}@sha256:%s " *)
+          mapfile -t tag_args < <(jq -r '.tags[] | "-t", .' <<< "$META_JSON")
+          sources=()
+          for digest in *; do sources+=("${REGISTRY_IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
 
       - name: Inspect image
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:sha-$(git rev-parse --short HEAD)
+          docker buildx imagetools inspect "${REGISTRY_IMAGE}:sha-$(git rev-parse --short HEAD)"
 
       - name: The index digest, and an index of exactly the two platform images
         id: index
@@ -247,7 +253,9 @@ jobs:
       attestations: write
     steps:
       - name: Resolve self-referential registry namespace (lowercased)
-        run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ inputs.image_name }}" >> "$GITHUB_ENV"
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+        run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
 
       # The attest-image action below is a file of this repository.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

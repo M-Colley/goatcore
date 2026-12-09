@@ -54,6 +54,8 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     ignore:
       # Postgres major version bumps are an on-disk upgrade for a replicated
       # Spock fleet (see docs/adr for the Spock HA topology) and need their
@@ -95,3 +97,79 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+
+  # Rust and Go dependencies. One directory per Cargo.lock and per go.mod.
+  # Minor and patch updates come as one grouped pull request per ecosystem;
+  # a major update comes on its own. The cooldown lets a release sit for a
+  # week before it is proposed, so a yanked or compromised version is caught
+  # upstream first.
+  - package-ecosystem: cargo
+    directories:
+      - /
+      - /crates
+      - /crates/goat-cli/fuzz
+      - /crates/goatbuilder/fuzz
+      - /goat-relay-protocol/fuzz
+      - /ops/consistency/rust
+      - /ops/consistency/rust/goat-consistency/fuzz
+      - /ops/federation/republisher
+      - /ops/grant-crypto/keyd
+      - /ops/grant-crypto/sdk
+      - /ops/provenance
+      - /ops/relay-auth-probe
+      - /ops/zenoh-ingress-gateway
+      - /ops/zenoh/pqc-image/bench
+      - /ops/zenoh/pqc-image/fips-probe
+      - /ops/zenoh/prov-bench
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      cargo-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      # Zenoh and aws-lc-fips-sys move as one unit through ops/upstream/upstream.py
+      # (ADR 1262, ops/upstream/deps/zenoh.yaml, aws-lc-fips.yaml): every crate at
+      # one exact `=VERSION` pin. Dependabot never proposes them.
+      - dependency-name: "zenoh*"
+      - dependency-name: "aws-lc-fips-sys"
+
+  - package-ecosystem: gomod
+    directories:
+      - /ops/admit-audit
+      - /ops/door-admit
+      - /ops/enrollment
+      - /ops/federation/reference
+      - /ops/goat-id-console
+      - /ops/goat-pod-api
+      - /ops/goat-zenoh-portal
+      - /ops/grant-crypto
+      - /ops/grant-crypto/sdk/bindings/go
+      - /ops/mgmt-host-bootstrap
+      - /ops/onboard-runner
+      - /ops/relay-probe
+      - /ops/signal-federation-probe
+      - /ops/smoketest
+      - /ops/snitch
+      - /ops/time-hygiene
+      - /ops/wg-cp0-mesh-reach
+      - /ops/zenoh/loadgen
+      - /signal-server
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      gomod-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7

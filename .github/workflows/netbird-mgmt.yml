@@ -74,8 +74,10 @@ jobs:
     steps:
       - name: Resolve Netbird ref
         id: ver
+        env:
+          NETBIRD_REF_INPUT: ${{ github.event.inputs.netbird_ref }}
         run: |
-          R="${{ github.event.inputs.netbird_ref }}"
+          R="${NETBIRD_REF_INPUT}"
           # Keep fallback in sync with ops/netbird/Dockerfile ARG NETBIRD_REF
           # default. `push` events don't supply github.event.inputs.netbird_ref,
           # so this fallback is what the workflow actually builds against on
@@ -177,6 +179,7 @@ jobs:
           echo "tested amd64: $want" >> "$GITHUB_STEP_SUMMARY"
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           go-version: '1.26.11'
           cache-dependency-path: ops/mgmt-host-bootstrap/go.sum
@@ -315,9 +318,10 @@ jobs:
           # the heredoc), and jq parses `Invalid literal at line 1, column 6`.
           META_JSON: ${{ steps.meta.outputs.json }}
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$META_JSON") \
-            $(printf "${{ env.REGISTRY_IMAGE }}@sha256:%s " *)
+          mapfile -t tag_args < <(jq -r '.tags[] | "-t", .' <<< "$META_JSON")
+          sources=()
+          for digest in *; do sources+=("${REGISTRY_IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
 
       - name: Inspect image
         run: |

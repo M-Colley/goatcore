@@ -171,13 +171,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           node-version: '22'
       - name: ${{ matrix.run }}
         working-directory: ${{ matrix.dir }}
         env:
           E2E_PG_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
-        run: ${{ matrix.run }}
+        run: ${{ matrix.run }}  # zizmor: ignore[template-injection] matrix.run is a command from ops/validation/affected-flows.py on this push to main, not event text
 
   live-commands:
     name: what the mesh-side controller runs next

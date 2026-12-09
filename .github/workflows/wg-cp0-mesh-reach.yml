@@ -113,11 +113,14 @@ jobs:
           lsmod | grep wireguard
       - name: Decide matrix shape
         id: shape
+        env:
+          INPUT_PEERS: ${{ github.event.inputs.peers }}
+          INPUT_RELAYS: ${{ github.event.inputs.relays }}
         run: |
           # Floor on PRs/pushes; broader on scheduled cron + manual.
-          case "${{ github.event_name }}" in
+          case "${GITHUB_EVENT_NAME}" in
             schedule)         N=10; M=3 ;;
-            workflow_dispatch) N="${{ github.event.inputs.peers }}"; M="${{ github.event.inputs.relays }}" ;;
+            workflow_dispatch) N="${INPUT_PEERS}"; M="${INPUT_RELAYS}" ;;
             *)                N=4; M=3 ;;
           esac
           echo "N=${N}" >> "$GITHUB_OUTPUT"
