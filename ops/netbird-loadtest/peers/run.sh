@@ -65,7 +65,9 @@ peer_ver() { if [ -n "$MIXED" ] && [ $(( $1 % 2 )) -eq 0 ]; then echo "$MIXED"; 
 peer_nb() { echo "/opt/nb/$(peer_ver "$1")/netbird"; }
 SRV=/srv/pqc RUNS=/run/pqc
 serve="$(mktemp -d)"
-jdir="$(mktemp -d)"  # the clients' journal, one gzipped chunk per export
+# The clients' journal, one gzipped chunk per export, under the run's own directory
+# (an hours-long run's journal is hundreds of MB; /tmp is small); teardown removes it.
+jdir="$(mktemp -d "$OUT/.journal.XXXXXX")"
 mkdir -p "$serve/$RUN_ID"
 step() { echo "peers: $(date -u +%FT%TZ) $*"; }
 setstate() { echo "$1" > "$serve/$RUN_ID/state"; }
