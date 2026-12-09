@@ -25,7 +25,7 @@
 //! in both builds, since the module offers neither, and so does X25519, which is not
 //! a FIPS-approved algorithm.
 
-use ml_kem::{EncodedSizeUser, KemCore, MlKem768, B32};
+use ml_kem::{DecapsulationKey768, EncapsulationKey768, Key, KeyExport, Seed};
 use sha3::digest::{ExtendableOutput, Update, XofReader};
 use sha3::Shake256;
 use x25519_dalek::{EphemeralSecret, PublicKey as XPublic, StaticSecret};
@@ -49,10 +49,6 @@ const MLKEM_CT_LEN: usize = 1088;
 
 // X-Wing label: the six bytes `\./` `/^\`, appended last by the combiner.
 const XWING_LABEL: &[u8; 6] = &[0x5c, 0x2e, 0x2f, 0x2f, 0x5e, 0x5c];
-
-type MlEk = <MlKem768 as KemCore>::EncapsulationKey;
-#[cfg(test)]
-type MlDk = <MlKem768 as KemCore>::DecapsulationKey;
 
 /// A recipient's hybrid (X-Wing) public key, as published to writers.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,7 +84,6 @@ impl HybridSecret {
 
     /// Expand a 32-byte X-Wing seed: SHAKE256(seed) gives the ML-KEM-768 seed
     /// `d ‖ z` (64 bytes) and then the X25519 private key (32 bytes).
-    #[allow(deprecated)] // transitive generic-array deprecation only
     pub fn from_seed(seed: &[u8]) -> Result<Self, Error> {
         if seed.len() != HYBRID_SEED_LEN {
             return Err(Error::Malformed);
@@ -97,18 +92,16 @@ impl HybridSecret {
         xof.update(seed);
         let mut expanded = [0u8; 96];
         xof.finalize_xof().read(&mut expanded);
-        let mut d = B32::clone_from_slice(&expanded[0..32]);
-        let mut z = B32::clone_from_slice(&expanded[32..64]);
-        let (dk, ek) = MlKem768::generate_deterministic(&d, &z);
-        d.as_mut_slice().zeroize();
-        z.as_mut_slice().zeroize();
+        let mut dz = Seed::try_from(&expanded[0..64]).map_err(|_| Error::Malformed)?;
+        let dk = DecapsulationKey768::from_seed(dz);
+        dz.as_mut_slice().zeroize();
         let mut sk_x = [0u8; X25519_LEN];
         sk_x.copy_from_slice(&expanded[64..96]);
         expanded.zeroize();
         let x25519 = StaticSecret::from(sk_x);
         sk_x.zeroize();
         let mut raw = Vec::with_capacity(HYBRID_PUBLIC_KEY_LEN);
-        raw.extend_from_slice(ek.as_bytes().as_slice());
+        raw.extend_from_slice(dk.encapsulation_key().to_bytes().as_slice());
         raw.extend_from_slice(XPublic::from(&x25519).as_bytes());
         let mut s = [0u8; HYBRID_SEED_LEN];
         s.copy_from_slice(seed);
@@ -142,8 +135,11 @@ impl HybridPublic {
         if b.len() != HYBRID_PUBLIC_KEY_LEN {
             return Err(Error::Malformed);
         }
-        // Reject an encapsulation key ML-KEM would not accept.
-        ml_kem::Encoded::<MlEk>::try_from(&b[..MLKEM_EK_LEN]).map_err(|_| Error::Malformed)?;
+        // Reject an encapsulation key ML-KEM would not accept: FIPS 203's
+        // modulus check, as the module applies it at encapsulation.
+        let ek = Key::<EncapsulationKey768>::try_from(&b[..MLKEM_EK_LEN])
+            .map_err(|_| Error::Malformed)?;
+        EncapsulationKey768::new(&ek).map_err(|_| Error::Malformed)?;
         Ok(HybridPublic { raw: b.to_vec() })
     }
 
@@ -253,7 +249,7 @@ mod zeroize_tests {
     /// own `Drop`. This fails to compile if a dependency loses its zeroize support.
     #[test]
     fn secret_key_types_zeroize() {
-        wipes_on_drop::<MlDk>();
+        wipes_on_drop::<DecapsulationKey768>();
         wipeable::<StaticSecret>();
         wipeable::<x25519_dalek::SharedSecret>();
     }

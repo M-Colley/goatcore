@@ -25,9 +25,11 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # with X-Wing's SHA3-256 combiner (label last) and seed-expanded keys; the draft's
 # test vectors gate it (tests/pqc_roundtrip.rs). (The `x-wing` crate requires
 # rand_core 0.10, which conflicts with the aes-gcm/p256 stack here on rand_core
-# 0.6.) `deterministic` exposes key generation from the seed's (d, z), which X-Wing
-# key expansion needs.
-ml-kem = { version = "0.2", features = ["deterministic", "zeroize"] }
+# 0.6.) Keys come from the seed's (d, z) through `DecapsulationKey::from_seed`, which
+# X-Wing key expansion needs. `hazmat` exposes encapsulation with a given 32-byte
+# message, so its randomness comes from the backend (`backend::fill_random`) like
+# every other random byte; ml-kem 0.3's own `encapsulate` draws from a second RNG.
+ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
 sha3 = { version = "0.10", features = ["zeroize"] }
 serde = { version = "1", features = ["derive"] }

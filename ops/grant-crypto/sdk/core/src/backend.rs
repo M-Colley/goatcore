@@ -62,16 +62,14 @@ mod imp {
     use aes_gcm::aead::{Aead, Payload};
     use aes_gcm::{AeadCore, Aes256Gcm, KeyInit, Nonce};
     use hkdf::Hkdf;
-    use ml_kem::kem::{Decapsulate, Encapsulate};
-    use ml_kem::{EncodedSizeUser, KemCore, MlKem768};
+    use ml_kem::{Decapsulate, DecapsulationKey768, EncapsulationKey768, Key, B32};
     use p256::ecdsa::signature::{Signer, Verifier};
     use p256::ecdsa::Signature;
     use rand_core::OsRng;
     use sha2::Sha256;
     use sha3::{Digest, Sha3_256};
 
-    type MlEk = <MlKem768 as KemCore>::EncapsulationKey;
-    pub(crate) type MlDk = <MlKem768 as KemCore>::DecapsulationKey;
+    pub(crate) type MlDk = DecapsulationKey768;
 
     /// Fill `buf` from the system CSPRNG.
     pub(crate) fn fill_random(buf: &mut [u8]) {
@@ -185,12 +183,15 @@ mod imp {
     }
 
     /// ML-KEM-768 encapsulation to the 1184-byte encapsulation key `ek`:
-    /// (ciphertext, shared secret).
-    #[allow(deprecated)] // transitive generic-array deprecation only
+    /// (ciphertext, shared secret). The 32-byte message is FIPS 203's
+    /// encapsulation randomness, drawn here from the system CSPRNG.
     pub(crate) fn mlkem768_encapsulate(ek: &[u8]) -> Result<(Vec<u8>, Secret32), ()> {
-        let ek_arr = ml_kem::Encoded::<MlEk>::try_from(ek).map_err(|_| ())?;
-        let ek = MlEk::from_bytes(&ek_arr);
-        let (ct, ss) = ek.encapsulate(&mut OsRng).map_err(|_| ())?;
+        let ek_arr = Key::<EncapsulationKey768>::try_from(ek).map_err(|_| ())?;
+        let ek = EncapsulationKey768::new(&ek_arr).map_err(|_| ())?;
+        let mut m = B32::default();
+        fill_random(m.as_mut_slice());
+        let (ct, ss) = ek.encapsulate_deterministic(&m);
+        zeroize::Zeroize::zeroize(m.as_mut_slice());
         let mut out = Zeroizing::new([0u8; 32]);
         out.copy_from_slice(ss.as_slice());
         let mut ss = ss;
@@ -199,10 +200,9 @@ mod imp {
     }
 
     /// ML-KEM-768 decapsulation of a 1088-byte ciphertext.
-    #[allow(deprecated)] // transitive generic-array deprecation only
     pub(crate) fn mlkem768_decapsulate(dk: &MlKemDecapKey, ct: &[u8]) -> Result<Secret32, ()> {
-        let ct_arr = ml_kem::Ciphertext::<MlKem768>::try_from(ct).map_err(|_| ())?;
-        let mut ss = dk.0.decapsulate(&ct_arr).map_err(|_| ())?;
+        let ct_arr = ml_kem::ml_kem_768::Ciphertext::try_from(ct).map_err(|_| ())?;
+        let mut ss = dk.0.decapsulate(&ct_arr);
         let mut out = Zeroizing::new([0u8; 32]);
         out.copy_from_slice(ss.as_slice());
         zeroize::Zeroize::zeroize(ss.as_mut_slice());
@@ -222,10 +222,11 @@ mod imp {
     use aws_lc_rs::signature::{
         EcdsaKeyPair, UnparsedPublicKey, ECDSA_P256_SHA256_ASN1, ECDSA_P256_SHA256_ASN1_SIGNING,
     };
-    use ml_kem::{EncodedSizeUser, KemCore, MlKem768};
+    #[allow(deprecated)] // the module loads the expanded form (see from_expanded)
+    use ml_kem::{DecapsulationKey768, ExpandedKeyEncoding};
     use zeroize::Zeroize;
 
-    pub(crate) type MlDk = <MlKem768 as KemCore>::DecapsulationKey;
+    pub(crate) type MlDk = DecapsulationKey768;
 
     /// Fill `buf` from the module's DRBG. A DRBG failure is fatal, as an `OsRng`
     /// failure is in the default build.
@@ -363,8 +364,9 @@ mod imp {
         /// Import the decapsulation key expanded from an X-Wing seed: its
         /// 2400-byte FIPS 203 encoding goes into the module and the RustCrypto
         /// copy is dropped (wiped on drop by ml-kem's `zeroize`).
+        #[allow(deprecated)] // ml-kem 0.3 deprecates the expanded form; aws-lc-rs loads only it
         pub(crate) fn from_expanded(dk: MlDk) -> Result<Self, ()> {
-            let mut enc = dk.as_bytes();
+            let mut enc = dk.to_expanded_bytes();
             let r = DecapsulationKey::new(&ML_KEM_768, enc.as_slice());
             enc.as_mut_slice().zeroize();
             r.map(MlKemDecapKey).map_err(|_| ())
@@ -505,11 +507,11 @@ mod fips_indicator_tests {
         let mut z = [0u8; 32];
         rng.fill_bytes(&mut d);
         rng.fill_bytes(&mut z);
-        let (dk, ek) = MlKem768::generate_deterministic(&d.into(), &z.into());
-        let ek = {
-            use ml_kem::EncodedSizeUser;
-            ek.as_bytes().to_vec()
-        };
+        let mut seed = [0u8; 64];
+        seed[..32].copy_from_slice(&d);
+        seed[32..].copy_from_slice(&z);
+        let dk = DecapsulationKey768::from_seed(seed.into());
+        let ek = dk.encapsulation_key().to_bytes().to_vec();
         let dk = MlKemDecapKey::from_expanded(dk).unwrap();
         let (ct, ss1) = approved("ML-KEM-768 encapsulate", || {
             mlkem768_encapsulate(&ek).unwrap()
@@ -520,5 +522,5 @@ mod fips_indicator_tests {
         assert_eq!(*ss1, *ss2);
     }
 
-    use ml_kem::{KemCore, MlKem768};
+    use ml_kem::{DecapsulationKey768, KeyExport};
 }

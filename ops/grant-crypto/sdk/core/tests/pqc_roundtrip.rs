@@ -112,6 +112,58 @@ fn hybrid_public_key_bytes_roundtrip() {
     assert!(HybridPublic::from_bytes(&b[1..]).is_err());
 }
 
+/// Two wraps of one DEK to one key share no ciphertext bytes in either half:
+/// the ML-KEM message and the X25519 ephemeral are both fresh from the backend.
+#[test]
+fn two_wraps_to_one_key_differ_in_both_halves() {
+    const MLKEM_CT_LEN: usize = HYBRID_CIPHERTEXT_LEN - 32;
+    let d = grant_crypto::new_dek();
+    let recipient = HybridSecret::generate();
+    let epk = |w: &grant_crypto::WrappedDek| {
+        let json = serde_json::to_value(w).unwrap();
+        base64::engine::general_purpose::STANDARD
+            .decode(json["epk"].as_str().unwrap())
+            .unwrap()
+    };
+    let w1 = wrap_dek_v2(&d, &recipient.public()).unwrap();
+    let w2 = wrap_dek_v2(&d, &recipient.public()).unwrap();
+    let (c1, c2) = (epk(&w1), epk(&w2));
+    assert_ne!(
+        c1[..MLKEM_CT_LEN],
+        c2[..MLKEM_CT_LEN],
+        "ML-KEM ciphertext repeated"
+    );
+    assert_ne!(
+        c1[MLKEM_CT_LEN..],
+        c2[MLKEM_CT_LEN..],
+        "X25519 ephemeral repeated"
+    );
+    assert_eq!(unwrap_dek_v2(&w1, &recipient).unwrap(), d);
+    assert_eq!(unwrap_dek_v2(&w2, &recipient).unwrap(), d);
+}
+
+/// An ML-KEM encapsulation key with a coefficient at or above q = 3329 fails
+/// FIPS 203's modulus check, so it is refused when parsed; q - 1 is accepted.
+#[test]
+fn public_key_with_a_coefficient_at_or_above_q_is_malformed() {
+    let good = HybridSecret::generate().public().to_bytes();
+    // The first coefficient is the low 12 bits of bytes 0 and 1 (ByteEncode_12).
+    let with_first = |v: u16| {
+        let mut b = good.clone();
+        b[0] = (v & 0xff) as u8;
+        b[1] = (b[1] & 0xf0) | (v >> 8) as u8;
+        b
+    };
+    for v in [3329u16, 4095] {
+        assert_eq!(
+            HybridPublic::from_bytes(&with_first(v)),
+            Err(Error::Malformed),
+            "coefficient {v} accepted"
+        );
+    }
+    assert!(HybridPublic::from_bytes(&with_first(3328)).is_ok());
+}
+
 #[derive(Deserialize)]
 struct GoFixture {
     hybrid_seed: String,
