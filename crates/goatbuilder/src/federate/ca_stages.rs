@@ -992,7 +992,7 @@ fn announce(repo: &Path, o: &super::Options, f: &Facts, place: &Path, next: Stri
                 r.partner_retired = old.partner_retired;
                 r.partner_replaced = old.partner_replaced;
             }
-            r.id = format!("ca-announce-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+            r.id = stage_id("ca-announce", &r);
             r.next = Some(next.clone());
             r.next_cert_sha256 = Some(digest);
             ca_rotation::write(place, &r)?;
@@ -1038,6 +1038,14 @@ fn signing_key_reaches(repo: &Path, f: &Facts, inputs: &[super::preflight::Input
 
 /// `<work>/rotation.json` naming the rotation `id`, so phase 3 measures a new
 /// package.
+/// The id of a stage of our CA's rotation, written in the record and as the
+/// nonce of `<work>/rotation.json`, which phase 3 reads: a new rotation id
+/// (`rotation::new_rotation_id`), never the one the record holds, so a stage
+/// started in the same second as the last still changes phase 3's input.
+fn stage_id(prefix: &str, r: &Record) -> String {
+    super::rotation::new_rotation_id(prefix, &|id| id == r.id)
+}
+
 fn record_rotation(work: &Path, id: &str) -> Result<()> {
     std::fs::create_dir_all(work).map_err(|e| file_error(work, "cannot be made", e))?;
     let rot = work.join(super::rotation::RECORD_FILE);
@@ -1066,7 +1074,7 @@ fn retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path)
     }
     r.next_cert_sha256 = None;
     r.stage = "retired".into();
-    r.id = format!("ca-retire-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+    r.id = stage_id("ca-retire", &r);
     r.since = super::state::now();
     ca_rotation::write(place, &r)?;
     record_rotation(work, &r.id)?;
@@ -1103,7 +1111,7 @@ fn gap(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path, ne
         r.stage = "gap".into();
         r.next = Some(next);
         r.next_cert_sha256 = Some(digest);
-        r.id = format!("ca-gap-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+        r.id = stage_id("ca-gap", &r);
         r.since = super::state::now();
     }
     r.compromised |= f.compromised;
@@ -1141,7 +1149,7 @@ fn switch(repo: &Path, o: &super::Options, f: &Facts, place: &Path) -> Result<cr
         let work = std::path::PathBuf::from(super::work_dir(o));
         remove_kept(&work.join("pki"))?;
         r.stage = "switched".into();
-        r.id = format!("ca-switch-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+        r.id = stage_id("ca-switch", &r);
         r.since = super::state::now();
         ca_rotation::write(place, &r)?;
     }
@@ -1175,7 +1183,7 @@ fn switch_and_retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, w
         remove_kept(&work.join("pki"))?;
         r.stage = "switched".into();
         r.retire = true;
-        r.id = format!("ca-switch-retire-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+        r.id = stage_id("ca-switch-retire", &r);
         r.since = super::state::now();
         ca_rotation::write(place, &r)?;
     }
@@ -1209,7 +1217,7 @@ fn complete_retire(o: &super::Options, f: &Facts, place: &Path, work: &Path) -> 
     r.next_cert_sha256 = None;
     r.retire = false;
     r.stage = "retired".into();
-    r.id = format!("ca-retire-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+    r.id = stage_id("ca-retire", &r);
     r.since = super::state::now();
     ca_rotation::write(place, &r)?;
     let mut checks = vec![crate::Check {
@@ -1263,7 +1271,7 @@ fn switch_back(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &
         )));
     }
     r.stage = "switched-back".into();
-    r.id = format!("ca-back-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+    r.id = stage_id("ca-back", &r);
     r.since = super::state::now();
     ca_rotation::write(place, &r)?;
     for f in &files {
@@ -1341,6 +1349,21 @@ mod tests {
     }
 
     // --- the stage word (GB-282) ----------------------------------------------------
+
+    /// A stage started in the same second as the last one of the same kind
+    /// gets an id of its own: the id is the nonce of `rotation.json`, so a
+    /// repeated one leaves phase 3's input unchanged.
+    #[test]
+    fn a_stage_started_in_the_same_second_as_the_last_gets_a_new_id() {
+        let mut r = record("announced", Some(OURS));
+        for prefix in ["ca-announce", "ca-switch", "ca-switch-retire", "ca-retire", "ca-gap", "ca-back"] {
+            let a = stage_id(prefix, &r);
+            assert!(a.starts_with(&format!("{prefix}-")), "{a}");
+            r.id = a.clone();
+            let b = stage_id(prefix, &r);
+            assert_ne!(a, b, "{prefix}");
+        }
+    }
 
     #[test]
     fn no_stage_word_is_the_status_and_each_stage_word_is_known() {
