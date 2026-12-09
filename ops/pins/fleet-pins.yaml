@@ -11,6 +11,7 @@ components:
     rollback: none
     var: netbird_mgmt_image
     image_workflow: .github/workflows/netbird-mgmt.yml
+    source_commit: ab6bb05073cbdcdb61046dad92ba972c13e9a447
     deploy_playbook: mgmt-host.yml
     fleet: ghcr.io/{{ ghcr_org }}/netbird-mgmt@sha256:7174a067664d70758930a34ce2b63a11740d45c06bcfd88d1fbf430274f1b87d
   postgres-spock:
@@ -194,15 +195,17 @@ components:
     rollback: pin-revert
     var: consistency_health_image
     image_workflow: .github/workflows/consistency-health-image.yml
+    source_commit: 76b6b0ffa38c3fe43620465df8414182921850a4
     ledger_component: consistency-health
-    fleet: ghcr.io/{{ ghcr_org }}/goat-consistency-health:sha-325f16c@sha256:afbacf4bcae2bae8387c7bef2d0544456295427ba67ca235ca449ad50e2f1935
+    fleet: ghcr.io/{{ ghcr_org }}/goat-consistency-health:sha-76b6b0f@sha256:46805ae3f0cb72087f52ebae5902a025284306c34165200af1497ede0187e762
   consistency-console:
     owns_state: false
     rollback: pin-revert
     var: consistency_console_image
     image_workflow: .github/workflows/consistency-console-image.yml
+    source_commit: 76b6b0ffa38c3fe43620465df8414182921850a4
     ledger_component: consistency-console
-    fleet: ghcr.io/{{ ghcr_org }}/goat-consistency-console:sha-325f16c@sha256:a43dc2d070625339c3f7e1930560497af62fc194ff23b049a78965e7e63d7aa6
+    fleet: ghcr.io/{{ ghcr_org }}/goat-consistency-console:sha-76b6b0f@sha256:982acef6684324987a777dd39d079d7976035171bcccb577203ad0d81ea6b830
   id-admin-console:
     owns_state: true
     rollback: restore-required
@@ -607,8 +610,9 @@ components:
     opt_in: true
     var: goat_relay_image
     image_workflow: .github/workflows/goat-relay-image.yml
+    source_commit: 76b6b0ffa38c3fe43620465df8414182921850a4
     ledger_component: goat-relay
-    fleet: ghcr.io/{{ ghcr_org }}/goat-relay:sha-d5f492e@sha256:08602535f642153b43466d0be07de476e468ea16d6c15f6e14c044dd7d984f42
+    fleet: ghcr.io/{{ ghcr_org }}/goat-relay:sha-76b6b0f@sha256:e30b1d8fc6593b43b0e0caf655d633425454bc80dbd1b33bf44e1cde3ef1adc5
   crutch-tier:
     owns_state: false
     rollback: pin-revert

@@ -37,6 +37,9 @@ class Repo:
         git(self.path, "config", "user.email", "test@example.org")
         git(self.path, "config", "user.name", "test")
         git(self.path, "config", "commit.gpgsign", "false")
+        (self.path / WORKFLOW).parent.mkdir(parents=True)
+        (self.path / WORKFLOW).write_text("name: portal\n")
+        git(self.path, "add", WORKFLOW)
         self.commits = {}
         for name in ("old", "needed", "new"):
             (self.path / name).write_text(name)
@@ -46,8 +49,11 @@ class Repo:
         self.git = mod.Git(self.path)
 
 
+WORKFLOW = ".github/workflows/portal.yml"
+
+
 def row(source=None, fleet="ghcr.io/o/portal@sha256:" + "a" * 64):
-    r = {"var": "portal_image", "image_workflow": ".github/workflows/portal.yml", "fleet": fleet}
+    r = {"var": "portal_image", "image_workflow": WORKFLOW, "fleet": fleet}
     if source is not None:
         r["source_commit"] = source
     return r
@@ -64,8 +70,8 @@ class Rules(unittest.TestCase):
         cls.repo = Repo()
         cls.c = cls.repo.commits
 
-    def problems(self, rows, needs, base=None, files=("tasks/router-wait.yml",)):
-        return mod.problems({"components": rows}, base, needs, self.repo.git,
+    def problems(self, rows, needs, files=("tasks/router-wait.yml",)):
+        return mod.problems({"components": rows}, needs, self.repo.git,
                             lambda role, path: path in files)
 
     def test_a_pin_built_after_the_needed_commit_passes(self):
@@ -104,15 +110,35 @@ class Rules(unittest.TestCase):
         out = self.problems({"portal": row(self.c["new"])}, [need(self.c["needed"], "tasks/gone.yml")])
         self.assertTrue(any("tasks/gone.yml" in p for p in out), out)
 
-    def test_a_first_party_pin_that_moves_must_name_its_source_commit(self):
-        base = {"components": {"portal": row(fleet="ghcr.io/o/portal@sha256:" + "b" * 64)}}
-        out = self.problems({"portal": row()}, [], base=base)
+    def test_a_first_party_pin_of_an_image_must_name_its_source_commit(self):
+        out = self.problems({"portal": row()}, [])
         self.assertEqual(len(out), 1)
         self.assertIn("source_commit", out[0])
 
-    def test_a_first_party_pin_that_does_not_move_may_wait_for_the_backfill(self):
-        base = {"components": {"portal": row()}}
-        self.assertEqual(self.problems({"portal": row()}, [], base=base), [])
+    def test_a_first_party_row_that_pins_no_image_needs_no_source_commit(self):
+        self.assertEqual(self.problems({"portal": row(fleet=None)}, []), [])
+
+    def test_a_pin_built_here_names_a_commit_that_has_its_workflow(self):
+        r = row(self.c["new"])
+        r["image_workflow"] = ".github/workflows/renamed.yml"
+        out = self.problems({"portal": r}, [])
+        self.assertEqual(len(out), 1, out)
+        self.assertIn(".github/workflows/renamed.yml", out[0])
+
+    def test_a_sha_tag_that_names_the_source_commit_passes(self):
+        c = self.c["new"]
+        r = row(c, fleet=f"ghcr.io/o/portal:sha-{c[:7]}@sha256:" + "a" * 64)
+        self.assertEqual(self.problems({"portal": r}, []), [])
+
+    def test_a_sha_tag_that_names_another_commit_is_refused(self):
+        r = row(self.c["new"], fleet=f"ghcr.io/o/portal:sha-{self.c['old'][:7]}@sha256:" + "a" * 64)
+        out = self.problems({"portal": r}, [])
+        self.assertEqual(len(out), 1, out)
+        self.assertIn(f"sha-{self.c['old'][:7]}", out[0])
+
+    def test_a_pin_with_no_sha_tag_is_not_tied_to_a_tag(self):
+        r = row(self.c["new"], fleet="ghcr.io/o/portal:v1.2.3@sha256:" + "a" * 64)
+        self.assertEqual(self.problems({"portal": r}, []), [])
 
     def test_a_pin_built_in_another_repository_names_a_commit_of_that_repository(self):
         r = row("d" * 40)
@@ -147,7 +173,7 @@ class Rules(unittest.TestCase):
     def test_a_workflow_of_this_repository_cannot_name_another_repository(self):
         r = row("d" * 40)
         r["image_repository"] = "USAREUR-AF/goatstuff"
-        out = mod.problems({"components": {"portal": r}}, None, [], self.repo.git,
+        out = mod.problems({"components": {"portal": r}}, [], self.repo.git,
                            lambda role, path: True, lambda path: path == ".github/workflows/portal.yml")
         self.assertEqual(len(out), 1, out)
         self.assertIn("USAREUR-AF/goatstuff", out[0])
@@ -160,9 +186,8 @@ class Rules(unittest.TestCase):
         self.assertIn("USAREUR-AF/goatstuff", out[0])
 
     def test_a_third_party_row_needs_no_source_commit(self):
-        base = {"components": {"x": {"var": "x_image", "fleet": "docker.io/x@sha256:" + "b" * 64}}}
         rows = {"x": {"var": "x_image", "fleet": "docker.io/x@sha256:" + "c" * 64}}
-        self.assertEqual(self.problems(rows, [], base=base), [])
+        self.assertEqual(self.problems(rows, []), [])
 
 
 SHALLOW = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "--is-shallow-repository"],

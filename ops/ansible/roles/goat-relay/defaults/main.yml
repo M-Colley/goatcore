@@ -13,7 +13,7 @@
 # `goat_relay_stats_addr` is set by default, and an image without it rejects
 # `--stats-addr` and crash-loops printing usage. Pin = multi-arch index digest.
 # Override via `-e goat_relay_image=ghcr.io/{{ ghcr_org }}/goat-relay:<tag>`.
-goat_relay_image: ghcr.io/{{ ghcr_org }}/goat-relay:sha-d5f492e@sha256:08602535f642153b43466d0be07de476e468ea16d6c15f6e14c044dd7d984f42
+goat_relay_image: ghcr.io/{{ ghcr_org }}/goat-relay:sha-76b6b0f@sha256:e30b1d8fc6593b43b0e0caf655d633425454bc80dbd1b33bf44e1cde3ef1adc5
 
 # Listener bind address. The relay runs in the host network namespace,
 # so this is the host-facing bind. Production: 0.0.0.0:33073.

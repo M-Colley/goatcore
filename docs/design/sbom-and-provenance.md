@@ -189,7 +189,7 @@ missing file is a refusal, never a reason to verify the old way.
   the deployment runs, and the attesting repositories compiled into goatbuilder (first
   `USAREUR-AF/goatcore`). Every pin that names an `image_workflow` in an attesting repository is checked;
   there is no cut-off by build date. PR-D's verifier ships only
-  after every such pin on `main` names an attested image (PR-C3 re-pins them), and the CI
+  after every such pin on `main` names an attested image (PR-C3 re-pins three; `netbird-mgmt` is attested when the ADR 1303 upgrade pins its 0.85 build), and the CI
   check (section 6) refuses `image_workflow: null` on a pin whose image a goatcore workflow pushes.
 
 ## 6. The CI check
@@ -203,26 +203,29 @@ check as outside ADR 1318 (section 1).
 
 **`source_commit` on every pin of a built image.** `ops/ci/check-pin-source-commits.py` refuses a pin
 that names an `image_workflow` and pins an image (`fleet` not null) without a full 40-hex
-`source_commit` (designed, PR-C3; built: it requires one on a row whose `fleet` changes). Built: a
-`source_commit` is 40 hex characters; for a pin whose `image_repository` is this repository the commit
-must exist here; `image_repository` is `<owner>/<name>`; and the check refuses an `image_workflow` that
-is a file of this repository on a pin whose `image_repository` names another, and a role's
-`image-needs.yml` entry on an image built in another repository, whose history this one does not have.
+`source_commit`. A `source_commit` is 40 hex characters; for a pin whose `image_repository` is this
+repository the commit must exist here and hold the pin's `image_workflow` file; a pin whose image tag is
+`sha-<short>` names a `source_commit` that starts with `<short>`; `image_repository` is
+`<owner>/<name>`; and the check refuses an `image_workflow` that is a file of this repository on a pin
+whose `image_repository` names another, and a role's `image-needs.yml` entry on an image built in another
+repository, whose history this one does not have.
 
-Of the 35 pins that name an `image_workflow` on `main` (counted at `1ca71b72`):
+Of the 38 pins that name an `image_workflow` on `main` (counted at `8a85f15e`):
 
 | Pins | `source_commit` | How it is set |
 |---|---|---|
 | 6 (`ory-kratos`, `ory-hydra`, `zenoh-router`, `portal`, `id-admin-console`, `onboard-runner`) | present | already set |
+| 3 (`spire`, `spire-agent`, `oauth2-proxy-surface-upstream-mtls`) | present | set by the change that pinned each image |
 | 3 (`consistency-aggregator`, `grant-keyd`, `e2e-canary`) | not needed | `fleet: null`, no image pinned |
 | 6 goatcore-built (`admit-audit`, `goat-fed-republisher`, `kratos-selfservice-ui`, `mgmt-host-bootstrap`, `postgres-spock`, `signal-server`) | filled | from the build record: the Actions run that BuildKit's provenance in the pinned index names, and that run's head commit |
 | 16 goatstuff-built (section 1) | filled, with `image_repository: USAREUR-AF/goatstuff` | the same, a goatstuff commit |
-| 4 (`netbird-mgmt`, `consistency-health`, `consistency-console`, `goat-relay`) | rebuilt, not filled | no build record this repository can read: `netbird-mgmt`'s index has no provenance; the other three were built from commits this repository does not have |
+| 3 (`consistency-health`, `consistency-console`, `goat-relay`) | re-pinned | built from commits this repository does not have, so rebuilt on `main` at `76b6b0f` by `_image-build.yml` (attested) and re-pinned with that commit |
+| 1 (`netbird-mgmt`) | filled, recorded, not attested | its index has no provenance; the run that pushed it (46203189534, `netbird-mgmt.yml` on `main` at `ab6bb05`) names its commit. Its attested build on `main` is NetBird 0.85.0, which ADR 1306 moves with no fleet pin, so the pin stays on 0.71.4 until the ADR 1303 upgrade pins the attested 0.85 build |
 
-The re-pin change fills the 22 and adds `image_repository` to the 16. The 4 are rebuilt from `main`
-(`consistency-health`, `consistency-console` and `goat-relay` once PR-C1 is in, `netbird-mgmt` once
-PR-C2 is in) and re-pinned with their `source_commit` by PR-C3, which turns the rule on once all 32
-pinned rows carry one.
+The re-pin change fills the 22 and adds `image_repository` to the 16; PR-C3 re-pins the 3, fills
+`netbird-mgmt`, and turns the rule on: all 35 pinned rows carry a `source_commit`. `netbird-mgmt` is the
+one pinned image with no attestations; PR-D's verifier ships after the ADR 1303 upgrade pins an attested
+build (section 5).
 
 ## 7. Order of work
 
@@ -234,7 +237,7 @@ pinned rows carry one.
 | Re-pin | `source_commit` on the 22 pins with a build record; `image_repository` on the 16 goatstuff-built pins, and its rules in the check (section 6) | `ops/pins/fleet-pins.yaml`, `ops/ci/check-pin-source-commits.py`, `tests/test_pin_source_commits.py` | built |
 | PR-C1 | image attestations by digest in `_image-build.yml`'s `attest` job; BuildKit attestations off | `_image-build.yml`, its 17 callers' permissions | built |
 | PR-C2 | the same in the 7 workflows that build their own image, through the composite action `attest-image`, which `_image-build.yml` uses too | `.github/actions/attest-image/action.yml`, `_image-build.yml`, `mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips` workflows | built |
-| PR-C3 | the 4 pins without a build record re-pinned after their rebuild; the `source_commit` rule in `check-pin-source-commits.py` | `ops/pins/fleet-pins.yaml`, `ops/ci/check-pin-source-commits.py` | designed |
+| PR-C3 | the 3 pins built from commits this repository does not have, rebuilt on `main` and re-pinned, `netbird-mgmt` filled from its build run (section 6); the `source_commit` rule in `check-pin-source-commits.py` | `ops/pins/fleet-pins.yaml`, `ops/ansible/roles/goat-relay/defaults/main.yml`, `ops/ci/check-pin-source-commits.py`, `.github/workflows/ansible-syntax-check.yml` | built |
 | PR-D | the verifier accepts the SBOM predicate; `update`, `verify-release`, E4 and `deploy` require both | `crates/goatbuilder/src/update/attestation.rs`, `update/signature.rs`, the deploy preflight, `ops/errors/catalog.d/` | designed |
 | PR-E | the CI check of section 6 | `ops/ci/check-release-attestations.py`, `.github/workflows/docs-guards.yml` or its own workflow | designed |
 
