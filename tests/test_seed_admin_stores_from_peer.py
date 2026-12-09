@@ -85,11 +85,16 @@ class SeedAdminStores(unittest.TestCase):
                            check=True, capture_output=True)
         self.addCleanup(lambda: [subprocess.run(["docker", "rm", "-f", n], capture_output=True) for n in self.names.values()])
         for name in self.names.values():
+            # Over TCP: the image's entrypoint first runs a temporary server on the socket alone, then
+            # stops it and starts the real one, which also listens on TCP.
             for _ in range(60):
-                if subprocess.run(["docker", "exec", "-u", "postgres", name, "pg_isready", "-q"]).returncode == 0 and \
-                        subprocess.run(["docker", "exec", "-u", "postgres", name, "psql", "-tAc", "SELECT 1"], capture_output=True).returncode == 0:
+                if subprocess.run(["docker", "exec", "-u", "postgres", name, "pg_isready", "-q", "-h", "127.0.0.1"]).returncode == 0 and \
+                        subprocess.run(["docker", "exec", "-u", "postgres", name, "psql", "-h", "127.0.0.1", "-tAc", "SELECT 1"],
+                                       capture_output=True).returncode == 0:
                     break
                 time.sleep(1)
+            else:
+                self.fail(f"{name}: postgres was not ready within 60 s")
             self.sql(name, "postgres", "CREATE DATABASE goat_admin")
 
     def sql(self, name, db, text):
