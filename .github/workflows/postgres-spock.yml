@@ -50,7 +50,7 @@ permissions:
 jobs:
   revocation-rollout:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
@@ -79,6 +79,10 @@ jobs:
       # and none of the admin stores' own databases; any other host, all four.
       - name: A first boot makes the admin stores' own databases only when born with the flag false
         run: ops/postgres/spock/tests/init-admin-stores/run.sh
+      # The contrib cache is tied back to pgEdge: its header signature checks
+      # against pgEdge's pinned key and nothing else (the pull adds about a minute).
+      - name: The contrib cache's provenance check refuses any key but pgEdge's
+        run: ops/postgres/spock/tests/contrib-provenance/run.sh
 
   reproducible:
     # Build the image twice from this commit with the settings
@@ -128,11 +132,20 @@ jobs:
             ops/postgres/spock/ci-image.sh overlay-file "$RUNNER_TEMP/overlay.Dockerfile"
             file=(-f "$RUNNER_TEMP/overlay.Dockerfile")
           fi
+          # Side b cannot reach dnf.pgedge.com: a source build that takes its
+          # contrib from the cache (CONTRIB_FROM=cache) never needs that repo,
+          # and must give the same layers as side a.
+          offline=()
+          if [ "$OVERLAY_ONLY" != true ] && grep -qx 'ARG CONTRIB_FROM=cache' ops/postgres/spock/Dockerfile; then
+            offline=(--add-host dnf.pgedge.com:127.0.0.1)
+          fi
           for side in a b; do
+            extra=()
+            if [ "$side" = b ]; then extra=("${offline[@]}"); fi
             docker buildx build --builder repro --platform linux/amd64 --no-cache \
               --provenance=false --sbom=false --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
               --output "type=oci,dest=$RUNNER_TEMP/$side.tar,rewrite-timestamp=true" \
-              "${file[@]}" ops/postgres/spock
+              "${extra[@]}" "${file[@]}" ops/postgres/spock
           done
       # The push's source build did not finish and only conf/ or init/
       # changed: the published image by digest with this commit's conf/ and
