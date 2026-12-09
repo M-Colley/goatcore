@@ -6,16 +6,17 @@
 # Requires two secrets in the environment:
 #   - <SITE>_SPIRE_DB_PASS — the spire logical-DB role password (group_vars
 #                            looks it up via env)
-#   - postgres_superuser_password — passed as `-e`, sourced from <SITE>_PG_PASS;
-#                            the role uses it to provision the spire role+DB on
-#                            postgres-a (same convention as ory-deploy.yml).
+#   - <SITE>_PG_PASS — the Postgres superuser password; the play reads it into
+#                            postgres_superuser_password, which the role uses to
+#                            provision the spire role+DB on postgres-a (same as
+#                            ory-deploy.yml). A caller's `-e postgres_superuser_password`
+#                            still wins.
 #
 #   cd ops/ansible
 #   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES aws-vault exec <profile> --no-session -- \
 #     ../scripts/ansible-preflight.sh \
 #     -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini \
-#     spire-deploy.yml -e target=<site>_hosts \
-#     -e postgres_superuser_password="$SITE_PG_PASS"
+#     spire-deploy.yml -e target=<site>_hosts
 #
 # `target` has a default for shape-parity with the other deploy playbooks; always
 # pass -e target=<site>_hosts explicitly.
@@ -24,6 +25,14 @@
   hosts: "{{ target | mandatory }}"
   become: true
   gather_facts: true
+  vars:
+    # The Postgres superuser password, read from the deployer's environment under
+    # the goatnet's own name (<SITE>_PG_PASS) when the caller passes none. A caller's
+    # `-e postgres_superuser_password=...` still wins: extra vars outrank play vars.
+    # goatbuilder deploy and ops/scripts/deploy-component.sh pass no -e for it, so
+    # without this the spire role stopped at its postgres env file task with the
+    # variable undefined.
+    postgres_superuser_password: "{{ lookup('env', (site_id | upper | replace('-', '_')) ~ '_PG_PASS') }}"
 
   pre_tasks:
     - name: Verify mgmt-host base stack is up (postgres-a)
