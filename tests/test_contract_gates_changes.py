@@ -1,0 +1,123 @@
+"""The changes job of .github/workflows/contract-gates.yml: which changes run the gates.
+
+Runs the job's own decide step (taken from the workflow file) against a
+throwaway git repository per case.
+
+Run: python3 -m unittest tests/test_contract_gates_changes.py -v
+"""
+import os
+import shutil
+import subprocess
+import tempfile
+import unittest
+
+import yaml
+
+REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+WORKFLOW = os.path.join(REPO, ".github/workflows/contract-gates.yml")
+
+
+def decide_step():
+    with open(WORKFLOW) as f:
+        wf = yaml.safe_load(f)
+    for step in wf["jobs"]["changes"]["steps"]:
+        if step.get("id") == "decide":
+            return step
+    raise AssertionError("contract-gates.yml: changes job has no step with id decide")
+
+
+class ChangesJob(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.step = decide_step()
+
+    def setUp(self):
+        self.t = tempfile.mkdtemp(prefix="contract-gates-changes-")
+        self.repo = os.path.join(self.t, "repo")
+        self.runner_temp = os.path.join(self.t, "runner")
+        os.makedirs(self.repo)
+        os.makedirs(self.runner_temp)
+        self.script = os.path.join(self.t, "decide.sh")
+        with open(self.script, "w") as f:
+            f.write(self.step["run"])
+        self.git("init", "-q", "-b", "main")
+        for path in ("ops/pins/fleet-pins.yaml", "README.md", "crates/goatbuilder/tests/other.rs"):
+            self.write(path, "base\n")
+        self.commit("base")
+        self.base = self.git("rev-parse", "HEAD").strip()
+
+    def tearDown(self):
+        shutil.rmtree(self.t)
+
+    def git(self, *args):
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@example.invalid",
+                   GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@example.invalid",
+                   GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1")
+        return subprocess.run(["git", *args], cwd=self.repo, env=env, check=True,
+                              capture_output=True, text=True).stdout
+
+    def write(self, path, text):
+        full = os.path.join(self.repo, path)
+        os.makedirs(os.path.dirname(full), exist_ok=True)
+        with open(full, "w") as f:
+            f.write(text)
+
+    def commit(self, msg):
+        self.git("add", "-A")
+        self.git("commit", "-q", "--no-gpg-sign", "-m", msg)
+
+    def decide(self, event, merge_group_base=""):
+        out = os.path.join(self.runner_temp, "output")
+        open(out, "w").close()
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(self.step["env"])
+        env.update(EVENT=event, MERGE_GROUP_BASE=merge_group_base,
+                   GITHUB_OUTPUT=out, RUNNER_TEMP=self.runner_temp)
+        r = subprocess.run(["bash", "-e", self.script], cwd=self.repo, env=env,
+                           capture_output=True, text=True)
+        self.assertEqual(r.returncode, 0, r.stderr)
+        lines = [l for l in open(out).read().splitlines() if l.startswith("run=")]
+        self.assertEqual(len(lines), 1, open(out).read())
+        return lines[0]
+
+    def change(self, path):
+        self.write(path, "changed\n")
+        self.commit(f"change {path}")
+
+    def test_gate_input_runs_the_gates(self):
+        self.change("ops/pins/fleet-pins.yaml")
+        self.assertEqual(self.decide("pull_request"), "run=true")
+
+    def test_docs_change_skips_the_gates(self):
+        self.change("README.md")
+        self.assertEqual(self.decide("pull_request"), "run=false")
+
+    def test_other_file_beside_a_gate_test_skips_the_gates(self):
+        self.change("crates/goatbuilder/tests/other.rs")
+        self.assertEqual(self.decide("pull_request"), "run=false")
+
+    def test_file_moved_out_of_a_gate_path_runs_the_gates(self):
+        os.makedirs(os.path.join(self.repo, "elsewhere"))
+        self.git("mv", "ops/pins/fleet-pins.yaml", "elsewhere/fleet-pins.yaml")
+        self.commit("move the pin table out of ops/pins")
+        self.assertEqual(self.decide("pull_request"), "run=true")
+
+    def test_merge_group_diffs_against_its_base(self):
+        # The gate input is in the first entry, so a diff of the last
+        # commit alone (HEAD^1) misses it.
+        self.change("ops/pins/fleet-pins.yaml")
+        self.change("README.md")
+        self.assertEqual(self.decide("merge_group", self.base), "run=true")
+
+    def test_merge_group_docs_only_skips_the_gates(self):
+        self.change("README.md")
+        self.change("crates/goatbuilder/tests/other.rs")
+        self.assertEqual(self.decide("merge_group", self.base), "run=false")
+
+    def test_push_runs_every_gate(self):
+        self.change("README.md")
+        self.assertEqual(self.decide("push"), "run=true")
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — designed, not built: the gates are in [contract-compatibility-gates.md](../design/contract-compatibility-gates.md), one pull request each, for goatcore 1.2 |
+| Status | Proposed — built: the five gates in [contract-compatibility-gates.md](../design/contract-compatibility-gates.md) run on every pull request and merge group, and their result `contract-gates-result` is a required check on main |
 | Date | 2026-12-08 |
 | Deciders | maintainer |
 | Repo scope | goat core |
