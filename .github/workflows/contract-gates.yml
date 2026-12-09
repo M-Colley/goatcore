@@ -36,6 +36,9 @@ on:
       - 'crates/goat-cli/src/health_wire.rs'   # the structs gate 5 compares
       - 'crates/goat-cli/src/cmd/audit.rs'
       - 'ops/consistency/rust/goat-consistency-wire/src/**'
+      - 'signal-server/proto/**'
+      - 'buf.yaml'
+      - 'ops/ci/check-signal-protos.sh'
       - '.github/workflows/contract-gates.yml'
   push:
     branches: [main]
@@ -169,3 +172,24 @@ jobs:
       - name: Every prost struct agrees with proto/events
         working-directory: crates
         run: cargo test --locked -p goat-cli --test event_protos
+
+  signal-protos:
+    name: The signal RPC protobufs, linted and against the last goatcore release
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The release tags: the gate reads the newest goatcore/v<x.y.z> tag
+          # reachable from HEAD.
+          fetch-depth: 0
+      - name: buf 1.76.0, checked against its release checksum
+        env:
+          BUF_VERSION: '1.76.0'
+          BUF_SHA256: a5207dc47826c273d84ce310b803e802c44d5de7d00e999ab3f240905696a0b8
+        run: |
+          curl -fsSL -o "$RUNNER_TEMP/buf" "https://github.com/bufbuild/buf/releases/download/v${BUF_VERSION}/buf-Linux-x86_64"
+          echo "${BUF_SHA256}  $RUNNER_TEMP/buf" | sha256sum -c -
+          chmod +x "$RUNNER_TEMP/buf"
+      - name: buf lint, and buf breaking (FILE) against the last goatcore release (ADR 1315, gate 6)
+        run: BUF="$RUNNER_TEMP/buf" bash ops/ci/check-signal-protos.sh

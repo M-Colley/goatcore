@@ -1,6 +1,6 @@
 # Contract compatibility gates
 
-**Status:** designed, being built. Five gates, one pull request each, for goatcore 1.2. Gates 2 (JSON Schema), 3 (pin table), 4 (enrollment bundle) and 5 (event protobufs) are built and measured; gate 6 is designed, not built. The decision is [ADR 1315](../adr/1315-every-contract-is-checked-against-the-last-release-and-a-break-ships-only-as-a-new-major-version.md).
+**Status:** designed, being built. Five gates, one pull request each, for goatcore 1.2. Gates 2 (JSON Schema), 3 (pin table), 4 (enrollment bundle), 5 (event protobufs) and 6 (signal RPC protobufs) are built and measured. The decision is [ADR 1315](../adr/1315-every-contract-is-checked-against-the-last-release-and-a-break-ships-only-as-a-new-major-version.md).
 
 A contract here is a format that one released binary writes and another, released separately, reads. CI compares each contract with its version in the last release and fails a pull request whose change would stop a reader at HEAD from reading what the release wrote. For the formats exchanged between machines that upgrade separately (the enrollment bundle, the event protobufs and the signal RPCs), it also fails one that would stop the released reader from reading what HEAD writes. The rules are [ADR 0506](../adr/0506-fabric-schema-evolution.md)'s: a new reader reads old data, an old reader ignores new fields, new fields are optional, a field is deprecated before it is removed, and a type never changes in place.
 
@@ -15,7 +15,7 @@ goatbuilder's own configuration, commands, output documents and error codes are 
 | 3 | Pin table | `ops/pins/fleet-pins.yaml`, `ops/pins/parity-capabilities.yaml` | `goatbuilder/v<x.y.z>` | built, measured |
 | 4 | Enrollment bundle | `EnrollmentBundle` in `ops/enrollment/bundle/bundle.go` | `goatcore/v<x.y.z>` | built, measured |
 | 5 | Event protobufs | `EnvHealthV1`, `FabricHealthV1`, `OperatorActionV1`, `CryptoPostureV1` | `goat-cli-v<x.y.z>` | built, measured |
-| 6 | Signal RPC protobufs | `signal-server/proto/federation.proto`, `signalexchange.proto` | `goatcore/v<x.y.z>` | designed |
+| 6 | Signal RPC protobufs | `signal-server/proto/federation.proto`, `signalexchange.proto` | `goatcore/v<x.y.z>` | built, measured |
 
 A row's state changes only in the pull request that makes its gate run in CI.
 
@@ -120,9 +120,26 @@ Two checks run:
 
 ### 3.5 Signal RPC protobufs (gate 6)
 
-A `buf.yaml` at the repository root lists `signal-server/proto` as a module. The gate runs `buf lint` and `buf breaking`, category `FILE` (the signal server's Go code is generated from these files), against `goatcore/v<x.y.z>`. The gate only reads the protos. A lint rule the existing files break is listed as an exception in `buf.yaml`.
+Built: `buf.yaml` at the repository root names `signal-server/proto` as its one module. `ops/ci/check-signal-protos.sh` runs `buf lint` (the `STANDARD` rules) and `buf breaking`, category `FILE`, against the files at the last `goatcore/v<x.y.z>` tag; the signal server's Go code is generated from these files, so a rename that `WIRE_JSON` would allow breaks it. The `signal-protos` job of `.github/workflows/contract-gates.yml` runs it on every pull request that changes the files, `buf.yaml` or the script. The release has no `buf.yaml` for the module, so the against side is read as a plain directory under this tree's rules.
 
-buf is pinned by version and checksum in the workflow, like every other tool CI downloads.
+The gate only reads the protos. A lint rule the files broke when the gate was added is exempted in `buf.yaml` for those files (`ignore_only`), not fixed: `DIRECTORY_SAME_PACKAGE`, `PACKAGE_DIRECTORY_MATCH`, `PACKAGE_VERSION_SUFFIX`, `RPC_REQUEST_RESPONSE_UNIQUE`, `RPC_REQUEST_STANDARD_NAME`, `RPC_RESPONSE_STANDARD_NAME` and `SERVICE_SUFFIX` for both files, `FIELD_LOWER_SNAKE_CASE` for `signalexchange.proto`. An exemption covers its whole file; a new file in the module is linted in full.
+
+buf 1.76.0 is downloaded and checked against its release checksum, as in gate 5.
+
+**Measured.** Locally, `buf` 1.76.0: the gate passes at HEAD (lint clean, `FILE` against `goatcore/v0.7.3`), and `ops/ci/check-event-protos.sh` still passes beside the root `buf.yaml`. Each change below was made to a local copy and fails, except the last two:
+
+| Change | Result |
+|---|---|
+| `EncryptedMessage.body` renumbered 4 to 5 | `buf breaking`: field 4 deleted |
+| `EncryptedMessage.key` `string` to `bytes` | `buf breaking`: changed type |
+| `EncryptedMessage.body` renamed | `buf breaking`: changed name and `json_name` |
+| `PresenceDelta.removed` removed | `buf breaking`: field 4 deleted |
+| RPC `SignalFederation.PresenceUpdate` removed | `buf breaking`: RPC deleted |
+| `ForwardResult.delivered` `bool` to `uint32` | `buf breaking`: changed type |
+| new field in camelCase on `PresenceAck` | `buf lint`: `FIELD_LOWER_SNAKE_CASE` |
+| new file with an unversioned package beside the two | `buf lint`: `DIRECTORY_SAME_PACKAGE`, `PACKAGE_DIRECTORY_MATCH`, `PACKAGE_VERSION_SUFFIX` |
+| new field in camelCase on `EncryptedMessage` | passes: `FIELD_LOWER_SNAKE_CASE` is exempted for `signalexchange.proto` |
+| new `uint64` field on `EncryptedMessage` | passes: an added field is compatible |
 
 ## 4. A deliberate break
 
@@ -132,4 +149,4 @@ A field or a whole contract is removed only after it is deprecated. `ops/contrac
 
 ## 5. Where the gates run
 
-Each gate runs locally with the same result: a script under `ops/ci/` or a test in the crate or module that reads the contract. CI runs it on every pull request that changes the contract, one of its fixtures or one of its readers, and a tag push runs all five before the release is published. The `contract-gates` checks become a required status once all five gates run on main and have stayed green across several merges.
+Each gate runs locally with the same result: a script under `ops/ci/` or a test in the crate or module that reads the contract. CI runs it on every pull request that changes the contract, one of its fixtures or one of its readers, and a tag push runs all five before the release is published. The `contract-gates` checks become a required status once all five gates run on main and have stayed green across several merges. With gate 6, all five are built.

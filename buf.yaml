@@ -1,0 +1,41 @@
+# SPDX-License-Identifier: Apache-2.0
+# The signal RPC protobufs (ADR 1315, gate 6): ops/ci/check-signal-protos.sh
+# runs buf lint, and buf breaking against these files at the last goatcore
+# release. The signal server's Go code is generated from them, so breaking
+# uses FILE.
+#
+# Each rule below is one the files broke when the gate was added. It is
+# exempted for those files only; a new file in the module is linted in full.
+version: v2
+modules:
+  - path: signal-server/proto
+lint:
+  use:
+    - STANDARD
+  ignore_only:
+    DIRECTORY_SAME_PACKAGE:
+      - signal-server/proto/federation.proto
+      - signal-server/proto/signalexchange.proto
+    PACKAGE_DIRECTORY_MATCH:
+      - signal-server/proto/federation.proto
+      - signal-server/proto/signalexchange.proto
+    PACKAGE_VERSION_SUFFIX:
+      - signal-server/proto/federation.proto
+      - signal-server/proto/signalexchange.proto
+    RPC_REQUEST_RESPONSE_UNIQUE:
+      - signal-server/proto/federation.proto
+      - signal-server/proto/signalexchange.proto
+    RPC_REQUEST_STANDARD_NAME:
+      - signal-server/proto/federation.proto
+      - signal-server/proto/signalexchange.proto
+    RPC_RESPONSE_STANDARD_NAME:
+      - signal-server/proto/federation.proto
+      - signal-server/proto/signalexchange.proto
+    SERVICE_SUFFIX:
+      - signal-server/proto/federation.proto
+      - signal-server/proto/signalexchange.proto
+    FIELD_LOWER_SNAKE_CASE:
+      - signal-server/proto/signalexchange.proto
+breaking:
+  use:
+    - FILE
