@@ -97,6 +97,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       # ghcr requires a lowercase namespace and the usareur-af org owner is
       # mixed-case, so `${{ github.repository_owner }}` alone breaks the push.
@@ -142,6 +145,10 @@ jobs:
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          # The attestations are signed in the attest job (ADR 1318); BuildKit's
+          # own would put attestation manifests in the index.
+          provenance: false
+          sbom: false
           context: signal-server
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
@@ -149,3 +156,35 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=signal-server
           cache-to: type=gha,mode=max,scope=signal-server,ignore-error=true
+
+      - name: The image name for the attest job
+        id: image
+        run: echo "image=$REGISTRY_IMAGE" >> "$GITHUB_OUTPUT"
+
+  # Signed provenance and per-platform SBOMs for an index published from main
+  # or a tag, the refs a pin may name (ADR 1318 decision 4). An index pushed
+  # from any other ref (a workflow_dispatch on a branch) is never attested.
+  # The action's steps run in this job, so the certificate names this
+  # workflow as the signer.
+  attest:
+    needs: [build]
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # push-to-registry writes the attestations beside the image.
+      packages: write
+      # Signed under this job's OIDC identity, recorded in this repository's attestations.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provenance and per-platform SBOMs, signed and verified
+        uses: ./.github/actions/attest-image
+        with:
+          image: ${{ needs.build.outputs.image }}
+          digest: ${{ needs.build.outputs.digest }}
+          signer-workflow: .github/workflows/signal-server.yml

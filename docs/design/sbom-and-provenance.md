@@ -3,9 +3,9 @@
 **Status:** partly built. Per-asset signatures, SLSA provenance and SBOMs are built for `goat` and
 `goatbuilder` (`_release-binary.yml`) and are in no release yet; per-asset signatures and provenance are
 built for three more release workflows (`wg-cp0`, `goat-pod-api`, the grant-crypto SDK), without SBOMs.
-Provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds, from each
-image's next build on `main` or a tag. The 7 images built by their own workflow are not attested, and
-nothing checks either before use. Decision: [ADR 1318](../adr/1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md),
+Provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds and the 7
+images built by their own workflow, from each image's next build on `main` or a tag. Nothing checks
+either before use. Decision: [ADR 1318](../adr/1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md),
 which amends [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) decision 5.
 Release 1.2.
 
@@ -27,7 +27,7 @@ What each publishing workflow carries today, and the pull request that brings it
 | `goat-pod-api` | `goat-pod-api-release.yml` | built | built | not built | PR-B2 |
 | grant-crypto SDK | `grant-crypto-sdk-release.yml` | built | built | not built | PR-B2 |
 | 19 images built through `_image-build.yml` by 17 caller workflows (`admit-audit`, `consistency-console`, `consistency-health`, `door-admit`, `e2e-canary`, `goat-fed-republisher`, `goat-id-console`, `goat-relay`, `goat-zenoh-portal`, `grant-keyd`, `netbird-mgmt-fips`, `oauth2-proxy-fips`, `onboard-runner`, `ory-fips` (2), `signal-federation-probe`, `spire-fips` (2), `traefik-fips`) | each `*-image.yml` caller | — | built, from the next build on `main` or a tag; BuildKit's in-index attestations off | built, one per platform | PR-C1 |
-| 7 images built by their own workflow (`mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips`) | the workflow of the same name | — | not built | not built (`postgres-spock.yml` passes `--sbom=false --provenance=false`) | PR-C2 |
+| 7 images built by their own workflow (`mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips`) | the workflow of the same name | — | built, from the next build on `main` or a tag; BuildKit's in-index attestations off | built, one per platform | PR-C2 |
 
 Images goatcore pins but does not build (upstream Traefik, Kratos, Hydra, SPIRE, oauth2-proxy and the
 others in `ops/pins/fleet-pins.yaml` without an `image_workflow`) are outside this design; they stay
@@ -78,14 +78,19 @@ reads (`crates/goatbuilder/src/update/signature.rs`, extension 1.3.6.1.4.1.57264
 ## 3. Images
 
 An image's attestations are made by a job of its own, after the job that pushes its multi-architecture
-index, and only when the push ran on `main` or a tag (`_image-build.yml`'s `attest` job, after `merge`;
-designed for the 7 workflows that build their own image). Those are the refs a pin may name (ADR 1318
+index, and only when the push ran on `main` or a tag (`_image-build.yml`'s `attest` job, after `merge`,
+and an `attest` job in each of the 7 workflows that build their own image). Every `attest` job runs the
+composite action `.github/actions/attest-image` (steps 2 to 4 below, and the index check of step 1 again
+by digest). A composite action's steps run in the calling job, so the certificate names the workflow
+that holds the job: `_image-build.yml` for its 17 callers, and the workflow itself for the 7. Those are the refs a pin may name (ADR 1318
 decision 4), so an index pushed from a `workflow_dispatch` on a branch is never attested, and no job of
 such a run holds `id-token: write`.
 
-1. The `merge` job reads the pushed index (`docker buildx imagetools inspect --format '{{json .Manifest}}'`),
-   refuses an index that holds anything but the `linux/amd64` and `linux/arm64` images, and outputs its
-   digest; that is the digest the pins name.
+1. The job that pushes the index outputs its digest; that is the digest the pins name. A `merge` job
+   reads the pushed index (`docker buildx imagetools inspect --format '{{json .Manifest}}'`) and refuses
+   an index that holds anything but the `linux/amd64` and `linux/arm64` images; the single build job of
+   `mgmt-host-bootstrap`, `signal-server` and `postgres-spock` outputs `docker/build-push-action`'s
+   digest. `attest-image` reads the index again by that digest and makes the same refusal.
 2. The `attest` job writes one SPDX 2.3 SBOM per platform from the pushed index by digest (section 4),
    and refuses an SBOM that reads another entry of the index or lists no package.
 3. `actions/attest-build-provenance` once, and `actions/attest` with `sbom-path` once per platform, each
@@ -93,11 +98,12 @@ such a run holds `id-token: write`.
    `push-to-registry: true`. The attestations are stored in GitHub's attestation store and pushed to the
    registry as OCI referrers of the index.
 4. `gh attestation verify oci://ghcr.io/<owner>/<image>@sha256:<digest>` for provenance and for
-   `--predicate-type https://spdx.dev/Document/v2.3`, with `--signer-workflow <repository>/.github/workflows/_image-build.yml`
-   and `--source-ref <ref>`. The checks read the attestations this run attempt signed, found by the
+   `--predicate-type https://spdx.dev/Document/v2.3`, with `--signer-workflow <repository>/<the workflow
+   that holds the attest job>` and `--source-ref <ref>`. The checks read the attestations this run attempt signed, found by the
    certificate's Run Invocation URI (`https://github.com/<repository>/actions/runs/<id>/attempts/<n>`),
    since the digest may already carry attestations from an earlier run that built the same index (ADR
-   1316). Each must name the calling `*-image.yml` at that ref as Build Config URI, this repository as
+   1316). Each must name the run's top-level workflow (the calling `*-image.yml`, or the self-building
+   workflow) at that ref as Build Config URI, this repository as
    source repository and the built commit as source repository digest (section 5), and this run's two
    SBOM attestations must cover the two platform images, one each.
 
@@ -109,6 +115,10 @@ entry in `door-admit`'s pinned index) and the index digest depends on it.
 The `attest` job holds `contents: read`, `packages: write`, `id-token: write` and
 `attestations: write`; the `build` and `merge` jobs keep `contents: read` and `packages: write`. A called
 workflow's jobs get no more than its caller grants, so each of the 17 callers grants all four.
+
+`postgres-spock.yml` attests only an index this run built: its source build or its layered image. A
+push whose image inputs are the published image's retags the pinned index and builds nothing; that
+index carries the attestations of the run that built it, and this run's `attest` job does not run.
 
 ## 4. How each SBOM is made
 
@@ -221,7 +231,7 @@ pinned rows carry one.
 | PR-B2 | the SBOM step in the three release workflows that have provenance; `cargo auditable` in the grant-crypto SDK's Rust build | `wg-cp0-release.yml`, `goat-pod-api-release.yml`, `grant-crypto-sdk-release.yml` | designed |
 | Re-pin | `source_commit` on the 22 pins with a build record; `image_repository` on the 16 goatstuff-built pins (section 6) | `ops/pins/fleet-pins.yaml` | designed |
 | PR-C1 | image attestations by digest in `_image-build.yml`'s `attest` job; BuildKit attestations off | `_image-build.yml`, its 17 callers' permissions | built |
-| PR-C2 | the same in the 7 workflows that build their own image | `mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips` workflows | designed |
+| PR-C2 | the same in the 7 workflows that build their own image, through the composite action `attest-image`, which `_image-build.yml` uses too | `.github/actions/attest-image/action.yml`, `_image-build.yml`, `mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips` workflows | built |
 | PR-C3 | the 4 pins without a build record re-pinned after their rebuild; the `source_commit` rule in `check-pin-source-commits.py` | `ops/pins/fleet-pins.yaml`, `ops/ci/check-pin-source-commits.py` | designed |
 | PR-D | the verifier accepts the SBOM predicate; `update`, `verify-release`, E4 and `deploy` require both | `crates/goatbuilder/src/update/attestation.rs`, `update/signature.rs`, the deploy preflight, `ops/errors/catalog.d/` | designed |
 | PR-E | the CI check of section 6 | `ops/ci/check-release-attestations.py`, `.github/workflows/docs-guards.yml` or its own workflow | designed |
