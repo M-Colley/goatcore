@@ -317,10 +317,11 @@ pub fn bundle_seeds() -> Vec<(&'static str, Vec<u8>)> {
             signed_wire(&key, &bundle(Some(i(NOW)), Some(i(NOW)), Some(extras("")))),
         ),
         (
+            // Only the expiry has passed, so the expiry check alone refuses it.
             "expired",
             signed_wire(
                 &key,
-                &bundle(Some(i(NOW - 7200)), Some(i(NOW - 1)), Some(extras(""))),
+                &bundle(Some(i(NOW + 3600)), Some(i(NOW - 1)), Some(extras(""))),
             ),
         ),
         (
