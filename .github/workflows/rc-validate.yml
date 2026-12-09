@@ -113,18 +113,17 @@ jobs:
         run: |
           set -o pipefail
           comp="${{ needs.admit.outputs.component }}"
-          # fleet-pins keys are ledger components; the tag prefix is the image name.
-          # Map the two through the pins table (image_workflow names the tag family).
+          # fleet-pins keys are ledger components; the tag prefix is the image name,
+          # the pin's image_name or else its key (rc.sh and goatbuilder release).
           pin_key=$(python3 - "$comp" <<'PY'
           import sys, yaml
           comp = sys.argv[1]
           pins = yaml.safe_load(open("ops/pins/fleet-pins.yaml"))
           for k, v in (pins.get("components") or {}).items():
-              wf = str((v or {}).get("image_workflow", ""))
-              if wf.endswith(f"/{comp}-image.yml"):
+              if ((v or {}).get("image_name") or k) == comp:
                   print(k); break
           else:
-              sys.exit(f"no fleet-pins component builds from {comp}-image.yml")
+              sys.exit(f"no fleet-pins component is released as {comp} (image_name, else the component's name)")
           PY
           )
           if python3 ops/validation/affected-flows.py --component "$pin_key" --head "${GITHUB_SHA}" --json > affected.json; then

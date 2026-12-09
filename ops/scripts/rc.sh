@@ -177,15 +177,18 @@ import sys, yaml, json, os
 pins = yaml.safe_load(open(sys.argv[1])); lad = yaml.safe_load(open(sys.argv[2]))
 comp = (pins.get("components") or {}).get(sys.argv[3]) or sys.exit(f"unknown component {sys.argv[3]!r}")
 wf = comp.get("image_workflow") or sys.exit(f"{sys.argv[3]}: no image_workflow in fleet-pins")
-image = os.path.basename(wf).replace("-image.yml", "")
+# The image's name is the pin's, never the workflow file's: image_name, else the
+# component. It is the tag family (<image>/v<version>) and the name in the namespace.
+image = comp.get("image_name") or sys.argv[3]
 rungs = {r["name"]: r for r in lad["rungs"] if r.get("status") == "live"}
 for need in ("dev", "preprod", "prod"):
     if need not in rungs or not rungs[need].get("goatnet"): sys.exit(f"ladder: rung {need!r} is not live with a goatnet")
-print(json.dumps({"image": image, "var": comp["var"], "ledger": comp.get("ledger_component") or sys.argv[3],
+print(json.dumps({"image": image, "workflow": os.path.basename(wf), "var": comp["var"], "ledger": comp.get("ledger_component") or sys.argv[3],
                   "fleet": comp.get("fleet"), "dev": rungs["dev"]["goatnet"], "preprod": rungs["preprod"]["goatnet"], "prod": rungs["prod"]["goatnet"]}))
 PY
 )" || die "$J"
 IMAGE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["image"])')"
+IMAGE_WF="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["workflow"])')"
 DEV="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dev"])')"
 PRE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["preprod"])')"
 PROD="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["prod"])')"
@@ -315,7 +318,7 @@ if [ "$FROM" = tag ]; then
   fi
   if [ "$DRY" = 0 ]; then
     note "waiting for rc-validate and the image build on $TAG"
-    for wf in rc-validate.yml "$IMAGE-image.yml"; do
+    for wf in rc-validate.yml "$IMAGE_WF"; do
       R=""; for _i in $(seq 1 20); do R="$(gh run list -R "$REPO_SLUG" --workflow "$wf" -L 5 --json databaseId,headBranch -q ".[] | select(.headBranch==\"$TAG\") | .databaseId" | head -1)"; [ -n "$R" ] && break; sleep 10; done
       [ -n "$R" ] || die "no $wf run appeared for $TAG"
       gh run watch "$R" -R "$REPO_SLUG" --exit-status >/dev/null 2>&1 || true
@@ -328,7 +331,7 @@ if [ "$FROM" = tag ]; then
           die "rc-validate deleted $TAG: the pusher does not hold maintain/admin, or the commit is not on main"
         fi
       fi
-      [ "$wf" = "$IMAGE-image.yml" ] && [ "$C" != success ] && die "image build failed for $TAG"
+      [ "$wf" = "$IMAGE_WF" ] && [ "$C" != success ] && die "image build failed for $TAG"
     done
   fi
 fi

@@ -2,6 +2,9 @@
 # Not deployed by goatcore: flashlight, goat-map, goat-topology, herd, herd-connector, microscope, netvis, panoscope, stethoscope.
 # Their roles and playbooks are in goatstuff (ops/ansible/roles/<name>/); a goatnet
 # that does not run them needs no row for them.
+# image_name: the name a release candidate uses for the image (its tag family
+# <image>/v<version>-rc.<n>); unset, the component's name. Pins built together
+# share one. The release tools never read it from the image_workflow file name.
 # herd and herd-connector have no public image: their fleet pins are null, and a
 # goatnet that runs them supplies its own image (herd_image, herd_connector_image).
 goatnets: {}
@@ -118,6 +121,7 @@ components:
     owns_state: true
     rollback: pin-revert
     var: ory_kratos_image
+    image_name: ory-fips
     image_workflow: .github/workflows/ory-fips-image.yml
     ledger_component: ory
     deploy_playbook: ory-deploy.yml
@@ -128,6 +132,7 @@ components:
     owns_state: true
     rollback: pin-revert
     var: ory_hydra_image
+    image_name: ory-fips
     image_workflow: .github/workflows/ory-fips-image.yml
     ledger_component: ory
     deploy_playbook: ory-deploy.yml
@@ -138,6 +143,7 @@ components:
     owns_state: true
     rollback: none
     var: spire_server_image
+    image_name: spire-fips
     image_workflow: .github/workflows/spire-fips-image.yml
     ledger_component: spire
     fleet: ghcr.io/{{ ghcr_org }}/goat-spire-server-fips:sha-d900865@sha256:ff25e524ca699d108edd14b06610defbc7110a93730425142ce916f89c334331
@@ -149,6 +155,7 @@ components:
     coupled_with:
     - spire
     var: spire_agent_image
+    image_name: spire-fips
     image_workflow: .github/workflows/spire-fips-image.yml
     ledger_component: null
     fleet: ghcr.io/{{ ghcr_org }}/goat-spire-agent-fips:sha-d900865@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148
@@ -158,6 +165,7 @@ components:
     owns_state: true
     rollback: pin-revert
     var: zenoh_router_image
+    image_name: zenoh-pqc-fips
     image_workflow: .github/workflows/zenoh-pqc-fips-image.yml
     ledger_component: nova-zenoh
     deploy_playbook: zenoh-deploy.yml
@@ -173,6 +181,7 @@ components:
       pointer: SQLite archive /var/lib/goat-zenoh-portal/sqlite-archive/CURRENT
       retention_days: 28
     var: portal_image
+    image_name: goat-zenoh-portal
     image_workflow: .github/workflows/goat-zenoh-portal-image.yml
     ledger_component: goat-zenoh-portal
     single_homed_role: A
@@ -213,6 +222,7 @@ components:
       pointer: SQLite archive /var/lib/goat-id-console/sqlite-archive/CURRENT
       retention_days: 28
     var: id_admin_console_image
+    image_name: goat-id-console
     image_workflow: .github/workflows/goat-id-console-image.yml
     ledger_component: id-admin-console
     single_homed_role: A
@@ -269,6 +279,7 @@ components:
     rollback: pin-revert
     var: consistency_aggregator_image
     fleet: null
+    image_name: consistency-console
     image_workflow: .github/workflows/consistency-console-image.yml
     ledger_component: null
   crypto-posture:
@@ -377,6 +388,7 @@ components:
     owns_state: true
     rollback: none
     var: kratos_selfservice_ui_image
+    image_name: ory-consent
     image_workflow: .github/workflows/ory-consent-image.yml
     source_commit: ef94e9a182dd634ef99482b853b993c793561dbc
     ledger_component: ory
@@ -534,6 +546,7 @@ components:
     rollback: pin-revert
     opt_in: true
     var: oauth2_proxy_surface_upstream_mtls_image
+    image_name: oauth2-proxy-fips
     image_workflow: .github/workflows/oauth2-proxy-fips-image.yml
     ledger_component: oauth2-proxy-surface
     deploy_playbook: external-service.yml

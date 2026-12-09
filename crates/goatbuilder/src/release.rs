@@ -105,6 +105,8 @@ struct Run<'a> {
     o: &'a Options<'a>,
     repo_slug: String,
     image: String,
+    /// The workflow file that builds the image, by basename (the pin's `image_workflow:`).
+    workflow: String,
     fleet: String,
     dev: String,
     pre: String,
@@ -179,7 +181,10 @@ fn facts(repo: &Path, component: &str) -> Result<serde_json::Value> {
     let lad = read_yaml(&repo.join("ops/release/ladder.yaml"))?;
     let comp = pins.get("components").and_then(|c| c.get(component)).filter(|c| c.is_object()).ok_or_else(|| goat_errors::coded("GB-001", format!("unknown component '{component}'")))?;
     let wf = comp.get("image_workflow").and_then(|w| w.as_str()).filter(|w| !w.is_empty()).ok_or_else(|| goat_errors::coded("GB-036", format!("{component}: no image_workflow in fleet-pins")))?;
-    let image = Path::new(wf).file_name().unwrap_or_default().to_string_lossy().replace("-image.yml", "");
+    // The image's name is the pin's, never the workflow file's: `image_name:`, else
+    // the component. It is the tag family (<image>/v<version>) and the name in the namespace.
+    let image = comp.get("image_name").and_then(|i| i.as_str()).filter(|i| !i.is_empty()).unwrap_or(component);
+    let workflow = Path::new(wf).file_name().unwrap_or_default().to_string_lossy().into_owned();
     let rungs: Vec<&serde_json::Value> = lad.get("rungs").and_then(|r| r.as_array()).map(|a| a.iter().filter(|r| r.get("status").and_then(|s| s.as_str()) == Some("live")).collect()).unwrap_or_default();
     let goatnet = |need: &str| -> Result<String> {
         rungs
@@ -191,6 +196,7 @@ fn facts(repo: &Path, component: &str) -> Result<serde_json::Value> {
     let (dev, pre, prod) = (goatnet("dev")?, goatnet("preprod")?, goatnet("prod")?);
     Ok(serde_json::json!({
         "image": image,
+        "workflow": workflow,
         "var": comp.get("var").cloned().unwrap_or(serde_json::Value::Null),
         "ledger": comp.get("ledger_component").and_then(|l| l.as_str()).filter(|l| !l.is_empty()).unwrap_or(component),
         "fleet": comp.get("fleet").cloned().unwrap_or(serde_json::Value::Null),
@@ -826,6 +832,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         o,
         repo_slug,
         image: f("image"),
+        workflow: f("workflow"),
         fleet: f("fleet"),
         dev: f("dev"),
         pre: f("preprod"),
@@ -945,7 +952,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
         }
         if !o.dry_run {
             run.note(format!("waiting for rc-validate and the image build on {}", run.tag));
-            for wf in ["rc-validate.yml".to_string(), format!("{}-image.yml", run.image)] {
+            for wf in ["rc-validate.yml".to_string(), run.workflow.clone()] {
                 let c = run.forge.wait_run(&run.repo_slug, &wf, &run.tag)?;
                 run.note(format!("{wf}: {c}"));
                 if wf == "rc-validate.yml" && c != "success" {
@@ -956,7 +963,7 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
                         return Err(goat_errors::coded("GB-011", format!("rc-validate deleted {}: the pusher does not hold maintain/admin, or the commit is not on main", run.tag)).into());
                     }
                 }
-                if wf.ends_with("-image.yml") && c != "success" {
+                if wf == run.workflow && c != "success" {
                     return Err(goat_errors::coded("GB-012", format!("image build failed for {}", run.tag)).into());
                 }
             }
@@ -1204,6 +1211,46 @@ fn release_inner(repo: &Path, o: &Options, checks: Rc<RefCell<Vec<Check>>>) -> R
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A tree with one live ladder and the given fleet-pins components.
+    fn facts_tree(components: &str) -> tempfile::TempDir {
+        let d = tempfile::tempdir().unwrap();
+        std::fs::create_dir_all(d.path().join("ops/pins")).unwrap();
+        std::fs::create_dir_all(d.path().join("ops/release")).unwrap();
+        std::fs::write(d.path().join("ops/pins/fleet-pins.yaml"), format!("components:\n{components}")).unwrap();
+        std::fs::write(
+            d.path().join("ops/release/ladder.yaml"),
+            "rungs:\n  - {name: dev, status: live, goatnet: zagros_dev}\n  - {name: preprod, status: live, goatnet: zagros}\n  - {name: prod, status: live, goatnet: zagros_prod}\n",
+        )
+        .unwrap();
+        d
+    }
+
+    /// The image's name comes from the pin, not from its workflow's file name: a
+    /// pin built by a workflow that builds many images (assembled-build.yml) is
+    /// released under its component's name, and the run waits on that workflow.
+    #[test]
+    fn a_pin_built_by_assembled_build_takes_its_component_name() {
+        let d = facts_tree("  microscope:\n    var: microscope_image\n    image_workflow: .github/workflows/assembled-build.yml\n");
+        let f = facts(d.path(), "microscope").unwrap();
+        assert_eq!(f["image"], "microscope");
+        assert_eq!(f["workflow"], "assembled-build.yml");
+    }
+
+    /// `image_name:` names the image where it is not the component's name (two
+    /// pins from one build share a tag family), and renaming the workflow changes
+    /// neither.
+    #[test]
+    fn image_name_overrides_the_component_and_survives_a_workflow_rename() {
+        for wf in ["ory-fips-image.yml", "ory-images.yml"] {
+            let d = facts_tree(&format!("  ory-kratos:\n    var: ory_kratos_image\n    image_name: ory-fips\n    image_workflow: .github/workflows/{wf}\n"));
+            let f = facts(d.path(), "ory-kratos").unwrap();
+            assert_eq!(f["image"], "ory-fips", "{wf}");
+            assert_eq!(f["workflow"], wf);
+        }
+        let d = facts_tree("  goat-relay:\n    var: goat_relay_image\n    image_workflow: .github/workflows/goat-relay-image.yml\n");
+        assert_eq!(facts(d.path(), "goat-relay").unwrap()["image"], "goat-relay");
+    }
 
     /// The `goatbuilder promote` line a dry run prints for a step parses back to
     /// that same step, so running the line does what the run does in-process.
