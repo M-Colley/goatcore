@@ -99,7 +99,7 @@ relay_health_public_authenticated_emails_file: /opt/relay-health/authenticated-e
 # Compose invocation differs by mode; computed here so the handler + bring-up +
 # smoke share one source of truth (Thor default renders the identical command).
 # Precedence: public (implies standalone) → standalone → Thor.
-relay_health_compose_args: "{% if relay_health_standalone | bool and relay_health_public_enabled | bool %}-f {{ relay_health_public_compose_file }}{% elif relay_health_standalone | bool %}-f {{ relay_health_standalone_compose_file }}{% else %}-f /opt/mgmt-host/docker-compose.yml -f {{ relay_health_compose_file }}{% endif %}"
+relay_health_compose_args: "{% if relay_health_standalone | bool and relay_health_public_enabled | bool %}-f {{ relay_health_public_compose_file }}{% elif relay_health_standalone | bool %}-f {{ relay_health_standalone_compose_file }}{% else %}-f /opt/mgmt-host/docker-compose.yml -f {{ relay_health_compose_file }}{% if relay_metrics_ingest_frontdoor_tls_enabled | bool %} -f {{ relay_metrics_ingest_mtls_compose_file }}{% endif %}{% endif %}"
 relay_health_compose_chdir: "{% if relay_health_standalone | bool %}{{ relay_health_dir }}{% else %}/opt/mgmt-host{% endif %}"
 relay_health_up_services: "{% if relay_health_standalone | bool and relay_health_public_enabled | bool %}traefik oauth2-proxy relay-health{% if ntfy_enabled | default(false) | bool %} ntfy{% endif %}{% elif relay_health_standalone | bool %}relay-health{% else %}relay-health oauth2-proxy-relay-health{% endif %}"
 
@@ -233,6 +233,22 @@ relay_metrics_ingest_enabled: true
 # (ADR 0859) tracks only the rollback-relevant oauth2-proxy gate image.
 relay_metrics_bearer_token: ""        # REQUIRED in group_vars (env-sourced) when ingest enabled
 relay_metrics_allowed_names: ""       # REQUIRED comma-separated known relay names
+
+# Front door over mutual TLS (ADR 1302 decision 2; validated-encryption-every-hop.md
+# §1 row 7). On: the ingest adds a TLS 1.3 listener on
+# relay_metrics_ingest_frontdoor_tls_port that presents its SVID
+# (spiffe://<trust domain>/relay-metrics-ingest, from a spiffe-helper sidecar)
+# and admits only the client IDs below; :8090 stays. The site Traefik dials it
+# when traefik_backend_mtls and this switch are both on in its play (re-render
+# traefik-acme.yml after this role). Thor mode only: needs this host's SPIRE
+# agent and server.
+relay_metrics_ingest_frontdoor_tls_enabled: false
+relay_metrics_ingest_frontdoor_tls_port: 8443
+relay_metrics_ingest_frontdoor_tls_allowed_client_ids: "spiffe://{{ spire_trust_domain if spire_trust_domain is defined else (site_id | mandatory) ~ '.' ~ (site_dns_zone | mandatory) }}/traefik"
+relay_metrics_ingest_mtls_compose_file: /opt/mgmt-host/docker-compose.relay-health-mtls.yml
+relay_metrics_ingest_spiffe_helper_memory_limit: 512M  # its spiffe-helper container
+relay_metrics_ingest_spiffe_helper_image: "{{ spire_spiffe_helper_image | default('ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9') }}"
+relay_metrics_ingest_spire_socket_dir: /run/spire/sockets
 
 # --- ADR 1093 Phase 1 — gate-allowlist auto-sync publisher (Thor-only) -------
 # When relay_health_allowlist_publish_url is set (group_vars), the Thor POSTs

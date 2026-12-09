@@ -74,6 +74,7 @@
         - relay-health                    # Thor overlay: static nginx
         - oauth2-proxy-relay-health       # Thor overlay: the admin gate
         - relay-metrics-ingest            # Thor overlay: the private ingest
+        - relay-metrics-ingest-spiffe-helper  # Thor mutual-TLS overlay: the ingest's SVID
         - relay-health-traefik            # standalone public gate (if ever here)
         - relay-health-oauth2-proxy       # standalone public gate (if ever here)
 
@@ -1054,6 +1055,97 @@
     - { k: "CROSS_FLEET_ALLOWED_NAMES", v: "{{ relay_health_cross_fleet_allowed | default('') }}" }
   when: relay_metrics_ingest_enabled | default(true) | bool
   no_log: true
+  notify: reload relay-health compose
+
+# Front door over mutual TLS (ADR 1302 decision 2): the ingest's second
+# listener, admitting only the site Traefik's SVID (defaults
+# relay_metrics_ingest_frontdoor_tls_*). Its own compose overlay, so the plain
+# ingest is unchanged with the switch off.
+- name: relay-health | ingest front door needs the Thor overlay and the ingest
+  ansible.builtin.assert:
+    that:
+      - not (relay_health_standalone | bool)
+      - relay_metrics_ingest_enabled | default(true) | bool
+      - (relay_metrics_ingest_frontdoor_tls_port | int) > 0
+      - (relay_metrics_ingest_frontdoor_tls_port | int) < 65536
+      - relay_metrics_ingest_frontdoor_tls_allowed_client_ids is regex('^spiffe://[^,\s]+(,spiffe://[^,\s]+)*$')
+    fail_msg: >-
+      relay_metrics_ingest_frontdoor_tls_enabled needs the Thor overlay
+      (relay_health_standalone false: the standalone host has no SPIRE agent),
+      relay_metrics_ingest_enabled, a port number, and
+      relay_metrics_ingest_frontdoor_tls_allowed_client_ids as comma-separated
+      spiffe:// IDs.
+    quiet: true
+  when: relay_metrics_ingest_frontdoor_tls_enabled | bool
+
+- name: relay-health | ingest front door SVID directory (written by its spiffe-helper)
+  ansible.builtin.file:
+    path: "{{ relay_health_dir }}/svid"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: relay_metrics_ingest_frontdoor_tls_enabled | bool
+
+# Both bind-mounted: a change needs the ingest (or helper) restarted.
+- name: relay-health | ingest front door OpenSSL and spiffe-helper configs
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ relay_health_dir }}/{{ item | basename }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - "{{ relay_health_src_dir }}/relay-metrics-ingest-openssl.cnf"
+    - relay-metrics-ingest-spiffe-helper.conf
+  when: relay_metrics_ingest_frontdoor_tls_enabled | bool
+  notify:
+    - reload relay-health compose
+    - restart relay-metrics-ingest
+
+# Without the switch the role only removes the entry an earlier run made, where
+# this host's SPIRE server answers (a goatnet without SPIRE has no entry).
+- name: relay-health | SPIRE server answers (ingest front door entry)
+  ansible.builtin.command:
+    argv: [docker, exec, spire-server, "{{ spire_bin_dir | default('/opt/spire/bin') }}/spire-server", healthcheck]
+  register: relay_metrics_ingest_spire_server
+  changed_when: false
+  failed_when: false
+  become: true
+  when: not (relay_metrics_ingest_frontdoor_tls_enabled | bool)
+
+- name: relay-health | SPIRE entry for the ingest's spiffe-helper
+  ansible.builtin.include_tasks: "{{ role_path }}/../spire/tasks/entry.yml"
+  vars:
+    spire_entry_spiffe_id: relay-metrics-ingest
+    spire_entry_selector: "docker:label:com.docker.compose.service:relay-metrics-ingest-spiffe-helper"
+    spire_entry_dns_name: relay-metrics-ingest
+    spire_entry_state: "{{ 'present' if (relay_metrics_ingest_frontdoor_tls_enabled | bool) else 'absent' }}"
+  when: >-
+    (relay_metrics_ingest_frontdoor_tls_enabled | bool)
+    or (relay_metrics_ingest_spire_server.rc | default(1)) == 0
+
+- name: relay-health | render the ingest front-door compose overlay
+  ansible.builtin.template:
+    src: docker-compose.relay-health-mtls.yml.j2
+    dest: "{{ relay_metrics_ingest_mtls_compose_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: relay_metrics_ingest_frontdoor_tls_enabled | bool
+  notify: reload relay-health compose
+
+# Switch off: compose drops the overlay, so the ingest comes back plain on the
+# next up; the helper is outside the remaining files and is removed here.
+- name: relay-health | ingest front door off — remove its spiffe-helper
+  ansible.builtin.command:
+    cmd: docker rm -f relay-metrics-ingest-spiffe-helper
+  register: relay_metrics_ingest_helper_rm
+  changed_when: "'relay-metrics-ingest-spiffe-helper' in relay_metrics_ingest_helper_rm.stdout"
+  failed_when: false
+  when:
+    - not (relay_metrics_ingest_frontdoor_tls_enabled | bool)
+    - not (relay_health_standalone | bool)
   notify: reload relay-health compose
 
 # ADR 1055 — peer-name resolver. Shared task file: the sunset path renders it too,

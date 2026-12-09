@@ -416,6 +416,9 @@ export RELAY_METRICS_BEARER_TOKEN=""  # SECRET
 # ops/relay-probe/publish.go, ops/relay/metrics-publish.sh
 export RELAY_METRICS_BEARER_TOKEN2=""  # SECRET
 
+# ops/relay/health/relay-metrics-ingest.py
+export RELAY_METRICS_FRONTDOOR_TLS_KEY=""  # SECRET
+
 # ops/relay/health/relay-peer-names.py
 export RELAY_PEER_NAMES_PORTAL_KEY=""  # SECRET
 
@@ -3065,6 +3068,21 @@ export RELAY_IPS=""
 
 # ops/compose/mgmt-host/docker-compose.relay-health.yml, ops/compose/relay-health-standalone/docker-compose.public.yml …
 export RELAY_METRICS_ALLOWED_NAMES=""
+
+# ops/relay/health/relay-metrics-ingest.py
+export RELAY_METRICS_FRONTDOOR_TLS_ADDR=""
+
+# ops/relay/health/relay-metrics-ingest.py
+export RELAY_METRICS_FRONTDOOR_TLS_ALLOWED_CLIENT_IDS=""
+
+# ops/relay/health/relay-metrics-ingest.py
+export RELAY_METRICS_FRONTDOOR_TLS_BUNDLE=""
+
+# ops/relay/health/relay-metrics-ingest.py
+export RELAY_METRICS_FRONTDOOR_TLS_CERT=""
+
+# ops/relay/health/relay-metrics-ingest.py
+export RELAY_METRICS_FRONTDOOR_TLS_FILE_WAIT_S=""
 
 # ops/relay/health/relay-metrics-ingest.py
 export RELAY_METRICS_INGEST_DIR=""

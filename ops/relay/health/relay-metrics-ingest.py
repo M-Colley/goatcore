@@ -18,11 +18,25 @@ Env:
   RELAY_METRICS_INGEST_DIR     output dir (default /ingest)
   RELAY_METRICS_LISTEN_PORT    listen port (default 8090)
   RELAY_METRICS_MAX_BYTES      max body size (default 262144)
+
+Front door over mutual TLS (ADR 1302 decision 2), a second listener beside the
+plain one, for the site Traefik that presents its SPIFFE SVID:
+  RELAY_METRICS_FRONTDOOR_TLS_ADDR        [host]:port, e.g. :8443 (unset = off)
+  RELAY_METRICS_FRONTDOOR_TLS_CERT        X.509-SVID (default /svid/svid.pem)
+  RELAY_METRICS_FRONTDOOR_TLS_KEY         its key (default /svid/svid-key.pem)
+  RELAY_METRICS_FRONTDOOR_TLS_BUNDLE      SPIRE trust bundle (default /svid/bundle.pem)
+  RELAY_METRICS_FRONTDOOR_TLS_ALLOWED_CLIENT_IDS  comma-separated SPIFFE IDs admitted
+TLS 1.3 only, a client certificate from the bundle required, exactly one URI SAN
+equal to an allowed ID. The TLS 1.3 suites and key exchange groups come from the
+OpenSSL config (OPENSSL_CONF, relay-metrics-ingest-openssl.cnf: AES-GCM;
+SecP256r1MLKEM768, P-256, P-384): the listener refuses to start if it
+allows a suite other than AES-GCM.
 """
 import json
 import os
 import re
 import sqlite3
+import ssl
 import stat
 import sys
 import tempfile
@@ -87,6 +101,14 @@ INGEST_DIR = os.environ.get("RELAY_METRICS_INGEST_DIR", "/ingest")
 PORT = int(os.environ.get("RELAY_METRICS_LISTEN_PORT", "8090"))
 MAX_BYTES = int(os.environ.get("RELAY_METRICS_MAX_BYTES", "262144"))
 NAME_RE = re.compile(r"^[a-z0-9][a-z0-9-]{0,31}$")
+FRONTDOOR_ADDR = os.environ.get("RELAY_METRICS_FRONTDOOR_TLS_ADDR", "")
+FRONTDOOR_CERT = os.environ.get("RELAY_METRICS_FRONTDOOR_TLS_CERT", "/svid/svid.pem")
+FRONTDOOR_KEY = os.environ.get("RELAY_METRICS_FRONTDOOR_TLS_KEY", "/svid/svid-key.pem")
+FRONTDOOR_BUNDLE = os.environ.get("RELAY_METRICS_FRONTDOOR_TLS_BUNDLE", "/svid/bundle.pem")
+FRONTDOOR_ALLOWED = {n.strip() for n in os.environ.get("RELAY_METRICS_FRONTDOOR_TLS_ALLOWED_CLIENT_IDS", "").split(",") if n.strip()}
+# The suites the validated module serves (design validated-encryption-every-hop.md).
+FRONTDOOR_SUITES = frozenset({"TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256"})
+FRONTDOOR_FILE_WAIT_S = int(os.environ.get("RELAY_METRICS_FRONTDOOR_TLS_FILE_WAIT_S", "120"))
 
 if not TOKEN or len(TOKEN) < 16:
     sys.stderr.write("relay-metrics-ingest: refusing to start — RELAY_METRICS_BEARER_TOKEN unset/too short\n")
@@ -889,6 +911,112 @@ class Handler(BaseHTTPRequestHandler):
         pass  # silence default access log; we log what we care about
 
 
+# --- front door over mutual TLS (ADR 1302 decision 2) -----------------------
+def peer_spiffe_id(cert):
+    """The peer certificate's one URI SAN, or None when it has none or several."""
+    uris = [v for k, v in (cert or {}).get("subjectAltName", ()) if k == "URI"]
+    return uris[0] if len(uris) == 1 else None
+
+
+class FrontdoorTLS:
+    """Server context from the SVID files, rebuilt when spiffe-helper rewrites them.
+
+    A rebuild that fails (key and certificate caught mid-rewrite) keeps the
+    previous context and is retried on the next change of the files."""
+
+    def __init__(self, cert, key, bundle):
+        self.paths = (cert, key, bundle)
+        self.lock = threading.Lock()
+        self.stamp = None
+        self.ctx = None
+
+    def build(self):
+        cert, key, bundle = self.paths
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+        ctx.maximum_version = ssl.TLSVersion.TLSv1_3
+        ctx.verify_mode = ssl.CERT_REQUIRED
+        ctx.load_cert_chain(cert, key)
+        ctx.load_verify_locations(cafile=bundle)
+        extra = {c["name"] for c in ctx.get_ciphers() if c["protocol"] == "TLSv1.3"} - FRONTDOOR_SUITES
+        if extra:
+            raise ValueError(f"TLS 1.3 suites beyond AES-GCM allowed: {sorted(extra)}; "
+                             "set OPENSSL_CONF to relay-metrics-ingest-openssl.cnf")
+        return ctx
+
+    def context(self):
+        with self.lock:
+            try:
+                stamp = tuple(os.stat(p).st_mtime_ns for p in self.paths)
+                if stamp != self.stamp:
+                    self.stamp = stamp
+                    self.ctx = self.build()
+            except (OSError, ssl.SSLError, ValueError) as e:
+                if self.ctx is None:
+                    raise
+                log(f"front door: SVID reload failed, serving the previous certificate: {e}")
+            return self.ctx
+
+
+class FrontdoorServer(ThreadingHTTPServer):
+    """The plain Handler behind TLS: the handshake and the client ID check run
+    in the connection's own thread, so a slow handshake holds up nobody else."""
+
+    daemon_threads = True
+    handshake_timeout_s = 10
+
+    def __init__(self, address, handler, tls, allowed):
+        self.tls = tls
+        self.allowed = frozenset(allowed)
+        super().__init__(address, handler)
+
+    def finish_request(self, request, client_address):
+        request.settimeout(self.handshake_timeout_s)
+        try:
+            conn = self.tls.context().wrap_socket(request, server_side=True)
+        except (OSError, ssl.SSLError, ValueError) as e:
+            log(f"front door: handshake from {client_address[0]} refused: {e}")
+            return
+        try:
+            peer = peer_spiffe_id(conn.getpeercert())
+            if peer not in self.allowed:
+                log(f"front door: refused client ID {peer or '(not exactly one URI SAN)'} from {client_address[0]}")
+                return
+            conn.settimeout(None)
+            self.RequestHandlerClass(conn, client_address, self)
+        finally:
+            conn.close()
+
+
+def frontdoor_listen_address(addr):
+    """':8443' or 'host:8443' -> (host, port); ValueError on anything else."""
+    host, sep, port = addr.rpartition(":")
+    if not sep or not port.isdigit() or not 0 < int(port) < 65536:
+        raise ValueError(f"RELAY_METRICS_FRONTDOOR_TLS_ADDR={addr!r} is not [host]:port")
+    return (host or "0.0.0.0", int(port))
+
+
+def start_frontdoor():
+    """Start the mutual-TLS listener in its own thread, or exit 2 on a bad config."""
+    try:
+        address = frontdoor_listen_address(FRONTDOOR_ADDR)
+        if not FRONTDOOR_ALLOWED or not all(i.startswith("spiffe://") for i in FRONTDOOR_ALLOWED):
+            raise ValueError("RELAY_METRICS_FRONTDOOR_TLS_ALLOWED_CLIENT_IDS needs one or more spiffe:// IDs")
+        tls = FrontdoorTLS(FRONTDOOR_CERT, FRONTDOOR_KEY, FRONTDOOR_BUNDLE)
+        # spiffe-helper writes the files once the SPIRE agent attests it.
+        deadline = time.monotonic() + FRONTDOOR_FILE_WAIT_S
+        while not all(os.path.exists(p) for p in tls.paths) and time.monotonic() < deadline:
+            time.sleep(1)
+        tls.context()
+        server = FrontdoorServer(address, Handler, tls, FRONTDOOR_ALLOWED)
+    except (OSError, ssl.SSLError, ValueError) as e:
+        sys.stderr.write(f"relay-metrics-ingest: refusing to start the front door: {e}\n")
+        sys.exit(2)
+    threading.Thread(target=server.serve_forever, name="frontdoor", daemon=True).start()
+    log(f"front door listening {FRONTDOOR_ADDR} (mutual TLS 1.3, clients {sorted(FRONTDOOR_ALLOWED)})")
+    return server
+
+
 if __name__ == "__main__":
     init_series_db()
     if HOST_ALLOWED:
@@ -901,4 +1029,6 @@ if __name__ == "__main__":
         export_zenoh_wedges(int(time.time()))
     log(f"listening :{PORT} dir={INGEST_DIR} relays={sorted(ALLOWED)} hosts={sorted(HOST_ALLOWED)} "
         f"zenoh={sorted(ZENOH_ALLOWED)} series_db={DB_PATH}")
+    if FRONTDOOR_ADDR:
+        start_frontdoor()
     ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()

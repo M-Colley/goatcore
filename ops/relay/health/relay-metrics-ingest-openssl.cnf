@@ -1,0 +1,18 @@
+# OpenSSL config for relay-metrics-ingest's front-door listener (OPENSSL_CONF).
+# Python's ssl module takes no TLS 1.3 suite list or group list, so both come
+# from here: AES-GCM only (ADR 1302 decision 1); SecP256r1MLKEM768 (OpenSSL 3.5
+# or later), then P-256 and P-384. ADR 1305 decision 1: this hop claims FIPS, so
+# it accepts neither X25519MLKEM768 nor X25519.
+# The ingest refuses to start its front door if TLS 1.3 allows anything else.
+openssl_conf = openssl_init
+
+[openssl_init]
+ssl_conf = ssl_sect
+
+[ssl_sect]
+system_default = system_default_sect
+
+[system_default_sect]
+MinProtocol = TLSv1.3
+Ciphersuites = TLS_AES_256_GCM_SHA384:TLS_AES_128_GCM_SHA256
+Groups = SecP256r1MLKEM768:P-256:P-384

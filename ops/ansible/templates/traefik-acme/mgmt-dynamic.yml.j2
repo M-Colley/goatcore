@@ -130,11 +130,24 @@
 #     Those configs also stay on the websecure entrypoint (they don't define
 #     the enrollment one and don't carry enrollment routers).
 
-{# Front door to the console over mutual TLS: both the front door's switch and
-   the console's listener must be on, or the route stays on :8080. #}
-{% set _console_frontdoor_mtls = (traefik_backend_mtls | default(false) | bool)
-     and (id_admin_console_enabled | default(false) | bool)
-     and (id_admin_console_frontdoor_tls_enabled | default(false) | bool) %}
+{# Front door to backends over mutual TLS (ADR 1302 decision 2), one row per
+   backend. A row is on when the front door's switch (traefik_backend_mtls) and
+   the backend's own listener switch are both on; otherwise its route stays
+   plain. An on row sends the backend's service to https on the row's port
+   through the SPIFFE serversTransport spiffe-<service> (serversTransports
+   below), which accepts only spiffe://<trust domain>/<service>.
+   _backend_mtls maps each on row's service to its port. #}
+{% set _backend_mtls_rows = [
+     {'service': 'goat-id-console',
+      'on': (id_admin_console_enabled | default(false) | bool)
+            and (id_admin_console_frontdoor_tls_enabled | default(false) | bool),
+      'port': id_admin_console_frontdoor_tls_addr | default(':8443') | regex_replace('^.*:', '')},
+     {'service': 'relay-metrics-ingest',
+      'on': (relay_health_enabled | default(false) | bool)
+            and (relay_metrics_ingest_frontdoor_tls_enabled | default(false) | bool),
+      'port': relay_metrics_ingest_frontdoor_tls_port | default(8443)},
+   ] | selectattr('on') | list if (traefik_backend_mtls | default(false) | bool) else [] %}
+{% set _backend_mtls = _backend_mtls_rows | items2dict(key_name='service', value_name='port') %}
 tls:
   options:
     # TLS 1.3 only, AES-GCM only (ADR 1302 decision 1). Go takes no TLS 1.3
@@ -1240,16 +1253,16 @@ http:
           # Straight to the console's bearer-gated machine realm — NO oauth2
           # sidecar (the onboarding CLI presents a portal/operator key, not an
           # Ory session). The console's onboardAPIGate is the auth boundary.
-{% if _console_frontdoor_mtls %}
+{% if 'goat-id-console' in _backend_mtls %}
           # Mutual TLS (ADR 1302 decision 2): the console's front-door listener
           # presents its SVID and admits only Traefik's.
-          - url: "https://goat-id-console:{{ id_admin_console_frontdoor_tls_addr | default(':8443') | regex_replace('^.*:', '') }}"
+          - url: "https://goat-id-console:{{ _backend_mtls['goat-id-console'] }}"
 {% else %}
           - url: "http://goat-id-console:8080"
 {% endif %}
 {# Its own block after the server list: every if/else branch of this file
    must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
-{% if _console_frontdoor_mtls %}
+{% if 'goat-id-console' in _backend_mtls %}
         serversTransport: spiffe-goat-id-console
 {% endif %}
 {% endif %}
@@ -1268,22 +1281,34 @@ http:
     relay-metrics-ingest:
       loadBalancer:
         servers:
+{% if 'relay-metrics-ingest' in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): the ingest's front-door listener
+          # presents its SVID and admits only Traefik's. :8090 stays for the
+          # standalone relay-health host's Traefik, which has no SPIRE agent.
+          - url: "https://relay-metrics-ingest:{{ _backend_mtls['relay-metrics-ingest'] }}"
+{% else %}
           - url: "http://relay-metrics-ingest:8090"
 {% endif %}
+{% if 'relay-metrics-ingest' in _backend_mtls %}
+        serversTransport: spiffe-relay-metrics-ingest
+{% endif %}
+{% endif %}
 
-{% if _console_frontdoor_mtls %}
+{% if _backend_mtls %}
   # Front door to backends over mutual TLS (ADR 1302 decision 2; design
   # validated-encryption-every-hop.md §1 row 7). Traefik presents its own SVID
   # from the SPIRE agent's Workload API (--spiffe.workloadAPIAddr in
   # docker-compose.acme.yml) and accepts only the backend SPIFFE ID listed. A
   # SPIFFE transport takes no cipher, version or group settings in Traefik
   # v3.7.16 (pkg/server/service/transport.go), so the backend's listener sets
-  # them.
+  # them. One transport per on row of _backend_mtls (top of this file).
   serversTransports:
-    spiffe-goat-id-console:
+{% for service in _backend_mtls %}
+    spiffe-{{ service }}:
       spiffe:
         ids:
-          - "spiffe://{{ spire_trust_domain | default(site_id ~ '.' ~ site_dns_zone) }}/goat-id-console"
+          - "spiffe://{{ spire_trust_domain | default(site_id ~ '.' ~ site_dns_zone) }}/{{ service }}"
+{% endfor %}
 {% endif %}
 
 {% if zenoh_door_ingress_enabled | default(false) %}

@@ -58,6 +58,12 @@ on:
       - 'ops/relay/health/test_relay_metrics_ingest_allowlist.py'
       - 'ops/relay/health/test_relay_metrics_ingest.py'
       - 'ops/relay/health/test_atomic_ingest.py'
+      - 'ops/relay/health/relay-metrics-ingest-openssl.cnf'
+      - 'ops/relay/health/test_relay_metrics_ingest_frontdoor.py'
+      # The publishers that post to it send valid JSON on their first run.
+      - 'ops/relay/metrics-publish.sh'
+      - 'ops/relay/health/host-net-publish.sh'
+      - 'ops/relay/health/test_publishers_first_run.py'
       # The peer-names writer carries each peer's owner (peer-identity-resolution.md).
       - 'ops/relay/health/relay-peer-names.py'
       - 'ops/relay/health/test_relay_peer_names_owner.py'
@@ -305,6 +311,19 @@ jobs:
         run: |
           python -m py_compile relay-metrics-ingest.py
           python -W error::ResourceWarning -m unittest test_atomic_ingest -v
+
+      # The front-door listener Traefik reaches over mutual TLS (ADR 1302):
+      # TLS 1.3, AES-GCM, SecP256r1MLKEM768/P-256/P-384, Traefik's SPIFFE ID only.
+      # Needs the openssl CLI.
+      - name: relay-metrics-ingest front door (mutual TLS)
+        working-directory: ops/relay/health
+        run: |
+          python -W error::ResourceWarning -m unittest test_relay_metrics_ingest_frontdoor -v
+
+      - name: relay publishers send valid JSON on their first run
+        working-directory: ops/relay/health
+        run: |
+          python -W error::ResourceWarning -m unittest test_publishers_first_run -v
 
       - name: peer owners (shared client + relay-peer-names writer)
         run: |
