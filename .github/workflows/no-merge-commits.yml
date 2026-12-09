@@ -1,0 +1,63 @@
+# no-merge-commits: a pull request carries no merge commits.
+#
+# Any commit in the pull request with two or more parents fails the check, and
+# the message names each one and says to rebase. A branch is brought up to date
+# by rebasing onto main (and re-signing), never by merging main into it: a
+# merge commit carries main's changes under the pull request's name, hides
+# them from review, and breaks the one-commit-per-change history the merge
+# queue builds.
+#
+# The check reads the pull request's commit list from the API. It never checks
+# out, builds or runs the pull request's code, and no value from the event is
+# interpolated into a shell line.
+#
+# In the merge queue the check passes at once: the pull request's own commits
+# were checked before it was queued, and the queue writes its own commits.
+name: no-merge-commits
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: no-merge-commits-${{ github.event.pull_request.number || github.event.merge_group.head_ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  no-merge-commits:
+    name: no-merge-commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every commit in the pull request has one parent
+        if: github.event_name == 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_COMMITS: ${{ github.event.pull_request.commits }}
+        run: |
+          set -euo pipefail
+          # The commits API lists at most 250 commits of a pull request.
+          if [ "$PR_COMMITS" -gt 250 ]; then
+            echo "::error::pull request #$PR_NUMBER has $PR_COMMITS commits; this check reads at most 250. Squash or split it."
+            exit 1
+          fi
+          merges=$(gh api --paginate "repos/$REPO/pulls/$PR_NUMBER/commits" \
+            --jq '.[] | select((.parents | length) > 1) | "\(.sha) \(.commit.message | split("\n")[0])"')
+          if [ -z "$merges" ]; then
+            echo "pull request #$PR_NUMBER: $PR_COMMITS commits, none with two parents"
+            exit 0
+          fi
+          while read -r sha subject; do
+            echo "::error::commit $sha (\"$subject\") has two parents: it merges another branch into this pull request. Rebase onto main instead of merging it: git rebase origin/main, re-sign, git push --force-with-lease."
+          done <<< "$merges"
+          exit 1
+      - name: merge queue
+        if: github.event_name == 'merge_group'
+        run: echo "the pull request's commits were checked before it was queued"
