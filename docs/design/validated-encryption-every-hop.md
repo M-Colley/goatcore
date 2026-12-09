@@ -82,7 +82,16 @@ Every path that builds a binary someone installs or publishes sets `GOFIPS140=v1
 
 `tests/probe.sh` checks each binary's build setting, its mode, its start line and its refusal under `GODEBUG=fips140=off`, and runs X.509 issuance under `fips140=only`, in job `fips-probe` of `enrollment.yml`. Against the same programs at `2e2c95b107`, before they ran on the module, built without `GOFIPS140`, it fails exactly the 33 checks listed in `tests/negative-control.txt`. State: build paths built, measured; `go run` callers designed.
 
-Next, in this order, each designed: the row 10 programs `ops/snitch`, `ops/relay-probe`, `ops/time-hygiene` (`ntp-health-agent`) and `ops/signal-federation-probe`.
+**ntp-health-agent** (`ops/time-hygiene`, the per-host agent that reports chronyd's state and signs each verdict, `time-quality-attestation.md`). The `Makefile` builds it with `GOFIPS140=v1.0.0-c2097c7c`, and the `ntp-health-agent` role installs that build. The binary ships without an image, so it sets `fips140=only` itself (`cmd/ntp-health-agent/fips.go`), refuses to start when the module is not in FIPS mode, and logs the module's state when it starts. It signs each verdict with Ed25519 (FIPS 186-5) under `fips140=only`, with the key the role makes. Its hops:
+
+- **Served: `/health` and `/metrics`**, plain HTTP until row 10; the probe prints its served-hop checks as not applicable. Its state socket and the chronyd control socket are Unix sockets on the host, not network hops.
+- **Client: the OTLP trace exporter** (`OTEL_EXPORTER_OTLP_ENDPOINT`, `internal/otelinit`), on only when that variable is set. An `https://` endpoint dials TLS and verifies the collector against the system trust store, presenting no client certificate (the collector's side is row 10). An `http://` endpoint dials plain HTTP, so the client-hop checks hold for `https://` endpoints only.
+
+Key exchange, ADR 1305 decision 5, step 1: the exporter's client list is unchanged. It ends on X25519MLKEM768 against a collector using Go's defaults and on SecP256r1MLKEM768 against a collector accepting only that group. Step 2, the exporter offering SecP256r1MLKEM768 first, is designed, and the probe prints that check as N/A until it changes.
+
+`tests/probe.sh` runs the binary itself with an Ed25519 key made by openssl, as the role makes it, and a stand-in collector (`ops/goat-pod-api/tests/tlsprobe`, and openssl `s_server` for the refusals), in job `fips-probe` of `time-hygiene.yml`. Against the same program at `9198f03c6d`, before it ran on the module, built without `GOFIPS140`, it fails exactly the 7 checks listed in `tests/negative-control.txt`. Not yet deployed: a host moves when the role next installs a build of this source. State: built with `GOFIPS140`, module measured; the OTLP client hop is measured.
+
+Next, in this order, each designed: the row 10 programs `ops/snitch`, `ops/relay-probe` and `ops/signal-federation-probe`.
 
 ## 2. The probe every row carries
 

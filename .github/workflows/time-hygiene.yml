@@ -19,6 +19,7 @@ on:
       - 'ops/time-hygiene/**'
       - '.golangci.yml'
       - '.github/workflows/time-hygiene.yml'
+      - 'ops/goat-pod-api/tests/tlsprobe/**'
 
 # Supersede in-flight runs for the same ref. A push during review used to
 # leave the previous run going to completion, so a branch pushed three
@@ -69,3 +70,44 @@ jobs:
       - name: build (linux/arm64 — Orin target)
         working-directory: ops/time-hygiene
         run: GOOS=linux GOARCH=arm64 make build
+
+  fips-probe:
+    # tests/probe.sh against ntp-health-agent built as the Makefile builds it (GOFIPS140), then
+    # against the same program at 9198f03c6d, before it ran on the module, built without
+    # GOFIPS140: that negative control must fail exactly the checks in tests/negative-control.txt.
+    name: FIPS probe (OTLP client hop)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ops/time-hygiene
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: ops/time-hygiene/go.sum
+      - name: Build as the Makefile does
+        run: make build-arch GOOS=linux GOARCH=amd64 OUT=/tmp/ntp
+      - name: Probe
+        run: bash tests/probe.sh /tmp/ntp/linux-amd64/ntp-health-agent
+      - name: Negative control, the program before the module (9198f03c6d)
+        env:
+          BEFORE: 9198f03c6d7d4dae7e9d7f681774c6e78704fa2e
+          CGO_ENABLED: "0"
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p /tmp/before
+          git -C "$GITHUB_WORKSPACE" archive "$BEFORE" ops/time-hygiene | tar -x -C /tmp/before
+          ( cd /tmp/before/ops/time-hygiene && go build -o /tmp/ntp-before ./cmd/ntp-health-agent )
+          set +e
+          bash tests/probe.sh /tmp/ntp-before | tee /tmp/negative.out
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence: everything from the first " (".
+          sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ (.*$//' > /tmp/negative.fails
+          diff -u tests/negative-control.txt /tmp/negative.fails
