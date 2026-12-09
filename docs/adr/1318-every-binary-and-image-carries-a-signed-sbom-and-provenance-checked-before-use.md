@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — partly built. Per-asset signatures, provenance and SBOMs are built for `goat` and `goatbuilder` (`_release-binary.yml`), in no release yet; per-asset provenance is built for `wg-cp0`, `goat-pod-api` and the grant-crypto SDK (ADR 1246 decision 5), without SBOMs; no image is attested; nothing checks them before use |
+| Status | Proposed — partly built. Per-asset signatures, provenance and SBOMs are built for `goat` and `goatbuilder` (`_release-binary.yml`), in no release yet; per-asset provenance is built for `wg-cp0`, `goat-pod-api` and the grant-crypto SDK (ADR 1246 decision 5), without SBOMs; provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds, from each image's next build on `main` or a tag; nothing checks them before use |
 | Date | 2026-12-08 |
 | Deciders | maintainer |
 | Repo scope | goat core (`.github/workflows/`, goatbuilder `update`, `update verify-release`, `deploy`; the goat-get serving deploy) |
@@ -104,9 +104,10 @@ the workspace, 217, not the ones one binary links.
      pushes, so the field cannot be dropped to skip the check.
    - A missing, unsigned or mismatched attestation is a refusal with its own error code, naming the
      artifact, the digest and which attestation failed.
-7. **A release workflow cannot publish without them.** The job that writes `SHA256SUMS` (or pushes the
-   image index) generates both attestations and verifies each against its artifact with
-   `gh attestation verify --signer-workflow` before the release or tag is published. A CI check refuses a
+7. **A release workflow cannot publish without them.** The job that writes `SHA256SUMS` generates both
+   attestations and verifies each against its asset with `gh attestation verify --signer-workflow`
+   before the release is published. For an image, a job after the one that pushes the index, run only
+   on `main` or a tag, generates and verifies them. A CI check refuses a
    workflow that publishes a release asset or a `ghcr.io` image under this decision without the
    attestation steps. Every pin that names an `image_workflow` and pins an image (`fleet` is not null)
    carries `source_commit`, the full 40-hex commit of its `image_repository` that the pinned index was

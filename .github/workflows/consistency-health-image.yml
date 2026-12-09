@@ -102,6 +102,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # _image-build.yml's attest job signs the image's provenance and SBOMs (ADR 1318).
+      id-token: write
+      attestations: write
     secrets: inherit
     with:
       image_name: goat-consistency-health
