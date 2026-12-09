@@ -143,7 +143,7 @@ reachable Ubuntu host:
 | `name`, `arch` | the model's name, and `amd64`, `arm64` or `unknown` |
 | `firmware`, `boot_media` | one line each: the firmware settings or boot chain, and what the OS is installed from and onto |
 | `os` | `image`, one line; `ubuntu`, each release and its state on the model (`measured`, `built`, `designed`, `not built`, `not supported`, `unknown`). `24.04` and `26.04` are always stated |
-| `encryption` | `scope`, what the preparation encrypts: `root`, `data` (a data volume, not the root), `none` or `unknown`; `unlock` and `recovery`, how the disk opens at boot and when that fails (`tpm2`, `tang`, `yubikey-hmac`, `usb-key`, `console-passphrase`, `ssh-passphrase`, `cloud-kms`, `phone-unlock`, `unknown`) |
+| `encryption` | `scope`, what the preparation encrypts: `root`, `data` (a data volume, not the root), `none` or `unknown`; `unlock` and `recovery`, how the disk opens at boot and when that fails (`tpm2`, `tang`, `yubikey-hmac`, `fido2`, `usb-key`, `console-passphrase`, `ssh-passphrase`, `cloud-kms`, `phone-unlock`, `unknown`) |
 | `extras` | what the model needs beyond the image, one line each: a kernel module, a library, a configuration |
 | `builder` | the golden-path builder, a path in this repository, or `none: ` and the reason |
 | `directions` | written directions, a path in this repository, where there are any |

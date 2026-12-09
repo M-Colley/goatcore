@@ -142,14 +142,15 @@ def luks(device):
 
 
 def token(t):
-    """A token by its type, and a Clevis token by its pin too (`clevis.pin` in
-    its JWE's protected header, base64url): never its server's address or keys."""
+    """A token by its type and the keyslots it opens, and a Clevis token by its
+    pin too (`clevis.pin` in its JWE's protected header, base64url): never its
+    server's address, its credential or its keys."""
     out = {"type": t.get("type")}
+    # The keyslots it opens (numbers only): a token that opens none is no way in.
+    slots = t.get("keyslots")
+    if isinstance(slots, list):
+        out["keyslots"] = [str(s) for s in slots if re.fullmatch(r"[0-9]{1,2}", str(s))]
     if t.get("type") == "clevis":
-        # The keyslots it opens (numbers only): a token that opens none is no way in.
-        slots = t.get("keyslots")
-        if isinstance(slots, list):
-            out["keyslots"] = [str(s) for s in slots if re.fullmatch(r"[0-9]{1,2}", str(s))]
         try:
             prot = t["jwe"]["protected"]
             if not isinstance(prot, str) or len(prot) > 65536:
@@ -214,21 +215,102 @@ def crypttab(text):
     return rows
 
 
-def initramfs():
-    """What the initramfs the board boots holds, of what unlocking needs."""
-    for path in ("/boot/firmware/initrd.img", "/boot/initrd.img-" + os.uname().release):
+FIRMWARE = "/boot/firmware"
+
+
+def boot_prefix(config, want):
+    """config.txt's os_prefix for one section: "all" (under [all] or before any
+    section) or "tryboot" (under [tryboot]); "" when none is set. The rule of
+    ops/rpi-base-image/dracut/lib/boot-files.sh."""
+    if failed(config):
+        return ""
+    sec, prefix = "", ""
+    for line in config.splitlines():
+        line = line.strip()
+        if line.startswith("#"):
+            continue
+        if line.startswith("["):
+            sec = line.strip("[] \t")
+            continue
+        if line.startswith("os_prefix="):
+            v = "".join(line[len("os_prefix="):].split())
+            if (want == "all" and sec in ("", "all")) or (want == "tryboot" and sec == "tryboot"):
+                prefix = v
+    return prefix
+
+
+def boot_files():
+    """Where the firmware reads initrd.img and cmdline.txt. On Ubuntu 26.04's
+    piboot-try layout there are two copies: "next", the one the next boot loads
+    (new/, each rebuild), and "current", the known-good one (current/); without
+    os_prefix both are the boot partition's top level."""
+    config = read(FIRMWARE + "/config.txt")
+    current = boot_prefix(config, "all")
+    tryboot = boot_prefix(config, "tryboot")
+    nxt = tryboot if tryboot and tryboot != current else current
+    out = {"next": "%s/%s" % (FIRMWARE, nxt), "current": "%s/%s" % (FIRMWARE, current)}
+    if nxt != current:
+        state = read(out["next"] + "state")
+        out["next_state"] = state if failed(state) else state.strip()
+    return out
+
+
+LS_LINE = re.compile(r"^[-dlcbps][rwxsStT-]{9}\s+\d+\s+\S+\s+\S+\s+\d+\s+\w{3}\s+\d+\s+\S+\s+(.+)$")
+
+
+def dracut_listing(text, path):
+    """lsinitrd's listing: the dracut modules and the paths. lsinitrd exits 0
+    when it cannot read the image, so a listing with no modules is an error."""
+    modules, paths, part = [], [], None
+    for line in text.splitlines():
+        if line == "dracut modules:":
+            part = "modules"
+        elif line.startswith("====="):
+            part = "paths" if part == "modules" else (None if part == "paths" else part)
+        elif part == "modules" and line.strip():
+            modules.append(line.strip())
+        elif part == "paths":
+            m = LS_LINE.match(line)
+            if m:
+                paths.append(m.group(1).split(" -> ")[0])
+    if not modules or not paths:
+        return {"error": "lsinitrd: no dracut modules or files listed for %s" % path}
+    return modules, paths
+
+
+def initramfs(boot):
+    """What the initramfs the next boot loads holds, of what unlocking needs.
+    Ubuntu 26.04 builds it with dracut (read with lsinitrd), 24.04 with
+    initramfs-tools (read with lsinitramfs); the two cannot be installed together."""
+    dracut = os.path.exists(at("/usr/bin/dracut"))
+    for path in (boot["next"] + "initrd.img", "/boot/initrd.img-" + os.uname().release):
         if os.path.exists(at(path)):
-            listing = run("lsinitramfs", at(path), timeout=120)
+            listing = run("lsinitrd" if dracut else "lsinitramfs", at(path), timeout=120)
             if failed(listing):
                 return listing
-            paths = listing.split()
+            if dracut:
+                read_back = dracut_listing(listing, path)
+                if failed(read_back):
+                    return read_back
+                modules, paths = read_back
+            else:
+                modules, paths = None, listing.split()
             names = set(os.path.basename(n) for n in paths)
-            return {"file": path, "cryptsetup": "cryptsetup" in names, "ykchalresp": "ykchalresp" in names,
-                    "yubikey_unlock": "yubikey_unlock" in names, "dropbear": "dropbear" in names,
-                    "clevis": any(n.startswith("clevis") for n in names),
-                    # Key files the initramfs carries: cryptsetup-initramfs's own, and the builder's .lek.
-                    "keyfiles": sorted(p for p in paths if "cryptroot/keyfiles/" in p or p.endswith(".lek"))}
-    return {"error": "no /boot/firmware/initrd.img or /boot/initrd.img-%s" % os.uname().release}
+            out = {"file": path, "builder": "dracut" if dracut else "initramfs-tools",
+                   "cryptsetup": "cryptsetup" in names, "ykchalresp": "ykchalresp" in names,
+                   "yubikey_unlock": "yubikey_unlock" in names, "dropbear": "dropbear" in names,
+                   "clevis": any(n.startswith("clevis") for n in names),
+                   # Key files the initramfs carries: cryptsetup-initramfs's own, and the builder's .lek.
+                   "keyfiles": sorted(p for p in paths if "cryptroot/keyfiles/" in p or p.endswith(".lek"))}
+            if dracut:
+                out["modules"] = modules
+                out["systemd_cryptsetup"] = "systemd-cryptsetup" in names
+                # systemd-cryptsetup opens a FIDO2 token through libcryptsetup's
+                # token plugin, which loads libfido2: both must be there.
+                out["fido2"] = (any(n.startswith("libcryptsetup-token-systemd-fido2.so") for n in names)
+                                and any(n.startswith("libfido2.so") for n in names))
+            return out
+    return {"error": "no %sinitrd.img or /boot/initrd.img-%s" % (boot["next"], os.uname().release)}
 
 
 def providers(text):
@@ -264,7 +346,7 @@ def sshd(text):
 
 
 # The command line's words this check reads; nothing else of it is printed.
-CMDLINE_KEYS = ("root", "cryptdevice", "fips")
+CMDLINE_KEYS = ("root", "cryptdevice", "rd.luks.name", "fips")
 
 
 def cmdline(text):
@@ -384,6 +466,7 @@ def main():
     chain = root_chain()
     device = luks_partition(chain)
     model = read("/proc/device-tree/model")
+    boot = boot_files()
     print(json.dumps({
         "os": os_release(read("/etc/os-release")),
         "arch": os.uname().machine,
@@ -392,10 +475,11 @@ def main():
         "luks": luks(device),
         "mapping": mapping(chain),
         "crypttab": crypttab(read("/etc/crypttab")),
-        "initramfs": initramfs(),
+        "boot_files": boot,
+        "initramfs": initramfs(boot),
         "cmdline": cmdline(read("/proc/cmdline")),
         # What the next boot reads (a step that changes it takes effect then).
-        "cmdline_next": cmdline(read("/boot/firmware/cmdline.txt")),
+        "cmdline_next": cmdline(read(boot["next"] + "cmdline.txt")),
         "kernel_fips": kernel_fips(),
         "openssl_providers": providers(run("openssl", "list", "-providers")),
         "openssl_md5": md5_by_default(),

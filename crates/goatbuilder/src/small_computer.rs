@@ -177,11 +177,17 @@ fn clevis_pin(t: &Value) -> Option<String> {
 
 /// Every way the root can be unlocked at boot, from crypttab, the header's
 /// tokens, the initramfs and the boot partition. Each is held to the model.
+/// An initramfs built by dracut (Ubuntu 26.04) opens the root with
+/// systemd-cryptsetup, which takes no keyscript and opens a FIDO2 token; one
+/// built by initramfs-tools (24.04) opens it with cryptroot, which runs a
+/// keyscript and ignores a FIDO2 token (docs/design/rpi-ubuntu-2604-steps.md).
 fn unlock_paths(f: &Value, found: &mut Found) -> Vec<String> {
     let mut paths = Vec::new();
     let Some(tab) = found.known("/etc/crypttab", &f["crypttab"]).map(|t| t.as_array().cloned().unwrap_or_default()) else { return paths };
     let Some(mapper) = found.known("the root's active mapping", &f["mapping"]).map(|m| s(&m["name"]).trim_start_matches("/dev/mapper/").to_string()) else { return paths };
     let init = found.known("the initramfs", &f["initramfs"]).cloned();
+    let dracut = init.as_ref().is_some_and(|i| s(&i["builder"]) == "dracut");
+    let init_file = init.as_ref().map(|i| s(&i["file"]).to_string()).unwrap_or_default();
     let dev = s(&f["luks"]["device"]).to_string();
     let uuid = f["luks"]["uuid"].as_str().map(|u| format!("UUID={u}"));
     let ours = |e: &Value| {
@@ -197,6 +203,10 @@ fn unlock_paths(f: &Value, found: &mut Found) -> Vec<String> {
     for e in &entries {
         let opts: Vec<String> = e["options"].as_array().cloned().unwrap_or_default().iter().map(|o| s(o).to_string()).collect();
         for k in opts.iter().filter_map(|o| o.strip_prefix("keyscript=")) {
+            if dracut {
+                found.bad.push(format!("crypttab's line for the root names keyscript={k}, and {init_file} is dracut's: systemd-cryptsetup ignores a keyscript, so it never runs"));
+                continue;
+            }
             keyscript = true;
             if k == "passdev" || k.ends_with("/passdev") {
                 continue;
@@ -247,6 +257,26 @@ fn unlock_paths(f: &Value, found: &mut Found) -> Vec<String> {
                 paths.push(pin.to_string());
             }
             ("clevis", Some(pin)) => paths.push(format!("token clevis ({pin})")),
+            // A YubiKey (or any FIDO2 key) enrolled by systemd-cryptenroll.
+            ("systemd-fido2", _) => {
+                let opens: Vec<String> = t["keyslots"].as_array().cloned().unwrap_or_default().iter().map(|k| s(k).to_string()).collect();
+                if opens.is_empty() || !opens.iter().all(|k| slots.contains_key(k)) {
+                    found.bad.push(format!("a FIDO2 token opens no keyslot the header holds ({})", if opens.is_empty() { "none named".into() } else { opens.join(", ") }));
+                    continue;
+                }
+                let Some(i) = &init else { continue };
+                if !dracut {
+                    found.bad.push(format!("the root has a FIDO2 token, and {init_file} is initramfs-tools', whose cryptroot ignores a FIDO2 token"));
+                    continue;
+                }
+                if !entries.iter().any(|e| e["options"].as_array().is_some_and(|o| o.iter().any(|o| s(o).starts_with("fido2-device=")))) {
+                    found.bad.push("the root has a FIDO2 token, and its crypttab line names no fido2-device= (the 26.04 steps write fido2-device=auto)".into());
+                }
+                if i["fido2"] != true {
+                    found.bad.push(format!("the root has a FIDO2 token, and {init_file} lacks libcryptsetup's systemd-fido2 token plugin or libfido2, so the token cannot open it at boot"));
+                }
+                paths.push("fido2".into());
+            }
             (other, _) => paths.push(format!("token {other}")),
         }
     }
@@ -264,10 +294,26 @@ fn unlock_paths(f: &Value, found: &mut Found) -> Vec<String> {
             paths.push("ssh-passphrase".into());
         }
         if !keyscript {
-            if i["cryptsetup"] != true {
-                found.bad.push(format!("{} has no cryptsetup, so nothing can unlock the root at boot", s(&i["file"])));
+            let opener = if dracut { "systemd_cryptsetup" } else { "cryptsetup" };
+            if i[opener] != true {
+                found.bad.push(format!("{} has no {}, so nothing can unlock the root at boot", s(&i["file"]), opener.replace('_', "-")));
             }
             paths.push("console-passphrase".into());
+        }
+    }
+    // dracut's systemd-cryptsetup opens the root the command line names by
+    // rd.luks.name=<LUKS UUID>=<name>: the next boot's must name this header,
+    // opened under the name the root is mounted from.
+    if dracut {
+        if let Some(c) = found.known("the next boot's command line", &f["cmdline_next"]) {
+            let named: Vec<(String, String)> = c.as_array().cloned().unwrap_or_default().iter().filter_map(|w| s(w).strip_prefix("rd.luks.name=").and_then(|v| v.split_once('=')).map(|(u, n)| (u.to_lowercase(), n.to_string()))).collect();
+            let want = f["luks"]["uuid"].as_str().map(str::to_lowercase);
+            match named.iter().find(|(u, _)| Some(u) == want.as_ref()) {
+                None if named.is_empty() => found.bad.push(format!("the next boot's command line has no rd.luks.name, so {init_file} is not told to open the root (the 26.04 steps write rd.luks.name=<LUKS UUID>={mapper})")),
+                None => found.bad.push(format!("the next boot's command line names the LUKS root {}, and this root's header is {}", named.iter().map(|(u, _)| u.as_str()).collect::<Vec<_>>().join(", "), want.as_deref().unwrap_or("not read"))),
+                Some((_, n)) if *n != mapper => found.bad.push(format!("the next boot's command line opens the root as {n}, and the root is mounted from {mapper}")),
+                Some(_) => {}
+            }
         }
     }
     if let Some(k) = found.known("the boot partition's key files", &f["boot_keyfiles"]) {
@@ -418,9 +464,9 @@ pub(crate) fn judge(model: &str, d: &Delivers, f: &Value) -> Vec<Row> {
     }
     let slots = f["luks"]["metadata"]["keyslots"].as_object().map(|x| x.len()).unwrap_or(0);
     let mut recovery = String::new();
-    if paths.iter().any(|p| p == "yubikey-hmac") {
+    if let Some(key) = paths.iter().find(|p| *p == "yubikey-hmac" || *p == "fido2") {
         if slots < 2 {
-            u.bad.push(format!("the YubiKey unlocks the root and the header has {slots} keyslot: there is no recovery passphrase beside it"));
+            u.bad.push(format!("{} unlocks the root and the header has {slots} keyslot: there is no recovery passphrase beside it", if key == "fido2" { "the FIDO2 token" } else { "the YubiKey" }));
         } else {
             recovery = format!("; {slots} keyslots, so a recovery passphrase can be beside it (which slot is which is not read)");
         }
@@ -671,6 +717,84 @@ mod tests {
                      "hostbasedauthentication": "no", "gssapiauthentication": "no"},
             "first_boot": {"finished": true, "status": "done"}, "boot_order": "0xf416", "python": "3.12.3", "root_user": true
         })
+    }
+
+    /// A Pi as docs/design/rpi-ubuntu-2604-steps.md designs the 26.04 steps to
+    /// leave it: dracut's initramfs in piboot-try's new/, the root named by
+    /// rd.luks.name, and the YubiKey enrolled as a FIDO2 token on keyslot 1.
+    pub(crate) fn good_2604() -> Value {
+        let mut f = good();
+        let uuid = "e6b2f910-123a-40bf-a11f-f7b98b35b522";
+        set(&mut f, "/os/version_id", json!("26.04"));
+        set(&mut f, "/luks/metadata/tokens", json!({"0": {"type": "systemd-fido2", "keyslots": ["1"]}}));
+        set(&mut f, "/crypttab", json!([{"name": "rootfs", "device": format!("UUID={uuid}"), "key": "none", "options": ["luks", "fido2-device=auto"]}]));
+        set(&mut f, "/initramfs", json!({"file": "/boot/firmware/new/initrd.img", "builder": "dracut", "modules": ["systemd-cryptsetup", "crypt", "dm", "fido2", "rootfs-block"], "cryptsetup": false, "systemd_cryptsetup": true, "fido2": true, "ykchalresp": false, "yubikey_unlock": false, "dropbear": false, "clevis": false, "keyfiles": []}));
+        set(&mut f, "/cmdline", json!(["root=/dev/mapper/rootfs", format!("rd.luks.name={uuid}=rootfs"), "fips=1"]));
+        f["cmdline_next"] = f["cmdline"].clone();
+        f
+    }
+
+    /// The rpi5 entry with fido2 among what it delivers: the entry gains it with
+    /// the 26.04 FIDO2 step (the design's item 6).
+    fn rpi5_fido2() -> Delivers {
+        let mut d = rpi5();
+        d.unlock.push("fido2".into());
+        d
+    }
+
+    fn unlock(d: &Delivers, f: &Value) -> Row {
+        judge("rpi5", d, f).into_iter().find(|r| r.name == "unlock").unwrap()
+    }
+
+    #[test]
+    fn a_2604_pi_unlocks_by_its_fido2_token_and_the_rpi5_does_not_deliver_fido2_yet() {
+        let f = good_2604();
+        let rows = judge("rpi5", &rpi5_fido2(), &f);
+        assert!(rows.iter().all(|r| r.ok), "{rows:#?}");
+        assert!(unlock(&rpi5_fido2(), &f).detail.starts_with("console-passphrase, fido2; 2 keyslots"), "{:?}", unlock(&rpi5_fido2(), &f));
+        let u = unlock(&rpi5(), &f);
+        assert!(!u.ok && u.detail.contains("the root unlocks by fido2, which the rpi5 does not deliver"), "{u:?}");
+        // The passphrase stays beside the token.
+        let mut g = good_2604();
+        g["luks"]["metadata"]["keyslots"].as_object_mut().unwrap().remove("0");
+        let u = unlock(&rpi5_fido2(), &g);
+        assert!(!u.ok && u.detail.contains("the FIDO2 token unlocks the root and the header has 1 keyslot"), "{u:?}");
+    }
+
+    #[test]
+    fn on_a_dracut_initramfs_each_unlock_rule_broken_on_its_own_fails_the_unlock_row() {
+        let cases: Vec<(&str, Value, &str)> = vec![
+            ("/crypttab/0/options", json!(["luks"]), "its crypttab line names no fido2-device="),
+            ("/initramfs/fido2", json!(false), "lacks libcryptsetup's systemd-fido2 token plugin or libfido2"),
+            ("/luks/metadata/tokens/0/keyslots", json!(["7"]), "a FIDO2 token opens no keyslot the header holds (7)"),
+            ("/crypttab/0/options", json!(["luks", "fido2-device=auto", "keyscript=yubikey_unlock"]), "names keyscript=yubikey_unlock, and /boot/firmware/new/initrd.img is dracut's: systemd-cryptsetup ignores a keyscript"),
+            ("/initramfs/systemd_cryptsetup", json!(false), "/boot/firmware/new/initrd.img has no systemd-cryptsetup"),
+            ("/cmdline_next", json!(["root=/dev/mapper/rootfs", "fips=1"]), "the next boot's command line has no rd.luks.name"),
+            ("/cmdline_next", json!(["rd.luks.name=00000000-0000-0000-0000-000000000000=rootfs"]), "names the LUKS root 00000000-0000-0000-0000-000000000000, and this root's header is e6b2f910"),
+            ("/cmdline_next", json!(["rd.luks.name=E6B2F910-123A-40BF-A11F-F7B98B35B522=cryptroot"]), "opens the root as cryptroot, and the root is mounted from rootfs"),
+        ];
+        for (ptr, v, says) in cases {
+            let mut f = good_2604();
+            set(&mut f, ptr, v);
+            let bad = judge("rpi5", &rpi5_fido2(), &f).into_iter().filter(|r| !r.ok).collect::<Vec<_>>();
+            assert!(bad.len() == 1 && bad[0].name == "unlock" && bad[0].detail.contains(says), "{ptr}: {bad:#?}");
+        }
+        // The next boot's command line not read: unknown, not a pass.
+        let mut f = good_2604();
+        set(&mut f, "/cmdline_next", json!({"error": "/boot/firmware/new/cmdline.txt: No such file or directory"}));
+        let u = unlock(&rpi5_fido2(), &f);
+        assert!(!u.ok && u.detail.contains("the next boot's command line"), "{u:?}");
+    }
+
+    #[test]
+    fn a_fido2_token_on_an_initramfs_tools_root_is_no_way_in() {
+        // 24.04's cryptroot ignores a FIDO2 token; rd.luks.name is not read there.
+        let mut f = good();
+        set(&mut f, "/luks/metadata/tokens", json!({"0": {"type": "systemd-fido2", "keyslots": ["1"]}}));
+        f["initramfs"]["builder"] = json!("initramfs-tools");
+        let u = unlock(&rpi5_fido2(), &f);
+        assert!(!u.ok && u.detail.contains("is initramfs-tools', whose cryptroot ignores a FIDO2 token"), "{u:?}");
+        assert!(!u.detail.contains("rd.luks.name"), "{u:?}");
     }
 
     fn failing(f: &Value) -> Vec<(&'static str, String)> {

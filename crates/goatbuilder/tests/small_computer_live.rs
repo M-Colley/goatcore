@@ -80,6 +80,11 @@ fn row<'a>(rows: &'a [Row], name: &str) -> &'a Row {
 }
 
 fn machine() -> Option<tempfile::TempDir> {
+    machine_of("24.04")
+}
+
+/// The stand-in machine as the steps of one Ubuntu release leave it.
+fn machine_of(release: &str) -> Option<tempfile::TempDir> {
     if !Path::new("/usr/sbin/cryptsetup").exists() {
         // The job that installs it (goatbuilder-pr.yml) sets GOAT_TEST_REQUIRE_CRYPTSETUP:
         // there a missing one is a failure, never a pass. Elsewhere the test says it did not run.
@@ -89,7 +94,7 @@ fn machine() -> Option<tempfile::TempDir> {
     }
     let m = tempfile::tempdir().unwrap();
     let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/small-computer/machine.sh");
-    let o = Command::new("bash").arg(&script).arg(m.path()).output().unwrap();
+    let o = Command::new("bash").arg(&script).arg(m.path()).arg(release).output().unwrap();
     assert!(o.status.success(), "{}", String::from_utf8_lossy(&o.stderr));
     Some(m)
 }
@@ -122,6 +127,26 @@ fn a_small_computer_is_read_as_root_and_held_to_its_model() {
     let calls = std::fs::read_to_string(t.path().join("calls")).unwrap();
     assert!(calls.lines().any(|l| l.contains("ansible") && l.contains("pi-1 -b -m script") && l.contains("small-computer-endstate.py")), "{calls}");
     assert!(!calls.contains("bg-3"), "{calls}");
+}
+
+/// A Pi as the designed 26.04 steps leave it (docs/design/rpi-ubuntu-2604-steps.md),
+/// read by the real collector through the binary: dracut's initramfs in
+/// piboot-try's new/, the root named by rd.luks.name, a FIDO2 token. Every row
+/// holds but the unlock, which names fido2 as a way in that the shipped rpi5 entry
+/// does not deliver yet.
+#[test]
+fn a_2604_small_computer_is_read_through_dracut_and_its_fido2_token_is_held_to_the_model() {
+    let Some(m) = machine_of("26.04") else { return };
+    let t = checkout();
+    let (_, out) = run(t.path(), &["doctor", "--target", "breakglass", "--site", "zagros", "--live"], m.path());
+    let rows = rows(&out);
+    for name in ["os", "root", "primitives", "fips", "ssh"] {
+        let r = row(&rows, &format!("small-computer pi-1 {name}"));
+        assert!(r.1, "{r:?}");
+    }
+    assert!(row(&rows, "small-computer pi-1 os").2.starts_with("Ubuntu 26.04, accepted"), "{rows:#?}");
+    let u = row(&rows, "small-computer pi-1 unlock");
+    assert!(!u.1 && u.2.starts_with("the root unlocks by fido2, which the rpi5 does not deliver") && !u.2.contains(';'), "{u:?}");
 }
 
 /// A type that requires an encrypted root, from the overlay: the checkout's
