@@ -1,0 +1,116 @@
+# The relay-health public Traefik: TLS 1.3 with AES-GCM only, with its machine clients: probe record
+
+Probe: ops/ansible/roles/traefik/tests/relay-health-tls13-probe.sh
+Render test: ops/ansible/tests/frontdoor-tls/test_frontdoor_tls_render.py (10 pass, ansible-core 2.16)
+goatcore commit: a8a1b3342825b86b2a879064bd1a7e88db58a91a
+Target: design row 7, the relay-health public Traefik's TLS options (ops/ansible/roles/relay-health/templates/relay-health-traefik-dynamic.yml.j2), rendered by Ansible and served by Traefik on :443 under the relay-health and ntfy names; lab host cloud-horse (amd64, Docker), job hop-traefik-web-relay-tls13-probe-1
+Traefik, upstream: traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65
+Traefik, validated build (row 8): ghcr.io/usareur-af/goat-traefik-fips:sha-543cec7@sha256:b1591c4c7b6e729ebf9f47edca77029503b4a7f6ca5f7c96b5c97d374b58f4f5
+Backend stub: nginx:1.30.6-alpine@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311 (answers 200)
+Clients: curl and python3 from the Ubuntu archive in ubuntu:22.04@sha256:b000e69a50ff940390233025e7a337fb8469b509e2334fa4d018ac30f3e18cdb and ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391; curlimages/curl:latest@sha256:3fb7e13e5d179a845c97d78204f3f1064d1907037f26a3ebf91710571151fd93; relay-probe publish built from ops/relay-probe (Go 1.26.11, CGO_ENABLED=0) in golang:1.26.11-bookworm, whose OpenSSL 3.0 also runs tls-1..4
+Not run here: the ntfy phone apps (Android 10 or later and iOS 12.2 or later negotiate TLS 1.3) and the dashboard's browsers
+Date: 2026-12-09 (UTC)
+
+tls-4 depends on the image: Go serves TLS 1.3 ChaCha20-Poly1305 whatever the suite list says, and only the validated build refuses it. On the upstream image the probe records it as accepted and passes; with --fips it requires the refusal. relay-probe's client allows TLS 1.2 and up, so its HTTP 200 against a TLS 1.3-only server means it negotiated TLS 1.3.
+
+## A: upstream Traefik, this change (exit 0)
+[relay-health-tls13-probe] traefik traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65 (fips=0)
+[relay-health-tls13-probe] stub    nginx:1.30.6-alpine@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311
+[relay-health-tls13-probe] TLS served:
+    tls:
+      certificates:
+      - certFile: /certs/traefik.pem
+        keyFile: /certs/traefik-key.pem
+      options:
+        default:
+          minVersion: VersionTLS13
+          cipherSuites:
+          - TLS_AES_256_GCM_SHA384
+          - TLS_AES_128_GCM_SHA256
+Unable to find image 'nginx:1.30.6-alpine@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311' locally
+docker.io/library/nginx@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311: Pulling from library/nginx
+4fd2a979a136: Pulling fs layer
+52eb9c26a936: Pulling fs layer
+89fcb8c38289: Pulling fs layer
+c12ffff18732: Pulling fs layer
+0e13a8a92b02: Pulling fs layer
+d04b4ed66a45: Pulling fs layer
+163ee6b178c7: Pulling fs layer
+d04b4ed66a45: Download complete
+163ee6b178c7: Download complete
+89fcb8c38289: Download complete
+0e13a8a92b02: Download complete
+c12ffff18732: Download complete
+4fd2a979a136: Download complete
+52eb9c26a936: Download complete
+163ee6b178c7: Pull complete
+89fcb8c38289: Pull complete
+0e13a8a92b02: Pull complete
+c12ffff18732: Pull complete
+52eb9c26a936: Pull complete
+77ecefd98398: Download complete
+99a9f441c054: Download complete
+d04b4ed66a45: Pull complete
+4fd2a979a136: Pull complete
+Digest: sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311
+Status: Downloaded newer image for nginx@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311
+PASS tls-1 TLS 1.3 AES-256-GCM answered (HTTP/1.1 200 OK)
+PASS tls-2 TLS 1.2 refused (alert protocol version)
+PASS tls-3 TLS 1.2 ChaCha20 refused (alert protocol version)
+PASS tls-4 TLS 1.3 ChaCha20 accepted, as Go serves it on the upstream image (the validated build refuses it)
+PASS cli-1 curl on ubuntu:22.04 posts to an ingest: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256 curl 7.81.0 OpenSSL/3.0.2)
+PASS cli-2 python3 on ubuntu:22.04 posts as relay-peer-names.py does: HTTP 200 (python 200 TLSv1.3 TLS_AES_128_GCM_SHA256 python3.10.12 OpenSSL-3.0.2-15-Mar-2022)
+PASS cli-3 curl on ubuntu:24.04 posts to an ingest: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256 curl 8.5.0 OpenSSL/3.0.13)
+PASS cli-4 python3 on ubuntu:24.04 posts as relay-peer-names.py does: HTTP 200 (python 200 TLSv1.3 TLS_AES_128_GCM_SHA256 python3.12.3 OpenSSL-3.0.13-30-Jan-2024)
+PASS cli-5 curlimages/curl posts as relay-health-allowlist-publish.sh does: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256)
+PASS cli-6 relay-probe publish: hairpin post HTTP 200, direct post HTTP 200 (Go 1.26.11, crypto/tls)
+PASS cli-7 curl on Ubuntu 24.04 reaches ntfy: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256)
+[relay-health-tls13-probe] 11 passed, 0 failed
+
+## B: goat-traefik-fips, this change (exit 0)
+[relay-health-tls13-probe] traefik ghcr.io/usareur-af/goat-traefik-fips:sha-543cec7@sha256:b1591c4c7b6e729ebf9f47edca77029503b4a7f6ca5f7c96b5c97d374b58f4f5 (fips=1)
+[relay-health-tls13-probe] stub    nginx:1.30.6-alpine@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311
+[relay-health-tls13-probe] TLS served:
+    tls:
+      certificates:
+      - certFile: /certs/traefik.pem
+        keyFile: /certs/traefik-key.pem
+      options:
+        default:
+          minVersion: VersionTLS13
+          cipherSuites:
+          - TLS_AES_256_GCM_SHA384
+          - TLS_AES_128_GCM_SHA256
+PASS tls-1 TLS 1.3 AES-256-GCM answered (HTTP/1.1 200 OK)
+PASS tls-2 TLS 1.2 refused (alert protocol version)
+PASS tls-3 TLS 1.2 ChaCha20 refused (alert protocol version)
+PASS tls-4 TLS 1.3 ChaCha20 refused (validated build; alert handshake failure)
+PASS cli-1 curl on ubuntu:22.04 posts to an ingest: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256 curl 7.81.0 OpenSSL/3.0.2)
+PASS cli-2 python3 on ubuntu:22.04 posts as relay-peer-names.py does: HTTP 200 (python 200 TLSv1.3 TLS_AES_128_GCM_SHA256 python3.10.12 OpenSSL-3.0.2-15-Mar-2022)
+PASS cli-3 curl on ubuntu:24.04 posts to an ingest: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256 curl 8.5.0 OpenSSL/3.0.13)
+PASS cli-4 python3 on ubuntu:24.04 posts as relay-peer-names.py does: HTTP 200 (python 200 TLSv1.3 TLS_AES_128_GCM_SHA256 python3.12.3 OpenSSL-3.0.13-30-Jan-2024)
+PASS cli-5 curlimages/curl posts as relay-health-allowlist-publish.sh does: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256)
+PASS cli-6 relay-probe publish: hairpin post HTTP 200, direct post HTTP 200 (Go 1.26.11, crypto/tls)
+PASS cli-7 curl on Ubuntu 24.04 reaches ntfy: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256)
+[relay-health-tls13-probe] 11 passed, 0 failed
+
+## C: control, upstream Traefik with main's template (expected: exactly tls-2 and tls-3 fail; exit 1)
+[relay-health-tls13-probe] traefik traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65 (fips=0)
+[relay-health-tls13-probe] stub    nginx:1.30.6-alpine@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311
+[relay-health-tls13-probe] TLS served:
+    tls:
+      certificates:
+      - certFile: /certs/traefik.pem
+        keyFile: /certs/traefik-key.pem
+PASS tls-1 TLS 1.3 AES-256-GCM answered (HTTP/1.1 200 OK)
+FAIL tls-2 TLS 1.2 accepted (HTTP/1.1 200 OK)
+FAIL tls-3 TLS 1.2 ChaCha20 accepted (HTTP/1.1 200 OK)
+PASS tls-4 TLS 1.3 ChaCha20 accepted, as Go serves it on the upstream image (the validated build refuses it)
+PASS cli-1 curl on ubuntu:22.04 posts to an ingest: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256 curl 7.81.0 OpenSSL/3.0.2)
+PASS cli-2 python3 on ubuntu:22.04 posts as relay-peer-names.py does: HTTP 200 (python 200 TLSv1.3 TLS_AES_128_GCM_SHA256 python3.10.12 OpenSSL-3.0.2-15-Mar-2022)
+PASS cli-3 curl on ubuntu:24.04 posts to an ingest: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256 curl 8.5.0 OpenSSL/3.0.13)
+PASS cli-4 python3 on ubuntu:24.04 posts as relay-peer-names.py does: HTTP 200 (python 200 TLSv1.3 TLS_AES_128_GCM_SHA256 python3.12.3 OpenSSL-3.0.13-30-Jan-2024)
+PASS cli-5 curlimages/curl posts as relay-health-allowlist-publish.sh does: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256)
+PASS cli-6 relay-probe publish: hairpin post HTTP 200, direct post HTTP 200 (Go 1.26.11, crypto/tls)
+PASS cli-7 curl on Ubuntu 24.04 reaches ntfy: HTTP 200 (curl 200 TLSv1.3 TLS_AES_128_GCM_SHA256)
+[relay-health-tls13-probe] 9 passed, 2 failed

@@ -5,6 +5,7 @@ roles/traefik/tests/frontdoor-tls13-probe.sh.
 
   render.py dynamic [--template FILE] [--lab] OUT
   render.py door-haproxy OUT
+  render.py relay-health [--template FILE] [--lab] OUT
 
 dynamic: traefik-acme/mgmt-dynamic.yml.j2 with the zenoh door on
 (zenoh_door_ingress_enabled). --template renders another copy of the file (the
@@ -14,6 +15,11 @@ certificate) and adds an HTTP router on the `default` option set.
 
 door-haproxy: roles/consistency-console/templates/door-haproxy.cfg.j2, one
 relay leg, as the hosted aggregator renders it.
+
+relay-health: roles/relay-health/templates/relay-health-traefik-dynamic.yml.j2,
+the relay-health public Traefik's routers with every ingest and ntfy on. --lab
+takes the ACME resolver off every router (the probe serves a static
+certificate) and points every service at one stand-in, http://stub:80.
 
 Needs ansible-playbook.
 """
@@ -29,6 +35,7 @@ import yaml
 ANSIBLE = Path(__file__).resolve().parents[2]
 DYNAMIC = ANSIBLE / "templates/traefik-acme/mgmt-dynamic.yml.j2"
 DOOR_HAPROXY = ANSIBLE / "roles/consistency-console/templates/door-haproxy.cfg.j2"
+RELAY_HEALTH = ANSIBLE / "roles/relay-health/templates/relay-health-traefik-dynamic.yml.j2"
 
 DOOR_FQDN = "zenoh-door.zagros.example.org"
 RELAY = "relay-a.zagros.example.org"
@@ -48,6 +55,17 @@ DOOR_VARS = {
     "zenoh_door_ingress_fqdn": DOOR_FQDN,
     "zenoh_door_backend_addr": "router:7447",
     "goat_host_etc_dir": "/goat",
+}
+RELAY_HEALTH_FQDN = "relay-health.zagros-b.mgmt.zagros.example.org"
+NTFY_FQDN = "ntfy.zagros-b.mgmt.zagros.example.org"
+RELAY_HEALTH_VARS = {
+    "relay_health_fqdn": RELAY_HEALTH_FQDN,
+    "relay_metrics_ingest_enabled": True,
+    "host_net_allowed_names": "mgmt-a",
+    "zenoh_health_allowed_names": "mgmt-a",
+    "relay_health_cross_fleet_allowed": "zagros-c",
+    "ntfy_enabled": True,
+    "ntfy_fqdn": NTFY_FQDN,
 }
 HAPROXY_VARS = {
     "consistency_aggregator_door_name": "zenoh-door",
@@ -83,6 +101,23 @@ def dynamic(template=DYNAMIC, extra=None):
     return yaml.safe_load(render(Path(template).resolve(), dict(DOOR_VARS, **(extra or {}))))
 
 
+def relay_health(template=RELAY_HEALTH, extra=None):
+    return yaml.safe_load(render(Path(template).resolve(), dict(RELAY_HEALTH_VARS, **(extra or {}))))
+
+
+def relay_health_lab(doc):
+    """The relay-health routers as the probe serves them: a static certificate, one stand-in service."""
+    routers = doc["http"]["routers"]
+    for r in routers.values():
+        r["tls"] = {k: v for k, v in r["tls"].items() if k not in ("certResolver", "domains")}
+    services = {name: {"loadBalancer": {"servers": [{"url": "http://stub:80"}]}} for name in doc["http"]["services"]}
+    out = {"http": {"routers": routers, "services": services},
+           "tls": {"certificates": [{"certFile": "/certs/traefik.pem", "keyFile": "/certs/traefik-key.pem"}]}}
+    if "tls" in doc:
+        out["tls"]["options"] = doc["tls"]["options"]
+    return out
+
+
 def lab(doc):
     """The parts of the rendered file the probe serves, made to run without ACME."""
     tcp = doc["tcp"]
@@ -101,14 +136,17 @@ def lab(doc):
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("what", choices=["dynamic", "door-haproxy"])
+    ap.add_argument("what", choices=["dynamic", "door-haproxy", "relay-health"])
     ap.add_argument("out")
-    ap.add_argument("--template", default=str(DYNAMIC))
+    ap.add_argument("--template")
     ap.add_argument("--lab", action="store_true")
     a = ap.parse_args()
     if a.what == "dynamic":
-        doc = dynamic(a.template)
+        doc = dynamic(a.template or DYNAMIC)
         text = yaml.safe_dump(lab(doc) if a.lab else doc, sort_keys=False)
+    elif a.what == "relay-health":
+        doc = relay_health(a.template or RELAY_HEALTH)
+        text = yaml.safe_dump(relay_health_lab(doc) if a.lab else doc, sort_keys=False)
     else:
         text = render(DOOR_HAPROXY, HAPROXY_VARS)
     Path(a.out).write_text(text)
