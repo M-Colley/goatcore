@@ -12,6 +12,7 @@ name) in the goatnet's group_vars. It acts on other sites only by inserting rows
 |---|---|
 | `sever_site <node>` | Disables its subscriptions from `<node>` in every Spock database. The hub's admin revokes the severed site's mesh peers through the ADR 1193 ledger by hand |
 | `restore_site <node>` | Re-enables them, after the site was re-seeded from the hub |
+| `admit_site <node>` (`body.reason`, `body.expires`) | Records the hub's admission of `<node>` until `expires` (RFC 3339 with its offset). Before this site creates a subscription from `<node>`, `spock-mesh-peering` and `ory-narrow-repset` read `goat_hub_authorized('<node>')` and refuse with GB-646 unless it is true ([ADR 1309](../../../../docs/adr/1309-a-join-is-checked-at-the-site-it-enters.md)). A body with no reason, or an expiry without an offset or already past, is recorded `failed`. It does not readmit a severed node: only a later `restore_site` does |
 | `identity_edit <id>` (`body.patch`) | Kratos `PATCH`, only if this site owns the identity |
 | `identity_delete <id>` | Kratos `DELETE`, only if this site owns the identity |
 | `identity_resave <id>` | Re-issues the identity's Kratos rows with the same ids (`goat_identity_resave`), only if this site owns it |
@@ -38,7 +39,13 @@ SELECT d.kind, d.subject, a.verdict, a.origin, a.detail, a.at
   FROM goat_hub_directives d JOIN goat_hub_directive_applied a USING (id) ORDER BY a.at DESC;
 ```
 
-Issue a directive at the hub only:
+Admit a site at the hub before it joins:
+
+```bash
+goatbuilder admit-site zagros --site zagros_c --reason 'third site, approved' --expires 2026-12-31T00:00:00+00:00 --ack <your handle>
+```
+
+Issue any other directive at the hub only:
 
 ```sql
 INSERT INTO goat_hub_directives (kind, subject, actor) VALUES ('sever_site', 'zagros_b', '<your handle>');

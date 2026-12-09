@@ -65,6 +65,7 @@ document for a program at every verbosity; `--progress json` streams events on s
 | `goatbuilder fastlane` | One merged commit to every goatnet, the deliberate exception to the ladder. Needs `--reason` and `--ack` |
 | `goatbuilder standup` | A site from nothing to verified, 14 phases. `--from`/`--to` to resume or stop; `--bundle` for an offline site |
 | `goatbuilder join-node` | One more machine of a class (core, obs, breakglass, network-jump, phone) at a live site. `--slots` reads replication slots; `--reseed` rebuilds a node from its founder |
+| `goatbuilder admit-site` | At the hub, before a site joins the Spock mesh: records the hub's admission of that site with a reason, an expiry and who acks it (ADR 1309, GB-646). `join-node` refuses a site the hub has not admitted |
 | `goatbuilder teardown` | Standup's mirror; records are kept. `--services` stops services and keeps data |
 | `goatbuilder bundle` | Every image, file and (with `--ubuntu 24.04`) package a site needs, for a standup that downloads nothing |
 | `goatbuilder grow` | Hand a goatlite over to the full configuration |

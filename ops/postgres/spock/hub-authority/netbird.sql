@@ -33,7 +33,8 @@ CREATE TABLE IF NOT EXISTS public.goat_hub_directives (
                  'identity_delete',   -- subject: Kratos identity id
                  'identity_resave',   -- subject: Kratos identity id
                  'transfer_owner',    -- subject: Kratos identity id; body.site: new owner
-                 'netbird_push')),    -- subject: NetBird account id (inventory rule X15)
+                 'netbird_push',      -- subject: NetBird account id (inventory rule X15)
+                 'admit_site')),      -- subject: Spock node name; body.reason, body.expires (D9)
     subject  text        NOT NULL,
     body     jsonb       NOT NULL DEFAULT '{}'::jsonb,
     at       timestamptz NOT NULL DEFAULT clock_timestamp(),
@@ -65,7 +66,7 @@ CREATE TABLE IF NOT EXISTS public.goat_hub_directive_applied (
 ALTER TABLE public.goat_hub_directives DROP CONSTRAINT IF EXISTS goat_hub_directives_kind_check;
 ALTER TABLE public.goat_hub_directives ADD CONSTRAINT goat_hub_directives_kind_check CHECK (kind IN (
     'sever_site', 'restore_site', 'identity_edit', 'identity_delete', 'identity_resave', 'transfer_owner',
-    'netbird_push'));
+    'netbird_push', 'admit_site'));
 ALTER TABLE public.goat_hub_directive_applied DROP CONSTRAINT IF EXISTS goat_hub_directive_applied_verdict_check;
 ALTER TABLE public.goat_hub_directive_applied ADD CONSTRAINT goat_hub_directive_applied_verdict_check
     CHECK (verdict IN ('applied', 'not_owner', 'refused_origin', 'refused', 'failed'));
@@ -85,6 +86,55 @@ LANGUAGE sql STABLE AS $$
     FROM public.goat_hub_directives d,
          LATERAL pg_xact_commit_timestamp_origin(d.xmin) o
    WHERE d.id = p_id AND o.timestamp IS NOT NULL;
+$$;
+
+-- What is wrong with an admit_site's body, or NULL when it admits now
+-- (ADR 1205 D9): body.reason a non-empty string, body.expires an ISO 8601
+-- time with its offset (one without would be read in the server's zone) that
+-- is still ahead.
+CREATE OR REPLACE FUNCTION goat_hub_admit_problem(p_body jsonb) RETURNS text
+LANGUAGE plpgsql STABLE AS $$
+DECLARE
+  t timestamptz;
+BEGIN
+  IF jsonb_typeof(p_body -> 'reason') IS DISTINCT FROM 'string' OR btrim(p_body ->> 'reason') = '' THEN
+    RETURN 'body.reason is missing or empty';
+  END IF;
+  IF jsonb_typeof(p_body -> 'expires') IS DISTINCT FROM 'string'
+     OR (p_body ->> 'expires') !~ '(Z|[+-][0-9]{2}(:?[0-9]{2})?)$' THEN
+    RETURN 'body.expires is not a time with its offset, e.g. 2026-12-15T00:00:00+00:00';
+  END IF;
+  BEGIN
+    t := (p_body ->> 'expires')::timestamptz;
+  EXCEPTION WHEN others THEN
+    RETURN 'body.expires is not a time: ' || (p_body ->> 'expires');
+  END;
+  IF t <= now() THEN
+    RETURN 'expired at ' || t::text;
+  END IF;
+  RETURN NULL;
+END $$;
+
+-- Whether this site may create a subscription from node p_node (ADR 1205
+-- D9). A node the hub ever severed needs a restore_site later than its last
+-- sever_site; any other node needs an admit_site that has not expired. Only
+-- directives this site applied count: they passed the D2 origin check. p_node
+-- is the node's netbird name; for kratos and hydra the caller strips _<db>.
+CREATE OR REPLACE FUNCTION goat_hub_authorized(p_node text) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  WITH d AS (
+    SELECT d.kind, d.at, d.body
+      FROM public.goat_hub_directives d
+      JOIN public.goat_hub_directive_applied a ON a.id = d.id AND a.verdict = 'applied'
+     WHERE d.subject = p_node AND d.kind IN ('admit_site', 'sever_site', 'restore_site')
+  ), s AS (
+    SELECT max(at) AS at FROM d WHERE kind = 'sever_site'
+  )
+  SELECT CASE
+           WHEN s.at IS NOT NULL THEN EXISTS (SELECT 1 FROM d WHERE kind = 'restore_site' AND d.at > s.at)
+           ELSE EXISTS (SELECT 1 FROM d WHERE kind = 'admit_site' AND public.goat_hub_admit_problem(d.body) IS NULL)
+         END
+    FROM s;
 $$;
 
 -- Directives this site has not yet acted on, oldest first.

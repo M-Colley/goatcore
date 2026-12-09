@@ -532,6 +532,19 @@
   when: spock_db_repsets | length > 0
 
 
+# ----------------------------------------------------------------------
+# The hub's authorization (ADR 1205 D9, ADR 1309). Before a site creates a
+# subscription from a node, it reads goat_hub_authorized(<node>) in its
+# netbird database, where its spock-hub-directives timer records the hub's
+# directives. Not checked: a subscription from the hub's node, and those made
+# by a site other than the hub that had no subscription in this database when
+# this run reached it (a joining or re-seeded site). The counts are read here,
+# before this run creates any subscription in the database.
+# ----------------------------------------------------------------------
+
+- name: "spock-mesh | [{{ spock_db.name }}] join check: the hub's authorization for each new subscription"
+  ansible.builtin.include_tasks: join-check.yml
+
 - name: "spock-mesh | [{{ spock_db.name }}] local-side: ensure subscription pulling FROM each peer"
   ansible.builtin.command:
     argv:

@@ -193,6 +193,41 @@
   ansible.builtin.include_tasks: expected-metrics.yml
   when: ory_spock_wire_subscriptions | bool
 
+# The hub's authorization (ADR 1205 D9, ADR 1309, ADR 1311), read before this
+# run creates any subscription: each database's subscriptions now. A site with
+# none in a database (a joining or re-seeded site, or the hub before its first
+# peer) does not check its own subscriptions there this run; per_subscription.yml checks the
+# rest at this site's netbird database before it creates one. A goatnet that
+# names no hub (goatnet_hub_site empty) has nothing to admit with (ADR 1205 D1):
+# no check is made there.
+- name: "ory-narrow-repset | join check: this site's subscriptions in each database"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
+  ansible.builtin.command:
+    argv: [docker, exec, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+           -u, postgres, "{{ ory_spock_postgres_container }}",
+           psql, -X, -U, postgres, -d, "{{ item }}", -v, ON_ERROR_STOP=1, -tAXc,
+           "SELECT count(*) || '|' || coalesce(string_agg(sub_name::text, ' ' ORDER BY sub_name), '') FROM spock.subscription"]
+  register: ory_spock_join_subs
+  changed_when: false
+  loop: "{{ ory_spock_databases }}"
+  when:
+    - ory_spock_peer_sites | length > 0
+    - ory_spock_wire_subscriptions | bool
+    - (goatnet_hub_site | default('')) | length > 0
+
+- name: "ory-narrow-repset | join check: the databases this run need not check, and the subscriptions that exist"
+  ansible.builtin.set_fact:
+    ory_spock_join_exempt_dbs: >-
+      {{ ory_spock_join_subs.results | default([]) | rejectattr('skipped', 'defined')
+         | selectattr('stdout', 'match', '^0[|]') | map(attribute='item') | list }}
+    ory_spock_join_existing_subs: >-
+      {{ ory_spock_join_subs.results | default([]) | rejectattr('skipped', 'defined')
+         | map(attribute='stdout') | map('trim') | map('regex_replace', '^[0-9]+[|]', '')
+         | join(' ') | split | list }}
+  when:
+    - ory_spock_peer_sites | length > 0
+    - ory_spock_wire_subscriptions | bool
+
 - name: "ory-narrow-repset | wire subscriptions per database x peer"
   ansible.builtin.include_tasks: per_subscription.yml
   loop: "{{ ory_spock_databases | product(ory_spock_peer_sites) | list }}"

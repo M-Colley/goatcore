@@ -272,6 +272,9 @@ jobs:
       - name: Spock mesh refuses to wire a database below its schema floor at any site (stand-in docker, localhost only)
         run: bash ops/ansible/roles/spock-mesh-peering/tests/schema-floor/run.sh
 
+      - name: Spock mesh refuses a subscription from a node the hub has not authorized at that site (ADR 1309, stand-in docker, localhost only)
+        run: bash ops/ansible/roles/spock-mesh-peering/tests/join-check/run.sh
+
       - name: Spock mesh refuses goat_admin while a site keeps the admin stores in their own databases (GB-622, localhost only)
         run: bash ops/ansible/roles/spock-mesh-peering/tests/goat-admin-sites/run.sh
 

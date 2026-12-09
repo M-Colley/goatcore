@@ -1,0 +1,164 @@
+---
+# spock-mesh-peering / join-check.yml: the hub's authorization (ADR 1205 D9,
+# ADR 1309), included per database from per-database.yml before either side's
+# subscription is created. Tested by tests/join-check/run.sh.
+#
+# Before a site creates a subscription from a node, it reads
+# goat_hub_authorized(<node>) in its netbird database, where its spock-hub-directives timer records the hub's
+# directives. Not checked: a subscription from the hub's node, and those made
+# by a site that had no subscription in this database when this run reached it
+# (a joining or re-seeded site, or the hub before its first peer; ADR 1311). The
+# counts are read here, before this run creates any subscription in the database.
+
+# A goatnet that names no hub (goatnet_hub_site empty) has nothing to admit
+# with: no site applies a directive there (ADR 1205 D1), so the check is not
+# made, as join-readiness does not make it.
+- name: "spock-mesh | [{{ spock_db.name }}] join check, on a goatnet that names its hub"
+  when: (goatnet_hub_site | default('')) | length > 0
+  block:
+    - name: "spock-mesh | [{{ spock_db.name }}] join check: this site's subscriptions, and the peers it has none from yet"
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -e
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+          - -u
+          - postgres
+          - "{{ spock_mesh_postgres_container }}"
+          - psql
+          - -U
+          - postgres
+          - -d
+          - "{{ spock_db.name }}"
+          - -v
+          - "ON_ERROR_STOP=1"
+          - -tAXc
+          - >-
+            SELECT (SELECT count(*) FROM spock.subscription) || '|' || coalesce(string_agg(n, ' ' ORDER BY n), '')
+              FROM unnest(ARRAY['{{ spock_mesh_target_peers | map(attribute='node_name') | join("','") }}']::text[]) n
+             WHERE n <> '' AND NOT EXISTS (SELECT 1 FROM spock.subscription s
+                                            WHERE s.sub_name = 'sub_' || n || '_to_{{ spock_mesh_local_node_name }}');
+      register: spock_mesh_join_local
+      changed_when: false
+
+    - name: "spock-mesh | [{{ spock_db.name }}] join check: the nodes this site would subscribe to that need the hub's authorization"
+      ansible.builtin.set_fact:
+        spock_mesh_join_local_check: >-
+          {{ [] if (spock_mesh_join_local.stdout | trim).split('|')[0] | int == 0
+             else ((spock_mesh_join_local.stdout | trim).split('|')[1] | default('')).split()
+                  | reject('equalto', goatnet_hub_site | default('')) | list }}
+
+    - name: "spock-mesh | [{{ spock_db.name }}] join check: the hub's authorization here for each"
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -e
+          - PGOPTIONS=-c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+          - -u
+          - postgres
+          - "{{ spock_mesh_postgres_container }}"
+          - psql
+          - -U
+          - postgres
+          - -d
+          - netbird
+          - -v
+          - "ON_ERROR_STOP=1"
+          - -tAXc
+          - >-
+            SELECT coalesce(string_agg(n, ' ' ORDER BY n), '')
+              FROM unnest(ARRAY['{{ spock_mesh_join_local_check | join("','") }}']::text[]) n
+             WHERE NOT goat_hub_authorized(n);
+      register: spock_mesh_join_local_refused
+      changed_when: false
+      when: spock_mesh_join_local_check | length > 0
+
+    - name: "spock-mesh | [{{ spock_db.name }}] join check: refuse a node the hub has not authorized here"
+      ansible.builtin.fail:
+        msg: >-
+          GB-646: {{ spock_mesh_local_node_name }} would subscribe in {{ spock_db.name }} to
+          {{ spock_mesh_join_local_refused.stdout | trim }}, which the hub has not authorized here
+          (no applied, unexpired admit_site, or after a sever no later restore_site; ADR 1205 D9).
+          For each node's site: goatbuilder admit-site <env> --site <that site> --reason '<why>' --expires <time with its offset> --ack <your name>,
+          then wait for this site's spock-hub-directives timer to apply it and run the step again.
+      when:
+        - spock_mesh_join_local_check | length > 0
+        - (spock_mesh_join_local_refused.stdout | default('') | trim) | length > 0
+
+    - name: "spock-mesh | [{{ spock_db.name }}] join check: each peer's subscriptions, and whether it has one from this site"
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -e
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+          - -u
+          - postgres
+          - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
+          - psql
+          - -U
+          - postgres
+          - -d
+          - "{{ spock_db.name }}"
+          - -v
+          - "ON_ERROR_STOP=1"
+          - -tAXc
+          - >-
+            SELECT (SELECT count(*) FROM spock.subscription) || '|' ||
+                   EXISTS (SELECT 1 FROM spock.subscription
+                            WHERE sub_name = 'sub_{{ spock_mesh_local_node_name }}_to_{{ item.node_name }}');
+      register: spock_mesh_join_remote
+      changed_when: false
+      delegate_to: "{{ item.inventory_hostname }}"
+      loop: "{{ spock_mesh_target_peers }}"
+      loop_control:
+        label: "[{{ spock_db.name }}] subscriptions on {{ item.inventory_hostname }}"
+
+    - name: "spock-mesh | [{{ spock_db.name }}] join check: the hub's authorization for this site at each peer that needs it"
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -e
+          - PGOPTIONS=-c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+          - -u
+          - postgres
+          - "{{ hostvars[r.item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
+          - psql
+          - -U
+          - postgres
+          - -d
+          - netbird
+          - -v
+          - "ON_ERROR_STOP=1"
+          - -tAXc
+          - "SELECT goat_hub_authorized('{{ spock_mesh_local_node_name }}');"
+      register: spock_mesh_join_remote_auth
+      changed_when: false
+      delegate_to: "{{ r.item.inventory_hostname }}"
+      # A peer checks unless it already subscribes to this site, this site is the
+      # hub, or the peer had no subscription in this database (the hub included:
+      # before its first peer only the hub's own operator wires a site in, ADR 1311).
+      when:
+        - (r.stdout | trim).split('|')[1] != 't'
+        - spock_mesh_local_node_name != (goatnet_hub_site | default(''))
+        - (r.stdout | trim).split('|')[0] | int > 0
+      loop: "{{ spock_mesh_join_remote.results }}"
+      loop_control:
+        loop_var: r
+        label: "[{{ spock_db.name }}] {{ spock_mesh_local_node_name }} authorized at {{ r.item.inventory_hostname }}"
+
+    - name: "spock-mesh | [{{ spock_db.name }}] join check: refuse where a peer has no authorization for this site"
+      ansible.builtin.fail:
+        msg: >-
+          GB-646: {{ spock_mesh_join_remote_auth.results | rejectattr('skipped', 'defined') | rejectattr('stdout', 'equalto', 't')
+                     | map(attribute='r') | map(attribute='item') | map(attribute='node_name') | join(', ') }}
+          would subscribe in {{ spock_db.name }} to {{ spock_mesh_local_node_name }}, which the hub has not authorized
+          there (no applied, unexpired admit_site, or after a sever no later restore_site; ADR 1205 D9).
+          goatbuilder admit-site <env> --site {{ site_id | default(spock_mesh_local_node_name) }} --reason '<why>' --expires <time with its offset> --ack <your name>,
+          then wait for each named site's spock-hub-directives timer to apply it and run the step again.
+      when: >-
+        spock_mesh_join_remote_auth.results | default([]) | rejectattr('skipped', 'defined')
+        | rejectattr('stdout', 'equalto', 't') | list | length > 0

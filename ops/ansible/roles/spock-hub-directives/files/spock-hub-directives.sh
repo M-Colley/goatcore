@@ -27,6 +27,11 @@
 #      and deletes it: each call bumps the serial and pushes, and a disabled
 #      policy changes no peer's map. With no management URL or token here it
 #      is recorded refused (GB-575).
+#   5. admit_site (ADR 1205 D9, ADR 1309) changes nothing here: recorded
+#      applied, it authorizes this site to subscribe to the named node until
+#      body.expires (goat_hub_authorized, read by spock-mesh-peering and
+#      ory-narrow-repset). A body without a reason, or with an expiry that has
+#      no offset or is past, is recorded failed and authorizes nothing.
 #
 # Inputs (from /etc/spock-hub-directives.env, or $HUB_DIRECTIVES_ENV_FILE):
 #   HUB_DIRECTIVES_SITE       this site's Spock node name
@@ -247,6 +252,15 @@ while IFS=$'\t' read -r id kind subject body origin; do
         record "$id" applied "$origin" "$detail"; applied=$((applied+1))
       else
         record "$id" failed "$origin" "$detail"; failed=$((failed+1))
+      fi ;;
+    admit_site)
+      if ! problem=$(sql netbird "SELECT coalesce(goat_hub_admit_problem($(lit "$body")::jsonb), '');" 2>&1); then
+        record "$id" failed "$origin" "$problem"; failed=$((failed+1))
+      elif [[ -n "$problem" ]]; then
+        record "$id" failed "$origin" "admit_site $subject: $problem"; failed=$((failed+1))
+      else
+        record "$id" applied "$origin" "admit_site $subject until $(jq -r '.expires' <<<"$body"): $(jq -r '.reason' <<<"$body")"
+        applied=$((applied+1))
       fi ;;
     netbird_push)
       if [[ -z "${HUB_DIRECTIVES_NETBIRD:-}" || ! -s "${HUB_DIRECTIVES_NETBIRD_TOKEN_FILE:-}" ]]; then

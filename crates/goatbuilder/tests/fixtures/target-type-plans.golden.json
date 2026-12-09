@@ -558,6 +558,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -1215,6 +1220,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -1843,6 +1853,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -2574,6 +2589,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -2802,6 +2822,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [core, joiner] the founder-side mirror on zagros_hosts..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the hub-directive applier on zagros_hos..."
     },
     {
       "name": "graph",
@@ -3212,6 +3237,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-mesh-wire.yml --limit zagros_hosts -e '{\"inter_site_spock_peers\":[\"zagros-b\"],\"ory_spock_reconcile_history\":false}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] the hub-directive applier on zagros_hosts (site-bootstrap, tag hub-directives): the founder applies the hub's admit_site and sever_site from now on ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-bootstrap-for.yml -e bootstrap_site=zagros --tags hub-directives"
     },
     {
       "name": "phase",
@@ -3757,6 +3792,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -4455,6 +4495,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -5108,6 +5153,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -5864,6 +5914,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -6092,6 +6147,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [core, joiner] the founder-side mirror on zagros_hosts..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the hub-directive applier on zagros_hos..."
     },
     {
       "name": "graph",
@@ -6477,6 +6537,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-mesh-wire.yml --limit zagros_hosts -e '{\"inter_site_spock_peers\":[\"zagros-c\"],\"ory_spock_reconcile_history\":false}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] the hub-directive applier on zagros_hosts (site-bootstrap, tag hub-directives): the founder applies the hub's admit_site and sever_site from now on ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-bootstrap-for.yml -e bootstrap_site=zagros --tags hub-directives"
     },
     {
       "name": "phase",
@@ -6972,6 +7042,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -7670,6 +7745,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -8323,6 +8403,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -9079,6 +9164,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -9692,6 +9782,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -10363,6 +10458,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -11001,6 +11101,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -11742,6 +11847,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -11970,6 +12080,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [core, joiner] the founder-side mirror on zagros_hosts..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the hub-directive applier on zagros_hos..."
     },
     {
       "name": "graph",
@@ -12400,6 +12515,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-mesh-wire.yml --limit zagros_hosts -e '{\"inter_site_spock_peers\":[\"zagros-b\"],\"ory_spock_reconcile_history\":false}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] the hub-directive applier on zagros_hosts (site-bootstrap, tag hub-directives): the founder applies the hub's admit_site and sever_site from now on ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-bootstrap-for.yml -e bootstrap_site=zagros --tags hub-directives"
     },
     {
       "name": "phase",
@@ -12950,6 +13075,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -13588,6 +13718,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -14254,6 +14389,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -14896,6 +15036,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",
@@ -15632,6 +15777,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -15866,6 +16016,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [core, joiner] the founder-side mirror on alpha_hosts,..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the hub-directive applier on alpha_host..."
     },
     {
       "name": "graph",
@@ -16276,6 +16431,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-mesh-wire.yml --limit alpha_hosts -e '{\"inter_site_spock_peers\":[\"gamma\"],\"ory_spock_reconcile_history\":false}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] the hub-directive applier on alpha_hosts (site-bootstrap, tag hub-directives): the founder applies the hub's admit_site and sever_site from now on ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-bootstrap-for.yml -e bootstrap_site=alpha --tags hub-directives"
     },
     {
       "name": "phase",
@@ -16850,6 +17015,11 @@
     {
       "name": "input",
       "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
+    },
+    {
+      "name": "input",
+      "ok": true,
       "detail": "seed_check_phase before=before  default: phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"
     },
     {
@@ -17090,6 +17260,11 @@
       "name": "graph",
       "ok": true,
       "detail": " 13  [core, joiner] the founder-side mirror on alpha_hosts,..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 13  [core, joiner] the hub-directive applier on alpha_host..."
     },
     {
       "name": "graph",
@@ -17505,6 +17680,16 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini spock-mesh-wire.yml --limit alpha_hosts -e '{\"inter_site_spock_peers\":[\"delta\"],\"ory_spock_reconcile_history\":false}'"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 13 [A] [core, joiner] the hub-directive applier on alpha_hosts (site-bootstrap, tag hub-directives): the founder applies the hub's admit_site and sever_site from now on ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws zagros-example -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini site-bootstrap-for.yml -e bootstrap_site=alpha --tags hub-directives"
     },
     {
       "name": "phase",
@@ -18050,6 +18235,11 @@
       "name": "input",
       "ok": true,
       "detail": "acl_inventory=localhost,  default: the ACL plays run on this machine against the NetBird API"
+    },
+    {
+      "name": "input",
+      "ok": true,
+      "detail": "tags hub-directives=hub-directives  default: join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)"
     },
     {
       "name": "input",

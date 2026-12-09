@@ -22,6 +22,7 @@ on:
       - 'ops/ansible/roles/ory-narrow-repset/**'
       - 'ops/ansible/roles/spock-drift-watch/**'
       - 'ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh'
+      - 'ops/ansible/admit-site.yml'
       - 'ops/ansible/roles/ory/defaults/**'
       - 'ops/ansible/roles/ory/tasks/bootstrap-admin.yml'
       - 'ops/ansible/roles/ory/tasks/hub-only.yml'
@@ -64,6 +65,7 @@ on:
       - 'ops/ansible/roles/ory-narrow-repset/**'
       - 'ops/ansible/roles/spock-drift-watch/**'
       - 'ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh'
+      - 'ops/ansible/admit-site.yml'
       - 'ops/ansible/roles/ory/defaults/**'
       - 'ops/ansible/roles/ory/tasks/bootstrap-admin.yml'
       - 'ops/ansible/roles/ory/tasks/hub-only.yml'
@@ -144,6 +146,19 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/hub-authority/unit.sh
+      - name: Join authorization unit cases (ADR 1205 D9, ADR 1309)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: ops/postgres/spock/tests/hub-authority/admit.sh
+      # Real Spock, four sites: the hub's first join unchecked, a later one
+      # refused until admit-site.yml's admit_site is applied at the hub, a site
+      # never admitted refused, and sever/restore at the hub (ADR 1311).
+      - name: Join order on real Spock (ADR 1205 D9, ADR 1311)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: ops/postgres/spock/tests/hub-authority/join-order.sh
       - name: A held host port is waited for (two-site.sh ts_run_published)
         if: matrix.shard == 0
         env:

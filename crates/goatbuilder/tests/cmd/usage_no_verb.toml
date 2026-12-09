@@ -56,6 +56,11 @@ Commands:
               with its gates (reach, key, repo work first, baseline, kernel WireGuard before and
               after enrolment, the kernel ACL plane as the enrolment gate, the class's converge,
               acceptance)
+  admit-site  At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309): writes an
+              admit_site directive into the hub's ledger, which every site's spock-hub-directives
+              timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has not
+              admitted (GB-646). The hub is the one the site's group_vars name (goatnet_hub_site);
+              `--dry-run` prints the play it would run and writes nothing
   bundle      Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's
               pins name, copied by digest with crane into one OCI layout, and a manifest of every
               item, for a stand-up that downloads nothing. With --ubuntu, a partial mirror of that

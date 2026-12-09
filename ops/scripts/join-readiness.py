@@ -48,6 +48,10 @@ What it checks (docs/design/goatbuilder.md, "join-node phase 0"):
   GB-509  a joining site does not take fabric-health's identity from SPIRE:
           a second site has no SPIRE agent, and fabric-health would crash-loop
           on the agent socket.
+  GB-646  a site other than the hub joins only once the hub has admitted it
+          (ADR 1205 D9, ADR 1309): the hub's netbird ledger answers
+          goat_hub_authorized(<the site's node>) true, or the hub already
+          subscribes from the site. Read at the hub when it is a Spock peer.
   GB-518  with --mint-group (a node of any class joining a joiner site, on a
           run that reaches phase 10): the first host of that group, where
           phase 10 mints the node's setup key, answers over the run's own
@@ -516,6 +520,7 @@ class PeerState:
     nospock: list[str] = field(default_factory=list)  # databases with no Spock node yet: no subscriptions
     walcap: int | None = None  # max_slot_wal_keep_size in bytes (-1: unlimited)
     pgfree: int | None = None  # bytes free on the volume holding PGDATA
+    admit: str | None = None  # goat_hub_authorized(<joining node>): t, f, none (not installed), err
 
 
 def parse_peer(stdout: str) -> PeerState:
@@ -545,6 +550,10 @@ def parse_peer(stdout: str) -> PeerState:
                 st.suberr.append(f[1])
             elif k == "nospock" and len(f) > 1:
                 st.nospock.append(f[1])
+            elif k == "admit" and len(f) > 1:
+                st.admit = f[1]
+            elif k == "admiterr":
+                st.admit = "err"
             elif k == "sub" and len(f) > 4:
                 st.subs.append((f[1], f[2], f[3], f[4]))
         except ValueError:
@@ -634,9 +643,47 @@ def check_peer(res: Result, peer: str, st: PeerState | None, unreachable: str | 
 # ---------------------------------------------------------------- the play
 
 
-def run_play(play: str, groups: list[str], out: Path, dbs: list[str], cwd: Path) -> dict:
+def site_node(site: str, gvars: dict) -> str:
+    """The site's netbird Spock node name, as spock-mesh-peering names it."""
+    return str(gvars.get("spock_node_name") or "").strip() or site_us(site) + ("_a" if truthy(gvars.get("intra_site_pair", False)) else "")
+
+
+def check_hub_admit(res: Result, site: str, gvars: dict, peers: list[str], groups: dict, facts: dict, declared: set[str]) -> None:
+    """GB-646: the hub has admitted the joining site, already subscribes from it, or has no peer yet (ADR 1309, ADR 1311)."""
+    hub = str(gvars.get("goatnet_hub_site") or "").strip()
+    me = site_node(site, gvars)
+    if not hub or me == hub:
+        return
+    hub_site = provider_site(hub, declared)
+    peer = next((p for p in peers if site_us(p) == hub_site), None)
+    if peer is None:
+        return
+    hosts = [h for h, hv in groups.get(f"{site_us(peer)}_hosts", []) if hv.get("router_role", "A").upper() == "A"]
+    f = facts.get(hosts[0]) if hosts and isinstance(facts, dict) else None
+    if not f or f.get("unreachable"):
+        return  # the peer check above names a hub it could not read
+    st = parse_peer(f.get("stdout", ""))
+    if any(db == "netbird" and provider_site(prov, declared) == site_us(site) for db, _, _, prov in st.subs):
+        res.ok.append(f"hub {hub}: already subscribes from {me} in netbird")
+        return
+    if not any(db == "netbird" for db, _, _, _ in st.subs):
+        res.ok.append(f"hub {hub}: no peer in netbird yet, so {me} is its first join and is not checked there (ADR 1311)")
+        return
+    cmd = f"goatbuilder admit-site <env> --site {site} --reason '<why>' --expires <time with its offset> --ack <your name>"
+    if st.admit == "t":
+        res.ok.append(f"hub {hub}: has admitted {me}")
+    elif st.admit == "f":
+        res.fail("GB-646", f"the hub {hub} has not admitted {me}: its netbird ledger holds no applied, unexpired admit_site for it, or, once it was severed, no later restore_site (ADR 1205 D9, ADR 1309). Every site that already belongs would refuse {site}'s subscriptions in phase 13. At the hub: {cmd}; wait for the hub's spock-hub-directives timer to apply it, then re-run")
+    elif st.admit == "none":
+        res.fail("GB-646", f"the hub {hub} has no goat_hub_authorized in its netbird database, so it cannot admit {me} (ADR 1309). Deploy the spock-hub-directives role at the hub, then admit the site: {cmd}")
+    else:
+        res.fail("GB-646", f"whether the hub {hub} has admitted {me} could not be read from its netbird database ({safe_tail(f.get('stderr', '')) or 'no answer'}). Read SELECT goat_hub_authorized('{me}') there by hand, then re-run")
+
+
+def run_play(play: str, groups: list[str], out: Path, dbs: list[str], cwd: Path, admit_node: str = "") -> dict:
     """Run the read-only readiness play over the peers' A hosts; its JSON facts, by host."""
-    extra = json.dumps({"readiness_groups": ",".join(groups), "readiness_out": str(out), "readiness_dbs": ["netbird", "kratos", "hydra"]})
+    extra = json.dumps({"readiness_groups": ",".join(groups), "readiness_out": str(out), "readiness_dbs": ["netbird", "kratos", "hydra"],
+                        "readiness_admit_node": admit_node if re.fullmatch(r"[a-z0-9_]+", admit_node) else ""})
     cmd = f"{play} join-readiness.yml -e {shlex.quote(extra)}"
     if out.exists():
         out.unlink()
@@ -720,6 +767,8 @@ def evaluate(repo: Path, site: str, node: str, converge: str, env: dict, state_d
                 st = parse_peer(f.get("stdout", ""))
                 why = None if st.max_slots is not None else (safe_tail(f.get("stderr", "")) or "its Postgres returned no replication state")
                 check_peer(res, peer, st if st.max_slots is not None else None, why, site, dbs, declared, host, first_join=bool(alone and peer == founder))
+        if facts is not None:
+            check_hub_admit(res, site, gvars, peers, groups, facts, declared)
     return res
 
 
@@ -743,7 +792,8 @@ def main(argv: list[str] | None = None) -> int:
         peer_groups = [f"{site_us(p)}_hosts" for p in peer_sites(gvars) if groups.get(f"{site_us(p)}_hosts")]
         if peer_groups:
             state_dir.mkdir(parents=True, exist_ok=True)
-            facts = run_play(a.play, peer_groups, state_dir / f"join-readiness-{a.site}.json", replicated_dbs(gvars), repo / "ops/ansible")
+            facts = run_play(a.play, peer_groups, state_dir / f"join-readiness-{a.site}.json", replicated_dbs(gvars), repo / "ops/ansible",
+                             site_node(a.site, gvars))
     mint = (lambda g: run_mint_ping(a.play, g, repo / "ops/ansible")) if a.play else None
     res = evaluate(repo, a.site, a.node, a.converge, dict(os.environ), state_dir, facts, inv_text, lock=run_lock(repo), mint_group=a.mint_group, mint=mint)
     for line in res.ok:

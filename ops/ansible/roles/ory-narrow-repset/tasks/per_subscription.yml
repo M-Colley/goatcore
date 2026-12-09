@@ -73,6 +73,45 @@
       mesh_ip_a in group_vars/{{ ory_spock_sub_peer_site | replace('-', '_') }}_hosts/vars.yml
       before wiring Phase 7D.
 
+# The hub's authorization (ADR 1205 D9, ADR 1309): before this site creates a
+# subscription from the peer's node <site>_<db>, it reads
+# goat_hub_authorized(<site>) in its netbird database. Not checked: a
+# subscription that exists, one from the hub's node, and any in a database
+# where this site, not the hub, had no subscription when the run began
+# (ory_spock_join_exempt_dbs, tasks/main.yml).
+- name: "ory-narrow-repset[sub:{{ ory_spock_sub_db }}/{{ ory_spock_sub_peer_site }}] | join check: the peer's node in netbird"
+  ansible.builtin.set_fact:
+    ory_spock_sub_peer_site_node: >-
+      {{ ory_spock_sub_peer_node[: -((ory_spock_sub_db | length) + 1)]
+         if ory_spock_sub_peer_node.endswith('_' ~ ory_spock_sub_db) else ory_spock_sub_peer_node }}
+
+- name: "ory-narrow-repset[sub:{{ ory_spock_sub_db }}/{{ ory_spock_sub_peer_site }}] | join check: the hub's authorization here"
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -e, "PGOPTIONS=-c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+           -u, postgres, "{{ ory_spock_postgres_container }}",
+           psql, -X, -U, postgres, -d, netbird, -v, ON_ERROR_STOP=1, -v, "node={{ ory_spock_sub_peer_site_node }}", -tAXq]
+    stdin: "SELECT goat_hub_authorized(:'node');"
+  register: ory_spock_join_auth
+  changed_when: false
+  when:
+    - not (ory_spock_reconcile_only | default(false) | bool)
+    - ory_spock_sub_name not in (ory_spock_join_existing_subs | default([]))
+    - ory_spock_sub_db not in (ory_spock_join_exempt_dbs | default([]))
+    - (goatnet_hub_site | default('')) | length > 0
+    - ory_spock_sub_peer_site_node != (goatnet_hub_site | default(''))
+
+- name: "ory-narrow-repset[sub:{{ ory_spock_sub_db }}/{{ ory_spock_sub_peer_site }}] | join check: refuse a node the hub has not authorized here"
+  ansible.builtin.fail:
+    msg: >-
+      GB-646: {{ ory_spock_sub_local_node }} would subscribe in {{ ory_spock_sub_db }} to
+      {{ ory_spock_sub_peer_node }}, and the hub has not authorized {{ ory_spock_sub_peer_site_node }} here
+      (no applied, unexpired admit_site, or after a sever no later restore_site; ADR 1205 D9, ADR 1309).
+      goatbuilder admit-site <env> --site {{ ory_spock_sub_peer_site }} --reason '<why>' --expires <time with its offset> --ack <your name>,
+      then wait for this site's spock-hub-directives timer to apply it and run the step again.
+  when:
+    - ory_spock_join_auth is not skipped
+    - (ory_spock_join_auth.stdout | default('') | trim) != 't'
+
 - name: "ory-narrow-repset[sub:{{ ory_spock_sub_db }}/{{ ory_spock_sub_peer_site }}] | create subscription if missing"
   # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.shell:

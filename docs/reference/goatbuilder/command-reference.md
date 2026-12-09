@@ -37,6 +37,7 @@ Build and ship a goat environment: declare, converge, verify — under one deplo
 - [`goatbuilder standup`](#goatbuilder-standup) — A site from nothing to verified: the standup's phases in the doctrine's order with a fail-closed gate at each end, the observability host as a parallel leg, the rescue classes and the cross-goatnet surfaces last (ADR 1183). Replaces ops/scripts/goat-standup.sh step for step. On a fixture (`--mock`) every component of every class is converged by the scripted converger and the declared → verified time is the one-hour goatnet's measure
 - [`goatbuilder teardown`](#goatbuilder-teardown) — A site from verified to nothing — standup's mirror, records kept (a burn-down appends teardown rows, never erases). On a fixture (`--mock`) it rehearses the burn-down in reverse phase order; on real hosts it prints the order and refuses to execute until each phase declares its teardown play (docs/design/goatbuilder-speed.md)
 - [`goatbuilder join-node`](#goatbuilder-join-node) — One more machine of a class at a live site, declared → converged → verified: the node-addition sequence of docs/tutorials/02-first-federated-node.md as numbered phases with its gates (reach, key, repo work first, baseline, kernel WireGuard before and after enrolment, the kernel ACL plane as the enrolment gate, the class's converge, acceptance)
+- [`goatbuilder admit-site`](#goatbuilder-admit-site) — At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309): writes an admit_site directive into the hub's ledger, which every site's spock-hub-directives timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has not admitted (GB-646). The hub is the one the site's group_vars name (goatnet_hub_site); `--dry-run` prints the play it would run and writes nothing
 - [`goatbuilder bundle`](#goatbuilder-bundle) — Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's pins name, copied by digest with crane into one OCI layout, and a manifest of every item, for a stand-up that downloads nothing. With --ubuntu, a partial mirror of that release's archive holding the site's packages and their dependencies. Each file the roles download with a declared digest, fetched into bin/<sha256> and checked
 - [`goatbuilder grow`](#goatbuilder-grow) — Hand a goatlite over to the full preset (gate row G1): goatlite.yaml grown into ops/goatbuilder/goatbuilder.yaml with the same values, the generated headers taken off the files its render wrote, and goatlite.yaml removed. Shows the difference first; --dry-run stops there
 - [`goatbuilder federate`](#goatbuilder-federate) — A sovereign peering declared, converged and verified (ADR 1157): our half measured, the packages exchanged through the peering directory, one agreement composed and verified, the leaves minted from it, the rules rendered by the one writer, the edge deployed, the transport the agreement chose opened, acceptance in all four tiers. Replaces ops/scripts/peering-standup.sh step for step
@@ -308,6 +309,27 @@ One more machine of a class at a live site, declared → converged → verified:
 | `--peer <PEER>` | Another site the node replicates with, whose side of the slots `--slots` and `--reseed` also read (at its first host in the mesh inventory). Repeat for each |  |
 | `--accept <ACCEPT>` | With `--reseed`: the digest the export step (or the replay step) printed, after reading the file it names. Those steps refuse until the rows only the node holds, or the rows not written back, are accepted |  |
 | `--ack <ACK>` | Who accepts the risk of a service the type lists whose rollout is not cleanly reversible (ADR 1211): phase 13 passes it to that service's deploy, which records it in the ledger row. A run needs it for such a service and refuses before its first phase without it | `` |
+
+## `goatbuilder admit-site`
+
+At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309): writes an admit_site directive into the hub's ledger, which every site's spock-hub-directives timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has not admitted (GB-646). The hub is the one the site's group_vars name (goatnet_hub_site); `--dry-run` prints the play it would run and writes nothing
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ENV>` | The environment (goatnet) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--site <SITE>` | The site to admit, by its site id (as join-node's --site) |  |
+| `--reason <REASON>` | Why the site is admitted; recorded with the directive |  |
+| `--expires <EXPIRES>` | Until when: an RFC 3339 time with its offset, ahead of now (e.g. 2026-12-15T00:00:00+00:00). After it the site can no longer enter; a site already joined keeps replicating |  |
+| `--ack <ACK>` | Who issues the directive, recorded as its actor (C4) |  |
+| `--via <VIA>` | How this machine reaches the hub: mesh, or door (its env door) | `mesh` |
+| `--dry-run` | Decide and print the play; write nothing |  |
 
 ## `goatbuilder bundle`
 

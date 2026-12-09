@@ -340,6 +340,7 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
     for i in fixed(site) {
         push(&mut v, i);
     }
+    push(&mut v, Input::new("tags hub-directives", "hub-directives", Source::default("join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)".to_string())));
     // Phase 13's seed check at a joiner (GB-367): once before Spock is wired,
     // once after.
     for (value, why) in [

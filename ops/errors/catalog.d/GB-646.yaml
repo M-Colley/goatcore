@@ -1,0 +1,16 @@
+code: GB-646
+tool: goatbuilder
+title: a site would join or subscribe without the hub's admission
+what: "A site takes another site's node in only on the hub's authorization (ADR 1205 D9, ADR 1309). Before spock-mesh-peering creates a subscription at a site from a node, it reads goat_hub_authorized(<node>) in that site's netbird database. It is false: this site has applied no unexpired admit_site for the node, or the hub severed the node and this site has applied no later restore_site. Subscriptions from the hub's node, and those made by a site other than the hub that had no subscription in the database when the run began (a joining site), are not checked. The run stopped before the subscription was created. The message names the site and each node. join-node reads the same at the hub in phase 0, before anything changes. goatbuilder admit-site gives the code too when it refuses: the site is the hub, names no hub, or names one that no inventory group is, or the hub's ledger refused the reason or expiry."
+causes:
+  - "the hub's admin has not issued an admit_site for the joining site's node, or its expiry has passed"
+  - "goatbuilder admit-site was run for the hub itself, for a site whose group_vars name no hub (goatnet_hub_site), or for a hub no <site_id>_hosts group is"
+  - "the node was severed, and the hub has not issued a restore_site since"
+  - "the directive was issued, and this site's spock-hub-directives timer has not applied it yet, or recorded it refused_origin or failed"
+fixes:
+  - "goatbuilder admit-site <env> --site <site> --reason '<why>' --expires <time with its offset> --ack <your name>, which writes the admit_site at the hub (ops/ansible/admit-site.yml); after a sever, issue restore_site for the node instead, once it was rebuilt and re-seeded from the hub"
+  - "wait for this site's spock-hub-directives timer to apply it (SELECT verdict, detail FROM goat_hub_directive_applied ORDER BY at DESC LIMIT 5; in netbird), then run the step again"
+read: ops/ansible/roles/spock-hub-directives/README.md
+exit: 2
+matches:
+  - "GB-646: "

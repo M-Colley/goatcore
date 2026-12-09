@@ -593,6 +593,8 @@ case "$db|$sql" in
   postgres*max_replication_slots*) echo "max|32" ;;
   postgres*data_directory*) echo "/var/lib/postgresql/data" ;;
   postgres*) ;;
+  netbird?*pg_proc*) echo 1 ;;
+  netbird?*public.goat_hub_authorized*) echo "admit|t" ;;
   *pg_extension*) case "$db" in kratos) echo 0 ;; *) echo 1 ;; esac ;;
   *spock.local_node*) case "$db" in netbird) echo 0 ;; *) echo 1 ;; esac ;;
   *sub_show_status*) echo "ERROR: current database is not configured as spock node" >&2; exit 1 ;;
@@ -629,6 +631,80 @@ class ReadinessPlayReadsEachDatabase(unittest.TestCase):
         self.assertIn("suberr|hydra", out, "a node whose subscriptions cannot be read is still unread")
         st = jr.parse_peer(out)
         self.assertEqual(st.suberr, ["hydra"])
+
+
+class HubAdmitTest(unittest.TestCase):
+    """GB-646 (ADR 1205 D9, ADR 1309): a site other than the hub joins once the hub
+    has admitted it, read from the hub's netbird ledger, or once the hub already
+    subscribes from it."""
+
+    def run_hub(self, alpha_extra, hub="alpha_a"):
+        repo = Repo(gvars=GAMMA_VARS + f"goatnet_hub_site: {hub}\n")
+        try:
+            return repo.run(facts={"alpha-core": {"stdout": HEALTHY + alpha_extra}, "beta-core": {"stdout": HEALTHY}})
+        finally:
+            repo.close()
+
+    def test_a_site_the_hub_has_not_admitted_is_refused_with_the_command(self):
+        res = self.run_hub("admit|f\n")
+        self.assertEqual(codes(res), ["GB-646"])
+        self.assertIn("gamma_a", res.findings[0].text)
+        self.assertIn("goatbuilder admit-site <env> --site gamma --reason", res.findings[0].text)
+
+    def test_a_site_the_hub_has_admitted_passes(self):
+        res = self.run_hub("admit|t\n")
+        self.assertEqual(codes(res), [], [f.text for f in res.findings])
+
+    def test_a_site_the_hub_already_subscribes_from_needs_no_admit(self):
+        res = self.run_hub("admit|f\nsub|netbird|sub_gamma_a_to_alpha_a|replicating|gamma_a\n")
+        self.assertEqual(codes(res), [], [f.text for f in res.findings])
+
+    def test_a_hub_without_the_function_is_refused(self):
+        res = self.run_hub("admit|none\n")
+        self.assertEqual(codes(res), ["GB-646"])
+        self.assertIn("spock-hub-directives", res.findings[0].text)
+
+    def test_a_hub_with_no_peer_yet_is_not_checked(self):
+        # ADR 1311: the first join into a hub is not checked there; the hub has
+        # no subscription in netbird, and no ledger to answer from.
+        repo = Repo(gvars=GAMMA_VARS + "goatnet_hub_site: alpha_a\n")
+        try:
+            res = repo.run(facts={"alpha-core": {"stdout": "max|32\nslots|6\norigins|6\nadmit|none\n"}, "beta-core": {"stdout": HEALTHY}})
+        finally:
+            repo.close()
+        self.assertNotIn("GB-646", codes(res), [f.text for f in res.findings])
+        self.assertTrue(any("first join" in t for t in res.ok), res.ok)
+
+    def test_an_unread_answer_is_refused(self):
+        self.assertEqual(codes(self.run_hub("admiterr|netbird\n")), ["GB-646"])
+        self.assertEqual(codes(self.run_hub("")), ["GB-646"])
+
+    def test_the_hub_itself_is_not_checked(self):
+        self.assertEqual(codes(self.run_hub("admit|f\n", hub="gamma_a")), [])
+
+    def test_no_hub_named_is_not_checked(self):
+        self.assertEqual(codes(Repo().run(facts={"alpha-core": {"stdout": HEALTHY + "admit|f\n"}, "beta-core": {"stdout": HEALTHY}})), [])
+
+    def test_the_play_reads_the_admit_at_each_site(self):
+        import os
+        import subprocess
+        import jinja2
+        import yaml
+        play = yaml.safe_load((HERE.parent / "ansible/join-readiness.yml").read_text())
+        task = next(t for p in play for t in p.get("tasks", []) if "read slots" in t.get("name", ""))
+        env = jinja2.Environment(autoescape=jinja2.select_autoescape(enabled_extensions=("html",), default_for_string=False))
+        env.filters["quote"] = __import__("shlex").quote
+        d = Path(tempfile.mkdtemp())
+        try:
+            (d / "docker").write_text(FAKE_DOCKER)
+            (d / "docker").chmod(0o755)
+            run = lambda **v: subprocess.run(["bash", "-c", env.from_string(task["ansible.builtin.shell"]).render(readiness_dbs=["netbird"], **v)],
+                                             capture_output=True, text=True, env={**os.environ, "PATH": f"{d}:{os.environ['PATH']}"}).stdout
+            with_node, without = run(readiness_admit_node="gamma_a"), run()
+        finally:
+            shutil.rmtree(d)
+        self.assertEqual(jr.parse_peer(with_node).admit, "t")
+        self.assertNotIn("admit|", without)
 
 
 if __name__ == "__main__":

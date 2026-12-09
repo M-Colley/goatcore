@@ -11,6 +11,7 @@
 //! later verb lands in this binary and deletes the script it replaces, behind
 //! the parity gate (docs/design/goatbuilder-conformance.md).
 
+mod admit_site;
 mod ansible_yaml;
 #[cfg(test)]
 mod argv_secrets;
@@ -650,6 +651,36 @@ pub enum Cmd {
         /// for such a service and refuses before its first phase without it.
         #[arg(long, value_name = "NAME", default_value = "", value_parser = parse_ack)]
         ack: String,
+    },
+    /// At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309):
+    /// writes an admit_site directive into the hub's ledger, which every
+    /// site's spock-hub-directives timer applies. join-node (phase 0) and the
+    /// Spock wiring refuse a site the hub has not admitted (GB-646). The hub is
+    /// the one the site's group_vars name (goatnet_hub_site); `--dry-run`
+    /// prints the play it would run and writes nothing.
+    AdmitSite {
+        /// The environment (goatnet).
+        env: String,
+        /// The site to admit, by its site id (as join-node's --site).
+        #[arg(long)]
+        site: String,
+        /// Why the site is admitted; recorded with the directive.
+        #[arg(long, value_name = "WHY")]
+        reason: String,
+        /// Until when: an RFC 3339 time with its offset, ahead of now
+        /// (e.g. 2026-12-15T00:00:00+00:00). After it the site can no longer
+        /// enter; a site already joined keeps replicating.
+        #[arg(long, value_name = "TIME")]
+        expires: String,
+        /// Who issues the directive, recorded as its actor (C4).
+        #[arg(long, value_name = "NAME", value_parser = parse_ack)]
+        ack: String,
+        /// How this machine reaches the hub: mesh, or door (its env door).
+        #[arg(long, default_value = "mesh", value_parser = ["mesh", "door"])]
+        via: String,
+        /// Decide and print the play; write nothing.
+        #[arg(long)]
+        dry_run: bool,
     },
     /// Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image
     /// the site's pins name, copied by digest with crane into one OCI layout, and
@@ -1575,6 +1606,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::Labels(_) => "labels",
         Cmd::Assay { .. } => "assay",
         Cmd::JoinNode { .. } => "join-node",
+        Cmd::AdmitSite { .. } => "admit-site",
         Cmd::Grow { .. } => "grow",
         Cmd::Bundle(_) => "bundle",
         Cmd::Explain { .. } => "explain",
@@ -1599,6 +1631,7 @@ fn writes_no_record(cmd: &Cmd) -> bool {
             | Cmd::Fastlane { dry_run: true, .. }
             | Cmd::Standup { dry_run: true, .. }
             | Cmd::JoinNode { dry_run: true, .. }
+            | Cmd::AdmitSite { dry_run: true, .. }
             | Cmd::Federate { dry_run: true, .. }
             | Cmd::Teardown { dry_run: true, .. }
             // Reads only. `deploy --verify-only` reads the ledgers back and runs no play.
@@ -1626,6 +1659,7 @@ fn run_verb(cmd: &Cmd) -> &'static str {
         Cmd::Fastlane { .. } => "fastlane",
         Cmd::Standup { .. } => "standup",
         Cmd::JoinNode { .. } => "join-node",
+        Cmd::AdmitSite { .. } => "admit-site",
         Cmd::Federate { .. } => "federate",
         Cmd::Teardown { .. } => "teardown",
         Cmd::Apply { .. } => "apply",
@@ -2068,6 +2102,13 @@ fn main() {
             }
         }
         Cmd::Pins { check } => pins::run(&repo, *check),
+        Cmd::AdmitSite { env, site, reason, expires, ack, via, dry_run } => {
+            if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
+                Err(goat_errors::coded("GB-008", "admit-site is a mutation: pass --yes without a terminal (C10)").into())
+            } else {
+                admit_site::run(&repo, &admit_site::Options { env, site, reason, expires, ack, via, dry_run: *dry_run })
+            }
+        }
         Cmd::Promote { cmd } => promote::run(&repo, cmd, cli.yes),
         Cmd::Secrets { args } => secrets::run(&repo, args),
         Cmd::Tutor { lesson, lesson_flag, list, reset, workspace } => {

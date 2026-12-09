@@ -887,7 +887,7 @@ fn site_spire_undeclared(repo: &Path, site_group: &str, stack: &str) -> Vec<Stri
 
 /// A key's value as the group's files give it (the last file that sets it,
 /// as `group_raw` reads), whatever its type.
-fn group_value(repo: &Path, group: &str, key: &str) -> Option<serde_yaml::Value> {
+pub(crate) fn group_value(repo: &Path, group: &str, key: &str) -> Option<serde_yaml::Value> {
     let gv = repo.join("ops/ansible/group_vars");
     let mut files = vec![gv.join(format!("{group}.yml")), gv.join(format!("{group}.yaml"))];
     if let Ok(rd) = std::fs::read_dir(gv.join(group)) {
@@ -1914,7 +1914,7 @@ fn read_only_dashboard(cx: &Converge, ev: &mut Vec<Phase>) -> Result<()> {
 /// A site's Spock node name as spock-mesh-peering derives it from the site's
 /// vars.yml: its `spock_node_name` when set, else `id` (its `site_id` with `-`
 /// as `_`) plus `_a` when it declares `intra_site_pair: true`.
-fn spock_node_name(vars: &Path, id: &str) -> String {
+pub(crate) fn spock_node_name(vars: &Path, id: &str) -> String {
     let declared = gv_first(vars, "spock_node_name");
     if !declared.is_empty() && !declared.contains("{{") {
         return declared;
@@ -1926,7 +1926,7 @@ fn spock_node_name(vars: &Path, id: &str) -> String {
 /// (`<site_id>_hosts`) whose site's Spock node name, derived as
 /// spock-mesh-peering derives it ([`spock_node_name`]), is `hub`. None when
 /// no group is.
-fn hub_group(repo: &Path, hub: &str) -> Option<String> {
+pub(crate) fn hub_group(repo: &Path, hub: &str) -> Option<String> {
     let mut found: Vec<String> = std::fs::read_dir(repo.join("ops/ansible/group_vars"))
         .ok()?
         .flatten()
@@ -2287,6 +2287,22 @@ impl Converge<'_> {
             let pg = format!("{}_hosts", peer.replace('-', "_"));
             ev.push(p13("A", &format!("[core, joiner] the peer-side mirror on {pg}, peer={site} only (inter_site_spock_peers in group_vars/{group}/vars.yml names it): netbird + Ory node, repset, subscription{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {} -e '{{\"inter_site_spock_peers\":[\"{site}\"],\"ory_spock_reconcile_history\":false,\"spock_peer_owed_if_down\":true{skip_key}}}'", sh_word(&pg))));
         }
+        // The founder carries out the hub's directives from here on: the hub
+        // admits the next site (admit_site) and severs one (sever_site) through
+        // the ledger the mirror just installed, and a site with no applier
+        // never records either (ADR 1205, ADR 1311). Standup bootstraps the
+        // founder before it declares replication, so its applier is installed
+        // here; idempotent, and skipped where the founder declares no Spock or no hub.
+        // The founder's name is a declared value: quoted, unlike the joiner's own.
+        let fbs = {
+            let own = format!("{founder_site}-bootstrap.yml");
+            if repo.join("ops/ansible").join(&own).is_file() {
+                sh_word(&own)
+            } else {
+                format!("site-bootstrap-for.yml -e {}", sh_word(&format!("bootstrap_site={founder_site}")))
+            }
+        };
+        ev.push(p13("A", &format!("[core, joiner] the hub-directive applier on {founder_group} (site-bootstrap, tag hub-directives): the founder applies the hub's admit_site and sever_site from now on"), format!("cd '{r}/ops/ansible' && {pre} {inv} {fbs} --tags hub-directives")));
         ev.push(p13("A", &format!("[core, joiner] the joiner's Spock wiring again, now that the founder's half exists: Ory subscription + history reconcile{skip_note}"), format!("cd '{r}/ops/ansible' && {pre} {inv} spock-mesh-wire.yml --limit {node}{skip}")));
         // And once the joiner's subscriptions from the founder have caught
         // up: a write made before they existed never arrives (GB-367).
@@ -5968,7 +5984,7 @@ mod tests {
             assert!(gate.contains("standup-config-preflight.py' zagros_b_hosts --class phone"), "phase {n}: {gate}");
         }
         // A core joiner's converge, in the site's core group.
-        assert_eq!(ph.iter().filter(|p| p.label.contains("[core, joiner]") && p.kind != "GATE" && !p.cmd.contains("spock-drift-watch.yml")).count(), 6);
+        assert_eq!(ph.iter().filter(|p| p.label.contains("[core, joiner]") && p.kind != "GATE" && !p.cmd.contains("spock-drift-watch.yml")).count(), 7);
         assert_eq!(ph.iter().filter(|p| p.cmd.contains("spock-drift-watch.yml")).count(), 2, "drift-watch at the founder and the node");
         assert_eq!(ph.iter().filter(|p| p.cmd.contains("spock-seed-current-check.yml")).count(), 2, "a phone joiner's seed is checked too");
         assert_eq!(targets::load(t.path()).unwrap().require("phone").unwrap().group("zagros-b"), "zagros_b_hosts");
@@ -7674,7 +7690,7 @@ mod tests {
         let ph = plan(t.path(), &o).unwrap();
         // The bootstrap passes and Ory's staging; the seed checks between them are tested on their own.
         let core: Vec<&Phase> = ph.iter().filter(|p| p.label.contains("[core, joiner]") && !p.cmd.contains("spock-seed-current-check.yml") && !p.cmd.contains("spock-join-replication-declared.yml") && !p.cmd.contains("spock-drift-watch.yml")).collect();
-        assert_eq!(core.len(), 6, "{:?}", core.iter().map(|p| &p.label).collect::<Vec<_>>());
+        assert_eq!(core.len(), 7, "{:?}", core.iter().map(|p| &p.label).collect::<Vec<_>>());
         // Once the seed has reached the wire: drift-watch at the founder, then
         // at the node, each without a peer override, so each reads every peer
         // site its own group_vars wire (ADR 1205 D10's alert counts each one).
@@ -7695,8 +7711,11 @@ mod tests {
         assert!(core[0].cmd.contains("-e participates_in_spock=false"), "{}", core[0].cmd);
         assert!(core[3].cmd.contains("-e ory_spock_wire_subscriptions=false"), "{}", core[3].cmd);
         assert!(core[4].cmd.contains("spock-mesh-wire.yml --limit zagros_hosts") && core[4].cmd.contains("\"inter_site_spock_peers\":[\"zagros-b\"]") && core[4].cmd.contains("\"ory_spock_reconcile_history\":false"), "{}", core[4].cmd);
-        assert!(core[5].cmd.ends_with("spock-mesh-wire.yml --limit node-x"), "{}", core[5].cmd);
-        assert!(!core[4].cmd.contains("-e site_id") && !core[5].cmd.contains("-e site_id"));
+        // The founder's hub-directive applier, after the founder-side mirror
+        // installed the ledger (ADR 1311).
+        assert!(core[5].cmd.ends_with("site-bootstrap-for.yml -e bootstrap_site=zagros --tags hub-directives"), "{}", core[5].cmd);
+        assert!(core[6].cmd.ends_with("spock-mesh-wire.yml --limit node-x"), "{}", core[6].cmd);
+        assert!(!core[4].cmd.contains("-e site_id") && !core[6].cmd.contains("-e site_id"));
 
         // A site that keeps its own wrapper gets it.
         std::fs::write(t.path().join("ops/ansible/zagros-b-bootstrap.yml"), "---\n").unwrap();

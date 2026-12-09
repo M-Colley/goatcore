@@ -248,7 +248,7 @@ cut-off sites unable to work. They were accepted together on 2026-11-14.
 | D3, D5 to D7: precedence through owner sites, identity ownership, collisions | In 1.0 | built in the applier and the harness Kratos scenarios; the console and CLI refusals of a non-owner edit are not built |
 | D8: the default hub at standup and its inheritance | In 1.0 | designed, not built |
 | D10: the platform-admin ceiling and its guard | In 1.0, gate row I4 | designed, not built |
-| D9: `admit_site` and the join checks | After 1.0 | designed, not built |
+| D9: `admit_site` and the join checks | After 1.0 | built, as amended by [ADR 1309](1309-a-join-is-checked-at-the-site-it-enters.md): `admit_site`, `goatbuilder admit-site`, the checks in `spock-mesh-peering`, `ory-narrow-repset` and `join-node` phase 0; tested against stand-in sites, not run on a goatnet. The hub's first join and its directive applier: [ADR 1311](1311-the-hub-checks-a-join-once-it-has-a-peer.md) (Accepted) |
 | D11: the post-sever list | After 1.0 | the list: built (`ops/postgres/sever-list/`, play `ops/ansible/sever-list.yml`, `ops/scripts/sever-list.py`), proven by the two-site Spock test `ops/postgres/sever-list/test-two-site.sh`, run on no standing goatnet; each listed row is revoked by hand through the ADR 1193 ledger or a directive |
 | D4's live drill: sever and restore on a standing goatnet | After 1.0 | the sever half's runner: built (`ops/e2e/sever-drill.py`, tests `tests/test_sever_drill.py`), run on no goatnet; the rejoin half: designed, not built; not measured |
 

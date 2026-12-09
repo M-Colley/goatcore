@@ -12,6 +12,9 @@
 #   readiness_groups  comma-separated inventory groups of the peer sites
 #   readiness_out     the JSON file to write on this machine
 #   readiness_dbs     the databases whose Spock subscriptions are read
+#   readiness_admit_node  the joining site's netbird node name: each site prints
+#                     goat_hub_authorized(<it>) from its netbird ledger (ADR 1309),
+#                     "admit|none" when that function is not installed there
 - name: "join-readiness: read each peer site's replication state (read-only)"
   hosts: "{{ readiness_groups | default('__no_peer_groups__') }}"
   gather_facts: false
@@ -48,6 +51,14 @@
           q {{ db | quote }} "SELECT 'sub', current_database(), subscription_name, status, provider_node FROM spock.sub_show_status()" 2>/dev/null || echo "suberr|{{ db }}"
         fi
         {% endfor %}
+        {# join-readiness.py passes only a name of [a-z0-9_]: it goes into the SQL as is. #}
+        {% if readiness_admit_node | default('') %}
+        if [ "$(q netbird "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname = 'goat_hub_authorized'" 2>/dev/null)" = 1 ]; then
+          q netbird "SELECT 'admit', public.goat_hub_authorized('{{ readiness_admit_node }}')" 2>/dev/null || echo "admiterr|netbird"
+        else
+          echo "admit|none"
+        fi
+        {% endif %}
       register: readiness_read
       changed_when: false
       failed_when: false

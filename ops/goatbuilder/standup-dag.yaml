@@ -151,6 +151,11 @@ steps:
     label: "peer-side mirror"
     needs: []
     why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
+  - id: founder-hub-directives
+    phase: 6
+    label: "the hub-directive applier"
+    needs: []
+    why: "runs alone, in the plan's order: what it writes is not declared yet (docs/design/goatbuilder-run-graph.md, order of work step 4)"
   - id: joiner-spock-again
     phase: 6
     label: "the joiner's Spock wiring again"
