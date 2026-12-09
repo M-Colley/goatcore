@@ -293,7 +293,7 @@ One more machine of a class at a live site, declared → converged → verified:
 |---|---|---|
 | `--site <SITE>` | The site the node joins |  |
 | `--node <NODE>` | The node's inventory name |  |
-| `--class <CLASS>` | The machine class: core \| obs \| breakglass \| network-jump \| phone |  |
+| `--class <CLASS>` | The machine class, one of this build's types: billie, breakglass, core, federation-boundary, first-bite, goat-processors, goatrope, network-jump, network-tap, obs, octo-pod, phone, phone-peer, scapegoat, simple-boundary, vendor-gateway. A checkout with type files of its own in ops/goatbuilder/targets/ reads those instead, and a private overlay adds its own (ops/goatbuilder/overlay/targets/) |  |
 | `--address <ADDRESS>` | The node's LAN address (required to run; phase 1 says how to find it). Not taken with `--via usb` |  |
 | `--and <AND>` | Another machine of the same site and class, joined in the same run: <node>=<address>. Repeat for each. --mode sequential joins them one after another; --mode max-speed joins them side by side, each its own leg and log, the phases that write the mesh account (10) and a core machine's replication set (13) one machine at a time |  |
 | `--bundle <BUNDLE>` | A site bundle (goatbuilder bundle): its images are loaded on the node first in phase 13, whose plays then pull only what the bundle lacked. Refused before phase 1 when it is not this run's (GB-458) |  |

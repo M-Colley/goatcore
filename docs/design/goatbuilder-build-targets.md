@@ -181,7 +181,7 @@ Two kinds of machine have no type:
 - **A moon pod** is a learning tool and not a machine of a goatnet ([ADR 1239](../adr/1239-a-moon-pod-is-a-learning-tool-and-not-a-sovereignty-guarantee.md)).
 
 - A type's `services:` names components (section 3.9). Its build installs them, and `doctor --target` checks them.
-- `join-node --class <type>` accepts any type that has a file. `standup` builds a site's declared machines from the files of their types.
+- `join-node --class <type>` accepts any type that has a file. `join-node --help` names, under `--class`, the types this build carries, read from the binary's copy of `ops/goatbuilder/targets/`, and says that a checkout's own files and an overlay's are read too: built, tested in `join_node_help_lists_every_type_file`. `standup` builds a site's declared machines from the files of their types.
 - The site still declares which machines it has, with ADR 1183's keys. A site's declaration says *whether*; the type file says *what*.
 - Where a type accepts two families, the machine's declaration picks one, by load, resilience and ruggedization.
 - **A type names families, never a model.** No type assumes a Raspberry Pi.

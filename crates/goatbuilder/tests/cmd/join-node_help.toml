@@ -31,7 +31,11 @@ Options:
           The node's inventory name
 
       --class <CLASS>
-          The machine class: core | obs | breakglass | network-jump | phone
+          The machine class, one of this build's types: billie, breakglass, core,
+          federation-boundary, first-bite, goat-processors, goatrope, network-jump, network-tap,
+          obs, octo-pod, phone, phone-peer, scapegoat, simple-boundary, vendor-gateway. A checkout
+          with type files of its own in ops/goatbuilder/targets/ reads those instead, and a private
+          overlay adds its own (ops/goatbuilder/overlay/targets/)
 
       --yes
           Confirm a declarative verb without prompting (for automation)

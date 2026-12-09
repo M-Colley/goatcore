@@ -652,6 +652,15 @@ fn files(dir: &Path) -> Result<Vec<(String, String)>> {
     Ok(out)
 }
 
+/// `join-node --class`'s help: the types this build carries, read from its
+/// copy of ops/goatbuilder/targets/ (the files [`load`] reads when a checkout
+/// has none), with where a checkout's own and an overlay's come from.
+pub(crate) fn class_help() -> String {
+    let mut names: Vec<String> = ShippedTypes::iter().filter_map(|n| n.strip_suffix(".yaml").map(String::from)).collect();
+    names.sort();
+    format!("The machine class, one of this build's types: {}. A checkout with type files of its own in {TYPES_DIR}/ reads those instead, and a private overlay adds its own ({OVERLAY_TYPES_DIR}/)", names.join(", "))
+}
+
 fn shipped<E: RustEmbed>() -> Vec<(String, String)> {
     E::iter().filter(|n| n.ends_with(".yaml")).filter_map(|n| Some((n.to_string(), String::from_utf8_lossy(&E::get(&n)?.data).into_owned()))).collect()
 }
