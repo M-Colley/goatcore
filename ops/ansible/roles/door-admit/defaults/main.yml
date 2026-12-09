@@ -25,7 +25,7 @@ door_admit_upstream_spiffe_id: ""
 door_admit_rules: {}           # the expanded rule document (service, rule_text, contact, admit)
 door_admit_state: present      # present | absent
 # The door-admit image published by .github/workflows/door-admit-image.yml, by digest.
-door_admit_image: "ghcr.io/{{ ghcr_org }}/door-admit:sha-fe585c7@sha256:3b8b4fef73c7a64db9935240d7f8457fdd7a61a86d7fccf56e5a5ae841feecdb"
+door_admit_image: "ghcr.io/{{ ghcr_org }}/door-admit:sha-a9ab513@sha256:6b90e626f86c0750467234a1b20c3317c96dda93cbeb0985ed2ce4a90857ebcc"
 # The goatnet's switch for both ends of the hop (the oauth2-proxy-surface role reads
 # the same variable): true, the door's oauth2-proxy-ext reaches door-admit over mutual
 # TLS on :8443; false, over plain HTTP on :8080, and door-admit has no :8443 listener.
