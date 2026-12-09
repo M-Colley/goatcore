@@ -5,6 +5,7 @@
 name: contract-gates
 
 on:
+  workflow_dispatch:  # the weekly path-filtered run starts it on main
   pull_request:
     paths:
       - 'ops/consistency/schema/**'
