@@ -635,7 +635,10 @@ jobs:
 
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    # Both platforms build on this amd64 runner; the linux/arm64 RUN steps
+    # execute emulated. On a cold cache, a stage that compiles from source
+    # (such as an OpenSSL FIPS provider) takes well over 20 minutes on arm64.
+    timeout-minutes: 60
     needs: [smoke-test, revocation-rollout, partition-revoke, revoke-identity-role, reproducible]
     permissions:
       contents: read
@@ -670,9 +673,9 @@ jobs:
         id: img
         run: ops/postgres/spock/ci-image.sh scope
 
-      # No setup-qemu — our Dockerfile has only COPY statements over a
-      # multi-arch base. Buildx pulls pre-built per-arch layers and layers
-      # our files on top; nothing executes on the target platform.
+      # No setup-qemu step: the runner image already runs linux/arm64 RUN
+      # steps under emulation, so every RUN in the Dockerfile executes once
+      # per platform, the arm64 one several times slower.
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
