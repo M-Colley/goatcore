@@ -44,6 +44,17 @@
 # approves HMAC keys of 112 bits or more; without the check Kratos panics in
 # crypto/hmac at its first connection and Hydra goes ahead outside approved use.
 
+# Client certificates (row 7; client_auth.go and client_auth_hook.go, compiled
+# into each main package): with GOAT_TLS_CLIENT_CA_FILE and
+# GOAT_TLS_CLIENT_SPIFFE_IDS both set, every TLS listener requires a client
+# certificate that chains to the bundle and carries exactly one URI SAN, a
+# listed SPIFFE ID; with neither set nothing changes; one without the other
+# refuses start. Neither program has a hook for it, so graceful-patch.sh gives
+# github.com/ory/graceful's WithDefaults, which builds every server of both, a
+# call to graceful.AfterDefaults: a patched copy of the module the program
+# requires, named by go mod edit -replace (and so in the binary's build
+# information), without changing either program's source.
+
 # Runtime base through the runtime-shell role (ops/base-images/, ADR 1220).
 ARG BASE_RUNTIME_SHELL=cgr.dev/chainguard/wolfi-base:latest@sha256:8509ee4351a2e501b7f98201f2e2642396e82020c61a589cacdcfe74b9de46c1
 
@@ -68,6 +79,15 @@ RUN go mod init goat.example/dsntest \
  && go vet . \
  && go test -count=1 .
 
+# client_auth.go likewise, in FIPS mode as the images run it.
+FROM gobuild AS client-auth-test
+WORKDIR /t
+COPY client_auth.go tests/clientauth/main_test.go ./
+RUN go mod init goat.example/clientauthtest \
+ && go vet . \
+ && go test -count=1 . \
+ && GODEBUG=fips140=only go test -count=1 .
+
 FROM gobuild AS kratos-build
 ARG KRATOS_TAG=v1.3.1
 ARG KRATOS_COMMIT=36e624c716e45ab405599c71b42c384dd45bdfbb
@@ -77,7 +97,11 @@ RUN git clone --quiet --depth 1 --branch "${KRATOS_TAG}" https://github.com/ory/
  && go mod edit -godebug default=go1.26
 COPY tls_groups.go /src/goat_tls_groups.go
 COPY --from=dsn-test /t/dsn_password.go /src/goat_dsn_password.go
-RUN go build \
+COPY --from=client-auth-test /t/client_auth.go /src/goat_client_auth.go
+COPY client_auth_hook.go /src/goat_client_auth_hook.go
+COPY graceful_after_defaults.go graceful-patch.sh /goat-graceful-patch/
+RUN sh /goat-graceful-patch/graceful-patch.sh /goat-graceful \
+ && go build \
       -ldflags "-s -w -X github.com/ory/kratos/driver/config.Version=${KRATOS_TAG} -X github.com/ory/kratos/driver/config.Commit=${KRATOS_COMMIT}" \
       -o /out/kratos . \
  && go version -m /out/kratos | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c'
@@ -91,7 +115,11 @@ RUN git clone --quiet --depth 1 --branch "${HYDRA_TAG}" https://github.com/ory/h
  && go mod edit -godebug default=go1.26
 COPY tls_groups.go /src/goat_tls_groups.go
 COPY --from=dsn-test /t/dsn_password.go /src/goat_dsn_password.go
-RUN go build \
+COPY --from=client-auth-test /t/client_auth.go /src/goat_client_auth.go
+COPY client_auth_hook.go /src/goat_client_auth_hook.go
+COPY graceful_after_defaults.go graceful-patch.sh /goat-graceful-patch/
+RUN sh /goat-graceful-patch/graceful-patch.sh /goat-graceful \
+ && go build \
       -ldflags "-s -w -X github.com/ory/hydra/v2/driver/config.Version=${HYDRA_TAG} -X github.com/ory/hydra/v2/driver/config.Commit=${HYDRA_COMMIT}" \
       -o /out/hydra . \
  && go version -m /out/hydra | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c'

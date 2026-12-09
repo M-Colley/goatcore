@@ -34,10 +34,18 @@
 #      shorter than 14 bytes (SCRAM-SHA-256 uses it as an HMAC key; the
 #      module approves keys of 112 bits or more): a 13-byte password is
 #      refused, a 14-byte password migrates.
+#   7. Client certificates (client_auth.go, row 7). With
+#      GOAT_TLS_CLIENT_CA_FILE and GOAT_TLS_CLIENT_SPIFFE_IDS set, each
+#      program's TLS listeners refuse a connection without a client
+#      certificate, with one from another CA, with two URI SANs, or with an ID
+#      not in the list, and accept the listed ID; the admin port requires it
+#      too. The bundle replaced in place takes effect without a restart: the
+#      new CA's certificate connects and the old one is refused. One setting
+#      without the other refuses start. Sections 2 to 5 run without the
+#      settings, so they show nothing changes when neither is set.
 #
-# Kratos and Hydra cannot require a client certificate on their own ports;
-# the mutual half of the hop into them is the front door's (row 7). The probe's
-# database connection is local to the probe and plain; database TLS is row 5.
+# The probe's database connection is local to the probe and plain; database
+# TLS is row 5.
 #
 # Needs: docker, openssl, curl, python3. Runs on bash 3.2.
 set -euo pipefail
@@ -56,6 +64,9 @@ KP="${KRATOS_PUBLIC_PORT:-24633}"
 KA="${KRATOS_ADMIN_PORT:-24634}"
 HP="${HYDRA_PUBLIC_PORT:-24644}"
 HA="${HYDRA_ADMIN_PORT:-24645}"
+KMP="${KRATOS_MTLS_PUBLIC_PORT:-24653}"
+KMA="${KRATOS_MTLS_ADMIN_PORT:-24654}"
+HMP="${HYDRA_MTLS_PUBLIC_PORT:-24664}"
 
 TAG="ory-fips-probe-$$"
 WORK="$(mktemp -d)"
@@ -69,12 +80,12 @@ die() { printf 'FATAL %s\n' "$*"; exit 1; }
 cleanup() {
     rc=$?
     if [ "$rc" -ne 0 ] || [ "$FAILS" -ne 0 ]; then
-        for c in kratos hydra; do
+        for c in kratos hydra kratos-mtls hydra-mtls; do
             echo "--- last log lines: $c"
             docker logs --tail 40 "$TAG-$c" 2>&1 || true
         done
     fi
-    docker rm -f "$TAG-kratos" "$TAG-hydra" "$TAG-pg" >/dev/null 2>&1 || true
+    docker rm -f "$TAG-kratos" "$TAG-hydra" "$TAG-kratos-mtls" "$TAG-hydra-mtls" "$TAG-pg" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
@@ -407,6 +418,93 @@ if [ "$(printf '%s' "$INTRO" | json active)" = "True" ] && [ "$(printf '%s' "$IN
 else
     fail "hydra introspection: $INTRO"
 fi
+
+# --- 7. client certificates (client_auth.go) --------------------------------
+# A second Kratos and Hydra with the client-certificate settings. The bundle
+# sits in a mounted directory, so a bundle replaced there is the one the
+# container sees.
+ID="spiffe://example.org/traefik"
+mkdir -p "$WORK/clientca"
+mkca() { # <name>: <name>.key, <name>.pem
+    openssl ecparam -name prime256v1 -genkey -noout -out "$1.key" 2>/dev/null
+    openssl req -x509 -new -key "$1.key" -sha256 -days 1 -subj "/CN=$1" -out "$1.pem" 2>/dev/null
+}
+mkleaf() { # <ca> <name> <subjectAltName>: <name>.key, <name>.crt
+    openssl ecparam -name prime256v1 -genkey -noout -out "$2.key" 2>/dev/null
+    openssl req -new -key "$2.key" -subj "/CN=$2" -out "$2.csr" 2>/dev/null
+    printf 'subjectAltName=%s\nextendedKeyUsage=clientAuth\n' "$3" > "$2.cnf"
+    openssl x509 -req -in "$2.csr" -CA "$1.pem" -CAkey "$1.key" -CAcreateserial -days 1 -sha256 \
+        -extfile "$2.cnf" -out "$2.crt" 2>/dev/null
+}
+mkca clientca; mkca otherca
+mkleaf clientca good "URI:$ID"
+mkleaf clientca twouri "URI:$ID,URI:spiffe://example.org/other"
+mkleaf clientca wrongid "URI:spiffe://example.org/other"
+mkleaf otherca othergood "URI:$ID"
+cp clientca.pem "$WORK/clientca/bundle.pem"
+chmod 0755 "$WORK/clientca"; chmod 0644 "$WORK/clientca/bundle.pem"
+MTLS=(-e GOAT_TLS_CLIENT_CA_FILE=/etc/goat-clientca/bundle.pem -e "GOAT_TLS_CLIENT_SPIFFE_IDS=$ID"
+    -v "$WORK/clientca:/etc/goat-clientca:ro")
+
+for c in kratos hydra; do
+    case "$c" in kratos) img="$KRATOS_IMAGE" ;; hydra) img="$HYDRA_IMAGE" ;; esac
+    rc=0
+    out="$(docker run --rm -e GOAT_TLS_CLIENT_CA_FILE=/etc/goat-clientca/bundle.pem \
+        -v "$WORK/clientca:/etc/goat-clientca:ro" "$img" version 2>&1)" || rc=$?
+    if [ "$rc" -eq 2 ] && printf '%s\n' "$out" | grep -qF "goat TLS client auth: refusing to start: GOAT_TLS_CLIENT_CA_FILE and GOAT_TLS_CLIENT_SPIFFE_IDS are set together or not at all"; then
+        pass "$c refuses to start with GOAT_TLS_CLIENT_CA_FILE set and GOAT_TLS_CLIENT_SPIFFE_IDS not"
+    else
+        fail "$c with one client-certificate setting: exit $rc, $(printf '%s\n' "$out" | head -1 | cut -c1-160)"
+    fi
+done
+
+ORY_CMD=(serve -c /etc/config/kratos.yaml)
+ory_run kratos-mtls "$KRATOS_IMAGE" "$KRATOS_DSN" -d --name "$TAG-kratos-mtls" "${MTLS[@]}" \
+    -p "127.0.0.1:${KMP}:4433" -p "127.0.0.1:${KMA}:4434" >/dev/null
+ORY_CMD=(serve -c /etc/config/hydra.yaml all)
+ory_run hydra-mtls "$HYDRA_IMAGE" "$HYDRA_DSN" -d --name "$TAG-hydra-mtls" "${MTLS[@]}" \
+    -p "127.0.0.1:${HMP}:4444" >/dev/null
+
+mget() { # <port> <path> [<client cert name>]: succeeds when the request is answered 200
+    if [ -n "${3:-}" ]; then
+        "${C[@]}" -o /dev/null --cert "$WORK/$3.crt" --key "$WORK/$3.key" "https://127.0.0.1:$1$2" 2>/dev/null
+    else
+        "${C[@]}" -o /dev/null "https://127.0.0.1:$1$2" 2>/dev/null
+    fi
+}
+i=0
+until mget "$KMP" /health/ready good && mget "$HMP" /health/ready good; do
+    i=$((i + 1)); [ "$i" -lt 90 ] || die "kratos-mtls and hydra-mtls did not become ready"; sleep 1
+done
+for hop in "kratos-public:$KMP" "hydra-public:$HMP"; do
+    name="${hop%%:*}"; port="${hop##*:}"
+    mget "$port" /health/ready good && pass "$name with client auth accepts the listed SPIFFE ID" \
+        || fail "$name with client auth refused the listed SPIFFE ID"
+    for bad in "no client certificate:" "a certificate from another CA:othergood" \
+        "two URI SANs:twouri" "an ID not in the list:wrongid"; do
+        what="${bad%%:*}"; cert="${bad##*:}"
+        mget "$port" /health/ready "$cert" && fail "$name with client auth accepted $what" \
+            || pass "$name with client auth refuses $what"
+    done
+done
+if ! mget "$KMA" /admin/health/ready && mget "$KMA" /admin/health/ready good; then
+    pass "kratos-admin with client auth refuses no certificate and accepts the listed ID (every TLS listener)"
+else
+    fail "kratos-admin with client auth does not require the client certificate"
+fi
+
+# The bundle replaced in place: another CA. No restart.
+sleep 1
+cp otherca.pem "$WORK/clientca/bundle.new" && mv "$WORK/clientca/bundle.new" "$WORK/clientca/bundle.pem"
+chmod 0644 "$WORK/clientca/bundle.pem"
+for hop in "kratos-public:$KMP" "hydra-public:$HMP"; do
+    name="${hop%%:*}"; port="${hop##*:}"
+    if mget "$port" /health/ready othergood && ! mget "$port" /health/ready good; then
+        pass "$name takes a replaced bundle without a restart: the new CA connects, the old is refused"
+    else
+        fail "$name after the bundle was replaced: new CA or old CA not as expected"
+    fi
+done
 
 if [ "$FAILS" -ne 0 ]; then
     echo "ory-fips probe: $FAILS check(s) failed"
