@@ -29,7 +29,16 @@ decision 7). This check refuses:
     first-party row or on one built in another repository, and a needed_by
     file the role does not have;
   - an image_repository that is not <owner>/<name>, and a row naming another
-    repository whose image_workflow is a file of this one.
+    repository whose image_workflow is a file of this one;
+  - an `exempt` entry without both a reason and an owner, or on a row that
+    needs none. A row with exempt may leave out source_commit; with
+    --upstream-pins (an overlay's run, given goatcore's pins file), a row whose
+    image_workflow is null while goatcore's row of that component names one
+    must carry exempt.
+
+An overlay runs this from the assembled goatcore tree against its own
+checkout: --root <overlay checkout> --repository <owner>/<name>
+--upstream-pins <goatcore>/ops/pins/fleet-pins.yaml.
 
 CI checks the repository out with its full history (fetch-depth: 0), since
 ancestry needs both commits.
@@ -97,14 +106,44 @@ def image_repository(row):
     return str(row.get("image_repository") or THIS_REPOSITORY)
 
 
-def built_here(row):
-    # GitHub owner and repository names are case-insensitive.
-    return image_repository(row).lower() == THIS_REPOSITORY.lower()
+def exempt_problem(row):
+    e = row.get("exempt")
+    if not isinstance(e, dict) or set(e) != {"reason", "owner"} \
+            or not all(isinstance(e[k], str) and e[k].strip() for k in ("reason", "owner")):
+        return "exempt names exactly a reason and an owner, both non-empty"
+    return None
 
 
-def problems(pins, needs, git, role_has_file, repo_has_file=lambda path: False):
+def problems(pins, needs, git, role_has_file, repo_has_file=lambda path: False,
+             this_repository=THIS_REPOSITORY, upstream=None):
     rows = pins.get("components") or {}
+    upstream_rows = (upstream or {}).get("components") or {}
     out = []
+
+    def built_here(row):
+        # GitHub owner and repository names are case-insensitive.
+        return image_repository(row).lower() == this_repository.lower()
+
+    for name, row in rows.items():
+        if not isinstance(row, dict) or "exempt" not in row:
+            continue
+        p = exempt_problem(row)
+        if p:
+            out.append(f"{PINS} {name}: {p}")
+            continue
+        up = upstream_rows.get(name) if isinstance(upstream_rows.get(name), dict) else {}
+        needs_it = (first_party(row) and row.get("fleet") is not None and not row.get("source_commit")) \
+            or (not row.get("image_workflow") and up.get("image_workflow"))
+        if not needs_it:
+            out.append(f"{PINS} {name}: exempt on a row that needs none (it names its source_commit, pins no "
+                       f"image, or is not built by goatcore): remove it")
+
+    for name, row in rows.items():
+        up = upstream_rows.get(name)
+        if isinstance(row, dict) and not row.get("image_workflow") and isinstance(up, dict) \
+                and up.get("image_workflow") and "exempt" not in row:
+            out.append(f"{PINS} {name}: image_workflow is null here, but goatcore builds this component with "
+                       f"{up['image_workflow']}: pin that build, or add exempt with a reason and an owner")
 
     def commit_problem(c, where, here=True):
         if not HEX40.match(c):
@@ -124,7 +163,7 @@ def problems(pins, needs, git, role_has_file, repo_has_file=lambda path: False):
                        f"but image_repository names {repository}: a pin of an image built here leaves "
                        f"image_repository out")
         if not row.get("source_commit"):
-            if row.get("fleet") is not None:
+            if row.get("fleet") is not None and "exempt" not in row:
                 out.append(f"{PINS} {name}: pins an image built by {row['image_workflow']}, so it names the commit "
                            f"that image was built from: add source_commit (the full commit of the build run)")
             continue
@@ -157,6 +196,10 @@ def problems(pins, needs, git, role_has_file, repo_has_file=lambda path: False):
                        f"history this repository does not have, so a need on it cannot be checked")
             continue
         src = str(row.get("source_commit") or "")
+        if not src and row.get("fleet") is not None and "exempt" in row:
+            out.append(f"{PINS} {n['component']}: role {n['role']} needs commit {n['commit'][:12]} in this image "
+                       f"({n['needed_by']}), but the row is exempt and names no source_commit to check it against")
+            continue
         if not src and row.get("fleet") is not None:
             continue  # refused above: a pinned image names its source_commit
         if not src:
@@ -171,17 +214,33 @@ def problems(pins, needs, git, role_has_file, repo_has_file=lambda path: False):
 
 
 def main(argv):
-    argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter).parse_args(argv)
-    git = Git(REPO)
-    pins = yaml.safe_load((REPO / PINS).read_text())
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--root", type=Path, default=REPO,
+                    help="checkout whose pins, roles and history are checked (default: this repository)")
+    ap.add_argument("--repository", default=THIS_REPOSITORY,
+                    help=f"<owner>/<name> of --root (default {THIS_REPOSITORY})")
+    ap.add_argument("--upstream-pins", type=Path,
+                    help="goatcore's ops/pins/fleet-pins.yaml, for an overlay's run")
+    a = ap.parse_args(argv)
+    root = a.root.resolve()
+    if not OWNER_NAME.match(a.repository):
+        print(f"check-pin-source-commits: --repository {a.repository!r} is not <owner>/<name>")
+        return 1
+    if not (root / PINS).is_file():
+        print(f"check-pin-source-commits: --root {root} has no {PINS}")
+        return 1
+    git = Git(root)
+    pins = yaml.safe_load((root / PINS).read_text())
+    upstream = yaml.safe_load(a.upstream_pins.read_text()) if a.upstream_pins else None
     try:
-        needs = load_needs(REPO)
+        needs = load_needs(root)
     except ValueError as e:
         print(f"check-pin-source-commits: {e}")
         return 1
     found = problems(pins, needs, git,
-                     lambda role, path: (REPO / ROLES / role / path).is_file(),
-                     lambda path: (REPO / path).is_file())
+                     lambda role, path: (root / ROLES / role / path).is_file(),
+                     lambda path: (root / path).is_file(),
+                     this_repository=a.repository, upstream=upstream)
     for p in found:
         print(f"check-pin-source-commits: {p}")
     if found:

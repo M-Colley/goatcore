@@ -93,7 +93,8 @@ the workspace, 217, not the ones one binary links.
      refusal, never a reason to verify as an older release.
    - `goatbuilder deploy`, `preflight` and `verify` require both attestations for every image whose pin
      names an `image_workflow` and whose `image_repository` is one whose image workflows attest, by the
-     pinned digest, before any host is touched. What decides it is those pin fields, in the pins file
+     pinned digest, before any host is touched. That is every digest the deployment runs: the pin's
+     `fleet` value and each goatnet's deviation value alike. What decides it is those pin fields, in the pins file
      of the goatcore commit the deployment runs, and the list of attesting repositories compiled into
      goatbuilder, and nothing else: there is no first-attested-build cut-off for images. The list
      starts as `USAREUR-AF/goatcore`; a repository joins it in the goatbuilder release after its image
@@ -116,7 +117,15 @@ the workspace, 217, not the ones one binary links.
    decision 6. A pin that lacks `source_commit` is filled from its image's build record (the Actions
    run that BuildKit's provenance in the index names, and that run's head commit) in a re-pin change
    before the check turns on. An image with no build record this repository can read is rebuilt and
-   re-pinned, not filled.
+   re-pinned, not filled. A deviation value that pins an image of such a row carries its own
+   `source_commit` beside its `value`, under the same rule.
+   A row may carry `exempt` with exactly a `reason` and an `owner` (the track that resolves it) in
+   place of `source_commit`. The check refuses an `exempt` without both, and an `exempt` on a row that
+   needs none. An overlay runs the same check on its own pins file against its own history, naming its
+   repository and goatcore's pins file, and there the check also refuses a row whose `image_workflow` is
+   null while goatcore's row of that component names one, unless the row carries `exempt`. `exempt`
+   lifts only this pull-request check: decision 6 still refuses the row's image at deploy time until it
+   is attested, so every exemption is resolved before the verifier ships.
 
 ## Alternatives considered
 

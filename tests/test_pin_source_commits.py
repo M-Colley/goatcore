@@ -185,6 +185,51 @@ class Rules(unittest.TestCase):
         self.assertEqual(len(out), 1, out)
         self.assertIn("USAREUR-AF/goatstuff", out[0])
 
+    def test_an_exempt_pin_with_a_reason_and_an_owner_needs_no_source_commit(self):
+        r = row()
+        r["exempt"] = {"reason": "moves with the upgrade", "owner": "enc-netbird"}
+        self.assertEqual(self.problems({"portal": r}, []), [])
+
+    def test_an_exempt_entry_without_an_owner_is_refused(self):
+        for bad in ({"reason": "moves with the upgrade"}, {"reason": "x", "owner": " "}, "because"):
+            r = row()
+            r["exempt"] = bad
+            out = self.problems({"portal": r}, [])
+            self.assertTrue(any("reason and an owner" in p for p in out), (bad, out))
+
+    def test_an_exempt_entry_on_a_row_that_needs_none_is_refused(self):
+        r = row(self.c["new"])
+        r["exempt"] = {"reason": "stale", "owner": "enc-x"}
+        out = self.problems({"portal": r}, [])
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("needs none", out[0])
+
+    def test_a_need_on_an_exempt_row_is_refused(self):
+        r = row()
+        r["exempt"] = {"reason": "moves with the upgrade", "owner": "enc-x"}
+        out = self.problems({"portal": r}, [need(self.c["needed"])])
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("exempt", out[0])
+
+    def test_an_overlay_null_workflow_where_goatcore_builds_one_needs_exempt(self):
+        upstream = {"components": {"spire": {"image_workflow": ".github/workflows/spire-fips-image.yml",
+                                             "fleet": "ghcr.io/o/spire@sha256:" + "b" * 64}}}
+        r = {"var": "spire_image", "image_workflow": None, "fleet": "ghcr.io/spiffe/spire-server@sha256:" + "c" * 64}
+        out = mod.problems({"components": {"spire": r}}, [], self.repo.git, lambda role, path: False,
+                           this_repository="example-org/overlay", upstream=upstream)
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("spire-fips-image.yml", out[0])
+        r["exempt"] = {"reason": "the FIPS build replaces it after wave 1", "owner": "enc-spire"}
+        self.assertEqual(mod.problems({"components": {"spire": r}}, [], self.repo.git, lambda role, path: False,
+                                      this_repository="example-org/overlay", upstream=upstream), [])
+
+    def test_an_overlay_names_its_own_repository_for_pins_built_there(self):
+        r = row("d" * 40)
+        r["image_repository"] = "example-org/overlay"
+        out = mod.problems({"components": {"portal": r}}, [], self.repo.git, lambda role, path: False,
+                           this_repository="example-org/overlay")
+        self.assertTrue(any("not in this repository's history" in p for p in out), out)
+
     def test_a_third_party_row_needs_no_source_commit(self):
         rows = {"x": {"var": "x_image", "fleet": "docker.io/x@sha256:" + "c" * 64}}
         self.assertEqual(self.problems(rows, []), [])

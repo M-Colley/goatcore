@@ -4,8 +4,10 @@
 `goatbuilder` (`_release-binary.yml`) and are in no release yet; per-asset signatures and provenance are
 built for three more release workflows (`wg-cp0`, `goat-pod-api`, the grant-crypto SDK), without SBOMs.
 Provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds and the 7
-images built by their own workflow, from each image's next build on `main` or a tag. Nothing checks
-either before use. Decision: [ADR 1318](../adr/1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md),
+images built by their own workflow, from each image's next build on `main` or a tag. Every pin of a
+built image names the commit it was built from, or carries `exempt` with a reason and an owner;
+`check-pin-source-commits.py` enforces that in goatcore and, run from the assembled goatcore tree, in an
+overlay (section 6). Nothing checks either attestation before use. Decision: [ADR 1318](../adr/1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md),
 which amends [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) decision 5.
 Release 1.2.
 
@@ -148,7 +150,7 @@ scan needs.
 |---|---|---|
 | `goatbuilder update`, `goatbuilder update verify-release` | for each asset it installs or verifies: a provenance attestation and an SBOM attestation, signed under the same identity checks as the `SHA256SUMS` signature (gate row E4 checks 1–6), whose subject is the asset's SHA-256 | designed (PR-D) |
 | goat-get serving deploy (gate row E4) | the same, by running `goatbuilder update verify-release` (`ops/ansible/roles/goat-get/tasks/goatbuilder.yml`) | designed (PR-D) |
-| `goatbuilder deploy`, `preflight`, `verify` | for every pin that names an `image_workflow`: both attestations for the pinned index digest, signed under the image identity below, before any host is touched | designed (PR-D) |
+| `goatbuilder deploy`, `preflight`, `verify` | for every pin that names an `image_workflow`: both attestations for every index digest the deployment runs (the pin's `fleet` value and each goatnet's deviation value alike), signed under the image identity below, before any host is touched | designed (PR-D) |
 
 The verifier is the attestation reader goatbuilder already uses for `release` components
 (`crates/goatbuilder/src/update/attestation.rs`, `update/signature.rs`; `goatbuilder-build-targets.md`
@@ -189,8 +191,9 @@ missing file is a refusal, never a reason to verify the old way.
   the deployment runs, and the attesting repositories compiled into goatbuilder (first
   `USAREUR-AF/goatcore`). Every pin that names an `image_workflow` in an attesting repository is checked;
   there is no cut-off by build date. PR-D's verifier ships only
-  after every such pin on `main` names an attested image (PR-C3 re-pins three; `netbird-mgmt` is attested when the ADR 1303 upgrade pins its 0.85 build), and the CI
-  check (section 6) refuses `image_workflow: null` on a pin whose image a goatcore workflow pushes.
+  after every such pin on `main` names an attested image (PR-C3 re-pins three; `netbird-mgmt` is attested when the ADR 1303 upgrade pins its 0.85 build)
+  and no row in goatcore or an overlay carries `exempt`, and the CI check (section 6) refuses
+  `image_workflow: null` on a pin whose image a goatcore workflow pushes.
 
 ## 6. The CI check
 
@@ -227,6 +230,40 @@ The re-pin change fills the 22 and adds `image_repository` to the 16; PR-C3 re-p
 one pinned image with no attestations; PR-D's verifier ships after the ADR 1303 upgrade pins an attested
 build (section 5).
 
+**`exempt`.** A row that cannot yet name an attested build carries `exempt` in place of
+`source_commit`:
+
+```yaml
+exempt:
+  reason: <why the row has no attested build yet>
+  owner: <the track that resolves it>
+```
+
+The check refuses an `exempt` that lacks either key or has any other, and an `exempt` on a row that needs
+none: one that names its `source_commit` or pins no image, unless it is an overlay row that
+`--upstream-pins` requires to carry `exempt` (below). A role's
+`image-needs.yml` entry on an exempt row is refused, since there is no commit to check it against.
+`exempt` lifts only this check; PR-D's verifier still refuses the row's image at deploy time, so every
+exemption is resolved before the verifier ships (section 5).
+
+**An overlay's pins.** An overlay runs the same check on its own `ops/pins/fleet-pins.yaml` and history,
+from the assembled goatcore tree:
+
+```
+ops/ci/check-pin-source-commits.py --root <overlay checkout> --repository <owner>/<name> \
+  --upstream-pins <goatcore tree>/ops/pins/fleet-pins.yaml
+```
+
+`--repository` decides which rows are built here, so their `source_commit` and `image_workflow` are
+checked in the overlay's history. With `--upstream-pins` the check also refuses a row whose
+`image_workflow` is null while goatcore's row of the same component names one, unless the row carries
+`exempt`: an overlay cannot drop an image that goatcore attests to an unattested one without saying who
+fixes it. The overlay's own workflow runs this once its goatcore ref includes PR-C3b.
+
+**Deviation values.** A goatnet's deviation value that pins an image of a row with an `image_workflow`
+carries its own `source_commit` beside its `value` (ADR 1318 decision 7), and the check holds it to the
+row's rules. Designed: the check reads deviations in its own follow-up change after PR-C3b.
+
 ## 7. Order of work
 
 | PR | Change | Files | Status |
@@ -238,6 +275,8 @@ build (section 5).
 | PR-C1 | image attestations by digest in `_image-build.yml`'s `attest` job; BuildKit attestations off | `_image-build.yml`, its 17 callers' permissions | built |
 | PR-C2 | the same in the 7 workflows that build their own image, through the composite action `attest-image`, which `_image-build.yml` uses too | `.github/actions/attest-image/action.yml`, `_image-build.yml`, `mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips` workflows | built |
 | PR-C3 | the 3 pins built from commits this repository does not have, rebuilt on `main` and re-pinned, `netbird-mgmt` filled from its build run (section 6); the `source_commit` rule in `check-pin-source-commits.py` | `ops/pins/fleet-pins.yaml`, `ops/ansible/roles/goat-relay/defaults/main.yml`, `ops/ci/check-pin-source-commits.py`, `.github/workflows/ansible-syntax-check.yml` | built |
+| PR-C3b | `exempt` and the overlay run (`--root`, `--repository`, `--upstream-pins`) in `check-pin-source-commits.py`; ADR 1318 decisions 6 and 7 cover deviation values and `exempt` | `ops/ci/check-pin-source-commits.py`, `tests/test_pin_source_commits.py`, `docs/adr/1318-…`, this design | built |
+| Deviations | the check holds each deviation value's `source_commit` to its row's rules (section 6) | `ops/ci/check-pin-source-commits.py`, `tests/test_pin_source_commits.py` | designed |
 | PR-D | the verifier accepts the SBOM predicate; `update`, `verify-release`, E4 and `deploy` require both | `crates/goatbuilder/src/update/attestation.rs`, `update/signature.rs`, the deploy preflight, `ops/errors/catalog.d/` | designed |
 | PR-E | the CI check of section 6 | `ops/ci/check-release-attestations.py`, `.github/workflows/docs-guards.yml` or its own workflow | designed |
 
