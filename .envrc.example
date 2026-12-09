@@ -3645,7 +3645,7 @@ export TTL_HOURS=""
 # ops/vm-image/build.sh, ops/vm-image/zero-saas/lab.sh
 export UBUNTU_BASE=""
 
-# .github/workflows/apt-failover-selftest.yml, ops/ci/docker-build-mirror-fallback.sh
+# .github/workflows/apt-failover-selftest.yml, ops/ci/docker-build-mirror-fallback.sh …
 export UBUNTU_MIRROR=""
 
 # ops/federation-e2e/lib/unit.sh

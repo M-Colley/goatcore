@@ -12,6 +12,15 @@
 # Then it runs the step's command-line change on the encrypted root's command
 # line, twice.
 #
+# apt in the container uses UBUNTU_MIRROR when it is set (the mirror that
+# .github/actions/apt-failover proved on the runner) in place of
+# archive.ubuntu.com and security.ubuntu.com, which a runner can reach slowly
+# enough to run the step out of its time; when apt fails on the mirror it runs
+# once more on the image's own sources, as ops/ci/docker-build-mirror-
+# fallback.sh does for docker builds. A fetch that makes no progress for 30 s
+# is retried, three times at most. Each stage prints its elapsed time, and a
+# failed apt prints the end of its own output.
+#
 # Needs docker. -h prints the usage and does nothing else.
 # Exit: 0 pass, 1 a check failed, 2 could not run.
 set -euo pipefail
@@ -28,12 +37,29 @@ inside=$(cat <<'INSIDE'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 case "$(uname -m)" in aarch64) kpkg=linux-image-raspi ;; *) kpkg=linux-image-generic ;; esac
-# The archive is fetched from inside the container on every run: retry a
-# dropped or slow mirror connection rather than fail the step.
-apt-get -o Acquire::Retries=3 update -qq >/dev/null
-apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends dracut-core cryptsetup-bin systemd-cryptsetup dmsetup \
-    clevis clevis-luks clevis-dracut "$kpkg" >/dev/null 2>&1 \
-    || { echo "FAIL: could not install the packages" >&2; exit 2; }
+t0=$(date +%s)
+stage() { echo "$(( $(date +%s) - t0 ))s: $*"; }
+printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "30";' 'Acquire::https::Timeout "30";' > /etc/apt/apt.conf.d/80-ci-bounded
+sources=/etc/apt/sources.list.d/ubuntu.sources
+install_packages() {
+    stage "apt sources: $(awk '/^URIs:/ {print $2}' "$sources" | sort -u | tr '\n' ' ')"
+    apt-get update -qq >/tmp/apt.log 2>&1 || return 1
+    stage "apt-get update"
+    apt-get install -y -q --no-install-recommends dracut-core cryptsetup-bin systemd-cryptsetup dmsetup \
+        clevis clevis-luks clevis-dracut "$kpkg" >>/tmp/apt.log 2>&1 || return 1
+    stage "apt-get install: $(grep -m1 '^Need to get' /tmp/apt.log || echo 'download size not printed')"
+}
+if [ -n "${UBUNTU_MIRROR:-}" ] && [ -f "$sources" ]; then
+    cp "$sources" /tmp/ubuntu.sources.image
+    sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#$UBUNTU_MIRROR/#" "$sources"
+fi
+if ! install_packages; then
+    tail -30 /tmp/apt.log >&2
+    [ -f /tmp/ubuntu.sources.image ] || { echo "FAIL: could not install the packages" >&2; exit 2; }
+    echo "apt failed on $UBUNTU_MIRROR; once more on the image's own sources" >&2
+    cp /tmp/ubuntu.sources.image "$sources"
+    install_packages || { tail -30 /tmp/apt.log >&2; echo "FAIL: could not install the packages" >&2; exit 2; }
+fi
 step=/src/ops/rpi-base-image/dracut/04-bind-tang.sh
 [ -f "$step" ] || { echo "FAIL: $step is missing" >&2; exit 1; }
 . "$step"
@@ -43,6 +69,7 @@ tang_dracut_conf > /etc/dracut.conf.d/91-goat-tang.conf
 kver=$(ls /lib/modules | sort -V | tail -1)
 echo "kernel: $kpkg $kver"
 dracut -q -f /tmp/initrd.img "$kver" 2>/tmp/dracut.err || { cat /tmp/dracut.err >&2; echo "FAIL: dracut did not build the initramfs" >&2; exit 1; }
+stage "dracut built the initramfs"
 lsinitrd /tmp/initrd.img > /tmp/list
 lsinitrd -m /tmp/initrd.img > /tmp/mods
 fail=0
@@ -65,4 +92,4 @@ check "cmdline network" " rd.luks.name=$uuid=rootfs rd.neednet=1 ip=dhcp$" /tmp/
 exit "$fail"
 INSIDE
 )
-docker run --rm -v "$here:/src:ro" ubuntu:26.04 bash -c "$inside"
+docker run --rm -e UBUNTU_MIRROR="${UBUNTU_MIRROR:-}" -v "$here:/src:ro" ubuntu:26.04 bash -c "$inside"

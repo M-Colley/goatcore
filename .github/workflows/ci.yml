@@ -54,8 +54,9 @@ jobs:
   # runs everything. docs/design/ci-discipline.md, "Merge queue".
   #
   # `rpi` is narrower: the Pi flash lint and scratch-disk flash steps in
-  # python-and-ansible run only when a pull request changes
-  # ops/rpi-base-image/, their test scripts or this workflow.
+  # python-and-ansible, and the rpi-dracut-tang job, run only when a pull
+  # request changes ops/rpi-base-image/, their test scripts or this workflow.
+  # rpi-dracut-tang never runs in the merge queue (its comment says why).
   changes:
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -469,12 +470,32 @@ jobs:
           # The package starts its own tangd on port 80; the test runs its own.
           sudo systemctl disable --now tangd.socket 2>/dev/null || true
           bash ops/ci/test-rpi-tang-linux.sh
-      # Ubuntu 26.04's initramfs is dracut's: an ubuntu:26.04 container installs dracut,
-      # clevis-dracut and a kernel, builds an initramfs with the 26.04 Tang step's
-      # configuration and reads clevis, its Tang pin, curl, the network and the
-      # askpass agent back from it. Nothing on the runner changes.
+
+  # Ubuntu 26.04's initramfs is dracut's: an ubuntu:26.04 container installs dracut,
+  # clevis-dracut and a kernel, builds an initramfs with the 26.04 Tang step's
+  # configuration and reads clevis, its Tang pin, curl, the network and the
+  # askpass agent back from it. Nothing on the runner changes.
+  #
+  # Its own job, which the merge queue does not run: its time is mostly the
+  # kernel's download from the Ubuntu archive, 70 s to over 10 min (86 queue
+  # runs on 2026-12-09), and it tests only the Pi steps' files. It runs on a
+  # pull request that changes the Pi steps, their tests or this workflow (`rpi`
+  # above), so ci-result carries it there before the pull request can be
+  # queued; on a push the queue did not build; and on workflow_dispatch.
+  # rpi-dracut-tang-nightly.yml runs it on main every night and opens an issue
+  # for the code owners when it is red.
+  rpi-dracut-tang:
+    needs: changes
+    if: needs.changes.outputs.rpi == 'true' && github.event_name != 'merge_group'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/apt-failover
       - name: Pi 26.04 Tang step builds a dracut initramfs that holds the unlock
-        if: needs.changes.outputs.rpi == 'true'
         timeout-minutes: 20
         run: bash ops/ci/test-rpi-dracut-tang-linux.sh
 
@@ -985,7 +1006,7 @@ jobs:
   # `needs`. docs/design/ci-discipline.md, "Merge queue".
   ci-result:
     if: always()
-    needs: [changes, rust, go, python-and-ansible, python-tests, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards, goat-zenoh-portal-test]
+    needs: [changes, rust, go, python-and-ansible, rpi-dracut-tang, python-tests, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards, goat-zenoh-portal-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
