@@ -32,6 +32,7 @@ mod mapping;
 mod metrics;
 mod policy;
 mod provenance;
+mod tls;
 
 use anyhow::{Context, Result};
 use axum::http::StatusCode;
@@ -125,6 +126,9 @@ async fn main() -> Result<()> {
         )
         .init();
     let args = Args::parse();
+    // Before the first zenoh session: the router links offer SecP256r1MLKEM768
+    // first (src/tls.rs).
+    tls::install_router_link_provider()?;
 
     let raw = std::fs::read_to_string(&args.agreement)
         .with_context(|| format!("reading agreement {}", args.agreement))?;
