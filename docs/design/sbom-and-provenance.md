@@ -1,0 +1,228 @@
+# SBOM and build provenance for every artifact
+
+**Status:** designed, not built. Per-asset signatures and SLSA provenance are built for three release
+workflows (`wg-cp0`, `goat-pod-api`, the grant-crypto SDK). No workflow produces an SBOM, no image is
+attested, and nothing checks either before use. Decision: [ADR 1318](../adr/1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md),
+which amends [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) decision 5.
+Release 1.2.
+
+Every program file and container image goatcore publishes will carry two signed attestations: SLSA
+provenance (which workflow run built it, from which commit) and an SBOM (the components inside it), in
+SPDX 2.3 JSON. Both are signed keyless by the workflow run that built the artifact and name the artifact
+by its SHA-256. goatbuilder checks both before it installs an update, the goat-get deploy checks both
+before it serves a release, and `goatbuilder deploy` checks both before a play runs an image.
+
+## 1. Coverage
+
+What each publishing workflow carries today, and the pull request that brings it to the target.
+
+| Artifact | Workflow | `SHA256SUMS` signature | Per-asset signature and provenance | SBOM | Target in |
+|---|---|---|---|---|---|
+| `goat` binaries | `goat-release.yml` → `_release-binary.yml` | built | not built | not built | PR-B |
+| `goatbuilder` binaries | `goatbuilder-release.yml` → `_release-binary.yml` | built | not built | not built | PR-B |
+| `wg-cp0` | `wg-cp0-release.yml` | built | built | not built | PR-B |
+| `goat-pod-api` | `goat-pod-api-release.yml` | built | built | not built | PR-B |
+| grant-crypto SDK | `grant-crypto-sdk-release.yml` | built | built | not built | PR-B |
+| 19 images built through `_image-build.yml` by 17 caller workflows (`admit-audit`, `consistency-console`, `consistency-health`, `door-admit`, `e2e-canary`, `goat-fed-republisher`, `goat-id-console`, `goat-relay`, `goat-zenoh-portal`, `grant-keyd`, `netbird-mgmt-fips`, `oauth2-proxy-fips`, `onboard-runner`, `ory-fips` (2), `signal-federation-probe`, `spire-fips` (2), `traefik-fips`) | each `*-image.yml` caller | — | not built: BuildKit's default unsigned provenance manifest is in each index, and nothing reads it | not built | PR-C |
+| 7 images built by their own workflow (`mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips`) | the workflow of the same name | — | not built | not built (`postgres-spock.yml` passes `--sbom=false --provenance=false`) | PR-C |
+
+Images goatcore pins but does not build (upstream Traefik, Kratos, Hydra, SPIRE, oauth2-proxy and the
+others in `ops/pins/fleet-pins.yaml` without an `image_workflow`) are outside this design; they stay
+pinned by digest (ADR 0703). So are the two CI fixture images, `peering-fixture-<name>`
+(`peering-fixtures.yml`) and `ansible-collections` (`ansible-collections.yml`): only this repository's
+CI jobs pull them, by the digest in `ops/ci/peering-fixtures/pin.txt` and
+`ops/ci/ansible-collections/pin.txt`, and no release ships them.
+
+Sixteen pinned images are built by goatstuff's image workflows: `audit-subscriber`, `crypto-posture`,
+`fabric-crawler`, `fabric-health`, `flashlight`, `goat-topology`, `mesh-health`, `microscope`, `netvis`,
+`node-net-health`, `ntp-health-pub`, `panoscope`, `peer-health`, `presence-health`, `stethoscope` and
+`time-health`. Their pins name goatstuff as `image_repository` (section 5). Attesting them is a change to
+goatstuff's workflows, outside this design. Until goatbuilder lists goatstuff as an attesting
+repository, deploy checks their digest as it does today.
+
+## 2. Release assets
+
+A release asset's attestations are made in the job that writes `SHA256SUMS`, after the assets are
+final and before the release job attaches anything. The pattern is `goat-pod-api-release.yml`'s
+`checksums` job (ADR 1246 decision 5), with one step added.
+
+For each asset `SHA256SUMS` names, that job:
+
+1. signs the asset: `cosign sign-blob --new-bundle-format --bundle <asset>.sigstore.json` (built for three
+   workflows; PR-B adds it to `_release-binary.yml`);
+2. writes SLSA provenance for every asset at once: `actions/attest-build-provenance` with
+   `subject-checksums: SHA256SUMS`, kept as `<component>.intoto.jsonl`;
+3. collects the SBOM attestation of every binary into `<component>.spdx.intoto.jsonl`, one bundle per
+   line. One call of `actions/attest` attests one SBOM, so a job per binary (`sbom`, one per build leg,
+   before this job) reads the binary's SBOM (section 4) and attests it with `actions/attest`
+   (`subject-path` the binary, `sbom-path` its SBOM), and refuses an SBOM that lists no package;
+4. verifies each attestation against its asset:
+   `gh attestation verify <asset> --bundle <file> --repo <repository> --signer-workflow <repository>/.github/workflows/<release workflow>`,
+   and fails the job on any refusal.
+
+The job gains `attestations: write` (it already holds `id-token: write`). A documentation archive
+(`goatbuilder-docs.tar.gz`) gets the signature and provenance and no SBOM.
+
+`_release-binary.yml` is shared by `goat` and `goatbuilder` and called by `goat-release.yml` and
+`goatbuilder-release.yml`. A certificate made in a called workflow names that workflow,
+`_release-binary.yml`, as its signer (the subject alternative name, which `--signer-workflow` matches)
+and the calling workflow as its Build Config URI. So the job runs `gh attestation verify` with
+`--signer-workflow <repository>/.github/workflows/_release-binary.yml` and `--source-ref <tag>`, and
+then requires the Build Config URI in its JSON output to be the calling workflow at the tag: the
+identity gate row E4 check 6 holds the `SHA256SUMS` signature to, and the one goatbuilder's verifier
+reads (`crates/goatbuilder/src/update/signature.rs`, extension 1.3.6.1.4.1.57264.1.18).
+
+## 3. Images
+
+An image's attestations are made in the job that pushes its multi-architecture index
+(`_image-build.yml`'s `merge` job, or the single job of a workflow that builds its own image), after
+`docker buildx imagetools create`, and only when the index is pushed (never on `pull_request`).
+
+1. Read the index digest the push wrote; that is the digest the pins name.
+2. Write the SBOM from the pushed image by digest, every platform (section 4).
+3. `actions/attest-build-provenance`, and `actions/attest` with `sbom-path`, each with `subject-name: ghcr.io/<owner>/<image>`,
+   `subject-digest: sha256:<index digest>` and `push-to-registry: true`. The attestations are stored in
+   GitHub's attestation store and pushed to the registry as OCI referrers of the index.
+4. `gh attestation verify oci://ghcr.io/<owner>/<image>@sha256:<digest> --signer-workflow …` for both
+   predicate types.
+
+Each build sets `provenance: false` and `sbom: false` on `docker/build-push-action` (and the matching
+`--provenance=false --sbom=false` on `docker buildx build`), so the index holds only the platform images.
+Without this, BuildKit writes an unsigned attestation manifest into the index (the `unknown/unknown`
+entry in `door-admit`'s index today) and the index digest depends on it.
+
+Every `_image-build.yml` caller grants `contents: read` and `packages: write` today. PR-C adds
+`id-token: write` and `attestations: write` to the `merge` job and to each caller's job permissions.
+
+## 4. How each SBOM is made
+
+An SBOM is read from the built artifact, never from a lockfile: `crates/Cargo.lock` is shared by every
+member of the `crates/` workspace, so a lockfile SBOM lists crates a given binary does not link.
+
+| Artifact kind | Source of the SBOM | Tool |
+|---|---|---|
+| Rust binary or library (`goat`, `goatbuilder`, the grant-crypto SDK's Rust core) | the binary's resolved crate graph without proc-macro crates, which `cargo auditable` records in the binary's `.dep-v0` section at build time | `cargo auditable` in the build step; `syft scan file:<binary> -o spdx-json` |
+| Go binary (`wg-cp0`, `goat-pod-api`, the grant-crypto SDK's Go part) or a Go program in an image | the module list Go embeds in every binary (`go version -m`) | `syft scan file:<binary> -o spdx-json` |
+| Container image | the pushed index by digest: OS packages, Go modules, Rust crates with `.dep-v0` | `syft scan registry:<image>@sha256:<digest> --platform <each>` |
+
+`syft` is installed in each job at a pinned version, verified against its release's `checksums.txt`.
+`cargo auditable` is installed with `cargo install --locked --version =<pinned>` and wraps the existing
+build command: `cargo auditable zigbuild` on Linux, `cargo auditable build` elsewhere.
+
+What `cargo auditable` records differs from `cargo tree -p <package> -e normal` in two ways (section 8).
+It leaves out the proc-macro crates and the crates only they use (`syn`, `quote`, `serde_derive`, …):
+they run in the compiler and are not linked. It adds crates that `cargo tree -p <package>` does not
+reach (`aws-lc-rs`, `flate2`, …), because it reads the feature resolution `cargo metadata` gives for the
+whole workspace. The list is therefore a superset of what is linked, which is the direction an advisory
+scan needs.
+
+## 5. Checks before use
+
+| Where | What it requires | Status |
+|---|---|---|
+| `goatbuilder update`, `goatbuilder update verify-release` | for each asset it installs or verifies: a provenance attestation and an SBOM attestation, signed under the same identity checks as the `SHA256SUMS` signature (gate row E4 checks 1–6), whose subject is the asset's SHA-256 | designed (PR-D) |
+| goat-get serving deploy (gate row E4) | the same, by running `goatbuilder update verify-release` (`ops/ansible/roles/goat-get/tasks/goatbuilder.yml`) | designed (PR-D) |
+| `goatbuilder deploy`, `preflight`, `verify` | for every pin that names an `image_workflow`: both attestations for the pinned index digest, signed under the image identity below, before any host is touched | designed (PR-D) |
+
+The verifier is the attestation reader goatbuilder already uses for `release` components
+(`crates/goatbuilder/src/update/attestation.rs`, `update/signature.rs`; `goatbuilder-build-targets.md`
+§3.9). It accepts SLSA provenance only today; PR-D adds the predicate type
+`https://spdx.dev/Document/v2.3` and requires both kinds where this section says so. Attestations are
+read from GitHub's attestation API by digest, or from the release's `<component>.intoto.jsonl` and
+`<component>.spdx.intoto.jsonl` files. Each refusal has its own error code in
+`ops/errors/catalog.d/`, naming the artifact, its digest and which attestation failed.
+
+Verification without network access to GitHub reads the same attestations from ADR 1317's offline
+bundle.
+
+**Which identity.** Every certificate names GitHub Actions as issuer and a repository in
+`RELEASE_SIGNERS` as source repository. A release asset's attestations must also name the release tag
+as source ref and the release workflow at that tag as Build Config URI, as gate row E4 check 6 requires
+of the `SHA256SUMS` signature. An image builds on `main` or on a component tag and signs as
+`_image-build.yml`, so its attestations are held to its pin instead:
+
+| Certificate field | Required value for an image |
+|---|---|
+| Build Config URI (1.3.6.1.4.1.57264.1.18) | `https://github.com/<image_repository>/<image_workflow>@<ref>`, with both fields from the pin and `<ref>` `refs/heads/main` or `refs/tags/…` |
+| Signer, the subject alternative name | `<image_workflow>` or `.github/workflows/_image-build.yml` in `<image_repository>`, at the same `<ref>` |
+| Source repository URI (1.3.6.1.4.1.57264.1.12) | `https://github.com/<image_repository>` |
+| Source repository digest (1.3.6.1.4.1.57264.1.13) | the pin's `source_commit` |
+| Subject | the pinned index digest |
+
+`image_repository` is a pin field, default `USAREUR-AF/goatcore`; a pin of an image another repository
+builds names that repository. `source_commit` is a commit of `image_repository`.
+
+**What decides that attestations are required.** Never whether an attestation file is present: a
+missing file is a refusal, never a reason to verify the old way.
+
+- A release: its version, read from the source ref of its `SHA256SUMS` certificate
+  (`refs/tags/goatbuilder/v<version>`, already verified by check 6). PR-D compiles into goatbuilder the
+  first version that carries attestations; a release at or above it is refused without them, and a
+  release below it is verified as it is today, so every installed 1.x still updates.
+- An image: the pin's `image_workflow` and `image_repository`, in the pins file of the goatcore commit
+  the deployment runs, and the attesting repositories compiled into goatbuilder (first
+  `USAREUR-AF/goatcore`). Every pin that names an `image_workflow` in an attesting repository is checked;
+  there is no cut-off by build date. PR-D's verifier ships only
+  after every such pin on `main` names an attested image (PR-C rebuilds and re-pins them), and the CI
+  check (section 6) refuses `image_workflow: null` on a pin whose image a goatcore workflow pushes.
+
+## 6. The CI check
+
+`ops/ci/check-release-attestations.py` (designed) reads every workflow under `.github/workflows/` and
+refuses one that publishes a release asset (`gh release upload`, `softprops/action-gh-release`) or pushes
+a `ghcr.io` image without a provenance step and an SBOM step for that artifact, and an image build that
+leaves BuildKit's attestations on. It also refuses a row of `ops/pins/fleet-pins.yaml` with
+`image_workflow: null` whose image a goatcore workflow pushes. `peering-fixtures.yml` and `ansible-collections.yml` are named in the
+check as outside ADR 1318 (section 1).
+
+**`source_commit` on every pin of a built image.** `ops/ci/check-pin-source-commits.py` refuses a pin
+that names an `image_workflow` and pins an image (`fleet` not null) without a full 40-hex
+`source_commit`. Today it requires one only on a row that changes. For a pin whose `image_repository` is
+this repository, the commit must exist here. The check also refuses an `image_workflow` that is a file
+of this repository on a pin whose `image_repository` names another.
+
+Of the 35 pins that name an `image_workflow` on `main` (counted at `1ca71b72`):
+
+| Pins | `source_commit` | How it is set |
+|---|---|---|
+| 6 (`ory-kratos`, `ory-hydra`, `zenoh-router`, `portal`, `id-admin-console`, `onboard-runner`) | present | already set |
+| 3 (`consistency-aggregator`, `grant-keyd`, `e2e-canary`) | not needed | `fleet: null`, no image pinned |
+| 6 goatcore-built (`admit-audit`, `goat-fed-republisher`, `kratos-selfservice-ui`, `mgmt-host-bootstrap`, `postgres-spock`, `signal-server`) | filled | from the build record: the Actions run that BuildKit's provenance in the pinned index names, and that run's head commit |
+| 16 goatstuff-built (section 1) | filled, with `image_repository: USAREUR-AF/goatstuff` | the same, a goatstuff commit |
+| 4 (`netbird-mgmt`, `consistency-health`, `consistency-console`, `goat-relay`) | rebuilt, not filled | no build record this repository can read: `netbird-mgmt`'s index has no provenance; the other three were built from commits this repository does not have |
+
+The re-pin change fills the 22 and adds `image_repository` to the 16. The 4 are rebuilt by PR-C and
+re-pinned with their `source_commit`. The rule turns on in PR-C once all 32 pinned rows carry one.
+
+## 7. Order of work
+
+| PR | Change | Files | Status |
+|---|---|---|---|
+| PR-A | this design and ADR 1318 | `docs/design/sbom-and-provenance.md`, `docs/adr/1318-…`, `docs/adr/INDEX.md` | written |
+| PR-B | per-asset signature, provenance and SBOM in `_release-binary.yml`; the SBOM step in the three release workflows that have provenance; `cargo auditable` in the Rust builds | `_release-binary.yml`, `goat-release.yml`, `goatbuilder-release.yml`, `wg-cp0-release.yml`, `goat-pod-api-release.yml`, `grant-crypto-sdk-release.yml`, `.github/release-notes/` | designed |
+| Re-pin | `source_commit` on the 22 pins with a build record; `image_repository` on the 16 goatstuff-built pins (section 6) | `ops/pins/fleet-pins.yaml` | designed |
+| PR-C | image attestations by digest; BuildKit attestations off; the 4 pins without a build record rebuilt and re-pinned; the `source_commit` rule in `check-pin-source-commits.py` | `_image-build.yml`, its 17 callers' permissions, the 7 workflows that build their own image, `ops/pins/fleet-pins.yaml`, `ops/ci/check-pin-source-commits.py` | designed |
+| PR-D | the verifier accepts the SBOM predicate; `update`, `verify-release`, E4 and `deploy` require both | `crates/goatbuilder/src/update/attestation.rs`, `update/signature.rs`, the deploy preflight, `ops/errors/catalog.d/` | designed |
+| PR-E | the CI check of section 6 | `ops/ci/check-release-attestations.py`, `.github/workflows/docs-guards.yml` or its own workflow | designed |
+
+Shared files, agreed between the three raise-the-bar items that change release tooling: this item owns
+`_release-binary.yml` and `goatbuilder-release.yml` until PR-B merges; reproducible builds (ADR 1316) add
+their rebuild-and-compare job, and the offline verification bundle (ADR 1317) its bundle step, on top of
+it. The offline bundle owns `crates/goatbuilder/src/update/**`; PR-D's change there is limited to
+`attestation.rs` and `signature.rs` and is announced before it is pushed.
+
+## 8. Measured
+
+Measured on a lab host (relay jobs `hop-admin-sbom-probe-1`, `-probe-3` and `-auditable-2`; syft 1.57.2, cargo-auditable 0.7.8, Rust 1.100.0, `main` at `fdaf7f80`):
+
+| What | Result |
+|---|---|
+| `syft` on the released `goatbuilder-linux-amd64` v0.18.9 | no packages: the binary carries no dependency record |
+| `syft` on `crates/Cargo.lock` | 218 entries (217 locked packages): the whole workspace |
+| `syft` on `door-admit@sha256:3b8b4fef…` (index), linux/amd64 and linux/arm64 | 6 packages each in 2.5 s: three Wolfi packages, the Go standard library `go1.26.11`, the `door-admit` module |
+| `actions/attest-sbom` v4.1.0 | deprecated; a wrapper of `actions/attest` v4.1.0, which is used instead and writes an SPDX 2.3 SBOM as predicate type `https://spdx.dev/Document/v2.3`; takes `subject-path`, `subject-digest`, `subject-name`, `subject-checksums`, `sbom-path`, `push-to-registry`; the SBOM is SPDX or CycloneDX JSON, at most 16 MB |
+| `cargo auditable zigbuild --release --locked -p goatbuilder`, linux/amd64, glibc 2.31 | builds in 53 s; `.dep-v0` section 3,526 bytes; binary 25,626,072 bytes; `syft` lists 197 crates. The zig linker needs a higher open-file limit than the lab host's default (about 1,500 objects at link) |
+| the same, `cargo auditable build` without zig | the same 197 crates and the same section size |
+| `goatbuilder`'s 197 crates against `cargo tree -p goatbuilder -e normal` (211) | 183 in both; 28 in `cargo tree` only, all proc-macro crates or crates only they use; 14 in the SBOM only, which `cargo tree -p goatbuilder` does not reach |
+| `cargo-sbom` 0.10.0 (reads `cargo metadata`) on `goatbuilder` | 301 packages: every crate in `cargo tree`, plus 90 that are dev-dependencies or other targets' (`android_system_properties`, …) |
+| SBOM sizes | `door-admit` SPDX 2.3: 905 kB per platform; `goatbuilder` (from `.dep-v0`) SPDX 2.3: 406 kB; `crates/Cargo.lock` SPDX 2.3: 460 kB |
