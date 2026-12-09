@@ -70,8 +70,6 @@ jobs:
         exclude:
           # billie-platform-deploy.yml installs the Billie platform on Ubuntu 24.04 only.
           - {type: billie, ubuntu: '26.04'}
-          # The bridge's release archive is built for Python 3.12; 26.04 has 3.14.
-          - {type: vendor-gateway, ubuntu: '26.04'}
           # The small-computer family declares no Ubuntu 26.04 build.
           - {type: small-computer, ubuntu: '26.04'}
     steps:

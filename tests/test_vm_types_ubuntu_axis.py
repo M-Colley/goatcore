@@ -40,6 +40,13 @@ class Amd64JobRunsEachRelease(unittest.TestCase):
             self.assertEqual(str(ex["ubuntu"]), "26.04", ex)
             self.assertIn(ex["type"], matrix["type"], ex)
 
+    def test_a_type_whose_fix_has_landed_runs_on_26_04(self):
+        # network-tap: the harness names its interfaces on 26.04 (vm.sh vm_named).
+        # vendor-gateway: picogrid-ecn 0.1.1 carries a library set for Python 3.14.
+        excluded = {ex["type"] for ex in amd64_job()["strategy"]["matrix"].get("exclude", [])}
+        for t in ("network-tap", "vendor-gateway"):
+            self.assertNotIn(t, excluded)
+
     def test_run_sh_takes_the_release(self):
         src = (ROOT / "ops/e2e/vm/run.sh").read_text()
         self.assertIn('--ubuntu) VM_UBUNTU="$2"', src)
