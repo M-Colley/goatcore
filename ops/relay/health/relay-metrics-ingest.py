@@ -1029,6 +1029,12 @@ if __name__ == "__main__":
         export_zenoh_wedges(int(time.time()))
     log(f"listening :{PORT} dir={INGEST_DIR} relays={sorted(ALLOWED)} hosts={sorted(HOST_ALLOWED)} "
         f"zenoh={sorted(ZENOH_ALLOWED)} series_db={DB_PATH}")
-    if FRONTDOOR_ADDR:
+    plain = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
+    if not FRONTDOOR_ADDR:
+        plain.serve_forever()
+    else:
+        # :PORT serves while the front door waits for spiffe-helper's first SVID.
+        plain_thread = threading.Thread(target=plain.serve_forever, name="plain", daemon=True)
+        plain_thread.start()
         start_frontdoor()
-    ThreadingHTTPServer(("0.0.0.0", PORT), Handler).serve_forever()
+        plain_thread.join()

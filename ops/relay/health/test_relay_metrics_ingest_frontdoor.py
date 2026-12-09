@@ -112,7 +112,7 @@ class FrontdoorTests(unittest.TestCase):
             tmp.write_bytes(src.read_bytes())
             os.replace(tmp, self.svid / name)
 
-    def start(self, **extra):
+    def start(self, wait_tls=True, **extra):
         self.tls_port, self.plain_port = free_port(), free_port()
         env = {"PATH": os.environ.get("PATH", ""), "OPENSSL_CONF": str(self.cnf),
                "RELAY_METRICS_BEARER_TOKEN": "synthetic-local-fixture-token",
@@ -133,7 +133,8 @@ class FrontdoorTests(unittest.TestCase):
         while time.monotonic() < deadline and self.proc.poll() is None:
             try:
                 socket.create_connection(("127.0.0.1", self.plain_port), timeout=0.2).close()
-                socket.create_connection(("127.0.0.1", self.tls_port), timeout=0.2).close()
+                if wait_tls:
+                    socket.create_connection(("127.0.0.1", self.tls_port), timeout=0.2).close()
                 return
             except OSError:
                 time.sleep(0.05)
@@ -187,11 +188,27 @@ class FrontdoorTests(unittest.TestCase):
         self.assertEqual(version, "TLSv1.3")
         self.assertIn(cipher, {"TLS_AES_256_GCM_SHA384", "TLS_AES_128_GCM_SHA256"})
 
-    def test_plain_listener_kept(self):
-        self.start()
+    def plain_status(self):
         with socket.create_connection(("127.0.0.1", self.plain_port), timeout=3) as s:
             s.sendall(b"GET /healthz HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n")
-            self.assertTrue(s.recv(64).startswith(b"HTTP/1.1 200"))
+            return s.recv(64)
+
+    def test_plain_listener_kept(self):
+        self.start()
+        self.assertTrue(self.plain_status().startswith(b"HTTP/1.1 200"))
+
+    def test_plain_listener_serves_while_svid_awaited(self):
+        (self.svid / "svid.pem").unlink()
+        self.start(wait_tls=False, RELAY_METRICS_FRONTDOOR_TLS_FILE_WAIT_S="30")
+        self.assertTrue(self.plain_status().startswith(b"HTTP/1.1 200"))
+        with self.assertRaises(OSError):
+            socket.create_connection(("127.0.0.1", self.tls_port), timeout=0.5).close()
+        self.install(self.server)
+        deadline = time.monotonic() + 10
+        while self.get(self.client(self.traefik)) != 200:
+            self.assertIsNone(self.proc.poll(), "ingest exited while the SVID was awaited")
+            self.assertLess(time.monotonic(), deadline, "front door did not start once the SVID was written")
+            time.sleep(0.2)
 
     def test_refusals(self):
         self.start()
