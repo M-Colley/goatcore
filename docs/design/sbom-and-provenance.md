@@ -1,8 +1,8 @@
 # SBOM and build provenance for every artifact
 
 **Status:** partly built. Per-asset signatures, SLSA provenance and SBOMs are built for `goat` and
-`goatbuilder` (`_release-binary.yml`) and are in no release yet; per-asset signatures and provenance are
-built for three more release workflows (`wg-cp0`, `goat-pod-api`, the grant-crypto SDK), without SBOMs.
+`goatbuilder` (`_release-binary.yml`) and for three more release workflows (`wg-cp0`, `goat-pod-api`,
+the grant-crypto SDK), and are in no release yet.
 Provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds and the 7
 images built by their own workflow, from each image's next build on `main` or a tag. Every pin of a
 built image names the commit it was built from, or carries `exempt` with a reason and an owner;
@@ -25,9 +25,9 @@ What each publishing workflow carries today, and the pull request that brings it
 |---|---|---|---|---|---|
 | `goat` binaries | `goat-release.yml` → `_release-binary.yml` | built | built, not yet in a release | built, not yet in a release | PR-B |
 | `goatbuilder` binaries | `goatbuilder-release.yml` → `_release-binary.yml` | built | built, not yet in a release | built, not yet in a release | PR-B |
-| `wg-cp0` | `wg-cp0-release.yml` | built | built | not built | PR-B2 |
-| `goat-pod-api` | `goat-pod-api-release.yml` | built | built | not built | PR-B2 |
-| grant-crypto SDK | `grant-crypto-sdk-release.yml` | built | built | not built | PR-B2 |
+| `wg-cp0` | `wg-cp0-release.yml` | built | built | built, not yet in a release | PR-B2 |
+| `goat-pod-api` | `goat-pod-api-release.yml` | built | built | built for both binaries, not yet in a release; `gatepost.html`, a page, carries provenance only | PR-B2 |
+| grant-crypto SDK | `grant-crypto-sdk-release.yml` | built | built | built for the source tarball and the four C ABI tarballs, not yet in a release; the documentation tarball carries provenance only | PR-B2 |
 | 19 images built through `_image-build.yml` by 17 caller workflows (`admit-audit`, `consistency-console`, `consistency-health`, `door-admit`, `e2e-canary`, `goat-fed-republisher`, `goat-id-console`, `goat-relay`, `goat-zenoh-portal`, `grant-keyd`, `netbird-mgmt-fips`, `oauth2-proxy-fips`, `onboard-runner`, `ory-fips` (2), `signal-federation-probe`, `spire-fips` (2), `traefik-fips`) | each `*-image.yml` caller | — | built, from the next build on `main` or a tag; BuildKit's in-index attestations off | built, one per platform | PR-C1 |
 | 7 images built by their own workflow (`mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips`) | the workflow of the same name | — | built, from the next build on `main` or a tag; BuildKit's in-index attestations off | built, one per platform | PR-C2 |
 
@@ -66,7 +66,17 @@ For each asset `SHA256SUMS` names, that job:
    and fails the job on any refusal.
 
 The job gains `attestations: write` (it already holds `id-token: write`). A documentation archive
-(`goatbuilder-docs.tar.gz`) gets the signature and provenance and no SBOM.
+(`goatbuilder-docs.tar.gz`, `grant-crypto-sdk-docs-<version>.tar.gz`) and a page (`goat-pod-api`'s
+`gatepost.html`) get the signature and provenance and no SBOM.
+
+In `wg-cp0-release.yml`, `goat-pod-api-release.yml` and `grant-crypto-sdk-release.yml` the `sbom` job
+runs the composite action `.github/actions/attest-asset-sbom`, which installs `syft`, reads the SBOM,
+refuses one without the packages its kind must list (a Go binary: its main module and the standard
+library; a Rust library: at least one crate; a source archive: at least one crate from its
+`Cargo.lock`), attests it and writes the bundle as one line. Signatures, provenance and SBOM
+attestations go to the public transparency log and stay there, so these workflows make them only on a
+tag or a `workflow_dispatch` run (the workflow's `SIGN` switch): a pull request that edits the workflow
+builds every leg, writes `SHA256SUMS` and reads and checks each SBOM, and signs nothing.
 
 `_release-binary.yml` is shared by `goat` and `goatbuilder` and called by `goat-release.yml` and
 `goatbuilder-release.yml`. A certificate made in a called workflow names that workflow,
@@ -124,18 +134,23 @@ index carries the attestations of the run that built it, and this run's `attest`
 
 ## 4. How each SBOM is made
 
-An SBOM is read from the built artifact, never from a lockfile: `crates/Cargo.lock` is shared by every
-member of the `crates/` workspace, so a lockfile SBOM lists crates a given binary does not link.
+A built artifact's SBOM is read from the artifact, never from a lockfile: `crates/Cargo.lock` is shared
+by every member of the `crates/` workspace, so a lockfile SBOM lists crates a given binary does not
+link. A source archive is not built: what its user resolves is the lockfiles it ships, so its SBOM is
+read from those.
 
 | Artifact kind | Source of the SBOM | Tool |
 |---|---|---|
-| Rust binary or library (`goat`, `goatbuilder`, the grant-crypto SDK's Rust core) | the binary's resolved crate graph without proc-macro crates, which `cargo auditable` records in the binary's `.dep-v0` section at build time | `cargo auditable` in the build step; `syft scan file:<binary> -o spdx-json` |
-| Go binary (`wg-cp0`, `goat-pod-api`, the grant-crypto SDK's Go part) or a Go program in an image | the module list Go embeds in every binary (`go version -m`) | `syft scan file:<binary> -o spdx-json` |
+| Rust binary or library (`goat`, `goatbuilder`, the grant-crypto SDK's C ABI library) | the binary's resolved crate graph without proc-macro crates, which `cargo auditable` records in the binary's `.dep-v0` section at build time | `cargo auditable` in the build step; `syft scan file:<binary> -o spdx-json` |
+| Archive of a Rust library (`grant-crypto-capi-<os>-<arch>.tar.gz`) | the shared library's `.dep-v0` section. The static library in the same archive has none, since it is never linked, but both come from one compilation of one crate, so the list is the same | `syft scan file:<archive> -o spdx-json`, which reads inside the archive |
+| Source archive (`grant-crypto-sdk-<version>-src.tar.gz`) | the lockfiles the archive ships: the SDK's `Cargo.lock`, the Go binding's `go.mod`, the TypeScript binding's `package-lock.json` | `syft scan file:<archive> -o spdx-json` |
+| Go binary (`wg-cp0`, `goat-pod-api`) or a Go program in an image | the module list Go embeds in every binary (`go version -m`) | `syft scan file:<binary> -o spdx-json` |
 | Container image | each platform image, read through the pushed index by digest: OS packages, Go modules, Rust crates with `.dep-v0`. The SBOM's root package names the index digest as its version and the platform image's digest as its SHA-256 checksum, which says which entry it describes | `syft scan registry:<image>@sha256:<index digest> --platform linux/<arch>`, one SBOM per platform |
 
 `syft` is installed in each job at a pinned version, verified against its release's `checksums.txt`.
 `cargo auditable` is installed with `cargo install --locked --version =<pinned>` and wraps the existing
-build command: `cargo auditable zigbuild` on Linux, `cargo auditable build` elsewhere.
+build command: `cargo auditable zigbuild` where the build uses `cargo zigbuild` (`_release-binary.yml` on
+Linux), `cargo auditable build` elsewhere.
 
 What `cargo auditable` records differs from `cargo tree -p <package> -e normal` in two ways (section 8).
 It leaves out the proc-macro crates and the crates only they use (`syn`, `quote`, `serde_derive`, …):
@@ -270,7 +285,7 @@ row's rules. Designed: the check reads deviations in its own follow-up change af
 |---|---|---|---|
 | PR-A | this design and ADR 1318 | `docs/design/sbom-and-provenance.md`, `docs/adr/1318-…`, `docs/adr/INDEX.md` | written |
 | PR-B | per-asset signature, provenance and SBOM in `_release-binary.yml`, with `cargo auditable` in its builds | `_release-binary.yml`, `goat-release.yml`, `goatbuilder-release.yml`, `.github/release-notes/goat.md`, `.github/release-notes/goatbuilder.md` | built |
-| PR-B2 | the SBOM step in the three release workflows that have provenance; `cargo auditable` in the grant-crypto SDK's Rust build | `wg-cp0-release.yml`, `goat-pod-api-release.yml`, `grant-crypto-sdk-release.yml` | designed |
+| PR-B2 | the SBOM step in the three release workflows that have provenance, through the composite action `attest-asset-sbom`; `cargo auditable` in the grant-crypto SDK's Rust build; signing and attesting only on a tag or `workflow_dispatch` | `.github/actions/attest-asset-sbom/action.yml`, `wg-cp0-release.yml`, `goat-pod-api-release.yml`, `grant-crypto-sdk-release.yml` | built |
 | Re-pin | `source_commit` on the 22 pins with a build record; `image_repository` on the 16 goatstuff-built pins, and its rules in the check (section 6) | `ops/pins/fleet-pins.yaml`, `ops/ci/check-pin-source-commits.py`, `tests/test_pin_source_commits.py` | built |
 | PR-C1 | image attestations by digest in `_image-build.yml`'s `attest` job; BuildKit attestations off | `_image-build.yml`, its 17 callers' permissions | built |
 | PR-C2 | the same in the 7 workflows that build their own image, through the composite action `attest-image`, which `_image-build.yml` uses too | `.github/actions/attest-image/action.yml`, `_image-build.yml`, `mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips` workflows | built |
@@ -303,3 +318,13 @@ Measured on a lab host (relay jobs `hop-admin-sbom-probe-1`, `-probe-3` and `-au
 | `goatbuilder`'s 197 crates against `cargo tree -p goatbuilder -e normal` (211) | 183 in both; 28 in `cargo tree` only, all proc-macro crates or crates only they use; 14 in the SBOM only, which `cargo tree -p goatbuilder` does not reach |
 | `cargo-sbom` 0.10.0 (reads `cargo metadata`) on `goatbuilder` | 301 packages: every crate in `cargo tree`, plus 90 that are dev-dependencies or other targets' (`android_system_properties`, …) |
 | SBOM sizes | `door-admit` SPDX 2.3: 905 kB per platform; `goatbuilder` (from `.dep-v0`) SPDX 2.3: 406 kB; `crates/Cargo.lock` SPDX 2.3: 460 kB |
+
+Measured for PR-B2 (relay job `hop-admin-sbom-b2-probe-1`, `main` at `1be0cabd`; Go 1.26.11, the same `syft`, `cargo auditable` and Rust):
+
+| What | Result |
+|---|---|
+| `syft` on `wg-cp0`, `go build -trimpath -ldflags="-s -w"`, CGO off, for linux/amd64, darwin/arm64 and windows/amd64 | 5 Go modules on each: its 3 dependency modules, the main module and the standard library |
+| the same for `goat-pod-api` | 2 on each: the main module and the standard library; it has no dependency module |
+| `cargo auditable build --release --locked -p grant-crypto-capi`, linux/amd64 | the shared library carries `.dep-v0`, and `syft` lists 81 crates (`cargo tree -p grant-crypto-capi -e normal`: 75); the static library carries none, and `syft` lists 0 |
+| `syft scan file:` on the C ABI tarball (both libraries, header, `INSTALL.txt`) | the same 81 crates, read from the shared library inside it |
+| `syft scan file:` on the source tarball as the workflow builds it (`git archive`, re-rooted to `grant-crypto/`) | 121 crates from `sdk/Cargo.lock`, 1 Go module from `sdk/bindings/go/go.mod`, 2 npm packages from `sdk/bindings/ts/package-lock.json` |

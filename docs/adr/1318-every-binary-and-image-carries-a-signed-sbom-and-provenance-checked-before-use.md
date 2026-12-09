@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — partly built. Per-asset signatures, provenance and SBOMs are built for `goat` and `goatbuilder` (`_release-binary.yml`), in no release yet; per-asset provenance is built for `wg-cp0`, `goat-pod-api` and the grant-crypto SDK (ADR 1246 decision 5), without SBOMs; provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds, from each image's next build on `main` or a tag; nothing checks them before use |
+| Status | Proposed — partly built. Per-asset signatures, provenance and SBOMs are built for `goat` and `goatbuilder` (`_release-binary.yml`) and for `wg-cp0`, `goat-pod-api` and the grant-crypto SDK, in no release yet; provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds, from each image's next build on `main` or a tag; nothing checks them before use |
 | Date | 2026-12-08 |
 | Deciders | maintainer |
 | Repo scope | goat core (`.github/workflows/`, goatbuilder `update`, `update verify-release`, `deploy`; the goat-get serving deploy) |
@@ -46,7 +46,8 @@ the workspace, 217, not the ones one binary links.
    goatcore workflow pushes to `ghcr.io`, carries a signed SLSA provenance v1 attestation and a signed
    SBOM attestation whose subject is that artifact's SHA-256 digest. For an image the subject is the
    multi-architecture index digest, the digest the pins name (ADR 0703). A documentation archive
-   (`*-docs.tar.gz`) carries provenance only. Outside this decision: images goatcore pins but does not
+   (`*-docs.tar.gz` or `*-docs-<version>.tar.gz`) and a page published beside a binary (an `.html`
+   asset) carry provenance only. Outside this decision: images goatcore pins but does not
    build (upstream images), and the CI fixture images only this repository's own CI jobs pull
    (`peering-fixtures.yml`, `ansible-collections.yml`, pinned in `ops/ci/*/pin.txt`), which no release
    ships and no goatnet runs.
@@ -57,7 +58,9 @@ the workspace, 217, not the ones one binary links.
    the proc-macro crates that run only at compile time, in the binary's `.dep-v0` section, and the SBOM
    is read from the binary; a Go binary's SBOM is read from its embedded
    build information; an image's SBOM is read from the pushed image by digest, every platform of the
-   index. A lockfile is never the source of an SBOM.
+   index; an archive holding a Rust library is read through to the library's `.dep-v0` section. A
+   lockfile is never the source of a built artifact's SBOM. A source archive is not built: its SBOM is
+   read from the lockfiles it ships, which are what its user resolves.
 4. **Signer.** The attestations are signed keyless by the workflow run that built the artifact, through
    GitHub's attestation actions, in the Sigstore bundle format. Every certificate names GitHub Actions
    as issuer (`https://token.actions.githubusercontent.com`) and a repository in `RELEASE_SIGNERS` as
