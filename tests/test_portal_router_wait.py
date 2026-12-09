@@ -66,6 +66,22 @@ exit 0
 '''
 
 
+# A reload script from a goat-zenoh role that predates --check: the same command
+# line as the real one before it gained the option (argparse refuses --check).
+OLDER_RELOAD = r'''#!/usr/bin/env python3
+import argparse, sys
+ap = argparse.ArgumentParser()
+ap.add_argument("--config", required=True)
+ap.add_argument("--restart", required=True, help="shell command that recreates the router")
+ap.add_argument("--container", required=True)
+ap.add_argument("--interval", type=int, default=300)
+ap.add_argument("--min-gap", type=int, default=15)
+ap.add_argument("--settle", type=int, default=5)
+ap.parse_args(sys.argv[1:])
+print("in sync")
+'''
+
+
 class Router(http.server.BaseHTTPRequestHandler):
     """Answers 503 until `ready_after` requests have arrived, then 200;
     never 200 when ready_after is None."""
@@ -99,11 +115,12 @@ OLD = fragment(['0' * 32 + '.g1'])
 NEW = fragment(['0' * 32 + '.g1', '1' * 32 + '.g1'])   # adds a CN only: a batched load
 
 
-def run(case, extra, ready_after=0, env_extra=None, loaded=None):
+def run(case, extra, ready_after=0, env_extra=None, loaded=None, older_script=False):
     """Runs tasks/router-wait.yml with the config holding NEW and the loaded
     record holding `loaded` (None: no record; written now, so a batched load
     waits out the window). Returns (rc, output, stand-in log, router hits,
-    whether the router was recreated, the loaded record afterwards)."""
+    whether the router was recreated, the loaded record afterwards).
+    older_script: the installed reload script predates --check."""
     Router.ready_after, Router.hits = ready_after, 0
     srv = http.server.HTTPServer(('127.0.0.1', 0), Router)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
@@ -118,9 +135,13 @@ def run(case, extra, ready_after=0, env_extra=None, loaded=None):
             for name, text in (('docker', FAKE_DOCKER), ('systemctl', FAKE_SYSTEMCTL)):
                 (tmp / 'bin' / name).write_text(text)
                 (tmp / 'bin' / name).chmod(0o755)
+            reload = RELOAD
+            if older_script:
+                reload = tmp / 'older-slot-fragment-reload'
+                reload.write_text(OLDER_RELOAD)
             v = {'portal_identity_model': 'per-uuid-slot-pool', 'zenoh_stack': 'zagros-zenoh',
                  'portal_router_rest_url': f'http://127.0.0.1:{srv.server_port}',
-                 'portal_slot_reload_script': str(RELOAD), 'portal_acl_config_path': str(tmp / 'config.json5'),
+                 'portal_slot_reload_script': str(reload), 'portal_acl_config_path': str(tmp / 'config.json5'),
                  'portal_router_wait_delay': 0, 'portal_router_render_delay': 0, 'portal_router_load_delay': 0}
             v.update(extra)
             play = [{'name': case, 'hosts': 'localhost', 'connection': 'local', 'gather_facts': False,
@@ -131,7 +152,7 @@ def run(case, extra, ready_after=0, env_extra=None, loaded=None):
             # Extra vars: the case's values outrank the role defaults the play loads.
             (tmp / 'case.yml').write_text(yaml.safe_dump(v))
             env = dict(os.environ, PATH=f"{tmp / 'bin'}:{os.environ['PATH']}", FAKE_LOG=str(tmp / 'log'),
-                       FAKE_DIR=str(tmp), RELOAD=str(RELOAD), ANSIBLE_NOCOLOR='1', ANSIBLE_BECOME='False',
+                       FAKE_DIR=str(tmp), RELOAD=str(reload), ANSIBLE_NOCOLOR='1', ANSIBLE_BECOME='False',
                        ANSIBLE_RETRY_FILES_ENABLED='False', ANSIBLE_LOCALHOST_WARNING='False',
                        ANSIBLE_INVENTORY_UNPARSED_WARNING='False', **(env_extra or {}))
             env.pop('ANSIBLE_CONFIG', None)
@@ -228,6 +249,30 @@ class TheWait(unittest.TestCase):
         self.assertEqual(rc, 0, out[-3000:])
         self.assertEqual(log, '')
         self.assertEqual(hits, 0)
+
+    def test_a_reload_script_older_than_check_is_refused_with_gb_640(self):
+        # A router role that predates --check: the role refuses before it waits
+        # for anything, and names the router deploy as the fix.
+        rc, out, log, hits, recreated, _ = run('older router role', {'portal_router_load_retries': 2},
+                                               older_script=True)
+        self.assertNotEqual(rc, 0)
+        self.assertIn('GB-640: ', out)
+        self.assertIn('does not offer --check', out)
+        self.assertIn('--from 9 --to 9', out)
+        self.assertNotIn('GB-576', out)
+        self.assertNotIn('docker logs', log)
+        self.assertNotIn('systemctl start', log)
+        self.assertFalse(recreated)
+        self.assertEqual(hits, 0)
+
+    def test_the_current_reload_script_passes_the_version_check(self):
+        rc, out, log, hits, recreated, _ = run('current router role', {})
+        self.assertEqual(rc, 0, out[-3000:])
+        self.assertIn('the reload script is new enough for the load wait', out)
+        self.assertNotIn('GB-640', out)
+        self.assertIn('systemctl start', log)
+        self.assertTrue(recreated)
+        self.assertGreaterEqual(hits, 1)
 
     def test_the_default_budget_covers_a_slow_router(self):
         d = yaml.safe_load((ROLE / 'defaults/main.yml').read_text())

@@ -7,7 +7,6 @@ causes:
 - 'the router is still spawning its slot storages when the wait ends (portal_router_wait_retries x portal_router_wait_delay, 300 s by default)'
 - 'the reload unit failed: docker did not recreate the router, or the router was not running after it'
 - 'the portal logged no boot render of the slot fragment (its log names the cause)'
-- 'the reload script on the router host predates --check (the load wait then never passes): re-run the goat-zenoh role on that host, then resume'
 fixes:
 - 'read the router''s log (docker logs --tail 50 <site>-zenoh-router) and the reload''s (journalctl -u <site>-zenoh-slot-fragment-reload.service -n 50) on the mgmt host'
 - 'for a router that only needs longer, raise portal_router_wait_retries (or portal_router_load_retries for the load) in the site''s group_vars'

@@ -21,6 +21,11 @@
 # its own restart. A render, a load or an answer that does not come within its
 # budget stops the play with GB-576. Where this host has no reload unit (the router runs
 # elsewhere, or zenoh_slot_reload_enabled is false), nothing here waits.
+#
+# Before any of that, the reload script the goat-zenoh role installed on this
+# host must offer --check. A script from a router role that predates it cannot
+# report a load, so the load wait would only time out; the role refuses with
+# GB-640 instead, naming the router deploy (phase 9) as the fix.
 
 - name: goat-zenoh-portal | is the router's slot-fragment reload on this host
   ansible.builtin.command:
@@ -35,6 +40,25 @@
     - portal_identity_model == 'per-uuid-slot-pool'
     - portal_slot_reload_unit_cat.rc | default(1) == 0
   block:
+    - name: goat-zenoh-portal | does the installed slot-fragment reload script offer --check
+      ansible.builtin.command:
+        argv: [/usr/bin/python3, "{{ portal_slot_reload_script }}", --help]
+      register: portal_slot_reload_help
+      changed_when: false
+      failed_when: false
+
+    - name: goat-zenoh-portal | the reload script is new enough for the load wait
+      ansible.builtin.fail:
+        msg: >-
+          GB-640: the slot-fragment reload script on {{ inventory_hostname }}
+          ({{ portal_slot_reload_script }}) does not offer --check, which this role's wait for the
+          router needs: the router role (goat-zenoh) deployed on that host is older than this portal role.
+          Deploy the router first, phase 9: goatbuilder standup <goatnet> --site <site> --from 9 --to 9;
+          then resume with --from 12.
+      when: >-
+        portal_slot_reload_help.rc | default(1) != 0
+        or '--check' not in (portal_slot_reload_help.stdout | default(''))
+
     - name: goat-zenoh-portal | when the running portal started
       ansible.builtin.command:
         argv: [docker, inspect, -f, "{{ '{{.State.StartedAt}}' }}", "{{ portal_container_name }}"]
