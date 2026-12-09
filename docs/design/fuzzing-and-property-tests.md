@@ -13,10 +13,10 @@
 
 | Target | Code | Who controls the input | Engine | Status |
 |---|---|---|---|---|
-| relay frame | `goat_relay_protocol::framing::Frame::parse` | any relay client | cargo-fuzz | not built |
-| relay handshake | `handshake::HandshakeRequest::parse` | any relay client | cargo-fuzz | not built |
-| relay auth and hello | `messages::auth::{Auth, AuthResponse, Hello, HelloResponse}::parse` | any relay client | cargo-fuzz | not built |
-| relay payload and peer list | `messages::payload::Transport::parse`, `messages::peer_state::parse_peer_list`, `messages::close::{parse_close, parse_health_check}` | any relay client | cargo-fuzz | not built |
+| relay frame | `goat_relay_protocol::framing::Frame::parse` | any relay client | cargo-fuzz | built: target `frame` in `goat-relay-protocol/fuzz/` |
+| relay handshake | `handshake::HandshakeRequest::parse` | any relay client | cargo-fuzz | built: target `handshake` |
+| relay auth and hello | `messages::auth::{Auth, AuthResponse, Hello, HelloResponse}::parse` | any relay client | cargo-fuzz | built: target `auth` |
+| relay payload and peer list | `messages::payload::Transport::parse`, `messages::peer_state::parse_peer_list`, `messages::close::{parse_close, parse_health_check}` | any relay client | cargo-fuzz | built: target `payload` |
 | signal federation | `Server.Forward` and `Server.PresenceUpdate` (`signal-server/internal/server/federation.go`), from the protobuf bytes of `EncryptedMessage` and `PresenceDelta` | a federated signal server | Go fuzzing | not built. `FuzzProtoUnmarshalEncryptedMessage` and `FuzzRegistryRegisterDeliverUnregister` (`fuzz_test.go`) are built and run on their seeds in `go test`. `fuzz_test.go`'s header says a scheduled long-fuzz job exists; none does, and the first signal-server fuzz pull request corrects the header |
 | enrolment bundle | `bundle.Unmarshal`, then `Verify`, `CheckExpiry`, `CheckActivationDeadline` and `CheckCPDeviceKeypair` (`ops/enrollment/bundle/bundle.go`) | whoever hands a machine a bundle | Go fuzzing | not built |
 | signed intent | `verify_intent` and `verify_detached` (`ops/consistency/rust/goat-consistency/src/verify.rs`) | whoever can write the intent or its signature file | cargo-fuzz | not built |
@@ -65,6 +65,6 @@ Each test drives the real code with a random sequence of operations, mirrors eac
 Heavy runs belong on a build host, not a shared workstation. signal-server's `gen/` packages are protoc output and are not committed: generate them first, as the `go` job in `.github/workflows/ci.yml` does (protoc, `protoc-gen-go` v1.34.2, `protoc-gen-go-grpc` v1.5.1, then its `signal-server protobuf bindings` step). The nightly job does the same before the signal targets.
 
 ```bash
-cargo +nightly fuzz run frame_parse --fuzz-dir goat-relay-protocol/fuzz -- -max_total_time=60
+cargo +nightly fuzz run frame --fuzz-dir goat-relay-protocol/fuzz -- -max_total_time=60
 (cd signal-server && go test -run '^$' -fuzz=FuzzProtoUnmarshalEncryptedMessage -fuzztime=60s ./internal/server/)
 ```

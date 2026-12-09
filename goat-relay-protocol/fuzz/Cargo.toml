@@ -1,0 +1,49 @@
+# cargo-fuzz targets for goat-relay-protocol's wire parsers (ADR 1314).
+# Outside the root workspace: the targets build on the nightly toolchain only,
+# with `cargo +nightly fuzz run <target> --fuzz-dir goat-relay-protocol/fuzz`.
+# tests/fuzz_corpus_replay.rs replays corpus/ and regressions/ through the
+# same functions (targets.rs) on the stable toolchain in every pull request.
+[package]
+name = "goat-relay-protocol-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+goat-relay-protocol = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "frame"
+path = "fuzz_targets/frame.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "handshake"
+path = "fuzz_targets/handshake.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "auth"
+path = "fuzz_targets/auth.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "payload"
+path = "fuzz_targets/payload.rs"
+test = false
+doc = false
+bench = false

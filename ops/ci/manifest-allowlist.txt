@@ -21,6 +21,7 @@
 # --- Rust (ADR 0112)
 Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for goat-relay and goat-relay-protocol
 goat-relay-protocol/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: relay wire protocol (ADR 0709)
+goat-relay-protocol/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz targets for the relay wire parsers, outside the workspace, nightly toolchain only (ADR 1314)
 goat-relay/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: relay server (ADR 0709)
 crates/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the operator and build tooling
 crates/goat-cli/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the goat operator CLI
