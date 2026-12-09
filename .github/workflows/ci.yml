@@ -265,6 +265,10 @@ jobs:
           else
             cargo test --workspace --locked
           fi
+      # i18n-embed-fl below 0.10 emits fl! arguments in hash-map order, so the
+      # released binaries would differ between builds (ADR 1316).
+      - name: No released binary is built with i18n-embed-fl below 0.10
+        run: bash ops/ci/check-i18n-embed-fl-floor.sh
       # With the goatbuilder the step above built (docs/design/goatnet-tutorials.md).
       # Here, so ci-result carries it on every pull request and on the merge
       # queue's commit (docs/design/ci-discipline.md, "Merge queue").

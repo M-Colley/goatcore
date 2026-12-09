@@ -41,9 +41,12 @@ base64 = "0.22"
 similar = "2"
 # Languages (ADR 1024, docs/design/goat-cli-i18n.md §"goatbuilder"): goat's
 # stack, goat's provenance file, catalogs embedded — no runtime files.
-i18n-embed = { version = "0.15", features = ["fluent-system", "desktop-requester"] }
-i18n-embed-fl = "0.9"
-rust-embed = "8"
+# i18n-embed-fl 0.10 sorts fl! named arguments by name before emitting them;
+# 0.9 emitted them in hash-map order, so the binary differed between builds
+# (ADR 1316). rust-embed's deterministic-timestamps embeds no checkout times.
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+rust-embed = { version = "8", features = ["deterministic-timestamps"] }
 unic-langid = "0.9"
 once_cell = "1"
 toml = "0.8"

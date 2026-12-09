@@ -104,9 +104,12 @@ crossterm = "0.28"
 # id against the English fallback catalog, making "English is the
 # arbiter" a build invariant. Machine surface stays locale-invariant by
 # rule (see the design doc's prose-vs-contract boundary).
-i18n-embed = { version = "0.15", features = ["fluent-system", "desktop-requester"] }
-i18n-embed-fl = "0.9"
-rust-embed = "8"
+# i18n-embed-fl 0.10 sorts fl! named arguments by name before emitting them;
+# 0.9 emitted them in hash-map order, so the binary differed between builds
+# (ADR 1316). rust-embed's deterministic-timestamps embeds no checkout times.
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+rust-embed = { version = "8", features = ["deterministic-timestamps"] }
 unic-langid = "0.9"
 once_cell = "1"
 
