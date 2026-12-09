@@ -400,6 +400,11 @@ jobs:
         run: python3 ops/ansible/roles/ntp-health-agent/tests/test_freshness.py
       - name: the deploy's source-of-record check on assembled trees
         run: bash ops/ci/test-source-of-record.sh
+      # A local openssl s_server stands in for the data router; a refusal with
+      # no alert text must not end hop-probe.sh before its last part.
+      - name: hop-probe.sh runs every part when a refusal carries no alert
+        timeout-minutes: 5
+        run: bash ops/zenoh/pqc-image/tests/test-hop-probe.sh
       - name: Ansible roles and templates resolve
         run: bash ops/ci/check-role-template-refs-resolve.sh
       - name: A path a role hands to a command stays one argument

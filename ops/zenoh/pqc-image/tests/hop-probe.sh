@@ -160,7 +160,10 @@ refuse() {
     label="$1"; what="$2"; shift 2
     r=$(attempt "$label" "$@")
     if [ "$r" = refused ]; then
-        why=$(grep -Eo 'alert [a-z0-9 ]+|SSL alert number [0-9]+|errno=[0-9]+' "$WORK/$label" | head -2 | tr '\n' ' ')
+        # A refusal may carry no alert text (a closed connection, or the
+        # router's certificate failing verification): grep then matches
+        # nothing, which must not end the probe under pipefail.
+        why=$({ grep -Eo 'alert [a-z0-9 ]+|SSL alert number [0-9]+|errno=[0-9]+' "$WORK/$label" || true; } | head -2 | tr '\n' ' ')
         pass "refused: $what (${why:-connection closed})"
     else
         fail "accepted, must be refused: $what"
