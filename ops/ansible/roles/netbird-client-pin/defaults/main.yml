@@ -51,6 +51,9 @@ netbird_client_pin_deb_sha256:
   "0.83.2":
     amd64: "00d288bebf71c73c68404da3cac278bc7da0c83648c03b2c655f0eb509e1c0f2"
     arm64: "7717f336b89078ee023b31811c2375c815eca1f7318b38e7bff3a40ae8a1704a"
+  "0.85.0":
+    amd64: "c9c77d839bc5c70f1471fa3019f6688535a3429eb502282ca316c9c98032bc0e"
+    arm64: "8d24639ccc7ba2fd7eccf96e6524b57fcf2d620191ad90c5df10eba6e92628b6"
 
 # NetBird's releases, each under v<version>/.
 netbird_client_pin_release_base: "https://github.com/netbirdio/netbird/releases/download"

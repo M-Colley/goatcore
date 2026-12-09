@@ -1150,6 +1150,15 @@
         rollback_artifact_type: image
         rollback_ref: "{{ postgres_spock_image }}"
       when: postgres_spock_image | default('') | length > 0
+    # signal-a runs in this stack as well, so this play is signal-server's
+    # deploy (fleet-pins deploy_playbook) and its ledger row is the one the
+    # release ladder reads on the rung below.
+    - role: rollback-ledger
+      vars:
+        rollback_component: signal-server
+        rollback_artifact_type: image
+        rollback_ref: "{{ signal_server_image }}"
+      when: signal_server_image | default('') | length > 0
     - role: mgmt-host-bootstrap-wrapper
       tags: [bootstrap-wrapper]
 

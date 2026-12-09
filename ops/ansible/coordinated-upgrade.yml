@@ -317,3 +317,24 @@
           {{ migrator_host }}. CONFLICT lines in postgres log last 10min:
           {{ final_conflicts.stdout | trim }}. If non-zero, review
           `docker logs postgres-a | grep CONFLICT:` immediately.
+
+# ============================================================================
+# Phase 7: deploy ledger (ADR 1060)
+# ============================================================================
+# Each management host records the image it now runs, as mgmt-host.yml does
+# for netbird-mgmt: pending at the start of this play, promoted to `deploy`
+# when it ends on the host. The release ladder (deploy-component.sh, goatbuilder
+# deploy, GB-373) reads this row on the rung below before it lets the next rung
+# deploy; it matches the digest after the `@`, so pass target_image by digest.
+# Runs last, after every site has started and verified.
+- name: "coordinated-upgrade: deploy ledger"
+  hosts: mgmt_hosts
+  gather_facts: false
+  tasks:
+    - name: Ledger row for netbird-mgmt
+      ansible.builtin.include_role:
+        name: rollback-ledger
+      vars:
+        rollback_component: netbird-mgmt
+        rollback_artifact_type: image
+        rollback_ref: "{{ target_image }}"

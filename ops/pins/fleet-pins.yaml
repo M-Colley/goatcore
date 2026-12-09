@@ -80,7 +80,7 @@ components:
     var: signal_server_image
     image_workflow: .github/workflows/signal-server.yml
     source_commit: bb27d6613b136f623532e071d7914fb12b963fda
-    ledger_component: null
+    deploy_playbook: mgmt-host.yml
     fleet: ghcr.io/{{ ghcr_org }}/signal-server@sha256:3a26d0e8884e90edcf8dfc0fba5261a16ce45c7e585d9ca325a0913d9029241d
   admit-audit:
     owns_state: false
