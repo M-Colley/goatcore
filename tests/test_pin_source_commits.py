@@ -114,6 +114,51 @@ class Rules(unittest.TestCase):
         base = {"components": {"portal": row()}}
         self.assertEqual(self.problems({"portal": row()}, [], base=base), [])
 
+    def test_a_pin_built_in_another_repository_names_a_commit_of_that_repository(self):
+        r = row("d" * 40)
+        r["image_repository"] = "USAREUR-AF/goatstuff"
+        r["image_workflow"] = ".github/workflows/elsewhere-image.yml"
+        self.assertEqual(self.problems({"portal": r}, []), [])
+
+    def test_a_pin_built_here_names_a_commit_this_repository_has(self):
+        r = row("d" * 40)
+        r["image_repository"] = "USAREUR-AF/goatcore"
+        out = self.problems({"portal": r}, [])
+        self.assertTrue(any("d" * 12 in p for p in out), out)
+
+    def test_a_pin_built_here_is_recognised_in_any_letter_case(self):
+        r = row("d" * 40)
+        r["image_repository"] = "usareur-af/GoatCore"
+        out = self.problems({"portal": r}, [])
+        self.assertTrue(any("d" * 12 in p for p in out), out)
+
+    def test_a_malformed_commit_of_another_repository_is_refused(self):
+        r = row("d" * 12)
+        r["image_repository"] = "USAREUR-AF/goatstuff"
+        out = self.problems({"portal": r}, [])
+        self.assertTrue(any("40" in p for p in out), out)
+
+    def test_an_image_repository_that_is_not_owner_and_name_is_refused(self):
+        r = row(self.c["new"])
+        r["image_repository"] = "goatstuff"
+        out = self.problems({"portal": r}, [])
+        self.assertTrue(any("<owner>/<name>" in p for p in out), out)
+
+    def test_a_workflow_of_this_repository_cannot_name_another_repository(self):
+        r = row("d" * 40)
+        r["image_repository"] = "USAREUR-AF/goatstuff"
+        out = mod.problems({"components": {"portal": r}}, None, [], self.repo.git,
+                           lambda role, path: True, lambda path: path == ".github/workflows/portal.yml")
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("USAREUR-AF/goatstuff", out[0])
+
+    def test_a_need_on_an_image_built_in_another_repository_is_refused(self):
+        r = row("d" * 40)
+        r["image_repository"] = "USAREUR-AF/goatstuff"
+        out = self.problems({"portal": r}, [need(self.c["needed"])])
+        self.assertEqual(len(out), 1, out)
+        self.assertIn("USAREUR-AF/goatstuff", out[0])
+
     def test_a_third_party_row_needs_no_source_commit(self):
         base = {"components": {"x": {"var": "x_image", "fleet": "docker.io/x@sha256:" + "b" * 64}}}
         rows = {"x": {"var": "x_image", "fleet": "docker.io/x@sha256:" + "c" * 64}}

@@ -203,9 +203,11 @@ check as outside ADR 1318 (section 1).
 
 **`source_commit` on every pin of a built image.** `ops/ci/check-pin-source-commits.py` refuses a pin
 that names an `image_workflow` and pins an image (`fleet` not null) without a full 40-hex
-`source_commit`. Today it requires one only on a row that changes. For a pin whose `image_repository` is
-this repository, the commit must exist here. The check also refuses an `image_workflow` that is a file
-of this repository on a pin whose `image_repository` names another.
+`source_commit` (designed, PR-C3; built: it requires one on a row whose `fleet` changes). Built: a
+`source_commit` is 40 hex characters; for a pin whose `image_repository` is this repository the commit
+must exist here; `image_repository` is `<owner>/<name>`; and the check refuses an `image_workflow` that
+is a file of this repository on a pin whose `image_repository` names another, and a role's
+`image-needs.yml` entry on an image built in another repository, whose history this one does not have.
 
 Of the 35 pins that name an `image_workflow` on `main` (counted at `1ca71b72`):
 
@@ -229,7 +231,7 @@ pinned rows carry one.
 | PR-A | this design and ADR 1318 | `docs/design/sbom-and-provenance.md`, `docs/adr/1318-…`, `docs/adr/INDEX.md` | written |
 | PR-B | per-asset signature, provenance and SBOM in `_release-binary.yml`, with `cargo auditable` in its builds | `_release-binary.yml`, `goat-release.yml`, `goatbuilder-release.yml`, `.github/release-notes/goat.md`, `.github/release-notes/goatbuilder.md` | built |
 | PR-B2 | the SBOM step in the three release workflows that have provenance; `cargo auditable` in the grant-crypto SDK's Rust build | `wg-cp0-release.yml`, `goat-pod-api-release.yml`, `grant-crypto-sdk-release.yml` | designed |
-| Re-pin | `source_commit` on the 22 pins with a build record; `image_repository` on the 16 goatstuff-built pins (section 6) | `ops/pins/fleet-pins.yaml` | designed |
+| Re-pin | `source_commit` on the 22 pins with a build record; `image_repository` on the 16 goatstuff-built pins, and its rules in the check (section 6) | `ops/pins/fleet-pins.yaml`, `ops/ci/check-pin-source-commits.py`, `tests/test_pin_source_commits.py` | built |
 | PR-C1 | image attestations by digest in `_image-build.yml`'s `attest` job; BuildKit attestations off | `_image-build.yml`, its 17 callers' permissions | built |
 | PR-C2 | the same in the 7 workflows that build their own image, through the composite action `attest-image`, which `_image-build.yml` uses too | `.github/actions/attest-image/action.yml`, `_image-build.yml`, `mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips` workflows | built |
 | PR-C3 | the 4 pins without a build record re-pinned after their rebuild; the `source_commit` rule in `check-pin-source-commits.py` | `ops/pins/fleet-pins.yaml`, `ops/ci/check-pin-source-commits.py` | designed |

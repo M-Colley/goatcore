@@ -10,16 +10,22 @@ ops/ansible/roles/<role>/meta/image-needs.yml:
     what: one line saying what the role reads from the image
 
 Each first-party row of fleet-pins.yaml (a row with an image_workflow) names
-the commit its pinned image was built from, `source_commit`. This check
-refuses:
+the commit its pinned image was built from, `source_commit`, a commit of the
+row's `image_repository` (default USAREUR-AF/goatcore, this repository; a row
+of an image another repository builds names that repository, ADR 1318
+decision 7). This check refuses:
 
   - a need whose commit is not an ancestor of (or equal to) the row's
     source_commit: the pin predates what the role reads;
   - a row a need names, or a first-party row whose `fleet` value differs from
     the base's, without a source_commit;
-  - a source_commit or need commit that is not 40 hex characters or that the
-    repository does not have, a need on a component with no first-party row,
-    and a needed_by file the role does not have.
+  - a source_commit or need commit that is not 40 hex characters, or that
+    this repository does not have when it must (a need commit, and the
+    source_commit of a row built here), a need on a component with no
+    first-party row or on one built in another repository, and a needed_by
+    file the role does not have;
+  - an image_repository that is not <owner>/<name>, and a row naming another
+    repository whose image_workflow is a file of this one.
 
 The base is --base REF, or the merge base of HEAD and origin/main; with
 neither, the changed-row rule is skipped and said so. CI checks the
@@ -42,6 +48,8 @@ ROLES = "ops/ansible/roles"
 NEEDS = "meta/image-needs.yml"
 NEED_KEYS = {"component", "commit", "needed_by", "what"}
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
+OWNER_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")
+THIS_REPOSITORY = "USAREUR-AF/goatcore"
 
 
 class Git:
@@ -86,22 +94,40 @@ def first_party(row):
     return isinstance(row, dict) and bool(row.get("image_workflow"))
 
 
-def problems(pins, base_pins, needs, git, role_has_file):
+def image_repository(row):
+    return str(row.get("image_repository") or THIS_REPOSITORY)
+
+
+def built_here(row):
+    # GitHub owner and repository names are case-insensitive.
+    return image_repository(row).lower() == THIS_REPOSITORY.lower()
+
+
+def problems(pins, base_pins, needs, git, role_has_file, repo_has_file=lambda path: False):
     rows = pins.get("components") or {}
     base_rows = (base_pins or {}).get("components") or {}
     out = []
 
-    def commit_problem(c, where):
+    def commit_problem(c, where, here=True):
         if not HEX40.match(c):
             return f"{where}: {c!r} is not a full commit (40 lower-case hex characters)"
-        if not git.has(c):
+        if here and not git.has(c):
             return f"{where}: commit {c[:12]} is not in this repository's history (CI checks out with fetch-depth: 0)"
         return None
 
     for name, row in rows.items():
-        if not first_party(row) or "source_commit" not in row:
+        if not first_party(row):
             continue
-        p = commit_problem(str(row["source_commit"]), f"{PINS} {name}.source_commit")
+        repository = image_repository(row)
+        if not OWNER_NAME.match(repository):
+            out.append(f"{PINS} {name}.image_repository: {repository!r} is not <owner>/<name>")
+        elif not built_here(row) and repo_has_file(str(row["image_workflow"])):
+            out.append(f"{PINS} {name}: image_workflow {row['image_workflow']} is a file of this repository, "
+                       f"but image_repository names {repository}: a pin of an image built here leaves "
+                       f"image_repository out")
+        if "source_commit" not in row:
+            continue
+        p = commit_problem(str(row["source_commit"]), f"{PINS} {name}.source_commit", here=built_here(row))
         if p:
             out.append(p)
 
@@ -125,6 +151,10 @@ def problems(pins, base_pins, needs, git, role_has_file):
         row = rows.get(n["component"])
         if not first_party(row):
             out.append(f"{where}: component {n['component']!r} has no first-party row in {PINS}")
+            continue
+        if not built_here(row):
+            out.append(f"{where}: component {n['component']!r} is built in {image_repository(row)}, whose "
+                       f"history this repository does not have, so a need on it cannot be checked")
             continue
         src = str(row.get("source_commit") or "")
         if not src:
@@ -157,7 +187,8 @@ def main(argv):
         print(f"check-pin-source-commits: {e}")
         return 1
     found = problems(pins, base_pins, needs, git,
-                     lambda role, path: (REPO / ROLES / role / path).is_file())
+                     lambda role, path: (REPO / ROLES / role / path).is_file(),
+                     lambda path: (REPO / path).is_file())
     for p in found:
         print(f"check-pin-source-commits: {p}")
     if found:
