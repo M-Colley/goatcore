@@ -101,10 +101,11 @@ def git(repo, *args):
 
 
 def last_release(repo, prefix):
-    """The newest `<prefix>x.y.z` tag reachable from HEAD, or None."""
+    """The newest `<prefix>x.y.z` tag reachable from HEAD and not on HEAD itself
+    (so a tag push compares the new release with the one before it), or None."""
     rx = re.compile(re.escape(prefix) + r"(\d+)\.(\d+)\.(\d+)$")
     tags = []
-    for t in git(repo, "tag", "--merged", "HEAD", "--list", f"{prefix}*").split():
+    for t in git(repo, "tag", "--merged", "HEAD", "--no-contains", "HEAD", "--list", f"{prefix}*").split():
         m = rx.match(t)
         if m:
             tags.append((tuple(int(x) for x in m.groups()), t))
@@ -530,6 +531,9 @@ def self_test():
         g("commit", "-qm", "release")
         g("tag", "rel/v1.0.0")
         g("tag", "rel/v1.1.0-rc.1")
+        write(f"{d}/s/docs/two.json", json.dumps({"name": "def"}))
+        g("add", "-A")
+        g("commit", "-qm", "after the release")
         if check_contract(d, c)[0] != "ok":
             failures.append(f"unchanged schema: {check_contract(d, c)}")
         # The document at the release names kind 'binary'; drop it from the
@@ -556,13 +560,18 @@ def self_test():
         write(f"{d}/{WIDENINGS}", yaml.safe_dump({"widenings": [dict(rec, new="^[a-z0-9_]+$")]}))
         if check_contract(d, c)[0] != "break":
             failures.append("a record for a different new value accepted the change")
+        # On a tag push HEAD carries the new release's tag; the baseline is
+        # the release before it.
+        g("tag", "rel/v1.2.0")
+        if not check_contract(d, c)[1][0].endswith("rel/v1.0.0"):
+            failures.append(f"a release tag on HEAD was taken as the baseline: {check_contract(d, c)[1][0]}")
         c2 = dict(c, schema="s/absent.schema.json")
         if check_contract(d, c2)[0] != "new":
             failures.append("a schema absent at the release is not reported as new")
     for f in failures:
         print(f"self-test FAIL: {f}")
     if not failures:
-        print(f"self-test passed ({len(SELF_TEST_CASES) + len(PAIR_CASES)} rule cases, 7 repository cases)")
+        print(f"self-test passed ({len(SELF_TEST_CASES) + len(PAIR_CASES)} rule cases, 8 repository cases)")
     return 1 if failures else 0
 
 
