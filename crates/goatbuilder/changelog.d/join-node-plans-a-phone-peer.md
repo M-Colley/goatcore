@@ -13,4 +13,4 @@ reaches the phone over USB and phase 2 prepares and checks its VM, as for
 group `<site>_phone_peer_hosts`. The type declares no NetBird group yet, so a
 run is refused at its first phase (GB-430) until it does. `--class phone` is
 unchanged and is still the full core joiner. Design:
-`docs/design/phone-peer-profile.md`.
+`docs/design/phone-peer-profile.md` (#2873).
