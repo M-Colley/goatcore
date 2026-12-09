@@ -1,0 +1,716 @@
+diff --git a/pkg/apis/options/legacy_options.go b/pkg/apis/options/legacy_options.go
+index 4be8e32..3507aad 100644
+--- a/pkg/apis/options/legacy_options.go
++++ b/pkg/apis/options/legacy_options.go
+@@ -475,6 +475,9 @@ type LegacyServer struct {
+ 	TLSKeyFile           string   `flag:"tls-key-file" cfg:"tls_key_file"`
+ 	TLSMinVersion        string   `flag:"tls-min-version" cfg:"tls_min_version"`
+ 	TLSCipherSuites      []string `flag:"tls-cipher-suite" cfg:"tls_cipher_suites"`
++	// goat: mutual TLS on the HTTPS listener with SPIFFE certificates.
++	TLSClientCAFile    string   `flag:"tls-client-ca-file" cfg:"tls_client_ca_file"`
++	TLSClientSPIFFEIDs []string `flag:"tls-client-spiffe-id" cfg:"tls_client_spiffe_ids"`
+ }
+ 
+ func legacyServerFlagset() *pflag.FlagSet {
+@@ -490,6 +493,8 @@ func legacyServerFlagset() *pflag.FlagSet {
+ 	flagSet.String("tls-key-file", "", "path to private key file")
+ 	flagSet.String("tls-min-version", "", "minimal TLS version for HTTPS clients (either \"TLS1.2\" or \"TLS1.3\")")
+ 	flagSet.StringSlice("tls-cipher-suite", []string{}, "restricts TLS cipher suites to those listed (e.g. TLS_RSA_WITH_RC4_128_SHA) (may be given multiple times)")
++	flagSet.String("tls-client-ca-file", "", "require a client certificate on the HTTPS listener that chains to this SPIFFE trust bundle (with --tls-client-spiffe-id)")
++	flagSet.StringSlice("tls-client-spiffe-id", []string{}, "SPIFFE ID a client certificate on the HTTPS listener may carry (comma-separated or given multiple times; with --tls-client-ca-file)")
+ 
+ 	return flagSet
+ }
+@@ -633,7 +638,24 @@ func (l LegacyServer) convert() (Server, Server) {
+ 		BindAddress:       l.HTTPAddress,
+ 		SecureBindAddress: l.HTTPSAddress,
+ 	}
+-	if l.TLSKeyFile != "" || l.TLSCertFile != "" {
++	if l.TLSClientCAFile != "" || len(l.TLSClientSPIFFEIDs) != 0 {
++		// goat: mutual TLS on the listener. The HTTP listener keeps running
++		// beside it unless --http-address is "-", so that a front door can
++		// move to the mutual listener without a gap. The HTTP server checks
++		// the options when it starts.
++		appServer.TLS = &TLS{
++			Key: &SecretSource{
++				FromFile: l.TLSKeyFile,
++			},
++			Cert: &SecretSource{
++				FromFile: l.TLSCertFile,
++			},
++			MinVersion:      l.TLSMinVersion,
++			CipherSuites:    l.TLSCipherSuites,
++			ClientCAFile:    l.TLSClientCAFile,
++			ClientSPIFFEIDs: l.TLSClientSPIFFEIDs,
++		}
++	} else if l.TLSKeyFile != "" || l.TLSCertFile != "" {
+ 		appServer.TLS = &TLS{
+ 			Key: &SecretSource{
+ 				FromFile: l.TLSKeyFile,
+diff --git a/pkg/apis/options/server.go b/pkg/apis/options/server.go
+index f423ef2..e655097 100644
+--- a/pkg/apis/options/server.go
++++ b/pkg/apis/options/server.go
+@@ -37,4 +37,11 @@ type TLS struct {
+ 	// If not specified, the default Go safe cipher list is used.
+ 	// List of valid cipher suites can be found in the [crypto/tls documentation](https://pkg.go.dev/crypto/tls#pkg-constants).
+ 	CipherSuites []string
++
++	// goat: ClientCAFile and ClientSPIFFEIDs, set together, require a client
++	// certificate on the HTTPS listener: it must chain to the trust bundle in
++	// ClientCAFile and carry one of ClientSPIFFEIDs as its only URI SAN. The
++	// certificate, key and bundle are read again when their files change.
++	ClientCAFile    string
++	ClientSPIFFEIDs []string
+ }
+diff --git a/pkg/apis/options/spiffe_listener_test.go b/pkg/apis/options/spiffe_listener_test.go
+new file mode 100644
+index 0000000..abe4ed1
+--- /dev/null
++++ b/pkg/apis/options/spiffe_listener_test.go
+@@ -0,0 +1,23 @@
++package options
++
++import "testing"
++
++// goat: with the mutual-TLS listener options the HTTP listener keeps running
++// beside the HTTPS one; without them it stops, as upstream does.
++func TestListenerSPIFFELegacyKeepsTheHTTPListener(t *testing.T) {
++	l := LegacyServer{
++		HTTPAddress: "0.0.0.0:4180", HTTPSAddress: "0.0.0.0:4443",
++		TLSCertFile: "/svid/svid.pem", TLSKeyFile: "/svid/svid-key.pem",
++		TLSClientCAFile: "/svid/bundle.pem", TLSClientSPIFFEIDs: []string{"spiffe://example.org/traefik"},
++	}
++	app, _ := l.convert()
++	if app.BindAddress != "0.0.0.0:4180" || app.SecureBindAddress != "0.0.0.0:4443" || app.TLS == nil ||
++		app.TLS.ClientCAFile != "/svid/bundle.pem" || len(app.TLS.ClientSPIFFEIDs) != 1 ||
++		app.TLS.Cert.FromFile != "/svid/svid.pem" || app.TLS.Key.FromFile != "/svid/svid-key.pem" {
++		t.Fatalf("converted to %+v (TLS %+v)", app, app.TLS)
++	}
++	l.TLSClientCAFile, l.TLSClientSPIFFEIDs = "", nil
++	if app, _ = l.convert(); app.BindAddress != "" || app.TLS == nil {
++		t.Fatalf("without the client options the HTTP listener stops as upstream does; got %q", app.BindAddress)
++	}
++}
+diff --git a/pkg/http/server.go b/pkg/http/server.go
+index 4220367..a3eda43 100644
+--- a/pkg/http/server.go
++++ b/pkg/http/server.go
+@@ -106,7 +106,11 @@ func parseCipherSuites(names []string) ([]uint16, error) {
+ // The HTTPS server can be disabled by setting the SecureBindAddress to "-" or by
+ // leaving it empty.
+ func (s *server) setupTLSListener(opts Opts) error {
++	mutual := opts.TLS != nil && (opts.TLS.ClientCAFile != "" || len(opts.TLS.ClientSPIFFEIDs) != 0)
+ 	if opts.SecureBindAddress == "" || opts.SecureBindAddress == "-" {
++		if mutual {
++			return errors.New("--tls-client-ca-file and --tls-client-spiffe-id need --https-address")
++		}
+ 		// No HTTPS listener required
+ 		return nil
+ 	}
+@@ -132,11 +136,19 @@ func (s *server) setupTLSListener(opts Opts) error {
+ 	if opts.TLS == nil {
+ 		return errors.New("no TLS config provided")
+ 	}
+-	cert, err := getCertificate(opts.TLS)
+-	if err != nil {
+-		return fmt.Errorf("could not load certificate: %v", err)
++	var files *listenerFiles
++	if mutual {
++		var err error
++		if files, err = newListenerFiles(opts.TLS); err != nil {
++			return err
++		}
++	} else {
++		cert, err := getCertificate(opts.TLS)
++		if err != nil {
++			return fmt.Errorf("could not load certificate: %v", err)
++		}
++		config.Certificates = []tls.Certificate{cert}
+ 	}
+-	config.Certificates = []tls.Certificate{cert}
+ 
+ 	if len(opts.TLS.CipherSuites) > 0 {
+ 		cipherSuites, err := parseCipherSuites(opts.TLS.CipherSuites)
+@@ -157,6 +169,10 @@ func (s *server) setupTLSListener(opts Opts) error {
+ 		}
+ 	}
+ 
++	if files != nil {
++		files.configure(config)
++	}
++
+ 	listenAddr := getListenAddress(opts.SecureBindAddress)
+ 
+ 	listener, err := net.Listen("tcp", listenAddr)
+diff --git a/pkg/http/spiffe_listener.go b/pkg/http/spiffe_listener.go
+new file mode 100644
+index 0000000..3f52808
+--- /dev/null
++++ b/pkg/http/spiffe_listener.go
+@@ -0,0 +1,208 @@
++package http
++
++// goat: mutual TLS on the HTTPS listener with SPIFFE certificates. The
++// listener presents its X.509-SVID, requires a client certificate that chains
++// to the SPIRE trust bundle and carries one of the configured SPIFFE IDs, and
++// accepts SecP256r1MLKEM768, P-256 and P-384 only (goatcore ADR 1302
++// decisions 2 and 4, ADR 1305 decision 1).
++
++import (
++	"crypto/tls"
++	"crypto/x509"
++	"errors"
++	"fmt"
++	"net/url"
++	"os"
++	"strings"
++	"sync"
++
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
++)
++
++// listenerCurves are the key-exchange groups the mutual listener accepts:
++// SecP256r1MLKEM768, then P-256 and P-384 while clients still offer classical
++// groups. X25519MLKEM768 and X25519 are not accepted, so a client that offers
++// X25519MLKEM768 first and SecP256r1MLKEM768 after it ends on
++// SecP256r1MLKEM768.
++var listenerCurves = []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256, tls.CurveP384}
++
++// listenerFiles reads the SVID, its key and the bundle from the files the
++// SPIRE helper writes, and reads them again whenever a file's size or
++// modification time changes. A pair that does not load (the helper mid-write)
++// leaves the previous one in use until the next handshake tries again. A
++// failed read is logged once per file version and error, not per handshake.
++type listenerFiles struct {
++	certFile, keyFile, bundleFile string
++	ids                           map[string]bool
++
++	mu          sync.Mutex
++	certStamp   string
++	cert        *tls.Certificate
++	bundleStamp string
++	roots       *x509.CertPool
++
++	certLogged, bundleLogged string
++}
++
++// logOnce logs a failed read when its file version or error differs from the
++// one logged last, and forgets it once a read succeeds.
++func logOnce(last *string, stamp string, err error, format string, v ...interface{}) {
++	if err == nil {
++		*last = ""
++		return
++	}
++	if key := stamp + "|" + err.Error(); key != *last {
++		*last = key
++		logger.Errorf(format, append(v, err)...)
++	}
++}
++
++// newListenerFiles checks the mutual-TLS options and loads the files once, so
++// that the listener refuses to start on options or files it could not use.
++func newListenerFiles(t *options.TLS) (*listenerFiles, error) {
++	if t.ClientCAFile == "" || len(t.ClientSPIFFEIDs) == 0 {
++		return nil, errors.New("--tls-client-ca-file and --tls-client-spiffe-id must be set together or not at all")
++	}
++	if t.Cert == nil || t.Key == nil || t.Cert.FromFile == "" || t.Key.FromFile == "" {
++		return nil, errors.New("--tls-client-ca-file needs --tls-cert-file and --tls-key-file")
++	}
++	if t.MinVersion != "" && t.MinVersion != "TLS1.3" {
++		return nil, fmt.Errorf("--tls-client-ca-file takes TLS 1.3 only, not --tls-min-version %q", t.MinVersion)
++	}
++	ids := map[string]bool{}
++	for _, entry := range t.ClientSPIFFEIDs {
++		// The environment gives the list as one comma-separated value.
++		for _, id := range strings.Split(entry, ",") {
++			id = strings.TrimSpace(id)
++			if id == "" {
++				continue
++			}
++			canonical, err := spiffeID(id)
++			if err != nil {
++				return nil, err
++			}
++			ids[canonical] = true
++		}
++	}
++	if len(ids) == 0 {
++		return nil, errors.New("--tls-client-spiffe-id names no SPIFFE ID")
++	}
++	f := &listenerFiles{
++		certFile:   t.Cert.FromFile,
++		keyFile:    t.Key.FromFile,
++		bundleFile: t.ClientCAFile,
++		ids:        ids,
++	}
++	if _, err := f.serverCertificate(nil); err != nil {
++		return nil, err
++	}
++	if _, err := f.trustBundle(); err != nil {
++		return nil, err
++	}
++	return f, nil
++}
++
++// spiffeID checks that id is a workload SPIFFE ID, spiffe://<trust domain>/<path>,
++// and returns it in the form a certificate's URI SAN is compared in.
++func spiffeID(id string) (string, error) {
++	u, err := url.Parse(id)
++	if err != nil || u.Scheme != "spiffe" || u.Host == "" || u.Port() != "" || u.User != nil ||
++		u.Path == "" || u.Path == "/" || u.RawQuery != "" || u.Fragment != "" {
++		return "", fmt.Errorf("--tls-client-spiffe-id %q is not a SPIFFE ID of the form spiffe://<trust domain>/<path>", id)
++	}
++	return u.String(), nil
++}
++
++// configure turns the listener's TLS configuration into the mutual one. It
++// runs after the upstream options are applied, so it overrides them.
++func (f *listenerFiles) configure(c *tls.Config) {
++	// SecP256r1MLKEM768 exists only in TLS 1.3.
++	c.MinVersion = tls.VersionTLS13
++	c.CurvePreferences = listenerCurves
++	c.Certificates = nil
++	c.GetCertificate = f.serverCertificate
++	// A handshake without a client certificate fails. The chain is checked in
++	// VerifyConnection against the bundle as it is at that handshake, so a
++	// rotated bundle needs no restart.
++	c.ClientAuth = tls.RequireAnyClientCert
++	c.VerifyConnection = f.verifyConnection
++}
++
++func listenerFileStamp(paths ...string) (string, error) {
++	s := ""
++	for _, p := range paths {
++		fi, err := os.Stat(p)
++		if err != nil {
++			return "", err
++		}
++		s += fmt.Sprintf("%s:%d:%d;", p, fi.Size(), fi.ModTime().UnixNano())
++	}
++	return s, nil
++}
++
++func (f *listenerFiles) serverCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	stamp, err := listenerFileStamp(f.certFile, f.keyFile)
++	if err == nil && stamp != f.certStamp {
++		var pair tls.Certificate
++		if pair, err = tls.LoadX509KeyPair(f.certFile, f.keyFile); err == nil {
++			f.cert, f.certStamp = &pair, stamp
++		}
++	}
++	if f.cert == nil {
++		return nil, fmt.Errorf("listener certificate %s: %w", f.certFile, err)
++	}
++	logOnce(&f.certLogged, stamp, err, "listener certificate %s: %v; presenting the one loaded before", f.certFile)
++	return f.cert, nil
++}
++
++func (f *listenerFiles) trustBundle() (*x509.CertPool, error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	stamp, err := listenerFileStamp(f.bundleFile)
++	if err == nil && stamp != f.bundleStamp {
++		var pem []byte
++		if pem, err = os.ReadFile(f.bundleFile); err == nil {
++			pool := x509.NewCertPool()
++			if pool.AppendCertsFromPEM(pem) {
++				f.roots, f.bundleStamp = pool, stamp
++			} else {
++				err = errors.New("no certificate in the file")
++			}
++		}
++	}
++	if f.roots == nil {
++		return nil, fmt.Errorf("listener client trust bundle %s: %w", f.bundleFile, err)
++	}
++	logOnce(&f.bundleLogged, stamp, err, "listener client trust bundle %s: %v; using the one loaded before", f.bundleFile)
++	return f.roots, nil
++}
++
++func (f *listenerFiles) verifyConnection(cs tls.ConnectionState) error {
++	if len(cs.PeerCertificates) == 0 {
++		return errors.New("client presented no certificate")
++	}
++	roots, err := f.trustBundle()
++	if err != nil {
++		return err
++	}
++	leaf := cs.PeerCertificates[0]
++	intermediates := x509.NewCertPool()
++	for _, c := range cs.PeerCertificates[1:] {
++		intermediates.AddCert(c)
++	}
++	if _, err := leaf.Verify(x509.VerifyOptions{
++		Roots:         roots,
++		Intermediates: intermediates,
++		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
++	}); err != nil {
++		return fmt.Errorf("client certificate does not chain to %s: %w", f.bundleFile, err)
++	}
++	// An X.509-SVID carries exactly one URI SAN, the SPIFFE ID.
++	if len(leaf.URIs) != 1 || !f.ids[leaf.URIs[0].String()] {
++		return fmt.Errorf("client certificate names %v, not one of the admitted SPIFFE IDs", leaf.URIs)
++	}
++	return nil
++}
+diff --git a/pkg/http/spiffe_listener_test.go b/pkg/http/spiffe_listener_test.go
+new file mode 100644
+index 0000000..51dc4b2
+--- /dev/null
++++ b/pkg/http/spiffe_listener_test.go
+@@ -0,0 +1,351 @@
++package http
++
++import (
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"crypto/tls"
++	"crypto/x509"
++	"crypto/x509/pkix"
++	"encoding/pem"
++	"math/big"
++	"net"
++	"net/http"
++	"net/url"
++	"os"
++	"path/filepath"
++	"strings"
++	"testing"
++	"time"
++
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
++)
++
++const (
++	listenerTestTD      = "spiffe://example.org"
++	listenerTestFront   = listenerTestTD + "/traefik"
++	listenerTestSecond  = listenerTestTD + "/traefik-b"
++	listenerTestServer  = listenerTestTD + "/oauth2-proxy-probe"
++	listenerTestUnknown = listenerTestTD + "/someone-else"
++)
++
++type listenerTestCA struct {
++	cert *x509.Certificate
++	key  *ecdsa.PrivateKey
++	pem  []byte
++}
++
++func newListenerTestCA(t *testing.T, name string) *listenerTestCA {
++	t.Helper()
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	if err != nil {
++		t.Fatal(err)
++	}
++	tmpl := &x509.Certificate{
++		SerialNumber:          big.NewInt(1),
++		Subject:               pkix.Name{Organization: []string{name}},
++		NotBefore:             time.Now().Add(-time.Minute),
++		NotAfter:              time.Now().Add(time.Hour),
++		IsCA:                  true,
++		BasicConstraintsValid: true,
++		KeyUsage:              x509.KeyUsageCertSign,
++	}
++	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
++	if err != nil {
++		t.Fatal(err)
++	}
++	cert, _ := x509.ParseCertificate(der)
++	return &listenerTestCA{cert: cert, key: key, pem: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}
++}
++
++// svid returns a certificate and key in PEM for id, signed by the CA; tweak
++// changes the template before signing.
++func (ca *listenerTestCA) svid(t *testing.T, id string, serial int64, tweak ...func(*x509.Certificate)) ([]byte, []byte) {
++	t.Helper()
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	if err != nil {
++		t.Fatal(err)
++	}
++	u, _ := url.Parse(id)
++	tmpl := &x509.Certificate{
++		SerialNumber: big.NewInt(serial),
++		Subject:      pkix.Name{Organization: []string{"SPIRE"}},
++		NotBefore:    time.Now().Add(-time.Minute),
++		NotAfter:     time.Now().Add(time.Hour),
++		URIs:         []*url.URL{u},
++		KeyUsage:     x509.KeyUsageDigitalSignature,
++		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
++	}
++	for _, f := range tweak {
++		f(tmpl)
++	}
++	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
++	if err != nil {
++		t.Fatal(err)
++	}
++	kder, err := x509.MarshalECPrivateKey(key)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
++		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder})
++}
++
++// writeFile replaces path in place with a later modification time, as the
++// SPIRE helper does on rotation.
++func writeListenerTestFile(t *testing.T, path string, data []byte) {
++	t.Helper()
++	if err := os.WriteFile(path, data, 0o600); err != nil {
++		t.Fatal(err)
++	}
++	later := time.Now().Add(2 * time.Second)
++	if err := os.Chtimes(path, later, later); err != nil {
++		t.Fatal(err)
++	}
++}
++
++type listenerTestEnv struct {
++	dir                       string
++	ca                        *listenerTestCA
++	certFile, keyFile, bundle string
++	addr                      string
++}
++
++func (e *listenerTestEnv) tlsOpts(ids ...string) *options.TLS {
++	return &options.TLS{
++		Cert:            &options.SecretSource{FromFile: e.certFile},
++		Key:             &options.SecretSource{FromFile: e.keyFile},
++		ClientCAFile:    e.bundle,
++		ClientSPIFFEIDs: ids,
++	}
++}
++
++func newListenerTestEnv(t *testing.T) *listenerTestEnv {
++	t.Helper()
++	e := &listenerTestEnv{dir: t.TempDir(), ca: newListenerTestCA(t, "spiffe-ca")}
++	e.certFile = filepath.Join(e.dir, "svid.pem")
++	e.keyFile = filepath.Join(e.dir, "svid-key.pem")
++	e.bundle = filepath.Join(e.dir, "bundle.pem")
++	c, k := e.ca.svid(t, listenerTestServer, 1)
++	writeListenerTestFile(t, e.certFile, c)
++	writeListenerTestFile(t, e.keyFile, k)
++	writeListenerTestFile(t, e.bundle, e.ca.pem)
++	return e
++}
++
++// serve starts the listener the way NewServer does and serves 200 on it.
++func (e *listenerTestEnv) serve(t *testing.T, tlsOpts *options.TLS) {
++	t.Helper()
++	s := &server{handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })}
++	if err := s.setupTLSListener(Opts{SecureBindAddress: "127.0.0.1:0", TLS: tlsOpts}); err != nil {
++		t.Fatalf("setupTLSListener: %v", err)
++	}
++	e.addr = s.tlsListener.Addr().String()
++	srv := &http.Server{Handler: s.handler, ReadHeaderTimeout: time.Second}
++	go func() { _ = srv.Serve(s.tlsListener) }()
++	t.Cleanup(func() { _ = srv.Close() })
++}
++
++type listenerTestResult struct {
++	err          error
++	version      uint16
++	curve        tls.CurveID
++	serverSerial int64
++	status       int
++}
++
++// dial connects with a client certificate (nil for none) and the given
++// groups, and sends one request when the handshake succeeds.
++func (e *listenerTestEnv) dial(t *testing.T, cert *tls.Certificate, curves []tls.CurveID, tweak ...func(*tls.Config)) listenerTestResult {
++	t.Helper()
++	roots := x509.NewCertPool()
++	roots.AppendCertsFromPEM(e.ca.pem)
++	cfg := &tls.Config{
++		MinVersion:       tls.VersionTLS13,
++		CurvePreferences: curves,
++		// The listener's SVID carries no DNS name; the test checks its chain.
++		InsecureSkipVerify: true, // #nosec G402
++		VerifyConnection: func(cs tls.ConnectionState) error {
++			_, err := cs.PeerCertificates[0].Verify(x509.VerifyOptions{Roots: roots})
++			return err
++		},
++	}
++	if cert != nil {
++		cfg.Certificates = []tls.Certificate{*cert}
++	}
++	for _, f := range tweak {
++		f(cfg)
++	}
++	conn, err := tls.DialWithDialer(&net.Dialer{Timeout: 5 * time.Second}, "tcp", e.addr, cfg)
++	if err != nil {
++		return listenerTestResult{err: err}
++	}
++	defer conn.Close()
++	// In TLS 1.3 the server sends its verdict on the client certificate
++	// after the client's Finished, so a refusal shows on the first read.
++	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
++	if _, err := conn.Write([]byte("GET / HTTP/1.1\r\nHost: probe\r\nConnection: close\r\n\r\n")); err != nil {
++		return listenerTestResult{err: err}
++	}
++	buf := make([]byte, 64)
++	n, err := conn.Read(buf)
++	if err != nil {
++		return listenerTestResult{err: err}
++	}
++	cs := conn.ConnectionState()
++	status := 0
++	if strings.HasPrefix(string(buf[:n]), "HTTP/1.1 200") {
++		status = 200
++	}
++	return listenerTestResult{version: cs.Version, curve: cs.CurveID,
++		serverSerial: cs.PeerCertificates[0].SerialNumber.Int64(), status: status}
++}
++
++func (e *listenerTestEnv) client(t *testing.T, ca *listenerTestCA, id string, tweak ...func(*x509.Certificate)) *tls.Certificate {
++	t.Helper()
++	c, k := ca.svid(t, id, 50, tweak...)
++	pair, err := tls.X509KeyPair(c, k)
++	if err != nil {
++		t.Fatal(err)
++	}
++	return &pair
++}
++
++// Traefik's Go client offers X25519MLKEM768 first and SecP256r1MLKEM768 after
++// it; the listener does not accept the first, so it ends on the second.
++var traefikOffer = []tls.CurveID{tls.X25519MLKEM768, tls.SecP256r1MLKEM768, tls.X25519, tls.CurveP256}
++
++func TestListenerSPIFFEAdmitsAListedClient(t *testing.T) {
++	e := newListenerTestEnv(t)
++	e.serve(t, e.tlsOpts(listenerTestFront+", "+listenerTestSecond))
++	for _, id := range []string{listenerTestFront, listenerTestSecond} {
++		r := e.dial(t, e.client(t, e.ca, id), traefikOffer)
++		if r.err != nil || r.status != 200 {
++			t.Fatalf("%s: err %v, status %d", id, r.err, r.status)
++		}
++		if r.version != tls.VersionTLS13 || r.curve != tls.SecP256r1MLKEM768 {
++			t.Fatalf("%s: version %x, group %v; want TLS 1.3 and SecP256r1MLKEM768", id, r.version, r.curve)
++		}
++	}
++}
++
++func TestListenerSPIFFERefuses(t *testing.T) {
++	e := newListenerTestEnv(t)
++	e.serve(t, e.tlsOpts(listenerTestFront))
++	other := newListenerTestCA(t, "other-ca")
++	cases := []struct {
++		name   string
++		cert   *tls.Certificate
++		curves []tls.CurveID
++		tweak  func(*tls.Config)
++	}{
++		{"no client certificate", nil, traefikOffer, nil},
++		{"another SPIFFE ID", e.client(t, e.ca, listenerTestUnknown), traefikOffer, nil},
++		{"a certificate from another CA", e.client(t, other, listenerTestFront), traefikOffer, nil},
++		// The listed ID first, so a check of the first URI SAN alone admits it.
++		{"two URI SANs, the first listed", e.client(t, e.ca, listenerTestFront, func(c *x509.Certificate) {
++			u, _ := url.Parse(listenerTestUnknown)
++			c.URIs = append(c.URIs, u)
++		}), traefikOffer, nil},
++		{"server authentication only", e.client(t, e.ca, listenerTestFront, func(c *x509.Certificate) {
++			c.ExtKeyUsage = []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth}
++		}), traefikOffer, nil},
++		{"X25519MLKEM768 alone", e.client(t, e.ca, listenerTestFront), []tls.CurveID{tls.X25519MLKEM768}, nil},
++		{"TLS 1.2", e.client(t, e.ca, listenerTestFront), []tls.CurveID{tls.CurveP256},
++			func(c *tls.Config) { c.MinVersion, c.MaxVersion = tls.VersionTLS12, tls.VersionTLS12 }},
++	}
++	for _, c := range cases {
++		var tweaks []func(*tls.Config)
++		if c.tweak != nil {
++			tweaks = append(tweaks, c.tweak)
++		}
++		if r := e.dial(t, c.cert, c.curves, tweaks...); r.err == nil {
++			t.Errorf("%s: admitted (status %d, group %v)", c.name, r.status, r.curve)
++		} else if c.cert == nil && !strings.Contains(r.err.Error(), "certificate required") {
++			// TLS alert 116: the handshake itself requires the certificate.
++			t.Errorf("%s: refused with %v, want the certificate_required alert", c.name, r.err)
++		}
++	}
++}
++
++func TestListenerSPIFFEReadsRotatedFiles(t *testing.T) {
++	e := newListenerTestEnv(t)
++	e.serve(t, e.tlsOpts(listenerTestFront))
++	front := e.client(t, e.ca, listenerTestFront)
++	if r := e.dial(t, front, traefikOffer); r.err != nil || r.serverSerial != 1 {
++		t.Fatalf("before rotation: err %v, server serial %d", r.err, r.serverSerial)
++	}
++	c, k := e.ca.svid(t, listenerTestServer, 2)
++	writeListenerTestFile(t, e.keyFile, k)
++	writeListenerTestFile(t, e.certFile, c)
++	if r := e.dial(t, front, traefikOffer); r.err != nil || r.serverSerial != 2 {
++		t.Fatalf("after rewriting the listener SVID: err %v, server serial %d, want 2", r.err, r.serverSerial)
++	}
++	// A new bundle: a client from the new CA is admitted, one from the old is not.
++	next := newListenerTestCA(t, "spiffe-ca-next")
++	writeListenerTestFile(t, e.bundle, next.pem)
++	if r := e.dial(t, e.client(t, next, listenerTestFront), traefikOffer); r.err != nil {
++		t.Fatalf("a client from the rewritten bundle: %v", r.err)
++	}
++	if r := e.dial(t, front, traefikOffer); r.err == nil {
++		t.Fatal("a client from the bundle before the rewrite was still admitted")
++	}
++}
++
++func TestListenerSPIFFELogsABrokenFileOnce(t *testing.T) {
++	e := newListenerTestEnv(t)
++	e.serve(t, e.tlsOpts(listenerTestFront))
++	var log strings.Builder
++	logger.SetErrOutput(&log)
++	t.Cleanup(func() { logger.SetErrOutput(os.Stderr) })
++	front := e.client(t, e.ca, listenerTestFront)
++	writeListenerTestFile(t, e.bundle, []byte("not a certificate"))
++	for i := 0; i < 3; i++ {
++		if r := e.dial(t, front, traefikOffer); r.err != nil {
++			t.Fatalf("dial %d with the bundle loaded before: %v", i, r.err)
++		}
++	}
++	if n := strings.Count(log.String(), "listener client trust bundle"); n != 1 {
++		t.Fatalf("broken bundle logged %d times over 3 handshakes, want 1:\n%s", n, log.String())
++	}
++	// A further broken rewrite (another size) is a new file version: one more line.
++	writeListenerTestFile(t, e.bundle, []byte("still not a certificate"))
++	if r := e.dial(t, front, traefikOffer); r.err != nil {
++		t.Fatal(r.err)
++	}
++	if n := strings.Count(log.String(), "listener client trust bundle"); n != 2 {
++		t.Fatalf("after a second broken rewrite: %d lines, want 2:\n%s", n, log.String())
++	}
++}
++
++func TestListenerSPIFFERefusesToStart(t *testing.T) {
++	e := newListenerTestEnv(t)
++	cases := map[string]Opts{
++		"bundle without IDs":   {SecureBindAddress: "127.0.0.1:0", TLS: e.tlsOpts()},
++		"IDs without a bundle": {SecureBindAddress: "127.0.0.1:0", TLS: &options.TLS{Cert: e.tlsOpts().Cert, Key: e.tlsOpts().Key, ClientSPIFFEIDs: []string{listenerTestFront}}},
++		"no HTTPS address":     {SecureBindAddress: "-", TLS: e.tlsOpts(listenerTestFront)},
++		"not a SPIFFE ID":      {SecureBindAddress: "127.0.0.1:0", TLS: e.tlsOpts("https://example.org/traefik")},
++		"trust domain alone":   {SecureBindAddress: "127.0.0.1:0", TLS: e.tlsOpts(listenerTestTD)},
++		"TLS 1.2 minimum":      {SecureBindAddress: "127.0.0.1:0", TLS: func() *options.TLS { o := e.tlsOpts(listenerTestFront); o.MinVersion = "TLS1.2"; return o }()},
++		"certificate as value": {SecureBindAddress: "127.0.0.1:0", TLS: func() *options.TLS {
++			o := e.tlsOpts(listenerTestFront)
++			o.Cert = &options.SecretSource{Value: []byte("x")}
++			return o
++		}()},
++		"bundle file missing": {SecureBindAddress: "127.0.0.1:0", TLS: func() *options.TLS {
++			o := e.tlsOpts(listenerTestFront)
++			o.ClientCAFile = filepath.Join(e.dir, "none.pem")
++			return o
++		}()},
++	}
++	for name, opts := range cases {
++		s := &server{}
++		if err := s.setupTLSListener(opts); err == nil {
++			if s.tlsListener != nil {
++				_ = s.tlsListener.Close()
++			}
++			t.Errorf("%s: the listener started", name)
++		}
++	}
++}

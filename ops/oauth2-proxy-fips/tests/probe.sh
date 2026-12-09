@@ -49,9 +49,20 @@
 #      from another CA, are refused (502); a client SVID rewritten in place is
 #      presented on the next request; and the image refuses to start with only
 #      some of the four options.
-#
-# oauth2-proxy v7.6.0 cannot require a client certificate on its listener;
-# the mutual half of the hop into it, and its hop to the upstream, are row 7.
+#   8. Mutual TLS on the listener (listener-mtls.patch; row 7, ADR 1305
+#      decision 1). The image serves its HTTPS listener with its own SVID and
+#      the two client options, the SPIFFE IDs given as one comma-separated
+#      environment value. A FIPS client standing in for Traefik's SPIFFE
+#      serversTransport (tests/listenerclient, GODEBUG=fips140=only) is
+#      admitted with either listed ID and ends on SecP256r1MLKEM768 from
+#      Traefik's offer (X25519MLKEM768 first). Refused: TLS 1.3 and TLS 1.2
+#      ChaCha20, TLS 1.2 with an approved suite, X25519 alone, X25519MLKEM768
+#      alone, no client certificate, another SPIFFE ID, a certificate from
+#      another CA, a listed ID with a second URI SAN, a certificate for server
+#      authentication only. A listener SVID rewritten in place is served on the next
+#      handshake. The HTTP listener answers beside it, and is off with
+#      --http-address=-. The image refuses to start with one of the two
+#      options alone.
 #
 # Needs: docker, openssl, curl, python3. Runs on bash 3.2.
 set -euo pipefail
@@ -71,9 +82,15 @@ OP="${OAUTH2_PROXY_PORT:-24680}"
 OP_PREV="${OAUTH2_PROXY_PREV_PORT:-24681}"
 IP="${ISSUER_PORT:-24682}"
 OP_MTLS="${OAUTH2_PROXY_MTLS_PORT:-24683}"
+OP_LIS="${OAUTH2_PROXY_LISTENER_PORT:-24684}"
+OP_LIS_PLAIN="${OAUTH2_PROXY_LISTENER_PLAIN_PORT:-24685}"
+OP_LIS_ONLY_PLAIN="${OAUTH2_PROXY_LISTENER_ONLY_PLAIN_PORT:-24686}"
 TD="example.org"
 CLIENT_SPIFFE_ID="spiffe://$TD/oauth2-proxy-ext-probe"
 UPSTREAM_SPIFFE_ID="spiffe://$TD/door-admit-probe"
+LISTENER_SPIFFE_ID="spiffe://$TD/oauth2-proxy-probe"
+FRONT_ID="spiffe://$TD/traefik"
+FRONT_ID_B="spiffe://$TD/traefik-b"
 EMAIL="probe@example.org"
 CLIENT_ID="oauth2-proxy-probe"
 
@@ -89,12 +106,13 @@ die() { printf 'FATAL %s\n' "$*"; exit 1; }
 cleanup() {
     rc=$?
     if [ "$rc" -ne 0 ] || [ "$FAILS" -ne 0 ]; then
-        for c in oauth2-proxy issuer mtls door-admit; do
+        for c in oauth2-proxy issuer mtls door-admit listener listener-only; do
             echo "--- last log lines: $c"
             docker logs --tail 40 "$TAG-$c" 2>&1 || true
         done
     fi
-    docker rm -f "$TAG-oauth2-proxy" "$TAG-prev" "$TAG-issuer" "$TAG-mtls" "$TAG-door-admit" >/dev/null 2>&1 || true
+    docker rm -f "$TAG-oauth2-proxy" "$TAG-prev" "$TAG-issuer" "$TAG-mtls" "$TAG-door-admit" \
+        "$TAG-listener" "$TAG-listener-only" >/dev/null 2>&1 || true
     docker network rm "$NET" >/dev/null 2>&1 || true
     rm -rf "$WORK"
 }
@@ -121,10 +139,11 @@ svid_ca() { # <name>
     openssl ecparam -name prime256v1 -genkey -noout -out "$1.key" 2>/dev/null
     openssl req -x509 -new -key "$1.key" -sha256 -days 1 -subj "/O=$1" -out "$1.pem" 2>/dev/null
 }
-svid() { # <ca> <spiffe id> <serial> <out prefix>
+svid() { # <ca> <spiffe id> <serial> <out prefix> [<more SANs> [<extended key usage>]]
     openssl ecparam -name prime256v1 -genkey -noout -out "$4_key.pem" 2>/dev/null
     openssl req -new -key "$4_key.pem" -subj "/O=SPIRE" -out "$4.csr" 2>/dev/null
-    printf 'subjectAltName=URI:%s\nextendedKeyUsage=serverAuth,clientAuth\nkeyUsage=digitalSignature\n' "$2" > "$4.ext"
+    printf 'subjectAltName=URI:%s%s\nextendedKeyUsage=%s\nkeyUsage=digitalSignature\n' \
+        "$2" "${5:+,$5}" "${6:-serverAuth,clientAuth}" > "$4.ext"
     openssl x509 -req -in "$4.csr" -CA "$1.pem" -CAkey "$1.key" -set_serial "$3" -days 1 -sha256 \
         -extfile "$4.ext" -out "$4.pem" 2>/dev/null
     rm -f "$4.csr" "$4.ext"
@@ -136,6 +155,15 @@ svid spiffe-ca "$CLIENT_SPIFFE_ID" 1 svid/svid
 svid spiffe-ca "$UPSTREAM_SPIFFE_ID" 100 etc/door-admit
 svid spiffe-ca "spiffe://$TD/someone-else" 101 etc/someone-else
 svid other-ca "$UPSTREAM_SPIFFE_ID" 102 etc/other-ca-door-admit
+# Section 8: the listener's SVID and the front door's client certificates.
+svid spiffe-ca "$LISTENER_SPIFFE_ID" 200 svid/listener
+svid spiffe-ca "$FRONT_ID" 300 etc/front
+svid spiffe-ca "$FRONT_ID_B" 301 etc/front-b
+svid spiffe-ca "spiffe://$TD/someone-else" 302 etc/front-someone-else
+svid other-ca "$FRONT_ID" 303 etc/front-other-ca
+# A listed ID first and a second URI SAN after it; an SVID carries one.
+svid spiffe-ca "$FRONT_ID" 304 etc/front-two-uris "URI:spiffe://$TD/someone-else"
+svid spiffe-ca "$FRONT_ID" 305 etc/front-server-auth "" serverAuth
 cp spiffe-ca.pem etc/spiffe-ca.pem
 # oauth2-proxy sends the file's bytes as they are, a trailing newline included.
 openssl rand -hex 24 | tr -d '\n' > etc/client-secret
@@ -145,11 +173,11 @@ chmod 0644 etc/* svid/*
 # --- the FIPS client and the issuer, built once in the Go image -------------
 docker run --rm --user "$(id -u):$(id -g)" \
     -v "$TLSGROUP_SRC:/src/tlsgroup:ro" -v "$HERE/oidcissuer:/src/oidcissuer:ro" \
-    -v "$HERE/mtlsupstream:/src/mtlsupstream:ro" -v "$WORK/bin:/out" \
+    -v "$HERE/mtlsupstream:/src/mtlsupstream:ro" -v "$HERE/listenerclient:/src/listenerclient:ro" -v "$WORK/bin:/out" \
     -e HOME=/tmp -e GOCACHE=/tmp/gocache -e GOFIPS140="$MODULE" -e GOTOOLCHAIN=local -e CGO_ENABLED=0 \
     "$GO_IMAGE" sh -c '
         set -e
-        for p in tlsgroup oidcissuer mtlsupstream; do
+        for p in tlsgroup oidcissuer mtlsupstream listenerclient; do
             go build -trimpath -o "/out/$p" "/src/$p/main.go"
             go version -m "/out/$p" | grep -q "GOFIPS140=$GOFIPS140"
         done' || die "could not build the FIPS client and issuer with GOFIPS140=$MODULE"
@@ -423,8 +451,172 @@ else
     fail "with only --upstream-spiffe-id the image exited $rc without naming the missing options ($(printf '%s' "$out" | tail -3 | tr '\n' ' ' | head -c 200))"
 fi
 
+# --- 8. mutual TLS on the listener -----------------------------------------
+LIS_FLAGS=(--provider=oidc --oidc-issuer-url="https://issuer:${IP}" --provider-ca-file=/etc/probe/ca.pem
+           --client-id="$CLIENT_ID" --client-secret-file=/etc/probe/client-secret
+           --redirect-url="https://oauth2-proxy-listener/oauth2/callback" --email-domain='*' --upstream=static://200
+           --https-address=0.0.0.0:8443 --tls-cert-file=/run/spiffe/listener.pem
+           --tls-key-file=/run/spiffe/listener_key.pem --tls-client-ca-file=/run/spiffe/bundle.pem)
+lis_run() { # <container> <alias> <plain host port> <--http-address value> [<TLS host port>]
+    tls_port=()
+    [ -n "${5:-}" ] && tls_port=(-p "127.0.0.1:${5}:8443")
+    docker run -d --name "$1" --network "$NET" --network-alias "$2" \
+        -p "127.0.0.1:${3}:4180" ${tls_port[@]+"${tls_port[@]}"} -v "$WORK/etc:/etc/probe:ro" -v "$WORK/svid:/run/spiffe:ro" \
+        -e OAUTH2_PROXY_COOKIE_SECRET -e OAUTH2_PROXY_TLS_CLIENT_SPIFFE_IDS="$FRONT_ID,$FRONT_ID_B" \
+        "$IMAGE" --http-address="$4" "${LIS_FLAGS[@]}" >/dev/null
+}
+front() { # <alias> <groups> [<listenerclient flags>...]; prints the client's one line
+    a="$1"; g="$2"; shift 2
+    docker run --rm --network "$NET" -v "$WORK:/w:ro" -e GODEBUG=fips140=only "$GO_IMAGE" \
+        /w/bin/listenerclient -bundle /w/svid/bundle.pem -server-id "$LISTENER_SPIFFE_ID" -groups "$g" \
+        ${1+"$@"} "$a:8443" 2>&1 | tail -1 || true
+}
+FRONT_CERT=(-cert /w/etc/front.pem -key /w/etc/front_key.pem)
+TRAEFIK_OFFER="X25519MLKEM768,SecP256r1MLKEM768,X25519,CurveP256"
+lis_run "$TAG-listener" oauth2-proxy-listener "$OP_LIS_PLAIN" 0.0.0.0:4180 "$OP_LIS"
+lis_up=0
+i=0
+while [ "$i" -lt 30 ]; do
+    case "$(front oauth2-proxy-listener "$TRAEFIK_OFFER" "${FRONT_CERT[@]}")" in ok*) lis_up=1; break ;; esac
+    i=$((i + 1)); sleep 1
+done
+if [ "$lis_up" = 1 ]; then
+    out="$(front oauth2-proxy-listener "$TRAEFIK_OFFER" "${FRONT_CERT[@]}")"
+    case "$out" in
+        "ok version=TLS 1.3 group=SecP256r1MLKEM768 serial=200 status=200")
+            pass "approved: $FRONT_ID admitted on TLS 1.3, listener SVID $LISTENER_SPIFFE_ID verified, /ping 200 ($out)" ;;
+        *) fail "approved: $FRONT_ID was not admitted as expected ($out)" ;;
+    esac
+    out="$(front oauth2-proxy-listener "$TRAEFIK_OFFER" -cert /w/etc/front-b.pem -key /w/etc/front-b_key.pem)"
+    case "$out" in
+        ok*status=200) pass "approved: the second ID of the comma-separated environment list, $FRONT_ID_B, admitted ($out)" ;;
+        *) fail "approved: $FRONT_ID_B from the environment list was not admitted ($out)" ;;
+    esac
+    ltls() { # <openssl s_client args...>; prints s_client's output
+        timeout 15 openssl s_client -connect "127.0.0.1:${OP_LIS}" -CAfile "$WORK/svid/bundle.pem" -verify_return_error \
+            "$@" </dev/null 2>&1 || true
+    }
+    alert_of() { sed -n 's/.*SSL alert number \([0-9]*\).*/\1/p' | head -1; }
+    FRONT_PEM=(-cert "$WORK/etc/front.pem" -key "$WORK/etc/front_key.pem")
+    out="$(ltls "${FRONT_PEM[@]}" -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups P-256)"
+    if printf '%s\n' "$out" | grep -q 'Verify return code: 0 (ok)' \
+        && printf '%s\n' "$out" | grep -q 'Cipher is TLS_AES_256_GCM_SHA384' \
+        && ! printf '%s\n' "$out" | grep -q 'alert'; then
+        pass "approved: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with the client certificate, listener certificate verified (openssl)"
+    else
+        fail "approved: openssl TLS 1.3 AES-256-GCM over P-256 with the client certificate did not complete ($(printf '%s' "$out" | grep -E 'alert|error|Cipher' | head -2 | tr '\n' ' '))"
+    fi
+    refused_tls() { # <what> <openssl args...>
+        what="$1"; shift
+        out="$(ltls "${FRONT_PEM[@]}" "$@")"
+        alert="$(printf '%s\n' "$out" | alert_of)"
+        # A refusal is a TLS alert on a connection that was made; a refused
+        # or failed connect is a failure of the probe, not a refusal.
+        if printf '%s\n' "$out" | grep -q '^CONNECTED(' && [ -n "$alert" ]; then
+            pass "refused: $what (alert $alert)"
+        else
+            fail "refused: $what was not refused with a TLS alert ($(printf '%s' "$out" | grep -E 'Cipher is|error' | head -2 | tr '\n' ' '))"
+        fi
+    }
+    refused_tls "TLS 1.3 ChaCha20-Poly1305 only" -tls1_3 -ciphersuites TLS_CHACHA20_POLY1305_SHA256 -groups P-256
+    refused_tls "TLS 1.2 ChaCha20-Poly1305 only" -tls1_2 -cipher ECDHE-ECDSA-CHACHA20-POLY1305
+    refused_tls "X25519 only" -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups X25519
+    out="$(front oauth2-proxy-listener CurveP256 "${FRONT_CERT[@]}" -tls12)"
+    case "$out" in
+        error*) pass "refused: TLS 1.2 with an approved suite, from the FIPS client ($out)" ;;
+        *) fail "refused: TLS 1.2 was accepted ($out)" ;;
+    esac
+    # TLS 1.3 refuses a missing client certificate after the client's last
+    # handshake message; -ign_eof keeps s_client reading until the alert.
+    out="$(ltls -tls1_3 -ciphersuites TLS_AES_256_GCM_SHA384 -groups P-256 -ign_eof)"
+    if printf '%s\n' "$out" | grep -q 'alert number 116\|certificate required'; then
+        pass "refused: no client certificate (alert $(printf '%s\n' "$out" | alert_of), certificate required)"
+    else
+        fail "refused: a handshake without a client certificate was not refused with certificate required ($(printf '%s' "$out" | grep -E 'alert|error' | head -2 | tr '\n' ' '))"
+    fi
+    out="$(front oauth2-proxy-listener "$TRAEFIK_OFFER" -cert /w/etc/front-someone-else.pem -key /w/etc/front-someone-else_key.pem)"
+    case "$out" in
+        error*) pass "refused: a client certificate with another SPIFFE ID ($out)" ;;
+        *) fail "refused: a client certificate with another SPIFFE ID was admitted ($out)" ;;
+    esac
+    out="$(front oauth2-proxy-listener "$TRAEFIK_OFFER" -cert /w/etc/front-other-ca.pem -key /w/etc/front-other-ca_key.pem)"
+    case "$out" in
+        error*) pass "refused: a client certificate from another CA ($out)" ;;
+        *) fail "refused: a client certificate from another CA was admitted ($out)" ;;
+    esac
+    out="$(front oauth2-proxy-listener "$TRAEFIK_OFFER" -cert /w/etc/front-two-uris.pem -key /w/etc/front-two-uris_key.pem)"
+    case "$out" in
+        error*) pass "refused: a client certificate with a listed SPIFFE ID and a second URI SAN ($out)" ;;
+        *) fail "refused: a client certificate with two URI SANs was admitted ($out)" ;;
+    esac
+    out="$(front oauth2-proxy-listener "$TRAEFIK_OFFER" -cert /w/etc/front-server-auth.pem -key /w/etc/front-server-auth_key.pem)"
+    case "$out" in
+        error*) pass "refused: a client certificate for server authentication only ($out)" ;;
+        *) fail "refused: a client certificate for server authentication only was admitted ($out)" ;;
+    esac
+    out="$(front oauth2-proxy-listener SecP256r1MLKEM768,CurveP256 "${FRONT_CERT[@]}")"
+    case "$out" in
+        *group=SecP256r1MLKEM768*status=200) pass "group: a FIPS client offering SecP256r1MLKEM768 first ends on it" ;;
+        *) fail "group: a FIPS client offering SecP256r1MLKEM768 first got '$out'" ;;
+    esac
+    out="$(front oauth2-proxy-listener "$TRAEFIK_OFFER" "${FRONT_CERT[@]}")"
+    case "$out" in
+        *group=SecP256r1MLKEM768*status=200) pass "group: Traefik's offer (X25519MLKEM768 first, SecP256r1MLKEM768 second) ends on SecP256r1MLKEM768" ;;
+        *) fail "group: Traefik's offer ended '$out'" ;;
+    esac
+    out="$(front oauth2-proxy-listener X25519MLKEM768 "${FRONT_CERT[@]}")"
+    case "$out" in
+        error*) pass "group: X25519MLKEM768 alone refused ($out)" ;;
+        *) fail "group: X25519MLKEM768 alone was accepted ($out)" ;;
+    esac
+    out="$(front oauth2-proxy-listener CurveP256 "${FRONT_CERT[@]}")"
+    case "$out" in
+        *group=P-256*status=200|*group=CurveP256*status=200) pass "group: P-256 only still accepted (ADR 1305 step 1)" ;;
+        *) fail "group: P-256 only got '$out'" ;;
+    esac
+    # Rewrite the listener's SVID in place, as the SPIRE helper does on rotation.
+    (cd "$WORK" && svid spiffe-ca "$LISTENER_SPIFFE_ID" 201 svid/lnext && chmod 0644 svid/lnext.pem svid/lnext_key.pem \
+        && mv svid/lnext_key.pem svid/listener_key.pem && mv svid/lnext.pem svid/listener.pem)
+    out=""
+    i=0
+    while [ "$i" -lt 10 ]; do
+        out="$(front oauth2-proxy-listener "$TRAEFIK_OFFER" "${FRONT_CERT[@]}")"
+        case "$out" in *serial=201*) break ;; esac
+        i=$((i + 1)); sleep 1
+    done
+    case "$out" in
+        *serial=201*status=200) pass "rotation: a listener SVID rewritten in place is served on the next handshake, without a restart (serial 200 then 201)" ;;
+        *) fail "rotation: after rewriting the listener SVID the client saw '$out', want serial 201" ;;
+    esac
+    code="$(curl -sS --max-time 10 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${OP_LIS_PLAIN}/ping" || true)"
+    [ "$code" = "200" ] && pass "transition: the HTTP listener answers /ping beside the mutual listener (200)" \
+        || fail "transition: the HTTP listener beside the mutual listener got $code, want 200"
+else
+    fail "approved: the image did not serve the mutual listener ($(front oauth2-proxy-listener "$TRAEFIK_OFFER" "${FRONT_CERT[@]}"))"
+fi
+lis_run "$TAG-listener-only" oauth2-proxy-listener-only "$OP_LIS_ONLY_PLAIN" -
+only_up=0
+i=0
+while [ "$i" -lt 30 ]; do
+    case "$(front oauth2-proxy-listener-only "$TRAEFIK_OFFER" "${FRONT_CERT[@]}")" in ok*status=200) only_up=1; break ;; esac
+    i=$((i + 1)); sleep 1
+done
+code="$(curl -sS --max-time 5 -o /dev/null -w '%{http_code}' "http://127.0.0.1:${OP_LIS_ONLY_PLAIN}/ping" 2>/dev/null || true)"
+if [ "$only_up" = 1 ] && [ "$code" != "200" ]; then
+    pass "transition: with --http-address=- the HTTP listener is off and the mutual listener serves (plain got '${code}')"
+else
+    fail "transition: with --http-address=- the mutual listener served: $only_up, the HTTP listener answered $code"
+fi
+out="$(timeout 60 docker run --rm --network "$NET" -v "$WORK/etc:/etc/probe:ro" -v "$WORK/svid:/run/spiffe:ro" \
+    -e OAUTH2_PROXY_COOKIE_SECRET "$IMAGE" --http-address=:4180 "${LIS_FLAGS[@]}" 2>&1)" && rc=0 || rc=$?
+if [ "$rc" -ne 0 ] && printf '%s\n' "$out" | grep -q 'set together or not at all'; then
+    pass "start: the image refuses to start with --tls-client-ca-file and no --tls-client-spiffe-id"
+else
+    fail "start: with --tls-client-ca-file alone the image exited $rc without naming the missing option ($(printf '%s' "$out" | tail -3 | tr '\n' ' ' | head -c 200))"
+fi
+
 panicked=""
-for c in oauth2-proxy mtls; do
+for c in oauth2-proxy mtls listener listener-only; do
     if docker logs "$TAG-$c" 2>&1 | grep -q 'panic'; then
         panicked="$panicked $c"
         docker logs "$TAG-$c" 2>&1 | grep -A8 'panic' | head -20
