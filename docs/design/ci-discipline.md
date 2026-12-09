@@ -51,6 +51,26 @@ A push to `main` of a commit the queue built does not run `ci.yml`'s build again
 
 The queue is a rule in the `main-protection` ruleset (26675757): squash merge, up to fifteen entries built at once and ten merged together, at least one, a wait of one minute for more entries, a timeout of 60 minutes for a check to report, and every entry's own commit must pass (`ALLGREEN`). That ruleset requires five status checks: `leak-gate`, `contributor-trust`, `island-g3-record`, `ci-result` and `contract-gates-result`. A queue entry whose checks fail any of them is taken out of the queue, not merged. Two organization rulesets add to them on `main`: `commit-identity-status` (28289133) requires the `commit-identity` check, and `signed-and-verified-commits` (26892560) requires the workflow `verified-commits.yml` and signed commits. `gh api repos/USAREUR-AF/goatcore/rules/branches/main` lists every rule in force on `main`.
 
+## Actions cache
+
+GitHub keeps at most 10 GB of Actions cache per repository. Past that, it evicts the least recently used entries, and it evicts any entry not read for seven days. A cache saved on a pull request's ref (`refs/pull/<N>/merge`) or a merge-queue branch (`gh-readonly-queue/main/...`) can be read only from that ref. A cache saved on `main` can be read by every pull request and every queue entry. So a cache saved anywhere but `main` is read at most by the later runs of one pull request, and it pushes `main`'s caches out of the budget.
+
+| Part | Status |
+|---|---|
+| `ci.yml` `rust`: `Swatinem/rust-cache` with `save-if: github.ref == 'refs/heads/main'`. Pull requests and queue entries restore `main`'s copy, about 1.07 GB, and save none. | built |
+| `ci.yml` `bats-bash32`: `actions/cache/restore`, then `actions/cache/save` on `main` only. | built |
+| `goatbuilder-pr.yml` `macos` and `linux-arm64`: restore on pull requests; save from the nightly run on `main`. | in the pull request that moves the macOS suite to `crates/` changes and nightly |
+| `actions-cache.yml` `rust`, nightly and by `workflow_dispatch`: the job id, toolchain and workspaces of `ci.yml`'s `rust` job, so the same cache key. It restores `main`'s cache, which keeps it from aging out, and rebuilds and saves it when it is gone. | built |
+| `actions-cache.yml` `budget`: `ops/ci/check-actions-cache-budget.py` fails when the repository's usage reaches 8 GB or `main` holds no `v0-rust-rust-` cache, and prints the listed entries by ref. A red nightly run is the warning. | built |
+| Go: `actions/setup-go` has no restore-only mode. It saves only when its key is missing, so a pull request writes a Go cache when `main`'s copy is missing or the pull request changes a `go.sum`. `ci.yml`'s `go-vuln` restores `main`'s Go caches on every push to `main`. | not built for the other workflows that call `setup-go` |
+| `deploy-e2e` and `acl-assertions` cargo caches, and the `host` job's upgrade-binary cache in `goatbuilder-pr.yml`: saved on pull requests, with no run on `main` to save them. | not built |
+
+**Measured** on 9 December 2026 (Actions cache API and job logs):
+
+- Usage was 10.4 GB in 76 active entries at 14:00 UTC and 9.7 GB at 15:10 UTC. In the 15:10 list, `setup-go` entries on pull-request refs held 3.7 GB, `deploy-e2e` cargo caches 1.0 GB, `acl-assertions` 0.5 GB, and the Code Quality scan's `codeql-dependencies` 0.5 GB per pull request. At 15:10 `main` held no Rust cache: its two copies of 14:40 had been evicted.
+- On merge-queue run 48292436473, `rust` logged `No cache found` and built cold. Afterwards the queue branch held its own 1.07 GB copy, which no other ref can read. `bats-bash32` missed and saved on the queue branch.
+- On pull-request run 48307597178, while `main` held its copy, `rust` logged a full match on `v0-rust-rust-Linux-x64-e198e085-ceee65fc`, and every `go-vuln` job hit its `setup-go` key.
+
 ## Adding a required gate
 
 A new required gate is proven by a tagless clone and a `workflow_dispatch` run before its pull request merges. A check the ruleset requires holds every queue entry, so a gate that passes only in its author's checkout stops the whole queue.

@@ -240,11 +240,16 @@ jobs:
       - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
         with:
           components: rustfmt, clippy
+      # Saved from main only: a pull request's or the queue's copy (1.07 GB)
+      # is visible to that ref alone and pushes main's out of the 10 GB
+      # budget. actions-cache.yml rebuilds main's copy nightly when it is
+      # gone (docs/design/ci-discipline.md, "Actions cache").
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: |
             .
             crates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: relay workspace
         run: |
           # formatting is checked per component by its own workflow
@@ -732,9 +737,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt-failover
 
-      - name: Cache GNU Bash 3.2.57
+      # Restored everywhere, saved from main only (this job runs on main
+      # when ops/ci/build-bash32.sh or ci.yml changes).
+      - name: Restore GNU Bash 3.2.57
         id: bash32
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ runner.temp }}/goat-ci-bash32
           key: bash-3.2.57-ubuntu-24.04-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('ops/ci/build-bash32.sh') }}
@@ -742,6 +749,13 @@ jobs:
       - name: Build GNU Bash 3.2.57
         if: steps.bash32.outputs.cache-hit != 'true'
         run: bash ops/ci/build-bash32.sh "$RUNNER_TEMP/goat-ci-bash32"
+
+      - name: Save GNU Bash 3.2.57
+        if: github.ref == 'refs/heads/main' && steps.bash32.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/goat-ci-bash32
+          key: ${{ steps.bash32.outputs.cache-primary-key }}
 
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:

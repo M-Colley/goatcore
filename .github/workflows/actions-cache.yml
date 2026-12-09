@@ -1,0 +1,82 @@
+# SPDX-License-Identifier: Apache-2.0
+# actions-cache: keeps main's Rust cache in place and watches the repository's
+# Actions cache budget (docs/design/ci-discipline.md, "Actions cache").
+#
+# Pull requests and the merge queue restore the caches main saves and save
+# none of their own. GitHub evicts the least recently used entries past
+# 10 GB, and any entry not read for seven days. The `rust` job here is
+# ci.yml's `rust` job with MODE=cache: same job id, toolchain and workspaces,
+# so the same Swatinem/rust-cache key. It restores main's cache, which keeps
+# the cache in use, and when the cache is gone it builds and saves it again.
+# The `budget` job fails when usage reaches 8 GB or main holds no Rust cache.
+name: actions-cache
+
+on:
+  schedule:
+    - cron: '41 2 * * *'
+  workflow_dispatch:
+  # Its own changes: on a pull request the rust job restores main's cache and
+  # saves nothing.
+  pull_request:
+    paths:
+      - '.github/workflows/actions-cache.yml'
+      - 'ops/ci/check-actions-cache-budget.py'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: actions-cache-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  rust:
+    name: rust (main's cache, restored or rebuilt)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        with:
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        id: cache
+        with:
+          workspaces: |
+            .
+            crates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      # What ci.yml's rust job compiles in cache mode; skipped when main's
+      # cache was there.
+      - name: relay workspace
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          cargo build --workspace --locked
+          cargo test --workspace --locked --no-run
+      - name: tools workspace
+        if: steps.cache.outputs.cache-hit != 'true'
+        working-directory: crates
+        run: |
+          cargo build --workspace --locked
+          cargo test --workspace --locked --no-run
+
+  budget:
+    name: Actions cache under 8 GB, with a Rust cache on main
+    needs: rust
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: check-actions-cache-budget --self-test
+        run: python3 ops/ci/check-actions-cache-budget.py --self-test
+      # Not on a pull request: the repository's cache state is not the
+      # pull request's doing.
+      - name: The cache budget and main's Rust cache
+        if: github.event_name != 'pull_request'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 ops/ci/check-actions-cache-budget.py --repo "$GITHUB_REPOSITORY" --budget-gb 8
