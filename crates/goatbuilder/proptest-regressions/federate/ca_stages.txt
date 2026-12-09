@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 7c348d8e5a84af756ecc6d5e39750ff6f93bbc134c36afaebadbdc2b8e8b2290 # shrinks to v2 = true, ops = [Stage(Inputs { run: Announce, ca: Some(1), compromised: false, agreement_names_next: false, phase_14: false, phase_8: false, phase_6: false, profile_derives_next: false, package_names_next: false, distrust: 0, data_stops: false, leaves_issued_by_next: false }), Stage(Inputs { run: Switch, ca: None, compromised: false, agreement_names_next: true, phase_14: true, phase_8: false, phase_6: false, profile_derives_next: false, package_names_next: false, distrust: 0, data_stops: false, leaves_issued_by_next: false }), Stage(Inputs { run: Retire, ca: None, compromised: false, agreement_names_next: false, phase_14: true, phase_8: false, phase_6: false, profile_derives_next: false, package_names_next: true, distrust: 0, data_stops: false, leaves_issued_by_next: true })]

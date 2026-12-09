@@ -915,8 +915,7 @@ fn distrust(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Pat
     if left.is_empty() {
         eprintln!("distrusting {fp} leaves no CA of {p}'s trusted: data from {p} stops until {p} sends a package naming another CA and our phase 5 confirms it (--data-from-partner-stops)");
     }
-    let mut r = f.record.clone().unwrap_or_else(|| Record::new("retired", &f.current));
-    r.distrust_partner(&fp, &super::state::now());
+    let r = next_record(Change::Distrust, f, &fp).expect("distrust always writes its record");
     ca_rotation::write(place, &r)?;
     let distrusted: Vec<String> = r.partner_retired.iter().map(|d| d.fingerprint.clone()).collect();
     // Every file an edge trusts as the partner's CA: phase 5's output, which an
@@ -978,6 +977,101 @@ fn drop_distrusted(file: &Path, distrusted: &[String]) -> Result<()> {
     Ok(())
 }
 
+/// Which run changes the record: a stage, or the form of one (`switch
+/// --and-retire`, `switch --back`, retire after a switch --and-retire).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Change {
+    Announce,
+    Switch,
+    SwitchAndRetire,
+    Retire,
+    CompleteRetire,
+    Back,
+    Gap,
+    Distrust,
+}
+
+/// The record a run writes before anything it places or mints, from the
+/// record `f` holds, once its preconditions have held. `next` is what the
+/// preconditions answered: our next CA for announce and gap, the partner's CA
+/// for distrust; the other runs take it from the record. `None`: the run
+/// resumes its stage, and the record is kept as it is, unwritten. Nothing is
+/// read or written here; the time and a new stage id are its only inputs
+/// beyond `f`.
+fn next_record(change: Change, f: &Facts, next: &str) -> Option<Record> {
+    let now = super::state::now;
+    let held = || f.record.clone();
+    match change {
+        Change::Announce => {
+            let digest = sha256_of(f.next_ca.as_deref().unwrap_or_default());
+            match held() {
+                Some(r) if r.stage == "announced" && r.next_cert_sha256.as_deref() == Some(digest.as_str()) => None,
+                old => {
+                    let mut r = Record::new("announced", &f.current);
+                    if let Some(old) = old {
+                        r.retired = old.retired;
+                        r.compromised = old.compromised;
+                        r.partner_retired = old.partner_retired;
+                        r.partner_replaced = old.partner_replaced;
+                    }
+                    r.id = stage_id("ca-announce", &r);
+                    r.next = Some(next.to_string());
+                    r.next_cert_sha256 = Some(digest);
+                    Some(r)
+                }
+            }
+        }
+        Change::Switch => {
+            let mut r = held().expect("switch's preconditions require a record");
+            // A resumed switch (stage switched, phase 8 not passed since) keeps
+            // its record.
+            if r.stage == "switched" {
+                return None;
+            }
+            r.stage = "switched".into();
+            r.id = stage_id("ca-switch", &r);
+            r.since = now();
+            Some(r)
+        }
+        Change::SwitchAndRetire => {
+            let mut r = held().expect("switch's preconditions require a record");
+            if r.stage == "switched" && r.retire {
+                return None;
+            }
+            r.stage = "switched".into();
+            r.retire = true;
+            r.id = stage_id("ca-switch-retire", &r);
+            r.since = now();
+            Some(r)
+        }
+        Change::Retire | Change::CompleteRetire => Some(retire_record(f).0),
+        Change::Back => Some(back_record(held().expect("switch --back requires a record"))),
+        Change::Gap => {
+            let digest = sha256_of(f.next_ca.as_deref().unwrap_or_default());
+            let resumed = f.record.as_ref().is_some_and(|r| r.stage == "gap" && r.next_cert_sha256.as_deref() == Some(digest.as_str()));
+            let mut r = held().unwrap_or_else(|| Record::new("gap", &f.current));
+            if !resumed {
+                let old = if f.current.is_empty() { r.current.clone() } else { f.current.clone() };
+                if !old.is_empty() && old != next && !r.is_retired(&old) {
+                    r.retired.push(old);
+                }
+                r.stage = "gap".into();
+                r.next = Some(next.to_string());
+                r.next_cert_sha256 = Some(digest);
+                r.id = stage_id("ca-gap", &r);
+                r.since = now();
+            }
+            r.compromised |= f.compromised;
+            Some(r)
+        }
+        Change::Distrust => {
+            let mut r = held().unwrap_or_else(|| Record::new("retired", &f.current));
+            r.distrust_partner(next, &now());
+            Some(r)
+        }
+    }
+}
+
 /// The announce run (design §2.2): the record first (stage announced, our
 /// next CA, the digest of the exact file given, a new id unless resumed), a
 /// copy of the next CA's certificate beside it, then `<work>/rotation.json`
@@ -988,23 +1082,12 @@ fn drop_distrusted(file: &Path, distrusted: &[String]) -> Result<()> {
 /// key is read only by the check before it (`signing_key_reaches`).
 fn announce(repo: &Path, o: &super::Options, f: &Facts, place: &Path, next: String) -> Result<crate::Report> {
     let bytes = f.next_ca.clone().unwrap_or_default();
-    let digest = sha256_of(&bytes);
-    let record = match f.record.clone() {
-        Some(r) if r.stage == "announced" && r.next_cert_sha256.as_deref() == Some(digest.as_str()) => r,
-        old => {
-            let mut r = Record::new("announced", &f.current);
-            if let Some(old) = old {
-                r.retired = old.retired;
-                r.compromised = old.compromised;
-                r.partner_retired = old.partner_retired;
-                r.partner_replaced = old.partner_replaced;
-            }
-            r.id = stage_id("ca-announce", &r);
-            r.next = Some(next.clone());
-            r.next_cert_sha256 = Some(digest);
+    let record = match next_record(Change::Announce, f, &next) {
+        Some(r) => {
             ca_rotation::write(place, &r)?;
             r
         }
+        None => f.record.clone().expect("an announce resumes only from its record"),
     };
     ca_rotation::write_next_cert(place, &bytes)?;
     let work = std::path::PathBuf::from(super::work_dir(o));
@@ -1063,6 +1146,16 @@ fn record_rotation(work: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
+/// The CA a retire replaces: our current CA as our package names it, or the
+/// record's (`recorded`) when the package names none or already names `next`.
+fn replaced(f: &Facts, recorded: &str, next: &str) -> String {
+    if f.current.is_empty() || f.current == next {
+        recorded.to_string()
+    } else {
+        f.current.clone()
+    }
+}
+
 /// The record retire writes, after a switch or a switch --and-retire: stage
 /// retired, the next CA current, no next, retire cleared, a new id and time,
 /// and the CA it replaces retired for good; returned with that CA. The CA it
@@ -1073,7 +1166,7 @@ fn retire_record(f: &Facts) -> (Record, String) {
     let mut r = f.record.clone().expect("retire's preconditions require a record");
     let next = r.next.take().expect("retire's preconditions require a next CA");
     let recorded = std::mem::replace(&mut r.current, next.clone());
-    let old = if f.current.is_empty() || f.current == next { recorded } else { f.current.clone() };
+    let old = replaced(f, &recorded, &next);
     if !old.is_empty() && old != next && !r.is_retired(&old) {
         r.retired.push(old.clone());
     }
@@ -1093,7 +1186,7 @@ fn retire_record(f: &Facts) -> (Record, String) {
 /// agreement naming it alone, so admission and the edge drop the old CA. A run
 /// stopped after the record carries on with the plain run.
 fn retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
-    let (r, _) = retire_record(f);
+    let r = next_record(Change::Retire, f, "").expect("retire always writes its record");
     ca_rotation::write(place, &r)?;
     record_rotation(work, &r.id)?;
     let from = o.from.max(3);
@@ -1118,21 +1211,7 @@ fn gap(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path, ne
     let p = &f.partner;
     eprintln!("the gap rotation of our CA on {p}: data stops from whichever side moves first until the other has moved (our package and leaves name {next} alone; the partner trusts it once they confirm the new agreement)");
     let bytes = f.next_ca.clone().unwrap_or_default();
-    let digest = sha256_of(&bytes);
-    let resumed = f.record.as_ref().is_some_and(|r| r.stage == "gap" && r.next_cert_sha256.as_deref() == Some(digest.as_str()));
-    let mut r = f.record.clone().unwrap_or_else(|| Record::new("gap", &f.current));
-    if !resumed {
-        let old = if f.current.is_empty() { r.current.clone() } else { f.current.clone() };
-        if !old.is_empty() && old != next && !r.is_retired(&old) {
-            r.retired.push(old);
-        }
-        r.stage = "gap".into();
-        r.next = Some(next);
-        r.next_cert_sha256 = Some(digest);
-        r.id = stage_id("ca-gap", &r);
-        r.since = super::state::now();
-    }
-    r.compromised |= f.compromised;
+    let r = next_record(Change::Gap, f, &next).expect("gap always writes its record");
     ca_rotation::write(place, &r)?;
     ca_rotation::write_next_cert(place, &bytes)?;
     record_rotation(work, &r.id)?;
@@ -1159,16 +1238,12 @@ fn gap(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path, ne
 /// opt-in age key opened into a private temporary directory), and must be the
 /// next CA's.
 fn switch(repo: &Path, o: &super::Options, f: &Facts, place: &Path) -> Result<crate::Report> {
-    let mut r = f.record.clone().expect("switch's preconditions require a record");
     // A resumed switch (stage switched, phase 8 not passed since) keeps its
     // record and the pairs its phase 8 kept. A fresh switch starts with none
     // kept: phase 8 keeps the pairs this switch replaces.
-    if r.stage != "switched" {
+    if let Some(r) = next_record(Change::Switch, f, "") {
         let work = std::path::PathBuf::from(super::work_dir(o));
         remove_kept(&work.join("pki"))?;
-        r.stage = "switched".into();
-        r.id = stage_id("ca-switch", &r);
-        r.since = super::state::now();
         ca_rotation::write(place, &r)?;
     }
     let from = o.from.max(8);
@@ -1194,17 +1269,16 @@ fn switch(repo: &Path, o: &super::Options, f: &Facts, place: &Path) -> Result<cr
 /// phase 8 issues our leaves under it as our CA. Phases 10 and 12 install the
 /// new leaves and drop our old CA together, so each node restarts once.
 fn switch_and_retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
-    let mut r = f.record.clone().expect("switch's preconditions require a record");
-    let next = r.next.clone().unwrap_or_default();
+    let next = f.record.as_ref().and_then(|r| r.next.clone()).unwrap_or_default();
     eprintln!("switch --and-retire on {}: our package and the agreement name {next} alone, and phases 10 and 12 install our new leaves and drop our old CA together. The partner applies that agreement (its phases 11 and 12) only after our phase 14 has passed; before it, data from us stops from their edge's restart until ours", o.with);
-    if !(r.stage == "switched" && r.retire) {
-        remove_kept(&work.join("pki"))?;
-        r.stage = "switched".into();
-        r.retire = true;
-        r.id = stage_id("ca-switch-retire", &r);
-        r.since = super::state::now();
-        ca_rotation::write(place, &r)?;
-    }
+    let r = match next_record(Change::SwitchAndRetire, f, "") {
+        Some(r) => {
+            remove_kept(&work.join("pki"))?;
+            ca_rotation::write(place, &r)?;
+            r
+        }
+        None => f.record.clone().expect("switch's preconditions require a record"),
+    };
     record_rotation(work, &r.id)?;
     let from = o.from.max(3);
     let mut s = super::run::Surface {
@@ -1223,9 +1297,11 @@ fn switch_and_retire(repo: &Path, o: &super::Options, f: &Facts, place: &Path, w
 /// have passed since its record and the leaves read back are each issued by
 /// our next CA: the record says retired (retire_record) and no phase runs.
 fn complete_retire(o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
-    let since = f.record.as_ref().map(|r| r.since.clone()).unwrap_or_default();
-    let (r, old) = retire_record(f);
-    let next = r.current.clone();
+    let before = f.record.as_ref().expect("retire's preconditions require a record");
+    let since = before.since.clone();
+    let next = before.next.clone().expect("retire's preconditions require a next CA");
+    let old = replaced(f, &before.current, &next);
+    let r = next_record(Change::CompleteRetire, f, "").expect("retire always writes its record");
     ca_rotation::write(place, &r)?;
     let mut checks = vec![crate::Check {
         name: "ca rotation".into(),
@@ -1261,7 +1337,7 @@ fn back_record(mut r: Record) -> Record {
 /// FED_CA_SIGNING). They still verify: the partner holds both of our CAs.
 fn switch_back(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &Path) -> Result<crate::Report> {
     let p = &f.partner;
-    let Some(r) = f.record.clone() else {
+    let Some(r) = f.record.as_ref() else {
         ca_rotation::require(place, "switch")?;
         unreachable!("switch never runs without a record");
     };
@@ -1288,7 +1364,7 @@ fn switch_back(repo: &Path, o: &super::Options, f: &Facts, place: &Path, work: &
             o.from.max(8)
         )));
     }
-    let r = back_record(r);
+    let r = next_record(Change::Back, f, "").expect("switch --back always writes its record");
     ca_rotation::write(place, &r)?;
     for f in &files {
         let name = f.file_name().expect("a file in the kept pairs");
@@ -2081,5 +2157,337 @@ mod tests {
         std::fs::write(&ag, format!(r#"{{"expires":"{in_ten}"}}"#)).unwrap();
         let left = term_left(&ag).unwrap();
         assert!(left > 10 * 86_400 - 86_400 && left <= 11 * 86_400, "{left}");
+    }
+
+    /// Model-based property test of our CA's rotation record (ADR 1314
+    /// decision 7, docs/design/fuzzing-and-property-tests.md). Random
+    /// sequences of stage runs (announce, switch, switch --and-retire, switch
+    /// --back, retire, gap, distrust), each with random inputs (the next CA
+    /// given, the agreement, the phases passed since the stage, the CA the goat
+    /// profile derives, the CA our package names, the leaves read back),
+    /// phase 14 passing, and record writes killed part way, run through the
+    /// real `preconditions`, `retire_leaves`, `next_record`,
+    /// `ca_rotation::write` and `read`, and `after_phase_14`. After every
+    /// step:
+    ///
+    /// - the record read back is the record written, and a write killed
+    ///   after its temporary file leaves the previous record;
+    /// - a refused stage is refused with GB-318 or GB-319;
+    /// - the stage moves only announced -> switched (-> switched-back ->
+    ///   switched) -> retired, gap -> retired, and to gap from any stage;
+    ///   distrust keeps the stage;
+    /// - our CAs retired stay retired: the list only grows, and a CA in it
+    ///   never becomes our next CA or our current CA again;
+    /// - compromised, once set, is never cleared, and gap sets it exactly
+    ///   when given --compromised; the partner's distrusted
+    ///   CAs and replaced sets only grow;
+    /// - a resumed stage keeps its record and id; a new stage takes an id
+    ///   other than the one before it;
+    /// - retire makes the next CA current, never retires it, and clears
+    ///   retire; switch --back clears retire; a retire that runs no phase
+    ///   (after a switch --and-retire) runs only once that switch's phase 6
+    ///   has passed since its record.
+    ///
+    /// When `switch --back` may run is modelled here (the record checks of
+    /// `switch_back`, which reads its kept pairs from disk).
+    mod model {
+        use super::*;
+        use proptest::prelude::*;
+        use std::sync::OnceLock;
+
+        /// Four CA certificates, PEM and fingerprint; the first is our CA when
+        /// there is no record.
+        fn pool() -> &'static [(String, String)] {
+            static POOL: OnceLock<Vec<(String, String)>> = OnceLock::new();
+            POOL.get_or_init(|| {
+                (0..4)
+                    .map(|i| {
+                        let pem = cert(&format!("ca {i}"), false, 400);
+                        let f = fp(&pem);
+                        (pem, f)
+                    })
+                    .collect()
+            })
+        }
+
+        #[derive(Debug, Clone, Copy)]
+        enum Run {
+            Announce,
+            Switch,
+            SwitchAndRetire,
+            Back,
+            Retire,
+            Gap,
+            Distrust,
+        }
+
+        #[derive(Debug, Clone)]
+        struct Inputs {
+            run: Run,
+            /// `--next-ca`: a CA of the pool, or none.
+            ca: Option<usize>,
+            compromised: bool,
+            agreement_names_next: bool,
+            phase_14: bool,
+            phase_8: bool,
+            phase_6: bool,
+            profile_derives_next: bool,
+            /// While switched or gap: phase 3 ran after the site's CA rotated,
+            /// so our package names our next CA.
+            package_names_next: bool,
+            /// `--fingerprint`: theirs, their next, our current, or none.
+            distrust: usize,
+            data_stops: bool,
+            leaves_issued_by_next: bool,
+        }
+
+        #[derive(Debug, Clone)]
+        enum Op {
+            Stage(Inputs),
+            Phase14,
+            /// A record write killed after its temporary file was written.
+            Killed,
+        }
+
+        fn inputs() -> impl Strategy<Value = Inputs> {
+            let run = prop_oneof![
+                3 => Just(Run::Announce),
+                3 => Just(Run::Switch),
+                1 => Just(Run::SwitchAndRetire),
+                1 => Just(Run::Back),
+                3 => Just(Run::Retire),
+                2 => Just(Run::Gap),
+                1 => Just(Run::Distrust),
+            ];
+            (
+                run,
+                prop::option::weighted(0.9, 0usize..4),
+                prop::bool::weighted(0.3),
+                prop::bool::weighted(0.85),
+                (any::<bool>(), any::<bool>(), any::<bool>()),
+                prop::bool::weighted(0.85),
+                prop::bool::weighted(0.3),
+                0usize..4,
+                any::<bool>(),
+                prop::bool::weighted(0.85),
+            )
+                .prop_map(|(run, ca, compromised, agreement_names_next, (phase_14, phase_8, phase_6), profile_derives_next, package_names_next, distrust, data_stops, leaves_issued_by_next)| Inputs {
+                    run,
+                    ca,
+                    compromised,
+                    agreement_names_next,
+                    phase_14,
+                    phase_8,
+                    phase_6,
+                    profile_derives_next,
+                    package_names_next,
+                    distrust,
+                    data_stops,
+                    leaves_issued_by_next,
+                })
+        }
+
+        fn op() -> impl Strategy<Value = Op> {
+            prop_oneof![
+                10 => inputs().prop_map(Op::Stage),
+                3 => Just(Op::Phase14),
+                1 => Just(Op::Killed),
+            ]
+        }
+
+        /// The facts a stage run decides on, from the record and the inputs.
+        fn facts_for(v2: bool, record: &Option<Record>, i: &Inputs) -> Facts {
+            let pool = pool();
+            let next = record.as_ref().and_then(|r| r.next.clone());
+            let recorded = record.as_ref().map(|r| r.current.clone()).unwrap_or_else(|| pool[0].1.clone());
+            let in_use = record.as_ref().is_some_and(|r| r.stage == "switched" || r.stage == "gap");
+            let current = match &next {
+                Some(n) if i.package_names_next && in_use => n.clone(),
+                _ => recorded,
+            };
+            let given = i.ca.map(|k| pool[k].clone());
+            // The CA the stage moves to: the one given for gap, else the record's next.
+            let target = if matches!(i.run, Run::Gap) { given.as_ref().map(|g| g.1.clone()) } else { next.clone() };
+            let mut f = facts(v2, record.clone());
+            f.current = current.clone();
+            f.next_ca = given.map(|g| g.0.into_bytes());
+            f.compromised = i.compromised;
+            f.agreement_our_next = if i.agreement_names_next { next.clone() } else { None };
+            f.phase_14_since_stage = i.phase_14;
+            f.phase_8_since_stage = i.phase_8;
+            f.phase_6_since_stage = i.phase_6;
+            f.and_retire = matches!(i.run, Run::SwitchAndRetire);
+            f.min_valid_seconds = 86_400;
+            f.profile_ca = match target {
+                Some(t) if i.profile_derives_next => Ok(t),
+                _ => Ok(current.clone()),
+            };
+            f.their_set = vec![THEIRS.into(), THEIRS_NEXT.into()];
+            f.ours_set = vec![current.clone()];
+            f.distrust = match i.distrust {
+                0 => Some(THEIRS.into()),
+                1 => Some(THEIRS_NEXT.into()),
+                2 => Some(current),
+                _ => None,
+            };
+            f.data_from_partner_stops = i.data_stops;
+            f
+        }
+
+        fn stage_of(r: &Option<Record>) -> &str {
+            r.as_ref().map(|r| r.stage.as_str()).unwrap_or("none")
+        }
+
+        /// What holds between every record and the next.
+        fn holds(prev: &Option<Record>, r: &Record) -> Result<(), TestCaseError> {
+            let (from, to) = (stage_of(prev), r.stage.as_str());
+            let edge = from == to
+                || matches!(
+                    (from, to),
+                    ("none" | "retired", "announced")
+                        | ("announced" | "switched-back", "switched")
+                        | ("switched", "switched-back" | "retired")
+                        | (_, "gap")
+                        | ("gap", "retired")
+                        | ("none", "retired")
+                );
+            prop_assert!(edge, "the stage moved {} -> {}", from, to);
+            if let Some(n) = &r.next {
+                prop_assert!(!r.is_retired(n), "our next CA {} is a retired CA of ours: {:?}", n, r);
+            }
+            let Some(p) = prev else { return Ok(()) };
+            for old in &p.retired {
+                prop_assert!(r.is_retired(old), "{} was retired and is no longer: {:?}", old, r);
+            }
+            if r.current != p.current {
+                prop_assert!(!r.is_retired(&r.current), "{} became our current CA and is retired: {:?} -> {:?}", r.current, p, r);
+            }
+            prop_assert!(!p.compromised || r.compromised, "compromised was cleared");
+            prop_assert!(r.partner_retired.starts_with(&p.partner_retired), "a distrusted CA of theirs was dropped");
+            prop_assert!(r.partner_replaced.starts_with(&p.partner_replaced), "a replaced set was dropped");
+            Ok(())
+        }
+
+        proptest! {
+            #[test]
+            fn the_ca_rotation_record_agrees_with_its_model_after_every_step(
+                v2 in prop::bool::weighted(0.7),
+                ops in prop::collection::vec(op(), 1..40),
+            ) {
+                let d = tempfile::tempdir().unwrap();
+                let work = d.path().join("work");
+                let mut paths = crate::federate::run::Paths::new(&work.display().to_string());
+                let place = d.path().join("state/xab-ca-rotation.json");
+                paths.ca_rotation = Some(place.clone());
+                let mut prev: Option<Record> = None;
+                for op in ops {
+                    match op {
+                        Op::Killed => {
+                            // Another process's temporary file, killed before its rename.
+                            let name = place.file_name().unwrap().to_string_lossy().to_string();
+                            std::fs::create_dir_all(place.parent().unwrap()).unwrap();
+                            std::fs::write(place.with_file_name(format!(".{name}.{}.tmp", std::process::id() + 1)), b"{\"schema\":\"goatbuilder.ca-rot").unwrap();
+                            prop_assert_eq!(&ca_rotation::read(&place).unwrap(), &prev);
+                        }
+                        Op::Phase14 => {
+                            let _ = after_phase_14(&paths);
+                            let got = ca_rotation::read(&place).unwrap();
+                            match (&prev, &got) {
+                                (Some(p), Some(r)) if p.stage == "gap" => {
+                                    prop_assert_eq!((r.stage.as_str(), Some(&r.current), r.next.as_ref()), ("retired", p.next.as_ref(), None));
+                                    holds(&prev, r)?;
+                                }
+                                _ => prop_assert_eq!(&got, &prev, "phase 14 changed a record that is not a gap"),
+                            }
+                            prev = got;
+                        }
+                        Op::Stage(i) => {
+                            let f = facts_for(v2, &prev, &i);
+                            let (stage, change) = match i.run {
+                                Run::Announce => (Stage::Announce, Change::Announce),
+                                Run::Switch => (Stage::Switch, Change::Switch),
+                                Run::SwitchAndRetire => (Stage::Switch, Change::SwitchAndRetire),
+                                Run::Back => (Stage::Switch, Change::Back),
+                                Run::Retire if prev.as_ref().is_some_and(|r| r.retire) => (Stage::Retire, Change::CompleteRetire),
+                                Run::Retire => (Stage::Retire, Change::Retire),
+                                Run::Gap => (Stage::Gap, Change::Gap),
+                                Run::Distrust => (Stage::Distrust, Change::Distrust),
+                            };
+                            let to = if let Run::Back = i.run {
+                                match &prev {
+                                    Some(r) if r.stage == "switched" && !(r.retire && i.phase_6) => Ok(None),
+                                    _ => continue,
+                                }
+                            } else {
+                                preconditions(stage, &f).and_then(|to| {
+                                    if stage == Stage::Retire {
+                                        let next = to.clone().unwrap_or_default();
+                                        let by = if i.leaves_issued_by_next { next.clone() } else { "sha256:other".into() };
+                                        let f = Facts { leaves: Some(LEAVES.iter().map(|w| (w.to_string(), by.clone())).collect()), ..f.clone() };
+                                        retire_leaves(&f, &next)?;
+                                    }
+                                    Ok(to)
+                                })
+                            };
+                            let to = match to {
+                                Ok(to) => to.unwrap_or_default(),
+                                Err(e) => {
+                                    prop_assert!(matches!(code(&e), "GB-318" | "GB-319"), "{:?} refused without GB-318 or GB-319: {}", i.run, e);
+                                    continue;
+                                }
+                            };
+                            let digest = f.next_ca.as_deref().map(sha256_of);
+                            let same_file = prev.as_ref().is_some_and(|r| r.next_cert_sha256.is_some() && r.next_cert_sha256 == digest);
+                            let resumes = match change {
+                                Change::Announce => stage_of(&prev) == "announced" && same_file,
+                                Change::Switch => stage_of(&prev) == "switched",
+                                Change::SwitchAndRetire => stage_of(&prev) == "switched" && prev.as_ref().is_some_and(|r| r.retire),
+                                _ => false,
+                            };
+                            let Some(r) = next_record(change, &f, &to) else {
+                                prop_assert!(resumes, "{:?} kept the record without resuming: {:?}", change, prev);
+                                continue;
+                            };
+                            prop_assert!(!resumes, "{:?} resumes and wrote a record: {:?} -> {:?}", change, prev, r);
+                            ca_rotation::write(&place, &r).unwrap();
+                            let back = ca_rotation::read(&place).unwrap();
+                            prop_assert_eq!(back.as_ref(), Some(&r), "the record read back differs");
+                            holds(&prev, &r)?;
+                            let old_id = prev.as_ref().map(|p| p.id.clone()).unwrap_or_default();
+                            match change {
+                                Change::Distrust => {
+                                    prop_assert_eq!(&r.id, &old_id, "distrust started no rotation of ours");
+                                    prop_assert!(r.is_partner_retired(&to));
+                                    prop_assert_eq!(r.stage.as_str(), if prev.is_some() { stage_of(&prev) } else { "retired" });
+                                }
+                                Change::Gap if stage_of(&prev) == "gap" && same_file => {
+                                    prop_assert_eq!(&r.id, &old_id, "a resumed gap keeps its id");
+                                }
+                                _ => {
+                                    prop_assert!(!r.id.is_empty() && r.id != old_id, "{:?} took the id before it: {}", change, r.id);
+                                }
+                            }
+                            match change {
+                                Change::Retire | Change::CompleteRetire => {
+                                    let p = prev.as_ref().unwrap();
+                                    prop_assert_eq!((Some(&r.current), r.next.as_ref(), r.retire), (p.next.as_ref(), None, false));
+                                    prop_assert!(!r.is_retired(&r.current), "retire retired the CA it made current: {:?} -> {:?}", p, r);
+                                    prop_assert!(change == Change::Retire || i.phase_6, "a retire that runs no phase ran without phase 6 since the switch --and-retire: {:?}", p);
+                                }
+                                Change::Gap => {
+                                    prop_assert_eq!(r.next.as_deref(), Some(to.as_str()));
+                                    let was = prev.as_ref().is_some_and(|p| p.compromised);
+                                    prop_assert_eq!(r.compromised, was || i.compromised, "gap sets compromised exactly when --compromised is given or it was set");
+                                }
+                                Change::SwitchAndRetire => prop_assert!(r.retire),
+                                Change::Back => prop_assert!(!r.retire, "switch --back kept retire: {:?}", r),
+                                _ => {}
+                            }
+                            prev = back;
+                        }
+                    }
+                }
+            }
+        }
     }
 }

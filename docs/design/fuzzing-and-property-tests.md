@@ -26,7 +26,7 @@
 | target type reader | `crates/goatbuilder/src/targets.rs` | the operator's repository and its overlay (robustness) | cargo-fuzz | not built |
 | release file pin reader | `crates/goatbuilder/src/release_file.rs` (`Pin::parse`) | the operator's repository (robustness) | cargo-fuzz | not built |
 | federation run journal | `crates/goatbuilder/src/federate/state.rs` (`<work>/state.json`) | state machine | proptest, model-based | not built |
-| federation key rotations | `crates/goatbuilder/src/federate/rotation.rs`, `ca_rotation.rs` | state machine | proptest, model-based | built for `rotation.rs`: `model::the_rotation_records_agree_with_their_model_after_every_step`, which found rotation ids repeating within one second; `ca_rotation.rs` not built |
+| federation key rotations | `crates/goatbuilder/src/federate/rotation.rs`, `ca_rotation.rs` | state machine | proptest, model-based | built for `rotation.rs`: `model::the_rotation_records_agree_with_their_model_after_every_step`, which found rotation ids repeating within one second; built for `ca_rotation.rs` and the `ca_stages.rs` stages: `tests::model::the_ca_rotation_record_agrees_with_its_model_after_every_step`, which found the retire and `switch --back` record rules that #2974 enforces |
 
 `goatbuilder` is a binary crate with no library target, so a fuzz crate cannot link its readers. The self-update, release-file, pins and type-file targets each move the text-in part of the reader into a function with no dependence on the rest of the binary, and expose it through a library target; that pull request settles the layout.
 
