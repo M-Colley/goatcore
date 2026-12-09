@@ -475,7 +475,7 @@ jobs:
       # askpass agent back from it. Nothing on the runner changes.
       - name: Pi 26.04 Tang step builds a dracut initramfs that holds the unlock
         if: needs.changes.outputs.rpi == 'true'
-        timeout-minutes: 10
+        timeout-minutes: 20
         run: bash ops/ci/test-rpi-dracut-tang-linux.sh
 
   # The repository's pytest run, apart from python-and-ansible: it was 22 to 23

@@ -28,8 +28,10 @@ inside=$(cat <<'INSIDE'
 set -euo pipefail
 export DEBIAN_FRONTEND=noninteractive
 case "$(uname -m)" in aarch64) kpkg=linux-image-raspi ;; *) kpkg=linux-image-generic ;; esac
-apt-get update -qq >/dev/null
-apt-get install -y -qq --no-install-recommends dracut-core cryptsetup-bin systemd-cryptsetup dmsetup \
+# The archive is fetched from inside the container on every run: retry a
+# dropped or slow mirror connection rather than fail the step.
+apt-get -o Acquire::Retries=3 update -qq >/dev/null
+apt-get -o Acquire::Retries=3 install -y -qq --no-install-recommends dracut-core cryptsetup-bin systemd-cryptsetup dmsetup \
     clevis clevis-luks clevis-dracut "$kpkg" >/dev/null 2>&1 \
     || { echo "FAIL: could not install the packages" >&2; exit 2; }
 step=/src/ops/rpi-base-image/dracut/04-bind-tang.sh
