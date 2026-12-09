@@ -1,0 +1,9 @@
+goatnets:
+  zagros:
+    members: [zagros_hosts]
+components:
+  core:
+    image: example.org/core@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ÿgoatnets:
+  zagros:
+    members: [zagros_hosts]

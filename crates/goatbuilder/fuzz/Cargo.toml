@@ -17,6 +17,8 @@ cargo-fuzz = true
 [dependencies]
 libfuzzer-sys = "0.4"
 goatbuilder = { path = ".." }
+goat-errors = { path = "../../goat-errors" }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 
 [workspace]
 members = ["."]
@@ -24,6 +26,20 @@ members = ["."]
 [[bin]]
 name = "release_pin"
 path = "fuzz_targets/release_pin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pins_yaml"
+path = "fuzz_targets/pins_yaml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pins_table"
+path = "fuzz_targets/pins_table.rs"
 test = false
 doc = false
 bench = false

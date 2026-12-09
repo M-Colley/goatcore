@@ -1,0 +1,4 @@
+goatnets:
+  zagros:
+    members: [zagros_hosts]
+components: {}

@@ -781,8 +781,10 @@ dependencies = [
 name = "goatbuilder-fuzz"
 version = "0.0.0"
 dependencies = [
+ "goat-errors",
  "goatbuilder",
  "libfuzzer-sys",
+ "serde_json",
 ]
 
 [[package]]

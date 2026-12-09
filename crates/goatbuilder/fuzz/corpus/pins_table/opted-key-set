@@ -1,0 +1,5 @@
+goatnets:
+  zagros: {}
+components:
+  core:
+    _opted_in: [zagros]
