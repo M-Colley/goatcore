@@ -1987,3 +1987,315 @@ mod tests {
         );
     }
 }
+
+/// Model-based property test of the key rotations' records (ADR 1314
+/// decision 7, docs/design/fuzzing-and-property-tests.md). Random sequences
+/// of rotation starts, retire steps, phases 2, 11 and 14 passing, and runs
+/// stopped before they finish, run against the real code and a small
+/// reference model. After every step the files in the working folder must
+/// agree with the model:
+///
+/// - `ipsec-rotations.json` holds one row per IPsec rotation started with
+///   phase 11 in its run, with its kind, read-back and the steps it reached;
+///   a row is accepted only after it switched, and retired only after it was
+///   accepted;
+/// - at most one IPsec rotation has switched and is not retired, and a new
+///   one is refused until it is;
+/// - `.rotation-ipsec` is present exactly while a started rotation's phase 11
+///   has not passed, and a start of another kind or read-back is refused;
+/// - every rotation id is new: no IPsec id repeats in the ledger, and a carrier
+///   or transport rotation never takes the id of the one before it;
+/// - `.rotation-carrier` and `.rotation-transport` keep one id from the start
+///   until phase 2 passes, and `rotation.json` names the transport id;
+/// - the ledger is never written in place: a second name for the old ledger
+///   keeps its bytes when a step changes it.
+#[cfg(test)]
+mod model {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn fp(c: char) -> String {
+        format!("sha256:{}", c.to_string().repeat(64))
+    }
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        /// `rotate <partner> ipsec-leaf|ipsec-ca`; `readback` picks the
+        /// `--partner-holds-ipsec-ca` value, `phase_11` whether the run
+        /// starts at or before phase 11.
+        Start { ca: bool, readback: u8, phase_11: bool },
+        /// `--retire <id>`: an id from the ledger, or one it does not hold.
+        Retire { pick: usize, ca: bool },
+        Carrier,
+        Transport,
+        /// A phase passes in the run under way (a plain run when none is).
+        Passes(u32),
+        /// The run under way stops or fails; its files stay.
+        Stops,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            4 => (any::<bool>(), 0u8..5, prop::bool::weighted(0.85))
+                .prop_map(|(ca, readback, phase_11)| Op::Start { ca, readback, phase_11 }),
+            3 => (any::<usize>(), any::<bool>()).prop_map(|(pick, ca)| Op::Retire { pick, ca }),
+            1 => Just(Op::Carrier),
+            1 => Just(Op::Transport),
+            2 => Just(Op::Passes(2)),
+            5 => Just(Op::Passes(11)),
+            4 => Just(Op::Passes(14)),
+            2 => Just(Op::Stops),
+        ]
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct Row {
+        id: String,
+        kind: String,
+        readback: Option<String>,
+        switched: bool,
+        accepted: bool,
+        retired: bool,
+    }
+
+    #[derive(Debug, Default)]
+    struct Model {
+        rows: Vec<Row>,
+        /// `.rotation-ipsec`: kind, id, read-back.
+        record: Option<(String, String, Option<String>)>,
+        carrier: Option<String>,
+        transport: Option<String>,
+        last_carrier: Option<String>,
+        last_transport: Option<String>,
+    }
+
+    fn opts(from: u32) -> Options<'static> {
+        Options {
+            with: "xab",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some("/nonexistent/w"),
+            mock: None,
+            from,
+            to: 99,
+            dry_run: true,
+            table: false,
+        }
+    }
+
+    fn code(e: &anyhow::Error) -> String {
+        e.downcast_ref::<goat_errors::Coded>()
+            .map(|c| c.code.to_string())
+            .unwrap_or_default()
+    }
+
+    fn on_disk(work: &Path) -> Vec<Row> {
+        ledger_read(work)
+            .unwrap()
+            .iter()
+            .map(|r| Row {
+                id: r["id"].as_str().unwrap_or("").into(),
+                kind: r["kind"].as_str().unwrap_or("").into(),
+                readback: r["readback"].as_str().map(String::from),
+                switched: has(r, "switched"),
+                accepted: has(r, "accepted"),
+                retired: has(r, "retired"),
+            })
+            .collect()
+    }
+
+    fn kept(work: &Path, name: &str) -> Option<String> {
+        std::fs::read_to_string(work.join(name)).ok().map(|s| s.trim().to_string())
+    }
+
+    fn agree(work: &Path, m: &Model) -> Result<(), TestCaseError> {
+        let rows = on_disk(work);
+        prop_assert_eq!(&rows, &m.rows);
+        let ids: std::collections::BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        prop_assert_eq!(ids.len(), rows.len(), "an IPsec rotation id repeats in the ledger");
+        for r in &rows {
+            prop_assert!(!r.accepted || r.switched, "{} accepted before it switched", r.id);
+            prop_assert!(!r.retired || r.accepted, "{} retired before it was accepted", r.id);
+        }
+        prop_assert!(rows.iter().filter(|r| r.switched && !r.retired).count() <= 1);
+        let record = std::fs::read_to_string(work.join(IPSEC_FILE)).ok().map(|t| {
+            let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+            (
+                v["kind"].as_str().unwrap_or("").to_string(),
+                v["id"].as_str().unwrap_or("").to_string(),
+                v["readback"].as_str().map(String::from),
+            )
+        });
+        prop_assert_eq!(&record, &m.record);
+        prop_assert_eq!(kept(work, CARRIER_FILE), m.carrier.clone());
+        prop_assert_eq!(kept(work, TRANSPORT_FILE), m.transport.clone());
+        if let Some(t) = &m.transport {
+            let rec: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(work.join(RECORD_FILE)).unwrap()).unwrap();
+            prop_assert_eq!(rec["nonce"].as_str(), Some(t.as_str()));
+        }
+        Ok(())
+    }
+
+    proptest! {
+        #[test]
+        fn the_rotation_records_agree_with_their_model_after_every_step(ops in prop::collection::vec(op(), 1..40)) {
+            let d = tempfile::tempdir().unwrap();
+            let work = d.path();
+            std::fs::write(work.join("agreement.json"), r#"{"transport":{"kind":"ipsec-fips"}}"#).unwrap();
+            let mut m = Model::default();
+            // The run under way, and which rotation it carries.
+            let mut s: Option<Surface> = None;
+            let (ledger, held) = (work.join(IPSEC_LEDGER), work.join(".held-ledger"));
+            for op in ops {
+                // A second name for the ledger on disk: a step that renames a
+                // new ledger over it leaves these bytes; one that writes the
+                // ledger in place changes them.
+                let _ = std::fs::remove_file(&held);
+                let before = std::fs::read(&ledger).ok();
+                if before.is_some() {
+                    std::fs::hard_link(&ledger, &held).unwrap();
+                }
+                match op {
+                    Op::Start { ca, readback, phase_11 } => {
+                        let key = if ca { "ipsec-ca" } else { "ipsec-leaf" };
+                        let kind = if ca { "ca" } else { "leaf" };
+                        let given = match readback {
+                            0 => None,
+                            1 => Some(fp('a')),
+                            // The same fingerprint as 1, read aloud in capitals without the prefix.
+                            2 => Some("A".repeat(64)),
+                            3 => Some(fp('b')),
+                            _ => Some("sha256:abc".to_string()),
+                        };
+                        let want_rb = if ca { given.as_deref().and_then(fingerprint) } else { None };
+                        let got = ipsec_rotation(work, "xab", key, given.as_deref(), None, phase_11);
+                        let from = if phase_11 { 11 } else { 12 };
+                        if ca && want_rb.is_none() {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-303");
+                        } else if let Some((rk, rid, rrb)) = m.record.clone() {
+                            if rk == kind && rrb == want_rb {
+                                let i = got.unwrap();
+                                prop_assert_eq!(&i.id, &rid, "a resume passes the recorded id");
+                                prop_assert!(i.file.is_some());
+                                s = Some(ipsec_run(&opts(from), i, "again".into()).1);
+                            } else {
+                                prop_assert_eq!(code(&got.unwrap_err()), "GB-298");
+                            }
+                        } else if m.rows.iter().any(|r| r.switched && !r.retired) {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-298");
+                        } else {
+                            let i = got.unwrap();
+                            if phase_11 {
+                                m.record = Some((kind.into(), i.id.clone(), want_rb.clone()));
+                                m.rows.push(Row {
+                                    id: i.id.clone(),
+                                    kind: kind.into(),
+                                    readback: want_rb,
+                                    switched: false,
+                                    accepted: false,
+                                    retired: false,
+                                });
+                            } else {
+                                prop_assert!(i.file.is_none(), "a run without phase 11 records nothing");
+                            }
+                            s = Some(ipsec_run(&opts(from), i, "again".into()).1);
+                        }
+                    }
+                    Op::Retire { pick, ca } => {
+                        let key = if ca { "ipsec-ca" } else { "ipsec-leaf" };
+                        let kind = if ca { "ca" } else { "leaf" };
+                        let n = m.rows.len();
+                        let id = if pick % (n + 1) == n { "ipsec-unknown".to_string() } else { m.rows[pick % (n + 1)].id.clone() };
+                        let got = ipsec_rotation(work, "xab", key, None, Some(&id), true);
+                        let row = m.rows.iter().find(|r| r.id == id);
+                        if m.record.is_some() {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-298");
+                        } else if !row.is_some_and(|r| r.switched && r.accepted && !r.retired) {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-309");
+                        } else if row.is_some_and(|r| r.kind != kind) {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-298");
+                        } else {
+                            let i = got.unwrap();
+                            prop_assert!(i.retire && i.file.is_none() && i.id == id);
+                            s = Some(ipsec_run(&opts(11), i, "again".into()).1);
+                        }
+                    }
+                    Op::Carrier => {
+                        let (_, run) = carrier_run(&opts(1), work).unwrap();
+                        let id = run.rotate_carrier.as_ref().unwrap().id.clone();
+                        match &m.carrier {
+                            Some(k) => prop_assert_eq!(&id, k, "a resumed carrier rotation keeps its id"),
+                            None => {
+                                prop_assert_ne!(Some(&id), m.last_carrier.as_ref(), "a new carrier rotation took the last one's id");
+                                m.carrier = Some(id.clone());
+                                m.last_carrier = Some(id);
+                            }
+                        }
+                        s = Some(run);
+                    }
+                    Op::Transport => {
+                        let (_, run) = transport_run(&opts(1), work).unwrap();
+                        let id = run.rotate_transport.as_ref().unwrap().id.clone();
+                        match &m.transport {
+                            Some(k) => prop_assert_eq!(&id, k, "a resumed transport rotation keeps its id"),
+                            None => {
+                                prop_assert_ne!(Some(&id), m.last_transport.as_ref(), "a new transport rotation took the last one's id");
+                                m.transport = Some(id.clone());
+                                m.last_transport = Some(id);
+                            }
+                        }
+                        s = Some(run);
+                    }
+                    Op::Passes(n) => {
+                        let mut run = s.take().unwrap_or_default();
+                        let ipsec = run.rotate_ipsec.clone();
+                        let (carrier_on, transport_on) = (run.rotate_carrier.is_some(), run.rotate_transport.is_some());
+                        let warnings = after_phase(&mut run, n, work);
+                        prop_assert!(warnings.is_empty(), "{:?}", warnings);
+                        if n == 14 {
+                            for r in m.rows.iter_mut().filter(|r| r.switched && !r.accepted) {
+                                r.accepted = true;
+                            }
+                        }
+                        if n == 11 {
+                            prop_assert!(run.rotate_ipsec.is_none());
+                            if let Some(i) = ipsec {
+                                for r in m.rows.iter_mut().filter(|r| r.id == i.id) {
+                                    if i.retire {
+                                        r.retired = true;
+                                    } else {
+                                        r.switched = true;
+                                    }
+                                }
+                                if i.file.is_some() {
+                                    m.record = None;
+                                }
+                            }
+                        }
+                        if n == 2 {
+                            if carrier_on {
+                                m.carrier = None;
+                            }
+                            if transport_on {
+                                m.transport = None;
+                            }
+                        }
+                        s = Some(run);
+                    }
+                    Op::Stops => {
+                        s = None;
+                    }
+                }
+                if let Some(before) = before {
+                    if std::fs::read(&ledger).ok().as_ref() != Some(&before) {
+                        prop_assert_eq!(std::fs::read(&held).unwrap(), before, "the ledger was written in place, not by rename");
+                    }
+                }
+                let _ = std::fs::remove_file(&held);
+                agree(work, &m)?;
+            }
+        }
+    }
+}

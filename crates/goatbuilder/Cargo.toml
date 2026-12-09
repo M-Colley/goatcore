@@ -70,4 +70,7 @@ tempfile = "3"
 rcgen = "0.13"
 # tests/support/sigstore.rs: certificate validity windows for the stand-in Sigstore.
 time = "0.3"
+# federate/state.rs and federate/rotation.rs: the model-based property tests of the run journal
+# and the key rotation records (ADR 1314 decision 7).
+proptest = "1.5"
 
