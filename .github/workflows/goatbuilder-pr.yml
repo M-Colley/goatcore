@@ -19,6 +19,12 @@
 name: goatbuilder-pr
 
 on:
+  # Nightly and by hand on main: the macOS and linux-arm64 jobs, which save
+  # the caches their pull-request runs restore. The macOS suite runs on a pull
+  # request only when it changes crates/ (the scope job).
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
   pull_request:
     paths:
       - 'crates/goatbuilder/**'
@@ -165,6 +171,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       scope: ${{ steps.scope.outputs.scope }}
+      macos: ${{ steps.scope.outputs.macos }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -172,17 +179,28 @@ jobs:
       - name: The pull request's changes, against the base it merges into
         id: scope
         working-directory: ${{ github.workspace }}
+        env:
+          EVENT: ${{ github.event_name }}
         run: |
           ops/ci/goatbuilder-pr-scope.sh --self-test
+          if [ "$EVENT" != pull_request ]; then
+            # Nightly or by hand on main: every gate of the jobs that run here.
+            echo "scope=full" >> "$GITHUB_OUTPUT"
+            echo "macos=run" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # A pull request's checkout is its merge commit: its first parent is the base.
           s=$(git diff --name-status HEAD^1 HEAD | ops/ci/goatbuilder-pr-scope.sh)
+          m=$(git diff --name-status HEAD^1 HEAD | ops/ci/goatbuilder-pr-scope.sh --macos)
           echo "scope=$s" >> "$GITHUB_OUTPUT"
+          echo "macos=$m" >> "$GITHUB_OUTPUT"
 
   host:
     name: check + clippy + test
     needs: scope
     # Runs for every pull request, documents only included: its steps choose.
-    if: ${{ !cancelled() }}
+    # Not nightly: rows A1 and the parity gates diff against github.base_ref.
+    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -551,8 +569,10 @@ jobs:
   macos:
     name: macOS test (unit, golden, flows)
     needs: scope
-    # Skipped, which counts as passed, only for a pull request of documents only.
-    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs-only' }}
+    # On a pull request that changes crates/ (or this workflow, or the scope
+    # script), and nightly on main. Skipped, which counts as passed, otherwise;
+    # anything but exactly `skip` (the scope job failing included) runs it.
+    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs-only' && needs.scope.outputs.macos != 'skip' }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -561,8 +581,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust toolchain (1.100.0)
         uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
-      - name: Cache cargo registry + git deps
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restored on every run and saved only by the nightly run on main (the
+      # last steps): a cache a pull request saves is visible to that pull
+      # request alone (docs/design/ci-redundant-rebuild-guard.md).
+      - name: Restore the cargo registry + git deps
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -571,8 +595,9 @@ jobs:
           key: cargo-goatbuilder-pr-macos-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
             cargo-goatbuilder-pr-macos-
-      - name: Cache cargo build target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore the cargo build target
+        id: target-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: crates/target
           key: target-goatbuilder-pr-macos-${{ hashFiles('crates/Cargo.lock') }}
@@ -600,8 +625,9 @@ jobs:
       # Gate rows E1, E2 and E3 on darwin-arm64, as the host job runs them on
       # linux-amd64: the released darwin-arm64 binaries, from a cache keyed on their
       # pinned checksums, checked by fetch.sh. REQUIRED=1: a missing binary fails the job.
-      - name: Cache the released goatbuilder binaries the upgrade test runs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore the released goatbuilder binaries the upgrade test runs
+        id: upgrade-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/goatbuilder-upgrade
           key: goatbuilder-upgrade-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/goatbuilder/tests/upgrade/releases.sha256', 'crates/goatbuilder/tests/upgrade/signatures.sha256') }}
@@ -614,6 +640,28 @@ jobs:
       - name: The tests wrote nothing into the real state directory
         working-directory: ${{ github.workspace }}
         run: bash ops/ci/check-goatbuilder-tests-leave-home.sh --after "$RUNNER_TEMP/goatbuilder-tests-start"
+      # On main only: the nightly run, or one by hand.
+      - name: Save the cargo registry + git deps
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+      - name: Save the cargo build target
+        if: github.ref == 'refs/heads/main' && steps.target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crates/target
+          key: ${{ steps.target-cache.outputs.cache-primary-key }}
+      - name: Save the released goatbuilder binaries
+        if: github.ref == 'refs/heads/main' && steps.upgrade-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/goatbuilder-upgrade
+          key: ${{ steps.upgrade-cache.outputs.cache-primary-key }}
 
   # Gate rows E1, E2 and E3 on linux-arm64: goatbuilder ships a linux-arm64
   # binary (goatbuilder-release.yml), so a 0.x install there must move to this
@@ -624,7 +672,8 @@ jobs:
   linux-arm64:
     name: linux-arm64 upgrade test (gate rows E1, E2, E3)
     needs: scope
-    # Skipped, which counts as passed, only for a pull request of documents only.
+    # Skipped, which counts as passed, only for a pull request of documents
+    # only. Also nightly on main, which saves the caches it restores.
     if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs-only' }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
@@ -632,8 +681,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Rust toolchain (1.100.0)
         uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
-      - name: Cache cargo registry + git deps
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Restored on every run and saved only by the nightly run on main.
+      - name: Restore the cargo registry + git deps
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -642,8 +693,9 @@ jobs:
           key: cargo-goatbuilder-pr-arm64-${{ hashFiles('crates/Cargo.lock') }}
           restore-keys: |
             cargo-goatbuilder-pr-arm64-
-      - name: Cache cargo build target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore the cargo build target
+        id: target-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: crates/target
           key: target-goatbuilder-pr-arm64-${{ hashFiles('crates/Cargo.lock') }}
@@ -651,8 +703,9 @@ jobs:
             target-goatbuilder-pr-arm64-
       - name: Install the Python the pins and promote flows render with
         run: python3 -m pip install --quiet --break-system-packages pyyaml jsonschema || python3 -m pip install --quiet pyyaml jsonschema
-      - name: Cache the released goatbuilder binaries the upgrade test runs
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: Restore the released goatbuilder binaries the upgrade test runs
+        id: upgrade-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/goatbuilder-upgrade
           key: goatbuilder-upgrade-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/goatbuilder/tests/upgrade/releases.sha256', 'crates/goatbuilder/tests/upgrade/signatures.sha256') }}
@@ -667,4 +720,26 @@ jobs:
       - name: The tests wrote nothing into the real state directory
         working-directory: ${{ github.workspace }}
         run: bash ops/ci/check-goatbuilder-tests-leave-home.sh --after "$RUNNER_TEMP/goatbuilder-tests-start"
+      # On main only: the nightly run, or one by hand.
+      - name: Save the cargo registry + git deps
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+      - name: Save the cargo build target
+        if: github.ref == 'refs/heads/main' && steps.target-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crates/target
+          key: ${{ steps.target-cache.outputs.cache-primary-key }}
+      - name: Save the released goatbuilder binaries
+        if: github.ref == 'refs/heads/main' && steps.upgrade-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/goatbuilder-upgrade
+          key: ${{ steps.upgrade-cache.outputs.cache-primary-key }}
 

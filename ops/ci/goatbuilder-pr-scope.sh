@@ -8,6 +8,13 @@
 # Prints `docs-only` or `full`, and one line on stderr saying why. goatbuilder-pr
 # runs only tests/doc_configs.rs for `docs-only` and every gate for `full`.
 #
+#   git diff --name-status <base> <head> | ops/ci/goatbuilder-pr-scope.sh --macos
+#
+# Prints `run` when the macOS suite runs on this pull request: a changed path
+# (either side of a rename) is under crates/, or is goatbuilder-pr.yml or this
+# script; an empty diff also runs it. Anything else prints `skip`: the macOS
+# suite then runs nightly on main, not on the pull request.
+#
 # docs-only means every changed path is a document that was added or edited:
 #   - under docs/, or a *.md file outside crates/, ops/, tests/ and .github/;
 #   - not under docs/tutorials/ (the commands of their hardware sections parse,
@@ -49,6 +56,28 @@ scope() {
   echo docs-only
 }
 
+# The same stdin; `run` or `skip` on stdout for the macOS suite.
+macos() {
+  local status path rest p n=0
+  while IFS=$'\t' read -r status path rest; do
+    [ -n "$status" ] || continue
+    n=$((n + 1))
+    for p in "$path" "$rest"; do
+      case "$p" in
+        crates/*|.github/workflows/goatbuilder-pr.yml|ops/ci/goatbuilder-pr-scope.sh)
+          echo "run: $p is read by the macOS suite" >&2; echo run; return 0 ;;
+      esac
+    done
+  done
+  if [ "$n" -eq 0 ]; then
+    echo "run: no change was read" >&2
+    echo run
+    return 0
+  fi
+  echo "skip: $n change(s), none under crates/; the macOS suite runs nightly on main" >&2
+  echo skip
+}
+
 self_test() {
   local fail=0 got want input
   check() {
@@ -74,6 +103,24 @@ self_test() {
   check full 'M\tops/goatbuilder/schema/goatbuilder-v1.schema.json\n'
   check full 'M\tMakefile\n'
   check full ''
+  check_macos() {
+    want=$1; input=$2
+    got=$(printf '%b' "$input" | macos 2>/dev/null)
+    if [ "$got" != "$want" ]; then
+      echo "self-test: FAIL --macos want $want got $got for: $input" >&2
+      fail=1
+    fi
+  }
+  check_macos run 'M\tcrates/goatbuilder/src/main.rs\n'
+  check_macos run 'M\tcrates/Cargo.lock\n'
+  check_macos run 'M\tops/pins/fleet-pins.yaml\nM\tcrates/goat-errors/src/lib.rs\n'
+  check_macos run 'R100\tops/x.rs\tcrates/goatbuilder/src/x.rs\n'
+  check_macos run 'M\t.github/workflows/goatbuilder-pr.yml\n'
+  check_macos run 'M\tops/ci/goatbuilder-pr-scope.sh\n'
+  check_macos run ''
+  check_macos skip 'M\tops/pins/fleet-pins.yaml\n'
+  check_macos skip 'M\tops/ansible/roles/x/tasks/main.yml\nM\tdocs/design/x.md\n'
+  check_macos skip 'M\tdocs/tutorials/00-goatlite.md\n'
   if [ "$fail" -eq 0 ]; then
     echo "self-test: ok"
   fi
@@ -82,6 +129,7 @@ self_test() {
 
 case "${1:-}" in
   --self-test) self_test ;;
+  --macos) macos ;;
   "") scope ;;
-  *) echo "usage: goatbuilder-pr-scope.sh [--self-test] < name-status" >&2; exit 2 ;;
+  *) echo "usage: goatbuilder-pr-scope.sh [--self-test | --macos] < name-status" >&2; exit 2 ;;
 esac
