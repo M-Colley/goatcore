@@ -39,8 +39,14 @@ Rule kinds (key `kind`):
   gomod   every go.mod: `MODULE vX` must be vVERSION (`replace` lines included).
   forbid  every file matching `glob`: `pattern` must not occur (a retired
           image, a tag without a digest).
+  vendored  one patched copy of the published crate `crate`, at `copy`: its
+          [package] version equals the fact named by `fact` (a new version is
+          a new copy, so bump never edits it); every [patch.crates-io] entry
+          for the crate points at it, and no second vendor/<crate> exists;
+          every Cargo.lock matching `include` carries the crate at that version
+          from the copy (a path package has no `source` line).
 
-Repo-wide kinds (cargo, pip, npm, gomod, regex, forbid) take `exclude` and
+Repo-wide kinds (cargo, pip, npm, gomod, regex, forbid, vendored) take `exclude` and
 `include` path globs to scope them.
 
 A line carrying `upstream-pin: allow` (or the older `zenoh-pin-lint: allow`)
@@ -295,8 +301,68 @@ def rule_forbid(root, m, r, rep):
                 rep.failures.append(Hit(str(rel), i, line.strip()[:120], "absent", r.get("what", "forbidden")))
 
 
+PATCH_SECTION = re.compile(r'^\s*\[patch\.crates-io\]\s*$')
+TABLE = re.compile(r'^\s*\[')
+
+
+def rule_vendored(root, m, r, rep):
+    """One patched copy of a published crate, at `path`, taken through [patch.crates-io]."""
+    crate, canon = r["crate"], (root / r["copy"]).resolve()
+    if any(fnmatch.fnmatch(r["copy"], e) or fnmatch.fnmatch(r["copy"] + "/Cargo.toml", e)
+           for e in r.get("exclude", [])):
+        return
+    want = str(m["facts"][r["fact"]])
+    toml = Path(r["copy"]) / "Cargo.toml"
+    if not (root / toml).exists():
+        rep.failures.append(Hit(str(toml), 0, "missing", "exists", f"vendored {crate}: the copy is gone"))
+        return
+    # the [package] table: everything before the first other table
+    pkg = re.split(r'(?m)^\[(?!package\])', (root / toml).read_text(errors="replace"))[0]
+    name = re.search(r'(?m)^name = "([^"]+)"', pkg)
+    ver = re.search(r'(?m)^version = "([^"]+)"', pkg)
+    if not name or name.group(1) != crate:
+        rep.failures.append(Hit(str(toml), 0, name.group(1) if name else "none", crate,
+                                f"vendored {crate}: [package] name"))
+    found = ver.group(1) if ver else "none"
+    # `want` is not the bare fact, so bump never edits the copy's version: a new
+    # hold means a new copy, never a rewritten version line.
+    hit = Hit(str(toml), 0, found, f"{want} (re-vendor to move)", f"vendored {crate} version")
+    (rep.matched if found == want else rep.failures).append(hit)
+    for rel in walk(root, ["Cargo.toml"], r.get("exclude", [])):
+        if (root / rel).parent.resolve() == canon:
+            continue
+        if rel.parent.name == crate and rel.parent.parent.name == "vendor":
+            rep.failures.append(Hit(str(rel), 0, "a second copy", r["copy"],
+                                    f"vendored {crate}: keep one copy, at {r['copy']}"))
+        in_patch = False
+        for i, line in lines(root, rel):
+            if TABLE.match(line):
+                in_patch = bool(PATCH_SECTION.match(line))
+                continue
+            mt = CARGO_DEP.match(line)
+            if not in_patch or not mt or mt.group(1) != crate:
+                continue
+            pm = re.search(r'path\s*=\s*"([^"]+)"', mt.group(2))
+            target = ((root / rel).parent / pm.group(1)).resolve() if pm else None
+            hit = Hit(str(rel), i, pm.group(1) if pm else mt.group(2).strip(), r["copy"],
+                      f"vendored {crate}: [patch.crates-io] must point at the copy")
+            (rep.matched if target == canon else rep.failures).append(hit)
+    for rel in walk(root, ["Cargo.lock"], r.get("exclude", []), r.get("include") or ["-"]):
+        blocks = [b for b in (root / rel).read_text(errors="replace").split("[[package]]")[1:]
+                  if re.search(rf'(?m)^name = "{re.escape(crate)}"$', b)]
+        if not blocks:
+            rep.failures.append(Hit(str(rel), 0, "absent", want, f"vendored {crate}: the lock file does not carry it"))
+        for b in blocks:
+            v = re.search(r'(?m)^version = "([^"]+)"', b)
+            src = re.search(r'(?m)^source = "([^"]+)"', b)
+            found = f"{v.group(1) if v else '?'} from {src.group(1) if src else r['copy']}"
+            hit = Hit(str(rel), 0, found, f"{want} from {r['copy']}",
+                      f"vendored {crate} in the lock file (a path package has no source)")
+            (rep.matched if v and v.group(1) == want and not src else rep.failures).append(hit)
+
+
 RULES = {"text": rule_text, "regex": rule_regex, "cargo": rule_cargo, "pip": rule_pip, "npm": rule_npm,
-         "gomod": rule_gomod, "forbid": rule_forbid}
+         "gomod": rule_gomod, "forbid": rule_forbid, "vendored": rule_vendored}
 
 
 def check_patches(root, m, rep):
@@ -449,6 +515,9 @@ def cmd_patches(root, args):
         if not f:
             print(f"  {p.get('id', '?')}: no patch file (tracked only)")
             continue
+        if (root / f).is_dir():
+            print(f"  {f}: a vendored copy, not a patch to {src.name} (its README says when to drop it)")
+            continue
         fwd = subprocess.run(["git", "-C", str(src), "apply", "--check", str(root / f)],
                              capture_output=True, text=True)
         rev = subprocess.run(["git", "-C", str(src), "apply", "--check", "-R", str(root / f)],
@@ -599,7 +668,11 @@ def cmd_self_test(root, args):
         (t / "a/go.mod").write_text("require example.com/foo v1.1.0\n")
         (t / "a/Dockerfile").write_text("ARG FOO=1.1.0\nFROM foo:1.2.0@sha256:bbb\nFROM retired/foo:1\n")
         (t / "a/x.patch").write_text("")
-        man = {"name": "foo", "version": "1.2.0", "facts": {"digest": "sha256:aaa"},
+        (t / "a/vendor/foo").mkdir(parents=True)
+        (t / "a/vendor/foo/Cargo.toml").write_text('[package]\nname = "foo"\nversion = "1.1.0"\n')
+        with (t / "a/Cargo.toml").open("a") as f:
+            f.write('[patch.crates-io]\nfoo = { path = "../elsewhere/foo" }\n')
+        man = {"name": "foo", "version": "1.2.0", "facts": {"digest": "sha256:aaa", "foo_hold": "1.2.0"},
                "patch_dirs": ["a"],
                "rules": [{"kind": "cargo", "crate": "foo(-ext)?"},
                          {"kind": "pip", "package": "pyfoo"},
@@ -607,11 +680,13 @@ def cmd_self_test(root, args):
                          {"kind": "gomod", "module": "example.com/foo"},
                          {"kind": "text", "path": "a/Dockerfile", "pattern": r"ARG FOO=(?P<version>\S+)"},
                          {"kind": "text", "path": "a/Dockerfile", "pattern": r"foo:(?P<v>[^@]+)@(?P<digest>sha256:\w+)"},
-                         {"kind": "forbid", "glob": "Dockerfile", "pattern": r"retired/foo:"}]}
+                         {"kind": "forbid", "glob": "Dockerfile", "pattern": r"retired/foo:"},
+                         {"kind": "vendored", "crate": "foo", "copy": "a/vendor/foo", "fact": "foo_hold",
+                          "include": ["a/Cargo.lock"]}]}
         (t / DEPS_DIR / "foo.yaml").write_text(yaml.safe_dump(man))
         rep = run_check(t, load_manifest(t, "foo"))
         kinds = {h.what.split(" ")[0] for h in rep.failures}
-        want = {"foo", "pip", "npm", "go", "version", "digest", "forbidden", "patch"}
+        want = {"foo", "pip", "npm", "go", "version", "digest", "forbidden", "patch", "vendored"}
         got = {w for w in want if any(h.what.startswith(w) for h in rep.failures)}
         missing = want - got
         if missing:
@@ -633,6 +708,7 @@ def cmd_self_test(root, args):
         (t / "a/package.json").write_text('{"dependencies": {"@x/foo": "1.2.0"}}\n')
         (t / "a/go.mod").write_text("require example.com/foo v1.2.0\n")
         (t / "a/Dockerfile").write_text("ARG FOO=1.2.0\nFROM foo:1.2.0@sha256:aaa\n")
+        (t / "a/vendor/foo/Cargo.toml").write_text('[package]\nname = "foo"\nversion = "1.2.0"\n')
         man["patches"] = [{"file": "a/x.patch", "finding": "F-0", "upstream_pr": 1, "fixed_in": "1.3.0"}]
         (t / DEPS_DIR / "foo.yaml").write_text(yaml.safe_dump(man, default_style=None).replace(
             "version: 1.2.0", 'version: "1.2.0"').replace("digest: sha256:aaa", 'digest: "sha256:aaa"'))

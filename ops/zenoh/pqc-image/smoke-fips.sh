@@ -58,6 +58,7 @@ trap cleanup EXIT
 if [ -z "${PROBE_IMAGE:-}" ]; then
   PROBE_IMAGE=zenoh-pqc-fips-probe:smoke-$$
   docker buildx build --load --target probe \
+    --build-context vendor="$HERE/../../../vendor" \
     -f "$HERE/Dockerfile.fips" -t "$PROBE_IMAGE" "$HERE"
 fi
 

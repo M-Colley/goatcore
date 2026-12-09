@@ -59,9 +59,14 @@ ARG AWS_LC_RS_VERSION=1.17.1
 # require aws-lc-rs ^1.18, which requires aws-lc-fips-sys ^0.14 (a different
 # AWS-LC FIPS module). These are the newest releases that build against the
 # validated 0.13.11 module. Zenoh's own lock (1.10.2) carries newer ones, which
-# the non-FIPS image keeps. The fixes this hold forgoes (RUSTSEC-2026-0285,
-# -0346 to -0349 in rustls; RUSTSEC-2026-0382 in webpki) arrive only with a
-# module move, a compliance decision recorded in zenoh-pqc-tls.md §5.
+# the non-FIPS image keeps. Both come from patched copies in the repository's
+# vendor/ (the named build context `vendor`, --build-context vendor=vendor):
+# vendor/rustls is 0.23.43 with the upstream fixes for RUSTSEC-2026-0285 and
+# RUSTSEC-2026-0349 backported, vendor/rustls-webpki is 0.103.13 with the
+# upstream fix for RUSTSEC-2026-0382 (each copy's README.md). The other
+# advisories in rustls releases after the hold (RUSTSEC-2026-0346 and -0348)
+# arrive with a module move, a compliance decision recorded in
+# zenoh-pqc-tls.md §5.
 ARG RUSTLS_FIPS_HOLD=0.23.43
 ARG RUSTLS_WEBPKI_FIPS_HOLD=0.103.13
 
@@ -97,16 +102,25 @@ COPY patches/zenohd-fips-aws-lc-fips.patch /tmp/
 # fips-sys API absent from 0.13.11). The two grep-asserts are fail-closed: a
 # resolution that lands on any other version aborts the build rather than
 # silently shipping an unvalidated module.
+# rustls and rustls-webpki: [patch.crates-io] points the workspace at the
+# vendored copies and `cargo update --package` moves the lock onto each; the
+# asserts below fail the build unless the lock holds one of each, at the hold,
+# from the copy (a path package has no `source` line).
+COPY --from=vendor rustls /src/vendor/rustls
+COPY --from=vendor rustls-webpki /src/vendor/rustls-webpki
 RUN cd /src/zenoh && git apply /tmp/zenohd-fips-aws-lc-fips.patch \
+    && printf '\n[patch.crates-io]\nrustls = { path = "/src/vendor/rustls" }\nrustls-webpki = { path = "/src/vendor/rustls-webpki" }\n' >> Cargo.toml \
     && cargo fetch \
-    && cargo update --package rustls --precise ${RUSTLS_FIPS_HOLD} \
-    && cargo update --package rustls-webpki --precise ${RUSTLS_WEBPKI_FIPS_HOLD} \
+    && cargo update --package rustls \
+    && cargo update --package rustls-webpki \
     && cargo update --package aws-lc-rs --precise ${AWS_LC_RS_VERSION} \
     && cargo update --package aws-lc-fips-sys --precise ${AWS_LC_FIPS_SYS_VERSION} \
     && grep -A1 'name = "aws-lc-rs"' Cargo.lock \
     && grep -A1 'name = "aws-lc-fips-sys"' Cargo.lock \
     && grep -A1 'name = "aws-lc-rs"' Cargo.lock | grep -qx "version = \"${AWS_LC_RS_VERSION}\"" \
-    && grep -A1 'name = "aws-lc-fips-sys"' Cargo.lock | grep -qx "version = \"${AWS_LC_FIPS_SYS_VERSION}\""
+    && grep -A1 'name = "aws-lc-fips-sys"' Cargo.lock | grep -qx "version = \"${AWS_LC_FIPS_SYS_VERSION}\"" \
+    && test "$(awk '/^\[\[package\]\]/{n=0} $0=="name = \"rustls\""{n=1; c++} n&&/^version = /{v=$3} n&&/^source = /{s=1} END{print c, v, s+0}' Cargo.lock)" = "1 \"${RUSTLS_FIPS_HOLD}\" 0" \
+    && test "$(awk '/^\[\[package\]\]/{n=0} $0=="name = \"rustls-webpki\""{n=1; c++} n&&/^version = /{v=$3} n&&/^source = /{s=1} END{print c, v, s+0}' Cargo.lock)" = "1 \"${RUSTLS_WEBPKI_FIPS_HOLD}\" 0"
 
 # goat F-253: throttle the TLS accept loop only on genuine listener-level (fd)
 # errors, not per-connection handshake failures — the unconditional 100ms
@@ -184,8 +198,11 @@ RUN cd /src/rocksdb-backend \
 
 # Build-time FIPS-PQC verification gate — the image cannot exist unless the
 # pinned module enters FIPS mode and SecP256r1MLKEM768 is offered first + negotiates.
-COPY fips-probe /src/fips-probe
-RUN cd /src/fips-probe && cargo build --release --locked \
+# fips-probe's [patch.crates-io] names ../../../../vendor/rustls and
+# ../../../../vendor/rustls-webpki, so it sits at its repository path beside
+# /src/vendor.
+COPY fips-probe /src/ops/zenoh/pqc-image/fips-probe
+RUN cd /src/ops/zenoh/pqc-image/fips-probe && cargo build --release --locked \
     && LD_LIBRARY_PATH=/out/fips-libs ./target/release/fips-probe
 
 FROM debian:bookworm-slim AS runtime
@@ -217,5 +234,5 @@ ENTRYPOINT ["/zenohd"]
 FROM debian:bookworm-slim AS probe
 COPY --from=builder /out/fips-libs/ /usr/local/lib/
 RUN ldconfig
-COPY --from=builder /src/fips-probe/target/release/fips-probe /usr/local/bin/fips-probe
+COPY --from=builder /src/ops/zenoh/pqc-image/fips-probe/target/release/fips-probe /usr/local/bin/fips-probe
 ENTRYPOINT ["fips-probe"]
