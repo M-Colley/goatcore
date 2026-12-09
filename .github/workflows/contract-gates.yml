@@ -27,10 +27,13 @@ on:
       - 'crates/goat-fun/**'
       - 'crates/goatbuilder/tests/pins_compat.rs'
       - 'crates/Cargo.lock'
+      - 'ops/enrollment/bundle/**'
+      - 'ops/enrollment/go.mod'
+      - 'ops/enrollment/go.sum'
       - '.github/workflows/contract-gates.yml'
   push:
     branches: [main]
-    tags: ['goatbuilder/v*']
+    tags: ['goatbuilder/v*', 'goatcore/v*']
 
 permissions:
   contents: read
@@ -96,3 +99,23 @@ jobs:
             target-goatbuilder-pr-
       - name: This build accepts the pin table of the last release (ADR 1315, gate 3)
         run: cargo test --locked -p goatbuilder --test pins_compat
+
+  enrollment-bundle:
+    name: The enrollment bundle of the last release, both ways
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: ops/enrollment
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The release tags: the test reads the newest goatcore/v<x.y.z>
+          # tag reachable from HEAD.
+          fetch-depth: 0
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ops/enrollment/go.mod
+          cache-dependency-path: ops/enrollment/go.sum
+      - name: HEAD reads every release's bundle, and the last release reads HEAD's (ADR 1315, gate 4)
+        run: go test -count=1 -tags contractgates -run Compat ./bundle/

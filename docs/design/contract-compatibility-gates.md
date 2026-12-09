@@ -1,6 +1,6 @@
 # Contract compatibility gates
 
-**Status:** designed, being built. Five gates, one pull request each, for goatcore 1.2. Gates 2 (JSON Schema) and 3 (pin table) are built and measured; gates 4 to 6 are designed, not built. The decision is [ADR 1315](../adr/1315-every-contract-is-checked-against-the-last-release-and-a-break-ships-only-as-a-new-major-version.md).
+**Status:** designed, being built. Five gates, one pull request each, for goatcore 1.2. Gates 2 (JSON Schema), 3 (pin table) and 4 (enrollment bundle) are built and measured; gates 5 and 6 are designed, not built. The decision is [ADR 1315](../adr/1315-every-contract-is-checked-against-the-last-release-and-a-break-ships-only-as-a-new-major-version.md).
 
 A contract here is a format that one released binary writes and another, released separately, reads. CI compares each contract with its version in the last release and fails a pull request whose change would stop a reader at HEAD from reading what the release wrote. For the formats exchanged between machines that upgrade separately (the enrollment bundle, the event protobufs and the signal RPCs), it also fails one that would stop the released reader from reading what HEAD writes. The rules are [ADR 0506](../adr/0506-fabric-schema-evolution.md)'s: a new reader reads old data, an old reader ignores new fields, new fields are optional, a field is deprecated before it is removed, and a type never changes in place.
 
@@ -13,7 +13,7 @@ goatbuilder's own configuration, commands, output documents and error codes are 
 | 1 | This document and ADR 1315 | all below | — | written |
 | 2 | JSON Schema | IntentV1; goatbuilder configuration, platform families, target types | `goatbuilder/v<x.y.z>` | built, measured |
 | 3 | Pin table | `ops/pins/fleet-pins.yaml`, `ops/pins/parity-capabilities.yaml` | `goatbuilder/v<x.y.z>` | built, measured |
-| 4 | Enrollment bundle | `EnrollmentBundle` in `ops/enrollment/bundle/bundle.go` | `goatcore/v<x.y.z>` | designed |
+| 4 | Enrollment bundle | `EnrollmentBundle` in `ops/enrollment/bundle/bundle.go` | `goatcore/v<x.y.z>` | built, measured |
 | 5 | Event protobufs | `EnvHealthV1`, `FabricHealthV1`, `OperatorActionV1`, `CryptoPostureV1` | `goat-cli-v<x.y.z>` | designed |
 | 6 | Signal RPC protobufs | `signal-server/proto/federation.proto`, `signalexchange.proto` | `goatcore/v<x.y.z>` | designed |
 
@@ -66,12 +66,29 @@ The test runs in its own job because it needs the release tags (`fetch-depth: 0`
 
 ### 3.3 Enrollment bundle (gate 4)
 
-The bundle is CBOR encoded from a Go struct, and its decoder ignores fields it does not know. A Go test in `ops/enrollment/bundle` holds both directions:
+Built: `ops/enrollment/bundle/compat_test.go` and `compat_release_test.go`, run by the `enrollment-bundle` job of `.github/workflows/contract-gates.yml` on every pull request that changes the bundle package or its module.
 
-- **New reads old.** `testdata/compat/` holds one bundle encoded by each release's `Marshal`, with every field set, written by a small program run at the release tag. The test decodes each with HEAD's `Unmarshal` and compares every field with the values it was written from.
-- **Old reads new.** The test encodes a bundle at HEAD and decodes it with the release's struct, read at the tag. Every field the release knows must come back unchanged.
+The bundle is CBOR encoded from a Go struct. Its decoder ignores keys it does not know, and `Verify` re-encodes the decoded payload and checks the signature over those bytes. The gate holds both directions:
 
-A change to `Version` is the major-version path in section 4. The test then checks that HEAD still decodes the previous version for as long as `ops/contracts/deprecations.yaml` keeps it.
+- **New reads old.** `ops/enrollment/bundle/testdata/compat/` holds one bundle per goatcore release, named after its tag (`goatcore-v0.7.3.cbor`). `record.sh <tag>` builds `record/main.go` in the release's own tree, read with `git archive`; the program sets every field of the release's struct and writes what the release's `Marshal` encodes. The test decodes each fixture with HEAD's `Unmarshal`, encodes it again with HEAD's `Marshal`, and requires the same bytes. Different bytes mean a bundle the release signed fails `Verify` at HEAD; the failure names each key that is gone, added or changed. A new field passes only with `omitempty`.
+- **Old reads new.** The test parses the release's type declarations, read at the tag with `git show`, and HEAD's, and compares them by cbor key from `EnrollmentBundle` down. Every key the release reads must still be written by HEAD with the same wire type and the same options. A named type is compared by what it declares, so renaming a Go field or a type passes. The release's decoder drops a key it does not know, and its `Verify` re-encodes what it decoded, so a bundle HEAD signs with a key the release does not know fails `Verify` at the release. A key HEAD adds therefore passes only with `omitempty`, and a bundle verifies at the release only while that key is unset; the gate cannot see whether a writer sets it. For the same reason `omitempty` is never added to or taken from an existing key: one side leaves a zero value out and the other writes it back before checking the signature. Letting a set new key verify at an older release needs a change to `Verify` or to the signed payload (verify the signed bytes as received instead of a re-encoding), a decision tracked in [#2969](https://github.com/USAREUR-AF/goatcore/issues/2969) that is settled before the first new bundle field.
+
+The fixture is the one copy a gate keeps in the tree: a release's encoding exists only as the output of its own code. The test fails when the last release has no fixture, naming the `record.sh` command, and when the fixture leaves out a key the release declares. A test that HEAD reads past a key it does not know keeps that premise true for the next release.
+
+The parts that need the release tags carry the build tag `contractgates`; the round trip and the comparer's self-test also run in `enrollment.yml`'s `go test ./...`.
+
+**Measured.** Locally, against `goatcore/v0.7.3` (the bundle is unchanged since that tag), the gate passes at HEAD. Each change below to `bundle.go` fails it, and a new field with `omitempty` passes (a bundle that sets it fails `Verify` at the release):
+
+| Change | Fails |
+|---|---|
+| new field `zone` without `omitempty` | both: `zone` added by HEAD without `omitempty` |
+| `omitempty` added to `device_id` | old reads new: options changed |
+| `node_class` tagged `cbor:"-"` | both: `node_class` gone at HEAD |
+| `setup_key` renamed `setupkey` | both: `inner_mesh_setup.setup_key` gone |
+| `rosenpass_permissive` `bool` to `int` | both: HEAD cannot decode it; type changed in place |
+| fixture removed | names the `record.sh` command |
+
+A change to `Version` is the major-version path in section 4: HEAD keeps decoding every release fixture in the tree. Removing a fixture once `ops/contracts/deprecations.yaml` allows it is designed, not built.
 
 ### 3.4 Event protobufs (gate 5)
 
