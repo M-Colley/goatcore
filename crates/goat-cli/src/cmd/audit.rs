@@ -241,6 +241,8 @@ fn args_digest(redacted_summary: &str) -> String {
 /// be pasted in directly). Returns the parsed recipients, or an error naming
 /// the offending entry. An empty/unset env => `Ok(empty)` so the caller can take
 /// the best-effort fallback path rather than treating "not configured" as fatal.
+// age 0.13 marks X25519 encryption deprecated; the roster is X25519 (above).
+#[allow(deprecated)]
 fn load_recipients() -> anyhow::Result<Vec<age::x25519::Recipient>> {
     let raw = std::env::var("GOAT_OPERATOR_AGE_RECIPIENTS").unwrap_or_default();
     let mut out = Vec::new();
@@ -259,6 +261,7 @@ fn load_recipients() -> anyhow::Result<Vec<age::x25519::Recipient>> {
 /// Encrypt `plaintext` to the given X25519 recipients, binary (non-armored)
 /// age format. Mirrors the Go `encryptAgePEM` shape (age.Encrypt -> write ->
 /// close) at ops/enrollment/cmd/ca-init/main.go.
+#[allow(deprecated)]
 fn encrypt_to_roster(
     plaintext: &[u8],
     recipients: &[age::x25519::Recipient],
@@ -885,6 +888,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn age_round_trips_protobuf_body() {
         // Generate an ephemeral X25519 identity, encrypt to its recipient, and
         // decrypt back — the exact §7 path (whole encoded message encrypted).

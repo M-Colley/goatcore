@@ -123,7 +123,13 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # age semantics at ops/enrollment/ca/age_ca.go (X25519 `age1...` recipients).
 # Pure-Rust (no C deps) so the Windows-gnu cross-check the CI gate runs
 # stays green. Binary (non-armored) format — `armor` feature left off.
-age = { version = "0.11", default-features = false }
+# 0.13 or later: 0.11 builds its error messages with i18n-embed-fl 0.9, whose
+# expansion follows hash-map order, so goat did not build to the same bytes
+# twice (ADR 1316). 0.12 brings p256 0.13, elliptic-curve 0.13 and crypto-bigint
+# 0.5.5 (RUSTSEC-2026-0387, fixed only in 0.7); 0.13 moves to p256 0.14 and
+# crypto-bigint 0.7. The operator roster is X25519 `age1...` recipients (the
+# Go side, ops/enrollment), and age 0.13 encrypts to X25519 only with `legacy`.
+age = { version = "0.13", default-features = false, features = ["legacy"] }
 
 # Full-screen TUI lenses (top/who/tail) redirect stderr at the fd level for
 # the alternate screen's lifetime so the zenoh stack's `tracing`/`log` output
@@ -136,6 +142,8 @@ age = { version = "0.11", default-features = false }
 libc = "0.2"
 
 [dev-dependencies]
+# tests/age_compat.rs: records written with age 0.11 open with 0.13, and the reverse.
+age-0-11 = { package = "age", version = "=0.11.3", default-features = false }
 # tests/event_protos.rs parses the prost structs of every event decoder
 # and compares them with proto/events (ADR 1315, gate 5).
 syn = { version = "2", features = ["full"] }
