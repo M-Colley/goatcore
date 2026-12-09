@@ -89,14 +89,16 @@
       changed_when: false
       failed_when: false
       check_mode: false
-      tags: [always]
 
     # In pre_tasks: before the roles and the watcher pause change anything. Kratos and Hydra
     # log in with this password over SCRAM-SHA-256, which keys an HMAC with it; the Go
     # FIPS module refuses an HMAC key under 112 bits, so Kratos on its FIPS image
     # (fips140=only) does not start on a shorter one. Only where that image runs: on the
     # upstream image a short password still works, and rotating it is the wave-1 step
-    # of the move. Prints the length, never the value.
+    # of the move. Prints the length, never the value. No `always` tag: like the
+    # deploy that reads the password it carries the play's tags (stack, from
+    # site-bootstrap), so a run tagged for another play (hub-directives,
+    # after-ory, compose-watch) passes no password and is not refused for it.
     - name: POSTGRES_SUPERUSER_PASSWORD is at least 14 bytes (a SCRAM password on the Go FIPS module)
       ansible.builtin.assert:
         that: postgres_superuser_password | default('') | length >= 14
@@ -109,7 +111,6 @@
       when: >-
         (ory_kratos_image | default('', true) or _mgmt_env_kratos_image.stdout | default(''))
         is search('/goat-ory-kratos-fips[:@]')
-      tags: [always]
 
   tasks:
     # The stack's watcher (mgmt-host-compose-watch) revives any exited service of

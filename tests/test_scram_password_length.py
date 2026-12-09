@@ -10,6 +10,11 @@ on localhost: with that component's FIPS image pinned, 13 characters are refused
 and 14 and 43 pass; on the upstream image, or with none pinned, the check does not
 apply and 13 passes; the value never appears in ansible's output. mgmt-host.yml
 also reads the Kratos image its .env keeps when no group_vars pin it.
+
+mgmt-host.yml's check runs where its stack deploy reads the password and nowhere
+else: a run tagged for another play (join-node phase 13's site-bootstrap
+--tags hub-directives on the founder, the after-ory pass, mgmt-host.yml
+--tags compose-watch) passes no password and must not be refused for it.
 """
 import os
 from pathlib import Path
@@ -134,6 +139,57 @@ class ScramPasswordLength(unittest.TestCase):
         # A group_vars pin is what the render writes, so it decides over the file's value.
         self.check(play, tasks, var, {"ory_kratos_image": UPSTREAM_KRATOS}, False, env % FIPS_KRATOS)
         self.check(play, tasks, var, {"ory_kratos_image": FIPS_KRATOS}, True, env % UPSTREAM_KRATOS)
+
+
+MGMT_ASSERT = PLAYS["mgmt-host.yml"][0]
+MGMT_READ = BEFORE["mgmt-host.yml"][0]
+MGMT_REQUIRE = "Require POSTGRES_SUPERUSER_PASSWORD"
+
+
+def listed_tasks(playbook, tags, extra):
+    """The task names ansible-playbook --list-tasks prints for one site's hosts."""
+    with tempfile.TemporaryDirectory() as d:
+        inv = os.path.join(d, "inv.ini")
+        with open(inv, "w") as f:
+            f.write("[zagros_hosts]\nmgmt-zagros-01 ansible_connection=local\n[mgmt_hosts:children]\nzagros_hosts\n")
+        cmd = ["ansible-playbook", "-i", inv, "--list-tasks", playbook] + extra
+        if tags:
+            cmd += ["--tags", tags]
+        env = dict(os.environ, ANSIBLE_LOCALHOST_WARNING="false", ANSIBLE_INVENTORY_UNPARSED_WARNING="false")
+        r = subprocess.run(cmd, capture_output=True, text=True, cwd=ANSIBLE, env=env)
+        if r.returncode != 0:
+            raise AssertionError(r.stdout[-2000:] + r.stderr[-2000:])
+        return {line.strip().split("\t")[0] for line in r.stdout.splitlines()}
+
+
+class MgmtHostCheckRunsWithItsDeploy(unittest.TestCase):
+    def setUp(self):
+        if not shutil.which("ansible-playbook"):
+            if os.environ.get("GOAT_TEST_REQUIRE_ANSIBLE") == "1":
+                self.fail("GOAT_TEST_REQUIRE_ANSIBLE=1 but ansible-playbook is not on PATH")
+            self.skipTest("ansible-playbook is required")
+
+    def assert_runs(self, playbook, tags, extra, runs):
+        names = listed_tasks(playbook, tags, extra)
+        with self.subTest(playbook=playbook, tags=tags):
+            # The deploy's own password check and the length check run together or not at all.
+            self.assertEqual(MGMT_REQUIRE in names, runs, f"{MGMT_REQUIRE!r} listed: {MGMT_REQUIRE in names}")
+            self.assertEqual(MGMT_ASSERT in names, runs, f"{MGMT_ASSERT!r} listed: {MGMT_ASSERT in names}")
+            self.assertEqual(MGMT_READ in names, runs, f"{MGMT_READ!r} listed: {MGMT_READ in names}")
+
+    def test_site_bootstrap_by_tag(self):
+        site = ["-e", "bootstrap_site=zagros"]
+        self.assert_runs("site-bootstrap-for.yml", None, site, True)
+        self.assert_runs("site-bootstrap-for.yml", "stack", site, True)
+        self.assert_runs("site-bootstrap-for.yml", "hub-directives", site, False)
+        self.assert_runs("site-bootstrap-for.yml", "after-ory", site, False)
+
+    def test_mgmt_host_by_tag(self):
+        target = ["-e", "mgmt_host_target=zagros_hosts"]
+        self.assert_runs("mgmt-host.yml", None, target, True)
+        self.assert_runs("mgmt-host.yml", "compose-watch", target, False)
+        self.assert_runs("mgmt-host.yml", "service-revival-report", target, False)
+
 
 if __name__ == "__main__":
     unittest.main()
