@@ -89,7 +89,7 @@ PY
 GOATSTUFF_COMMIT="$(python3 -c 'import sys, yaml; print(yaml.safe_load(open(sys.argv[1]))["repositories"]["goatstuff"]["commit"])' "$REPO/ops/goatbuilder/deploy-plays.yaml")"
 # The site's own services the play reads, at the digests goatcore runs them at.
 PG_IMAGE="postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412"
-HYDRA_IMAGE="oryd/hydra:v2.3.0@sha256:38bbfe332099e9214b8041dffe5e3eaa271140993f148d3c8a5f7af825013097"
+HYDRA_IMAGE="oryd/hydra:v2.3.0@sha256:b94007e19a1f7f78157e7f4ea340da8a55b5f104a0f1198755c256f38ef32b4b"
 
 # An isolated HOME, as pipe-release.sh: an ssh config, the throwaway CA, the kept releases.
 HOME_REAL="$HOME"; export HOME="$WORK/home"; mkdir -p "$HOME/.ssh" "$WORK/bin"; chmod 700 "$HOME/.ssh"
