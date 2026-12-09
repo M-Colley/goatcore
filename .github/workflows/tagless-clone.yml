@@ -1,0 +1,72 @@
+# SPDX-License-Identifier: Apache-2.0
+# tagless-clone: goatbuilder's whole test suite, its gate tests included, in a
+# depth-1 checkout with no tags, the tree a fork, a source tarball or another
+# workflow's default checkout gives (docs/design/ci-discipline.md, "Adding a
+# required gate"). A gate test that reads a release tag must skip there, not
+# fail; contract-gates.yml runs the gates with the tags.
+#
+# Nightly and by hand on main, and on a pull request that changes a goatbuilder
+# test or this workflow.
+name: tagless-clone
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 4 * * *'
+  pull_request:
+    paths:
+      - 'crates/goatbuilder/tests/**'
+      - '.github/workflows/tagless-clone.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: tagless-clone-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    working-directory: crates
+
+jobs:
+  goatbuilder:
+    name: goatbuilder's tests in a tagless shallow clone
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      # actions/checkout's default: depth 1, no tags.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The clone is shallow and holds no tag
+        run: |
+          test "$(git rev-parse --is-shallow-repository)" = true
+          tags=$(git tag --list | wc -l)
+          echo "shallow, $tags tags"
+          test "$tags" -eq 0
+      - name: Install Rust toolchain (1.100.0)
+        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      # Restored and never saved: goatbuilder-cache.yml saves both from main.
+      - name: Restore the cargo registry + git deps
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: cargo-goatbuilder-pr-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            cargo-goatbuilder-pr-
+      - name: Restore the cargo build target
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: crates/target
+          key: target-goatbuilder-pr-${{ hashFiles('crates/Cargo.lock') }}
+          restore-keys: |
+            target-goatbuilder-pr-
+      - name: The pin-table gate skips, and says so, without a release tag
+        run: |
+          set -o pipefail
+          cargo test --locked -p goatbuilder --test pins_compat -- --nocapture 2>&1 | tee "$RUNNER_TEMP/pins_compat.log"
+          grep -q 'pins_compat: skipped' "$RUNNER_TEMP/pins_compat.log"
+      - name: goatbuilder's whole test suite
+        run: cargo test --locked -p goatbuilder

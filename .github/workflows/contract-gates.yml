@@ -64,6 +64,22 @@ jobs:
             crates/goat-selfupdate/**
             crates/goat-fun/**
             crates/goatbuilder/tests/pins_compat.rs
+            crates/goatbuilder/i18n/**   # from here on: compiled into goatbuilder; tests/test_contract_gates_changes.py
+            crates/goat-cli/i18n-provenance.toml
+            crates/goatbuilder/tests/fixtures/**
+            crates/goatbuilder/tests/legibility-interactive.txt
+            ops/goatbuilder/compat/deprecations.yaml
+            ops/goatbuilder/validate.py
+            ops/errors/catalog.yaml
+            ops/errors/catalog.d/**
+            ops/phases/catalog.yaml
+            ops/bootstrap/hardware-classes.yaml
+            ops/bootstrap/machine-names.yaml
+            ops/federation/vectors/**
+            ops/ansible/roles/goat-zenoh/templates/docker-compose.yml.j2
+            ops/release/ladder_gate.py
+            ops/scripts/pr-land.sh
+            ops/scripts/rc.sh
             crates/Cargo.lock
             ops/enrollment/bundle/**
             ops/enrollment/go.mod
@@ -163,6 +179,9 @@ jobs:
           restore-keys: |
             target-goatbuilder-pr-
       - name: This build accepts the pin table of the last release (ADR 1315, gate 3)
+        env:
+          # Here a missing release tag fails the gate; elsewhere the test skips.
+          PINS_COMPAT_REQUIRE_TAG: '1'
         run: cargo test --locked -p goatbuilder --test pins_compat
 
   enrollment-bundle:

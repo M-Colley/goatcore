@@ -6,6 +6,7 @@ throwaway git repository per case.
 Run: python3 -m unittest tests/test_contract_gates_changes.py -v
 """
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -117,6 +118,67 @@ class ChangesJob(unittest.TestCase):
     def test_push_runs_every_gate(self):
         self.change("README.md")
         self.assertEqual(self.decide("push"), "run=true")
+
+
+def glob_rx(glob):
+    # The same translation as the decide step's: ** any path, * one segment.
+    out = ""
+    for part in re.split(r"(\*\*|\*)", glob):
+        out += ".*" if part == "**" else "[^/]*" if part == "*" else re.escape(part)
+    return re.compile(out + "$")
+
+
+def compiled_in_paths():
+    """Every repository path compiled into goatbuilder or a path dependency of
+    it: each include_str!/include_bytes! argument (relative to its source
+    file), each rust-embed #[folder = ...] and each directory a build.rs joins
+    onto the crate's directory (relative to the crate). Test-only includes are
+    counted too: the scan does not read #[cfg(test)]."""
+    include = re.compile(r'include_(?:str|bytes)!\(\s*"([^"]+)"')
+    folder = re.compile(r'#\[folder\s*=\s*"([^"]+)"')
+    dep = re.compile(r'path\s*=\s*"(\.\./[^"]+)"')
+    todo, seen, found = ["crates/goatbuilder"], set(), {}
+    while todo:
+        crate = todo.pop()
+        if crate in seen:
+            continue
+        seen.add(crate)
+        with open(os.path.join(REPO, crate, "Cargo.toml")) as f:
+            for d in dep.findall(f.read()):
+                todo.append(os.path.normpath(os.path.join(crate, d)))
+        for root, _, files in os.walk(os.path.join(REPO, crate, "src")):
+            for name in files:
+                if not name.endswith(".rs"):
+                    continue
+                src = os.path.join(root, name)
+                with open(src) as f:
+                    text = f.read()
+                rel_src = os.path.relpath(src, REPO)
+                for arg in include.findall(text):
+                    found[os.path.normpath(os.path.join(os.path.dirname(rel_src), arg))] = rel_src
+                for arg in folder.findall(text):
+                    # a file inside the folder stands for the folder
+                    found[os.path.join(os.path.normpath(os.path.join(crate, arg)), "x")] = rel_src
+        build = os.path.join(REPO, crate, "build.rs")
+        if os.path.exists(build):
+            with open(build) as f:
+                # build.rs reads paths joined onto CARGO_MANIFEST_DIR
+                for arg in re.findall(r'join\("([^"]+)"\)', f.read()):
+                    found[os.path.join(os.path.normpath(os.path.join(crate, arg)), "x")] = os.path.join(crate, "build.rs")
+    return found
+
+
+class GateInputsCoverCompiledFiles(unittest.TestCase):
+    """The pin-table gate runs this build's goatbuilder binary, so a change to
+    any file compiled into it must run the gate."""
+
+    def test_every_file_compiled_into_goatbuilder_is_a_gate_input(self):
+        globs = [l.split()[0] for l in decide_step()["env"]["PATHS"].splitlines() if l.strip()]
+        pats = [glob_rx(g) for g in globs]
+        found = compiled_in_paths()
+        self.assertGreater(len(found), 20, "the scan found too few compiled-in files to be reading the sources")
+        missing = sorted(f"{p} (from {src})" for p, src in found.items() if not any(r.match(p) for r in pats))
+        self.assertEqual(missing, [], "add these to PATHS in contract-gates.yml's changes job")
 
 
 if __name__ == "__main__":

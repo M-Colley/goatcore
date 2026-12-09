@@ -231,12 +231,10 @@ jobs:
     env:
       MODE: ${{ needs.changes.outputs.rust }}
     steps:
+      # A shallow checkout: crates/goatbuilder/tests/pins_compat.rs (ADR 1315,
+      # gate 3) skips without the release tags; contract-gates.yml's pin-table
+      # job runs it with them.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          # The release tags: the tools workspace's tests include
-          # crates/goatbuilder/tests/pins_compat.rs (ADR 1315, gate 3), which
-          # reads the newest goatbuilder/v<x.y.z> tag.
-          fetch-depth: 0
       # The Rust every workflow pins (ADR 0707): a floating `stable` can turn this
       # job red on an unchanged tree, and the release builds use the same one.
       - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
