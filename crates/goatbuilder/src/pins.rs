@@ -37,6 +37,11 @@ use sha2::{Digest, Sha256};
 
 use crate::{Check, Report, EXIT_REFUSED};
 
+// The release pin and signer checks, text in, live in the library target, so
+// the fuzz crate links them (src/release_pin.rs).
+pub use goatbuilder::release_pin::{is_digest, is_release_ref, is_release_signer};
+pub(crate) use goatbuilder::release_pin::{pin_repository_is_signers, signer_repository};
+
 pub const GENERATED_BASENAME: &str = "pins.yml";
 const INTENT_FORMAT: &str = "goat-intent-v1";
 const TTL_SECONDS: i64 = 2_592_000;
@@ -505,11 +510,6 @@ fn members_of(spec: &Value) -> Vec<String> {
     get(spec, "members").and_then(|m| m.as_array()).map(|a| a.iter().map(py_str).collect()).unwrap_or_default()
 }
 
-pub fn is_digest(reference: &str) -> bool {
-    let re = regex::Regex::new(r"@sha256:[0-9a-f]{64}$").unwrap();
-    re.is_match(reference)
-}
-
 fn check_ref(cname: &str, where_: &str, reference: &Value, allow_mutable: bool) -> Result<()> {
     let r = match reference.as_str() {
         Some(r) if !r.trim().is_empty() => r,
@@ -524,20 +524,6 @@ fn check_ref(cname: &str, where_: &str, reference: &Value, allow_mutable: bool) 
     Ok(())
 }
 
-/// A release pin: `<owner>/<repository>@<tag>@sha256:<digest>`, the digest
-/// being that of the release's checksums file, which lists every file's own.
-pub fn is_release_ref(reference: &str) -> bool {
-    let re = regex::Regex::new(r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9._+-]*(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*@sha256:[0-9a-f]{64}$").unwrap();
-    re.is_match(reference)
-}
-
-/// A release component's signer: the workflow that signs its releases, as
-/// GitHub names it in a certificate's SAN, without the ref (the pin's tag).
-pub fn is_release_signer(signer: &str) -> bool {
-    let re = regex::Regex::new(r"^https://github\.com/[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml$").unwrap();
-    re.is_match(signer)
-}
-
 /// A play's path inside an archive, plain and relative.
 fn release_play_path(p: &str) -> bool {
     regex::Regex::new(r"\A[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml\z").unwrap().is_match(p) && !p.split('/').any(|x| ["", ".", ".."].contains(&x))
@@ -548,21 +534,6 @@ fn release_play_path(p: &str) -> bool {
 /// refused here, before anything is fetched.
 fn release_file_name(v: &Value) -> bool {
     matches!(v.as_str(), Some(s) if !s.is_empty() && s != "." && s != ".." && !s.ends_with(".attestations.json") && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b)))
-}
-
-/// The `<owner>/<repository>` a release signer names: the repository whose
-/// workflow signs the release.
-pub(crate) fn signer_repository(signer: &str) -> Option<String> {
-    let rest = signer.strip_prefix("https://github.com/")?;
-    let mut parts = rest.splitn(3, '/');
-    let (owner, repo) = (parts.next()?, parts.next()?);
-    (!owner.is_empty() && !repo.is_empty()).then(|| format!("{owner}/{repo}"))
-}
-
-/// A release pin's repository must be its signer's repository, without
-/// regard to case (GitHub's names are not case-sensitive).
-pub(crate) fn pin_repository_is_signers(pin_repo: &str, signer: &str) -> bool {
-    signer_repository(signer).is_some_and(|r| r.eq_ignore_ascii_case(pin_repo))
 }
 
 /// A `release` component (gate J23): its `release:` declaration and every pin

@@ -35,6 +35,8 @@ use anyhow::Result;
 use serde_json::Value;
 
 use crate::update::signature::{self, Format, TrustRoot};
+/// A release pin, split (src/release_pin.rs, in the library target the fuzz crate links).
+pub(crate) use goatbuilder::release_pin::Pin;
 
 /// The catalog code for a release file that is not fetched or does not verify.
 const REFUSED: &str = "GB-381";
@@ -49,39 +51,6 @@ const SMALL_DEADLINE: Duration = Duration::from_secs(120);
 /// How many times a web read is tried. Only a transient failure is tried
 /// again ([`transient`]); what is read is verified the same either way.
 const WEB_TRIES: u32 = 4;
-
-/// A release pin, split.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) struct Pin {
-    pub repo: String,
-    pub tag: String,
-    /// The checksums file's SHA-256, lowercase hex.
-    pub digest: String,
-}
-
-impl Pin {
-    /// A pin `goatbuilder pins` accepts (`pins::is_release_ref`), split.
-    pub(crate) fn parse(reference: &str) -> Option<Pin> {
-        if !crate::pins::is_release_ref(reference) {
-            return None;
-        }
-        let (repo, rest) = reference.split_once('@')?;
-        // A repository part of `.` or `..` would step out of a mirror directory.
-        if repo.split('/').any(|seg| seg == "." || seg == "..") {
-            return None;
-        }
-        let (tag, digest) = rest.rsplit_once("@sha256:")?;
-        Some(Pin {
-            repo: repo.into(),
-            tag: tag.into(),
-            digest: digest.into(),
-        })
-    }
-
-    pub(crate) fn text(&self) -> String {
-        format!("{}@{}@sha256:{}", self.repo, self.tag, self.digest)
-    }
-}
 
 /// A component's `release:` declaration.
 #[derive(Debug, Clone, PartialEq, Eq)]

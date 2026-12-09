@@ -30,6 +30,7 @@ crates/goat-federation/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: federa
 crates/goat-fun/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goat CLI extras
 crates/goat-selfupdate/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: release self-update
 crates/goatbuilder/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goatbuilder build, release, deploy and standup tool
+crates/goatbuilder/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz targets for goatbuilder's text readers, outside the workspace, nightly toolchain only (ADR 1314)
 crates/panoscope-core/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: panoscope view model shared with goatstuff
 ops/consistency/rust/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the consistency services
 ops/consistency/rust/goat-consistency/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: consistency core (ADR 1110)

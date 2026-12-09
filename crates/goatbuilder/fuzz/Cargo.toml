@@ -1,0 +1,29 @@
+# cargo-fuzz targets for goatbuilder's text readers, through its library target
+# (src/lib.rs; ADR 1314). Outside the crates/ workspace: the targets build on
+# the nightly toolchain only, with
+# `cargo +nightly fuzz run release_pin --fuzz-dir crates/goatbuilder/fuzz`.
+# tests/fuzz_corpus_replay.rs replays corpus/ and regressions/ through the
+# same functions (targets.rs) on the stable toolchain in every pull request.
+[package]
+name = "goatbuilder-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+goatbuilder = { path = ".." }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "release_pin"
+path = "fuzz_targets/release_pin.rs"
+test = false
+doc = false
+bench = false
