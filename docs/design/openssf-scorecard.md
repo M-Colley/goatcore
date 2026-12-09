@@ -29,7 +29,8 @@ The State column tracks the current implementation; the measured scores are hist
 | Maintained | 0 | 0 | Scorecard scores this check once the repository is 90 days old. |
 | CII-Best-Practices | 0 | 0 | **Not built.** The project is not registered for the OpenSSF Best Practices badge. |
 | Contributors | 3 | 3 | Scorecard counts the organizations that recent contributors belong to, and it found one. |
-| Binary-Artifacts, CI-Tests, Dependency-Update-Tool, Fuzzing, License, Packaging, Security-Policy | 10 | 10 | Built. |
+| Dependency-Update-Tool | 10 | 10 | **Built.** `.github/dependabot.yml` opens grouped weekly pull requests, at most five open per ecosystem, for digest-pinned Dockerfile bases, action pins, and the `gomod`, `npm`, `pip` and `cargo` manifests: every directory on `main` that holds a `go.mod`, a `package.json`, a `requirements*.txt` or `pyproject.toml`, or a Cargo workspace root. Zenoh's crates and its Python and TypeScript clients are ignored there: they move through `ops/upstream/upstream.py` ([upstream-upgrade-process.md](upstream-upgrade-process.md)). |
+| Binary-Artifacts, CI-Tests, Fuzzing, License, Packaging, Security-Policy | 10 | 10 | Built. |
 
 A weekly Scorecard workflow and the README badge are in pull request #695, a draft. Until it merges, no CI job runs Scorecard, and a result comes from a run by hand.
 
@@ -56,7 +57,7 @@ The other checks read GitHub's record of the repository (releases, rulesets, pul
 | You are | Do this | Check that reads it |
 |---|---|---|
 | Adding or editing a workflow | Follow rules W1 to W4 in [ci-discipline.md](ci-discipline.md#rules-for-writing-a-workflow). | Pinned-Dependencies, Token-Permissions, Dangerous-Workflow |
-| Adding a dependency, or a lock file | Follow [Dependency advisories](#dependency-advisories). | Vulnerabilities |
+| Adding a dependency, or a lock file | Follow [Dependency advisories](#dependency-advisories). A new manifest directory (a new Go module, npm package, Python requirements file or Cargo workspace) gets its line in `.github/dependabot.yml` in the same change. | Vulnerabilities, Dependency-Update-Tool |
 | Cutting a release | Follow [Release signatures and provenance](#release-signatures-and-provenance). | Signed-Releases |
 | Opening any pull request | Expect a `codeql` run of about three minutes. It is not a required check. [codeql-coverage.md](codeql-coverage.md) has the detail. | SAST |
 

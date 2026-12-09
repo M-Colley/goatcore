@@ -26,7 +26,6 @@ updates:
       - /ops/e2e/host
       - /ops/e2e/vm
       - /ops/goat-id-console
-      - /ops/gatewatch
       - /ops/goat-zenoh-portal
       - /ops/federation-e2e/host
       - /ops/mgmt-host-bootstrap
@@ -36,7 +35,6 @@ updates:
       - /ops/onboard-runner
       - /ops/ory-fips
       - /ops/postgres/spock
-      - /ops/secwatch
       - /ops/smoketest
       - /ops/snitch
       - /ops/spire-fips
@@ -173,3 +171,47 @@ updates:
     open-pull-requests-limit: 5
     cooldown:
       default-days: 7
+
+  # npm and pip, one directory per package.json and per requirements*.txt or
+  # pyproject.toml, grouped and cooled down as above. Zenoh moves as one unit
+  # through ops/upstream/upstream.py (ADR 1262, ops/upstream/deps/zenoh.yaml).
+  - package-ecosystem: npm
+    directories:
+      - /ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/playwright
+      - /ops/goat-id-console/web/e2e
+      - /ops/goat-zenoh-portal/web/e2e
+      - /ops/grant-crypto/sdk/bindings/ts
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      npm-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "@eclipse-zenoh/zenoh-ts"
+
+  - package-ecosystem: pip
+    directories:
+      - /ops/ansible
+      - /ops/goat-zenoh-portal
+      - /ops/grant-crypto/sdk/bindings/python
+      - /ops/serve
+      - /ops/smoketest/apptests
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      pip-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "eclipse-zenoh"
