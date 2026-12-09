@@ -125,8 +125,10 @@ RUN sh /goat-graceful-patch/graceful-patch.sh /goat-graceful \
  && go version -m /out/hydra | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c'
 
 # The runtime carries a shell and wget because the compose healthchecks
-# (ops/compose/mgmt-host/docker-compose.ory.yml) run `wget --spider` inside
-# the container, as they do against the upstream Alpine images.
+# (ops/compose/mgmt-host/docker-compose.ory.yml) run wget inside the
+# container, as they do against the upstream Alpine images. The base has no
+# busybox wget applet, so this is GNU wget: its --spider sends HEAD, which
+# /health/ready refuses, so the healthchecks send a GET (`-O /dev/null`).
 FROM ${BASE_RUNTIME_SHELL} AS runtime
 RUN apk add --no-cache wget
 LABEL io.goat.fips140.module="Go Cryptographic Module v1.0.0-c2097c7c" \

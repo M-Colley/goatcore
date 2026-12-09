@@ -136,8 +136,12 @@ services:
       - ./ory/claim-maps:/etc/config/claim-maps:ro
     networks:
       - mgmt
+    # A GET, never --spider: /health/ready answers GET only (ory/x healthx), and
+    # GNU wget, the FIPS images' wget, sends HEAD for --spider. Busybox wget
+    # (the upstream images) takes the same flags. ops/ory-fips/tests/compose-healthcheck.sh
+    # runs both checks against both images.
     healthcheck:
-      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:4434/admin/health/ready || exit 1"]
+      test: ["CMD-SHELL", "wget --quiet --tries=1 -O /dev/null http://localhost:4434/admin/health/ready || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 6
@@ -194,8 +198,9 @@ services:
       - ./ory/hydra.yaml:/etc/config/hydra.yaml:ro
     networks:
       - mgmt
+    # A GET, never --spider: see the kratos healthcheck.
     healthcheck:
-      test: ["CMD-SHELL", "wget --quiet --tries=1 --spider http://localhost:4445/health/ready || exit 1"]
+      test: ["CMD-SHELL", "wget --quiet --tries=1 -O /dev/null http://localhost:4445/health/ready || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 6
