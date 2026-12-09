@@ -28,18 +28,18 @@ import (
 // client). SecP256r1MLKEM768 is ECDH P-256 with ML-KEM-768, both approved and
 // inside the Go Cryptographic Module.
 //
-// serverGroups keeps the groups the listener accepted before beside
-// SecP256r1MLKEM768: X25519MLKEM768 and P-256. X25519 alone is not an approved
-// key exchange and is left out. Go 1.26 picks the group by its own order
-// (X25519MLKEM768 before SecP256r1MLKEM768), not by this list, so a client
-// that offers both ends on X25519MLKEM768 and a client that offers
-// SecP256r1MLKEM768 without X25519MLKEM768 ends on it. Dropping X25519MLKEM768
-// and P-256 is step 3, after every client offers SecP256r1MLKEM768 first.
+// serverGroups accepts SecP256r1MLKEM768, with P-256 and P-384 as the
+// classical floor (ADR 1305 decision 1). X25519MLKEM768 and X25519 are not
+// accepted: X25519 is not an approved key exchange. A Go client with its
+// default list (Traefik's SPIFFE serversTransport, a runner before step 2)
+// offers X25519MLKEM768 first and ends on SecP256r1MLKEM768 after one
+// HelloRetryRequest; a client offering only X25519MLKEM768 or X25519 is
+// refused.
 //
 // clientGroups offers SecP256r1MLKEM768 and then P-256, without
 // X25519MLKEM768, so a Go server picks SecP256r1MLKEM768.
 var (
-	serverGroups = []tls.CurveID{tls.SecP256r1MLKEM768, tls.X25519MLKEM768, tls.CurveP256}
+	serverGroups = []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256, tls.CurveP384}
 	clientGroups = []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256}
 )
 

@@ -25,11 +25,10 @@
 #             ChaCha20, only TLS 1.2 ChaCha20 or only X25519, nor to one whose
 #             certificate the bundle does not verify or whose SPIFFE ID is not
 #             expected.
-#   group     ADR 1305 decision 5. Step 1 (clients unchanged): the runner ends on
-#             X25519MLKEM768 against a Go-default console, and on
-#             SecP256r1MLKEM768 with a console accepting only that group. Step 2:
-#             the runner offers SecP256r1MLKEM768 first; until it does, that line
-#             is N/A (designed: ADR 1305 step 2).
+#   group     ADR 1305 decision 5 step 2: the runner offers SecP256r1MLKEM768
+#             first and does not offer X25519MLKEM768; it ends on
+#             SecP256r1MLKEM768 against a Go-default console and with a console
+#             accepting only that group.
 #
 # PROBE_KEEP=1 keeps the work directory (logs, openssl output) for a reader.
 #
@@ -233,10 +232,10 @@ esac
 na "group: served hop (onboard-runner serves no listener)"
 clientrun default go -cert "$W/console.crt" -key "$W/console.key"
 HS="$(grep -m1 '^handshake ' "$W/c-default/console")"
-if [ "$CLIENT_RESULT" = connected ] && printf '%s\n' "$HS" | grep -q '^handshake TLS 1\.3 [A-Z0-9_]* X25519MLKEM768 '; then
-    pass "group: runner ends on X25519MLKEM768 against a Go-default console (step 1: clients unchanged) (${HS#handshake })"
+if [ "$CLIENT_RESULT" = connected ] && printf '%s\n' "$HS" | grep -q '^handshake TLS 1\.3 [A-Z0-9_]* SecP256r1MLKEM768 '; then
+    pass "group: client hop: the runner ends on SecP256r1MLKEM768 against a Go-default console (${HS#handshake })"
 else
-    fail "group: runner ends on X25519MLKEM768 against a Go-default console (step 1: clients unchanged) (${HS:-no handshake}; $CLIENT_RESULT)"
+    fail "group: client hop: the runner ends on SecP256r1MLKEM768 against a Go-default console (${HS:-no handshake}; $CLIENT_RESULT)"
 fi
 OFFERED="$(grep -m1 '^offered ' "$W/c-default/console")"
 FIRST="${OFFERED#offered }"
@@ -246,8 +245,12 @@ if [ -z "$FIRST" ]; then
 elif [ "$FIRST" = SecP256r1MLKEM768 ]; then
     pass "group: client hop: runner offers SecP256r1MLKEM768 first (${OFFERED})"
 else
-    na "group: client hop: runner offers SecP256r1MLKEM768 first (designed: ADR 1305 step 2)"
+    fail "group: client hop: runner offers SecP256r1MLKEM768 first (${OFFERED})"
 fi
+case ",${OFFERED#offered }," in
+    *,X25519MLKEM768,*) fail "group: client hop: runner does not offer X25519MLKEM768 (${OFFERED})" ;;
+    *) pass "group: client hop: runner does not offer X25519MLKEM768 (${OFFERED})" ;;
+esac
 clientrun pq go -cert "$W/console.crt" -key "$W/console.key" -groups SecP256r1MLKEM768
 HS="$(grep -m1 '^handshake ' "$W/c-pq/console")"
 if [ "$CLIENT_RESULT" = connected ] && printf '%s\n' "$HS" | grep -q ' SecP256r1MLKEM768 '; then

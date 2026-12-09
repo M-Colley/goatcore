@@ -4,3 +4,6 @@ module: the running process runs the module in FIPS mode, enforced
 module: the runner refuses to start with GODEBUG=fips140=off
 refused: client hop: the runner does not connect to a console offering only TLS 1.3 TLS_CHACHA20_POLY1305_SHA256
 refused: client hop: the runner does not connect to a console offering only X25519 key exchange
+group: client hop: the runner ends on SecP256r1MLKEM768 against a Go-default console
+group: client hop: runner offers SecP256r1MLKEM768 first
+group: client hop: runner does not offer X25519MLKEM768

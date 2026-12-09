@@ -18,9 +18,12 @@
 #             Traefik reaching the console over the SPIFFE transport
 #   refused   TLS 1.3 ChaCha20 only; TLS 1.2 ChaCha20 only; X25519 only; no
 #             client certificate; a valid SVID that is not Traefik's
-#   group     a FIPS client offering SecP256r1MLKEM768 first ends on it; a client
-#             with Go's default list (what Traefik's SPIFFE transport offers)
-#             ends on X25519MLKEM768 until ADR 1305 step 2 reaches Traefik
+#   group     the console accepts SecP256r1MLKEM768, P-256 and P-384 (ADR 1305
+#             decision 1): a FIPS client offering SecP256r1MLKEM768 first ends on
+#             it; a client with Go's default list (what Traefik's SPIFFE
+#             transport offers) ends on SecP256r1MLKEM768 after one
+#             HelloRetryRequest; P-384 alone connects; X25519MLKEM768 alone is
+#             refused
 #
 # Usage: backend-mtls-probe.sh CONSOLE_IMAGE TRAEFIK_IMAGE SPIRE_SERVER_IMAGE SPIRE_AGENT_IMAGE
 # Needs: docker, openssl 3 on the host. Bash 3.2. Exit 0 when every part
@@ -302,7 +305,7 @@ GROUPS_OUT="$(docker run --rm --network "$NET" -v "$HERE/backend-mtls/tlsgroup:/
     -e CONSOLE_ID="$CONSOLE_ID" "$GO_IMAGE" sh -c '
         cd /tmp && go build -trimpath -o /tmp/tlsgroup /src/main.go || exit 3
         go version -m /tmp/tlsgroup | grep -q "GOFIPS140=$GOFIPS140" || { echo "client lacks GOFIPS140"; exit 3; }
-        for offer in SecP256r1MLKEM768,CurveP256 default; do
+        for offer in SecP256r1MLKEM768,CurveP256 default CurveP384 X25519MLKEM768; do
             printf "%s " "$offer"
             GODEBUG=fips140=only /tmp/tlsgroup -bundle /svid/bundle.0.pem -id "$CONSOLE_ID" \
                 -cert /svid/svid.0.pem -key /svid/svid.0.key -groups "$offer" goat-id-console:8443
@@ -313,9 +316,18 @@ got="$(group_of SecP256r1MLKEM768,CurveP256)"
     && pass "group: a FIPS client offering SecP256r1MLKEM768 first ends on it" \
     || fail "group: a FIPS client offering SecP256r1MLKEM768 first ended on '${got}'"
 got="$(group_of default)"
-[ "$got" = X25519MLKEM768 ] \
-    && pass "group: a FIPS client with Go's default list, which Traefik's SPIFFE transport offers, ends on X25519MLKEM768 (ADR 1305 decision 5 step 2 for Traefik: designed)" \
-    || fail "group: a FIPS client with Go's default list ended on '${got}', expected X25519MLKEM768"
+[ "$got" = SecP256r1MLKEM768 ] \
+    && pass "group: a FIPS client with Go's default list, which Traefik's SPIFFE transport offers, ends on SecP256r1MLKEM768 after one HelloRetryRequest" \
+    || fail "group: a FIPS client with Go's default list ended on '${got}', expected SecP256r1MLKEM768"
+got="$(group_of CurveP384)"
+[ "$got" = CurveP384 ] \
+    && pass "group: a FIPS client offering only P-384 ends on it (classical floor)" \
+    || fail "group: a FIPS client offering only P-384 ended on '${got}', expected CurveP384"
+got="$(group_of X25519MLKEM768)"
+case "$got" in
+    error*) pass "group: a FIPS client offering only X25519MLKEM768 is refused (${got})" ;;
+    *) fail "group: a FIPS client offering only X25519MLKEM768 ended on '${got}', expected refused" ;;
+esac
 if [ "$FAILS" -ne 0 ]; then
     echo "--- FIPS client output"
     printf '%s\n' "$GROUPS_OUT" | tail -10

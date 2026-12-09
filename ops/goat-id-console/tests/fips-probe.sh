@@ -17,9 +17,11 @@
 #      certificate, a client certificate with a SPIFFE ID not allowed.
 #   4. The key-exchange group, from a client in FIPS mode (tests/tlsclient,
 #      built with GOFIPS140 and run with GODEBUG=fips140=only):
-#      SecP256r1MLKEM768 when the client offers it without X25519MLKEM768;
-#      X25519MLKEM768 for a client with Go's default list (accepted until
-#      ADR 1305 decision 5 step 3); P-256 for a P-256-only client.
+#      the listener accepts SecP256r1MLKEM768, P-256 and P-384 (ADR 1305
+#      decision 1): SecP256r1MLKEM768 when the client offers it first and for
+#      a client with Go's default list (after one HelloRetryRequest); P-256
+#      and P-384 for clients offering only that group; X25519MLKEM768 alone is
+#      refused.
 #
 # Needs: docker, openssl. Runs on bash 3.2. Exit 0 when every check passes.
 set -euo pipefail
@@ -199,10 +201,14 @@ RUNNER="-cert /c/runner.pem -key /c/runner.key"
 expect "FIPS client offering SecP256r1MLKEM768 then P-256 (onboard-runner)" \
     "ok group=SecP256r1MLKEM768 " $RUNNER -groups SecP256r1MLKEM768,P-256
 # shellcheck disable=SC2086
-expect "FIPS client with Go's default groups (accepted until ADR 1305 d5 step 3)" \
-    "ok group=X25519MLKEM768 " $RUNNER -groups default
+expect "FIPS client with Go's default groups (ends on SecP256r1MLKEM768 after one HelloRetryRequest)" \
+    "ok group=SecP256r1MLKEM768 " $RUNNER -groups default
 # shellcheck disable=SC2086
 expect "FIPS client offering only P-256" "ok group=P-256 " $RUNNER -groups P-256
+# shellcheck disable=SC2086
+expect "FIPS client offering only P-384" "ok group=P-384 " $RUNNER -groups P-384
+# shellcheck disable=SC2086
+expect "FIPS client offering only X25519MLKEM768" "refused:" $RUNNER -groups X25519MLKEM768
 expect "FIPS client with no client certificate" "refused:" -groups SecP256r1MLKEM768,P-256
 expect "FIPS client whose SPIFFE ID is not allowed" "refused:" \
     -cert /c/other.pem -key /c/other.key -groups SecP256r1MLKEM768,P-256
