@@ -56,6 +56,10 @@ mod play_rollback;
 mod preflight;
 mod progress;
 mod promote;
+// The pull converger's stage 1 (docs/design/goatbuilder-pull-converger-stages.md):
+// tested, and chosen by no verb until stage 4 selects it from `converger:`.
+#[cfg_attr(not(test), allow(dead_code))]
+mod pull;
 mod push;
 mod release;
 mod release_deploy;

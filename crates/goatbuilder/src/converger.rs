@@ -172,6 +172,11 @@ pub struct Converge<'a> {
 pub trait Converger {
     /// The machines a declaration for this environment must reach.
     fn machines(&self, env: &str) -> Vec<String>;
+    /// The machines a declaration of this component must reach; every machine
+    /// of the environment unless the converger knows which run it.
+    fn machines_for(&self, env: &str, _component: &str) -> Vec<String> {
+        self.machines(env)
+    }
     /// Publish a declaration; returns its serial. A serial not greater than the
     /// last accepted one is refused (C2).
     fn publish(&mut self, env: &str, component: &str, reference: &str, actor: &str) -> Result<u64>;
@@ -280,7 +285,6 @@ pub fn plan_with<C: Converger + ?Sized>(c: &C, d: &dyn Declarations, req: &Conve
     if components.is_empty() {
         return Err(nothing_declared(env, only));
     }
-    let machines = c.machines(env);
     let serial = match c.next_serial() {
         Some(n) => format!("as serial {n}"),
         None => "as the next serial".to_string(),
@@ -292,6 +296,7 @@ pub fn plan_with<C: Converger + ?Sized>(c: &C, d: &dyn Declarations, req: &Conve
             checks.push(mutable_tag(env, &component, &declared));
             continue;
         }
+        let machines = c.machines_for(env, &component);
         checks.push(row(
             &format!("{env}/{component}/plan"),
             true,
@@ -314,7 +319,7 @@ pub fn status_with<C: Converger + ?Sized>(c: &C, d: &dyn Declarations, env: &str
     for component in d.components_on(env, only) {
         let declared = d.declared_ref(env, &component)?;
         // A sited fixture scopes each component to the class that carries it.
-        let machines = d.scope(&component).unwrap_or_else(|| c.machines(env));
+        let machines = d.scope(&component).unwrap_or_else(|| c.machines_for(env, &component));
         for machine in machines {
             let name = format!("{env}/{machine}/{component}");
             let short = crate::verbs::short;

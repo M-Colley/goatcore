@@ -1522,8 +1522,7 @@ pub fn verify_file(p: &Paths, path: &Path, doc: &Map<String, Value>) -> Verifica
         Some(x) => x,
         None => return failed(format!("{} carries no PUBLIC KEY block", p.rel(&pubkey_path))),
     };
-    let openssl = std::env::var("PATH").ok().and_then(|pth| std::env::split_paths(&pth).map(|d| d.join("openssl")).find(|f| f.is_file()));
-    let openssl = match openssl {
+    let openssl = match find_openssl() {
         Some(o) => o,
         None => return Verification { state: "unavailable", detail: format!("cannot verify {}: openssl is not on PATH in this context. Refusing to treat an unverifiable intent as verified (fail closed)", p.rel(path)), ran: None },
     };
@@ -1531,24 +1530,47 @@ pub fn verify_file(p: &Paths, path: &Path, doc: &Map<String, Value>) -> Verifica
         Ok(b) => b,
         Err(e) => return failed(format!("{} is not base64: {e}", p.rel(&sig_path))),
     };
-    let tmp = std::env::temp_dir().join(format!("intent-verify-{}-{}", std::process::id(), ca_id));
+    let unavailable = |e: String| Verification { state: "unavailable", detail: format!("cannot verify {}: openssl did not run ({e}). Refusing to treat an unverifiable intent as verified (fail closed)", p.rel(path)), ran: None };
+    let (ran, outcome) = openssl_verify(&openssl, ca_id, &raw, &sig_der, &pem);
+    let result = match outcome {
+        Err(e) => unavailable(e),
+        Ok(false) => failed(format!("{} FAILED signature verification against {} — the file changed after signing, or the signature is not this artifact's. Refusing to grade against an intent nobody signed ({SIGNER_HINT})", p.rel(path), p.rel(&pubkey_path))),
+        Ok(true) => Verification { state: "verified", detail: format!("signature valid (ca {ca_id}, {})", p.rel(&pubkey_path)), ran: None },
+    };
+    Verification { ran, ..result }
+}
+
+/// The `openssl` on PATH, if there is one.
+pub fn find_openssl() -> Option<PathBuf> {
+    std::env::var("PATH").ok().and_then(|pth| std::env::split_paths(&pth).map(|d| d.join("openssl")).find(|f| f.is_file()))
+}
+
+/// Verifies a detached SHA-256 signature (DER) over `body` against an SPKI PEM
+/// public key with `openssl dgst -verify`. Returns the command line it started
+/// (C11) and `Ok(true)` verified, `Ok(false)` a signature that does not verify,
+/// or `Err` when openssl could not be run (fail closed: never verified). `tag`
+/// names the scratch directory, which also carries the process id and a
+/// counter, so verifications on several threads never share one.
+pub fn openssl_verify(openssl: &Path, tag: &str, body: &[u8], sig_der: &[u8], spki_pem: &str) -> (Option<String>, std::result::Result<bool, String>) {
+    static RUN: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let run = RUN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("intent-verify-{}-{}-{run}", std::process::id(), tag));
     let _ = std::fs::create_dir_all(&tmp);
     let (tp, ts, tb) = (tmp.join("spki.pem"), tmp.join("sig.der"), tmp.join("body"));
-    let written = std::fs::write(&tp, pem).and(std::fs::write(&ts, &sig_der)).and(std::fs::write(&tb, &raw));
+    let written = std::fs::write(&tp, spki_pem).and(std::fs::write(&ts, sig_der)).and(std::fs::write(&tb, body));
     // Run in the scratch directory, by file name: the line is the same each run.
-    let mut cmd = Cmd::new(&openssl);
+    let mut cmd = Cmd::new(openssl);
     cmd.current_dir(&tmp).args(["dgst", "-sha256", "-verify", "spki.pem", "-signature", "sig.der", "body"]);
     let ran = written.is_ok().then(|| cmd.line());
-    let result = match written {
-        Err(e) => Verification { state: "unavailable", detail: format!("cannot verify {}: openssl did not run ({e}). Refusing to treat an unverifiable intent as verified (fail closed)", p.rel(path)), ran: None },
+    let outcome = match written {
+        Err(e) => Err(e.to_string()),
         Ok(()) => match cmd.output() {
-            Err(e) => Verification { state: "unavailable", detail: format!("cannot verify {}: openssl did not run ({e}). Refusing to treat an unverifiable intent as verified (fail closed)", p.rel(path)), ran: None },
-            Ok(o) if !o.status.success() => failed(format!("{} FAILED signature verification against {} — the file changed after signing, or the signature is not this artifact's. Refusing to grade against an intent nobody signed ({SIGNER_HINT})", p.rel(path), p.rel(&pubkey_path))),
-            Ok(_) => Verification { state: "verified", detail: format!("signature valid (ca {ca_id}, {})", p.rel(&pubkey_path)), ran: None },
+            Err(e) => Err(e.to_string()),
+            Ok(o) => Ok(o.status.success()),
         },
     };
     let _ = std::fs::remove_dir_all(&tmp);
-    Verification { ran, ..result }
+    (ran, outcome)
 }
 
 // --- the verb ------------------------------------------------------------------------

@@ -52,7 +52,10 @@ with GB-307, naming that the pull converger is not built (`crates/goatbuilder/sr
 `refuse_pull_agent`). That is the refusal option A asks for below; it holds under either option
 until a pull converger exists.
 
-**There is no pull converger.** Nothing in this repository is an on-host agent that fetches a
+**There is no pull converger on real hosts.** Its stage 1 is built and tested offline: the
+acceptance rule a machine applies to a fetched intent, the machine's status line, and
+`converger::Pull` over them ([goatbuilder-pull-converger-stages.md](goatbuilder-pull-converger-stages.md)).
+Nothing in this repository is an on-host agent that fetches a
 declaration and applies it, and nothing publishes the signed per-environment index that agent
 would read ([goatbuilder.md](goatbuilder.md), "The model": "for a pull converger it is a small
 **signed index** per environment"). What does exist is the typed, signed intent document the index
