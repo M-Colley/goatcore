@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-12-10). Designed. [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) carries each hop's category and the build rows, one pull request per change |
+| Status | Accepted (2026-12-10). Built in part: spire-server's datastore login on postgres-a's socket (decision 2); the other hops designed. [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) carries each hop's category and the build rows, one pull request per change |
 | Date | 2026-12-10 |
 | Amended | 2026-12-10, before any hop moved: decisions 1 to 3 and 6 made exact (P-256 where the module has no ML-KEM; TCP for the replication role only; the streaming pair; the map's enclosures); Context narrowed to the same-machine layout |
 | Repo scope | goat core: `ops/compose/mgmt-host/`, `ops/postgres/spock/`, `ops/ansible/tasks/postgres-a-hba.yml`, `ops/ansible/roles/` (every role whose service reaches `postgres-a` or sits behind the front door); design [`validated-encryption-every-hop.md`](../design/validated-encryption-every-hop.md) |
