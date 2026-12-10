@@ -20,6 +20,7 @@ updates:
       - /ops/base-images/runtime-shell
       - /ops/base-images/runtime-static
       - /ops/base-images/rust-build
+      - /ops/ceremonies/image
       - /ops/ci/peering-fixtures
       - /ops/door-admit
       - /ops/e2e/canary
