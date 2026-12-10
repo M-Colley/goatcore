@@ -41,6 +41,9 @@ callers:
   - path: ops/compose/goat-obs/identity-reconcile/reconcile.py
     count: 1
     check: "reads only"
+  - path: ops/e2e/neighbour-probe/expected.yaml
+    count: 2
+    check: "reads only: one GET of the identity list from a container that must not reach the admin API, which the probe expects refused (docs/design/compromised-neighbour-probe.md); it writes nothing"
   - path: ops/e2e/vm/seed-platform-admin.py
     count: 5
     check: "a lab script against its own Kratos (GB-556: a goatnet the VM harness built, Kratos on loopback): it creates, reads and deletes its own tagged test identity at the founder, which the store stamps as the identity's owner (goat_owner_stamp), and PATCHes that identity's group only after it signed in at the same Kratos's public port"

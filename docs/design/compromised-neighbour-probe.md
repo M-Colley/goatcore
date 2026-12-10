@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** No part of this document is in code. |
+| Status | **Designed; the probe script and its expectations are built.** `ops/e2e/neighbour-probe/probe.py` and `expected.yaml` are built and tested against stand-in listeners (`tests/test_neighbour_probe.py`); the image, the nightly job and the first run on a built site are designed, not built (§5) |
 | Decides nothing | It measures [ADR 1323](../adr/1323-hops-on-one-machine-are-kernel-isolated-and-check-the-callers-identity.md) against a running site. ADR 1323 names the threat: "a compromised neighbour: a container on the same bridge that can reach, read or impersonate another service" |
 | Companions | [`validated-encryption-every-hop.md`](validated-encryption-every-hop.md) (each hop's category and build row); [`../security/threat-model.md`](../security/threat-model.md) |
 | Audience | Whoever builds the probe, the reviewer of a hop's move under ADR 1323, and an assessor asking what a foothold on one machine reaches |
@@ -101,7 +101,12 @@ Report-only first. A run:
   again, which is a regression;
 - **reports open** an attempt whose rule is **designed** and comes back `reached`: the door the design
   shuts is not shut yet. This is the expected state until each hop moves;
-- **reports newly shut** a designed row that comes back `refused`, so its state can move to enforced.
+- **reports newly shut** a designed row that comes back `refused`, so its state can move to enforced;
+- **reports unsettled** an attempt that never reached the door it names: an HTTP 404 (a path that is
+  wrong for this site), a name that does not resolve, an unreachable network or a timeout. It says
+  nothing about that door and never counts as held; the row is checked and fixed. A row whose expected
+  refusal is that the target is absent from `mgmt` (the Zenoh router) or silent (the Docker API ports)
+  lists that case in `refused_if`, and only that row reads it as refused.
 
 Each run writes `neighbour-probe-<UTC date>.json`: the goatnet (`zagros`), the commit, and per attempt
 the target, the result, the evidence and the row's state. The record is the run's artifact and its job
@@ -113,7 +118,8 @@ shows no flaky row.
 
 | Part | Status |
 |---|---|
-| The probe script and image (`ops/e2e/neighbour-probe/`), its attempt list and `expected.yaml`, both profiles | designed, not built |
+| The probe script, its attempt kinds (TCP, HTTP, the Docker API on a Unix socket, Postgres with trust, cleartext and SCRAM-SHA-256 logins (a server asking for MD5 is unsettled: goat's `pg_hba.conf` uses SCRAM-SHA-256) and statements after login, files), `expected.yaml` with both profiles, and the record with the verdicts of §4 | built: `ops/e2e/neighbour-probe/probe.py` (standard library only), `expected.yaml`, `probe.py --render` to fill a site's values; tested in `tests/test_neighbour_probe.py` against stand-in listeners, a fake Postgres included |
+| The probe's image, and the endpoint paths in `expected.yaml` confirmed on a built site (the first run's `unsettled` rows) | designed, not built |
 | The nightly job that builds the goatlite as `founder-join` does and runs the probe before teardown | designed, not built |
 | The record, the job summary and the report-only verdict | designed, not built |
 | A check that each `expected.yaml` row names a rule this repository holds (an ADR decision or a file) | designed, not built |

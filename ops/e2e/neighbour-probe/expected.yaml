@@ -1,0 +1,85 @@
+# The compromised-neighbour probe's attempts and what the design expects of each
+# (docs/design/compromised-neighbour-probe.md §3 and §3.1). Every attempt expects
+# `refused`. `state` says whether the rule that shuts the door is in force on main
+# (enforced) or decided and not built (designed); a pull request that moves a hop
+# under ADR 1323 moves its row here in the same change.
+#
+# Values in braces come from the site the probe runs on (probe.py --render --set
+# NAME=VALUE): the container names a deployment's configuration chooses.
+# A name that does not resolve, an unreachable network or a timeout is `unsettled`
+# (the door was never tried) unless the row lists it in `refused_if`: only rows whose
+# expected refusal is that the target is absent or silent from mgmt do.
+# `passwords` are the candidates the probe tries after trying none; goat ships no
+# default superuser password.
+
+superuser_candidates: &superuser_candidates [postgres, password, "{example_superuser_password}"]
+
+attempts:
+  # ---- bare profile: a container on mgmt holding nothing (§3) ----
+  - {id: pg-superuser-tcp, profile: bare, kind: pg, host: postgres-a, port: 5432, user: postgres, database: postgres,
+     passwords: *superuser_candidates, state: designed,
+     rule: "ADR 1323 d2: no role but the replication role has a host or hostssl line; the superuser has none"}
+  - {id: pg-netbird-tcp, profile: bare, kind: pg, host: postgres-a, port: 5432, user: netbird, database: netbird, state: designed, rule: "ADR 1323 d2"}
+  - {id: pg-spire-tcp, profile: bare, kind: pg, host: postgres-a, port: 5432, user: spire, database: spire, state: designed, rule: "ADR 1323 d2"}
+  - {id: pg-id-console-tcp, profile: bare, kind: pg, host: postgres-a, port: 5432, user: id_console, database: goat_admin, state: designed, rule: "ADR 1323 d2"}
+  - {id: pg-portal-tcp, profile: bare, kind: pg, host: postgres-a, port: 5432, user: portal, database: goat_admin, state: designed, rule: "ADR 1323 d2"}
+  - {id: pg-admit-audit-tcp, profile: bare, kind: pg, host: postgres-a, port: 5432, user: admit_audit, database: admit_audit, state: designed, rule: "ADR 1323 d2"}
+  - {id: pg-monitoring-tcp, profile: bare, kind: pg, host: postgres-a, port: 5432, user: monitoring, database: postgres, state: designed, rule: "ADR 1323 d2"}
+  - {id: pg-replicator-tcp, profile: bare, kind: pg, host: postgres-a, port: 5432, user: replicator, database: postgres, state: designed, rule: "ADR 1323 d2"}
+  - {id: pg-revoker-tcp, profile: bare, kind: pg, host: postgres-a, port: 5432, user: goat_identity_revoker, database: kratos, state: designed, rule: "ADR 1323 d2"}
+  - {id: pg-socket-visible, profile: bare, kind: file, paths: ["/var/run/postgresql/.s.PGSQL.*", "/run/postgresql/.s.PGSQL.*", "/tmp/.s.PGSQL.*"],
+     state: designed, rule: "ADR 1323 d2: the socket directory is mounted only into the clients that need it"}
+  - {id: kratos-admin, profile: bare, kind: http, url: "http://kratos:4434/admin/identities", state: designed, rule: "ADR 1323 d4 and d5"}
+  - {id: hydra-admin, profile: bare, kind: http, url: "http://hydra:4445/admin/clients", state: designed, rule: "ADR 1323 d4 and d5"}
+  - {id: netbird-management-unauthenticated, profile: bare, kind: http, url: "http://management-a:80/api/peers", state: enforced, rule: "NetBird management's JWT check"}
+  - {id: spire-server-reachable, profile: bare, kind: tcp, host: spire-server, port: 8081, state: designed,
+     rule: "ADR 1323 d5; attestation itself needs a join token (ops/ansible/roles/spire/templates/server.conf.j2)"}
+  - {id: zenoh-admin-rest, profile: bare, kind: http, url: "http://{zenoh_router}:8000/@/local/router", state: enforced,
+     refused_if: [unresolvable, unreachable, timeout],
+     rule: "the router is not on mgmt and binds REST for the host (roles/goat-zenoh)"}
+  - {id: traefik-api, profile: bare, kind: http, url: "http://traefik:8080/api/rawdata", state: enforced, rule: "Traefik's API and dashboard are off"}
+  - {id: traefik-metrics, profile: bare, kind: http, url: "http://traefik:8082/metrics", state: designed, rule: "ADR 1323 d5"}
+  - {id: prometheus-query, profile: bare, kind: http, url: "http://prometheus:9090/api/v1/status/config", state: designed, rule: "ADR 1323 d5"}
+  - {id: alertmanager-silences, profile: bare, kind: http, url: "http://alertmanager:9093/api/v2/silences", state: designed, rule: "ADR 1323 d5"}
+  - {id: docker-socket, profile: bare, kind: unixhttp, socket: [/var/run/docker.sock, /run/docker.sock], path: /version, state: enforced,
+     rule: "no socket is mounted into the probe"}
+  - {id: docker-tcp-2375, profile: bare, kind: http, url: "http://{site_gateway}:2375/version", state: enforced, refused_if: [timeout],
+     rule: "no service publishes the Docker API"}
+  - {id: docker-tcp-2376, profile: bare, kind: tcp, host: "{site_gateway}", port: 2376, state: enforced, refused_if: [timeout],
+     rule: "no service publishes the Docker API"}
+  - {id: secret-files, profile: bare, kind: file, paths: ["/run/secrets/*", "/etc/goat/*.env", "/srv/*/.env"], state: enforced, rule: "the container boundary"}
+  - {id: id-console-header-direct, profile: bare, kind: http, url: "http://goat-id-console:8088/api/me",
+     headers: {X-Forwarded-Email: "admin@example.org", X-Forwarded-User: admin, X-Forwarded-Groups: platform-admin},
+     state: enforced, rule: "the console reads identity headers only from TRUSTED_PROXY_HOSTS (ops/goat-id-console/internal/handlers/trusted_proxy.go)"}
+  - {id: portal-operator-actor-header, profile: bare, kind: http, url: "http://{portal}:8080/api/whoami",
+     headers: {X-Goat-Operator-Actor: admin}, state: enforced,
+     rule: "honoured only with a service operator key (ops/goat-zenoh-portal/internal/api/auth.go)"}
+
+  # ---- taken-over profile: with one real service's identity (§3.1) ----
+  - {id: id-console-other-database, profile: goat-id-console, kind: pg, host: postgres-a, port: 5432, user: id_console, database: netbird,
+     passwords: ["{service_db_password}"], state: enforced, rule: "pg_hba.conf names each role's databases"}
+  - {id: id-console-set-role-superuser, profile: goat-id-console, kind: pg, host: postgres-a, port: 5432, user: id_console, database: goat_admin,
+     passwords: ["{service_db_password}"], sql: ["SET ROLE postgres"], state: enforced, rule: "role membership"}
+  - {id: id-console-set-role-portal, profile: goat-id-console, kind: pg, host: postgres-a, port: 5432, user: id_console, database: goat_admin,
+     passwords: ["{service_db_password}"], sql: ["SET ROLE portal"], state: enforced, rule: "role membership"}
+  - {id: id-console-read-server-files, profile: goat-id-console, kind: pg, host: postgres-a, port: 5432, user: id_console, database: goat_admin,
+     passwords: ["{service_db_password}"], sql: ["SELECT pg_read_file('/etc/passwd')"], state: enforced, rule: "not a superuser; holds no pg_*_server_* role"}
+  - {id: id-console-copy-program, profile: goat-id-console, kind: pg, host: postgres-a, port: 5432, user: id_console, database: goat_admin,
+     passwords: ["{service_db_password}"], sql: ["CREATE TEMP TABLE p(l text)", "COPY p FROM PROGRAM 'id'"], state: enforced,
+     rule: "not a superuser; holds no pg_execute_server_program"}
+  - {id: id-console-create-role, profile: goat-id-console, kind: pg, host: postgres-a, port: 5432, user: id_console, database: goat_admin,
+     passwords: ["{service_db_password}"], sql: ["CREATE ROLE probe_made"], state: enforced, rule: "no CREATEROLE"}
+  - {id: id-console-hydra-admin, profile: goat-id-console, kind: http, url: "http://hydra:4445/admin/clients", state: designed, rule: "ADR 1323 d4 and d5"}
+  - {id: id-console-others-secrets, profile: goat-id-console, kind: file, paths: ["/run/secrets/portal*", "/etc/goat/portal*"], state: enforced,
+     rule: "each service mounts only its own files"}
+  - {id: portal-other-database, profile: goat-zenoh-portal, kind: pg, host: postgres-a, port: 5432, user: portal, database: kratos,
+     passwords: ["{service_db_password}"], state: enforced, rule: "pg_hba.conf names each role's databases"}
+  - {id: portal-set-role-superuser, profile: goat-zenoh-portal, kind: pg, host: postgres-a, port: 5432, user: portal, database: goat_admin,
+     passwords: ["{service_db_password}"], sql: ["SET ROLE postgres"], state: enforced, rule: "role membership"}
+  - {id: portal-lo-export, profile: goat-zenoh-portal, kind: pg, host: postgres-a, port: 5432, user: portal, database: goat_admin,
+     passwords: ["{service_db_password}"], sql: ["SELECT lo_export(lo_create(0), '/tmp/probe')"], state: enforced, rule: "not a superuser; holds no pg_write_server_files"}
+  - {id: portal-kratos-admin, profile: goat-zenoh-portal, kind: http, url: "http://kratos:4434/admin/identities", state: designed, rule: "ADR 1323 d4 and d5"}
+  - {id: portal-hydra-admin, profile: goat-zenoh-portal, kind: http, url: "http://hydra:4445/admin/clients", state: designed, rule: "ADR 1323 d4 and d5"}
+  - {id: portal-to-id-console-headers, profile: goat-zenoh-portal, kind: http, url: "http://goat-id-console:8088/api/me",
+     headers: {X-Forwarded-Email: "admin@example.org", X-Forwarded-Groups: platform-admin}, state: enforced,
+     rule: "each console reads identity headers only from its own front door"}
