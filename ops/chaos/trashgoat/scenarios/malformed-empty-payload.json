@@ -1,0 +1,16 @@
+{
+  "description": "Malformed shape: an empty payload (0 bytes).",
+  "payload_spec": {
+    "kind": "bytes",
+    "size_bytes": 0
+  },
+  "cadence_spec": {
+    "kind": "oneshot"
+  },
+  "checks": [
+    "no_silent_drop",
+    "no_starvation",
+    "storage_bounded",
+    "fabric_up"
+  ]
+}

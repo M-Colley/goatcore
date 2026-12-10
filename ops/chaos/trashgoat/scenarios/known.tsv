@@ -1,3 +1,4 @@
 # Failures the nightly chaos run expects from a trashgoat scenario (ADR 1322 decision 4):
 # scenario<TAB>check<TAB>why. A failure of any other check, or of a scenario not listed, fails the job.
 # Remove a line when its scenario passes that check.
+malformed-key-wildcard	no_silent_drop	a put on a key ending in ** returns success, is not stored and is reported nowhere; trashgoat should refuse wildcard keys: usareur-af/goatstuff#203

@@ -12,12 +12,15 @@ A scenario is scenarios/<name>.json:
   {"description": "...",
    "payload_spec": {...}, "cadence_spec": {...},   (trashgoat's spec shapes)
    "checks": ["no_silent_drop", "no_starvation", "storage_bounded", "fabric_up"],
-   "slow_subscriber_s": 1.0}                         (optional)
+   "slow_subscriber_s": 1.0,                         (optional)
+   "key_suffix": "/a?b"}                             (optional)
 With slow_subscriber_s, a subscriber on the scenario's keys, on its own
 session, takes that many seconds over each sample while the scenario runs:
 the canary shows whether it slows anyone else.
-Its topic pattern is trashgoat/<name>/v1/{seq}; its cadence fixes how many
-keys trashgoat publishes, so the runner knows each key and its size.
+Its topic pattern is trashgoat/<name>/v1/{seq}, then key_suffix if given (a
+malformed key); its cadence fixes how many keys trashgoat publishes, so the
+runner knows each key, and for 'bytes' its size ('json_shape' sizes are not
+known in advance, so those keys are checked for presence).
 
 Writes, into --out: results.tsv (scenario, PASS/FAIL, first failure),
 fails.tsv (scenario, every failure as "<check>: <detail>"), measures.tsv
@@ -64,19 +67,28 @@ def load_scenario(path):
     slow = sc.get("slow_subscriber_s")
     if slow is not None and (not isinstance(slow, (int, float)) or isinstance(slow, bool) or not 0 < slow <= 10):
         raise ScenarioError(f"{path}: slow_subscriber_s must be a number of seconds above 0, at most 10")
+    suffix = sc.get("key_suffix", "")
+    if not isinstance(suffix, str) or (suffix and not suffix.startswith("/")):
+        raise ScenarioError(f"{path}: key_suffix must be a string that starts with /")
     sc["name"] = name
-    sc["keys"] = expected_keys(name, sc["payload_spec"], sc["cadence_spec"])
+    sc["topic_pattern"] = f"trashgoat/{name}/v1/{{seq}}{suffix}"
+    sc["keys"] = expected_keys(name, sc["payload_spec"], sc["cadence_spec"], suffix)
     return sc
 
 
-def expected_keys(name, payload_spec, cadence_spec):
-    """[(key, size)] trashgoat publishes for this spec: {seq} counts from 0."""
+def expected_keys(name, payload_spec, cadence_spec, suffix=""):
+    """[(key, size)] trashgoat publishes for this spec: {seq} counts from 0; size None when not known."""
     kind = payload_spec.get("kind")
-    if kind != "bytes":
-        raise ScenarioError(f"{name}: payload kind {kind!r}: this runner checks 'bytes' only")
-    size = payload_spec.get("size_bytes")
-    if not isinstance(size, int) or size < 0:
-        raise ScenarioError(f"{name}: size_bytes must be a whole number")
+    if kind == "bytes":
+        size = payload_spec.get("size_bytes")
+        if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+            raise ScenarioError(f"{name}: size_bytes must be a whole number")
+    elif kind == "json_shape":
+        if "template" not in payload_spec:
+            raise ScenarioError(f"{name}: json_shape needs a template")
+        size = None
+    else:
+        raise ScenarioError(f"{name}: payload kind {kind!r}: this runner checks 'bytes' and 'json_shape'")
     ck = cadence_spec.get("kind")
     if ck == "oneshot":
         count = 1
@@ -86,7 +98,7 @@ def expected_keys(name, payload_spec, cadence_spec):
             raise ScenarioError(f"{name}: a burst needs a count of at least 1")
     else:
         raise ScenarioError(f"{name}: cadence {ck!r}: a scenario needs a fixed count (oneshot or burst)")
-    return [(f"trashgoat/{name}/v1/{seq}", size) for seq in range(count)]
+    return [(f"trashgoat/{name}/v1/{seq}{suffix}", size) for seq in range(count)]
 
 
 def cadence_seconds(cadence_spec):
@@ -100,7 +112,7 @@ def control_message(spec_id, sc, command):
         "id": spec_id,
         "slug": sc["name"],
         "description": sc["description"],
-        "topic_pattern": f"trashgoat/{sc['name']}/v1/{{seq}}",
+        "topic_pattern": sc.get("topic_pattern", f"trashgoat/{sc['name']}/v1/{{seq}}"),
         "payload_spec": sc["payload_spec"],
         "cadence_spec": sc["cadence_spec"],
         "state": "active" if command in ("activate", "cleanse") else "paused",
@@ -144,13 +156,13 @@ def check_no_silent_drop(keys, stored, reported):
             continue
         if key not in stored:
             dropped.append(key)
-        elif stored[key] != size:
+        elif size is not None and stored[key] != size:
             short.append(f"{key} ({stored[key]} of {size} bytes)")
     if dropped:
         fails.append(f"{len(dropped)} of {len(keys)} keys neither stored nor reported, first {dropped[0]}")
     if short:
         fails.append(f"{len(short)} keys stored at the wrong size, first {short[0]}")
-    measures = {"keys": len(keys), "stored": sum(1 for k, s in keys if stored.get(k) == s),
+    measures = {"keys": len(keys), "stored": sum(1 for k, s in keys if k in stored and (s is None or stored[k] == s)),
                 "reported_failed": len(reported), "silently_dropped": len(dropped)}
     return fails, measures
 
@@ -342,7 +354,8 @@ def run_scenario(zenoh, session, canary, sc, spec_id, args):
         elif check == "no_starvation":
             f, m = check_no_starvation(*canary.window(start, end))
         elif check == "storage_bounded":
-            f, m = check_storage_bounded(before, after, sum(s for _, s in sc["keys"]), len(sc["keys"]), leftover)
+            published = sum(stored.get(k, 0) if s is None else s for k, s in sc["keys"])
+            f, m = check_storage_bounded(before, after, published, len(sc["keys"]), leftover)
         else:
             f, m = check_fabric_up({args.router: running(args.router), args.trashgoat: running(args.trashgoat)},
                                    bool(recv_after))
@@ -399,6 +412,10 @@ def write_outputs(out, rows, known, errors):
         lines.append(f"| {name} | {'FAIL' if fails else 'PASS'} | {'known' if is_known else ''} | {m} | {first} |")
     if new:
         lines += ["", "Not known: " + "; ".join(x.replace("|", "\\|") for x in new)]
+    passed = {n for n, f, _ in rows if not f}
+    stale = sorted(f"{n} ({c})" for n, c in known if n in passed)
+    if stale:
+        lines += ["", "Listed as known but passed (remove their scenarios/known.tsv lines): " + ", ".join(stale)]
     with open(os.path.join(out, "summary.md"), "w", encoding="utf-8") as s:
         s.write("\n".join(lines) + "\n")
     return new

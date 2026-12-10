@@ -15,7 +15,7 @@ Built. Not built: the audit subscriber (goatstuff `ops/zenoh-trial-peers/audit-s
 
 ## The runner
 
-`ops/chaos/trashgoat/runner.py` plays the portal's part. For each `scenarios/<name>.json` (a description, trashgoat's `payload_spec` and `cadence_spec`, and the checks to run), it:
+`ops/chaos/trashgoat/runner.py` plays the portal's part. For each `scenarios/<name>.json` (a description, trashgoat's `payload_spec` (`bytes`, or `json_shape`, whose keys are checked for presence since their size is not known in advance) and `cadence_spec`, the checks to run, and optionally `slow_subscriber_s` and `key_suffix`), it:
 1. publishes the spec on `ops/trashgoat/control/<spec-id>/v1` with `activate`;
 2. waits until trashgoat logs that the spec's cadence is exhausted (it publishes below its nominal rate under load), then a settle time, then sends `pause`;
 3. reads every key back with `session.get`, then sends `cleanse` and reads again.
@@ -37,7 +37,7 @@ Outputs, in `--out`: `results.tsv`, `fails.tsv` (every failure as `<check>: <det
 | Scenario files | What | Status |
 |---|---|---|
 | `oversize-above-64k`, `oversize-above-1m`, `oversize-above-2m`, `oversize-above-16m`, `oversize-12500000` | one sample 1 byte above each threshold of [`pubsub-best-practices.md`](pubsub-best-practices.md) §5's sizing table, and the 12.5 MB that found it | built |
-| malformed shapes | `json_shape` templates that do not render as JSON, bytes under a key that declares JSON, an empty payload, a key at the depth limit | designed, not built |
+| `malformed-empty-payload`, `malformed-json-nesting-100`, `malformed-json-wide-5000`, `malformed-key-forbidden-char`, `malformed-key-wildcard` | an empty payload; a `json_shape` nested 100 objects deep (under serde_json's recursion limit of 128, past which trashgoat refuses the spec itself); one JSON object of 5000 fields; a key with `?`, which Zenoh refuses and trashgoat logs as failed; a key ending in the wildcard `**` (`key_suffix`) | built |
 | `rate-spike-100hz-60s` | a burst at trashgoat's 100 Hz cap for 60 s, 6000 samples of 1 KiB | built |
 | `slow-subscriber-burst` | a subscriber on the scenario's keys, on its own session, that takes 1 s over each sample (`slow_subscriber_s`), during a 100 Hz burst of 1000 samples; the runner reports how many it took (`slow_subscriber_received`) | built |
 
@@ -46,3 +46,5 @@ Outputs, in `--out`: `results.tsv`, `fails.tsv` (every failure as `<check>: <det
 The first local run of the five oversize scenarios on this fabric passed all four checks. Every sample was stored at its full size, including 16 MiB + 1 byte: this fabric's storage does not drop the sizes where the trial fabric's sizing table records a silent drop. The canary missed no sample, and its worst delay was 2 ms. Storage grew by 227 bytes to 3.7 KiB more than the bytes published, and nothing was returned after the cleanse.
 
 A planted defect, a router whose storage covers `elsewhere/**` instead of `trashgoat/**` (`FABRIC_ROUTER_CONFIG`), fails `oversize-12500000` with `no_silent_drop: 1 of 1 keys neither stored nor reported`.
+
+The malformed scenarios, locally: the empty payload, the 100-deep and the 5000-field JSON are stored and pass. The key with `?` is refused by Zenoh and logged by trashgoat as `publish failed`, so it counts as reported and passes. The key ending in `**` fails `no_silent_drop`: the put returns success, the storage does not store a sample on a wildcard key, and nothing reports it. It is listed in `known.tsv` with its tracking issue (usareur-af/goatstuff#203: trashgoat refuses wildcard keys), so the `fabric` job stays green on it and a red night means a failure not yet explained; the runner reports the scenario as known and as stale once it passes.

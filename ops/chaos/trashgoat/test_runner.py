@@ -52,7 +52,9 @@ def test_keys_follow_the_seq_pattern_and_the_cadence_count(tmp_path):
 
 @pytest.mark.parametrize("over, why", [
     ({"cadence_spec": {"kind": "every", "interval_ms": 10}}, "fixed count"),
-    ({"payload_spec": {"kind": "chunked"}}, "'bytes' only"),
+    ({"payload_spec": {"kind": "chunked"}}, "'bytes' and 'json_shape'"),
+    ({"payload_spec": {"kind": "json_shape"}}, "needs a template"),
+    ({"key_suffix": "a?b"}, "starts with /"),
     ({"checks": ["no_such_check"]}, "checks must be"),
     ({"checks": []}, "checks must be"),
     ({"payload_spec": {"kind": "bytes", "size_bytes": -1}}, "whole number"),
@@ -88,6 +90,25 @@ def test_control_message_matches_trashgoats_contract():
     assert m["spec"]["id"] == 9001 and m["spec"]["slug"] == "s"
     assert m["spec"]["topic_pattern"] == "trashgoat/s/v1/{seq}"
     assert set(m["spec"]) == {"id", "slug", "description", "topic_pattern", "payload_spec", "cadence_spec", "state"}
+
+
+def test_json_shape_keys_have_no_size_and_are_checked_for_presence(tmp_path):
+    sc = runner.load_scenario(write(tmp_path, "j", scenario(payload_spec={"kind": "json_shape", "template": {"a": 1}})))
+    assert sc["keys"] == [("trashgoat/j/v1/0", None)]
+    assert runner.check_no_silent_drop(sc["keys"], {"trashgoat/j/v1/0": 603}, set())[0] == []
+    assert runner.check_no_silent_drop(sc["keys"], {}, set())[1]["silently_dropped"] == 1
+
+
+def test_key_suffix_goes_into_the_keys_and_the_topic_pattern(tmp_path):
+    sc = runner.load_scenario(write(tmp_path, "k", scenario(key_suffix="/a?b")))
+    assert sc["keys"] == [("trashgoat/k/v1/0/a?b", 10)]
+    assert runner.control_message(9001, sc, "activate")["spec"]["topic_pattern"] == "trashgoat/k/v1/{seq}/a?b"
+
+
+def test_the_shipped_malformed_scenarios_cover_each_shape():
+    names = {f[:-5] for f in os.listdir(os.path.join(HERE, "scenarios")) if f.startswith("malformed-")}
+    assert names == {"malformed-empty-payload", "malformed-json-nesting-100", "malformed-json-wide-5000",
+                     "malformed-key-forbidden-char", "malformed-key-wildcard"}
 
 
 def test_failed_publish_keys_reads_trashgoats_log_with_colour_codes():
@@ -171,6 +192,12 @@ def test_verdict_and_outputs(tmp_path):
     assert "| a | FAIL | known | m 1 | storage_bounded: grew |" in summary
     assert "x \\| y" in summary and "1 could not run" in summary
     assert runner.verdict([("a", ["storage_bounded: grew"])], known) == []
+
+
+def test_a_known_failure_whose_scenario_passes_is_reported_as_stale(tmp_path):
+    new = runner.write_outputs(str(tmp_path), [("a", [], {})], {("a", "no_silent_drop")}, [])
+    assert new == []
+    assert "Listed as known but passed (remove their scenarios/known.tsv lines): a (no_silent_drop)" in (tmp_path / "summary.md").read_text()
 
 
 def test_known_list_lines_need_three_fields(tmp_path):
