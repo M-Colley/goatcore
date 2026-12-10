@@ -172,3 +172,36 @@ pub fn self_consistent(doc: &Map<String, Value>) -> (String, String) {
         content_hash(doc),
     )
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn doc(v: Value) -> Map<String, Value> {
+        v.as_object().unwrap().clone()
+    }
+
+    #[test]
+    fn identity_needs_a_positive_serial_a_hash_and_a_time() {
+        assert!(has_identity(&doc(
+            json!({"serial": 1, "content_hash": "h", "generated_at": "t"})
+        )));
+        assert!(!has_identity(&doc(
+            json!({"serial": 0, "content_hash": "h", "generated_at": "t"})
+        )));
+        assert!(!has_identity(&doc(
+            json!({"serial": 1, "content_hash": "", "generated_at": "t"})
+        )));
+        assert!(!has_identity(&doc(
+            json!({"serial": 1, "content_hash": "h", "generated_at": ""})
+        )));
+    }
+
+    #[test]
+    fn history_keeps_only_objects() {
+        assert_eq!(
+            history_of(&doc(json!({"history": [{"serial": 1}, 5]}))),
+            vec![json!({"serial": 1})]
+        );
+    }
+}

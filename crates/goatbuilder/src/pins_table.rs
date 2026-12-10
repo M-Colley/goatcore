@@ -407,3 +407,20 @@ pub fn merge_lite(
     }
     Ok(declared)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::template_matches;
+
+    #[test]
+    fn a_template_matches_only_with_a_non_empty_site() {
+        assert!(template_matches("{site_us}_hosts", "a_hosts"));
+        assert!(!template_matches("{site_us}_hosts", "_hosts"));
+        assert!(!template_matches("{site}_x", "a_y"));
+        assert!(template_matches("pre_{site}_post", "pre_a_post"));
+        assert!(!template_matches("pre_{site}_post", "xre_a_post"));
+        assert!(!template_matches("pre_{site}_post", "pre_a_xost"));
+        assert!(template_matches("lit", "lit"));
+        assert!(!template_matches("lit", "other"));
+    }
+}

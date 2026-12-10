@@ -4078,3 +4078,1296 @@ mod malformed_checkout_file_tests {
         assert!(format!("{e:#}").contains("intent-v1.schema.json"), "{e:#}");
     }
 }
+
+#[cfg(test)]
+mod decision_tests {
+    //! The decisions of the pins verb, each pinned by an assertion that fails
+    //! when the decision flips: the precedences, the refusals of `validate`,
+    //! the rendering of pins.yml and the intent, the signature check, and the
+    //! verb itself on a synthetic tree with a signing key made for the test.
+    use super::*;
+
+    fn dg(name: &str) -> String {
+        format!("{name}@sha256:{}", "0".repeat(64))
+    }
+
+    fn put(root: &Path, rel: &str, text: &str) {
+        let f = root.join(rel);
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        std::fs::write(f, text).unwrap();
+    }
+
+    fn table(goatnets: Value, comps: Value) -> Table {
+        Table {
+            goatnets: goatnets.as_object().unwrap().clone(),
+            components: comps.as_object().unwrap().clone(),
+            lite: BTreeSet::new(),
+            placement: Placement::default(),
+        }
+    }
+
+    fn gv_tree(members: &[&str]) -> crate::testdir::Held<PathBuf> {
+        let d = crate::testdir::path("goatbuilder-pins-decide-");
+        for m in members {
+            std::fs::create_dir_all(d.join("ops/ansible/group_vars").join(m)).unwrap();
+        }
+        d
+    }
+
+    fn msg(e: anyhow::Error) -> String {
+        format!("{e:#}")
+    }
+
+    #[test]
+    fn paths_name_the_files_the_package_reads() {
+        let p = Paths::new(Path::new("/r"));
+        assert_eq!(p.lite_table(), PathBuf::from("/r/ops/pins/lite-pins.yaml"));
+        assert_eq!(
+            p.caps(),
+            PathBuf::from("/r/ops/pins/parity-capabilities.yaml")
+        );
+        assert_eq!(p.group_vars(), PathBuf::from("/r/ops/ansible/group_vars"));
+        assert_eq!(
+            p.pubkey_dir(),
+            PathBuf::from("/r/ops/enrollment/public-keys")
+        );
+        assert_eq!(
+            p.intent_path("zagros"),
+            PathBuf::from("/r/ops/consistency/intent/zagros/intent.json")
+        );
+        let d = crate::testdir::path("goatbuilder-pins-capsfiles-");
+        for f in ["b.yaml", "a.yaml", ".hidden.yaml", "notes.txt"] {
+            put(&d, &format!("ops/pins/parity-capabilities.d/{f}"), "{}\n");
+        }
+        let p = Paths::new(&d);
+        let ext = d.join("ops/pins/parity-capabilities.d");
+        assert_eq!(
+            p.caps_files(),
+            vec![p.caps(), ext.join("a.yaml"), ext.join("b.yaml")]
+        );
+    }
+
+    #[test]
+    fn truthiness_is_pythons() {
+        for (v, want) in [
+            (json!(null), false),
+            (json!(false), false),
+            (json!(true), true),
+            (json!(0), false),
+            (json!(1.5), true),
+            (json!(""), false),
+            (json!("x"), true),
+            (json!([]), false),
+            (json!([1]), true),
+            (json!({}), false),
+            (json!({"a": 1}), true),
+        ] {
+            assert_eq!(truthy(Some(&v)), want, "{v}");
+        }
+        assert!(!truthy(None));
+        assert_eq!(one_line(Some(&json!("  a \n b  "))), "a b");
+        assert_eq!(one_line(Some(&json!(0))), "");
+        assert_eq!(one_line(None), "");
+    }
+
+    #[test]
+    fn a_typed_group_carries_its_types_components_and_the_most_literal_template_decides() {
+        let set = |c: &[&str]| {
+            c.iter()
+                .map(|s| s.to_string())
+                .collect::<BTreeSet<String>>()
+        };
+        let pl = Placement::new([
+            ("{site_us}_hosts".to_string(), set(&["core"])),
+            ("{site_us}_hosts".to_string(), set(&["phone"])),
+            ("{site_us}_proc_hosts".to_string(), set(&["proc"])),
+            ("{site_us}_empty_hosts".to_string(), set(&[])),
+        ]);
+        assert_eq!(
+            pl.group_components("x_hosts"),
+            Some(set(&["core", "phone"]))
+        );
+        assert_eq!(pl.group_components("x_proc_hosts"), Some(set(&["proc"])));
+        assert_eq!(
+            pl.group_components("x_empty_hosts"),
+            None,
+            "a group whose types declare none is not typed"
+        );
+        assert_eq!(pl.group_components("plain"), None);
+        let plain = json!({"var": "v"});
+        let opt = json!({"var": "v", "opt_in": true});
+        assert!(pl.carries("core", &plain, "x_hosts"));
+        assert!(!pl.carries("proc", &plain, "x_hosts"));
+        assert!(
+            pl.carries("proc", &plain, "plain"),
+            "an untyped group carries every non-opt-in component"
+        );
+        assert!(
+            !pl.carries("proc", &opt, "plain"),
+            "an opt-in component some type declares lands only in that type's groups"
+        );
+        assert!(
+            pl.carries("other", &opt, "plain"),
+            "an opt-in component no type declares is carried"
+        );
+    }
+
+    #[test]
+    fn a_table_with_no_components_is_refused_and_a_null_sidecar_section_is_empty() {
+        let d = crate::testdir::path("goatbuilder-pins-load-");
+        put(
+            &d,
+            "ops/pins/fleet-pins.yaml",
+            "goatnets:\n  g:\n    members: [m]\ncomponents: {}\n",
+        );
+        let e = load_table(&d.join("ops/pins/fleet-pins.yaml"))
+            .err()
+            .map(msg)
+            .unwrap_or_default();
+        assert!(
+            e.contains("`components:` must be a non-empty mapping"),
+            "{e}"
+        );
+        put(&d, "ops/pins/fleet-pins.yaml", &format!("goatnets:\n  g:\n    members: [m]\ncomponents:\n  a:\n    var: a_image\n    fleet: \"{}\"\n", dg("a")));
+        put(&d, "ops/pins/lite-pins.yaml", "goatnets:\ncomponents:\n");
+        let t = load_table(&d.join("ops/pins/fleet-pins.yaml")).unwrap();
+        assert!(t.lite.is_empty());
+        assert_eq!(t.goatnets.keys().collect::<Vec<_>>(), vec!["g"]);
+    }
+
+    #[test]
+    fn opt_in_naming_a_value_that_is_not_a_component_says_so() {
+        let goatnets: Map<String, Value> =
+            serde_json::from_value(json!({"g": {"members": ["m"], "opt_in": ["weird"]}})).unwrap();
+        let mut comps: Map<String, Value> = serde_json::from_value(
+            json!({"weird": 5, "map": {"var": "map_image", "opt_in": true, "fleet": null}}),
+        )
+        .unwrap();
+        let e = goatbuilder::pins_table::apply_opt_in(&goatnets, &mut comps)
+            .err()
+            .map(msg)
+            .unwrap_or_default();
+        assert!(
+            e.contains("names 'weird', which is not a component")
+                && !e.contains("opt-in component"),
+            "{e}"
+        );
+    }
+
+    #[test]
+    fn an_image_ref_is_a_digest_unless_a_deviation_allows_a_tag() {
+        assert!(is_digest(&dg("a")));
+        assert!(!is_digest("a:tag"));
+        assert!(check_ref("c", "fleet", &json!(dg("a")), false).is_ok());
+        assert!(check_ref("c", "fleet", &json!("a:tag"), false)
+            .err()
+            .map(msg)
+            .unwrap_or_default()
+            .contains("mutable/bare tag"));
+        assert!(check_ref("c", "deviation 'g'", &json!("a:tag"), true).is_ok());
+        assert!(check_ref("c", "deviation 'g'", &json!("  "), true)
+            .err()
+            .map(msg)
+            .unwrap_or_default()
+            .contains("non-empty string"));
+        assert!(check_ref("c", "deviation 'g'", &json!(5), true).is_err());
+    }
+
+    #[test]
+    fn a_signer_names_an_owner_and_a_repository() {
+        assert_eq!(
+            signer_repository("https://github.com/o/r/.github/workflows/x.yml").as_deref(),
+            Some("o/r")
+        );
+        assert_eq!(
+            signer_repository("https://github.com//r/.github/workflows/x.yml"),
+            None
+        );
+        assert_eq!(signer_repository("https://github.com/o//.github"), None);
+        assert_eq!(signer_repository("https://example.org/o/r"), None);
+    }
+
+    /// One component `c` in a table with goatnets g (m1, m2) and h (n1).
+    fn one(comp: Value) -> std::result::Result<Vec<(String, String)>, String> {
+        let d = gv_tree(&["m1", "m2", "n1"]);
+        let t = table(
+            json!({"g": {"members": ["m1", "m2"]}, "h": {"members": ["n1"]}}),
+            json!({ "c": comp }),
+        );
+        validate(&Paths::new(&d), &t).map_err(msg)
+    }
+
+    fn refused(comp: Value, needle: &str) {
+        let e = one(comp.clone()).err().unwrap_or_default();
+        assert!(
+            e.contains(needle),
+            "{comp}: want a refusal with {needle:?}, got {e:?}"
+        );
+    }
+
+    #[test]
+    fn validate_accepts_a_well_formed_table_and_names_each_member_once() {
+        let d = gv_tree(&["m1", "m2", "n1"]);
+        let t = table(
+            json!({"g": {"members": ["m1", "m2"]}, "h": {"members": ["n1"]}}),
+            json!({
+                "alpha": {"var": "alpha_image", "fleet": dg("a"), "render_watch": ["/etc/a", "/etc/b"], "deviations": {
+                    "g": {"value": "a:rc", "reason": "rc"},
+                    "n1": {"value": "a:hot", "reason": "hotfix", "over": dg("a")}}},
+                "beta": {"var": "beta_image", "fleet": null, "render_watch": null, "deviations": {
+                    "g": {"absent": true, "reason": "r"}, "h": {"absent": true, "reason": "r"}}},
+                "gamma": {"var": "gamma_image", "fleet": dg("c"), "opt_in": true, "deviations": {"h": {"absent": true, "reason": "not here"}}},
+            }),
+        );
+        let got = validate(&Paths::new(&d), &t).unwrap();
+        assert_eq!(
+            got,
+            vec![
+                ("m1".to_string(), "g".to_string()),
+                ("m2".to_string(), "g".to_string()),
+                ("n1".to_string(), "h".to_string())
+            ]
+        );
+    }
+
+    #[test]
+    fn validate_refuses_each_broken_rule_with_its_reason() {
+        let d = gv_tree(&["m1"]);
+        let twice = table(
+            json!({"g": {"members": ["m1"]}, "h": {"members": ["m1"]}}),
+            json!({"c": {"var": "c_image", "fleet": dg("c")}}),
+        );
+        assert!(validate(&Paths::new(&d), &twice)
+            .err()
+            .map(msg)
+            .unwrap_or_default()
+            .contains("member 'm1' is claimed by both 'g' and 'h'"));
+        let nodir = table(
+            json!({"g": {"members": ["m9"]}}),
+            json!({"c": {"var": "c_image", "fleet": dg("c")}}),
+        );
+        assert!(validate(&Paths::new(&d), &nodir)
+            .err()
+            .map(msg)
+            .unwrap_or_default()
+            .contains("lists member 'm9', but"));
+        refused(json!({"var": "", "fleet": dg("c")}), "has no `var:`");
+        refused(
+            json!({"var": "c_image", "fleet": "c:tag"}),
+            "mutable/bare tag",
+        );
+        refused(
+            json!({"var": "c_image", "fleet": dg("c"), "opt_in": true, "deviations": {"g": {"value": "c:x", "reason": "r"}}}),
+            "is opt-in (`opt_in: true`)",
+        );
+        refused(
+            json!({"var": "c_image", "fleet": dg("c"), "deviations": {"zz": {"value": "c:x", "reason": "r"}}}),
+            "deviation scope 'zz' is neither a listed goatnet nor a member host-group",
+        );
+        refused(
+            json!({"var": "c_image", "fleet": dg("c"), "render_watch": []}),
+            "must be a non-empty list",
+        );
+        refused(
+            json!({"var": "c_image", "fleet": dg("c"), "render_watch": ["  "]}),
+            "must be non-empty path strings",
+        );
+        refused(
+            json!({"var": "c_image", "fleet": dg("c"), "render_watch": ["/a", "/a"]}),
+            "lists a path twice",
+        );
+        assert!(one(json!({"var": "c_image", "fleet": dg("c"), "render_watch": ["/a", "/b"], "deviations": {"m2": {"value": "c:x", "reason": "r", "over": dg("c")}}})).is_ok());
+    }
+
+    #[test]
+    fn over_names_a_token_bare_and_a_ref_quoted() {
+        assert_eq!(over_line("absent"), "over: absent");
+        assert_eq!(over_line("none"), "over: none");
+        assert_eq!(over_line("x@sha256:1"), "over: \"x@sha256:1\"");
+    }
+
+    #[test]
+    fn a_member_deviation_is_held_to_its_own_goatnets_resolution() {
+        let old = dg("old");
+        let fix = dg("fix");
+        let two = |b: Value| {
+            let t = table(
+                json!({"g": {"members": ["a"]}, "h": {"members": ["b"]}}),
+                json!({"app": {"var": "app_image", "fleet": old, "deviations": {"h": {"value": fix, "reason": "r"}, "b": b}}}),
+            );
+            let m = [
+                ("a".to_string(), "g".to_string()),
+                ("b".to_string(), "h".to_string()),
+            ];
+            (
+                check_member_over(&t, &m).err().map(msg),
+                redundant_member_deviations(&t, &m),
+            )
+        };
+        let (refusal, warn) = two(json!({"value": dg("pin"), "over": fix, "reason": "r"}));
+        assert_eq!((refusal, warn.len()), (None, 0));
+        let (refusal, warn) = two(json!({"value": fix, "over": fix, "reason": "r"}));
+        assert!(refusal.is_none());
+        assert!(
+            warn.len() == 1 && warn[0].contains("goatnet 'h' already resolves to"),
+            "{warn:?}"
+        );
+        let (_, warn) = two(json!({"absent": true, "value": fix, "reason": "r"}));
+        assert!(
+            warn.is_empty(),
+            "an absent member deviation shadows nothing: {warn:?}"
+        );
+    }
+
+    #[test]
+    fn artifact_type_defaults_to_image_when_unset_or_blank() {
+        assert_eq!(artifact_type(&json!({})), "image");
+        assert_eq!(artifact_type(&json!({"artifact_type": ""})), "image");
+        assert_eq!(artifact_type(&json!({"artifact_type": "config"})), "config");
+    }
+
+    #[test]
+    fn group_vars_load_alphabetically_and_the_later_file_wins() {
+        let d = gv_tree(&["m"]);
+        let p = Paths::new(&d);
+        put(&d, "ops/ansible/group_vars/m/b.yml", "x: 2\n");
+        put(&d, "ops/ansible/group_vars/m/a.yml", "x: 1\ny: 1\n");
+        put(&d, "ops/ansible/group_vars/m/c.yaml", "x: 3\n");
+        std::fs::create_dir_all(d.join("ops/ansible/group_vars/m/d.yml")).unwrap();
+        let dir = d.join("ops/ansible/group_vars/m");
+        assert_eq!(sorted_yml(&dir), vec![dir.join("a.yml"), dir.join("b.yml")]);
+        let s = scope_vars(&p, &dir).unwrap();
+        assert_eq!(
+            s.get("x"),
+            Some(&(json!(2), "ops/ansible/group_vars/m/b.yml".to_string()))
+        );
+        assert_eq!(
+            s.get("y"),
+            Some(&(json!(1), "ops/ansible/group_vars/m/a.yml".to_string()))
+        );
+        assert_eq!(s.len(), 2);
+        assert!(all_scope_vars(&p).unwrap().is_empty(), "no all.yml");
+        put(&d, "ops/ansible/group_vars/all.yml", "z: v\n");
+        let all = all_scope_vars(&p).unwrap();
+        assert_eq!(
+            all.into_iter().collect::<Vec<_>>(),
+            vec![(
+                "z".to_string(),
+                (json!("v"), "ops/ansible/group_vars/all.yml".to_string())
+            )]
+        );
+    }
+
+    #[test]
+    fn a_var_resolves_member_then_all_then_one_role_default() {
+        let member: BTreeMap<String, (Value, String)> =
+            [("m".to_string(), (json!("mv"), "gv/m/a.yml".to_string()))].into();
+        let all: BTreeMap<String, (Value, String)> = [
+            ("a".to_string(), (json!("av"), "x".to_string())),
+            ("m".to_string(), (json!("shadowed"), "x".to_string())),
+        ]
+        .into();
+        let defaults: BTreeMap<String, Vec<(String, Value)>> = [
+            ("one".to_string(), vec![("r1".to_string(), json!("d1"))]),
+            (
+                "two".to_string(),
+                vec![("r2".to_string(), json!(1)), ("r1".to_string(), json!(2))],
+            ),
+        ]
+        .into();
+        let r = resolve_var_full("m", &member, &all, &defaults);
+        assert_eq!(
+            (r.key.as_deref(), r.source.as_deref()),
+            (Some("mv"), Some("gv/m/a.yml"))
+        );
+        let r = resolve_var_full("a", &member, &all, &defaults);
+        assert_eq!(
+            (r.key.as_deref(), r.source.as_deref()),
+            (Some("av"), Some("group_vars/all.yml"))
+        );
+        let r = resolve_var_full("one", &member, &all, &defaults);
+        assert_eq!(
+            (r.state, r.key.as_deref(), r.source.as_deref()),
+            ("resolved", Some("d1"), Some("role default: r1"))
+        );
+        let r = resolve_var_full("two", &member, &all, &defaults);
+        assert_eq!(
+            (r.state, r.detail.as_deref()),
+            (
+                "unreadable",
+                Some("defined as a default by 2 roles (r1, r2) — no single default to attribute")
+            )
+        );
+        let r = resolve_var_full("none", &member, &all, &defaults);
+        assert_eq!(
+            (r.state, r.detail.as_deref()),
+            ("unset", Some("no group_vars entry, no role default"))
+        );
+    }
+
+    #[test]
+    fn capability_extensions_replace_rows_by_key_and_carry_their_own_deviations() {
+        let d = crate::testdir::path("goatbuilder-pins-caps-");
+        put(&d, "ops/pins/parity-capabilities.yaml", "capabilities:\n  - var: a\n    why: w\n  - var: b\n    why: w\ndeviations:\n  a:\n    m1:\n      reason: r\n");
+        put(&d, "ops/pins/parity-capabilities.d/x.yaml", "capabilities:\n  - var: b\n    why: w2\n  - var: c\n    why: w\nnode_shape: []\ndeviations:\n  b:\n    m1:\n      reason: r2\n");
+        put(
+            &d,
+            "ops/pins/parity-capabilities.d/.hidden.yaml",
+            "capabilities: 5\n",
+        );
+        let caps = load_caps(&Paths::new(&d)).unwrap();
+        assert_eq!(
+            caps["capabilities"],
+            json!([{"var": "a", "why": "w"}, {"var": "b", "why": "w2"}, {"var": "c", "why": "w"}])
+        );
+        assert!(
+            caps.get("node_shape").is_none(),
+            "an empty section adds nothing: {caps}"
+        );
+        assert_eq!(
+            caps["deviations"],
+            json!({"a": {"m1": {"reason": "r"}}, "b": {"m1": {"reason": "r2"}}})
+        );
+        let p = Paths::new(&d);
+        let path = d.join("ops/pins/parity-capabilities.yaml");
+        assert!(
+            check_caps(&p, &path, &json!({"capabilities": [{"why": "w"}]}))
+                .err()
+                .map(msg)
+                .unwrap_or_default()
+                .contains("row has no `var:`")
+        );
+        assert!(check_caps(&p, &path, &json!({"retired": [{"var": "v"}]}))
+            .err()
+            .map(msg)
+            .unwrap_or_default()
+            .contains("has no `why:`"));
+        assert!(
+            check_caps(&p, &path, &json!({"deviations": {"v": {"m": {}}}}))
+                .err()
+                .map(msg)
+                .unwrap_or_default()
+                .contains("deviation v/m has no `reason:`")
+        );
+        assert!(check_caps(
+            &p,
+            &path,
+            &json!({"capabilities": [{"var": "v", "why": "w"}]})
+        )
+        .is_ok());
+    }
+
+    #[test]
+    fn pin_shaped_keys_outside_pins_yml_are_found_and_pins_yml_is_skipped() {
+        let d = gv_tree(&["m1", "m2"]);
+        put(
+            &d,
+            "ops/ansible/group_vars/m1/vars.yml",
+            "foo_image: x\nbar: y\nbaz_release_tag: t\n",
+        );
+        put(&d, "ops/ansible/group_vars/m1/pins.yml", "skip_image: x\n");
+        put(&d, "ops/ansible/group_vars/m2/a.yml", "q_image: z\n");
+        let mo = [
+            ("m2".to_string(), "g".to_string()),
+            ("m1".to_string(), "g".to_string()),
+        ];
+        let mut got = scan_outside_pins(&Paths::new(&d), &mo).unwrap();
+        got.sort();
+        let row = |m: &str, k: &str, f: &str| {
+            (
+                m.to_string(),
+                k.to_string(),
+                format!("ops/ansible/group_vars/{m}/{f}"),
+            )
+        };
+        assert_eq!(
+            got,
+            vec![
+                row("m1", "baz_release_tag", "vars.yml"),
+                row("m1", "foo_image", "vars.yml"),
+                row("m2", "q_image", "a.yml")
+            ]
+        );
+    }
+
+    #[test]
+    fn a_comment_wraps_at_76_counting_the_trailing_space() {
+        let a = |n: usize| vec!["a"; n].join(" ");
+        assert_eq!(
+            wrap_comment(&a(37)),
+            vec![format!("# {}", a(37))],
+            "76 columns with the space fit"
+        );
+        assert_eq!(
+            wrap_comment(&a(38)),
+            vec![format!("# {}", a(37)), "# a".to_string()]
+        );
+        let long = "x".repeat(80);
+        assert_eq!(
+            wrap_comment(&long),
+            vec![format!("# {long}")],
+            "a word longer than the width is never split off an empty line"
+        );
+        assert_eq!(
+            wrap_comment(&format!("a {long}")),
+            vec!["# a".to_string(), format!("# {long}")]
+        );
+        assert_eq!(wrap_comment("a"), vec!["# a".to_string()]);
+        assert!(wrap_comment("").is_empty());
+        assert!(wrap_comment("   ").is_empty());
+        let got = wrap_comment("the `zagros` goatnet's mgmt nodes are one fabric (design doc §7 node-parity rule). zagros_hosts and zagros_b_hosts and zagros_cloud_hosts render from the same table row, so bumping one and missing the other is structurally impossible.");
+        assert_eq!(
+            got,
+            vec![
+                "# the `zagros` goatnet's mgmt nodes are one fabric (design doc §7",
+                "# node-parity rule). zagros_hosts and zagros_b_hosts and zagros_cloud_hosts",
+                "# render from the same table row, so bumping one and missing the other is",
+                "# structurally impossible.",
+            ]
+        );
+    }
+
+    fn render_table() -> Table {
+        let mut t = table(
+            json!({"g": {"members": ["m1", "m2"]}, "solo": {"members": ["s1"]}, "typed": {"members": ["x_typed_hosts"]}, "bare": {"members": ["y_bare_hosts"]}}),
+            json!({
+                "alpha": {"var": "alpha_image", "fleet": "A", "note": "  a   note ", "render_watch": ["/etc/a"], "ledger_component": "alpha-ledger"},
+                "beta": {"var": "beta_image", "fleet": "B", "render_watch": ["/etc/b"], "deviations": {"g": {"value": "B2", "reason": "why", "until": "2027-01-01"}}},
+                "gamma": {"var": "gamma_image", "fleet": "G", "render_watch": ["/etc/g"], "deviations": {"m1": {"absent": true, "reason": "not here"}}},
+                "delta": {"var": "delta_image", "fleet": "D", "opt_in": true, "_opted_in": []},
+                "eps": {"var": "eps_image", "fleet": "E", "ledger_component": "", "render_watch": ["/etc/e"]},
+                "zeta": {"var": "zeta_image", "fleet": "Z"},
+            }),
+        );
+        let one = |c: &str| BTreeSet::from([c.to_string()]);
+        t.placement = Placement::new([
+            ("{site_us}_typed_hosts".to_string(), one("alpha")),
+            ("{site_us}_bare_hosts".to_string(), one("zeta")),
+        ]);
+        t
+    }
+
+    #[test]
+    fn pins_yml_names_each_carried_component_its_deviation_and_its_watch_set() {
+        let t = render_table();
+        let m1 = render_pins("m1", "g", &t);
+        let fabric = |a: &str, b: &str| {
+            wrap_comment(&format!("the `g` goatnet's mgmt nodes are one fabric (design doc §7 node-parity rule). {a} and {b} render from the same table row, so bumping one and missing the other is structurally impossible.")).join("\n")
+        };
+        assert!(m1.contains(&fabric("m1", "m2")), "{m1}");
+        assert!(
+            m1.contains("consistency_goatnet: \"g\"\nconsistency_member_group: \"m1\"\n"),
+            "{m1}"
+        );
+        assert!(m1.contains("consistency_render_watch:\n"), "{m1}");
+        for block in [
+            "  \"alpha-ledger\":\n    - \"/etc/a\"\n",
+            "  \"beta\":\n    - \"/etc/b\"\n",
+            "  \"eps\":\n    - \"/etc/e\"\n",
+        ] {
+            assert!(m1.contains(block), "{block} missing from {m1}");
+        }
+        assert!(
+            !m1.contains("/etc/g"),
+            "an absent component has no watch set: {m1}"
+        );
+        assert!(m1.contains("# gamma — NOT DEPLOYED here (declared `absent` in fleet-pins.yaml).\n# Reason: not here\n"), "{m1}");
+        assert!(m1.contains("# beta\n# DEVIATION from the fleet value. Reason: why\n# until: 2027-01-01\nbeta_image: \"B2\"\n"), "{m1}");
+        assert!(
+            m1.contains("# alpha\n# a note\nalpha_image: \"A\"\n"),
+            "{m1}"
+        );
+        assert!(m1.contains("zeta_image: \"Z\"\n"), "{m1}");
+        assert!(
+            !m1.contains("delta"),
+            "an opt-in component not taken is not named: {m1}"
+        );
+        assert!(m1.ends_with("\"\n") && !m1.ends_with("\n\n"), "{m1}");
+        let m2 = render_pins("m2", "g", &t);
+        assert!(
+            m2.contains(&fabric("m2", "m1"))
+                && m2.contains("    - \"/etc/g\"\n")
+                && m2.contains("gamma_image: \"G\"\n"),
+            "{m2}"
+        );
+        let s1 = render_pins("s1", "solo", &t);
+        assert!(s1.contains(&wrap_comment("the `solo` goatnet has one member today; the table row is still the single home so a second node inherits the pins by existing.").join("\n")), "{s1}");
+        let typed = render_pins("x_typed_hosts", "typed", &t);
+        assert!(
+            typed.contains("alpha_image: \"A\"")
+                && typed.contains("\"alpha-ledger\"")
+                && !typed.contains("beta_image")
+                && !typed.contains("/etc/b"),
+            "{typed}"
+        );
+        let bare = render_pins("y_bare_hosts", "bare", &t);
+        assert!(
+            bare.contains("zeta_image: \"Z\"")
+                && !bare.contains("consistency_render_watch")
+                && !bare.contains("alpha_image"),
+            "{bare}"
+        );
+    }
+
+    #[test]
+    fn canonical_json_puts_a_comma_between_items_and_none_after_the_last() {
+        let got =
+            canonical_json(&json!({"b": [1, {"c": [], "d": [true, null]}], "a": {}, "e": []}));
+        assert_eq!(got, "{\n  \"a\": {},\n  \"b\": [\n    1,\n    {\n      \"c\": [],\n      \"d\": [\n        true,\n        null\n      ]\n    }\n  ],\n  \"e\": []\n}\n");
+    }
+
+    #[test]
+    fn small_renderings_of_the_intent() {
+        let d = crate::testdir::path("goatbuilder-pins-small-");
+        put(&d, "f", "abc");
+        assert_eq!(
+            sha256_of_file(&d.join("f")).unwrap(),
+            "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+        assert_eq!(
+            declared_block("s", &json!({"reason": " a\n b ", "until": "u"})),
+            json!({"scope": "s", "reason": "a b", "until": "u"})
+        );
+        assert_eq!(
+            declared_block("s", &json!({"reason": "r", "until": ""})),
+            json!({"scope": "s", "reason": "r"})
+        );
+        let res = |state: &'static str,
+                   key: Option<&str>,
+                   source: Option<&str>,
+                   detail: Option<&str>| Resolution {
+            key: key.map(String::from),
+            state,
+            source: source.map(String::from),
+            detail: detail.map(String::from),
+        };
+        assert_eq!(
+            var_cell(&res("resolved", Some("k"), Some("s"), None)),
+            json!({"state": "resolved", "value": "k", "source": "s"})
+        );
+        assert_eq!(
+            var_cell(&res("unreadable", None, Some("s"), Some("templated"))),
+            json!({"state": "unreadable", "detail": "templated", "source": "s"})
+        );
+        assert_eq!(
+            var_cell(&res("unreadable", None, Some(""), Some("templated"))),
+            json!({"state": "unreadable", "detail": "templated"})
+        );
+        assert_eq!(
+            var_cell(&res("unset", None, None, Some("none"))),
+            json!({"state": "unset", "detail": "none"})
+        );
+        put(&d, "c.json", "{\"serial\": 1}");
+        put(&d, "l.json", "[1]");
+        assert_eq!(
+            read_committed(&d.join("c.json")),
+            json!({"serial": 1}).as_object().unwrap().clone()
+        );
+        assert!(read_committed(&d.join("l.json")).is_empty());
+        let doc = |v: Value| v.as_object().unwrap().clone();
+        let mut body = doc(json!({"format": INTENT_FORMAT}));
+        let h = goatbuilder::intent::content_hash(&body);
+        assert_eq!(self_consistent(&body), ("None".to_string(), h.clone()));
+        body.insert("content_hash".into(), json!(h.clone()));
+        assert_eq!(self_consistent(&body), (h.clone(), h));
+        let diff = unified_diff("a\nb\n", "a\nc\n", "x", "y");
+        for l in ["--- x", "+++ y", "-b", "+c"] {
+            assert!(diff.iter().any(|d| d == l), "{l} missing from {diff:?}");
+        }
+    }
+
+    fn tree_of(scopes: &[(&str, &[(&str, Value)])], defaults: &[(&str, &str, Value)]) -> Tree {
+        let mut s = BTreeMap::new();
+        for (m, vars) in scopes {
+            let vars: BTreeMap<String, (Value, String)> = vars
+                .iter()
+                .map(|(k, v)| (k.to_string(), (v.clone(), format!("gv/{m}/vars.yml"))))
+                .collect();
+            s.insert(m.to_string(), vars);
+        }
+        let mut d: BTreeMap<String, Vec<(String, Value)>> = BTreeMap::new();
+        for (k, role, v) in defaults {
+            d.entry(k.to_string())
+                .or_default()
+                .push((role.to_string(), v.clone()));
+        }
+        Tree {
+            all_scope: BTreeMap::new(),
+            defaults: d,
+            scopes: s,
+        }
+    }
+
+    #[test]
+    fn a_capability_row_carries_each_members_cell_and_only_its_goatnets_deviations() {
+        let tree = tree_of(&[("m1", &[("v", json!(true))]), ("m2", &[])], &[]);
+        let members = ["m1".to_string(), "m2".to_string()];
+        let devs = json!({"v": {"m1": {"reason": "r1"}, "g": {"reason": "r2", "until": "u"}, "other": {"reason": "r3"}}});
+        let row = var_row(
+            &json!({"var": "v", "why": "  w  "}),
+            &members,
+            "g",
+            &tree,
+            devs.as_object().unwrap(),
+        );
+        assert_eq!(
+            row,
+            json!({"var": "v", "why": "w",
+                "members": {"m1": {"state": "resolved", "value": "true", "source": "gv/m1/vars.yml"}, "m2": {"state": "unset", "detail": "no group_vars entry, no role default"}},
+                "declared": {"m1": {"scope": "m1", "reason": "r1"}, "g": {"scope": "g", "reason": "r2", "until": "u"}}})
+        );
+        let row = var_row(
+            &json!({"var": "v", "why": "w"}),
+            &members,
+            "g",
+            &tree,
+            &Map::new(),
+        );
+        assert!(row.get("declared").is_none(), "{row}");
+    }
+
+    #[test]
+    fn ca_id_is_the_one_value_the_members_resolve_and_never_a_role_default() {
+        let members = ["m1".to_string(), "m2".to_string()];
+        let spec = json!({"ca_id_var": "ca"});
+        let same = tree_of(
+            &[
+                ("m1", &[("ca", json!("dev-x"))]),
+                ("m2", &[("ca", json!("dev-x"))]),
+            ],
+            &[],
+        );
+        assert_eq!(resolve_ca_id(&spec, &members, &same), json!("dev-x"));
+        let differ = tree_of(
+            &[
+                ("m1", &[("ca", json!("dev-x"))]),
+                ("m2", &[("ca", json!("dev-y"))]),
+            ],
+            &[],
+        );
+        assert_eq!(resolve_ca_id(&spec, &members, &differ), Value::Null);
+        let blank = tree_of(
+            &[
+                ("m1", &[("ca", json!(""))]),
+                ("m2", &[("ca", json!("dev-x"))]),
+            ],
+            &[],
+        );
+        assert_eq!(
+            resolve_ca_id(&spec, &members, &blank),
+            json!("dev-x"),
+            "an empty value is not a CA"
+        );
+        let templated = tree_of(
+            &[
+                ("m1", &[("ca", json!("{{ x }}"))]),
+                ("m2", &[("ca", json!("dev-x"))]),
+            ],
+            &[],
+        );
+        assert_eq!(resolve_ca_id(&spec, &members, &templated), json!("dev-x"));
+        let defaulted = tree_of(
+            &[("m1", &[]), ("m2", &[])],
+            &[("ca", "role", json!("dev-r"))],
+        );
+        assert_eq!(resolve_ca_id(&spec, &members, &defaulted), Value::Null);
+        assert_eq!(resolve_ca_id(&json!({}), &members, &same), Value::Null);
+        let keyed_blank = tree_of(&[("m1", &[("", json!("dev-z"))]), ("m2", &[])], &[]);
+        assert_eq!(
+            resolve_ca_id(&json!({"ca_id_var": ""}), &members, &keyed_blank),
+            Value::Null,
+            "a blank ca_id_var names no key"
+        );
+    }
+
+    #[test]
+    fn a_spki_pem_is_the_public_key_block_without_headers() {
+        let d = crate::testdir::path("goatbuilder-pins-pem-");
+        put(&d, "k.pem", "ZZZZ\n-----BEGIN PUBLIC KEY-----\nComment: x\nAAAA\n\nBBBB\n-----END PUBLIC KEY-----\nCCCC\n");
+        assert_eq!(
+            clean_spki_pem(&d.join("k.pem")).as_deref(),
+            Some("-----BEGIN PUBLIC KEY-----\nAAAA\nBBBB\n-----END PUBLIC KEY-----\n")
+        );
+        put(&d, "n.pem", "AAAA\n");
+        assert_eq!(clean_spki_pem(&d.join("n.pem")), None);
+        assert_eq!(clean_spki_pem(&d.join("missing.pem")), None);
+    }
+
+    fn openssl(args: &[&str], dir: &Path) {
+        let st = std::process::Command::new("openssl")
+            .current_dir(dir)
+            .args(args)
+            .stderr(std::process::Stdio::null())
+            .status()
+            .expect("openssl is on PATH");
+        assert!(st.success(), "openssl {args:?}");
+    }
+
+    /// A P-256 key in `dir`, its SPKI written to `pubkey`.
+    fn keypair(dir: &Path, pubkey: &Path) -> PathBuf {
+        std::fs::create_dir_all(dir).unwrap();
+        std::fs::create_dir_all(pubkey.parent().unwrap()).unwrap();
+        openssl(
+            &[
+                "ecparam",
+                "-name",
+                "prime256v1",
+                "-genkey",
+                "-noout",
+                "-out",
+                "ca.key",
+            ],
+            dir,
+        );
+        openssl(
+            &[
+                "ec",
+                "-in",
+                "ca.key",
+                "-pubout",
+                "-out",
+                pubkey.to_str().unwrap(),
+            ],
+            dir,
+        );
+        dir.join("ca.key")
+    }
+
+    /// `<file>.sig`: the base64 DER signature intent-sign writes.
+    fn sign(key: &Path, file: &Path) {
+        use base64::Engine;
+        let der = key.with_extension("der");
+        openssl(
+            &[
+                "dgst",
+                "-sha256",
+                "-sign",
+                key.to_str().unwrap(),
+                "-out",
+                der.to_str().unwrap(),
+                file.to_str().unwrap(),
+            ],
+            key.parent().unwrap(),
+        );
+        std::fs::write(
+            format!("{}.sig", file.display()),
+            base64::engine::general_purpose::STANDARD.encode(std::fs::read(der).unwrap()),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn an_intent_verifies_only_with_its_signature_and_its_committed_key() {
+        let d = crate::testdir::path("goatbuilder-pins-verify-");
+        let p = Paths::new(&d);
+        let ca = "dev-unitverify-ecdsa-20260101";
+        let intent = d.join("i.json");
+        put(&d, "i.json", "{}\n");
+        let doc = |ca: &str| json!({"ca_id": ca}).as_object().unwrap().clone();
+        let v = verify_file(&p, &intent, &doc(ca));
+        assert!(
+            v.state == "failed"
+                && v.detail.contains("has no detached signature")
+                && v.ran.is_none(),
+            "{}",
+            v.detail
+        );
+        put(&d, "i.json.sig", "AAAA\n");
+        for bad in ["", "a/b"] {
+            let v = verify_file(&p, &intent, &doc(bad));
+            assert!(
+                v.state == "failed" && v.detail.contains("declares no usable ca_id"),
+                "{bad}: {}",
+                v.detail
+            );
+        }
+        let v = verify_file(&p, &intent, &doc(ca));
+        assert!(
+            v.state == "failed" && v.detail.contains("is not committed"),
+            "{}",
+            v.detail
+        );
+        let pubkey = p.pubkey_dir().join(format!("{ca}.pem"));
+        put(&d, &p.rel(&pubkey), "junk\n");
+        let v = verify_file(&p, &intent, &doc(ca));
+        assert!(
+            v.state == "failed" && v.detail.contains("carries no PUBLIC KEY block"),
+            "{}",
+            v.detail
+        );
+        let key = keypair(&d.join("keys"), &pubkey);
+        put(&d, "i.json.sig", "!!!\n");
+        let v = verify_file(&p, &intent, &doc(ca));
+        assert!(
+            v.state == "failed" && v.detail.contains("is not base64"),
+            "{}",
+            v.detail
+        );
+        sign(&key, &intent);
+        let v = verify_file(&p, &intent, &doc(ca));
+        assert_eq!(v.state, "verified", "{}", v.detail);
+        assert!(v.detail.contains(&format!("ca {ca}")), "{}", v.detail);
+        assert!(
+            v.ran.as_deref().is_some_and(
+                |l| l.contains("dgst -sha256 -verify spki.pem -signature sig.der body")
+            ),
+            "{:?}",
+            v.ran
+        );
+        put(&d, "i.json", "{\"x\": 1}\n");
+        let v = verify_file(&p, &intent, &doc(ca));
+        assert!(
+            v.state == "failed" && v.detail.contains("FAILED signature verification"),
+            "{}",
+            v.detail
+        );
+        assert!(v.ran.is_some());
+    }
+
+    /// Two goatnets: g (m1) and h (m2, which opts in to `extra`), one CA, an
+    /// allowlist of the two pin-shaped keys m1 defines outside pins.yml.
+    fn verb_tree(ca: &str) -> crate::testdir::Held<PathBuf> {
+        let d = crate::testdir::path("goatbuilder-pins-verb-");
+        put(&d, "ops/pins/fleet-pins.yaml", &format!(
+            "goatnets:\n  g:\n    members: [m1]\n    ca_id_var: goat_ca_id\n  h:\n    members: [m2]\n    ca_id_var: goat_ca_id\n    opt_in: [extra]\ncomponents:\n  alpha:\n    var: alpha_image\n    fleet: \"{}\"\n  extra:\n    var: extra_image\n    fleet: \"{}\"\n    opt_in: true\n",
+            dg("a"), dg("e")
+        ));
+        put(
+            &d,
+            "ops/ansible/group_vars/m1/vars.yml",
+            &format!("goat_ca_id: {ca}\nlegacy_image: \"l:1\"\nextra_image: \"e:1\"\n"),
+        );
+        put(
+            &d,
+            "ops/ansible/group_vars/m2/vars.yml",
+            &format!("goat_ca_id: {ca}\n"),
+        );
+        put(&d, "ops/pins/parity-capabilities.yaml", "capabilities:\n  - var: goat_ca_id\n    why: the signing CA\nretired:\n  - var: old_image\n    why: gone\n");
+        put(
+            &d,
+            "ops/pins/unmigrated-pins.txt",
+            "# baseline: 2\nm1:extra_image\nm1:legacy_image\n",
+        );
+        let schema = std::fs::read_to_string(
+            Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("../../ops/consistency/schema/intent-v1.schema.json"),
+        )
+        .unwrap();
+        put(&d, "ops/consistency/schema/intent-v1.schema.json", &schema);
+        d
+    }
+
+    fn details(r: &Report) -> Vec<String> {
+        r.checks.iter().map(|c| c.detail.clone()).collect()
+    }
+
+    fn has(r: &Report, needle: &str) -> bool {
+        r.checks.iter().any(|c| c.detail.contains(needle))
+    }
+
+    #[test]
+    fn the_verb_writes_checks_and_refuses_on_a_synthetic_tree() {
+        let ca = "dev-pinsverb-ecdsa-20260101";
+        let d = verb_tree(ca);
+        let p = Paths::new(&d);
+        let rel = |r: &str| d.join(r);
+
+        // regenerate (release, fastlane): every file written; only a changed intent is to re-sign.
+        let reg = regenerate(&d).unwrap();
+        assert_eq!(
+            reg.wrote,
+            vec![
+                "ops/ansible/group_vars/m1/pins.yml",
+                "ops/ansible/group_vars/m2/pins.yml",
+                "ops/consistency/intent/g/intent.json",
+                "ops/consistency/intent/h/intent.json"
+            ]
+        );
+        assert_eq!(reg.changed_intents, vec!["g", "h"]);
+        assert!(regenerate(&d).unwrap().changed_intents.is_empty());
+        assert!(render_all(&d).unwrap().intents.iter().all(|i| !i.4));
+        let pins_m1 = std::fs::read_to_string(rel("ops/ansible/group_vars/m1/pins.yml")).unwrap();
+        assert!(
+            pins_m1.contains(&format!("alpha_image: \"{}\"", dg("a")))
+                && !pins_m1.contains("extra_image"),
+            "{pins_m1}"
+        );
+        let intent_g =
+            std::fs::read_to_string(rel("ops/consistency/intent/g/intent.json")).unwrap();
+        let doc: Value = serde_json::from_str(&intent_g).unwrap();
+        assert_eq!(doc["ca_id"], json!(ca));
+        assert_eq!(
+            doc["retired"],
+            json!([{"var": "old_image", "why": "gone", "present_in": []}])
+        );
+
+        // write mode: a body that did not change says nothing about the signature.
+        let r = run(&d, false).unwrap();
+        assert!(
+            r.ok && has(&r, "wrote ops/ansible/group_vars/m1/pins.yml")
+                && has(
+                    &r,
+                    "wrote ops/consistency/intent/g/intent.json (serial 1, sha256:"
+                ),
+            "{:?}",
+            details(&r)
+        );
+        assert!(!has(&r, "body changed"), "{:?}", details(&r));
+        std::fs::remove_file(rel("ops/consistency/intent/g/intent.json")).unwrap();
+        let r = run(&d, false).unwrap();
+        assert_eq!(
+            r.checks
+                .iter()
+                .filter(|c| c.detail.contains("body changed"))
+                .count(),
+            1,
+            "{:?}",
+            details(&r)
+        );
+
+        // signed: the check passes, and so does deploy's per-goatnet check.
+        let key = keypair(&d.join("keys"), &p.pubkey_dir().join(format!("{ca}.pem")));
+        for g in ["g", "h"] {
+            sign(&key, &p.intent_path(g));
+        }
+        let r = run(&d, true).unwrap();
+        assert!(r.ok, "{:?}", details(&r));
+        assert!(details(&r).last().unwrap().starts_with("ok: fleet pins — 2 component(s) across 2 member group(s); 2/2 unmigrated pins allowlisted"), "{:?}", details(&r));
+        let c = check_goatnet(&d, "g");
+        assert!(
+            c.why.is_empty() && c.detail.contains("signature valid") && c.ran.is_some(),
+            "{:?}",
+            c.why
+        );
+        assert!(check_goatnet(&d, "zz")
+            .why
+            .iter()
+            .any(|w| w.contains("unknown goatnet")));
+
+        // a hand-edited pins.yml
+        let m2 = rel("ops/ansible/group_vars/m2/pins.yml");
+        let kept = std::fs::read_to_string(&m2).unwrap();
+        std::fs::write(&m2, format!("{kept}# x\n")).unwrap();
+        let r = run(&d, true).unwrap();
+        assert!(!r.ok && has(&r, "FAIL: ops/ansible/group_vars/m2/pins.yml is out of date with ops/pins/fleet-pins.yaml") && has(&r, "  -# x"), "{:?}", details(&r));
+        assert!(check_goatnet(&d, "h")
+            .why
+            .iter()
+            .any(|w| w.contains("ops/ansible/group_vars/m2/pins.yml is out of date")));
+        assert!(
+            check_goatnet(&d, "g").why.is_empty(),
+            "another goatnet's member is not g's"
+        );
+        std::fs::write(m2, kept).unwrap();
+
+        // a hand-edited intent
+        let ig = p.intent_path("g");
+        let kept = std::fs::read_to_string(&ig).unwrap();
+        assert!(kept.contains("\"ttl_seconds\": 2592000"));
+        std::fs::write(
+            &ig,
+            kept.replace("\"ttl_seconds\": 2592000", "\"ttl_seconds\": 2592001"),
+        )
+        .unwrap();
+        let r = run(&d, true).unwrap();
+        for needle in [
+            "the file was hand-edited",
+            "FAILED signature verification",
+            "FAIL: ops/consistency/intent/g/intent.json is out of date with the tree.",
+        ] {
+            assert!(!r.ok && has(&r, needle), "{needle}: {:?}", details(&r));
+        }
+        let why = check_goatnet(&d, "g").why;
+        assert_eq!(why.len(), 3, "{why:?}");
+        std::fs::write(&ig, &kept).unwrap();
+
+        // an unsigned intent, then none at all
+        let sig = PathBuf::from(format!("{}.sig", ig.display()));
+        let kept_sig = std::fs::read(&sig).unwrap();
+        std::fs::remove_file(&sig).unwrap();
+        assert!(has(&run(&d, true).unwrap(), "has no detached signature"));
+        std::fs::remove_file(&ig).unwrap();
+        let r = run(&d, true).unwrap();
+        assert!(
+            !r.ok
+                && has(
+                    &r,
+                    "FAIL: ops/consistency/intent/g/intent.json is out of date with the tree."
+                )
+                && !has(&r, "has no detached signature"),
+            "{:?}",
+            details(&r)
+        );
+        assert_eq!(check_goatnet(&d, "g").why, vec!["ops/consistency/intent/g/intent.json is not there, or is not a JSON object: goatnet g has no signed intent".to_string()]);
+        std::fs::write(ig, kept).unwrap();
+        std::fs::write(sig, kept_sig).unwrap();
+        assert!(run(&d, true).unwrap().ok);
+
+        // the shrink-only tail
+        let allow = rel("ops/pins/unmigrated-pins.txt");
+        let tail = |text: &str| {
+            std::fs::write(&allow, text).unwrap();
+            run(&d, true).unwrap()
+        };
+        assert!(has(
+            &tail("m1:extra_image\nm1:legacy_image\n"),
+            "declares no `# baseline: <n>` line"
+        ));
+        assert!(has(
+            &tail("# baseline: 1\nm1:extra_image\nm1:legacy_image\n"),
+            "has 2 rows; baseline is 1 (it may only shrink)"
+        ));
+        assert!(tail("# baseline: 3\nm1:extra_image\nm1:legacy_image\n").ok);
+        assert!(has(
+            &tail("# baseline: 3\nm1:extra_image\nm1:gone_image\nm1:legacy_image\n"),
+            "lists rows that no longer exist: m1:gone_image"
+        ));
+        assert!(has(
+            &tail("# baseline: 2\nm1:extra_image\n"),
+            "defines legacy_image (m1) outside the generated pins.yml"
+        ));
+        tail("# baseline: 2\nm1:extra_image\nm1:legacy_image\n");
+
+        // a governed pin defined outside pins.yml
+        let vars = rel("ops/ansible/group_vars/m1/vars.yml");
+        let kept = std::fs::read_to_string(&vars).unwrap();
+        std::fs::write(&vars, format!("{kept}alpha_image: \"a:x\"\n")).unwrap();
+        assert!(has(
+            &run(&d, true).unwrap(),
+            "defines alpha_image (m1), which is GOVERNED by ops/pins/fleet-pins.yaml"
+        ));
+        std::fs::write(vars, kept).unwrap();
+    }
+
+    #[test]
+    fn the_intent_body_carries_capabilities_retired_keys_and_only_its_members_ungoverned_keys() {
+        let ca = "dev-pinsbody-ecdsa-20260101";
+        let d = verb_tree(ca);
+        let p = Paths::new(&d);
+        put(&d, "ops/ansible/group_vars/all.yml", "old_image: x\n");
+        put(&d, "ops/ansible/group_vars/m1/zz.yml", "old_image: y\n");
+        let t = load_table(&p.table()).unwrap();
+        let caps = json!({
+            "capabilities": [{"var": "goat_ca_id", "why": "w"}],
+            "node_shape": [{"var": "legacy_image", "why": "n"}],
+            "retired": [{"var": "old_image", "why": "gone"}],
+            "deviations": {"goat_ca_id": {"m1": {"reason": "r"}}},
+        });
+        let member_of = [
+            ("m1".to_string(), "g".to_string()),
+            ("m2".to_string(), "h".to_string()),
+        ];
+        let outside = [
+            ("m2".to_string(), "x_image".to_string(), "p2".to_string()),
+            ("m1".to_string(), "y_image".to_string(), "p1".to_string()),
+        ];
+        let allow: BTreeSet<String> = ["m1:y_image".to_string()].into();
+        let body = build_body(&p, "g", &t, &caps, &member_of, &allow, &outside).unwrap();
+        assert_eq!(body["ca_id"], json!(ca));
+        assert_eq!(body["members"], json!(["m1"]));
+        assert_eq!(
+            body["components"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .map(|c| c["name"].clone())
+                .collect::<Vec<_>>(),
+            vec![json!("alpha")]
+        );
+        assert_eq!(
+            body["capabilities"][0]["declared"]["m1"]["reason"],
+            json!("r")
+        );
+        assert_eq!(body["node_shape"][0]["var"], json!("legacy_image"));
+        assert_eq!(
+            body["retired"],
+            json!([{"var": "old_image", "why": "gone", "present_in": ["m1", "group_vars/all.yml"]}])
+        );
+        assert_eq!(
+            body["ungoverned"],
+            json!([{"member": "m1", "var": "y_image", "source": "p1", "allowlisted": true}])
+        );
+        let sources = body["sources"].as_object().unwrap();
+        assert!(
+            sources.contains_key("ops/pins/fleet-pins.yaml")
+                && sources.contains_key("ops/pins/parity-capabilities.yaml"),
+            "{sources:?}"
+        );
+    }
+
+    #[test]
+    fn the_ca_key_is_the_override_or_the_state_dirs_named_ca() {
+        let d = crate::testdir::path("goatbuilder-pins-cakey-");
+        let i = d.join("intent.json");
+        let w = |ca: &str| std::fs::write(&i, json!({"ca_id": ca}).to_string()).unwrap();
+        // The override variable is read, never written: no test sets
+        // GOAT_CA_KEY_PINS_CAKEY_NET, so the key path is derived from ca_id.
+        let var = "GOAT_CA_KEY_PINS_CAKEY_NET";
+        w("dev-meadow-ecdsa-20260101");
+        let (k, v, ca) = ca_key_for(&i, "pins-cakey-net").unwrap();
+        assert!(k.ends_with("/meadow/ca.key.age"), "{k}");
+        assert_eq!(
+            (v.as_str(), ca.as_str()),
+            (var, "dev-meadow-ecdsa-20260101")
+        );
+        w("plain");
+        assert!(ca_key_for(&i, "pins-cakey-net")
+            .unwrap()
+            .0
+            .ends_with("/plain/ca.key.age"));
+        w("dev--ecdsa-1");
+        assert!(ca_key_for(&i, "pins-cakey-net")
+            .err()
+            .map(msg)
+            .unwrap_or_default()
+            .contains("cannot derive a CA name"));
+        w("");
+        assert!(ca_key_for(&i, "pins-cakey-net")
+            .err()
+            .map(msg)
+            .unwrap_or_default()
+            .contains("declares no ca_id"));
+    }
+
+    #[test]
+    fn a_component_block_runs_from_its_head_to_the_next_component() {
+        let s = "components:\n  a:\n    x: 1\n  b:\n    y: 2\n";
+        let (a, b) = (s.find("  a:\n").unwrap(), s.find("  b:\n").unwrap());
+        assert_eq!(component_block(s, "a"), Some((a, b)));
+        assert_eq!(component_block(s, "b"), Some((b, s.len())));
+        assert_eq!(component_block("  a:\n    x: 1\n", "a"), Some((0, 14)));
+        assert_eq!(component_block(s, "zz"), None);
+        assert_eq!(
+            drop_value_deviation("      g:\n", "g"),
+            "      g:\n",
+            "a key on the last line has no value line to drop"
+        );
+        assert_eq!(
+            drop_value_deviation(
+                "      g:\n        value: x\n        reason: r\n      h:\n        absent: true\n",
+                "g"
+            ),
+            "      h:\n        absent: true\n"
+        );
+    }
+
+    #[test]
+    fn move_fleet_keeps_an_absent_marker_before_a_value_and_the_keys_after_deviations() {
+        let d = crate::testdir::path("goatbuilder-pins-move2-");
+        let p = d.join("fleet-pins.yaml");
+        let new = dg("n");
+        std::fs::write(&p, format!(
+            "components:\n  first:\n    var: first_image\n    fleet: \"{}\"\n  alpha:\n    var: alpha_image\n    fleet: \"{}\"\n    deviations:\n      h:\n        absent: true\n        reason: topology\n      g:\n        value: \"a:rc\"\n        reason: rc\n    note: kept\n  beta:\n    var: beta_image\n",
+            dg("f"), dg("a")
+        )).unwrap();
+        let printed = edit_move_fleet(&p, "alpha", &new, &dg("a"), "why", "Ack").unwrap();
+        assert_eq!(
+            printed[0],
+            "    deviations: cleared (absent: true markers PRESERVED — topology, not skew)"
+        );
+        let s = std::fs::read_to_string(p).unwrap();
+        assert!(s.starts_with(&format!("components:\n  first:\n    var: first_image\n    fleet: \"{}\"\n  alpha:\n    var: alpha_image\n", dg("f"))), "{s}");
+        assert!(s.contains(&format!("    fleet: \"{new}\"\n    deviations:\n      h:\n        absent: true\n        reason: topology\n    note: kept\n  beta:\n    var: beta_image\n")), "{s}");
+        assert!(!s.contains("a:rc"), "{s}");
+    }
+}
