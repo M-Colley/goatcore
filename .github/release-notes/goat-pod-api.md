@@ -10,7 +10,7 @@ goat-pod-api, the pod-side carriage runtime (ADR 1251): it pulls and verifies th
 base=https://github.com/USAREUR-AF/goatcore/releases/download/<tag>
 curl -fL --remote-name-all "$base/goat-pod-api-linux-<arch>" "$base/gatepost.html" "$base/SHA256SUMS" "$base/SHA256SUMS.cosign-bundle"
 cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
-  --certificate-identity-regexp '^https://github.com/USAREUR-AF/goatcore/\.github/workflows/goat-pod-api-release\.yml@refs/tags/goat-pod-api/v' \
+  --certificate-identity-regexp '^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/goat-pod-api-release\.yml@refs/tags/goat-pod-api/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS
 sudo install -m 0755 goat-pod-api-linux-<arch> /usr/local/bin/goat-pod-api

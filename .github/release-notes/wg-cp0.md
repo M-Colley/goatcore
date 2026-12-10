@@ -8,7 +8,7 @@ wg-cp0, the operator command for the WireGuard control-plane substrate (ADR 0322
 base=https://github.com/USAREUR-AF/goatcore/releases/download/<tag>
 curl -fL --remote-name-all "$base/wg-cp0-<os>-<arch>" "$base/SHA256SUMS" "$base/SHA256SUMS.cosign-bundle"
 cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
-  --certificate-identity-regexp '^https://github.com/USAREUR-AF/goatcore/' \
+  --certificate-identity-regexp '^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/wg-cp0-release\.yml@refs/tags/wg-cp0/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com SHA256SUMS
 sha256sum -c --ignore-missing SHA256SUMS        # on macOS: shasum -a 256 -c --ignore-missing SHA256SUMS
 chmod +x wg-cp0-<os>-<arch>
@@ -19,7 +19,7 @@ chmod +x wg-cp0-<os>-<arch>
 ```bash
 curl -fL --remote-name-all "$base/wg-cp0-<os>-<arch>.sigstore.json" "$base/wg-cp0.intoto.jsonl"
 cosign verify-blob --new-bundle-format --bundle wg-cp0-<os>-<arch>.sigstore.json \
-  --certificate-identity-regexp '^https://github.com/USAREUR-AF/goatcore/' \
+  --certificate-identity-regexp '^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/wg-cp0-release\.yml@refs/tags/wg-cp0/v' \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com wg-cp0-<os>-<arch>
 gh attestation verify wg-cp0-<os>-<arch> --bundle wg-cp0.intoto.jsonl --repo USAREUR-AF/goatcore \
   --signer-workflow USAREUR-AF/goatcore/.github/workflows/wg-cp0-release.yml
