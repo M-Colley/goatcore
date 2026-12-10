@@ -18,6 +18,8 @@ on:
       - 'ops/ansible/site-seed-from-peer.yml'
       - 'ops/ansible/templates/seed-from-peer-*'
       - 'ops/ansible/roles/revocation-ledger-bootstrap/**'
+      # goat's pg_hba and pg_ident blocks (hba-writer, in the revoker's job).
+      - 'ops/ansible/files/postgres-a-hba.py'
       - 'ops/ansible/roles/ory-narrow-repset/**'
       - 'ops/ansible/roles/spock-mesh-peering/**'
       # Refuses subscriptions with forward_origins set (forward-origins below).
@@ -487,6 +489,12 @@ jobs:
         env:
           IMAGE: postgres-spock:smoke
         run: ops/postgres/spock/tests/revoke-identity-role/run.sh
+      # goat's marked blocks in the server's hba_file and ident_file
+      # (ops/ansible/files/postgres-a-hba.py), on the same image.
+      - name: goat's pg_hba and pg_ident blocks load, match first and do not stack
+        env:
+          IMAGE: postgres-spock:smoke
+        run: bash ops/postgres/spock/tests/hba-writer/run.sh
 
   exporter-every-database:
     # The mgmt host's postgres-exporter, run as docker-compose.obs.yml runs it,

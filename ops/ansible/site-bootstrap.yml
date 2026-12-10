@@ -586,6 +586,10 @@
           until: pg_ready.rc == 0
           changed_when: false
 
+        # Same as mgmt-host.yml: goat's blocks in pg_hba.conf and pg_ident.conf.
+        - name: postgres-a pg_hba and pg_ident blocks
+          ansible.builtin.include_tasks: tasks/postgres-a-hba.yml
+
         # F-044 preflight — same shape as mgmt-host.yml. Catches the pgEdge-
         # baked-data-dir case (POSTGRES_PASSWORD env silently ignored) at
         # compose-up time instead of at first Spock subscription attempt.

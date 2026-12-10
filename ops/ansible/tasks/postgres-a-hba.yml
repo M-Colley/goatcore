@@ -1,0 +1,49 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# postgres-a-hba.yml: goat's own lines in postgres-a's pg_hba.conf and
+# pg_ident.conf (docs/design/validated-encryption-every-hop.md row 5).
+#
+# postgres_a_hba_blocks (list): the marked blocks this run keeps, each
+# {name, anchor (a regular expression; the block's hba lines go above the
+# first line outside every block that it matches), types (the line types the
+# block may hold), lines (pg_hba lines), ident_lines (pg_ident.conf lines,
+# `MAP SYSTEM-USER PG-USER`, kept in a block of the same name)}. A task with
+# its own blocks includes this file with them in `vars:`. A run touches only
+# the blocks it names: a block named with no lines is taken out of that file,
+# and every block it does not name stays as it is, so each caller keeps its
+# own. Unset: the `local` block below (an empty list names no block).
+# postgres_a_hba_local_lines (list, default empty): the `local` block's
+# pg_hba `local` lines, above the image's first `local` rule for every
+# database and user (`local all all trust`, or on an image that has replaced
+# it, `local all all peer map=postgres-a-local`), so they match before it. A
+# line naming trust, or for database all and user all, is refused.
+# postgres_a_ident_lines (list, default empty): the `local` block's
+# pg_ident.conf lines.
+#
+# files/postgres-a-hba.py edits the server's hba_file (SHOW hba_file) and
+# ident_file (SHOW ident_file) in place, so every line outside the named
+# blocks, lines other tasks add included, stays, and a rerun adds nothing. A
+# file is written only when it changes, and Postgres then reloads (no
+# restart). After postgres-a is recreated, the next mgmt-host.yml or
+# site-bootstrap.yml run writes the blocks again.
+#
+# Requires: postgres-a running and ready. Include after the task that waits for
+# it, in every play that brings it up.
+
+- name: postgres-a pg_hba | goat's blocks in pg_hba.conf and pg_ident.conf
+  ansible.builtin.script:
+    cmd: >-
+      postgres-a-hba.py {{ postgres_a_container | default('postgres-a') | quote }}
+      {{ {'blocks': postgres_a_hba_blocks
+                    | default([{'name': 'local',
+                                'anchor': '^\s*local\s+all\s+all\s+(trust|peer\s+map=postgres-a-local)(\s|$)',
+                                'types': ['local'],
+                                'lines': postgres_a_hba_local_lines | default([], true),
+                                'ident_lines': postgres_a_ident_lines | default([], true)}])}
+         | to_json | b64encode }}
+    executable: python3
+  register: _postgres_a_hba
+  changed_when: >-
+    (_postgres_a_hba.stdout_lines | last | from_json).hba_changed
+    or (_postgres_a_hba.stdout_lines | last | from_json).ident_changed

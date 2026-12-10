@@ -996,6 +996,13 @@
           until: pg_ready.rc == 0
           changed_when: false
 
+        # goat's blocks in postgres-a's pg_hba.conf and pg_ident.conf
+        # (the local block: postgres_a_hba_local_lines, postgres_a_ident_lines);
+        # blocks other tasks keep stay as they are; nothing on a host that sets
+        # neither and never did.
+        - name: postgres-a pg_hba and pg_ident blocks
+          ansible.builtin.include_tasks: tasks/postgres-a-hba.yml
+
         # F-044 preflight — assert postgres-a's `postgres` role password matches
         # the env-derived value. Forces a TCP connect (-h 127.0.0.1) so scram-sha-256
         # in pg_hba.conf is exercised, NOT the Unix-socket peer-auth path. Catches
