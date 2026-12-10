@@ -10,8 +10,10 @@
 #      reads the replication origin of the commit, and the hub's node name
 #      comes from this site's own configuration. Anything else is recorded as
 #      refused_origin and counted in the alert metric;
-#   2. sever_site / restore_site disable / enable this site's subscriptions
-#      from the named node in every Spock database;
+#   2. sever_site disables this site's subscriptions from the named node in
+#      every Spock database; restore_site drops each of those it finds
+#      disabled and creates it again, with no initial sync and no forwarded
+#      origins, so it starts from the node's present position;
 #   3. identity_* are carried out through this site's Kratos admin API, and
 #      transfer_owner through goat_transfer_owner in its Kratos database,
 #      only when this site owns the identity
@@ -190,6 +192,50 @@ set_subs() { # set_subs <provider node> <enable|disable>
   echo "$n subscription(s) $2d"
 }
 
+restore_subs() { # restore_subs <provider node>
+  # Each subscription from the node that is disabled (its sever) is dropped
+  # and created again under the same name, provider and replication sets,
+  # with no initial sync and no forwarded origins (ADR 1205 D4). The new
+  # subscription's slot starts at the provider's present position: nothing
+  # the node wrote while it was severed is applied here, and a node rebuilt
+  # since, whose old slot is gone, is subscribed afresh. The drop and the
+  # create are one transaction, and the provider's DSN is read inside it, so
+  # the replicator's password never leaves the server. An enabled
+  # subscription is left as it is. Names match as in set_subs.
+  # The new subscription's slot is created on the provider by the apply worker
+  # after this transaction commits, so a write the node makes between the
+  # restore and that slot is never applied here either, and nothing records
+  # it. The rejoin rule: the restored node takes no writes until every
+  # subscription re-created here reads replicating in spock.sub_show_status().
+  local db sub n=0 kept=0 c
+  for db in $HUB_DIRECTIVES_DBS; do
+    c=$(spock_sql "$db" "SELECT count(*) FROM spock.subscription s JOIN spock.node n ON n.node_id = s.sub_origin
+                         WHERE n.node_name IN ($(lit "$1"), $(lit "$1_$db")) AND s.sub_enabled;") || { echo "$db: subscriptions not readable"; return 1; }
+    kept=$((kept + c))
+  done
+  for db in $HUB_DIRECTIVES_DBS; do
+    while read -r sub; do
+      [[ -n "$sub" ]] || continue
+      [[ "$sub" != "!unreadable" ]] || { echo "$db: subscriptions not readable"; return 1; }
+      spock_sql "$db" "DO \$restore\$
+        DECLARE r record;
+        BEGIN
+          SELECT s.sub_name, i.if_dsn, s.sub_replication_sets INTO STRICT r
+            FROM spock.subscription s JOIN spock.node_interface i ON i.if_id = s.sub_origin_if
+           WHERE s.sub_name = $(lit "$sub");
+          PERFORM spock.sub_drop(r.sub_name);
+          PERFORM spock.sub_create(subscription_name := r.sub_name, provider_dsn := r.if_dsn,
+                                   replication_sets := r.sub_replication_sets,
+                                   synchronize_structure := false, synchronize_data := false,
+                                   forward_origins := ARRAY[]::text[]);
+        END \$restore\$;" >/dev/null || { echo "$db: re-creating $sub failed after $n re-created"; return 1; }
+      n=$((n+1))
+    done < <(spock_sql "$db" "SELECT s.sub_name FROM spock.subscription s JOIN spock.node n ON n.node_id = s.sub_origin
+                         WHERE n.node_name IN ($(lit "$1"), $(lit "$1_$db")) AND NOT s.sub_enabled;" || echo "!unreadable")
+  done
+  echo "$n subscription(s) re-created, $kept already enabled"
+}
+
 owner_of() { # owner_of <identity id>  -> owner node, or empty when the identity is not here
   local row
   row=$(kratos GET "/admin/identities/$1" 2>/dev/null) || return 0
@@ -235,7 +281,7 @@ while IFS=$'\t' read -r id kind subject body origin; do
     sever_site|restore_site)
       if [[ "$subject" == "$HUB_DIRECTIVES_SITE" ]]; then
         record "$id" applied "$origin" "this site is the subject; nothing to change here"
-      elif detail=$(set_subs "$subject" "$([[ "$kind" == sever_site ]] && echo disable || echo enable)" 2>&1); then
+      elif detail=$( (if [[ "$kind" == sever_site ]]; then set_subs "$subject" disable; else restore_subs "$subject"; fi) 2>&1); then
         record "$id" applied "$origin" "$kind $subject: $detail"; applied=$((applied+1))
       else
         record "$id" failed "$origin" "$detail"; failed=$((failed+1))

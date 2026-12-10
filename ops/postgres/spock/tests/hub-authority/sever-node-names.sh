@@ -48,13 +48,21 @@ case "$sql" in
     printf 'd-restore\trestore_site\tsite_b\t{}\thub\n' ;;
   *"INSERT INTO goat_hub_directive_applied"*)
     echo "$sql" | tr '\n' ' ' >> "$FAKE_LOG.verdicts"; echo >> "$FAKE_LOG.verdicts" ;;
+  *"spock.sub_drop("*)
+    # restore_site: one transaction drops and creates the subscription again.
+    [[ "$sql" == *"spock.sub_create("* && "$sql" == *"synchronize_data := false"* && "$sql" == *"forward_origins := ARRAY[]::text[]"* ]] \
+      || { echo "stand-in docker: a restore that does not create the subscription again unsynced, forwarding nothing: $sql" >&2; exit 3; }
+    sub=$(grep -oE "'[^']*'" <<<"$sql" | head -1 | tr -d "'")
+    echo "$db sub_recreate $sub" >> "$FAKE_LOG" ;;
+  *"count(*) FROM spock.subscription"*) echo 0 ;;
   *"FROM spock.subscription"*)
     # Every quoted name in the statement is a node name it asks for.
     names=$(grep -oE "'[^']*'" <<<"$sql" | tr -d "'")
     while read -r cdb node sub; do
       [[ "$cdb" == "$db" ]] || continue
       grep -qxF "$node" <<<"$names" && echo "$sub"
-    done < "$FAKE_CATALOG" ;;
+    done < "$FAKE_CATALOG"
+    exit 0 ;;
   *"spock.sub_disable("*|*"spock.sub_enable("*)
     verb=$(grep -oE 'sub_(disable|enable)' <<<"$sql")
     sub=$(grep -oE "'[^']*'" <<<"$sql" | head -1 | tr -d "'")
@@ -82,9 +90,9 @@ out=$(PATH="$T/bin:$PATH" FAKE_LOG="$T/log" FAKE_CATALOG="$T/catalog" \
 want="netbird sub_disable sub_site_b_to_site_c
 kratos sub_disable ory_sub_site_b_kratos_to_site_c_kratos
 hydra sub_disable ory_sub_site_b_hydra_to_site_c_hydra
-netbird sub_enable sub_site_b_to_site_c
-kratos sub_enable ory_sub_site_b_kratos_to_site_c_kratos
-hydra sub_enable ory_sub_site_b_hydra_to_site_c_hydra"
+netbird sub_recreate sub_site_b_to_site_c
+kratos sub_recreate ory_sub_site_b_kratos_to_site_c_kratos
+hydra sub_recreate ory_sub_site_b_hydra_to_site_c_hydra"
 got=$(cat "$T/log")
 fail=0
 if [[ "$got" != "$want" ]]; then
@@ -95,5 +103,8 @@ fi
 if ! grep -q "d-sever.*applied.*3 subscription(s) disabled" "$T/log.verdicts"; then
   echo "FAIL: the sever's recorded detail does not count three subscriptions"; cat "$T/log.verdicts"; fail=1
 fi
+if ! grep -q "d-restore.*applied.*3 subscription(s) re-created" "$T/log.verdicts"; then
+  echo "FAIL: the restore's recorded detail does not count three re-created subscriptions"; cat "$T/log.verdicts"; fail=1
+fi
 [[ $fail == 0 ]] || exit 1
-echo "ok: sever and restore change the subject's netbird, kratos and hydra subscriptions, and no other node's"
+echo "ok: sever disables and restore re-creates the subject's netbird, kratos and hydra subscriptions, and no other node's"

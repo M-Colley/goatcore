@@ -164,6 +164,11 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/hub-authority/join-order.sh
+      - name: restore_site re-creates the site's subscriptions (ADR 1205 D4)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: bash ops/postgres/spock/tests/hub-authority/restore.sh
       - name: A held host port is waited for (two-site.sh ts_run_published)
         if: matrix.shard == 0
         env:
