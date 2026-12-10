@@ -250,9 +250,9 @@
     project_src: "/opt/{{ goat_zenoh_edge_stack }}"
     state: present
 
-# Mount mode: a mounted file phase 8 replaced after the container started restarts the
-# edge once, with any other change's restart, when the handlers are flushed below.
-- name: edge | restart for a mounted file replaced after the edge started
+# Mount mode: a mounted file changed since the container started restarts the edge
+# once, with any other change's restart, when the handlers are flushed below.
+- name: edge | restart for a mounted file changed since the edge started
   ansible.builtin.include_tasks: mounted-files-restart.yml
 
 - name: edge | flush handlers so the inward-link check sees the running container

@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
 # test-mounted-files.sh — with goat_zenoh_edge_install_certs off, the edge container
-# mounts the peering's files by path, and phase 8 replaces them by rename, so a
-# running container keeps reading the files it started with. The role restarts the
-# edge once when a mounted file is newer than the container's start and its bytes
-# differ from what the running container holds, and never otherwise.
+# mounts the peering's files by path. The router reads its TLS material at its start
+# and keeps it, so the role restarts the edge once when a mounted file changed since
+# the container started, judged against a record of what the container started with
+# (goat_zenoh_edge_started_with_record), and never otherwise.
 #
 # Runs tests/mounted-files.yml (tasks/mounted-files-restart.yml) on localhost with a
-# stand-in docker whose `inspect` prints the start time the test sets, and the
-# container's view of its files (/proc/<pid>/root) as a folder the test keeps
-# (_zem_view_root, given as an extra var, outranks the role's own):
-#   - mounted files older than the start: no restart;
-#   - one mounted file replaced after the start: one restart, naming the file;
-#   - one written again after the start with the same bytes: no restart;
-#   - several replaced: still one restart;
+# stand-in docker whose `inspect` prints the start time the test sets:
+#   - every file older than the start, no record: no restart, and the record written;
+#   - with a record for this start: a replaced file restarts once and is named; the
+#     same bytes written again restart nothing; a CA added restarts; several files
+#     changed restart once; a file written IN PLACE (its mtime even older than the
+#     start) restarts, since the record, not the mtime or the container's view, decides;
+#   - no record, or one for another start, or one that does not parse: a file newer
+#     than the start restarts even with the same bytes; none newer writes the record;
 #   - install mode (the role installs and restarts the files itself): no restart and
 #     no docker call from this task file;
 #   - no container (docker inspect fails): no restart and no failure;
@@ -46,16 +47,17 @@ echo "docker $*" >> "$DOCKER_LOG"
 case "$1" in
   inspect)
     [ -s "$DOCKER_STARTED" ] || { echo "Error: No such container" >&2; exit 1; }
-    case "$*" in *State.Pid*) echo 4242 ;; *) cat "$DOCKER_STARTED" ;; esac ;;
+    cat "$DOCKER_STARTED" ;;
   *) exit 1 ;;
 esac
 STUB
 chmod +x "$T/bin/docker"
 
-# The edge's mounted files, as phase 8 leaves them.
+# The edge's mounted files.
 for f in partner-ca.pem our-ca.pem peering-outward.pem peering-outward-key.pem peering-inward.pem peering-inward-key.pem; do
   echo "$f" > "$T/pki/$f"
 done
+REC="$T/started-with.json"
 # set_mtime <file> <seconds from now>
 set_mtime() { python3 -c 'import os, sys, time; t = time.time() + int(sys.argv[2]); os.utime(sys.argv[1], (t, t))' "$1" "$2"; }
 # started <seconds from now>: the container's start time, as docker prints it.
@@ -64,16 +66,11 @@ started() {
 }
 # replace <file>: a new file renamed over it, as phase 8 replaces a leaf.
 replace() { echo "new $1" > "$T/pki/.new"; mv "$T/pki/.new" "$T/pki/$1"; }
-# all_old: every file older than the start, and the container's view of each (what it
-# read at its start) the same bytes.
-all_old() {
-  local f
-  rm -rf "$T/view"; mkdir -p "$T/view$T/pki"
-  for f in "$T"/pki/*.pem; do set_mtime "$f" -3600; cp -p "$f" "$T/view$f"; done
-}
 # rewrite <file>: the same bytes written again by a new file renamed over it, as
 # `install` places a partner's unchanged CA.
 rewrite() { cp "$T/pki/$1" "$T/pki/.new"; mv "$T/pki/.new" "$T/pki/$1"; }
+# in_place <file>: new bytes written into the same file, its mtime set back before the start.
+in_place() { echo "in place $1" > "$T/pki/$1"; set_mtime "$T/pki/$1" -3600; }
 
 LOG="$T/play.log"; RESTARTS="$T/restarts"
 play() { # extra ansible-playbook arguments
@@ -86,68 +83,118 @@ play() { # extra ansible-playbook arguments
     -e "goat_zenoh_edge_partner_ca_path=$T/pki/partner-ca.pem" -e "goat_zenoh_edge_our_ca_path=$T/pki/our-ca.pem" \
     -e "goat_zenoh_edge_outward_cert=$T/pki/peering-outward.pem" -e "goat_zenoh_edge_outward_key=$T/pki/peering-outward-key.pem" \
     -e "goat_zenoh_edge_inward_cert=$T/pki/peering-inward.pem" -e "goat_zenoh_edge_inward_key=$T/pki/peering-inward-key.pem" \
-    -e "_zem_view_root=$T/view" -e "restart_log=$RESTARTS" "$@" > "$LOG" 2>&1
+    -e "goat_zenoh_edge_started_with_record=$REC" -e "restart_log=$RESTARTS" "$@" > "$LOG" 2>&1
 }
 restarts() { wc -l < "$RESTARTS" | tr -d ' '; }
+# fresh: every file older than a container that started a minute ago, and no record.
+fresh() { local f; rm -f "$REC"; for f in "$T"/pki/*.pem; do set_mtime "$f" -3600; done; started -60; }
+# recorded: fresh, then one run that writes the record for this start.
+recorded() { fresh; play && [ -s "$REC" ] || { echo "  setup: no record written"; tail -15 "$LOG"; }; }
+named_only() { # <file named> <file not named>
+  grep -qF "$T/pki/$1" "$LOG" && ! grep -F "changed after the edge container" "$LOG" | grep -qF "$T/pki/$2"
+}
 
 echo "goat-zenoh-edge test-mounted-files"
 
-all_old; started -60
-if play && [ "$(restarts)" = 0 ]; then
-  pass "mounted files older than the container's start: no restart"
+fresh
+if play && [ "$(restarts)" = 0 ] && python3 -c 'import json, sys; r = json.load(open(sys.argv[1])); assert r["started_at"] == open(sys.argv[2]).read().strip() and len(r["files"]) == 6' "$REC" "$T/started"; then
+  pass "files older than the start, no record: no restart, and the record written for this start"
 else
-  fail "unchanged files: restarts=$(restarts)"; tail -15 "$LOG"
+  fail "unchanged files: restarts=$(restarts) record=$(cat "$REC" 2>/dev/null)"; tail -15 "$LOG"
 fi
 
-all_old; started -60; replace our-ca.pem
+recorded; replace our-ca.pem
 if play && [ "$(restarts)" = 1 ] && grep -qF "$T/pki/our-ca.pem" "$LOG"; then
-  pass "a mounted file replaced after the container started: one restart, the file named"
+  pass "with a record: a file replaced after the start restarts once, the file named"
 else
   fail "one replaced file: restarts=$(restarts)"; tail -15 "$LOG"
 fi
 
-all_old; started -60; rewrite partner-ca.pem; rewrite peering-inward.pem
+recorded; rewrite partner-ca.pem; rewrite peering-inward.pem
 if play && [ "$(restarts)" = 0 ]; then
-  pass "mounted files written again after the start with the same bytes: no restart"
+  pass "with a record: the same bytes written again after the start restart nothing"
 else
   fail "same bytes rewritten: restarts=$(restarts)"; tail -15 "$LOG"
 fi
 
-all_old; started -60; rewrite partner-ca.pem; replace peering-inward.pem
-if play && [ "$(restarts)" = 1 ] && grep -qF "$T/pki/peering-inward.pem" "$LOG" && ! grep -F "changed after the edge container" "$LOG" | grep -qF "$T/pki/partner-ca.pem"; then
-  pass "one file the same bytes, one replaced: one restart, naming only the replaced file"
+recorded; rewrite partner-ca.pem; replace peering-inward.pem
+if play && [ "$(restarts)" = 1 ] && named_only peering-inward.pem partner-ca.pem; then
+  pass "with a record: one file the same bytes, one replaced: one restart, naming only the replaced file"
 else
   fail "mixed rewrite and replace: restarts=$(restarts)"; tail -15 "$LOG"
 fi
 
-# A CA only ADDED to our CA file still restarts the edge: the edge mounts the file on its
-# own, so a replaced file reaches it only by a restart, and it needs the added CA when it
+# A CA only ADDED to our CA file still restarts the edge: it needs the added CA when it
 # dials our core again after the core's own switch to the next CA.
-all_old; started -60
+recorded
 { cat "$T/pki/our-ca.pem"; printf -- '-----BEGIN CERTIFICATE-----\nQ0EtbmV4dA==\n-----END CERTIFICATE-----\n'; } > "$T/pki/.new"; mv "$T/pki/.new" "$T/pki/our-ca.pem"
 if play && [ "$(restarts)" = 1 ]; then
-  pass "a CA added to our CA file: one restart"
+  pass "with a record: a CA added to our CA file: one restart"
 else
   fail "trust add to our-ca.pem: restarts=$(restarts)"; tail -15 "$LOG"
 fi
 
-all_old; started -60; replace peering-inward.pem; replace peering-outward-key.pem; replace partner-ca.pem
+recorded; replace peering-inward.pem; replace peering-outward-key.pem; replace partner-ca.pem
 if play && [ "$(restarts)" = 1 ]; then
-  pass "several mounted files replaced: still one restart"
+  pass "with a record: several files replaced: still one restart"
 else
   fail "several replaced files: restarts=$(restarts)"; tail -15 "$LOG"
 fi
 
-all_old; started -60; replace our-ca.pem
+# The case the container's view could not see: new bytes in the same file. The router
+# holds what it read at its start, so the record decides, whatever the mtime says.
+recorded; in_place peering-inward.pem
+if play && [ "$(restarts)" = 1 ] && grep -qF "$T/pki/peering-inward.pem" "$LOG"; then
+  pass "with a record: a file written in place, mtime older than the start: one restart"
+else
+  fail "in-place write: restarts=$(restarts)"; tail -15 "$LOG"
+fi
+
+fresh; rewrite partner-ca.pem
+if play && [ "$(restarts)" = 1 ]; then
+  pass "no record: a file newer than the start restarts, even with the same bytes"
+else
+  fail "no record, newer same-bytes file: restarts=$(restarts)"; tail -15 "$LOG"
+fi
+
+recorded; started -30; rewrite partner-ca.pem
+if play && [ "$(restarts)" = 1 ]; then
+  pass "a record for another start is no record: a newer file restarts"
+else
+  fail "record for another start: restarts=$(restarts)"; tail -15 "$LOG"
+fi
+
+recorded; started -30
+if play && [ "$(restarts)" = 0 ] && grep -qF "$(cat "$T/started")" "$REC"; then
+  pass "restarted container, files older than its start: no restart, the record rewritten for the new start"
+else
+  fail "new start, old files: restarts=$(restarts) record=$(cat "$REC")"; tail -15 "$LOG"
+fi
+
+fresh; echo 'not json' > "$REC"
+if play && [ "$(restarts)" = 0 ] && grep -q started_at "$REC"; then
+  pass "a record that does not parse is no record: old files restart nothing and the record is written"
+else
+  fail "unparsable record: restarts=$(restarts)"; tail -15 "$LOG"
+fi
+
+fresh; printf '{"started_at": "2026-12-09T00:00:00Z", "files": {' > "$REC"
+if play && [ "$(restarts)" = 0 ] && grep -q started_at "$REC" && python3 -c 'import json,sys; json.load(open(sys.argv[1]))' "$REC"; then
+  pass "a truncated record that starts like JSON is no record either: the play runs and writes a whole one"
+else
+  fail "truncated record: restarts=$(restarts)"; tail -15 "$LOG"
+fi
+
+fresh; replace our-ca.pem
 if play -e goat_zenoh_edge_install_certs=true && [ "$(restarts)" = 0 ] && [ ! -s "$T/docker.log" ]; then
   pass "install mode: this task file restarts nothing and asks docker nothing"
 else
   fail "install mode: restarts=$(restarts) docker: $(cat "$T/docker.log")"; tail -15 "$LOG"
 fi
 
-all_old; : > "$T/started"; replace our-ca.pem
-if play && [ "$(restarts)" = 0 ]; then
-  pass "no container: no restart and no failure"
+fresh; : > "$T/started"; replace our-ca.pem
+if play && [ "$(restarts)" = 0 ] && [ ! -e "$REC" ]; then
+  pass "no container: no restart, no failure, no record"
 else
   fail "no container: rc or restarts=$(restarts)"; tail -15 "$LOG"
 fi

@@ -180,11 +180,15 @@ the leaves themselves.
 The checks and the writes are two task files, included at two points of
 `roles/goat-zenoh-edge/tasks/main.yml`.
 
-A driver on the edge host, with the switch off. The edge mounts phase 8's files by path, and phase 8 replaces
-them by rename, so a running edge keeps reading the files it started with. Phase 12 compares each mounted
-file's modification time with the container's start time, then each newer file's bytes with the file the
-running container holds (`/proc/<pid>/root`), and restarts the edge once when any differs; files no newer
-than the start, or written again with the same bytes, restart nothing (`roles/goat-zenoh-edge/tasks/mounted-files-restart.yml`).
+A driver on the edge host, with the switch off. The edge mounts phase 8's files by path, and its router
+reads its TLS material at its start and keeps it, so a file changed later reaches the edge only by a restart.
+The container's own view of a file does not tell what the router holds: a file written in place shows its new
+bytes there while the router serves the old ones. Phase 12 keeps a record beside the stack
+(`/opt/goat-zenoh-edge-<partner>/started-with.json`) of the container's start time and each mounted file's
+sha256, written when every file is no newer than the start. With a record for the running container's start,
+the edge restarts once when any file's bytes differ from it, and a file written again with the same bytes
+restarts nothing; without one, any file newer than the start restarts it
+(`roles/goat-zenoh-edge/tasks/mounted-files-restart.yml`).
 **Built**, tested with a stand-in docker (`roles/goat-zenoh-edge/tests/test-mounted-files.sh`).
 
 A driver that is not the edge host. Phase 8 writes `<work>/pki` on the machine

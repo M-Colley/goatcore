@@ -212,6 +212,11 @@ goat_zenoh_edge_image: ""
 goat_zenoh_edge_kx_pq_only: false
 goat_zenoh_edge_stack: "goat-zenoh-edge-{{ goat_zenoh_edge_partner_id }}"
 
+# What the running edge container started with: its start time and each mounted file's
+# sha256 (tasks/mounted-files-restart.yml). Beside the stack's compose file, so it goes
+# with the stack.
+goat_zenoh_edge_started_with_record: "/opt/{{ goat_zenoh_edge_stack }}/started-with.json"
+
 # --- Ingress rate + size limits on the partner link (ADR 1157 P2) -----------
 # A partner link is the one place where load arrives that we do not control and
 # cannot ask to slow down. Zenoh has two interceptors for this and the edge is
