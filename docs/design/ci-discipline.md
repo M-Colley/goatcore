@@ -36,9 +36,9 @@ A path-filtered workflow does not start when a change misses its paths, so it re
 | `deploy-e2e-result` | `deploy-e2e.yml` | pull_request, merge_group | built; not a required check yet |
 | `goatbuilder-pr-result` | `goatbuilder-pr.yml` | pull_request, merge_group | built; not a required check yet. In the queue, `host` stays skipped (it diffs against `github.base_ref`, which a merge group does not set); `macos` and `linux-arm64` run when the group touches goatbuilder's inputs |
 | `codeql-result` | `codeql.yml` | | its own change (ci-rest item A); see [codeql-coverage.md](codeql-coverage.md) |
-| image builds | the 26 `*-image.yml` workflows | | designed, not built: one result job per workflow, or one caller workflow for the family, is the laptop coordinator's open choice |
+| image builds | the 26 `*-image.yml` workflows | | designed, not built: one result job per workflow, or one caller workflow for the family, is an open maintainer decision |
 
-Each result job becomes a required check in `main-protection` (26675757) only after it has reported green on `main` for a day; the ruleset is changed by the laptop coordinator, not from a pull request.
+Each result job becomes a required check in `main-protection` (26675757) only after it has reported green on `main` for a day; an organization owner changes the ruleset; a pull request does not.
 
 ## A push to main runs post-merge effects, not tests again
 
