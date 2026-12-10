@@ -23,11 +23,15 @@ What each ADR above 1234 must declare, as docs/adr/TEMPLATE.md writes it:
     row. A Status written another way (a `**Status:**` line, or YAML front
     matter) is refused with the reason, never read by guessing;
   * optionally `| Amends | ... |` and `| Supersedes | ... |` rows; each ADR
-    number they name goes into the row's Notes.
+    number they name goes into the row's Notes. A Supersedes cell that says
+    `in part` supersedes in part.
 
 A row is `| NNNN | [<title>](<file>) | <Status, verbatim> | <Notes> |`, in
-number order. Notes is `Amends NNNN; supersedes NNNN`, or `—` when there is
-neither. The table is left out entirely while no ADR is above 1234.
+number order. Notes is `Amends NNNN; supersedes NNNN [in part]; superseded
+[in part] by NNNN`, each part only when it applies, or `—` when none does.
+The last part is the link back from an ADR above 1234 to each later one whose
+Supersedes row names it, so a superseded ADR's own text stays as it was
+accepted. The table is left out entirely while no ADR is above 1234.
 
 Python's standard library only.
 """
@@ -108,12 +112,14 @@ def read_adr(path: Path) -> dict:
     notes = []
     amends = numbers(field(header, "Amends"))
     supersedes = numbers(field(header, "Supersedes"))
+    in_part = bool(re.search(r"\bin part\b", field(header, "Supersedes") or "", re.I))
     if amends:
         notes.append("Amends " + ", ".join(amends))
     if supersedes:
-        notes.append(("supersedes " if notes else "Supersedes ") + ", ".join(supersedes))
+        notes.append(("supersedes " if notes else "Supersedes ") + ", ".join(supersedes)
+                     + (" in part" if in_part else ""))
     return {"num": num, "file": name, "title": m.group(2).strip(), "status": status,
-            "notes": "; ".join(notes) or "—"}
+            "notes": notes, "supersedes": supersedes, "in_part": in_part}
 
 
 def read_adrs(repo: Path) -> list[dict]:
@@ -144,10 +150,21 @@ def cell(text: str) -> str:
     return " ".join(text.split()).replace("|", "\\|")
 
 
+def notes(adr: dict, adrs: list[dict]) -> str:
+    """The row's Notes: its own Amends and Supersedes, then each later ADR that
+    supersedes it."""
+    parts = list(adr["notes"])
+    for word in ("superseded in part by", "superseded by"):
+        by = [b["num"] for b in adrs if adr["num"] in b["supersedes"] and b["in_part"] == (word != "superseded by")]
+        if by:
+            parts.append((word if parts else word[0].upper() + word[1:]) + " " + ", ".join(by))
+    return "; ".join(parts) or "—"
+
+
 def rendered(adrs: list[dict]) -> list[str]:
     if not adrs:
         return [BEGIN, END]
-    rows = [f"| {a['num']} | [{cell(a['title'])}]({a['file']}) | {cell(a['status'])} | {cell(a['notes'])} |"
+    rows = [f"| {a['num']} | [{cell(a['title'])}]({a['file']}) | {cell(a['status'])} | {cell(notes(a, adrs))} |"
             for a in adrs]
     return [BEGIN, ""] + HEADER.split("\n") + rows + ["", END]
 
@@ -252,6 +269,18 @@ def self_test(repo: Path) -> int:
                "| Proposed | Amends 1225; supersedes 1100, 1101 |" in after)
         expect("an ADR that amends and supersedes nothing has `—` as its Notes",
                "| [The second test decision](9002-second.md) | Proposed | — |" in after)
+        _adr(r, 9003, title="The third test decision", slug="third", supersedes="[ADR 9002](9002-second.md) in part")
+        _adr(r, 9004, title="The fourth test decision", slug="fourth", supersedes="ADR-9002")
+        write(r)
+        after3 = (r / INDEX).read_text(encoding="utf-8")
+        expect("a Supersedes cell that says `in part` renders as supersedes in part",
+               "| [The third test decision](9003-third.md) | Proposed | Supersedes 9002 in part |" in after3)
+        expect("a superseded ADR's row links back to each ADR that supersedes it, in part or whole",
+               "| [The second test decision](9002-second.md) | Proposed | Superseded in part by 9003; superseded by 9004 |"
+               in after3)
+        for extra in ("9003-third.md", "9004-fourth.md"):
+            (r / ADR_DIR / extra).unlink()
+        write(r)
         b = before.split(BEGIN)
         a = after.split(BEGIN)
         expect("every line outside the region is unchanged, byte for byte",

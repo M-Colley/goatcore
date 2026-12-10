@@ -72,6 +72,11 @@ An accepted ADR is not edited except for typo fixes and its `Superseded by` fiel
   above 1234, the renderer does it.
 - **Changing part of one:** write a new ADR with an `Amends` row. The renderer puts
   `Amends NNNN` in the new ADR's row; the old ADR's row does not change.
+- **Replacing part of one:** write a new ADR whose `Supersedes` row names the old one and
+  says `in part`, and what part (`[ADR NNNN](...) in part: its ...`). Leave the old ADR's
+  text as it is. The renderer puts `Supersedes NNNN in part` in the new ADR's row and
+  `superseded in part by` the new number in the old ADR's row, when the old ADR is above
+  1234 (see `docs/adr/1301-*.md`).
 
 ## 5. Run the gates before pushing
 
