@@ -3279,6 +3279,9 @@ export REPO=""
 # ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh, ops/ansible/roles/mesh-membership-reconcile/files/mesh-membership-reconcile.sh …
 export REPORT_DIR=""
 
+# ops/ci/action-pins-report.py
+export REPOS_URL=""
+
 # ops/ci/check-federated-trust-retirement.sh, ops/ci/check-per-partner-trust-isolation.sh
 export REPO_FILE=""
 
