@@ -108,14 +108,29 @@ fn chip_titled(color: &str, label: &str, title: &str) -> String {
 pub(crate) fn grade_human(grade: &str) -> (String, String) {
     let (label, meaning) = match grade {
         "match" => ("match", "every compared value agrees"),
-        "declared" => ("declared", "a difference somebody declared with a reason — a correct state"),
-        "SKEW" => ("undeclared drift", "an undeclared difference — THE drift signal"),
-        "unaccountable" => ("unexplained value", "a reported value no generation in the tree explains — not behind, unexplained"),
-        "unreadable" => ("unreadable value", "a value is present but could not be evaluated — never a match"),
+        "declared" => (
+            "declared",
+            "a difference somebody declared with a reason — a correct state",
+        ),
+        "SKEW" => (
+            "undeclared drift",
+            "an undeclared difference — THE drift signal",
+        ),
+        "unaccountable" => (
+            "unexplained value",
+            "a reported value no generation in the tree explains — not behind, unexplained",
+        ),
+        "unreadable" => (
+            "unreadable value",
+            "a value is present but could not be evaluated — never a match",
+        ),
         "indeterminate" => ("no reading", "nothing to read — never a match, never green"),
         other => (other, "not a grade this console's grammar copy knows"),
     };
-    (label.to_string(), format!("grammar grade: {grade} — {meaning}"))
+    (
+        label.to_string(),
+        format!("grammar grade: {grade} — {meaning}"),
+    )
 }
 
 /// A grade chip: the plain label on the chip, the grammar term on hover.
@@ -137,11 +152,24 @@ fn env_color_chip(color: &str) -> String {
         "green" => ("green", "every graded node grounds a healthy reading"),
         "amber" => ("amber", "something needs attention"),
         "red" => ("red", "something is wrong"),
-        "idle" => ("no grounded reading", "readings exist but nothing grounds a verdict — never green"),
-        "unmetered" => ("no signal", "nothing reported in the window — absence of signal is never health"),
-        other => (other, "an environment-health state this console does not know"),
+        "idle" => (
+            "no grounded reading",
+            "readings exist but nothing grounds a verdict — never green",
+        ),
+        "unmetered" => (
+            "no signal",
+            "nothing reported in the window — absence of signal is never health",
+        ),
+        other => (
+            other,
+            "an environment-health state this console does not know",
+        ),
     };
-    chip_titled(color, label, &format!("environment-health state: {color} — {meaning}"))
+    chip_titled(
+        color,
+        label,
+        &format!("environment-health state: {color} — {meaning}"),
+    )
 }
 
 fn age_text(ms: i64) -> String {
@@ -242,7 +270,10 @@ fn shorten_digests(s: &str) -> String {
     let mut rest = s;
     while let Some(i) = rest.find("sha256:") {
         let start = i + "sha256:".len();
-        let hex_len = rest[start..].chars().take_while(|c| c.is_ascii_hexdigit()).count();
+        let hex_len = rest[start..]
+            .chars()
+            .take_while(|c| c.is_ascii_hexdigit())
+            .count();
         if hex_len >= 16 {
             out.push_str(&rest[..start + 12]);
             out.push('…');
@@ -323,8 +354,13 @@ fn remediation_html(kind: &str, pointer: &str, refuses: bool) -> String {
     }
     let label = safety_label(kind);
     let refuse_badge = if refuses {
-        let title = label.map(|(_, _, full)| full).unwrap_or("this pointer refuses");
-        format!(r#"<span class="refuses" title="{}">REFUSES</span> "#, esc(title))
+        let title = label
+            .map(|(_, _, full)| full)
+            .unwrap_or("this pointer refuses");
+        format!(
+            r#"<span class="refuses" title="{}">REFUSES</span> "#,
+            esc(title)
+        )
     } else {
         String::new()
     };
@@ -418,7 +454,10 @@ fn display_cell_html(text: &str) -> String {
     // the full library sentence stays on the title attribute (and the row's
     // conclusion names the env in words).
     if text.starts_with("unset: not governed") {
-        return format!(r#"<span class="dim" title="{}">not governed here</span>"#, esc(text));
+        return format!(
+            r#"<span class="dim" title="{}">not governed here</span>"#,
+            esc(text)
+        );
     }
     match ref_parts(text) {
         Some((tag, digest)) => format!(
@@ -443,7 +482,10 @@ fn display_cell_html(text: &str) -> String {
 /// text, the value renders ONCE across a spanned cell ("all: <value>") — an
 /// agreement needs one statement, not one per column. Only differing rows get
 /// per-column cells.
-fn value_cells_html(columns: &[String], cells: &std::collections::BTreeMap<String, Value>) -> String {
+fn value_cells_html(
+    columns: &[String],
+    cells: &std::collections::BTreeMap<String, Value>,
+) -> String {
     let texts: Vec<String> = columns
         .iter()
         .map(|c| match cells.get(c) {
@@ -515,15 +557,24 @@ fn first_sentence(reason: &str) -> (&str, bool) {
 /// words for rows whose cells carry no reason of their own.
 fn row_reasons(doc: &Value) -> std::collections::BTreeMap<(String, String), String> {
     let mut out = std::collections::BTreeMap::new();
-    for (section, key, subject) in
-        [("components", "name", "component"), ("capabilities", "var", "capability")]
-    {
-        let Some(rows) = doc.get(section).and_then(|v| v.as_array()) else { continue };
+    for (section, key, subject) in [
+        ("components", "name", "component"),
+        ("capabilities", "var", "capability"),
+    ] {
+        let Some(rows) = doc.get(section).and_then(|v| v.as_array()) else {
+            continue;
+        };
         for row in rows {
-            let Some(name) = row.get(key).and_then(|v| v.as_str()) else { continue };
-            let Some(decl) = row.get("declared").and_then(|v| v.as_object()) else { continue };
-            if let Some(r) =
-                decl.values().filter_map(|d| d.get("reason").and_then(|r| r.as_str())).next()
+            let Some(name) = row.get(key).and_then(|v| v.as_str()) else {
+                continue;
+            };
+            let Some(decl) = row.get("declared").and_then(|v| v.as_object()) else {
+                continue;
+            };
+            if let Some(r) = decl
+                .values()
+                .filter_map(|d| d.get("reason").and_then(|r| r.as_str()))
+                .next()
             {
                 out.entry((subject.to_string(), name.to_string()))
                     .or_insert_with(|| r.to_string());
@@ -544,8 +595,10 @@ fn row_conclusion(row: &GradedRow, fallback_reason: Option<&str>) -> (String, Op
     let mut reason: Option<String> = None;
     for (col, cell) in &row.cells {
         if reason.is_none() {
-            if let Some(r) =
-                cell.get("declared").and_then(|d| d.get("reason")).and_then(|r| r.as_str())
+            if let Some(r) = cell
+                .get("declared")
+                .and_then(|d| d.get("reason"))
+                .and_then(|r| r.as_str())
             {
                 reason = Some(r.to_string());
             }
@@ -589,12 +642,18 @@ fn row_conclusion(row: &GradedRow, fallback_reason: Option<&str>) -> (String, Op
         }
         "SKEW" => {
             if !absent.is_empty() && !resolved.is_empty() {
-                format!("{} doesn't have {name}, and nothing declares why", list(&absent))
+                format!(
+                    "{} doesn't have {name}, and nothing declares why",
+                    list(&absent)
+                )
             } else {
                 let mut groups: Vec<&Vec<String>> = resolved.values().collect();
                 groups.sort_by_key(|cols| std::cmp::Reverse(cols.len()));
                 if groups.len() == 2 && groups[0].len() > groups[1].len() {
-                    format!("{} differs from the rest, and nothing declares why", list(groups[1]))
+                    format!(
+                        "{} differs from the rest, and nothing declares why",
+                        list(groups[1])
+                    )
                 } else {
                     "the values differ, and nothing declares why".to_string()
                 }
@@ -760,15 +819,25 @@ fn grid_row_html_extra(
         .map(|r| (r.kind.as_str(), r.pointer.as_str(), r.refuses))
         .unwrap_or(("", "", false));
     let (conclusion, full_reason) = row_conclusion(row, fallback_reason);
-    let detail =
-        gdetail_html(&row.why, &conclusion, full_reason.as_deref(), kind, ptr, refuses, extra);
+    let detail = gdetail_html(
+        &row.why,
+        &conclusion,
+        full_reason.as_deref(),
+        kind,
+        ptr,
+        refuses,
+        extra,
+    );
     if row.grade == "declared" {
         format!(
             r#"<details class="grow gdecl sev-{}"><summary>{cells}</summary>{detail}</details>"#,
             esc(color),
         )
     } else {
-        format!(r#"<div class="grow has-detail sev-{}">{cells}{detail}</div>"#, esc(color))
+        format!(
+            r#"<div class="grow has-detail sev-{}">{cells}{detail}</div>"#,
+            esc(color)
+        )
     }
 }
 
@@ -777,7 +846,9 @@ fn grid_row_html_extra(
 /// `<goatnet>:<member>` identity on hover, sticky (with background) so values
 /// never lose their column meaning while scrolling.
 fn ghead_html(columns: &[String], human: bool) -> String {
-    let mut out = String::from(r#"<div class="ghead"><span class="gh">subject</span><span class="gh">grade</span>"#);
+    let mut out = String::from(
+        r#"<div class="ghead"><span class="gh">subject</span><span class="gh">grade</span>"#,
+    );
     for c in columns {
         let display = if human { col_human(c) } else { c.clone() };
         out.push_str(&format!(
@@ -861,7 +932,11 @@ fn section_intent(v: &View) -> String {
             let members: Vec<String> = doc
                 .get("members")
                 .and_then(|m| m.as_array())
-                .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+                .map(|a| {
+                    a.iter()
+                        .filter_map(|x| x.as_str().map(String::from))
+                        .collect()
+                })
                 .unwrap_or_default();
             format!(
                 r#"<section class="panel">
@@ -1094,7 +1169,10 @@ fn section_rollup(v: &View, scope: &str, stored: &StoredEnvelope) -> String {
     };
     let mut out = String::new();
     let head_chip = if stale {
-        chip("idle", &format!("stale — last heard {}", age_text(reading_age)))
+        chip(
+            "idle",
+            &format!("stale — last heard {}", age_text(reading_age)),
+        )
     } else {
         env_color_chip(&env.overall_color)
     };
@@ -1145,7 +1223,10 @@ silently denied, or this console's session may have dropped.</p>"#,
             .flatten()
             .and_then(|kind| {
                 v.grammar
-                    .pointer(kind, &[("member", &d.unreported_members.join(", ")), ("name", "")])
+                    .pointer(
+                        kind,
+                        &[("member", &d.unreported_members.join(", ")), ("name", "")],
+                    )
                     .ok()
             })
             .map(|r| format!(r#"<p class="rem-ptr">{}</p>"#, esc(&r.pointer)))
@@ -1189,7 +1270,11 @@ cannot reach the router. It is never rendered as healthy.</p>
         esc(v.chosen_site),
         chip("unmetered", "nothing heard"),
         esc(v.chosen_site),
-        esc(if v.latest.bus_note.is_empty() { "session not yet opened" } else { &v.latest.bus_note }),
+        esc(if v.latest.bus_note.is_empty() {
+            "session not yet opened"
+        } else {
+            &v.latest.bus_note
+        }),
     )
 }
 
@@ -1197,7 +1282,9 @@ cannot reach the router. It is never rendered as healthy.</p>
 /// goatnet's member columns, graded by the library from the verified artifact
 /// alone. Only rendered when verification passed — §7's verify-at-read rule.
 fn section_repo(v: &View) -> String {
-    let Some(doc) = &v.intent.0 else { return String::new() };
+    let Some(doc) = &v.intent.0 else {
+        return String::new();
+    };
     let rows: Vec<GradedRow> = match grade_intent(doc, "repo", v.grammar) {
         Ok(r) => r,
         Err(e) => {
@@ -1211,16 +1298,28 @@ fn section_repo(v: &View) -> String {
     let members: Vec<String> = doc
         .get("members")
         .and_then(|m| m.as_array())
-        .map(|a| a.iter().filter_map(|x| x.as_str().map(String::from)).collect())
+        .map(|a| {
+            a.iter()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default();
 
     let head = ghead_html(&members, false);
     let reasons = row_reasons(doc);
     let mut body = String::new();
     for row in &rows {
-        let color = v.grammar.color(&row.grade, false).unwrap_or_else(|_| "idle".into());
+        let color = v
+            .grammar
+            .color(&row.grade, false)
+            .unwrap_or_else(|_| "idle".into());
         let fallback = reasons.get(&(row.subject.clone(), row.name.clone()));
-        body.push_str(&grid_row_html(row, &color, &members, fallback.map(String::as_str)));
+        body.push_str(&grid_row_html(
+            row,
+            &color,
+            &members,
+            fallback.map(String::as_str),
+        ));
     }
     format!(
         r#"<section class="panel">
@@ -1362,7 +1461,13 @@ pub struct NamedView<'a> {
 /// deep-link its own page without minting a query param.
 fn anchor_id(name: &str) -> String {
     name.chars()
-        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '-' })
+        .map(|c| {
+            if c.is_ascii_alphanumeric() {
+                c.to_ascii_lowercase()
+            } else {
+                '-'
+            }
+        })
         .collect()
 }
 
@@ -1412,14 +1517,19 @@ pub fn collapse_grades(d: &ConsistencyDetailV1, g: &Grammar) -> GradeCollapse {
     let grounded: Vec<String> = grades
         .iter()
         .filter(|gr| {
-            matches!(g.color(gr, false).ok().as_deref(), Some("green" | "amber" | "red"))
+            matches!(
+                g.color(gr, false).ok().as_deref(),
+                Some("green" | "amber" | "red")
+            )
         })
         .cloned()
         .collect();
     let worst_grounded = if grounded.is_empty() {
         None
     } else {
-        let worst = g.worst(&grounded).unwrap_or_else(|_| "indeterminate".into());
+        let worst = g
+            .worst(&grounded)
+            .unwrap_or_else(|_| "indeterminate".into());
         let color = g.color(&worst, false).unwrap_or_else(|_| "idle".into());
         Some((worst, color))
     };
@@ -1453,7 +1563,12 @@ struct BandCells {
 /// the grammar's own worst-wins primitive — the same call every consumer
 /// makes, never a local rule.
 fn band_cells(v: &View) -> BandCells {
-    let repo_serial = v.intent.0.as_ref().and_then(|d| d.get("serial")).and_then(|s| s.as_u64());
+    let repo_serial = v
+        .intent
+        .0
+        .as_ref()
+        .and_then(|d| d.get("serial"))
+        .and_then(|s| s.as_u64());
     match v.latest.rollups.get(v.chosen_site) {
         None => {
             let expected = v
@@ -1563,7 +1678,14 @@ fn band_cells(v: &View) -> BandCells {
                     (grade_chip(color, worst), note)
                 }
             };
-            BandCells { chip: chip_html, nodes, serial, oldest, heard: age_text(age), note }
+            BandCells {
+                chip: chip_html,
+                nodes,
+                serial,
+                oldest,
+                heard: age_text(age),
+                note,
+            }
         }
     }
 }
@@ -1605,7 +1727,9 @@ fn provenance_of<'a>(name: &'a str, doc: &Value, latest: &'a Latest) -> EnvProve
     let mut ledger_names = std::collections::BTreeMap::new();
     if let Some(comps) = doc.get("components").and_then(|v| v.as_array()) {
         for c in comps {
-            let Some(n) = c.get("name").and_then(|v| v.as_str()) else { continue };
+            let Some(n) = c.get("name").and_then(|v| v.as_str()) else {
+                continue;
+            };
             let ledger = match c.get("ledger_component") {
                 None => Some(n.to_string()),
                 Some(Value::String(s)) => Some(s.clone()),
@@ -1614,7 +1738,11 @@ fn provenance_of<'a>(name: &'a str, doc: &Value, latest: &'a Latest) -> EnvProve
             ledger_names.insert(n.to_string(), ledger);
         }
     }
-    EnvProvenance { name, ledger_names, latest }
+    EnvProvenance {
+        name,
+        ledger_names,
+        latest,
+    }
 }
 
 /// The digest of a ref-shaped value, or None.
@@ -1660,7 +1788,9 @@ fn ledger_evidence(
     own: &str,
     other: Option<&str>,
 ) -> (Option<i64>, Option<i64>) {
-    let Some(Some(ledger)) = p.ledger_names.get(component) else { return (None, None) };
+    let Some(Some(ledger)) = p.ledger_names.get(component) else {
+        return (None, None);
+    };
     let mut deployed: Option<i64> = None;
     let mut moved_off: Option<i64> = None;
     for stored in p.latest.reports.values() {
@@ -1693,8 +1823,7 @@ fn drift_distance_html(row: &GradedRow, provs: &[EnvProvenance]) -> String {
     if digests.len() < 2 {
         return String::new();
     }
-    let distinct: std::collections::BTreeSet<&String> =
-        digests.iter().map(|(_, d)| d).collect();
+    let distinct: std::collections::BTreeSet<&String> = digests.iter().map(|(_, d)| d).collect();
     if distinct.len() < 2 {
         return String::new();
     }
@@ -1753,8 +1882,10 @@ fn section_cross_env(goatnets: &[NamedView]) -> String {
         .iter()
         .filter_map(|nv| nv.view.intent.0.as_ref().map(|doc| (nv.name, doc)))
         .collect();
-    let refused: Vec<&NamedView> =
-        goatnets.iter().filter(|nv| nv.view.intent.0.is_none()).collect();
+    let refused: Vec<&NamedView> = goatnets
+        .iter()
+        .filter(|nv| nv.view.intent.0.is_none())
+        .collect();
     let mut refused_note = String::new();
     for nv in &refused {
         refused_note.push_str(&format!(
@@ -1780,8 +1911,13 @@ answer, not a blank: nothing below is a drift verdict.</p>
     }
 
     let grammar = goatnets[0].view.grammar;
-    let envs: Vec<EnvIntent> =
-        verified.iter().map(|(name, doc)| EnvIntent { env: name, intent: doc }).collect();
+    let envs: Vec<EnvIntent> = verified
+        .iter()
+        .map(|(name, doc)| EnvIntent {
+            env: name,
+            intent: doc,
+        })
+        .collect();
     let today = goat_consistency::utc_date(goatnets[0].view.now_ms);
     let report = match diff_intents(&envs, grammar, Some(&today)) {
         Ok(r) => r,
@@ -1852,7 +1988,9 @@ answer, not a blank: nothing below is a drift verdict.</p>
     for (name, doc) in &verified {
         let serial = doc.get("serial").and_then(|v| v.as_i64());
         let gen_at = doc.get("generated_at").and_then(|v| v.as_str());
-        let age_ms = gen_at.and_then(goat_consistency::parse_utc_stamp).map(|t| now_ms - t * 1000);
+        let age_ms = gen_at
+            .and_then(goat_consistency::parse_utc_stamp)
+            .map(|t| now_ms - t * 1000);
         let (age, stale) = match age_ms {
             Some(ms) => (age_text(ms), ms >= 86_400_000),
             None => ("age unstatable".to_string(), false),
@@ -1879,7 +2017,11 @@ answer, not a blank: nothing below is a drift verdict.</p>
     let provs: Vec<EnvProvenance> = goatnets
         .iter()
         .filter_map(|nv| {
-            nv.view.intent.0.as_ref().map(|doc| provenance_of(nv.name, doc, nv.view.latest))
+            nv.view
+                .intent
+                .0
+                .as_ref()
+                .map(|doc| provenance_of(nv.name, doc, nv.view.latest))
         })
         .collect();
 
@@ -1902,7 +2044,12 @@ answer, not a blank: nothing below is a drift verdict.</p>
     // sort keeps artifact order within a grade. Presentation order only — the
     // verdicts, counts and API order are untouched.
     let mut ordered: Vec<&GradedRow> = report.rows.iter().collect();
-    ordered.sort_by_key(|r| (r.grade != "SKEW", grammar.rank(&r.grade).unwrap_or(usize::MAX)));
+    ordered.sort_by_key(|r| {
+        (
+            r.grade != "SKEW",
+            grammar.rank(&r.grade).unwrap_or(usize::MAX),
+        )
+    });
     // Section flow inside the table (drift-page-polish): problems → declared →
     // matches, each group bounded by its own heading row so the eye lands on
     // what needs attention and can stop there. Grouping is presentation over
@@ -1928,10 +2075,19 @@ answer, not a blank: nothing below is a drift verdict.</p>
         let g = group_of(&row.grade);
         if current_group != Some(g) {
             current_group = Some(g);
-            let n = report.rows.iter().filter(|r| group_of(&r.grade) == g).count();
-            body.push_str(&format!(r#"<div class="ggroup">{} ({n})</div>"#, group_names[g]));
+            let n = report
+                .rows
+                .iter()
+                .filter(|r| group_of(&r.grade) == g)
+                .count();
+            body.push_str(&format!(
+                r#"<div class="ggroup">{} ({n})</div>"#,
+                group_names[g]
+            ));
         }
-        let color = grammar.color(&row.grade, false).unwrap_or_else(|_| "idle".into());
+        let color = grammar
+            .color(&row.grade, false)
+            .unwrap_or_else(|_| "idle".into());
         let distance = drift_distance_html(row, &provs);
         let fallback = reasons.get(&(row.subject.clone(), row.name.clone()));
         body.push_str(&grid_row_html_extra(

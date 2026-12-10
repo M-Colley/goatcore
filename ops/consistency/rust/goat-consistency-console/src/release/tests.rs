@@ -123,7 +123,10 @@ fn parse(components: &str) -> ReleaseDoc {
 fn absent_document_refuses_rather_than_rendering_an_empty_table() {
     let err = load("/nonexistent/release-readiness.json").unwrap_err();
     let html = render_page(&Err(err.clone()), NOW_MS, "0.1.0");
-    assert!(html.contains("REFUSED"), "an absent document must refuse: {html}");
+    assert!(
+        html.contains("REFUSED"),
+        "an absent document must refuse: {html}"
+    );
     assert!(
         html.contains("/nonexistent/release-readiness.json"),
         "the refusal must name the path it read"
@@ -132,7 +135,10 @@ fn absent_document_refuses_rather_than_rendering_an_empty_table() {
         html.contains("graduate.py readiness"),
         "the refusal must name what produces the document"
     );
-    assert!(!html.contains("<tbody>"), "a refusal renders no table at all");
+    assert!(
+        !html.contains("<tbody>"),
+        "a refusal renders no table at all"
+    );
 }
 
 #[test]
@@ -140,9 +146,16 @@ fn a_document_of_another_schema_is_refused_not_guessed_at() {
     let dir = std::env::temp_dir().join(format!("rel-schema-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("doc.json");
-    std::fs::write(&path, r#"{"schema":"release-readiness-v9","components":[]}"#).unwrap();
+    std::fs::write(
+        &path,
+        r#"{"schema":"release-readiness-v9","components":[]}"#,
+    )
+    .unwrap();
     let err = load(path.to_str().unwrap()).unwrap_err();
-    assert!(err.contains("release-readiness-v9") && err.contains("refusing"), "{err}");
+    assert!(
+        err.contains("release-readiness-v9") && err.contains("refusing"),
+        "{err}"
+    );
     std::fs::remove_dir_all(&dir).ok();
 }
 
@@ -175,20 +188,29 @@ fn a_document_with_no_generation_stamp_says_the_age_is_unstatable() {
     doc.generated_unix_ms = 0;
     let html = render_body(&doc, NOW_MS);
     assert!(html.contains("age unstatable"), "{html}");
-    assert!(!html.contains("0m ago"), "a missing stamp must not render as freshly generated");
+    assert!(
+        !html.contains("0m ago"),
+        "a missing stamp must not render as freshly generated"
+    );
 }
 
 #[test]
 fn not_asked_never_renders_as_no() {
     let html = render_body(&parse(UNKNOWNS), NOW_MS);
-    assert!(html.contains("not asked"), "an unaskable ledger question says so: {html}");
+    assert!(
+        html.contains("not asked"),
+        "an unaskable ledger question says so: {html}"
+    );
     assert!(
         !html.contains("no deploy recorded"),
         "a null pin_deployed must not render as the amber 'no deploy recorded' finding"
     );
     // And the inverse: a real false DOES render as the finding.
     let html_ok = render_body(&parse(ALIGNED), NOW_MS);
-    assert!(html_ok.contains("deployed"), "a true pin_deployed renders as deployed");
+    assert!(
+        html_ok.contains("deployed"),
+        "a true pin_deployed renders as deployed"
+    );
 }
 
 #[test]
@@ -213,14 +235,20 @@ fn a_blocked_component_names_every_blocker_verbatim() {
         html.contains("evidence.preprod_convergence is empty"),
         "the blocker text is the tool's own sentence: {html}"
     );
-    assert!(html.contains("operator-ack gate"), "every blocker renders, not just the first");
+    assert!(
+        html.contains("operator-ack gate"),
+        "every blocker renders, not just the first"
+    );
 }
 
 #[test]
 fn a_declared_deviation_renders_as_a_deviation_with_its_reason() {
     let html = render_body(&parse(UNKNOWNS), NOW_MS);
     assert!(html.contains("deviation"), "{html}");
-    assert!(html.contains("pinned ahead for the F-999 repair"), "the stated reason renders");
+    assert!(
+        html.contains("pinned ahead for the F-999 repair"),
+        "the stated reason renders"
+    );
     // Member-level deviations are a different axis and must not be dropped.
     assert!(html.contains("zagros_b_hosts") && html.contains("standby runs no route surface"));
 }
@@ -240,10 +268,16 @@ fn an_unknown_build_commit_is_stated_not_zeroed() {
 #[test]
 fn undeclared_skew_is_the_only_red_and_aligned_is_green() {
     let skew = render_body(&parse(UNKNOWNS), NOW_MS);
-    assert!(skew.contains("chip-red") && skew.contains("undeclared skew"), "{skew}");
+    assert!(
+        skew.contains("chip-red") && skew.contains("undeclared skew"),
+        "{skew}"
+    );
     let aligned = render_body(&parse(ALIGNED), NOW_MS);
     assert!(aligned.contains("chip-green") && aligned.contains("aligned"));
-    assert!(!aligned.contains("chip-red"), "an aligned component shows no red");
+    assert!(
+        !aligned.contains("chip-red"),
+        "an aligned component shows no red"
+    );
 }
 
 #[test]
@@ -252,7 +286,10 @@ fn a_grade_this_console_does_not_know_renders_as_itself() {
     doc.components[0].grade = "future-grade".into();
     doc.components[0].readiness_state = "future-state".into();
     let html = render_body(&doc, NOW_MS);
-    assert!(html.contains("future-grade") && html.contains("future-state"), "{html}");
+    assert!(
+        html.contains("future-grade") && html.contains("future-state"),
+        "{html}"
+    );
     for term in ["future-grade", "future-state"] {
         assert!(
             html.contains(&format!(r#"chip-idle" title="ladder grade: {term}"#))
@@ -266,8 +303,14 @@ fn a_grade_this_console_does_not_know_renders_as_itself() {
 fn every_component_occupies_a_row_and_the_rung_columns_come_from_the_ladder() {
     let html = render_body(&parse(&format!("{ALIGNED},{UNKNOWNS}")), NOW_MS);
     assert!(html.contains("portal") && html.contains("microscope"));
-    assert!(html.contains("zagros_prod"), "the rung columns name their goatnets");
-    assert!(html.contains("hop preprod &rarr; prod gates: soak (1d), operator-ack"), "{html}");
+    assert!(
+        html.contains("zagros_prod"),
+        "the rung columns name their goatnets"
+    );
+    assert!(
+        html.contains("hop preprod &rarr; prod gates: soak (1d), operator-ack"),
+        "{html}"
+    );
     // An absent value on a rung is a rendered answer, not a blank cell.
     assert!(html.contains("absent"));
 }
@@ -360,7 +403,10 @@ fn commits_to_a_components_build_inputs_read_as_a_newer_unpinned_image() {
 #[test]
 fn a_component_whose_sources_have_not_moved_reads_current_not_unknown() {
     let html = render_body(&parse(ALIGNED), NOW_MS);
-    assert!(html.contains("build current"), "0 commits is a measurement: {html}");
+    assert!(
+        html.contains("build current"),
+        "0 commits is a measurement: {html}"
+    );
     assert!(
         html.contains("a rung is current"),
         "the component-level line says a rung pins a current build"
@@ -384,7 +430,10 @@ fn an_unreadable_build_input_filter_is_unknown_and_never_zero() {
     }
     let html = render_body(&doc, NOW_MS);
     assert!(html.contains("newer build unknown"), "{html}");
-    assert!(html.contains("no `on.push.paths` filter"), "the reason rides along");
+    assert!(
+        html.contains("no `on.push.paths` filter"),
+        "the reason rides along"
+    );
     assert!(
         !html.contains("build current") && !html.contains("0 commit"),
         "an unevaluable filter must never render as a current build"
@@ -400,15 +449,21 @@ fn a_document_from_an_older_generator_degrades_rather_than_inventing_a_reading()
     // UNKNOWNS carries no component_commits at all — the shape a console
     // deployed after this change but reading an older document sees.
     let html = render_body(&parse(UNKNOWNS), NOW_MS);
-    assert!(html.contains("newer build unknown") && html.contains("older generator"), "{html}");
+    assert!(
+        html.contains("newer build unknown") && html.contains("older generator"),
+        "{html}"
+    );
     assert!(!html.contains("build current"));
 }
 
 #[test]
 fn one_unknown_rung_withdraws_the_component_level_claim() {
     let mut doc = parse(BEHIND);
-    doc.components[0].rungs[1].build.component_commits =
-        Some(ComponentCommits { known: false, why: Some("no build commit".into()), ..Default::default() });
+    doc.components[0].rungs[1].build.component_commits = Some(ComponentCommits {
+        known: false,
+        why: Some("no build commit".into()),
+        ..Default::default()
+    });
     let html = render_body(&doc, NOW_MS);
     assert!(
         html.contains("unpinned build unknown") && !html.contains("built, pinned nowhere"),
@@ -423,8 +478,14 @@ const DAY_MS: i64 = 86_400_000;
 #[test]
 fn a_fresh_document_is_marked_fresh_and_carries_no_degraded_state() {
     let html = render_body(&parse(ALIGNED), NOW_MS);
-    assert!(html.contains(r#"chip-green" title="written by a console deploy"#), "{html}");
-    assert!(!html.contains("prov-degraded"), "a fresh page shows no stale styling");
+    assert!(
+        html.contains(r#"chip-green" title="written by a console deploy"#),
+        "{html}"
+    );
+    assert!(
+        !html.contains("prov-degraded"),
+        "a fresh page shows no stale styling"
+    );
     assert!(!html.contains("Redeploy the consistency console"));
 }
 
@@ -432,21 +493,30 @@ fn a_fresh_document_is_marked_fresh_and_carries_no_degraded_state() {
 fn a_document_older_than_a_week_says_stale_and_says_what_to_do() {
     let doc = parse(ALIGNED);
     let html = render_body(&doc, doc.generated_unix_ms + 9 * DAY_MS);
-    assert!(html.contains("prov-degraded"), "the paragraph carries the degraded state: {html}");
+    assert!(
+        html.contains("prov-degraded"),
+        "the paragraph carries the degraded state: {html}"
+    );
     assert!(html.contains(">stale<"), "the chip names the state");
     assert!(html.contains("9d ago"), "the age still renders");
     assert!(
         html.contains("Redeploy the consistency console"),
         "a degraded state must say what to DO"
     );
-    assert!(!html.contains("very stale"), "9 days is not the month-old state");
+    assert!(
+        !html.contains("very stale"),
+        "9 days is not the month-old state"
+    );
 }
 
 #[test]
 fn a_month_old_document_degrades_further_and_says_to_trust_nothing() {
     let doc = parse(ALIGNED);
     let html = render_body(&doc, doc.generated_unix_ms + 45 * DAY_MS);
-    assert!(html.contains("sev-red") && html.contains("very stale"), "{html}");
+    assert!(
+        html.contains("sev-red") && html.contains("very stale"),
+        "{html}"
+    );
     assert!(html.contains("Read nothing on this page as current"));
     assert!(html.contains("Redeploy the consistency console"));
 }
@@ -455,9 +525,15 @@ fn a_month_old_document_degrades_further_and_says_to_trust_nothing() {
 fn a_stamp_from_the_future_reads_as_skew_not_as_freshness() {
     let doc = parse(ALIGNED);
     let html = render_body(&doc, doc.generated_unix_ms - DAY_MS);
-    assert!(html.contains("clock skew") && html.contains("prov-degraded"), "{html}");
+    assert!(
+        html.contains("clock skew") && html.contains("prov-degraded"),
+        "{html}"
+    );
     assert!(html.contains("generated in the future"));
-    assert!(!html.contains(r#">fresh<"#), "skew must not render as fresh");
+    assert!(
+        !html.contains(r#">fresh<"#),
+        "skew must not render as fresh"
+    );
 }
 
 #[test]
@@ -465,7 +541,10 @@ fn a_missing_stamp_is_degraded_too_not_merely_unlabelled() {
     let mut doc = parse(ALIGNED);
     doc.generated_unix_ms = 0;
     let html = render_body(&doc, NOW_MS);
-    assert!(html.contains("age unstatable") && html.contains("prov-degraded"), "{html}");
+    assert!(
+        html.contains("age unstatable") && html.contains("prov-degraded"),
+        "{html}"
+    );
     assert!(html.contains("Redeploy the consistency console"));
 }
 
@@ -475,7 +554,10 @@ fn a_missing_stamp_is_degraded_too_not_merely_unlabelled() {
 fn a_waived_soak_reads_as_waived_with_its_author_and_reason() {
     let html = render_body(&parse(BEHIND), NOW_MS);
     assert!(html.contains("soak waived"), "{html}");
-    assert!(html.contains("person-900@example.org"), "the waiver names WHO");
+    assert!(
+        html.contains("person-900@example.org"),
+        "the waiver names WHO"
+    );
     assert!(
         html.contains("opposite of their own welcome email"),
         "the waiver names WHY"
@@ -508,7 +590,10 @@ fn a_waiver_that_names_nobody_renders_as_unknown_attribution() {
         html.contains("soak waived — no attribution") && html.contains("attribution unknown"),
         "an unattributed waiver must look worse, not the same: {html}"
     );
-    assert!(html.contains("chip-red"), "an unattributed waiver is not an amber-grade fact");
+    assert!(
+        html.contains("chip-red"),
+        "an unattributed waiver is not an amber-grade fact"
+    );
 }
 
 #[test]
@@ -527,7 +612,10 @@ fn a_graduation_that_waived_its_soak_says_so_where_it_is_recorded() {
 #[test]
 fn soak_waived_is_a_state_of_its_own_and_is_not_ready() {
     let html = render_body(&parse(BEHIND), NOW_MS);
-    assert!(html.contains(r#"chip-amber" title="soak-waived —"#), "{html}");
+    assert!(
+        html.contains(r#"chip-amber" title="soak-waived —"#),
+        "{html}"
+    );
     assert!(
         !html.contains("ready to graduate"),
         "a waiver is not a pass — `graduate` still refuses"

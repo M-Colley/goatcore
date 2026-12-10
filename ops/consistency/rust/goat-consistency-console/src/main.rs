@@ -111,9 +111,13 @@ pub fn ingest(latest: &mut Latest, key: &str, payload: &[u8], now_ms: i64) {
         match wire::decode_health(payload) {
             Some(mut env) => {
                 env.scope = scope.to_string();
-                latest
-                    .rollups
-                    .insert(scope.to_string(), StoredEnvelope { env, received_unix_ms: now_ms });
+                latest.rollups.insert(
+                    scope.to_string(),
+                    StoredEnvelope {
+                        env,
+                        received_unix_ms: now_ms,
+                    },
+                );
             }
             None => warn!(key, "undecodable payload on {HEALTH_SELECTOR}"),
         }
@@ -124,9 +128,13 @@ pub fn ingest(latest: &mut Latest, key: &str, payload: &[u8], now_ms: i64) {
         match wire::decode_report(payload) {
             Some(mut report) => {
                 report.host_id = host.to_string();
-                latest
-                    .reports
-                    .insert(host.to_string(), StoredReport { report, received_unix_ms: now_ms });
+                latest.reports.insert(
+                    host.to_string(),
+                    StoredReport {
+                        report,
+                        received_unix_ms: now_ms,
+                    },
+                );
             }
             None => warn!(key, "undecodable payload on {REPORT_SELECTOR}"),
         }
@@ -236,7 +244,11 @@ pub struct Args {
     /// intent artifact at deploy time. Fleet-scoped, not per-goatnet: the
     /// ladder spans the rungs, so aggregator mode reads the same one file.
     /// Re-read from disk on every render; absent renders as a refusal.
-    #[arg(long, env = "GCC_RELEASE_FILE", default_value = "/intent/release-readiness.json")]
+    #[arg(
+        long,
+        env = "GCC_RELEASE_FILE",
+        default_value = "/intent/release-readiness.json"
+    )]
     pub release_file: String,
 }
 
@@ -271,7 +283,10 @@ pub async fn open_session(cfg: &GoatnetCfg) -> Result<zenoh::Session> {
         // Before the session opens: the router link offers SecP256r1MLKEM768
         // first (goat_consistency::tls).
         goat_consistency::tls::install_router_link_provider().map_err(anyhow::Error::msg)?;
-        let cert = cfg.cert.as_ref().context("cert required for tls/ endpoint")?;
+        let cert = cfg
+            .cert
+            .as_ref()
+            .context("cert required for tls/ endpoint")?;
         let key = cfg.key.as_ref().context("key required for tls/ endpoint")?;
         let root_ca = cfg
             .root_ca
@@ -362,8 +377,7 @@ async fn bus_task(slot: Arc<Slot>) {
                 },
             }
         }
-        slot.latest.write().await.bus_note =
-            "the Zenoh session closed — reconnecting".to_string();
+        slot.latest.write().await.bus_note = "the Zenoh session closed — reconnecting".to_string();
         let _ = session.close().await;
         tokio::time::sleep(Duration::from_secs(5)).await;
     }
@@ -374,8 +388,10 @@ async fn bus_task(slot: Arc<Slot>) {
 /// future is an endless retry loop that never resolves, so polling all of
 /// them on every wake is O(slots) per event with slots ≤ a handful.
 async fn bus_tasks(slots: Vec<Arc<Slot>>) {
-    let mut futs: Vec<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>> =
-        slots.into_iter().map(|s| Box::pin(bus_task(s)) as _).collect();
+    let mut futs: Vec<std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>>> = slots
+        .into_iter()
+        .map(|s| Box::pin(bus_task(s)) as _)
+        .collect();
     std::future::poll_fn(move |cx| {
         for f in futs.iter_mut() {
             let _ = f.as_mut().poll(cx);
@@ -411,18 +427,16 @@ fn percent_decode(s: &str) -> String {
     let mut i = 0;
     while i < bytes.len() {
         match bytes[i] {
-            b'%' if i + 2 < bytes.len() => {
-                match u8::from_str_radix(&s[i + 1..i + 3], 16) {
-                    Ok(b) => {
-                        out.push(b);
-                        i += 3;
-                    }
-                    Err(_) => {
-                        out.push(bytes[i]);
-                        i += 1;
-                    }
+            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                Ok(b) => {
+                    out.push(b);
+                    i += 3;
                 }
-            }
+                Err(_) => {
+                    out.push(bytes[i]);
+                    i += 1;
+                }
+            },
             b'+' => {
                 out.push(b' ');
                 i += 1;
@@ -482,10 +496,19 @@ async fn page(State(app): State<Arc<App>>, RawQuery(raw): RawQuery) -> impl Into
                 console_url: slot.cfg.console_url.as_deref(),
             })
             .collect();
-        Html(render::render_aggregate_page(&views, env!("CARGO_PKG_VERSION")))
+        Html(render::render_aggregate_page(
+            &views,
+            env!("CARGO_PKG_VERSION"),
+        ))
     } else {
         let chosen = site_param(raw.as_deref()).unwrap_or_else(|| app.slots[0].cfg.site.clone());
-        Html(render::render_page(&make_view(&chosen, &guards[0], &intents[0], &app, now_ms)))
+        Html(render::render_page(&make_view(
+            &chosen,
+            &guards[0],
+            &intents[0],
+            &app,
+            now_ms,
+        )))
     }
 }
 
@@ -623,10 +646,7 @@ async fn api_release(State(app): State<Arc<App>>) -> impl IntoResponse {
 // and an honestly-not-comparable cross_env section.
 // ---------------------------------------------------------------------------
 
-async fn with_api_envs<T>(
-    app: &App,
-    f: impl FnOnce(&[api::ApiEnv]) -> T,
-) -> T {
+async fn with_api_envs<T>(app: &App, f: impl FnOnce(&[api::ApiEnv]) -> T) -> T {
     let now_ms = now_unix_ms();
     let mut guards = Vec::with_capacity(app.slots.len());
     for slot in &app.slots {
@@ -725,43 +745,52 @@ async fn main() -> Result<()> {
         .init();
 
     let args = Args::parse();
-    let (aggregate, cfgs): (bool, Vec<GoatnetCfg>) = match (&args.aggregate, &args.endpoint, &args.site) {
-        (Some(config), None, None) => (true, aggregate::load(std::path::Path::new(config))?),
-        (Some(_), _, _) => anyhow::bail!(
-            "--aggregate is a whole deployment mode: it carries every goatnet's endpoint and \
+    let (aggregate, cfgs): (bool, Vec<GoatnetCfg>) =
+        match (&args.aggregate, &args.endpoint, &args.site) {
+            (Some(config), None, None) => (true, aggregate::load(std::path::Path::new(config))?),
+            (Some(_), _, _) => anyhow::bail!(
+                "--aggregate is a whole deployment mode: it carries every goatnet's endpoint and \
              site in the config file, so --endpoint/--site (GCC_ENDPOINT/GCC_SITE) must not \
              also be set — remove them rather than let one goatnet be configured twice"
-        ),
-        (None, Some(endpoint), Some(site)) => {
-            anyhow::ensure!(!site.is_empty(), "--site required — it names the page's subject scope");
-            (
-                false,
-                vec![GoatnetCfg {
-                    name: site.clone(),
-                    site: site.clone(),
-                    endpoint: endpoint.clone(),
-                    intent_file: PathBuf::from(&args.intent_file),
-                    pubkey_dir: PathBuf::from(&args.pubkey_dir),
-                    cert: args.cert.as_ref().map(PathBuf::from),
-                    key: args.key.as_ref().map(PathBuf::from),
-                    root_ca: args.root_ca.as_ref().map(PathBuf::from),
-                    // Single mode IS the site console; it links OUT to the
-                    // comparison page via the sibling env var, not back at
-                    // itself.
-                    console_url: None,
-                }],
-            )
-        }
-        _ => anyhow::bail!(
-            "either --aggregate <config.yaml> (the CF-7 aggregator) or both --endpoint and \
+            ),
+            (None, Some(endpoint), Some(site)) => {
+                anyhow::ensure!(
+                    !site.is_empty(),
+                    "--site required — it names the page's subject scope"
+                );
+                (
+                    false,
+                    vec![GoatnetCfg {
+                        name: site.clone(),
+                        site: site.clone(),
+                        endpoint: endpoint.clone(),
+                        intent_file: PathBuf::from(&args.intent_file),
+                        pubkey_dir: PathBuf::from(&args.pubkey_dir),
+                        cert: args.cert.as_ref().map(PathBuf::from),
+                        key: args.key.as_ref().map(PathBuf::from),
+                        root_ca: args.root_ca.as_ref().map(PathBuf::from),
+                        // Single mode IS the site console; it links OUT to the
+                        // comparison page via the sibling env var, not back at
+                        // itself.
+                        console_url: None,
+                    }],
+                )
+            }
+            _ => anyhow::bail!(
+                "either --aggregate <config.yaml> (the CF-7 aggregator) or both --endpoint and \
              --site (the single-goatnet console) — see --help"
-        ),
-    };
-    let grammar = Grammar::load()
-        .map_err(|e| anyhow::anyhow!("the committed grammar is unusable: {e}"))?;
+            ),
+        };
+    let grammar =
+        Grammar::load().map_err(|e| anyhow::anyhow!("the committed grammar is unusable: {e}"))?;
     let slots: Vec<Arc<Slot>> = cfgs
         .into_iter()
-        .map(|cfg| Arc::new(Slot { cfg, latest: RwLock::new(Latest::default()) }))
+        .map(|cfg| {
+            Arc::new(Slot {
+                cfg,
+                latest: RwLock::new(Latest::default()),
+            })
+        })
         .collect();
     let app = Arc::new(App {
         aggregate,
