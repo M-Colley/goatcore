@@ -45,7 +45,9 @@ jobs:
       - name: The runner is an x86_64 Mac
         run: test "$(uname -s)-$(uname -m)" = "Darwin-x86_64"
       - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
       - name: Cache cargo registry + git deps
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach

@@ -106,7 +106,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
       - name: git archive the spec, the vectors and the SDK; re-root to grant-crypto/
         id: stage
         # git archive carries tracked files only, so no target/ or node_modules/.
@@ -212,8 +214,9 @@ jobs:
         working-directory: ops/grant-crypto/sdk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.100.0
           targets: ${{ matrix.rust_target }}
       # No build cache here: the library becomes a release asset, so it is
       # built from a clean target directory (cache poisoning).

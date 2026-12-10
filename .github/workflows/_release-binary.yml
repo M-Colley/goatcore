@@ -178,8 +178,9 @@ jobs:
         if: matrix.glibc != ''
         working-directory: ${{ github.workspace }}
         run: git clone -q "$GITHUB_WORKSPACE" /tmp/goatcore
-      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.100.0
           targets: ${{ matrix.rust_target }}
       # No build cache: what this job builds is published, so it is built
       # from a clean target directory, never a restored cache (cache poisoning).
@@ -406,7 +407,9 @@ jobs:
             *.tar.gz) ;;
             *) echo "::error::docs_script is set, so docs_asset must name a .tar.gz (got '${DOCS_ASSET}')"; exit 1 ;;
           esac
-      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
       # No build cache: what this job builds is published, so it is built
       # from a clean target directory, never a restored cache (cache poisoning).
       - name: cargo build --release --locked -p ${{ inputs.package }} (the book carries this binary's --help)
