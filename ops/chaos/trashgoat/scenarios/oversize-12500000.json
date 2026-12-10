@@ -1,0 +1,17 @@
+{
+  "description": "Oversized payload: one 12.5 MB sample, the size whose silent drop found the sizing table (docs/design/pubsub-best-practices.md section 5).",
+  "payload_spec": {
+    "kind": "bytes",
+    "size_bytes": 12500000,
+    "content": "random"
+  },
+  "cadence_spec": {
+    "kind": "oneshot"
+  },
+  "checks": [
+    "no_silent_drop",
+    "no_starvation",
+    "storage_bounded",
+    "fabric_up"
+  ]
+}

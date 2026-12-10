@@ -1,0 +1,3 @@
+# Failures the nightly chaos run expects from a trashgoat scenario (ADR 1322 decision 4):
+# scenario<TAB>check<TAB>why. A failure of any other check, or of a scenario not listed, fails the job.
+# Remove a line when its scenario passes that check.

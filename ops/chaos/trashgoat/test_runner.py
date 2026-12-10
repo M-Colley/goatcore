@@ -1,0 +1,159 @@
+"""Tests for runner.py's scenario loading, check logic and verdict (ADR 1322 decision 3).
+
+No containers and no zenoh: the checks are pure functions over what the runner
+measured. Run: python3 -m pytest ops/chaos/trashgoat/test_runner.py
+"""
+
+import json
+import os
+import sys
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import runner  # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+def write(tmp_path, name, body):
+    p = tmp_path / f"{name}.json"
+    p.write_text(json.dumps(body))
+    return str(p)
+
+
+def scenario(**over):
+    body = {"description": "d", "payload_spec": {"kind": "bytes", "size_bytes": 10},
+            "cadence_spec": {"kind": "oneshot"}, "checks": ["no_silent_drop"]}
+    body.update(over)
+    return body
+
+
+def test_every_shipped_scenario_loads_and_the_known_list_names_only_scenarios():
+    assert runner.main(["--check-only", "--out", "/nonexistent"]) == 0
+
+
+def test_shipped_oversize_scenarios_sit_above_each_sizing_table_threshold():
+    sizes = set()
+    for f in os.listdir(os.path.join(HERE, "scenarios")):
+        if f.startswith("oversize-") and f.endswith(".json"):
+            sc = runner.load_scenario(os.path.join(HERE, "scenarios", f))
+            sizes.add(sc["keys"][0][1])
+    for threshold in (64 * 1024, 1024 * 1024, 2 * 1024 * 1024, 16 * 1024 * 1024):
+        assert threshold + 1 in sizes, f"no scenario 1 byte above {threshold}"
+    assert 12_500_000 in sizes
+
+
+def test_keys_follow_the_seq_pattern_and_the_cadence_count(tmp_path):
+    sc = runner.load_scenario(write(tmp_path, "spike", scenario(cadence_spec={"kind": "burst", "count": 3, "spacing_ms": 10})))
+    assert sc["keys"] == [("trashgoat/spike/v1/0", 10), ("trashgoat/spike/v1/1", 10), ("trashgoat/spike/v1/2", 10)]
+    assert runner.cadence_seconds(sc["cadence_spec"]) == pytest.approx(0.03)
+
+
+@pytest.mark.parametrize("over, why", [
+    ({"cadence_spec": {"kind": "every", "interval_ms": 10}}, "fixed count"),
+    ({"payload_spec": {"kind": "chunked"}}, "'bytes' only"),
+    ({"checks": ["no_such_check"]}, "checks must be"),
+    ({"checks": []}, "checks must be"),
+    ({"payload_spec": {"kind": "bytes", "size_bytes": -1}}, "whole number"),
+])
+def test_scenarios_it_cannot_measure_are_refused(tmp_path, over, why):
+    with pytest.raises(runner.ScenarioError, match=why):
+        runner.load_scenario(write(tmp_path, "bad", scenario(**over)))
+
+
+def test_a_name_that_is_not_a_slug_is_refused(tmp_path):
+    with pytest.raises(runner.ScenarioError, match="kebab-case"):
+        runner.load_scenario(write(tmp_path, "Bad_Name", scenario()))
+
+
+def test_control_message_matches_trashgoats_contract():
+    sc = {"name": "s", "description": "d", "payload_spec": {"kind": "bytes", "size_bytes": 1}, "cadence_spec": {"kind": "oneshot"}}
+    m = runner.control_message(9001, sc, "activate")
+    assert m["spec_id"] == 9001 and m["command"] == "activate"
+    assert m["spec"]["id"] == 9001 and m["spec"]["slug"] == "s"
+    assert m["spec"]["topic_pattern"] == "trashgoat/s/v1/{seq}"
+    assert set(m["spec"]) == {"id", "slug", "description", "topic_pattern", "payload_spec", "cadence_spec", "state"}
+
+
+def test_failed_publish_keys_reads_trashgoats_log_with_colour_codes():
+    log = ('\x1b[33m WARN\x1b[0m goat_trashgoat::runner: publish failed spec_id=1 key="trashgoat/s/v1/3" error=x\n'
+           'INFO publisher started\n'
+           'WARN publish failed key="trashgoat/other/v1/0" error=x\n')
+    assert runner.failed_publish_keys(log, "s") == {"trashgoat/s/v1/3"}
+
+
+KEYS = [("trashgoat/s/v1/0", 100), ("trashgoat/s/v1/1", 100), ("trashgoat/s/v1/2", 100)]
+
+
+def test_no_silent_drop_passes_when_each_key_is_stored_or_reported():
+    fails, m = runner.check_no_silent_drop(KEYS, {"trashgoat/s/v1/0": 100, "trashgoat/s/v1/1": 100}, {"trashgoat/s/v1/2"})
+    assert fails == [] and m["silently_dropped"] == 0 and m["stored"] == 2
+
+
+def test_no_silent_drop_fails_on_a_key_neither_stored_nor_reported():
+    fails, m = runner.check_no_silent_drop(KEYS, {"trashgoat/s/v1/0": 100}, set())
+    assert m["silently_dropped"] == 2
+    assert fails == ["2 of 3 keys neither stored nor reported, first trashgoat/s/v1/1"]
+
+
+def test_no_silent_drop_fails_on_a_truncated_sample():
+    fails, _ = runner.check_no_silent_drop(KEYS[:1], {"trashgoat/s/v1/0": 99}, set())
+    assert fails == ["1 keys stored at the wrong size, first trashgoat/s/v1/0 (99 of 100 bytes)"]
+
+
+def test_no_starvation():
+    sent = {0: 10.0, 1: 10.1, 2: 10.2}
+    assert runner.check_no_starvation(sent, {0: 10.05, 1: 10.15, 2: 10.3})[0] == []
+    fails, m = runner.check_no_starvation(sent, {0: 10.05, 2: 11.5})
+    assert m["canary_missed"] == 1 and m["canary_worst_s"] == 1.3
+    assert fails == ["1 of 3 canary samples missed, first seq 1", "1 canary samples later than 1 s, worst 1.30 s"]
+    assert runner.check_no_starvation({}, {})[0] == ["no canary sample was published in the window"]
+
+
+def test_storage_bounded():
+    mib = 1024 * 1024
+    assert runner.check_storage_bounded(1000, 1000 + 12 * mib, 12 * mib, 1, set())[0] == []
+    # 6000 keys of 1 KiB: RocksDB's own record per key is allowed for each key.
+    assert runner.check_storage_bounded(0, 7349732, 6144000, 6000, set())[0] == []
+    fails, m = runner.check_storage_bounded(0, 14 * mib, 12 * mib, 1, {"trashgoat/s/v1/0"})
+    assert m["storage_growth_bytes"] == 14 * mib
+    assert fails[0] == "1 keys still returned after the cleanse, first trashgoat/s/v1/0"
+    assert fails[1] == "storage grew 14680064 bytes, more than the 12582912 published plus 4 KiB for each of 1 keys plus 1 MiB"
+
+
+def test_the_storage_bound_is_the_one_adr_1322_states():
+    adr_dir = os.path.join(HERE, "..", "..", "..", "docs", "adr")
+    adr = next(f for f in os.listdir(adr_dir) if f.startswith("1322-"))
+    text = open(os.path.join(adr_dir, adr), encoding="utf-8").read()
+    assert ("has grown by no more than the bytes the scenario published, plus 4 KiB for each key, plus 1 MiB"
+            in text), "ADR 1322 decision 3's storage bound changed: change runner.py's to match"
+    assert runner.STORAGE_PER_KEY == 4 * 1024 and runner.STORAGE_SLACK == 1024 * 1024
+
+
+def test_fabric_up():
+    assert runner.check_fabric_up({"r": True, "t": True}, True)[0] == []
+    assert runner.check_fabric_up({"r": True, "t": False}, False)[0] == [
+        "t is not running", "a canary sample published after the scenario did not arrive"]
+
+
+def test_verdict_and_outputs(tmp_path):
+    known = {("a", "storage_bounded")}
+    rows = [("a", ["storage_bounded: grew"], {"m": 1}), ("b", [], {}), ("c", ["no_starvation: x | y"], {})]
+    new = runner.write_outputs(str(tmp_path), rows, known, ["d: could not run: boom"])
+    assert new == ["c: no_starvation: x | y", "d: could not run: boom"]
+    assert (tmp_path / "results.tsv").read_text().splitlines() == [
+        "a\tFAIL\tstorage_bounded: grew", "b\tPASS\t", "c\tFAIL\tno_starvation: x | y"]
+    summary = (tmp_path / "summary.md").read_text()
+    assert "| a | FAIL | known | m 1 | storage_bounded: grew |" in summary
+    assert "x \\| y" in summary and "1 could not run" in summary
+    assert runner.verdict([("a", ["storage_bounded: grew"])], known) == []
+
+
+def test_known_list_lines_need_three_fields(tmp_path):
+    p = tmp_path / "known.tsv"
+    p.write_text("# c\na\tstorage_bounded\twhy\n")
+    assert runner.load_known(str(p)) == {("a", "storage_bounded")}
+    p.write_text("a\tstorage_bounded\n")
+    with pytest.raises(runner.ScenarioError):
+        runner.load_known(str(p))

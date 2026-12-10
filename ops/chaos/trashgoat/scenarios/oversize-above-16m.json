@@ -1,0 +1,17 @@
+{
+  "description": "Oversized payload: one sample 1 byte above 16 MiB, where the sizing table says even live delivery is unreliable (docs/design/pubsub-best-practices.md section 5).",
+  "payload_spec": {
+    "kind": "bytes",
+    "size_bytes": 16777217,
+    "content": "random"
+  },
+  "cadence_spec": {
+    "kind": "oneshot"
+  },
+  "checks": [
+    "no_silent_drop",
+    "no_starvation",
+    "storage_bounded",
+    "fabric_up"
+  ]
+}

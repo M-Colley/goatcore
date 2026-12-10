@@ -1,0 +1,17 @@
+{
+  "description": "Oversized payload: one sample 1 byte above 1 MiB, where the sizing table says the audit drops the payload bytes (docs/design/pubsub-best-practices.md section 5).",
+  "payload_spec": {
+    "kind": "bytes",
+    "size_bytes": 1048577,
+    "content": "random"
+  },
+  "cadence_spec": {
+    "kind": "oneshot"
+  },
+  "checks": [
+    "no_silent_drop",
+    "no_starvation",
+    "storage_bounded",
+    "fabric_up"
+  ]
+}

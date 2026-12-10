@@ -11,6 +11,11 @@ name: chaos-nightly
 # its results and convergence times to the job summary and uploads them. A job
 # fails when a scenario fails in a way partition-harness/chaos-known.tsv does
 # not list for its fault, or when a scenario it was to run has no result.
+# Axis 2 (job fabric): trashgoat, goat's own chaos publisher (goatstuff), run
+# headless against a fabric the job starts (ops/chaos/trashgoat/fabric.sh): one
+# scenario file per scenario under ops/chaos/trashgoat/scenarios/, each checked
+# against its invariants by runner.py; the job fails on a failure that
+# scenarios/known.tsv does not list.
 # CI only: it starts its own containers and never reaches a goatnet.
 
 on:
@@ -25,6 +30,7 @@ on:
       - 'ops/postgres/spock/tests/partition-harness/chaos-summary.sh'
       - 'ops/postgres/spock/tests/partition-harness/chaos-known.tsv'
       - 'ops/postgres/spock/tests/partition-harness/test-chaos-summary.sh'
+      - 'ops/chaos/trashgoat/**'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -93,5 +99,46 @@ jobs:
         with:
           name: chaos-${{ matrix.fault }}-${{ matrix.shard }}
           path: ${{ runner.temp }}/chaos/
+          if-no-files-found: warn
+          retention-days: 30
+
+  fabric:
+    name: chaos (trashgoat fabric scenarios)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # eclipse-zenoh at the router's own version (zenohd 1.10.2).
+      - name: Install eclipse-zenoh and pytest
+        run: python3 -I -m pip install eclipse-zenoh==1.10.2 pytest==9.0.3
+      - name: The runner's checks and scenario files (no containers)
+        run: python3 -m pytest -q ops/chaos/trashgoat/test_runner.py
+      - name: The fabric (router with storage, trashgoat)
+        run: bash ops/chaos/trashgoat/fabric.sh up
+      # The runner's exit status is printed; the summary step decides the job.
+      - name: trashgoat scenarios
+        run: |
+          rc=0
+          python3 ops/chaos/trashgoat/runner.py --out "$RUNNER_TEMP/fabric" || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/fabric/exit"
+          echo "runner exited $rc; the verdict is the next step's"
+      - name: Results to the job summary, and the verdict
+        run: |
+          cat "$RUNNER_TEMP/fabric/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$(cat "$RUNNER_TEMP/fabric/exit")"
+      - name: The fabric's logs
+        if: always()
+        run: bash ops/chaos/trashgoat/fabric.sh logs "$RUNNER_TEMP/fabric"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-fabric
+          path: ${{ runner.temp }}/fabric/
           if-no-files-found: warn
           retention-days: 30

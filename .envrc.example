@@ -1032,6 +1032,15 @@ export EXAMPLE_DECEPTION_SEED=""
 # ops/relay/health/zenoh-fabric-sampler.sh
 export FABRIC_JSON=""
 
+# ops/chaos/trashgoat/fabric.sh
+export FABRIC_PFX=""
+
+# ops/chaos/trashgoat/fabric.sh
+export FABRIC_PORT=""
+
+# ops/chaos/trashgoat/fabric.sh
+export FABRIC_ROUTER_CONFIG=""
+
 # ops/relay/health/zenoh-fabric-sampler.sh
 export FABRIC_STATE=""
 

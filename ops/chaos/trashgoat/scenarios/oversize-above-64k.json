@@ -1,0 +1,17 @@
+{
+  "description": "Oversized payload: one sample 1 byte above 64 KiB, where the sizing table says the audit stops carrying the full payload comfortably (docs/design/pubsub-best-practices.md section 5).",
+  "payload_spec": {
+    "kind": "bytes",
+    "size_bytes": 65537,
+    "content": "random"
+  },
+  "cadence_spec": {
+    "kind": "oneshot"
+  },
+  "checks": [
+    "no_silent_drop",
+    "no_starvation",
+    "storage_bounded",
+    "fabric_up"
+  ]
+}
