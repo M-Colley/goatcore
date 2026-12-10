@@ -25,6 +25,11 @@
 #   POSTGRES_EXPORTER_PASSWORD — password for the 'monitoring' PG role
 #                                (created by the observability Ansible role
 #                                before this stack is brought up)
+#   POSTGRES_EXPORTER_DB_SSL   — the exporter DSN's TLS parameters; unset is
+#                                sslmode=disable. With postgres_exporter_db_tls
+#                                the deployer sets sslmode=verify-full and the
+#                                SVID files in /svid
+#                                (docs/design/validated-encryption-every-hop.md row 5)
 #
 # Ports (all bind localhost-only except node-exporter which must be
 # reachable by the peer over the Netbird mesh):
@@ -186,7 +191,7 @@ services:
       # schema, so each Spock query failed there on every scrape
       # (monitoring/postgres-exporter-queries.yml, "Which database a query
       # runs in").
-      DATA_SOURCE_NAME: "postgresql://monitoring:${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}@postgres-a:5432/netbird?sslmode=disable"
+      DATA_SOURCE_NAME: "postgresql://monitoring:${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}@postgres-a:5432/netbird?${POSTGRES_EXPORTER_DB_SSL:-sslmode=disable}"
       PG_EXPORTER_EXTEND_QUERY_PATH: "/etc/postgres-exporter/queries.yml"
       # Spock replicates several databases (netbird, and kratos and hydra when
       # Ory replicates), each with its own spock schema. The exporter also
@@ -197,10 +202,47 @@ services:
       PG_EXPORTER_INCLUDE_DATABASES: "${POSTGRES_EXPORTER_SPOCK_DATABASES:-netbird}"
     volumes:
       - ./monitoring/postgres-exporter-queries.yml:/etc/postgres-exporter/queries.yml:ro
+      # The `monitoring` SVID, written by postgres-exporter-spiffe-helper below;
+      # read only when POSTGRES_EXPORTER_DB_SSL names the files.
+      - /opt/docker-data/postgres-exporter-svid:/svid:ro
     ports:
       - "127.0.0.1:9187:9187"
     networks:
       - mgmt
+
+  # postgres-exporter's database client certificate from this site's SPIRE
+  # (docs/design/validated-encryption-every-hop.md row 5). Fetches and renews
+  # the `monitoring` X509-SVID from the SPIRE agent's Workload API and writes the
+  # certificate, key (0600) and this site's trust bundle into /opt/docker-data/postgres-exporter-svid,
+  # which postgres-exporter mounts as /svid. The `monitoring` SPIRE entry selects
+  # this service by its compose label. Runs as the exporter image's user
+  # (nobody, 65534), so lib/pq accepts the key as the exporter's own.
+  # Profile-gated: the observability role starts it with postgres_exporter_db_tls;
+  # everywhere else it is inert.
+  postgres-exporter-spiffe-helper:
+    # The goatnet's pinned helper (POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE, written
+    # to .env from fabric_health_spiffe_helper_image when the switch is on).
+    image: ${POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE:-ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9}
+    cap_drop:
+      - ALL
+    container_name: postgres-exporter-spiffe-helper
+    profiles: ["postgres-exporter-tls"]
+    restart: unless-stopped
+    user: "65534:65534"
+    # The Workload API is a Unix socket; the helper needs no network.
+    network_mode: none
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: "${POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY:-64M}"
+        reservations:
+          memory: "${POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION:-16M}"
+    volumes:
+      - /run/spire/sockets:/run/spire/sockets:ro
+      - ./postgres-exporter-spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro
+      - /opt/docker-data/postgres-exporter-svid:/svid
 
 volumes:
   prometheus-data:

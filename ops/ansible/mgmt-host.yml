@@ -680,6 +680,8 @@
                    ['NODE_EXPORTER_MEMORY_RESERVATION', 'mgmt_node_exporter_memory_reservation'],
                    ['POSTGRES_EXPORTER_MEMORY', 'mgmt_postgres_exporter_memory'],
                    ['POSTGRES_EXPORTER_MEMORY_RESERVATION', 'mgmt_postgres_exporter_memory_reservation'],
+                   ['POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY', 'mgmt_postgres_exporter_spiffe_helper_memory'],
+                   ['POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION', 'mgmt_postgres_exporter_spiffe_helper_memory_reservation'],
                    ['POSTGRES_A_SPIFFE_HELPER_MEMORY', 'mgmt_postgres_a_spiffe_helper_memory'],
                    ['POSTGRES_A_SPIFFE_HELPER_MEMORY_RESERVATION', 'mgmt_postgres_a_spiffe_helper_memory_reservation'],
                  ] %}

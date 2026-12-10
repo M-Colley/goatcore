@@ -104,6 +104,10 @@
     pg_monitoring_role: monitoring
 
   pre_tasks:
+    # Variables only: checked before the play changes anything.
+    - name: postgres-exporter's database TLS switch (postgres_exporter_db_tls)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/postgres-exporter-db-tls-assert.yml"
+
     - name: Pre-flight | site_id is a legacy on-mgmt-host obs site
       ansible.builtin.assert:
         that:
@@ -516,6 +520,10 @@
           # from inside the container — derived per-site so it can't bleed.
           GRAFANA_OIDC_HYDRA_HOST=oauth2.{{ site_id }}.{{ site_dns_zone }}:{{ mesh_ip_a }}
           POSTGRES_EXPORTER_PASSWORD={{ postgres_exporter_password }}
+          {% if _pedt_db_tls %}
+          POSTGRES_EXPORTER_DB_SSL={{ _pedt_db_ssl }}
+          POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE={{ _pedt_helper_image }}
+          {% endif %}
           NODE_EXPORTER_LISTEN_ADDR={{ _docker_bridge_gw.stdout | trim }}
           # Blackbox probes mesh-zone names from inside a container, which cannot
           # reach mesh CoreDNS on :5353 — map the portal probe target to
@@ -537,6 +545,8 @@
                ['BLACKBOX_EXPORTER_MEMORY_RESERVATION', 'obs_blackbox_exporter_memory_reservation'],
                ['POSTGRES_EXPORTER_MEMORY', 'obs_postgres_exporter_memory'],
                ['POSTGRES_EXPORTER_MEMORY_RESERVATION', 'obs_postgres_exporter_memory_reservation'],
+               ['POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY', 'obs_postgres_exporter_spiffe_helper_memory'],
+               ['POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION', 'obs_postgres_exporter_spiffe_helper_memory_reservation'],
                ['GRAFANA_MEMORY', 'obs_grafana_memory'],
                ['GRAFANA_MEMORY_RESERVATION', 'obs_grafana_memory_reservation'],
                ['ALERTMANAGER_MEMORY', 'obs_alertmanager_memory'],
@@ -780,6 +790,16 @@
            + (['grafana'] if (grafana_enabled | default(true) | bool) else [])
            + (['node-exporter', 'cadvisor', 'process-exporter', 'blackbox-exporter', 'postgres-exporter']
               if (obs_exporters_enabled | default(true) | bool) else []) }}
+
+    # After .env and the compose file are in place, before the exporter comes up.
+    - name: postgres-exporter's database client certificate (postgres_exporter_db_tls)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/postgres-exporter-db-tls.yml"
+      vars:
+        pedt_on: "{{ _pedt_db_tls and 'postgres-exporter' in _obs_services }}"
+        pedt_compose_dir: "{{ compose_dest_dir }}"
+        pedt_compose_files: [docker-compose.yml]
+        pedt_svid_dir: "/opt/docker-data/{{ obs_prefix }}-postgres-exporter-svid"
+        pedt_helper: "{{ obs_prefix }}-postgres-exporter-spiffe-helper"
 
     - name: docker compose pull (refresh pinned images)
       ansible.builtin.command:

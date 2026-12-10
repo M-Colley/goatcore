@@ -79,6 +79,8 @@
     - { key: NODE_EXPORTER_MEMORY_RESERVATION, var: mgmt_node_exporter_memory_reservation }
     - { key: POSTGRES_EXPORTER_MEMORY, var: mgmt_postgres_exporter_memory }
     - { key: POSTGRES_EXPORTER_MEMORY_RESERVATION, var: mgmt_postgres_exporter_memory_reservation }
+    - { key: POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY, var: mgmt_postgres_exporter_spiffe_helper_memory }
+    - { key: POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION, var: mgmt_postgres_exporter_spiffe_helper_memory_reservation }
     - { key: MGMT_HOST_BOOTSTRAP_IMAGE, var: mgmt_host_bootstrap_image }
     - { key: POSTGRES_A_SPIFFE_HELPER_MEMORY, var: mgmt_postgres_a_spiffe_helper_memory }
     - { key: POSTGRES_A_SPIFFE_HELPER_MEMORY_RESERVATION, var: mgmt_postgres_a_spiffe_helper_memory_reservation }

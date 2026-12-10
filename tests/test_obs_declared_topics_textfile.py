@@ -88,8 +88,12 @@ class EveryImageIsPinned(unittest.TestCase):
     each digest is a multi-platform index)."""
 
     def test_every_image_names_a_digest(self):
+        # An image the deployer sets through .env, ${VAR:-default}, is pinned
+        # when its default is; the deployer refuses a value without a digest
+        # (tasks/postgres-exporter-db-tls-assert.yml).
         unpinned = [f"{n}: {s['image']}" for n, s in {**services(), **services(minio_tls_enabled=True)}.items()
-                    if "image" in s and not re.search(r"@sha256:[0-9a-f]{64}$", s["image"])]
+                    if "image" in s and not re.search(r"@sha256:[0-9a-f]{64}$", s["image"])
+                    and not re.fullmatch(r"\$\{[A-Z0-9_]+:-[^}]+@sha256:[0-9a-f]{64}\}", s["image"])]
         self.assertEqual(unpinned, [])
 
 

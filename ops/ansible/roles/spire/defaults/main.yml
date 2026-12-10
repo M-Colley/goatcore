@@ -273,6 +273,15 @@ spire_registration_entries:
     cn_dns_name: "admit-audit"
     selector: "docker:label:com.docker.compose.service:admit-audit-spiffe-helper"
     x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
+  # postgres-exporter's database identity: with postgres_exporter_db_tls (the
+  # observability role and obs.yml), postgres-a's `cert map=spiffe` line and the
+  # `spiffe` map in pg_ident.conf give this CN the monitoring login. One entry
+  # for both deployers: each names its helper service
+  # postgres-exporter-spiffe-helper. Inert until one of them starts it.
+  - spiffe_id: "monitoring"
+    cn_dns_name: "monitoring"
+    selector: "docker:label:com.docker.compose.service:postgres-exporter-spiffe-helper"
+    x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
   # goat-zenoh-portal's database identity: with portal_db_tls
   # (goat-zenoh-portal-store), postgres-a's `cert map=spiffe` line and the
   # `spiffe` map in pg_ident.conf give this CN the portal's login. Inert until

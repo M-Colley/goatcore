@@ -255,7 +255,7 @@ services:
       # Reuses the 'monitoring' PG role created by obs.yml.
       # Connects to postgres-a (the mgmt-host postgres) over the
       # shared mgmt docker network.
-      DATA_SOURCE_NAME: "postgresql://monitoring:${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}@postgres-a:5432/postgres?sslmode=disable"
+      DATA_SOURCE_NAME: "postgresql://monitoring:${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}@postgres-a:5432/postgres?${POSTGRES_EXPORTER_DB_SSL:-sslmode=disable}"
       # Beside the defaults, the queries in postgres-exporter/queries.yml, run in
       # every database (the Spock counts live in each replicated database's own
       # spock schema). The templates are not databases anyone reads.
@@ -264,10 +264,48 @@ services:
       PG_EXPORTER_EXCLUDE_DATABASES: "template0,template1"
     volumes:
       - ./postgres-exporter/queries.yml:/etc/postgres-exporter/queries.yml:ro
+      # The `monitoring` SVID, written by postgres-exporter-spiffe-helper below;
+      # read only when POSTGRES_EXPORTER_DB_SSL names the files.
+      - /opt/docker-data/${OBS_PREFIX:?set OBS_PREFIX in .env}-postgres-exporter-svid:/svid:ro
     ports:
       - "127.0.0.1:9187:9187"
     networks:
       - mgmt
+
+  # postgres-exporter's database client certificate from this site's SPIRE
+  # (docs/design/validated-encryption-every-hop.md row 5). Fetches and renews
+  # the `monitoring` X509-SVID from the SPIRE agent's Workload API and writes the
+  # certificate, key (0600) and this site's trust bundle into
+  # /opt/docker-data/<OBS_PREFIX>-postgres-exporter-svid,
+  # which postgres-exporter mounts as /svid. The `monitoring` SPIRE entry selects
+  # this service by its compose label. Runs as the exporter image's user
+  # (nobody, 65534), so lib/pq accepts the key as the exporter's own.
+  # Profile-gated: obs.yml starts it with postgres_exporter_db_tls;
+  # everywhere else it is inert.
+  postgres-exporter-spiffe-helper:
+    # The goatnet's pinned helper (POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE, written
+    # to .env from fabric_health_spiffe_helper_image when the switch is on).
+    image: ${POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE:-ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9}
+    cap_drop:
+      - ALL
+    container_name: ${OBS_PREFIX:?set OBS_PREFIX in .env}-postgres-exporter-spiffe-helper
+    profiles: ["postgres-exporter-tls"]
+    restart: unless-stopped
+    user: "65534:65534"
+    # The Workload API is a Unix socket; the helper needs no network.
+    network_mode: none
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: "${POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY:-64M}"
+        reservations:
+          memory: "${POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION:-16M}"
+    volumes:
+      - /run/spire/sockets:/run/spire/sockets:ro
+      - ./postgres-exporter-spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro
+      - /opt/docker-data/${OBS_PREFIX:?set OBS_PREFIX in .env}-postgres-exporter-svid:/svid
 
   grafana:
     image: grafana/grafana:11.3.0@sha256:a0f881232a6fb71a0554a47d0fe2203b6888fe77f4cefb7ea62bed7eb54e13c3

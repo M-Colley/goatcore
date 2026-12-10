@@ -18,6 +18,10 @@
 #   postgres_superuser_password  — to bootstrap the monitoring role
 #   postgres_exporter_password   — password the new role will be given
 
+# Variables only: checked before the role changes anything.
+- name: postgres-exporter's database TLS switch (postgres_exporter_db_tls)
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-exporter-db-tls-assert.yml"
+
 - name: Prepare public storage trust directory
   ansible.builtin.file:
     path: "{{ minio_client_ca_path | default('/etc/goat/storage-ca/ca.crt') | dirname }}"
@@ -297,6 +301,10 @@
       PEER_SIGNAL_METRICS_TARGET={{ peer_signal_metrics_target }}
       POSTGRES_EXPORTER_PASSWORD={{ postgres_exporter_password }}
       POSTGRES_EXPORTER_SPOCK_DATABASES={{ pg_monitoring_spock_databases | join(',') }}
+      {% if _pedt_db_tls %}
+      POSTGRES_EXPORTER_DB_SSL={{ _pedt_db_ssl }}
+      POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE={{ _pedt_helper_image }}
+      {% endif %}
     mode: "0600"
     create: false
 
@@ -337,15 +345,28 @@
     path: "{{ compose_dir }}/docker-compose.acme.yml"
   register: _obs_acme_overlay
 
+- name: The compose files this role names (an explicit -f set overrides COMPOSE_FILE)
+  ansible.builtin.set_fact:
+    _obs_compose_files: >-
+      {{ ['docker-compose.yml']
+         + (['docker-compose.phase2.yml'] if phase2 | bool else [])
+         + (['docker-compose.acme.yml'] if _obs_acme_overlay.stat.exists else [])
+         + ['docker-compose.obs.yml']
+         + (['docker-compose.minio-tls.yml'] if minio_tls_enabled | default(false) | bool else []) }}
+
+- name: postgres-exporter's database client certificate (postgres_exporter_db_tls)
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-exporter-db-tls.yml"
+  vars:
+    pedt_on: "{{ _pedt_db_tls and 'postgres-exporter' in _obs_overlay_services }}"
+    pedt_compose_dir: "{{ compose_dir }}"
+    pedt_compose_files: "{{ _obs_compose_files }}"
+    pedt_svid_dir: /opt/docker-data/postgres-exporter-svid
+    pedt_helper: postgres-exporter-spiffe-helper
+
 - name: docker compose up -d with observability overlay (overlay-aware, service-scoped)
   ansible.builtin.command:
     cmd: >-
-      docker compose
-      -f docker-compose.yml
-      {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
-      {% if _obs_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
-      -f docker-compose.obs.yml
-      {% if minio_tls_enabled | default(false) | bool %}-f docker-compose.minio-tls.yml{% endif %}
+      docker compose -f {{ _obs_compose_files | join(' -f ') }}
       up -d {{ _obs_overlay_services | join(' ') }}
     chdir: "{{ compose_dir }}"
   changed_when: true

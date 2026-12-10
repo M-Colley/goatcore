@@ -3010,10 +3010,22 @@ export POSTGRES_A_SPIFFE_HELPER_MEMORY_RESERVATION=""
 export POSTGRES_A_SVID_DIR=""
 
 # ops/compose/goat-obs/docker-compose.yml, ops/compose/mgmt-host/docker-compose.obs.yml
+export POSTGRES_EXPORTER_DB_SSL=""
+
+# ops/compose/goat-obs/docker-compose.yml, ops/compose/mgmt-host/docker-compose.obs.yml
 export POSTGRES_EXPORTER_MEMORY=""
 
 # ops/compose/goat-obs/docker-compose.yml, ops/compose/mgmt-host/docker-compose.obs.yml
 export POSTGRES_EXPORTER_MEMORY_RESERVATION=""
+
+# ops/compose/goat-obs/docker-compose.yml, ops/compose/mgmt-host/docker-compose.obs.yml
+export POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE=""
+
+# ops/compose/goat-obs/docker-compose.yml, ops/compose/mgmt-host/docker-compose.obs.yml
+export POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY=""
+
+# ops/compose/goat-obs/docker-compose.yml, ops/compose/mgmt-host/docker-compose.obs.yml
+export POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION=""
 
 # ops/compose/mgmt-host/docker-compose.obs.yml
 export POSTGRES_EXPORTER_SPOCK_DATABASES=""
