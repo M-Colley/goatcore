@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (prototype built + wire-proven 2026-07-12; adoption gated on the trigger conditions below) |
+| Status | Proposed (prototype built and measured on the wire 2026-07-12; adoption gated on the trigger conditions below; the Rosenpass path its context and decision 3 rely on (ADR 0602) is superseded by ADR 1303, NetBird's ML-KEM-1024 pre-shared key for the mesh) |
 | Date | 2026-07-12 |
 | Repo scope | goat core |
 | Related | [`0602-rosenpass-hybrid-rekey.md`](0602-rosenpass-hybrid-rekey.md), [`0601-fips-pqc-boundary-node.md`](0601-fips-pqc-boundary-node.md), [`0603-ml-kem-at-boundary.md`](0603-ml-kem-at-boundary.md), [`0858-zenoh-image-upstream-pivot.md`](0858-zenoh-image-upstream-pivot.md), F-247, [`../design/zenoh-pqc-tls.md`](../design/zenoh-pqc-tls.md) |

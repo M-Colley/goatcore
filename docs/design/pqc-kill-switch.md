@@ -5,12 +5,14 @@ basis: M-088 (PQ costs ~1.2 KB
 extra per handshake; larger flights retransmit more under loss) +
 M-081 (PQ
 loss-sensitivity is tail-only). Relates to [ADR 1079](../adr/1079-zenoh-pqc-hybrid-tls.md)
-(zenoh PQ triggers/rollback) and [ADR 0602](../adr/0602-rosenpass-hybrid-rekey.md) (Rosenpass).
+(zenoh PQ triggers/rollback) and [ADR 1303](../adr/1303-the-mesh-takes-netbirds-hybrid-ml-kem-key-after-an-upgrade-and-a-50-peer-load-test.md) (the mesh's ML-KEM pre-shared key, which supersedes the Rosenpass of ADR 0602).
 
 ## The requirement
 
-Post-quantum key exchange is on by default at two independent layers — the Zenoh
-transport (X25519MLKEM768) and the NetBird underlay (rosenpass PSK). Its cost is
+Post-quantum key exchange has two independent layers — the Zenoh transport
+(X25519MLKEM768, on by default) and the NetBird underlay (NetBird's hybrid
+X25519 + ML-KEM-1024 pre-shared key, ADR 1303, off until a goatnet turns it on;
+Rosenpass is off on every goatnet and retired). Its cost is
 sustainable in moderate-to-good conditions, but the larger PQ handshake can become
 **the failure factor** on a severely degraded link where classical would still
 complete. The fabric must be able to **fall back to classical, at either or both
@@ -23,7 +25,7 @@ re-enrollment, and without breaking mixed fleets.
 |---|---|---|
 | **Zenoh client** (panoscope-core) | `ensure_pq_crypto_provider()` first-installer-wins in the mTLS path (`crates/panoscope-core/src/tls.rs`); kx groups chosen from the runtime pqc-mode signal since Tier 1 (2026-07-17) | **Yes (Tier 1)** — `GOAT_PQC` env / `/var/lib/goat/pqc-mode`, latched per process at first TLS session; long-running surfaces flip on restart. |
 | **Zenoh router** | Ansible image pin (`zenoh_image` → PQ / PQ-FIPS / upstream-ring); `rollback.sh zenoh` | **No runtime switch.** Redeploy granularity. |
-| **NetBird rosenpass** | `--enable-rosenpass` / `--rosenpass-permissive`, per-peer; `rosenpass_enabled` group_var | **Yes** — `goat client pqc on\|off` (self) / `goat admin pqc … --peer\|--fleet` do `netbird down`+`up` in place, no re-enrollment. |
+| **NetBird ML-KEM pre-shared key** | `--enable-pq-mlkem` / `--pq-mlkem-strict`, per-peer, from the `pq_mlkem_enabled` / `pq_mlkem_strict` group_vars every enrollment surface reads (built); a management account floor, off, permissive or strict (designed, not built) | **Designed, not built** — `goat client pqc` and `goat admin pqc` drive ML-KEM under ADR 1303 decision 3; today they drive Rosenpass (`rosenpass_enabled`, off on every goatnet), with the shape described below. Lowering the floor before the client setting is the rollback order (ADR 1303 decision 7). |
 | **Health signal to drive it** | `net` (per-node self-published `ops/net/health/<node>`, hourly) + `mesh` (`ops/mesh/health/<site>`, 20s, hub vantage) | Signals exist (relayed-fallback=amber, staleness, throughput) but **no loss metric**, slow cadence, observation-only. |
 
 Two facts shape the whole design:
@@ -34,7 +36,8 @@ Two facts shape the whole design:
    provider install "stay classical, never broken." So the *fallback path* exists
    and is safe — what's missing is a **runtime lever to choose it** on a
    PQ-capable node.
-2. **Rosenpass already has the lever we want** (`goat client/admin pqc`), including
+2. **The mesh already has the lever we want** (`goat client/admin pqc`, built for
+   Rosenpass and moving to ML-KEM under ADR 1303), including
    the correct semantics: in-place `down`+`up`, per-peer, permissive = graceful
    classical fallback, explicit `--enable-rosenpass=false` to disable. Zenoh should
    copy this shape, not invent a new one.
@@ -43,9 +46,10 @@ Two facts shape the whole design:
 
 ### Tier 0 — what exists (use it now)
 
-- **Rosenpass on-demand:** `goat client pqc off` (this host, no token) and
+- **Mesh on-demand:** `goat client pqc off` (this host, no token) and
   `goat admin pqc off --peer <sel> | --fleet` already flip rosenpass at runtime,
-  per-peer, no re-enrollment. This layer's kill-switch is **done**.
+  per-peer, no re-enrollment. Rosenpass is off on every goatnet; the same
+  commands driving ML-KEM (ADR 1303 decision 3) are designed, not built.
 - **Zenoh coarse lever:** flipping the *router* image to the upstream (ring) build
   transparently pulls every PQ-capable client down to X25519 via negotiation — no
   client change. This is the fleet-wide emergency brake, but at **image-pin
