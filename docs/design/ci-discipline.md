@@ -39,6 +39,7 @@ Every required check and required workflow must report on the queue's commit, or
 | `leak-gate` | `leak-gate.yml` | Scans that entry's own diff and commit messages (merge group base to head) with the scanner from `main`. The queue's commit is fetched as data and never checked out. |
 | `contributor-trust` | `contributor-trust.yml` | Reads the pull request number from the queue's branch name (`gh-readonly-queue/main/pr-<N>-<sha>`) and decides again for that pull request, with the check from `main`. A `security-reviewed` label removed while the pull request is queued still stops it. |
 | `commit-identity` | `commit-identity.yml` | Sets its status on the merge group's head commit. |
+| `review-verdict` | `review-verdict.yml` | Posts success on the merge group's head commit: the queue admits a pull request only when its required statuses passed on its head. Not a required check yet; see "Cross-review verdict". |
 | `no-merge-commits` | `no-merge-commits.yml` | Passes: the pull request's own commits were checked before it was queued. On a pull request it fails when any commit has two or more parents, and names each one: a branch is brought up to date by rebasing onto `main`, never by merging `main` into it. |
 | `dco` | `dco.yml` | Passes: a push to a queued pull request takes it out of the queue, so its commits were decided on the pull request. Not a required check. |
 | every commit is signed and verified | `verified-commits.yml` (organization `.github`) | Passes: GitHub creates and signs the queue's commits. |
@@ -279,6 +280,29 @@ To move another job: give it the canonical `runs-on`, keep S2 to S4, and check t
 ## Where they run
 
 The `ops-ci-guards` job in `ci.yml` runs on every pull request and on every push to `main`. It runs both checks with their `--self-test`, then each guard that judges the tree from a plain checkout. The step runs every guard even after one fails and names each failure.
+
+## Cross-review verdict
+
+A cross-review leaves its verdict on the head it reviewed as the commit status `review-verdict`: `success` for PASS, `failure` for FIX. Because a commit status belongs to one commit, a push after the review makes a new head with no verdict, and the pull request needs a new review before it can merge.
+
+The review step is a manual run of `.github/workflows/review-verdict.yml` on `main`:
+
+```
+gh workflow run review-verdict.yml --ref main -f pr=<n> -f verdict=PASS -f head=<full sha>
+```
+
+Its `verdict` job runs only when the run's ref is `refs/heads/main`, so a dispatch with `--ref <branch>` cannot run a branch's copy of the workflow, the script or the allowlist. It runs `ops/ci/review-verdict.py write`, which reads the pull request, its commits, and every check run and commit status on the named head, and posts with the workflow's token. The writer is the run's actor (`github.actor`), not a name typed into the run. The writer must be on `.github/review-verdict/reviewers.txt` as `main` holds it. The writer must not be the pull request's author or the author of any commit on it; a commit whose author has no GitHub login, or a pull request with more commits than the API lists (250), is refused for the same reason. The status description records the writer: `PASS by <login>`.
+
+It refuses and posts nothing:
+- exit 3: the named head is not the pull request's head, or the pull request is closed;
+- exit 4: a PASS while any check run on the head is not completed with success, neutral or skipped, or any other commit status's newest state is not success (a FIX is posted whatever the checks say);
+- exit 5: the writer is not on the allowlist, or wrote what is under review.
+
+The allowlist ships empty: until the maintainer names the reviewers in it, every verdict is refused. Its `merge-group` job posts success on the merge queue's commit, as `commit-identity` does. Built: the script, its tests (`tests/test_review_verdict.py`), the allowlist file and the workflow. Measured: the script's head and check decisions read against live pull requests, with `--dry-run`. The workflow's own posting runs once the file is on `main`, since GitHub dispatches only a workflow already on the default branch; not yet measured.
+
+A person whose token may write commit statuses can run the script directly; the writer is then the token's own login, under the same rules. A token that lacks that permission gets HTTP 403 from the statuses API; that is why the workflow, with its own `statuses: write`, is the review step.
+
+Requiring the status is a ruleset change, made by an organization admin: add `review-verdict` to the `main-protection` ruleset's required status checks, with GitHub Actions as its only allowed source, so that a status a person posts with their own token does not satisfy it. Designed, not built.
 
 ## Not built
 

@@ -1,0 +1,7 @@
+# The GitHub logins that may write the `review-verdict` commit status, one per
+# line. ops/ci/review-verdict.py reads this file as main holds it: the workflow
+# that posts the status runs only on main. A login on this list still may not
+# post a verdict on a pull request it opened or on a head with a commit it
+# wrote. docs/design/ci-discipline.md, "Cross-review verdict".
+#
+# Empty: until the maintainer names the reviewers here, every verdict is refused.

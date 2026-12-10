@@ -2451,7 +2451,7 @@ export MEMORY_MIB=""
 # ops/federation-e2e/env
 export MERGED=""
 
-# .github/commit-identity/check.py
+# .github/commit-identity/check.py, ops/ci/review-verdict.py
 export MERGE_GROUP_SHA=""
 
 # ops/mesh-info.sh
