@@ -52,8 +52,22 @@ with no result, and a reader of the commit cannot tell that case from a
 commit that was never analyzed. Go, Python and
 JavaScript/TypeScript finish in about three minutes, most of it the Go builds.
 Rust took 11 to 19 minutes under default setup and has a 50 minute limit; the
-others have 30. The workflow is not a required check and runs beside the
-others. `ops/ci/unfiltered-pr-workflows.txt` lists it with this reason.
+others have 30. `ops/ci/unfiltered-pr-workflows.txt` lists it with this reason.
+
+The workflow reports one check, `codeql-result` (**built**, not yet required). It
+runs after `detect` and every `Analyze` job, whatever they did, and fails when any
+of them failed or was cancelled; a job skipped by its `if:` counts as passed, as in
+`ci.yml`'s `ci-result`. The workflow also runs on `merge_group`, where nothing is
+analyzed (`detect` and `Analyze` are skipped: code scanning protects pull
+requests, and the pull request's own run carried the analysis) and
+`codeql-result` passes, so a ruleset that requires the check does not hold the
+queue. Required is **designed**: once `codeql-result` has run green on `main`
+and on three pull requests, a repository administrator adds it as a required
+status check, for pull requests and the merge queue, to ruleset 26675757. Until
+then a failed or cancelled analysis does not stop a merge. Before this check,
+nothing CodeQL ran reported as one check: of the last 200 pull-request runs of
+`codeql.yml` (to 10 Dec 2026), 189 succeeded and 7 were cancelled, and no
+ruleset read any of them.
 
 Built: `.github/codeql/codeql-config.yml` leaves test directories out of the
 analysis (`tests/`, and any `tests/`, `__tests__/` or `testdata/` below the

@@ -6,9 +6,14 @@ name: codeql
 # push to main is analyzed, so every merged commit carries a code-scanning
 # result. Go builds every module; Python, JavaScript, Actions and Rust read source.
 # The separately managed Code Quality scan may also run until disabled by an admin.
+# codeql-result (last job) is the one check a ruleset requires: it fails when an
+# analysis failed or was cancelled. In a merge group nothing is analyzed (code
+# scanning protects pull requests, not the queue) and codeql-result passes, so a
+# ruleset that requires it does not hold the queue. docs/design/codeql-coverage.md.
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   schedule:
@@ -26,6 +31,7 @@ concurrency:
 jobs:
   detect:
     name: select baseline languages
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
@@ -73,7 +79,7 @@ jobs:
   analyze:
     name: Analyze (${{ matrix.language }})
     needs: detect
-    if: ${{ needs.detect.outputs.languages != '[]' }}
+    if: ${{ github.event_name != 'merge_group' && needs.detect.outputs.languages != '[]' }}
     runs-on: ubuntu-24.04
     # Rust is the largest language here and took 11 to 19 minutes under
     # GitHub's default setup; the others take under five.
@@ -127,3 +133,27 @@ jobs:
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           category: "/language:${{ matrix.language }}"
+
+  # One check for the whole analysis, so a ruleset can require it with a single
+  # name. It fails when detect or any Analyze job failed or was cancelled; a job
+  # skipped by its `if:` counts as passed. In a merge group both are skipped and
+  # it passes: the pull request's own run carried the analysis.
+  codeql-result:
+    if: always()
+    needs: [detect, analyze]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every analysis passed or was skipped
+        env:
+          EVENT: ${{ github.event_name }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "event: ${EVENT}; results: ${RESULTS}"
+          if [ "${EVENT}" = merge_group ]; then
+            echo "merge group: no CodeQL analysis runs in the queue; the pull request's run carried it"
+            exit 0
+          fi
+          case " ${RESULTS} " in
+            *" failure "*|*" cancelled "*) echo "::error title=codeql-result::a CodeQL job failed or was cancelled"; exit 1 ;;
+          esac
