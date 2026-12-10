@@ -4715,6 +4715,19 @@ entries:
     read: docs/design/goatbuilder.md
     exit: 2
 
+  - code: GB-366
+    tool: goatbuilder
+    title: goatbuilder could not write its output
+    what: "A verb printed what it has to say (a reference, a report, a confirm code) and the output refused the write: standard output, or the stream the verb prints its report to, is a file on a full disk, a device that takes nothing, or a file that cannot be written. The work before the write is done; what was not written is not on the screen or in the file. A reader that stops early (goatbuilder docs --markdown | head) is not this: the verb ends quietly."
+    causes:
+      - "the disk the output is redirected to is full"
+      - "the output is redirected to a file or device that refuses writes"
+    fixes:
+      - "df -h <the directory the output goes to>   (free space, then run the same command again)"
+      - "run the same command again with the output redirected to a file on another disk"
+    read: docs/design/goatbuilder.md
+    exit: 1
+
   # Printed by ops/scripts/ansible-preflight.sh (goat_unresolved_reference_guard), which every
   # play goatbuilder runs passes through.
   - code: GB-368

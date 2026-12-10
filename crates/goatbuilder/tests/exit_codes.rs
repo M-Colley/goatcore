@@ -202,6 +202,8 @@ fn each_code_exits_by_the_contracts_meaning() {
         ("GB-259", 2),
         ("GB-326", 2),
         ("GB-277", 1),
+        // An output that refuses the write is not the command line's fault.
+        ("GB-366", 1),
     ];
     let got: Vec<(&str, Option<i32>)> = want
         .iter()
@@ -209,4 +211,30 @@ fn each_code_exits_by_the_contracts_meaning() {
         .collect();
     let want: Vec<(&str, Option<i32>)> = want.iter().map(|(c, e)| (*c, Some(*e))).collect();
     assert_eq!(got, want);
+}
+
+/// `goatbuilder docs --markdown` into an output that takes nothing (Linux's
+/// /dev/full answers every write with ENOSPC) prints GB-366 and exits 1.
+#[cfg(target_os = "linux")]
+#[test]
+fn an_output_that_refuses_the_write_is_gb_366() {
+    let home = tempfile::tempdir().unwrap();
+    let full = std::fs::OpenOptions::new()
+        .write(true)
+        .open("/dev/full")
+        .unwrap();
+    let mut c = Command::new(env!("CARGO_BIN_EXE_goatbuilder"));
+    c.env_clear();
+    if let Some(v) = std::env::var_os("PATH") {
+        c.env("PATH", v);
+    }
+    c.env("HOME", home.path());
+    let out = c
+        .args(["docs", "--markdown"])
+        .stdout(full)
+        .output()
+        .unwrap();
+    let err = String::from_utf8_lossy(&out.stderr);
+    assert_eq!(out.status.code(), Some(1), "stderr: {err}");
+    assert!(err.contains("GB-366"), "stderr: {err}");
 }

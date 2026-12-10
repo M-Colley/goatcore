@@ -2186,7 +2186,16 @@ fn main() {
                 Ok(()) => EXIT_OK,
                 Err(e) => {
                     progress::human(&format!("goatbuilder: {e}"));
-                    EXIT_USAGE
+                    let code = e
+                        .downcast_ref::<goat_errors::Coded>()
+                        .map(|c| c.code.clone());
+                    if let Some(c) = &code {
+                        progress::human(&format!("  ({c} — goatbuilder explain {c})"));
+                    }
+                    code.as_deref()
+                        .and_then(goat_errors::explain)
+                        .and_then(|x| x.exit)
+                        .unwrap_or(EXIT_USAGE)
                 }
             };
             std::process::exit(exit);

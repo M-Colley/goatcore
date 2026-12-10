@@ -34,7 +34,9 @@ pub fn run(markdown: bool) -> anyhow::Result<()> {
         if e.kind() == std::io::ErrorKind::BrokenPipe {
             return Ok(());
         }
-        return Err(e.into());
+        return Err(
+            goat_errors::coded("GB-366", format!("could not write the output: {e}")).into(),
+        );
     }
     Ok(())
 }
