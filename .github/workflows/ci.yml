@@ -533,6 +533,8 @@ jobs:
         run: |
           python3 ops/ci/check-joiner-roles-follow-distribution.py --self-test
           python3 ops/ci/check-joiner-roles-follow-distribution.py
+      - name: The merge-queue fail-fast watches exactly ci-result's needs
+        run: python3 ops/ci/ci-fail-fast.py --self-test
       - name: Container memory limits are variables with defaults
         run: |
           bash ops/ci/check-compose-memory-is-variable.sh --self-test
@@ -1187,6 +1189,35 @@ jobs:
   # queue with a single name. It fails when any job above failed or was
   # cancelled; a job skipped by its `if:` counts as passed. A new job joins
   # `needs`. docs/design/ci-discipline.md, "Merge queue".
+  # In a merge group, a job ci-result needs that fails early is otherwise
+  # reported only when ci-result runs, after the slowest need: measured on
+  # 2026-12-10, python-tests failed 2 to 5 min in and ci-result said so 30 min
+  # later, and the queue rebuilt every group behind it then. This job watches
+  # the run and, at the first failure of a need, cancels the run, so ci-result
+  # (if: always()) reports it within about a minute. It watches only
+  # ci-result's needs (ops/ci/ci-fail-fast.py reads them from this file), so it
+  # fails nothing ci-result would pass. Pull requests keep every job's result.
+  fail-fast:
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write  # to cancel this run; the job runs only ops/ci/ci-fail-fast.py
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/workflows/ci.yml
+            ops/ci/ci-fail-fast.py
+          sparse-checkout-cone-mode: false
+      - name: cancel the run at the first failed need of ci-result
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # Installs nothing: the script reads ci.yml as text.
+        run: python3 ops/ci/ci-fail-fast.py
+
   ci-result:
     if: always()
     needs: [changes, rust, go, python-and-ansible, rpi-dracut-tang, python-tests, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards, goat-zenoh-portal-test]

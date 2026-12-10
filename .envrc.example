@@ -834,6 +834,9 @@ export CHECK_ROOT=""
 # ops/scripts/render-doc-pdf.sh, ops/scripts/render-netbird-groups-reference.sh
 export CHROME=""
 
+# ops/ci/ci-fail-fast.py
+export CI_FAIL_FAST_INTERVAL=""
+
 # ops/postgres/spock/ci-image.sh
 export CI_IMAGE_PULL_WAIT=""
 
