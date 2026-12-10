@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+# Has postgres-a reload its certificate, key and trust bundle when
+# postgres-a-spiffe-helper rewrites them (each SVID rotation). Postgres reads
+# them at start and on reload only. Rendered by tasks/postgres-a-tls.yml.
+[Unit]
+Description=Watch postgres-a's SVID files in {{ postgres_tls_svid_dir }}
+
+[Path]
+PathChanged={{ postgres_tls_svid_dir }}/server.crt
+PathChanged={{ postgres_tls_svid_dir }}/server.key
+PathChanged={{ postgres_tls_svid_dir }}/ca.crt
+Unit=postgres-a-tls-reload.service
+
+[Install]
+WantedBy=multi-user.target

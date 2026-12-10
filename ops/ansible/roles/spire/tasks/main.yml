@@ -627,6 +627,10 @@
   loop_control:
     label: "{{ item.spiffe_id }}"
 
+# --- postgres-a's server certificate (design row 5) --------------------------
+- name: spire | add postgres-a's entry on a host that names its certificate
+  ansible.builtin.import_tasks: postgres-entry.yml
+
 # --- Reconcile declarative registration entries (create-if-missing) --------
 # In entries.yml, so tests/test_spire_entry_check_by_parent.py runs them alone.
 - name: spire | reconcile registration entries

@@ -98,6 +98,12 @@ services:
       # stores' own databases (ops/postgres/spock/init/01b-admin-store-databases.sh).
       # Read only on an empty PGDATA, like POSTGRES_INITDB_ARGS.
       GOAT_ADMIN_STORES_SHARED: "${GOAT_ADMIN_STORES_SHARED:-false}"
+      # TLS on the validated OpenSSL FIPS provider (design row 5): off, on or
+      # required, rendered into .env from the host's postgres_tls; empty is off.
+      # The certificate, key and trust bundle are the files the
+      # postgres-a-spiffe-helper service below writes into /svid.
+      GOAT_PG_TLS: "${GOAT_PG_TLS:-}"
+      GOAT_PG_TLS_DIR: /svid
     ports:
       # Bound to 0.0.0.0 so peer sites reach us via the Netbird mesh
       # interface for Spock logical replication. EC2/Orin SG rules
@@ -128,6 +134,10 @@ services:
       # segment while Postgres kept them all. A host without pgBackRest gets
       # an empty directory that nothing reads.
       - /etc/pgbackrest:/etc/pgbackrest:ro
+      # postgres-a's own SVID: server.crt, server.key and ca.crt, written by
+      # postgres-a-spiffe-helper. Read only when GOAT_PG_TLS is on or required;
+      # a host with TLS off gets an empty directory that nothing reads.
+      - ${POSTGRES_A_SVID_DIR:-/opt/docker-data/postgres-a-svid}:/svid:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
@@ -135,6 +145,39 @@ services:
       retries: 10
     networks:
       - mgmt
+
+  # postgres-a's server certificate from this site's SPIRE (design row 5).
+  # Fetches and renews postgres-a's X509-SVID from the SPIRE agent's Workload
+  # API and writes server.crt, server.key (0600) and ca.crt (this site's trust
+  # bundle only) into /opt/docker-data/postgres-a-svid, which postgres-a
+  # mounts as /svid. The SPIRE registration entry for postgres-a selects this
+  # service by its compose label and carries the names clients dial: the
+  # host's postgres_tls_name first, then postgres-a. Runs as the image's
+  # postgres user (26:1000), so the key it writes is owned by the server that
+  # reads it. Profile-gated: tasks/postgres-a-tls.yml starts it on a host whose
+  # postgres_tls is on or required; everywhere else it is inert.
+  postgres-a-spiffe-helper:
+    image: ${POSTGRES_A_SPIFFE_HELPER_IMAGE:-ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9}
+    cap_drop:
+      - ALL
+    container_name: postgres-a-spiffe-helper
+    profiles: ["postgres-tls"]
+    restart: unless-stopped
+    user: "26:1000"
+    # The Workload API is a Unix socket; the helper needs no network.
+    network_mode: none
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: "${POSTGRES_A_SPIFFE_HELPER_MEMORY:-64M}"
+        reservations:
+          memory: "${POSTGRES_A_SPIFFE_HELPER_MEMORY_RESERVATION:-16M}"
+    volumes:
+      - /run/spire/sockets:/run/spire/sockets:ro
+      - ./postgres-a-spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro
+      - ${POSTGRES_A_SVID_DIR:-/opt/docker-data/postgres-a-svid}:/svid
 
   signal-a:
     # This file carries no image reference for signal-a. SIGNAL_SERVER_IMAGE

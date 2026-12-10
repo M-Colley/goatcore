@@ -482,6 +482,11 @@
               same value, in group_vars.
             quiet: true
 
+        # postgres-a's TLS (design row 5, tasks/postgres-a-tls.yml). Refused
+        # before .env is written, so a wrong value recreates nothing.
+        - name: Assert postgres_tls is off, on or required, and names its certificate
+          ansible.builtin.import_tasks: tasks/postgres-tls-assert.yml
+
         - name: Render this play's .env keys
           # F-471 -- this task renders POSTGRES_SUPERUSER_PASSWORD,
           # SIGNAL_FEDERATION_TOKEN and CLOUDFLARE_DNS_API_TOKEN (or, on an
@@ -633,6 +638,16 @@
               {% if _pg_args | length > 0 %}
               POSTGRES_A_MEMORY_ARGS={{ _pg_args }}
               {% endif %}
+              {# postgres-a's TLS: off, on or required; empty is off. Always   #}
+              {# rendered, so unsetting postgres_tls turns TLS off again.      #}
+              {# tasks/mgmt-host-ceilings-env.yml writes the same key.         #}
+              GOAT_PG_TLS={{ postgres_tls | default('', true) }}
+              {# The host directory postgres-a and its helper mount as /svid; #}
+              {# tasks/postgres-a-tls.yml writes and watches the same one.     #}
+              POSTGRES_A_SVID_DIR={{ postgres_tls_svid_dir | default('/opt/docker-data/postgres-a-svid', true) }}
+              {% if postgres_a_spiffe_helper_image | default(fabric_health_spiffe_helper_image | default(''), true) | length > 0 %}
+              POSTGRES_A_SPIFFE_HELPER_IMAGE={{ postgres_a_spiffe_helper_image | default(fabric_health_spiffe_helper_image, true) }}
+              {% endif %}
               {# Every other container memory limit and reservation of the mgmt-host #}
               {# compose files. Unset -> the compose file's default, today's value. #}
               {# The same list is in tasks/mgmt-host-ceilings-env.yml;              #}
@@ -663,6 +678,8 @@
                    ['NODE_EXPORTER_MEMORY_RESERVATION', 'mgmt_node_exporter_memory_reservation'],
                    ['POSTGRES_EXPORTER_MEMORY', 'mgmt_postgres_exporter_memory'],
                    ['POSTGRES_EXPORTER_MEMORY_RESERVATION', 'mgmt_postgres_exporter_memory_reservation'],
+                   ['POSTGRES_A_SPIFFE_HELPER_MEMORY', 'mgmt_postgres_a_spiffe_helper_memory'],
+                   ['POSTGRES_A_SPIFFE_HELPER_MEMORY_RESERVATION', 'mgmt_postgres_a_spiffe_helper_memory_reservation'],
                  ] %}
               {% if lookup('vars', _v, default='') | string | length > 0 %}
               {{ _k }}={{ lookup('vars', _v) }}
@@ -746,6 +763,11 @@
             dest: "{{ compose_dir }}/.env"
             mode: "0600"
             content: "{{ _mgmt_env_existing | dotenv_merge(_mgmt_env_rendered) }}"
+
+        # Before postgres-a is brought up below: on a host whose postgres_tls is
+        # on or required, the helper writes postgres-a's certificate first.
+        - name: postgres-a's server certificate (postgres_tls)
+          ansible.builtin.include_tasks: tasks/postgres-a-tls.yml
 
         - name: Render federation-proxy haproxy.cfg
           when: signal_federation_proxy_enabled | default(false) | bool

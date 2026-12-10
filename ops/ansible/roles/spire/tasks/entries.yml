@@ -33,28 +33,22 @@
 
 - name: spire | create missing registration entries (CN-bearing via dns_name)
   # SPIRE 1.11 flag is `-dns` (not `-dnsName`); the FIRST -dns becomes the SVID
-  # Subject CN — which is how the CN-only Zenoh ACL admits the SVID.
+  # Subject CN — which is how the CN-only Zenoh ACL admits the SVID. An entry's
+  # optional `extra_dns_names` follow it as further -dns flags: more DNS names
+  # in the SVID, the CN unchanged (postgres-a's entry: the names clients dial).
   # -x509SVIDTTL takes integer SECONDS (the server.conf duration-string form
   # like "1h" does NOT apply here — passing a stripped "1" would mint 1-second
   # SVIDs). spire_*_ttl_seconds carries the seconds value.
   ansible.builtin.command:
-    argv:
-      - docker
-      - exec
-      - spire-server
-      - "{{ spire_bin_dir }}/spire-server"
-      - entry
-      - create
-      - -parentID
-      - "spiffe://{{ spire_trust_domain }}/{{ ('agent/' ~ item.item.parent_node) if (item.item.parent_node | default('') | length > 0) else spire_agent_node_path }}"
-      - -spiffeID
-      - "spiffe://{{ spire_trust_domain }}/{{ item.item.spiffe_id }}"
-      - -selector
-      - "{{ item.item.selector }}"
-      - -dns
-      - "{{ item.item.cn_dns_name }}"
-      - -x509SVIDTTL
-      - "{{ item.item.x509_svid_ttl_seconds | default(spire_default_svid_ttl_seconds) }}"
+    argv: >-
+      {{ ['docker', 'exec', 'spire-server', spire_bin_dir ~ '/spire-server', 'entry', 'create',
+          '-parentID',
+          'spiffe://' ~ spire_trust_domain ~ '/' ~ (('agent/' ~ item.item.parent_node) if (item.item.parent_node | default('') | length > 0) else spire_agent_node_path),
+          '-spiffeID', 'spiffe://' ~ spire_trust_domain ~ '/' ~ item.item.spiffe_id,
+          '-selector', item.item.selector,
+          '-dns', item.item.cn_dns_name]
+         + (['-dns'] | product(item.item.extra_dns_names | default([])) | flatten(levels=1) | list)
+         + ['-x509SVIDTTL', (item.item.x509_svid_ttl_seconds | default(spire_default_svid_ttl_seconds) | string)] }}
   loop: "{{ spire_entry_show.results }}"
   loop_control:
     label: "{{ item.item.spiffe_id }}"

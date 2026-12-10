@@ -1,0 +1,25 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# postgres_tls is off, on or required, or unset (off), and on or required names
+# postgres-a's certificate (postgres_tls_name). A string, not a boolean: YAML
+# reads an unquoted on or off as true or false, which would reach .env as
+# GOAT_PG_TLS=True or an empty value and tell the writers apart, so a boolean is
+# refused, with the quoting to use. Imported before anything reads postgres_tls:
+# mgmt-host.yml (before .env), tasks/mgmt-host-ceilings-env.yml and
+# tasks/postgres-a-tls.yml.
+- name: Assert postgres_tls is 'off', 'on' or 'required', and names its certificate
+  ansible.builtin.assert:
+    that:
+      - postgres_tls is not defined or postgres_tls is none or postgres_tls is string
+      - (postgres_tls | default('', true) | string) in ['', 'off', 'on', 'required']
+      - >-
+        (postgres_tls | default('', true) | string) not in ['on', 'required']
+        or (postgres_tls_name | default('', true) | string | length > 0)
+    fail_msg: >-
+      postgres_tls is {{ postgres_tls | default('') | to_json }} on {{ inventory_hostname }}.
+      It is the string 'off' (or unset), 'on' or 'required', quoted in YAML
+      (postgres_tls: 'on'), since an unquoted on or off is read as a boolean.
+      'on' and 'required' also need postgres_tls_name, the name postgres-a's
+      certificate carries first and the name replication peers dial.
+    quiet: true
