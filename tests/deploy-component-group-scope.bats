@@ -268,7 +268,9 @@ PY
     run_deploy map_opt_in --goatnet test_site $g --dry-run
 
     [ "$status" -eq 1 ]
-    [[ "$output" == *"goatnet 'test_site' does not run component 'map_opt_in': it is opt-in, and the goatnet does not list it under opt_in:"* ]]
+    # The line goatbuilder deploy prints for the same refusal (push.rs, GB-003), which
+    # parity-deploy.sh compares.
+    [[ "$output" == *'deploy-component: goatnet "test_site" does not run component "map_opt_in": it is opt-in, and the goatnet does not list it under opt_in:'* ]]
     assert_no_operational_calls
   done
 }

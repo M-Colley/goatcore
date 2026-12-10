@@ -167,24 +167,29 @@ fi
 # --- resolve component + goatnet facts from fleet-pins -------------------------
 J="$("$PY" - "$PINS" "$COMP" "$GOATNET" "$ONLY_GROUP" <<'PY'
 import sys, yaml, json
+# A refusal goes to stdout, which die() in the shell prints after "deploy-component: "
+# (sys.exit(<text>) would print it on stderr, unprefixed, and leave die() empty).
+def refuse(text):
+    print(text)
+    sys.exit(1)
 pins = yaml.safe_load(open(sys.argv[1])); comp = (pins.get("components") or {}).get(sys.argv[2])
-if not comp: sys.exit(f"unknown component {sys.argv[2]!r}")
+if not comp: refuse(f"unknown component {sys.argv[2]!r}")
 g = (pins.get("goatnets") or {}).get(sys.argv[3])
-if not g: sys.exit(f"unknown goatnet {sys.argv[3]!r}; known: {sorted(pins.get('goatnets') or {})}")
+if not g: refuse(f"unknown goatnet {sys.argv[3]!r}; known: {sorted(pins.get('goatnets') or {})}")
 deviations = comp.get("deviations") or {}
 absent = {k for k, v in deviations.items() if isinstance(v, dict) and v.get("absent")}
 declared = list(g.get("members") or [])
 # An opt-in component runs only on a goatnet whose row lists it under opt_in:
 # (resolve.py opted_out; push.rs declared).
 if comp.get("opt_in") is True and sys.argv[2] not in (g.get("opt_in") or []):
-    sys.exit(f"goatnet {sys.argv[3]!r} does not run component {sys.argv[2]!r}: it is opt-in, and the goatnet does not list it under opt_in:")
+    refuse(f"goatnet {json.dumps(sys.argv[3])} does not run component {json.dumps(sys.argv[2])}: it is opt-in, and the goatnet does not list it under opt_in:")  # push.rs words it so (GB-003)
 requested = sys.argv[4]
 if requested:
     if requested not in declared:
-        sys.exit(f"--group {requested!r} is not a member of goatnet {sys.argv[3]!r}")
+        refuse(f"--group {requested!r} is not a member of goatnet {sys.argv[3]!r}")
     effective = next((deviations[scope] for scope in (requested, sys.argv[3]) if scope in deviations), {})
     if isinstance(effective, dict) and effective.get("absent"):
-        sys.exit(f"--group {requested!r} does not run component {sys.argv[2]!r} (absent: true)")
+        refuse(f"--group {requested!r} does not run component {sys.argv[2]!r} (absent: true)")
     members, skipped = [requested], []
 else:
     members = [m for m in declared if m not in absent]
