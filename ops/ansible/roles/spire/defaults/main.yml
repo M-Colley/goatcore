@@ -201,6 +201,19 @@ spire_db_user: "spire"
 spire_db_password_env_prefix: "{{ site_id_upper | default(site_id | upper | replace('-', '_')) }}"
 spire_db_password: "{{ lookup('env', spire_db_password_env_prefix ~ '_SPIRE_DB_PASS') }}"
 
+# true: spire-server reaches its datastore over postgres-a's Unix socket (the
+# postgres-a-run volume, docker-compose.spire.yml) with peer authentication, so
+# a cold restart needs no SVID for the database connection (design row 5,
+# tasks/datastore-socket.yml). Needs a postgres-spock image with a passwd entry
+# for spire_container_uid; the role checks it and stops before wiring anything
+# when the entry is missing. false: TCP on the compose network, as before.
+# spire_datastore_connection_string, when set, must name postgres-a or a socket,
+# or carry sslmode=verify-full: a datastore on another host needs TLS.
+spire_datastore_socket: false
+# postgres-a's postgres user in the pinned postgres-spock image: the owner the
+# postgres-a-run volume must have.
+postgres_a_uid: 26
+
 # The node SPIFFE path the single Thor agent attests as (join_token attestor).
 spire_agent_node_path: "agent/{{ inventory_hostname }}"
 

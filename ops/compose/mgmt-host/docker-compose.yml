@@ -138,6 +138,11 @@ services:
       # postgres-a-spiffe-helper. Read only when GOAT_PG_TLS is on or required;
       # a host with TLS off gets an empty directory that nothing reads.
       - ${POSTGRES_A_SVID_DIR:-/opt/docker-data/postgres-a-svid}:/svid:ro
+      # Postgres's Unix socket directory, a named volume so spire-server can
+      # share it (docker-compose.spire.yml) and reach its datastore with no
+      # network hop. A named volume needs no host path, so nothing has to
+      # exist before postgres-a starts, and host logins cannot reach it.
+      - postgres-a-run:/run/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
       interval: 10s
@@ -661,6 +666,7 @@ services:
 volumes:
   pgdata-a:
   management-a-data:
+  postgres-a-run:
 
 networks:
   # No ipam block, on purpose. The mesh-only allowlists admit this network's

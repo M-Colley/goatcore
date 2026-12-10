@@ -1,0 +1,256 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# datastore-socket.yml: where spire-server reaches its datastore
+# (docs/design/validated-encryption-every-hop.md row 5). Runs before
+# server.conf and .env.spire are rendered and before spire-server starts.
+#
+# spire-server and postgres-a share a host. With spire_datastore_socket true
+# the server connects over postgres-a's Unix socket, in the postgres-a-run
+# volume both containers mount, and Postgres authenticates it by its uid (peer):
+# there is no network hop to encrypt, and a cold restart needs no SVID for the
+# database connection (postgres-a's own certificate comes from this server, so
+# a TLS datastore connection could not start until the server had).
+#
+# Before anything is wired this checks that postgres-a mounts postgres-a-run,
+# that the volume is owned by postgres (postgres_a_uid, 26: a volume takes the
+# owner of the first container that mounts it, and a root-owned one stops
+# postgres-a from starting; read on the host, so it is answered either way),
+# that postgres-a's image has a passwd entry for spire-server's uid (peer
+# authentication looks the uid up there), and that the image's own
+# pg_hba.conf has no `local ... trust` rule and starts its `local` rules with
+# `local all all peer map=postgres-a-local`. That file comes back whenever
+# postgres-a is recreated, before any play runs again, so with a trust rule
+# in it every uid in spire-server, which keeps the socket mounted, could log
+# in as any role until the next run; the check reads the file from the image
+# the container runs and from the pinned postgres_spock_image, and the
+# server's loaded rules must start the same way. Then the socket-peer block
+# (tasks/postgres-a-hba.yml) maps spire-server's passwd name to the spire role
+# in pg_ident.conf, so a container on the socket logs in only as the role the
+# map gives its OS user: spire-server as the spire role, and postgres and root
+# as the image's own lines in the map allow.
+#
+# A connection string of the deployment's own (spire_datastore_connection_string)
+# must name postgres-a or a socket, or carry sslmode=verify-full: a datastore on
+# another host needs TLS.
+
+- name: spire datastore | spire_datastore_socket is true or false
+  ansible.builtin.assert:
+    that: spire_datastore_socket is boolean
+    fail_msg: >-
+      {{ inventory_hostname }}: spire_datastore_socket must be true or false,
+      not {{ spire_datastore_socket | to_json }}.
+    quiet: true
+
+# postgres_tls 'required' makes every TCP connection to postgres-a TLS with a
+# client certificate (design row 5). The default TCP datastore connection is
+# sslmode=disable, so postgres-a would refuse SPIRE, the server that issues
+# postgres-a's own certificate. Refused here, before anything is rendered:
+# 'required' needs the socket, or a connection string with sslmode=verify-full.
+- name: spire datastore | postgres_tls required needs the socket or a verify-full connection
+  ansible.builtin.assert:
+    that: >-
+      (postgres_tls | default('', true) | string) != 'required'
+      or spire_datastore_socket
+      or ((spire_datastore_connection_string | default('') | string) is search('(^|[\\s?&])sslmode=verify-full($|[\\s&])'))
+    fail_msg: >-
+      {{ inventory_hostname }}: postgres_tls is 'required', so postgres-a refuses any TCP
+      connection without TLS and a client certificate, and SPIRE's datastore connection
+      is TCP with sslmode=disable. Set spire_datastore_socket true (postgres-a's Unix
+      socket with peer authentication), or a spire_datastore_connection_string with
+      sslmode=verify-full, or keep postgres_tls 'on'. Nothing was changed.
+    quiet: true
+
+- name: spire datastore | a connection string of the deployment's own
+  when: spire_datastore_connection_string is defined
+  vars:
+    _dsn: "{{ spire_datastore_connection_string | string }}"
+    _dsn_host: >-
+      {{ (_dsn | regex_search('(?:^|\s)host=(\S+)', '\1')
+          or _dsn | regex_search('^postgres(?:ql)?://(?:[^@/]*@)?(\[[^\]]*\]|[^:/?]+)', '\1')
+          or ['']) | first }}
+  block:
+    - name: spire datastore | not with spire_datastore_socket
+      ansible.builtin.assert:
+        that: not spire_datastore_socket
+        fail_msg: >-
+          {{ inventory_hostname }}: spire_datastore_socket builds its own
+          connection string; unset spire_datastore_connection_string or set
+          spire_datastore_socket to false.
+        quiet: true
+
+    - name: spire datastore | a datastore on another host needs TLS
+      ansible.builtin.assert:
+        that: >-
+          _dsn_host in ['', 'postgres-a', 'localhost', '127.0.0.1', '[::1]', '::1']
+          or _dsn_host.startswith('/')
+          or _dsn is search('sslmode=verify-full')
+        fail_msg: >-
+          {{ inventory_hostname }}: spire_datastore_connection_string names
+          host {{ _dsn_host }}, which is not postgres-a on this host, and has no
+          sslmode=verify-full. A datastore on another host needs TLS with the
+          server's name checked.
+        quiet: true
+
+- name: spire datastore | postgres-a's socket, shared with spire-server
+  when: spire_datastore_socket
+  block:
+    - name: spire datastore | where postgres-a keeps its socket
+      ansible.builtin.command:
+        argv:
+          - docker
+          - inspect
+          - -f
+          - "{% raw %}{{range .Mounts}}{{if eq .Destination \"/run/postgresql\"}}{{.Type}} {{.Name}}{{end}}{{end}}{% endraw %}"
+          - "{{ postgres_a_container | default('postgres-a') }}"
+      register: _spire_pg_socket_mount
+      changed_when: false
+      check_mode: false
+
+    - name: spire datastore | postgres-a mounts the postgres-a-run volume
+      ansible.builtin.assert:
+        that:
+          - _spire_pg_socket_mount.stdout.split() | length == 2
+          - _spire_pg_socket_mount.stdout.split()[0] == 'volume'
+          - _spire_pg_socket_mount.stdout.split()[1] is search('(^|_)postgres-a-run$')
+        fail_msg: >-
+          {{ inventory_hostname }}: postgres-a does not keep its socket in the
+          postgres-a-run volume (found: {{ _spire_pg_socket_mount.stdout | trim or 'no mount at /run/postgresql' }}).
+          It was started from an older docker-compose.yml; run mgmt-host.yml
+          so postgres-a is recreated, then this role again.
+        quiet: true
+
+    # Read on the host, not through postgres-a: when another container
+    # created the volume, postgres-a cannot start, so it cannot be asked.
+    - name: spire datastore | where the postgres-a-run volume is on the host
+      ansible.builtin.command:
+        argv:
+          - docker
+          - volume
+          - inspect
+          - -f
+          - "{% raw %}{{.Mountpoint}}{% endraw %}"
+          - "{{ _spire_pg_socket_mount.stdout.split()[1] }}"
+      register: _spire_pg_socket_volume
+      changed_when: false
+      check_mode: false
+
+    - name: spire datastore | owner of the volume
+      ansible.builtin.stat:
+        path: "{{ _spire_pg_socket_volume.stdout | trim }}"
+      register: _spire_pg_socket_dir
+
+    - name: spire datastore | the volume is owned by postgres (uid {{ postgres_a_uid }})
+      ansible.builtin.assert:
+        that:
+          - _spire_pg_socket_dir.stat.exists
+          - _spire_pg_socket_dir.stat.uid == (postgres_a_uid | int)
+        fail_msg: >-
+          {{ inventory_hostname }}: the postgres-a-run volume
+          ({{ _spire_pg_socket_volume.stdout | trim }}) is owned by uid
+          {{ _spire_pg_socket_dir.stat.uid | default('none: it does not exist') }}, not
+          {{ postgres_a_uid }}. Another container mounted it before postgres-a
+          did, and postgres-a cannot create its socket there. spire-server was
+          not started with it. Remove the volume while postgres-a and
+          spire-server are stopped, then run mgmt-host.yml.
+        quiet: true
+
+    - name: spire datastore | postgres-a's passwd entry for spire-server's uid
+      ansible.builtin.command:
+        argv: [docker, exec, "{{ postgres_a_container | default('postgres-a') }}", getent, passwd,
+               "{{ spire_container_uid | string }}"]
+      register: _spire_pg_passwd
+      failed_when: false
+      changed_when: false
+      check_mode: false
+
+    - name: spire datastore | postgres-a's image knows spire-server's uid
+      ansible.builtin.assert:
+        that:
+          - _spire_pg_passwd.rc == 0
+          - (_spire_pg_passwd.stdout | trim).split(':') | length >= 3
+          - (_spire_pg_passwd.stdout | trim).split(':')[2] == (spire_container_uid | string)
+        fail_msg: >-
+          {{ inventory_hostname }}: postgres-a's image has no passwd entry for
+          uid {{ spire_container_uid }}, the uid spire-server runs as, so peer
+          authentication cannot name it. spire_datastore_socket needs the
+          postgres-spock image that carries the entry. Nothing was changed.
+        quiet: true
+
+    - name: spire datastore | the image postgres-a runs
+      ansible.builtin.command:
+        argv: [docker, inspect, -f, "{% raw %}{{.Image}}{% endraw %}",
+               "{{ postgres_a_container | default('postgres-a') }}"]
+      register: _spire_pg_image
+      changed_when: false
+      check_mode: false
+
+    - name: spire datastore | pg_hba.conf as the image ships it
+      ansible.builtin.command:
+        argv: [docker, run, --rm, --entrypoint, cat, "{{ item }}", /etc/postgresql/pg_hba.conf]
+      loop: >-
+        {{ [_spire_pg_image.stdout | trim]
+           + ([postgres_spock_image] if postgres_spock_image | default('') | length > 0 else []) }}
+      register: _spire_pg_baseline
+      changed_when: false
+      check_mode: false
+
+    - name: spire datastore | the image's pg_hba.conf gives the socket no trust
+      vars:
+        _local_rules: >-
+          {{ item.stdout_lines | map('regex_replace', '#.*$', '') | map('trim')
+             | select('match', 'local\s') | map('regex_replace', '\s+', ' ') | list }}
+      ansible.builtin.assert:
+        that:
+          - _local_rules | select('search', '(^| )trust( |$)') | list | length == 0
+          - _local_rules[:1] == ['local all all peer map=postgres-a-local']
+        fail_msg: >-
+          {{ inventory_hostname }}: the pg_hba.conf in postgres-a's image
+          {{ item.item }} does not start its local rules with
+          `local all all peer map=postgres-a-local`, or has a local trust rule
+          (its local rules: {{ _local_rules | to_json }}). A recreated
+          postgres-a starts from that file, so every uid in spire-server could
+          log in as any role until the next run. spire_datastore_socket needs
+          the postgres-spock image whose pg_hba.conf has the peer rule in place
+          of `local all all trust`. Nothing was changed.
+        quiet: true
+      loop: "{{ _spire_pg_baseline.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+
+    - name: spire datastore | the first local rule postgres-a has loaded
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - "{{ postgres_a_container | default('postgres-a') }}"
+          - psql
+          - -U
+          - postgres
+          - -XAtc
+          - >-
+            SELECT array_to_string(database, ',') || ' ' || array_to_string(user_name, ',')
+            || ' ' || auth_method || ' ' || coalesce(array_to_string(options, ' '), '')
+            FROM pg_hba_file_rules WHERE type = 'local' AND error IS NULL
+            ORDER BY line_number LIMIT 1
+      register: _spire_pg_live_local
+      changed_when: false
+      check_mode: false
+
+    - name: spire datastore | postgres-a's loaded rules start the socket with the peer rule
+      ansible.builtin.assert:
+        that: (_spire_pg_live_local.stdout | trim) == 'all all peer map=postgres-a-local'
+        fail_msg: >-
+          {{ inventory_hostname }}: postgres-a's first loaded local rule is
+          `{{ _spire_pg_live_local.stdout | trim }}`, not
+          `all all peer map=postgres-a-local`. Its pg_hba.conf has a local
+          rule above the image's peer rule. Nothing was changed.
+        quiet: true
+
+    - name: spire datastore | spire-server's line in pg_ident.conf
+      ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-a-hba.yml"
+      vars:
+        postgres_a_hba_blocks:
+          - name: socket-peer
+            ident_lines:
+              - "postgres-a-local {{ (_spire_pg_passwd.stdout | trim).split(':')[0] }} {{ spire_db_user }}"

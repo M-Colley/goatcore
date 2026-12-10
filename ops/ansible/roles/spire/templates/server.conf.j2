@@ -49,7 +49,12 @@ plugins {
     DataStore "sql" {
         plugin_data {
             database_type     = "{{ spire_datastore_type | default('postgres') }}"
-            connection_string = "{{ spire_datastore_connection_string | default('dbname=' ~ spire_db_name ~ ' user=' ~ spire_db_user ~ ' password=${SPIRE_DB_PASSWORD} host=postgres-a port=5432 sslmode=disable') }}"
+{# spire_datastore_socket: postgres-a's Unix socket with peer authentication, no
+    password (tasks/datastore-socket.yml); otherwise TCP on the compose network. #}
+{% set _spire_dsn_default = ('dbname=' ~ spire_db_name ~ ' user=' ~ spire_db_user ~ ' host=/run/postgresql sslmode=disable')
+      if (spire_datastore_socket | default(false))
+      else ('dbname=' ~ spire_db_name ~ ' user=' ~ spire_db_user ~ ' password=${SPIRE_DB_PASSWORD} host=postgres-a port=5432 sslmode=disable') %}
+            connection_string = "{{ spire_datastore_connection_string | default(_spire_dsn_default) }}"
         }
     }
 

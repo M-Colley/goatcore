@@ -20,6 +20,10 @@ on:
       - 'ops/ansible/roles/revocation-ledger-bootstrap/**'
       # goat's pg_hba and pg_ident blocks (hba-writer, in the revoker's job).
       - 'ops/ansible/files/postgres-a-hba.py'
+      # spire-server's datastore over postgres-a's socket (spire-socket, same job).
+      - 'ops/compose/mgmt-host/docker-compose.spire.yml'
+      - 'ops/ansible/roles/spire/tasks/datastore-socket.yml'
+      - 'ops/ansible/roles/spire/templates/server.conf.j2'
       - 'ops/ansible/roles/ory-narrow-repset/**'
       - 'ops/ansible/roles/spock-mesh-peering/**'
       # Refuses subscriptions with forward_origins set (forward-origins below).
@@ -495,6 +499,13 @@ jobs:
         env:
           IMAGE: postgres-spock:smoke
         run: bash ops/postgres/spock/tests/hba-writer/run.sh
+      # spire-server's datastore over postgres-a's Unix socket: the volume's
+      # owner when spire-server is started first, the socket-peer block's
+      # logins, and spire-server healthy on it (roles/spire/tasks/datastore-socket.yml).
+      - name: spire-server reaches postgres-a over the shared socket, as spire only
+        env:
+          IMAGE: postgres-spock:smoke
+        run: bash ops/postgres/spock/tests/spire-socket/run.sh
 
   exporter-every-database:
     # The mgmt host's postgres-exporter, run as docker-compose.obs.yml runs it,

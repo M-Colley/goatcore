@@ -62,6 +62,11 @@ services:
     volumes:
       - "/opt/spire/config/server.conf:/run/spire/config/server.conf:ro"
       - "/opt/spire/data/server:/opt/spire/data/server"
+      # The datastore over postgres-a's Unix socket when spire_datastore_socket
+      # is true (design row 5): .env.spire then names postgres-a-run, the
+      # volume postgres-a keeps its socket in. Unset, the server gets an empty
+      # volume of its own and reaches postgres-a over TCP as before.
+      - "${SPIRE_DATASTORE_SOCKET_VOLUME:-spire-server-run}:/run/postgresql"
     networks:
       - mgmt
     healthcheck:
@@ -118,6 +123,9 @@ services:
       # Expose the Workload API socket on a host dir for sidecars in other
       # compose projects (fabric-health spiffe-helper) to mount.
       - "/run/spire/sockets:/run/spire/sockets"
+
+volumes:
+  spire-server-run:
 
 networks:
   mgmt:

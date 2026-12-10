@@ -240,6 +240,12 @@
   register: spire_hba
   changed_when: "'spire_hba_changed' in spire_hba.stdout"
 
+# --- Where the server reaches its datastore (design row 5) -----------------
+# Checked, and the socket-peer block written, before server.conf and .env.spire
+# name the socket and before spire-server starts with it.
+- name: spire | the datastore connection
+  ansible.builtin.import_tasks: datastore-socket.yml
+
 # --- The bundle endpoint on the host (ADR 1164 D2) -------------------------
 # Checked and rendered before anything is started, so a refused address is never
 # published. In bundle-endpoint.yml, so tests/test_spire_bundle_endpoint.py runs
@@ -484,6 +490,10 @@
 # Only once the server answers on the file it loaded.
 - name: spire | record the server.conf the running spire-server loaded
   ansible.builtin.import_tasks: server-conf-loaded.yml
+
+# Once spire-server runs without the socket volume.
+- name: spire | the socket-peer block, when the datastore is not on the socket
+  ansible.builtin.import_tasks: datastore-socket-off.yml
 
 - name: spire | export trust-bundle (CA) to host for the router to trust
   # The SPIRE image is distroless — no `sh` inside, so the redirect must run on

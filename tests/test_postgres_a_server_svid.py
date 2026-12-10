@@ -387,6 +387,29 @@ class TlsOff(PlayCase):
         self.assertEqual(self.log.read_text(), "")
 
 
+class RequiredLeavesSpireAWay(PlayCase):
+    """postgres_tls 'required' needs SPIRE's datastore on the socket or on
+    verify-full, refused before .env carries it."""
+
+    def run_assert(self, extra, ok):
+        v = {"postgres_tls": "required", "postgres_tls_name": "pg.zagros-a.mesh", **extra}
+        return self.play(v, f"- ansible.builtin.import_tasks: {ANSIBLE / 'tasks/postgres-tls-assert.yml'}\n", ok=ok)
+
+    def test_required_with_tcp_is_refused_without_spire_enabled(self):
+        # mgmt-host.yml never has spire_enabled (spire-deploy.yml gets it with -e).
+        out = self.run_assert({}, ok=False)
+        self.assertIn("would refuse the SPIRE server", out)
+        self.run_assert({"spire_datastore_connection_string": "dbname=spire host=postgres-a sslmode=disable"}, ok=False)
+
+    def test_the_socket_or_verify_full_or_another_host_pass(self):
+        self.run_assert({"spire_enabled": True, "spire_datastore_socket": True}, ok=True)
+        for dsn in ("dbname=spire host=postgres-a sslmode=verify-full sslrootcert=/x",
+                    "postgres://spire@postgres-a/spire?sslmode=verify-full"):
+            self.run_assert({"spire_enabled": True, "spire_datastore_connection_string": dsn}, ok=True)
+        self.run_assert({"spire_datastore_socket": True}, ok=True)
+        self.run_assert({"postgres_tls": "on"}, ok=True)
+
+
 class EnvWriters(unittest.TestCase):
     def test_both_writers_carry_the_tls_switch_and_the_helper_memory(self):
         play = (ANSIBLE / "mgmt-host.yml").read_text()
