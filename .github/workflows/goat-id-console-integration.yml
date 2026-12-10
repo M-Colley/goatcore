@@ -52,12 +52,11 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Set up Go
-        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        uses: ./.github/actions/setup-go-main-cache
         with:
           # Paths here are repo-root relative regardless of any later
           # working-directory, and this module's go.mod is not at the root.
           go-version-file: ops/goat-id-console/go.mod
-          cache: true
           cache-dependency-path: ops/goat-id-console/go.sum
 
       - name: Start Kratos stack

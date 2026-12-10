@@ -391,7 +391,7 @@ jobs:
           PSQL_SEARCH_PATH_SPOCK_IMAGE: postgres-spock:psql-search-path
         run: python3 ops/ansible/tests/psql-search-path/test_login_owned_database.py
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: 'stable'
           cache-dependency-path: |

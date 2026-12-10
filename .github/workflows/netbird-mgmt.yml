@@ -178,7 +178,7 @@ jobs:
           docker tag "$want" goat-ci/netbird-mgmt:under-test
           echo "tested amd64: $want" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           go-version: '1.26.11'

@@ -79,7 +79,7 @@ jobs:
         working-directory: ops/mgmt-host-bootstrap
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: '1.26.11'
           cache-dependency-path: ops/mgmt-host-bootstrap/go.sum
@@ -105,7 +105,7 @@ jobs:
         working-directory: ops/mgmt-host-bootstrap
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: '1.26.11'
           cache-dependency-path: ops/mgmt-host-bootstrap/go.sum
@@ -274,7 +274,7 @@ jobs:
         working-directory: ops/mgmt-host-bootstrap
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           # The image's toolchain (Dockerfile build stage).
           go-version: '1.26.11'

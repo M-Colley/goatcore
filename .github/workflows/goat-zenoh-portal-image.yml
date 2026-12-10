@@ -139,7 +139,7 @@ jobs:
         working-directory: ops/goat-zenoh-portal
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           # The image's toolchain (Dockerfile build stage).

@@ -2,8 +2,21 @@ name: acl-assertions
 
 # Always report a check. Only start Rust when the declaration, evaluator, or
 # shared Cargo inputs change; an unrelated PR does not need the build.
+# A push to main that changes those inputs, or a run started by hand, runs the
+# tests too. On main the job saves the cargo cache every pull request restores
+# (docs/design/ci-discipline.md, "Actions cache"); a pull request saves none.
 on:
   pull_request:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/ansible/netbird_acl_taxonomy.yml'
+      - 'ops/ansible/netbird_acl_matrix.yml'
+      - 'crates/panoscope-core/**'
+      - 'crates/Cargo.toml'
+      - 'crates/Cargo.lock'
+      - '.github/workflows/acl-assertions.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -29,6 +42,8 @@ jobs:
           changed_files="$RUNNER_TEMP/acl-changed-files"
           git diff --name-only -z HEAD^1 HEAD > "$changed_files"
           run_tests=false
+          # A run started by hand tests whatever changed.
+          if [ "$GITHUB_EVENT_NAME" = workflow_dispatch ]; then run_tests=true; fi
           while IFS= read -r -d '' path; do
             case "$path" in
               ops/ansible/netbird_acl_taxonomy.yml|ops/ansible/netbird_acl_matrix.yml|crates/panoscope-core/*|crates/Cargo.toml|crates/Cargo.lock|.github/workflows/acl-assertions.yml)
@@ -43,9 +58,10 @@ jobs:
         if: steps.changes.outputs.run_tests == 'true'
         uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
 
-      - name: Cache Cargo inputs and build
+      - name: Restore Cargo inputs and build
+        id: cargo-cache
         if: steps.changes.outputs.run_tests == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry/index
@@ -58,3 +74,14 @@ jobs:
         if: steps.changes.outputs.run_tests == 'true'
         working-directory: crates
         run: cargo test -p panoscope-core
+
+      - name: Save Cargo inputs and build (main)
+        if: steps.changes.outputs.run_tests == 'true' && github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            crates/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}

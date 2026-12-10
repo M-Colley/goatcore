@@ -44,8 +44,15 @@ assert "if" not in job
 assert job["steps"][0]["with"]["fetch-depth"] >= 2
 assert job["steps"][1]["shell"] == "bash"
 for step in job["steps"][2:]:
-    assert step["if"] == "steps.changes.outputs.run_tests == 'true'"
-assert job["steps"][-1]["run"] == "cargo test -p panoscope-core"
+    assert step["if"].startswith("steps.changes.outputs.run_tests == 'true'"), step
+assert any(step.get("run") == "cargo test -p panoscope-core" for step in job["steps"])
+# The cargo cache is restored everywhere and saved from main only.
+uses = [step.get("uses", "") for step in job["steps"]]
+assert not any(u.startswith("actions/cache@") for u in uses), uses
+saves = [step for step in job["steps"] if step.get("uses", "").startswith("actions/cache/save@")]
+assert len(saves) == 1 and "github.ref == 'refs/heads/main'" in saves[0]["if"], saves
+assert events["push"]["branches"] == ["main"]
+assert ".github/workflows/acl-assertions.yml" in events["push"]["paths"]
 PY
 
   local path
@@ -58,6 +65,13 @@ PY
     [ "$status" -eq 0 ]
     grep -qx 'run_tests=true' "$GITHUB_OUTPUT"
   done
+}
+
+@test "a run started by hand runs the tests whatever changed" {
+  printf '%s\0' docs/example.md > "$ACL_FIXTURE_PATHS"
+  GITHUB_EVENT_NAME=workflow_dispatch run bash -e -o pipefail "$BATS_TEST_TMPDIR/select-inputs.sh"
+  [ "$status" -eq 0 ]
+  grep -qx 'run_tests=true' "$GITHUB_OUTPUT"
 }
 
 @test "unrelated files leave the ACL check successful without a Rust build" {

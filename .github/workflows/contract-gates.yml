@@ -199,7 +199,7 @@ jobs:
           # The release tags: the test reads the newest goatcore/v<x.y.z>
           # tag reachable from HEAD.
           fetch-depth: 0
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           go-version-file: ops/enrollment/go.mod

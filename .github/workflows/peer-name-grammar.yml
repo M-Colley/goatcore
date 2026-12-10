@@ -49,7 +49,7 @@ jobs:
       - name: Every implementation reproduces the SoT
         run: ./ops/ci/check-peer-name-grammar-sync.sh
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: 'stable'
           cache-dependency-path: ops/goat-zenoh-portal/go.sum

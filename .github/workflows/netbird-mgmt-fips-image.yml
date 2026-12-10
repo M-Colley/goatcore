@@ -61,7 +61,7 @@ jobs:
         run: docker build --target fips -t netbird-mgmt-fips:probe ops/netbird
       - name: Probe the module, the TLS listener and the key-exchange group
         run: bash ops/netbird/tests/fips-probe.sh netbird-mgmt-fips:probe
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         if: matrix.arch == 'amd64'
         with:
           go-version: '1.26.11'

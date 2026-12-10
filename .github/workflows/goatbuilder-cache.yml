@@ -1,4 +1,6 @@
-# goatbuilder-cache — saves the cargo caches goatbuilder-pr.yml restores.
+# goatbuilder-cache — saves the caches goatbuilder-pr.yml's host job restores:
+# its cargo registry and build target, and the released goatbuilder binaries
+# its upgrade test runs.
 #
 # goatbuilder-pr.yml's "check + clippy + test" job restores its registry and
 # build-target caches and never saves them: a save is 1.3 GB, can outlast the
@@ -7,8 +9,9 @@
 # targets on main and saves both caches under the keys that job reads, where
 # every pull request can restore them.
 #
-# The keys name crates/Cargo.lock, and a cache under a key is written once, so
-# this runs when Cargo.lock changes on main, when this file does, or by hand.
+# The cargo keys name crates/Cargo.lock and the binaries' key names their two
+# pin files, and a cache under a key is written once, so this runs when one of
+# those changes on main, when this file does, or by hand.
 
 name: goatbuilder-cache
 
@@ -17,6 +20,8 @@ on:
     branches: [main]
     paths:
       - 'crates/Cargo.lock'
+      - 'crates/goatbuilder/tests/upgrade/releases.sha256'
+      - 'crates/goatbuilder/tests/upgrade/signatures.sha256'
       - '.github/workflows/goatbuilder-cache.yml'
   workflow_dispatch:
 
@@ -67,3 +72,13 @@ jobs:
         run: cargo clippy -p goatbuilder -p goat-federation -p goat-fun -p goat-selfupdate -p goat-pull -p goat-pull-agent --all-targets -- -D warnings
       - name: cargo test --no-run
         run: cargo test -p goatbuilder -p goat-fun -p goat-selfupdate -p goat-federation -p goat-pull -p goat-pull-agent --no-run
+      # The released binaries the upgrade test runs, under the key goatbuilder-pr.yml's
+      # host job restores. fetch.sh downloads only what the directory lacks and refuses
+      # a file whose SHA-256 is not its pin.
+      - name: Cache the released goatbuilder binaries the upgrade test runs
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/goatbuilder-upgrade
+          key: goatbuilder-upgrade-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/goatbuilder/tests/upgrade/releases.sha256', 'crates/goatbuilder/tests/upgrade/signatures.sha256') }}
+      - name: Fetch the released binaries, checked against their pins
+        run: goatbuilder/tests/upgrade/fetch.sh ~/.cache/goatbuilder-upgrade

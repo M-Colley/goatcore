@@ -313,9 +313,10 @@ jobs:
       # this build. The released binaries come from a cache keyed on their pinned
       # checksums; only a cache miss downloads, and fetch.sh refuses a download
       # whose SHA-256 is not the pin. REQUIRED=1: a missing binary fails the job.
-      - name: Cache the released goatbuilder binaries the upgrade test runs
+      # Restored only: goatbuilder-cache.yml saves it from main under this key.
+      - name: Restore the released goatbuilder binaries the upgrade test runs
         if: env.FULL == 'true'
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/goatbuilder-upgrade
           key: goatbuilder-upgrade-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/goatbuilder/tests/upgrade/releases.sha256', 'crates/goatbuilder/tests/upgrade/signatures.sha256') }}
