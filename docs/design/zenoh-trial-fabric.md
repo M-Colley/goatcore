@@ -42,7 +42,7 @@ Out of scope for THIS session (the other session's job):
 
 ## Zenoh deployment shape
 
-Single Zenoh router co-resident with netbird-mgmt + signal-server on one goat-host. Router binds the host's NetBird mesh IP (single interface) per the v1 architectural through-line. Image is upstream `eclipse/zenoh:1.9.0` pinned by content digest per [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (supersedes ADR 0708); the rocksdb storage backend `.so` is downloaded from the matching upstream `zenoh-backend-rocksdb` 1.9.0 release and bind-mounted via the role's host plugin dir (see F-139). Multi-arch (arm64 + amd64).
+Single Zenoh router co-resident with netbird-mgmt + signal-server on one goat-host. The data router listens on its NetBird address and on loopback, per the v1 architectural through-line ([zenoh-data-fabric.md](zenoh-data-fabric.md), "Zenoh inside NetBird"); LAN devices reach it through an octo-pod or a tactical pod. Image is upstream `eclipse/zenoh:1.9.0` pinned by content digest per [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (supersedes ADR 0708); the rocksdb storage backend `.so` is downloaded from the matching upstream `zenoh-backend-rocksdb` 1.9.0 release and bind-mounted via the role's host plugin dir (see F-139). Multi-arch (arm64 + amd64).
 
 Plugins enabled at trial:
 

@@ -228,6 +228,11 @@ pub const ADMIT_TASKS: &[(&str, &str, TaskClass)] = &[
     ),
     (
         "goat-zenoh",
+        "Pre-flight | the data router listens on its NetBird address",
+        TaskClass::Read,
+    ),
+    (
+        "goat-zenoh",
         "Pre-flight | every fabric-wide read grant is a complete, reviewable line",
         TaskClass::Read,
     ),
@@ -869,7 +874,9 @@ fn compose_form(var: &str) -> Option<&'static str> {
             r"[1-9][0-9]{0,12}[bkmgBKMG]?[bB]?"
         }
         "goat_zenoh_rust_log" => r"[A-Za-z][A-Za-z0-9_=,:.-]*",
-        "goat_zenoh_listen_host" | "goat_zenoh_rest_host" => r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}",
+        "goat_zenoh_listen_host" | "goat_zenoh_listen_lan_host" | "goat_zenoh_rest_host" => {
+            r"[0-9]{1,3}(?:\.[0-9]{1,3}){3}"
+        }
         "goat_zenoh_listen_port" | "goat_zenoh_quic_port" | "goat_zenoh_rest_port" => {
             r"[1-9][0-9]{0,4}"
         }
@@ -886,7 +893,7 @@ fn compose_form(var: &str) -> Option<&'static str> {
 /// an image name with a letter in it.
 fn compose_value_ok(var: &str, v: &str) -> bool {
     match var {
-        "goat_zenoh_listen_host" | "goat_zenoh_rest_host" => {
+        "goat_zenoh_listen_host" | "goat_zenoh_listen_lan_host" | "goat_zenoh_rest_host" => {
             v.parse::<std::net::Ipv4Addr>().is_ok()
         }
         "goat_zenoh_listen_port" | "goat_zenoh_quic_port" | "goat_zenoh_rest_port" => {
@@ -5529,6 +5536,13 @@ mod tests {
             "      - \"192.0.2.11:7447:7447\"\n      - \"192.0.2.11:7448:7448/udp\"\n",
         );
         assert_eq!(compose_mounts(&quic).map(|m| m.len()), Ok(4));
+        // The loopback publish and a LAN goatlite's LAN publish pass; a second
+        // fabric port that is not the template's does not.
+        let fabric = "      - \"192.0.2.11:7447:7447\"\n";
+        let more = |extra: &str| c.replace(fabric, &format!("{fabric}{extra}"));
+        let lan = more("      - \"127.0.0.1:7447:7447\"\n      - \"198.51.100.7:7447:7447\"\n");
+        assert_eq!(compose_mounts(&lan).map(|m| m.len()), Ok(4));
+        assert!(compose_mounts(&more("      - \"0.0.0.0:7448:7448\"\n")).is_err());
         let fips = c.replace(
             "      - \"/opt/zagros-zenoh/plugins:/opt/zenoh/plugins:ro\"\n",
             "",
@@ -5553,8 +5567,9 @@ mod tests {
                 _ => 0,
             }
         }
-        // The QUIC port, the plugin folder and GOAT_ZENOH_KX_PQ_ONLY.
-        assert_eq!(optional(&s), 3, "{s:?}");
+        // The loopback and LAN fabric ports, the QUIC port and its LAN
+        // twin, the plugin folder and GOAT_ZENOH_KX_PQ_ONLY.
+        assert_eq!(optional(&s), 6, "{s:?}");
         assert!(compose_template_shape("a: {% for x in y %}\n").is_err());
         assert!(compose_template_shape("a: \"{{ undeclared_var }}\"\n").is_err());
         // A conditional entry is a NAME: "value" with no variable, indented.

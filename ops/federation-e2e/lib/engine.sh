@@ -593,8 +593,9 @@ INI
   cat > "$c/ops/ansible/group_vars/core_router/zenoh.yml" <<YAML
 # The core router of $s (roles/goat-zenoh, zenoh-deploy.yml -e target=core_router -e site_id=$s).
 zenoh_router_image: "$ZENOH_IMAGE"
-# No mesh interface on this host: publish the fabric port on every address of the host.
-zenoh_listen_host_override: "0.0.0.0"
+# No mesh interface on this host: publish the fabric port on the core address the edge and
+# the republisher dial.
+zenoh_listen_host_override: "$(core_ip "$s")"
 # No vendor of this goatnet is seeded; the federation fragment is the only org content.
 zenoh_seed_vendors: []
 YAML

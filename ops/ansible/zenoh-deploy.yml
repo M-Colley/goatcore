@@ -14,9 +14,10 @@
 #
 # Reads goat_zenoh_listen_host + goat_zenoh_rest_host from
 # group_vars/<site>_hosts/vars.yml (or extra-vars). Default is the netbird
-# mesh interface (wt0) IP — per ADR 0844 ("v1: one logical mesh,
-# routers on mgmt-hosts binding mesh IP"). ansible_default_ipv4.address
-# would pick the LAN interface and lock out every mesh-external Zenoh client.
+# mesh interface (wt0) IP, plus loopback — per ADR 0844 ("v1: one logical
+# mesh, routers on mgmt-hosts binding mesh IP"). The router is never
+# published on the LAN address: LAN devices reach the fabric through an
+# octo-pod or a tactical pod, over the mesh.
 #
 # Run:
 #   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES \
@@ -34,19 +35,19 @@
   vars:
     # Bind the host-port-publish target to the netbird mesh interface IP
     # (wt0) — that's what makes mesh peers see the router. ADR 0844
-    # canon. Fall through
-    # to the LAN IP if wt0 is absent for any reason (lab spike, fact
-    # collection failure), then to 0.0.0.0 as last resort. The
-    # container-internal bind stays tcp/0.0.0.0:7447; only the published
-    # host port changes.
+    # canon. Every connection between the goatnet's machines travels inside
+    # a NetBird tunnel, so the address comes from wt0 or the override only; a
+    # host with no wt0 address renders an empty value and the role's
+    # pre-flight stops. The role also listens on 127.0.0.1
+    # (goat_zenoh_listen_loopback).
     # zenoh_listen_host_override (group_vars) wins when set — needed on hosts
-    # where wt0 belongs to a DIFFERENT goatnet than the router being deployed
-    # (wt0 is an uplink to another goatnet and the router binds the LAN IP).
+    # where this goatnet's mesh interface is not wt0 (wt0 is an uplink to
+    # another goatnet), and on a test lab with no mesh. It names one address.
     # A play-level literal here would shadow group_vars
     # (the goatnet-turnkey-standup "no play-var shadows group_vars" gotcha),
     # so the override is threaded explicitly. Unset ⇒ byte-identical wt0
     # derivation.
-    goat_zenoh_listen_host: "{{ zenoh_listen_host_override | default(ansible_facts['wt0']['ipv4']['address'] | default(ansible_default_ipv4.address | default('0.0.0.0'))) }}"
+    goat_zenoh_listen_host: "{{ zenoh_listen_host_override | default(ansible_facts['wt0']['ipv4']['address'] | default('')) }}"
     # REST stays HOST-LOCAL. It's unauthenticated; the portal consumes it via
     # docker DNS (portal_zenoh_rest_url=http://<stack>-router:8000), not via a
     # host port, and every other consumer (this play's health probe, the

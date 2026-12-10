@@ -53,6 +53,28 @@
     quiet: true
   when: goat_zenoh_kx_pq_only | bool
 
+- name: Pre-flight | the data router listens on its NetBird address
+  tags: [zenoh-admit]
+  # Every connection between the goatnet's machines travels inside a NetBird
+  # tunnel. An empty address means the mesh interface had no address in facts.
+  # tests/test_zenoh_router_listens_on_mesh_and_loopback.py evaluates this list.
+  ansible.builtin.assert:
+    that:
+      - goat_zenoh_listen_host | string | length > 0
+      - goat_zenoh_listen_host | string not in ['0.0.0.0', '::', '[::]', '*']
+      - (goat_zenoh_listen_host | string).split('.') | length == 4
+      - goat_zenoh_listen_lan_host | string not in ['0.0.0.0', '::', '[::]', '*']
+      - goat_zenoh_listen_lan_host | string | length == 0 or (goat_zenoh_listen_lan_host | string).split('.') | length == 4
+    fail_msg: >-
+      The router's published address is '{{ goat_zenoh_listen_host }}' (LAN
+      address '{{ goat_zenoh_listen_lan_host }}'). It must be this host's
+      NetBird mesh IPv4 address.
+      An empty value means {{ goat_zenoh_mesh_iface }} had no address when
+      facts were read: enrol the host in the mesh first, or set
+      zenoh_listen_host_override to this goatnet's mesh address. LAN devices
+      reach the fabric through an octo-pod or a tactical pod, over the mesh.
+    quiet: true
+
 - name: Pre-flight | every fabric-wide read grant is a complete, reviewable line
   tags: [zenoh-admit]
   # Fail CLOSED on a malformed entry. `**` is the grant that let one slow

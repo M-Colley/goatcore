@@ -188,14 +188,28 @@ goat_zenoh_rocksdb_backend_sha256_map:
 goat_zenoh_plugin_dir: "/opt/{{ zenoh_stack }}/plugins"
 
 # ---- Network bind ----------------------------------------------------------
-# Router listener — TLS-required by default. The trial design has vendors
-# connect "direct-on-LAN" using the per-vendor cert as the only credential.
-# Bind to the host's LAN IP, not 0.0.0.0 — the router is mesh-aware via
-# NetBird (per the architectural through-line in zenoh-trial-fabric.md
-# §"Zenoh deployment shape") but for a trial it ALSO listens
-# on the underlay LAN.
-goat_zenoh_listen_host: "0.0.0.0"        # operator overrides to LAN IP at deploy
+# Router listener — mTLS-required. Every connection between a goatnet's
+# machines travels inside a NetBird tunnel, so the data router listens on its
+# NetBird address and on loopback. Devices that must connect on the
+# local network do so through an octo-pod or a tactical pod, which reach the
+# router over the mesh (docs/design/zenoh-data-fabric.md, "Zenoh inside NetBird").
+# Containers on the router's Docker network reach it by name
+# (`<zenoh_stack>-router:7447`) and need neither.
+#
+# goat_zenoh_listen_host is the mesh address: the address of
+# goat_zenoh_mesh_iface (below) from facts, or zenoh_listen_host_override where
+# a goatnet names it (a host whose mesh interface is not wt0, a test lab with
+# no mesh). The role's pre-flight requires an IPv4 address here.
+goat_zenoh_listen_host: "{{ zenoh_listen_host_override | default(ansible_facts[goat_zenoh_mesh_iface]['ipv4']['address'] | default('')) }}"
 goat_zenoh_listen_port: 7447
+# Also publish the fabric port on 127.0.0.1, for a client that runs on the
+# router host outside the router's Docker network.
+goat_zenoh_listen_loopback: true
+# One LAN address the router also publishes on. Empty by default; only a LAN
+# goatlite sets it (ops/scripts/goatlite-render.py), because its goat contexts
+# dial the one box on its LAN address (goatlite_host) and a LAN goatlite has no
+# octo-pod or tactical pod in front of it. Any other goatnet leaves it empty.
+goat_zenoh_listen_lan_host: ""
 
 # ---- Router-to-router federation (ADR 0844 topology + ADR 1020 goat↔goat) ----
 # Peer router mesh endpoints this router DIALS, e.g. ["tls/<peer-mesh-ip>:7447"].
@@ -227,15 +241,15 @@ goat_zenoh_rest_host: "127.0.0.1"        # operator overrides to LAN IP for port
 goat_zenoh_rest_port: 8000
 
 # ---- Boot-race healer ------------------------------------------------------
-# When goat_zenoh_listen_host is the netbird mesh IP (the ADR 0844 +
-# F-140 default the zenoh-deploy.yml playbook sets), the router's
+# goat_zenoh_listen_host is the netbird mesh IP (ADR 0844), so the router's
 # host-port publish can't bind at boot until netbird has assigned that IP to
 # the mesh interface. Docker can't simply be ordered after the IP — the
 # netbird daemon enrolls against the netbird-mgmt *container*, so gating
 # docker on the mesh IP would deadlock. Instead the goat-zenoh-mesh-
 # boot.service oneshot runs after docker is up, waits (bounded) for the IP,
 # then `compose up -d`s the router. See mesh-boot.sh.j2 + F-182.
-#   iface   — netbird data-plane device (wt0 on the mgmt-hosts)
+#   iface   — netbird data-plane device (wt0 on the mgmt-hosts); its address
+#             is goat_zenoh_listen_host's default
 #   timeout — bounds the wait so a never-enrolled host still attempts a
 #             start and logs why, rather than hanging the boot unit.
 goat_zenoh_mesh_iface: "wt0"

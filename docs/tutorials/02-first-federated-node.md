@@ -278,10 +278,10 @@ already has it, so add only the joiner's.
    founder names `hostvars['zagros-b-core-1']`.
 
    On a LAN goatlite, each router listens on `goatlite_host`, where your goat
-   contexts dial it. The `zenoh_listen_host_override` line that both sites'
-   `vars.yml` carry from the renderer makes a router listen on every address
-   once it names a peer router here, so the other router's dial to its mesh
-   address arrives too. Keep that line as the renderer wrote it.
+   contexts dial it, and on its mesh address `mesh_ip_a`, where the other
+   router dials it. The `zenoh_listen_host_override` and
+   `goat_zenoh_listen_lan_host` lines that both sites' `vars.yml` carry from
+   the renderer say so. Keep them as the renderer wrote them.
 
    The founder's router takes its entry when it is redeployed, and the
    joiner's mesh address exists only once `join-node` has recorded it in

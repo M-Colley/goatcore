@@ -29,7 +29,7 @@ with a reason recorded in its own configuration.
 | `goat-peering-edge` (IPsec) | `inet goat_peering` (MSS clamp only, when on) | nothing; port narrowing is left to "the host firewall" | is that host firewall |
 | `goat-peering-forwarder` | `inet goat_peering_forwarder` | the forwarder host, completely | out of scope: the forwarder already has its own |
 | `goat-zenoh-edge` | none; binds `goat_zenoh_edge_bind_address`, host network by default | — | admits its port on the tunnel interface only |
-| `goat-zenoh` (core) | none; the router publishes `goat_zenoh_listen_host:goat_zenoh_listen_port` from a container | — | admits the fabric port; holds published container ports to the same rules |
+| `goat-zenoh` (core) | none; the router publishes `goat_zenoh_listen_port` from a container on the mesh address `goat_zenoh_listen_host` and on 127.0.0.1 | — | admits the fabric port; holds published container ports to the same rules |
 | mesh client | its own tables | the mesh ACL | leaves it as it is |
 
 The baseline is one table of its own, `inet goat_host_firewall`. nftables drops a packet that any

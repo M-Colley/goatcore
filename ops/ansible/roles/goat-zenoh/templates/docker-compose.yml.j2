@@ -67,12 +67,23 @@ services:
       # is the only key-exchange group, in and out.
       GOAT_ZENOH_KX_PQ_ONLY: "true"
 {% endif %}
+    # The data router listens on its NetBird address and on loopback
+    # (defaults/main.yml, "Network bind"). A LAN goatlite adds its LAN address.
     ports:
       - "{{ goat_zenoh_listen_host }}:{{ goat_zenoh_listen_port }}:{{ goat_zenoh_listen_port }}"
+{% if goat_zenoh_listen_loopback | bool and goat_zenoh_listen_host != '127.0.0.1' %}
+      - "127.0.0.1:{{ goat_zenoh_listen_port }}:{{ goat_zenoh_listen_port }}"
+{% endif %}
+{% if goat_zenoh_listen_lan_host | length > 0 and goat_zenoh_listen_lan_host != goat_zenoh_listen_host %}
+      - "{{ goat_zenoh_listen_lan_host }}:{{ goat_zenoh_listen_port }}:{{ goat_zenoh_listen_port }}"
+{% endif %}
 {% if goat_zenoh_quic_enabled | bool %}
       # QUIC is UDP — publish the quic/ listen port as /udp on the same host
       # mesh IP. mTLS + ACL are identical to the tls/ link (shared config).
       - "{{ goat_zenoh_listen_host }}:{{ goat_zenoh_quic_port }}:{{ goat_zenoh_quic_port }}/udp"
+{% endif %}
+{% if goat_zenoh_quic_enabled | bool and goat_zenoh_listen_lan_host | length > 0 and goat_zenoh_listen_lan_host != goat_zenoh_listen_host %}
+      - "{{ goat_zenoh_listen_lan_host }}:{{ goat_zenoh_quic_port }}:{{ goat_zenoh_quic_port }}/udp"
 {% endif %}
       # REST plugin — explicit per-IP bind to avoid 0.0.0.0 publish.
       - "{{ goat_zenoh_rest_host }}:{{ goat_zenoh_rest_port }}:{{ goat_zenoh_rest_port }}"

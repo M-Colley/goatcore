@@ -6,7 +6,8 @@ On a LAN goatlite the goat contexts dial the router on `goatlite_host`
 (ops/scripts/create-founder-identity.sh), while a peer site's router dials its
 `mesh_ip_a` (docs/tutorials/02-first-federated-node.md, item 1). A joining site
 starts from a copy of the founder's vars.yml, so it takes the founder's rule for
-the router's published address, `zenoh_listen_host_override`. Bound to
+the router's published addresses: `zenoh_listen_host_override` (the mesh
+address) and `goat_zenoh_listen_lan_host` (goatlite_host). Bound to
 `goatlite_host` alone, the router refuses the founder's dial, and
 `goat-xsite-roundtrip` fails.
 
@@ -47,33 +48,38 @@ def rendered_vars(internet=None):
     return yaml.safe_load(render.vars_yml(render.facts(render.load_config(Path(cfg.name), "fixture"))))
 
 
-def published_address(gv, **hostvars):
-    """What zenoh-deploy.yml publishes the router's port on, for these vars."""
-    expr = gv["zenoh_listen_host_override"]
-    return jinja2.Environment(undefined=jinja2.StrictUndefined).from_string(expr).render(**hostvars)
-
-
-def reaches(published, address):
-    return published in ("0.0.0.0", address)
+def published_addresses(gv, **hostvars):
+    """The addresses zenoh-deploy.yml publishes the router's port on, for these vars."""
+    env = jinja2.Environment(undefined=jinja2.StrictUndefined)
+    out = {env.from_string(gv["zenoh_listen_host_override"]).render(**hostvars)}
+    lan = gv.get("goat_zenoh_listen_lan_host", "")
+    if lan:
+        out.add(env.from_string(lan).render(**hostvars))
+    return out
 
 
 class LanSite(unittest.TestCase):
     gv = rendered_vars()
 
-    def test_a_router_with_no_peer_stays_on_the_lan_address(self):
-        published = published_address(self.gv, goatlite_host=LAN, mesh_ip_a=LAN, goat_zenoh_connect_endpoints=[])
-        self.assertEqual(published, LAN)
+    def test_a_router_with_no_mesh_address_yet_stays_on_the_lan_address(self):
+        published = published_addresses(self.gv, goatlite_host=LAN, mesh_ip_a=LAN, goat_zenoh_connect_endpoints=[])
+        self.assertEqual(published, {LAN})
 
     def test_a_router_that_peers_is_reached_on_its_mesh_address_and_its_lan_address(self):
-        published = published_address(self.gv, goatlite_host=LAN, mesh_ip_a=MESH, goat_zenoh_connect_endpoints=PEER)
-        self.assertTrue(reaches(published, MESH), f"a peer router dials {MESH}; the router publishes on {published}")
-        self.assertTrue(reaches(published, LAN), f"goat contexts dial {LAN}; the router publishes on {published}")
+        published = published_addresses(self.gv, goatlite_host=LAN, mesh_ip_a=MESH, goat_zenoh_connect_endpoints=PEER)
+        self.assertEqual(published, {MESH, LAN})
+
+    def test_it_publishes_only_its_mesh_and_lan_addresses(self):
+        for mesh in (LAN, MESH):
+            self.assertNotIn("0.0.0.0", published_addresses(self.gv, goatlite_host=LAN, mesh_ip_a=mesh,
+                                                              goat_zenoh_connect_endpoints=PEER))
 
 
 class InternetSite(unittest.TestCase):
     def test_an_internet_goatlite_keeps_its_mesh_address(self):
         gv = rendered_vars({"zone": "fixture.example.org"})
         self.assertEqual(gv["zenoh_listen_host_override"], "{{ mesh_ip_a }}")
+        self.assertNotIn("goat_zenoh_listen_lan_host", gv)
 
 
 if __name__ == "__main__":
