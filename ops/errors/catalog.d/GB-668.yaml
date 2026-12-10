@@ -1,0 +1,12 @@
+code: GB-668
+tool: goat-pull-agent
+title: the pull agent could not read the intent or its signature
+what: The agent could not read `intent.json` or `intent.json.sig` from its source, so it ran nothing and wrote no status line. The next tick tries again.
+causes:
+- the source directory does not hold a published intent yet
+- the agent cannot read the source
+fixes:
+- publish the signed intent to the agent's source
+- check `source` in the agent's configuration
+read: docs/design/goatbuilder-pull-converger-stages.md
+exit: 1

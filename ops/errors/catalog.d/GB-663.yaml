@@ -1,0 +1,12 @@
+code: GB-663
+tool: goat-pull-agent
+title: a machine refused an intent that names another goatnet than its own
+what: The intent verifies, but its `goatnet` is not the one in the agent's configuration, so the agent ran nothing and wrote a `refused` line. the machine keeps running what it last applied; once a fixed intent is published, the next tick reads it.
+causes:
+- the source the agent reads holds another goatnet's intent
+- the agent's configuration names the wrong goatnet
+fixes:
+- point the agent's `source` at its own goatnet's intent
+- correct `goatnet` in the agent's configuration
+read: docs/design/goatbuilder-pull-converger-stages.md
+exit: 0

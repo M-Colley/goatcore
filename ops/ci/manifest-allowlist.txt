@@ -29,6 +29,8 @@ crates/goat-cli/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fu
 crates/goat-errors/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the error catalog interpreter (ADR 1199)
 crates/goat-federation/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: federation package, plan and acceptance library shared by goat and goatbuilder (ADR 1225)
 crates/goat-fun/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goat CLI extras
+crates/goat-pull-agent/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the pull converger's on-host agent, one tick per timer run (ADR 1109, ADR 1198)
+crates/goat-pull/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the pull converger's acceptance rule and status line, shared by goatbuilder and the on-host agent (ADR 1109, ADR 1198)
 crates/goat-selfupdate/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: release self-update
 crates/goatbuilder/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goatbuilder build, release, deploy and standup tool
 crates/goatbuilder/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz targets for goatbuilder's text readers, outside the workspace, nightly toolchain only (ADR 1314)

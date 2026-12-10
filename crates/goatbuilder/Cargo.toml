@@ -22,6 +22,8 @@ clap_complete = "4"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 goat-errors = { path = "../goat-errors" }
+# The pull converger's contract, shared with the on-host agent (src/pull.rs).
+goat-pull = { path = "../goat-pull" }
 # `federate init|lint|compose|diff|verify|apply`: the six federation verbs, run
 # in process from the library goat federate also runs (src/federate/verbs.rs).
 # Phase 5 also checks each package's signature under the key read aloud.
@@ -76,4 +78,6 @@ time = "0.3"
 # federate/state.rs and federate/rotation.rs: the model-based property tests of the run journal
 # and the key rotation records (ADR 1314 decision 7).
 proptest = "1.5"
+# pull.rs: the on-host agent ticks against the directories `Pull` reads.
+goat-pull-agent = { path = "../goat-pull-agent" }
 

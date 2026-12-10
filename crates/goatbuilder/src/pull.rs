@@ -1,114 +1,46 @@
-//! The pull converger, stage 1 (docs/design/goatbuilder-pull-converger-stages.md).
+//! The pull converger: goatbuilder's half (docs/design/goatbuilder-pull-converger-stages.md).
 //!
-//! Stage 1 is the contract the two halves of pull share, and goatbuilder's half
-//! over it. It builds on ADR 1109 D6 and D7 (Accepted): a machine fetches its
-//! goatnet's IntentV1 and its detached signature under the goatnet's offline
-//! CA, and there is no second signed index.
+//! The contract the two halves of pull share, the acceptance rule and the
+//! status line, is the `goat-pull` crate (ADR 1109 D6 and D7, Accepted): a
+//! machine fetches its goatnet's IntentV1 and its detached signature under the
+//! goatnet's offline CA, and there is no second signed index.
 //!
-//! - [`accept`]: the rule a machine applies to a fetched intent. The signature
-//!   is checked over the raw bytes before anything in the document is read; a
-//!   serial lower than the last one applied is refused, the same serial is
-//!   already applied, and only the machine's own member group's refs are read.
-//! - [`StatusLine`]: the one line a machine writes after each attempt, which
-//!   `read_record` and `observe_on` read back (C7: the machine's own record).
+//! - [`accept`]: `goat_pull::accept` with goatbuilder's signature check,
+//!   [`openssl_verifier`].
 //! - [`Pull`]: goatbuilder's side of the [`Converger`] trait over a directory
 //!   holding the published intent, the CA key the machines hold, and the
 //!   machines' status lines.
 //!
 //! Nothing here reaches a host. `converger::select` does not choose [`Pull`],
-//! and a real-host verb still refuses `converger: pull-agent` with GB-307; the
-//! on-host agent, the registry chain and the selection are later stages.
+//! and a real-host verb still refuses `converger: pull-agent` with GB-307. The
+//! on-host agent is `goat-pull-agent`; the registry chain and the selection
+//! are later stages.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde::Deserialize;
 
 use crate::converger::{Converger, Outcome, Record};
 
-/// The intent format [`accept`] reads (IntentV1).
-const INTENT_FORMAT: &str = "goat-intent-v1";
+pub use goat_pull::{read_status, Accepted, Refusal, StatusLine, Verdict, Verification};
 
-/// The format of a machine's status line.
-pub const STATUS_FORMAT: &str = "goat-pull-status-v1";
-
-/// Why a machine does not apply a fetched intent. The machine keeps running
-/// what it last applied and writes the refusal into its status line.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Refusal {
-    /// The signature does not verify against the CA key the machine holds, or
-    /// could not be checked. Nothing in the document was read.
-    Unverified(String),
-    /// Signed, but not an IntentV1 this rule can read.
-    Malformed(String),
-    /// The intent names another goatnet than the machine's own.
-    OtherGoatnet { intent: String, machine: String },
-    /// The intent does not list the machine's member group.
-    NotAMember { goatnet: String, member: String },
-    /// A serial lower than the last one this machine applied (D6: a revert is
-    /// a new, higher serial, never an older document replayed).
-    Older { serial: u64, last: u64 },
-}
-
-impl std::fmt::Display for Refusal {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match self {
-            Refusal::Unverified(d) => write!(f, "not applied: the signature does not verify ({d})"),
-            Refusal::Malformed(d) => write!(
-                f,
-                "not applied: signed, but not an intent this machine reads ({d})"
-            ),
-            Refusal::OtherGoatnet { intent, machine } => write!(
-                f,
-                "not applied: the intent is goatnet {intent}'s, and this machine is in goatnet {machine}"
-            ),
-            Refusal::NotAMember { goatnet, member } => write!(
-                f,
-                "not applied: goatnet {goatnet}'s intent does not list member group {member}"
-            ),
-            Refusal::Older { serial, last } => write!(
-                f,
-                "not applied: serial {serial} is lower than serial {last}, the last applied"
-            ),
-        }
+/// goatbuilder's signature check for [`goat_pull::accept`]: the `openssl dgst
+/// -verify` call `pins --check` makes.
+pub fn openssl_verifier(raw: &[u8], sig_der: &[u8], spki_pem: &str) -> Verification {
+    let Some(openssl) = crate::pins::find_openssl() else {
+        return Verification::Unavailable("openssl is not on PATH".into());
+    };
+    match crate::pins::openssl_verify(&openssl, "pull-accept", raw, sig_der, spki_pem).1 {
+        Ok(true) => Verification::Verified,
+        Ok(false) => Verification::Failed,
+        Err(e) => Verification::Unavailable(format!("openssl did not run: {e}")),
     }
 }
 
-/// What a verified intent declares for one member group.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Accepted {
-    pub goatnet: String,
-    pub serial: u64,
-    pub content_hash: String,
-    /// Component name to the ref the member group runs. A component absent for
-    /// the member is not in the map.
-    pub components: BTreeMap<String, String>,
-}
-
-/// The outcome of [`accept`]: apply this intent, or it is the one already applied.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Verdict {
-    Apply(Accepted),
-    AlreadyApplied(Accepted),
-}
-
-impl Verdict {
-    pub fn accepted(&self) -> &Accepted {
-        match self {
-            Verdict::Apply(a) | Verdict::AlreadyApplied(a) => a,
-        }
-    }
-}
-
-/// The acceptance rule, in order: (1) the detached signature (`sig_b64`, base64
-/// DER, as `intent-sign` writes `intent.json.sig`) verifies over `raw` against
-/// `spki_pem`, the goatnet CA's public key the machine holds, before the
-/// document is parsed (D7); (2) the document is an IntentV1 with a serial;
-/// (3) it names `goatnet`, the machine's own; (4) it lists `member`; (5) its
-/// serial is not lower than `last`, the serial this machine last applied, and
-/// equal to it is already applied (D6); (6) the refs read are `member`'s alone.
+/// [`goat_pull::accept`] with goatbuilder's [`openssl_verifier`].
 pub fn accept(
     raw: &[u8],
     sig_b64: &str,
@@ -117,182 +49,15 @@ pub fn accept(
     last: Option<u64>,
     member: &str,
 ) -> std::result::Result<Verdict, Refusal> {
-    use base64::Engine;
-    let sig_der = base64::engine::general_purpose::STANDARD
-        .decode(sig_b64.trim())
-        .map_err(|e| Refusal::Unverified(format!("the signature is not base64: {e}")))?;
-    if !spki_pem.contains("-----BEGIN PUBLIC KEY-----") {
-        return Err(Refusal::Unverified(
-            "the CA key carries no PUBLIC KEY block".into(),
-        ));
-    }
-    let openssl = crate::pins::find_openssl().ok_or_else(|| {
-        Refusal::Unverified(
-            "openssl is not on PATH; an intent that cannot be checked is not applied".into(),
-        )
-    })?;
-    match crate::pins::openssl_verify(&openssl, "pull-accept", raw, &sig_der, spki_pem).1 {
-        Ok(true) => {}
-        Ok(false) => {
-            return Err(Refusal::Unverified(
-                "the bytes changed after signing, or another key signed them".into(),
-            ))
-        }
-        Err(e) => return Err(Refusal::Unverified(format!("openssl did not run: {e}"))),
-    }
-
-    let doc: Value =
-        serde_json::from_slice(raw).map_err(|e| Refusal::Malformed(format!("not JSON: {e}")))?;
-    let format = doc.get("format").and_then(Value::as_str).unwrap_or("");
-    if format != INTENT_FORMAT {
-        return Err(Refusal::Malformed(format!(
-            "format is '{format}', not {INTENT_FORMAT}"
-        )));
-    }
-    let goatnet = doc
-        .get("goatnet")
-        .and_then(Value::as_str)
-        .ok_or_else(|| Refusal::Malformed("no goatnet".into()))?
-        .to_string();
-    let serial = doc
-        .get("serial")
-        .and_then(Value::as_u64)
-        .ok_or_else(|| Refusal::Malformed("no serial".into()))?;
-    if goatnet != own_goatnet {
-        return Err(Refusal::OtherGoatnet {
-            intent: goatnet,
-            machine: own_goatnet.to_string(),
-        });
-    }
-    let content_hash = doc
-        .get("content_hash")
-        .and_then(Value::as_str)
-        .unwrap_or("")
-        .to_string();
-    let listed = doc
-        .get("members")
-        .and_then(Value::as_array)
-        .map(|m| m.iter().any(|x| x.as_str() == Some(member)))
-        .unwrap_or(false);
-    if !listed {
-        return Err(Refusal::NotAMember {
-            goatnet,
-            member: member.to_string(),
-        });
-    }
-    if let Some(last) = last {
-        if serial < last {
-            return Err(Refusal::Older { serial, last });
-        }
-    }
-
-    let mut components = BTreeMap::new();
-    for c in doc
-        .get("components")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-    {
-        let Some(name) = c.get("name").and_then(Value::as_str) else {
-            continue;
-        };
-        let cell = c.get("members").and_then(|m| m.get(member));
-        let resolved =
-            cell.and_then(|x| x.get("state")).and_then(Value::as_str) == Some("resolved");
-        if let Some(reference) = cell
-            .and_then(|x| x.get("value"))
-            .and_then(Value::as_str)
-            .filter(|_| resolved)
-        {
-            components.insert(name.to_string(), reference.to_string());
-        }
-    }
-    let a = Accepted {
-        goatnet,
-        serial,
-        content_hash,
-        components,
-    };
-    Ok(if last == Some(serial) {
-        Verdict::AlreadyApplied(a)
-    } else {
-        Verdict::Apply(a)
-    })
-}
-
-/// One line of `status/<env>/<machine>.jsonl`, written by the machine after
-/// each attempt; the newest line is last.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct StatusLine {
-    pub format: String,
-    /// ISO 8601 UTC.
-    pub ts: String,
-    pub goatnet: String,
-    pub member: String,
-    /// The serial of the intent this attempt read.
-    pub serial: u64,
-    #[serde(default)]
-    pub content_hash: String,
-    /// `applied`, `refused` (the acceptance rule said no) or `failed` (accepted,
-    /// and the play did not finish).
-    pub action: String,
-    /// What the machine runs after this attempt, component to ref. Present on
-    /// `applied`; a `refused` or `failed` line leaves the last applied in force.
-    #[serde(default)]
-    pub components: BTreeMap<String, String>,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    pub detail: String,
-}
-
-impl StatusLine {
-    /// The line for an applied intent.
-    pub fn applied(ts: &str, member: &str, a: &Accepted) -> Self {
-        StatusLine {
-            format: STATUS_FORMAT.into(),
-            ts: ts.into(),
-            goatnet: a.goatnet.clone(),
-            member: member.into(),
-            serial: a.serial,
-            content_hash: a.content_hash.clone(),
-            action: "applied".into(),
-            components: a.components.clone(),
-            detail: String::new(),
-        }
-    }
-}
-
-/// Every line of a status file, oldest first. A line that does not parse, or
-/// is not this format, makes the file unreadable (C7: unknown, never done).
-pub fn read_status(path: &Path) -> Result<Vec<StatusLine>> {
-    let text = std::fs::read_to_string(path)
-        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", path.display())))?;
-    let mut lines = Vec::new();
-    for (n, l) in text
-        .lines()
-        .enumerate()
-        .filter(|(_, l)| !l.trim().is_empty())
-    {
-        let s: StatusLine = serde_json::from_str(l).map_err(|e| {
-            goat_errors::coded(
-                "GB-024",
-                format!("{} line {}: record unreadable: {e}", path.display(), n + 1),
-            )
-        })?;
-        if s.format != STATUS_FORMAT {
-            return Err(goat_errors::coded(
-                "GB-024",
-                format!(
-                    "{} line {}: record unreadable: format '{}', not {STATUS_FORMAT}",
-                    path.display(),
-                    n + 1,
-                    s.format
-                ),
-            )
-            .into());
-        }
-        lines.push(s);
-    }
-    Ok(lines)
+    goat_pull::accept(
+        raw,
+        sig_b64,
+        spki_pem,
+        own_goatnet,
+        last,
+        member,
+        &openssl_verifier,
+    )
 }
 
 /// `pull.yaml`: per environment, the CA public key its machines hold and each
@@ -310,7 +75,35 @@ struct EnvLayout {
     /// Relative to the directory.
     ca_key: PathBuf,
     machines: BTreeMap<String, MachineLayout>,
+    /// How long `observe_on` waits for the agents; read once when absent.
+    #[serde(default)]
+    poll: Option<Poll>,
 }
+
+/// The agents' timer, in seconds: `interval` and `jitter` as their
+/// configuration gives them, and `apply`, the time one tick's plays may take.
+/// A machine that has not applied by `interval + jitter + apply` after the
+/// first read is pending.
+#[derive(Debug, Clone, Copy, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Poll {
+    interval: u64,
+    jitter: u64,
+    apply: u64,
+}
+
+impl Poll {
+    fn deadline(&self) -> Duration {
+        Duration::from_secs(
+            self.interval
+                .saturating_add(self.jitter)
+                .saturating_add(self.apply),
+        )
+    }
+}
+
+/// The pause between two reads of the status files while `observe_on` waits.
+const REREAD: Duration = Duration::from_secs(5);
 
 #[derive(Debug, Deserialize)]
 struct MachineLayout {
@@ -320,7 +113,7 @@ struct MachineLayout {
 /// goatbuilder's side of pull over a directory:
 ///
 /// ```text
-/// pull.yaml                         environments: <env>: {goatnet, ca_key, machines: {<m>: {member}}}
+/// pull.yaml                         environments: <env>: {goatnet, ca_key, machines: {<m>: {member}}, poll: {interval, jitter, apply}}
 /// index/<env>/intent.json(.sig)     the published intent, as the machines fetch it
 /// status/<env>/<machine>.jsonl      each machine's status lines
 /// ```
@@ -328,7 +121,8 @@ struct MachineLayout {
 /// `publish` writes nothing: the intent is rendered by `goatbuilder pins` and
 /// signed by `intent-sign`, as today. It checks the published intent as a
 /// machine would ([`accept`]), for every member group of the environment, and
-/// that each member group that runs the component runs the declared ref.
+/// that each member group that runs the component runs the declared ref
+/// ([`Converger::check_publish`], which `deploy --dry-run` also runs).
 pub struct Pull {
     root: PathBuf,
     layout: Layout,
@@ -338,6 +132,8 @@ pub struct Pull {
     /// Per environment and component, the member groups the published intent
     /// runs it on; `observe_on` grades only their machines.
     runs: BTreeMap<(String, String), BTreeSet<String>>,
+    /// Pauses between reads while `observe_on` waits; `thread::sleep` outside tests.
+    wait: Box<dyn FnMut(Duration)>,
 }
 
 impl Pull {
@@ -353,7 +149,16 @@ impl Pull {
             layout,
             published: BTreeMap::new(),
             runs: BTreeMap::new(),
+            wait: Box::new(std::thread::sleep),
         })
+    }
+
+    /// Pause with `wait` instead of sleeping, so a test can tick the agents
+    /// and count the time without waiting it out.
+    #[cfg(test)]
+    fn waiting_with(mut self, wait: impl FnMut(Duration) + 'static) -> Self {
+        self.wait = Box::new(wait);
+        self
     }
 
     fn env(&self, env: &str) -> Result<&EnvLayout> {
@@ -409,6 +214,73 @@ impl Pull {
             .collect()
     }
 
+    /// `publish`'s checks: the serial of the published intent and the member
+    /// groups that run `reference`, or GB-046 when a member group runs another
+    /// ref or none runs the component, GB-383 when the intent cannot be read,
+    /// would be refused, or is older than one published before.
+    fn checked(
+        &self,
+        env: &str,
+        component: &str,
+        reference: &str,
+    ) -> Result<(u64, BTreeSet<String>)> {
+        let (mut serial, mut runs) = (0, BTreeSet::new());
+        for (member, a) in self.per_group(env)? {
+            serial = a.serial;
+            match a.components.get(component) {
+                Some(r) if r == reference => {
+                    runs.insert(member);
+                }
+                Some(r) => {
+                    return Err(goat_errors::coded("GB-046", format!("{component} on {env}: the published intent gives member group {member} {r}, not {reference}; a pull deploy publishes only what the signed intent declares")).into());
+                }
+                None => {}
+            }
+        }
+        if runs.is_empty() {
+            return Err(goat_errors::coded(
+                "GB-046",
+                format!("{component} on {env}: no member group runs it in the published intent"),
+            )
+            .into());
+        }
+        if let Some(&before) = self.published.get(env) {
+            if serial < before {
+                return Err(goat_errors::coded("GB-383", format!("environment {env}: the published intent's serial {serial} is lower than serial {before}, published before")).into());
+            }
+        }
+        Ok((serial, runs))
+    }
+
+    /// One read of each machine's newest status line.
+    fn read_once(
+        &self,
+        env: &str,
+        component: &str,
+        reference: &str,
+        machines: &[String],
+        at: u64,
+    ) -> BTreeMap<String, Outcome> {
+        machines
+            .iter()
+            .map(|machine| {
+                let outcome = match self.newest(env, machine) {
+                    Err(_) => Outcome::Unknown,
+                    Ok(Some(s))
+                        if s.action == "applied"
+                            && s.serial >= at
+                            && s.components.get(component).map(String::as_str)
+                                == Some(reference) =>
+                    {
+                        Outcome::Converged
+                    }
+                    Ok(_) => Outcome::Pending,
+                };
+                (machine.clone(), outcome)
+            })
+            .collect()
+    }
+
     /// The machines of the member groups in `runs`, in name order.
     fn machines_of(&self, env: &str, runs: &BTreeSet<String>) -> Vec<String> {
         self.env(env)
@@ -447,6 +319,10 @@ impl Converger for Pull {
         }
     }
 
+    fn check_publish(&self, env: &str, component: &str, reference: &str) -> Result<()> {
+        self.checked(env, component, reference).map(|_| ())
+    }
+
     fn publish(
         &mut self,
         env: &str,
@@ -454,44 +330,25 @@ impl Converger for Pull {
         reference: &str,
         _actor: &str,
     ) -> Result<u64> {
-        let (mut serial, mut runs) = (0, BTreeSet::new());
-        for (member, a) in self.per_group(env)? {
-            serial = a.serial;
-            match a.components.get(component) {
-                Some(r) if r == reference => {
-                    runs.insert(member);
-                }
-                Some(r) => {
-                    return Err(goat_errors::coded("GB-046", format!("{component} on {env}: the published intent gives member group {member} {r}, not {reference}; a pull deploy publishes only what the signed intent declares")).into());
-                }
-                None => {}
-            }
-        }
-        if runs.is_empty() {
-            return Err(goat_errors::coded(
-                "GB-046",
-                format!("{component} on {env}: no member group runs it in the published intent"),
-            )
-            .into());
-        }
-        if let Some(&before) = self.published.get(env) {
-            if serial < before {
-                return Err(goat_errors::coded("GB-383", format!("environment {env}: the published intent's serial {serial} is lower than serial {before}, published before")).into());
-            }
-        }
+        let (serial, runs) = self.checked(env, component, reference)?;
         self.published.insert(env.to_string(), serial);
         self.runs
             .insert((env.to_string(), component.to_string()), runs);
         Ok(serial)
     }
 
-    /// One read of each machine's newest status line; no play runs. Converged
-    /// when it applied `reference` at the published serial or later; pending
-    /// when it has not reported, or reports an older serial, another ref, or a
-    /// refusal or failure; unknown when its status file cannot be read. Only
-    /// machines of the member groups that run the component are graded (those
-    /// `publish` found, or before a `publish`, [`Converger::machines_for`]); a
-    /// machine whose group does not run it is not observed.
+    /// Each machine's newest status line; no play runs. Converged when it
+    /// applied `reference` at the published serial or later; pending when it
+    /// has not reported, or reports an older serial, another ref, or a refusal
+    /// or failure; unknown when its status file cannot be read. Only machines
+    /// of the member groups that run the component are graded (those `publish`
+    /// found, or before a `publish`, [`Converger::machines_for`]); a machine
+    /// whose group does not run it is not observed.
+    ///
+    /// With `poll` in `pull.yaml`, the files are read again every [`REREAD`]
+    /// until every machine is converged or the pauses add up to the deadline
+    /// (`interval + jitter + apply`); the last read is the answer. Without it,
+    /// they are read once.
     fn observe_on(
         &mut self,
         env: &str,
@@ -505,25 +362,25 @@ impl Converger for Pull {
             Some(runs) => self.machines_of(env, runs),
             None => self.machines_for(env, component),
         };
-        let mut out = BTreeMap::new();
-        for machine in machines
+        let machines: Vec<String> = machines
             .into_iter()
             .filter(|m| only.map(|o| o.contains(m)).unwrap_or(true))
-        {
-            let outcome = match self.newest(env, &machine) {
-                Err(_) => Outcome::Unknown,
-                Ok(Some(s))
-                    if s.action == "applied"
-                        && s.serial >= at
-                        && s.components.get(component).map(String::as_str) == Some(reference) =>
-                {
-                    Outcome::Converged
-                }
-                Ok(_) => Outcome::Pending,
-            };
-            out.insert(machine, outcome);
+            .collect();
+        let deadline = self
+            .env(env)?
+            .poll
+            .map(|p| p.deadline())
+            .unwrap_or_default();
+        let mut waited = Duration::ZERO;
+        loop {
+            let out = self.read_once(env, component, reference, &machines, at);
+            if waited >= deadline || out.values().all(|o| *o == Outcome::Converged) {
+                return Ok(out);
+            }
+            let pause = REREAD.min(deadline - waited);
+            (self.wait)(pause);
+            waited += pause;
         }
-        Ok(out)
     }
 
     /// The machine's newest `applied` line that names the component: what it
@@ -752,23 +609,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_status_line_round_trips_and_a_foreign_line_is_unreadable() {
-        let t = tempfile::tempdir().unwrap();
-        let a = Accepted {
-            goatnet: "dev".into(),
-            serial: 3,
-            content_hash: "sha256:00".into(),
-            components: BTreeMap::from([("portal".into(), NEW.into())]),
-        };
-        let line = StatusLine::applied("2026-12-08T00:00:00Z", "dev_core", &a);
-        let p = t.path().join("m.jsonl");
-        std::fs::write(&p, serde_json::to_string(&line).unwrap() + "\n").unwrap();
-        assert_eq!(read_status(&p).unwrap(), vec![line]);
-        std::fs::write(&p, "{\"format\":\"goat-ledger-v1\",\"ts\":\"x\",\"goatnet\":\"dev\",\"member\":\"m\",\"serial\":1,\"action\":\"applied\"}\n").unwrap();
-        assert!(read_status(&p).is_err());
-    }
-
     /// A pull directory: dev has core1 and core2 (dev_core) and obs1 (dev_obs),
     /// and the published intent is serial 7 with portal at NEW.
     fn world(ca: &Ca) -> tempfile::TempDir {
@@ -807,6 +647,7 @@ mod tests {
                 serial,
                 content_hash: String::new(),
                 components,
+                vars: BTreeMap::new(),
             },
         )
     }
@@ -1012,5 +853,217 @@ mod tests {
             ]
         );
         assert_eq!(d.exit, crate::EXIT_OK, "{:?}", d.checks);
+    }
+
+    /// Declarations giving each named component its ref.
+    struct Declared(BTreeMap<String, String>);
+
+    impl Declarations for Declared {
+        fn environment(&self, _env: &str) -> Result<()> {
+            Ok(())
+        }
+        fn components_on(&self, _env: &str, _only: Option<&str>) -> Vec<String> {
+            self.0.keys().cloned().collect()
+        }
+        fn declared_ref(&self, _env: &str, component: &str) -> Result<String> {
+            Ok(self.0[component].clone())
+        }
+    }
+
+    /// A converger with the trait's default `check_publish`, as the push
+    /// convergers have.
+    struct Accepting;
+
+    impl Converger for Accepting {
+        fn machines(&self, _env: &str) -> Vec<String> {
+            vec!["core1".into()]
+        }
+        fn publish(
+            &mut self,
+            _env: &str,
+            _component: &str,
+            _reference: &str,
+            _actor: &str,
+        ) -> Result<u64> {
+            Ok(1)
+        }
+        fn observe_on(
+            &mut self,
+            _env: &str,
+            _component: &str,
+            _reference: &str,
+            _only: Option<&[String]>,
+        ) -> Result<BTreeMap<String, Outcome>> {
+            Ok(BTreeMap::new())
+        }
+        fn read_record(
+            &self,
+            _env: &str,
+            _machine: &str,
+            _component: &str,
+        ) -> Result<Option<Record>> {
+            Ok(None)
+        }
+    }
+
+    fn request(component: &str, dry_run: bool) -> Converge<'_> {
+        Converge {
+            env: "dev",
+            component: Some(component),
+            group: None,
+            node: None,
+            actor: "tester",
+            dry_run,
+            verify_only: false,
+            frozen: false,
+            ladder: Default::default(),
+        }
+    }
+
+    /// A component no member group runs, and one whose declared ref differs
+    /// from the intent's: the dry run gives a failing row with the code and
+    /// message `publish` refuses with, and exits as the deploy would. A
+    /// converger with the default `check_publish` plans both unchanged.
+    #[test]
+    fn the_dry_run_refuses_what_publish_refuses() {
+        let ca = Ca::new();
+        let t = world(&ca);
+        for (component, declared) in [("netvis", NEW), ("portal", OLD)] {
+            let decl = Declared(BTreeMap::from([(
+                component.to_string(),
+                declared.to_string(),
+            )]));
+            let mut p = Pull::open(t.path()).unwrap();
+            let plan = crate::converger::plan_with(&p, &decl, &request(component, true)).unwrap();
+            let e = p.publish("dev", component, declared, "tester").unwrap_err();
+            let code = e
+                .downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.clone());
+            assert_eq!(code.as_deref(), Some("GB-046"), "{e:#}");
+            assert_eq!(plan.checks.len(), 1, "{:?}", plan.checks);
+            assert!(!plan.checks[0].ok);
+            assert_eq!(plan.checks[0].detail, format!("GB-046: {e:#}"));
+            let deploy_exit = goat_errors::explain("GB-046")
+                .and_then(|x| x.exit)
+                .unwrap_or(crate::EXIT_USAGE);
+            assert_eq!(plan.exit, deploy_exit);
+            assert!(!plan.ok);
+
+            let pushed =
+                crate::converger::plan_with(&Accepting, &decl, &request(component, true)).unwrap();
+            assert!(
+                pushed.ok && pushed.checks[0].detail.starts_with("DRY: would publish"),
+                "{:?}",
+                pushed.checks
+            );
+        }
+    }
+
+    /// The agent's configuration for `machine`, ticking against the pull
+    /// directory: it reads `index/dev`, and its status file is the one `Pull`
+    /// reads for it (stage 3 carries it there; here a link).
+    fn agent(t: &Path, machine: &str) -> goat_pull_agent::agent::Config {
+        let home = t.join("agents").join(machine);
+        for d in ["state", "ansible"] {
+            std::fs::create_dir_all(home.join(d)).unwrap();
+        }
+        std::fs::create_dir_all(t.join("status/dev")).unwrap();
+        std::os::unix::fs::symlink(
+            home.join("state/status.jsonl"),
+            t.join("status/dev").join(format!("{machine}.jsonl")),
+        )
+        .unwrap();
+        // `true` stands in for ansible-playbook: every play finishes.
+        serde_yaml::from_str(&format!(
+            "goatnet: dev\nmember: dev_core\nmachine: {machine}\nca_key: {t}/keys/dev-ca.pem\nsource: {t}/index/dev\nstate_dir: {h}/state\nansible: {{dir: {h}/ansible, inventory: {h}/ansible/inventory.yml, playbook: \"true\"}}\nplays: {{portal: portal-deploy.yml}}\ninterval: 300\njitter: 60\n",
+            t = t.display(),
+            h = home.display()
+        ))
+        .unwrap()
+    }
+
+    /// A deploy over `pull.yaml` with `poll` (deadline 300 + 60 + 600 s): at
+    /// the first pause, the agents in `ticking` tick once. Returns the report
+    /// and the seconds paused.
+    fn deploy_while(ticking: &[&str]) -> (crate::Report, u64) {
+        let ca = Ca::new();
+        let t = world(&ca);
+        let yaml = t.path().join("pull.yaml");
+        let text = std::fs::read_to_string(&yaml).unwrap();
+        std::fs::write(
+            &yaml,
+            text + "    poll: { interval: 300, jitter: 60, apply: 600 }\n",
+        )
+        .unwrap();
+        let agents: Vec<_> = ["core1", "core2"]
+            .iter()
+            .map(|m| (*m, agent(t.path(), m)))
+            .collect();
+        let ticking: Vec<_> = agents
+            .into_iter()
+            .filter(|(m, _)| ticking.contains(m))
+            .map(|(_, c)| c)
+            .collect();
+        let paused = std::rc::Rc::new(std::cell::Cell::new(Duration::ZERO));
+        let seen = paused.clone();
+        let conv = Pull::open(t.path()).unwrap().waiting_with(move |d| {
+            if seen.get().is_zero() {
+                for cfg in &ticking {
+                    let deps = goat_pull_agent::agent::Deps {
+                        now: chrono::Utc::now(),
+                        verify: &openssl_verifier,
+                    };
+                    let tick = goat_pull_agent::agent::tick(cfg, &deps).unwrap();
+                    assert_eq!(tick, goat_pull_agent::agent::Tick::Applied(7));
+                }
+            }
+            seen.set(seen.get() + d);
+        });
+        let mut target = Target::Converger {
+            conv: Box::new(conv),
+            decl: Box::new(Portal),
+        };
+        let report = target.deploy(&request("portal", false)).unwrap();
+        (report, paused.get().as_secs())
+    }
+
+    /// `Target::Converger` with `Pull` over the agents' own status files:
+    /// deploy publishes, core1 and core2 tick, and the deploy reports them
+    /// converged after one pause. With core2's tick held back, the deploy waits
+    /// out the deadline and exits 3 with core2 pending.
+    #[test]
+    fn deploy_converges_as_the_agent_ticks() {
+        let rows = |r: &crate::Report| -> Vec<(String, bool)> {
+            r.checks.iter().map(|c| (c.name.clone(), c.ok)).collect()
+        };
+
+        let (d, paused) = deploy_while(&["core1", "core2"]);
+        assert_eq!(
+            rows(&d),
+            [
+                ("dev/portal/publish".to_string(), true),
+                ("dev/core1/portal".to_string(), true),
+                ("dev/core2/portal".to_string(), true)
+            ]
+        );
+        assert_eq!(d.exit, crate::EXIT_OK, "{:?}", d.checks);
+        assert_eq!(paused, REREAD.as_secs());
+
+        let (d, paused) = deploy_while(&["core1"]);
+        assert_eq!(
+            rows(&d),
+            [
+                ("dev/portal/publish".to_string(), true),
+                ("dev/core1/portal".to_string(), true),
+                ("dev/core2/portal".to_string(), false)
+            ]
+        );
+        assert!(
+            d.checks[2].detail.starts_with("pending"),
+            "{:?}",
+            d.checks[2]
+        );
+        assert_eq!(d.exit, crate::EXIT_NOT_CONVERGED);
+        assert_eq!(paused, 300 + 60 + 600);
     }
 }

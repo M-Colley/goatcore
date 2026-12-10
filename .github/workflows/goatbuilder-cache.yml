@@ -64,6 +64,6 @@ jobs:
       - name: cargo check
         run: cargo check -p goatbuilder --all-targets
       - name: cargo clippy (deny warnings)
-        run: cargo clippy -p goatbuilder -p goat-federation -p goat-fun -p goat-selfupdate --all-targets -- -D warnings
+        run: cargo clippy -p goatbuilder -p goat-federation -p goat-fun -p goat-selfupdate -p goat-pull -p goat-pull-agent --all-targets -- -D warnings
       - name: cargo test --no-run
-        run: cargo test -p goatbuilder -p goat-fun -p goat-selfupdate -p goat-federation --no-run
+        run: cargo test -p goatbuilder -p goat-fun -p goat-selfupdate -p goat-federation -p goat-pull -p goat-pull-agent --no-run

@@ -224,6 +224,12 @@ pub trait Converger {
     /// none, `Err` when it cannot be read (C7: unknown).
     fn read_record(&self, env: &str, machine: &str, component: &str) -> Result<Option<Record>>;
 
+    /// `publish`'s checks for one declaration, recording nothing: `deploy
+    /// --dry-run` refuses what `deploy` would. Accepts unless the converger
+    /// knows a refusal before publishing.
+    fn check_publish(&self, _env: &str, _component: &str, _reference: &str) -> Result<()> {
+        Ok(())
+    }
     /// Checked before anything is published (C2: the scripted log is intact).
     fn before_publish(&self) -> Result<()> {
         Ok(())
@@ -369,11 +375,30 @@ pub fn plan_with<C: Converger + ?Sized>(
         Some(n) => format!("as serial {n}"),
         None => "as the next serial".to_string(),
     };
-    let mut checks = Vec::new();
+    let (mut checks, mut refused) = (Vec::new(), None);
     for component in components {
         let declared = d.declared_ref(env, &component)?;
         if !declared.contains("@sha256:") {
             checks.push(mutable_tag(env, &component, &declared));
+            continue;
+        }
+        // The refusal `publish` would give, with its code and message, and the
+        // exit `deploy` would end with.
+        if let Err(e) = c.check_publish(env, &component, &declared) {
+            let code = e
+                .downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.clone());
+            let exit = code
+                .as_deref()
+                .and_then(goat_errors::explain)
+                .and_then(|x| x.exit)
+                .unwrap_or(crate::EXIT_USAGE);
+            refused.get_or_insert(exit);
+            let detail = match &code {
+                Some(code) => format!("{code}: {e:#}"),
+                None => format!("{e:#}"),
+            };
+            checks.push(row(&format!("{env}/{component}/plan"), false, detail));
             continue;
         }
         let machines = c.machines_for(env, &component);
@@ -388,10 +413,10 @@ pub fn plan_with<C: Converger + ?Sized>(
             ),
         ));
     }
-    let exit = if checks.iter().any(|c| c.fix.is_some()) {
-        crate::EXIT_REFUSED
-    } else {
-        crate::EXIT_OK
+    let exit = match refused {
+        Some(exit) => exit,
+        None if checks.iter().any(|c| c.fix.is_some()) => crate::EXIT_REFUSED,
+        None => crate::EXIT_OK,
     };
     let mut r = crate::Report::new("deploy", checks, exit);
     r.exit = exit;

@@ -1,0 +1,12 @@
+code: GB-664
+tool: goat-pull-agent
+title: a machine refused an intent that does not list its member group
+what: The intent verifies and names the machine's goatnet, but its `members` does not list the member group in the agent's configuration, so the agent ran nothing and wrote a `refused` line. the machine keeps running what it last applied; once a fixed intent is published, the next tick reads it.
+causes:
+- the agent's configuration names a member group the intent does not have
+- the member group was removed from the goatnet's intent
+fixes:
+- correct `member` in the agent's configuration to the machine's Ansible group
+- render the intent again with the member group declared
+read: docs/design/goatbuilder-pull-converger-stages.md
+exit: 0

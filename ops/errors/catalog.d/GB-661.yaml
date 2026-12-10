@@ -1,0 +1,13 @@
+code: GB-661
+tool: goat-pull-agent
+title: 'a machine refused its goatnet''s intent: the signature does not verify'
+what: The pull agent checks the detached signature of `intent.json` against the goatnet CA's public key it holds before it reads the document. The signature failed, or could not be checked, so nothing in the intent was read or run, and the agent wrote a `refused` line. the machine keeps running what it last applied; once a fixed intent is published, the next tick reads it.
+causes:
+- the intent was changed after it was signed, or signed by another key than the goatnet CA's
+- the machine holds another CA key than the one that signed the intent
+- the agent could not run its signature check
+fixes:
+- re-sign the intent with the goatnet CA (`intent-sign`) and publish it again
+- check that the CA key in the agent's configuration (`ca_key`) is the goatnet CA's public key
+read: docs/design/goatbuilder-pull-converger-stages.md
+exit: 0

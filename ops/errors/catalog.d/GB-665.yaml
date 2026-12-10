@@ -1,0 +1,11 @@
+code: GB-665
+tool: goat-pull-agent
+title: a machine refused an intent older than the one it last applied
+what: The intent's serial is lower than the serial of the newest `applied` line in the machine's status file. A revert is published as a new, higher serial, never as an older intent again (ADR 1109 D6). The agent ran nothing and wrote a `refused` line.
+causes:
+- an older intent was published again
+- the source the agent reads has not caught up with the newest intent
+fixes:
+- publish the revert as a new intent with a higher serial (`goatbuilder pins`, then `intent-sign`)
+read: docs/design/goatbuilder-pull-converger-stages.md
+exit: 0

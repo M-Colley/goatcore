@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Stage 1 **built** (`crates/goatbuilder/src/pull.rs`), tested offline; stages 2 to 4 **designed**. `converger: pull-agent` is still refused on real hosts with GB-307 |
+| Status | Stage 1 **built** (`crates/goatbuilder/src/pull.rs`) and stage 2 **built** (`crates/goat-pull`, `crates/goat-pull-agent`), both tested offline; stages 3 and 4 **designed**. `converger: pull-agent` is still refused on real hosts with GB-307 |
 | Decisions this builds on | [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md) D6 and D7 (Accepted 2026-11-24). [ADR 1198](../adr/1198-goatbuilder-config-driven-deploy-release-cli.md) (Accepted) item 5 and its rejected alternative "Build the pull agent and registry chain into `goatbuilder`" |
 | Design | [goatbuilder-pull-converger-options.md](goatbuilder-pull-converger-options.md) (option A, decided 15 Nov); [goatbuilder.md](goatbuilder.md), "The converger interface"; the gate's "Fast follow after 1.0" ([goatbuilder-v1-gate.md](goatbuilder-v1-gate.md)) |
 
@@ -115,7 +115,11 @@ key pair with openssl and signs a canonical IntentV1 as `intent-sign` does.
 | `observe_reads_each_machine_s_status_line` | Converged, pending (older serial, no line, a refusal) and unknown; a machine whose group does not run the component is not observed, before or after `publish`; the record stays the last applied line |
 | `deploy_status_and_verify_run_through_the_pull_converger` | The verbs' default steps through `Target::Converger` with `Pull`: the dry-run plan naming core1 and core2 only, deploy's rows, exit 3 while a machine is pending, `status` and `verify` grading core1 and core2 with no scope given, and a second deploy reaching exit 0 with no row for a machine whose group does not run the component |
 
-## Stage 2: the agent, on one machine (designed)
+## Stage 2: the agent, on one machine (built)
+
+Built and tested offline: the `goat-pull` crate with the `Verify` argument; `goat-pull-agent tick`
+with its configuration, back-off, bounded status file and codes GB-661 to GB-668;
+`Converger::check_publish`; and `Pull` waiting for the agents.
 
 Stage 2 is the program that runs on a machine: on each tick of a timer it reads its goatnet's
 signed intent, applies the acceptance rule from stage 1, runs the existing Ansible deploy play
@@ -133,17 +137,26 @@ and `goatbuilder` must apply the same rule, so the rule lives in neither binary.
 
 | Item | Today (stage 1) | Stage 2 |
 |---|---|---|
-| `accept`, `Refusal`, `Verdict`, `Accepted` | `crates/goatbuilder/src/pull.rs` | `goat_pull::accept` and its types, unchanged in behaviour |
-| `StatusLine`, `read_status`, `STATUS_FORMAT` | `crates/goatbuilder/src/pull.rs` | `goat_pull::status` |
+| `accept`, `Refusal`, `Verdict`, `Accepted` | `crates/goatbuilder/src/pull.rs` | `goat_pull::accept` and its types; the signature check is an argument (below) |
+| `StatusLine`, `read_status`, `STATUS_FORMAT` | `crates/goatbuilder/src/pull.rs` | `goat_pull::StatusLine`, `goat_pull::read_status`, `goat_pull::STATUS_FORMAT` |
 | `converger::Pull` | `crates/goatbuilder/src/pull.rs` | stays in `goatbuilder`, calling `goat_pull` |
 
-`goat-pull` carries everything `accept` calls, so the agent links no `goatbuilder` code.
-Stage 1's unit tests move with the code they test and pass unchanged; `goatbuilder`'s
-`Pull` tests stay where they are.
+`goat_pull::accept` takes the signature check as an argument, `Verify`: given the raw bytes,
+the decoded signature and the CA key, it answers `Verified`, `Failed` or `Unavailable`. A check
+that is `Unavailable` is refused as `Unverified`, never applied. `goatbuilder` passes
+`pull::openssl_verifier`, the `openssl dgst -verify` call `pins --check` makes, so the agent links
+no `goatbuilder` code. Until the agent carries its own check, its binary passes one that answers
+`Unavailable`, so it refuses every intent; its tests pass a fixture check.
+
+The status-line test moves to `goat-pull`, with new tests of the `Verify` argument. The
+acceptance tests that sign with openssl stay in `goatbuilder`, run through `openssl_verifier`,
+and pass unchanged, as do the `Pull` tests.
 
 ### The agent: `goat-pull-agent`
 
-A new binary crate, `crates/goat-pull-agent`, with one command a timer runs:
+A new crate, `crates/goat-pull-agent`, with one command a timer runs. The tick is also its
+library, `goat_pull_agent::agent::tick`, so `goatbuilder`'s tests run it against the
+directories `Pull` reads:
 
 ```text
 goat-pull-agent tick --config /etc/goat/pull-agent.yaml
@@ -161,7 +174,7 @@ be read; then it exits 1, and systemd records the unit as failed.
 3. `goat_pull::accept(raw, sig, ca_key, goatnet, last, member)`.
 4. On a refusal: append a `refused` line whose `detail` is the refusal, run nothing, and exit 0.
    The machine keeps running what it last applied. When the newest line is already `refused`
-   with the same serial and code, the tick appends nothing, so an intent refused on every tick
+   with the same serial, code and detail, the tick appends nothing, so an intent refused on every tick
    writes one line and not one per interval.
 5. On `AlreadyApplied`: write nothing and exit 0 (C5: fetching the same intent twice does
    nothing the second time).
@@ -197,10 +210,13 @@ For a component `c` whose cell gives ref `r` and variable `v` (IntentV1 carries 
 component, for example `portal_image`):
 
 ```text
-ansible-playbook -i <inventory> --limit <machine> --connection local <plays[c]> -e <v>=<r>
+ansible-playbook -i <inventory> --limit <machine> --connection local <plays[c]> -e '{"<v>": "<r>"}'
 ```
 
-run from `ansible.dir`, with the exit status and the last lines of output kept for the
+The `-e` value is JSON, so ansible-playbook reads `r` as one value whatever it holds; in
+`<v>=<r>` form it would split on whitespace and read further variables. A `v` that is not an
+identifier (letters, digits and `_`, not starting with a digit) fails the play before it runs.
+The play runs from `ansible.dir`, with the exit status and the last lines of output kept for the
 status line's `detail`. How the `ops/ansible` tree and the images reach the machine is stage 3;
 which secrets the play can resolve on the machine is stage 4.
 
@@ -215,7 +231,7 @@ failure: the agent ran nothing.
 
 ### Keeping the status file bounded
 
-A `refused` line is written once per serial and refusal (step 4), and back-off spaces `failed`
+A `refused` line is written once per serial, code and detail (step 4), and back-off spaces `failed`
 lines at least 8 × `interval` apart once failures repeat. To keep `status.jsonl` bounded over
 months, a tick that finds it over 1 MiB rewrites it before appending, under the state directory
 lock. The rewrite keeps the newest `applied` line and the newest 1000 lines, writes them to a new
@@ -234,9 +250,10 @@ unreadable configuration or state directory, and one for a source that cannot be
 Today `Pull::observe_on` reads every status file once. Stage 2 makes it read again until every
 machine it observes is converged or a deadline passes, as goatbuilder.md's converger interface
 describes. The deadline is `interval + jitter + apply`, read per environment from `pull.yaml`
-(`poll: {interval, jitter, apply}`, where `apply` is the time one tick's plays may take); a machine still pending at the deadline is
-pending in the report, and `deploy` exits 3. With no `poll` entry the deadline is zero and
-`observe_on` reads once, as in stage 1.
+(`poll: {interval, jitter, apply}` in seconds, where `apply` is the time one tick's plays may
+take). It reads every 5 s, and the deadline counts those pauses; a machine still pending at the
+deadline is pending in the report, and `deploy` exits 3. With no `poll` entry the deadline is
+zero and `observe_on` reads once, as in stage 1.
 
 ### The dry run refuses what `publish` refuses
 
@@ -271,18 +288,21 @@ signed intent of a goatnet that pulls, and it is its own change.
 
 | Test | Shows |
 |---|---|
-| `goat-pull`: stage 1's acceptance and status-line tests, moved | The rule and the line format are unchanged by the move |
-| `a_new_serial_runs_each_component_s_play_and_writes_applied` | One play per component, in name order, with `--connection local`, `--limit`, and `-e <var>=<ref>`; then one `applied` line |
+| `goat-pull`: `an_unavailable_check_refuses_and_never_applies` | An `Unavailable` check refuses as `Unverified`; the same intent with a verified check is applied |
+| `goat-pull`: `a_failed_check_refuses_before_the_document_is_read`, `the_verifier_gets_the_raw_bytes_the_decoded_signature_and_the_key` | Step 1 runs the caller's check before the document is parsed |
+| `goat-pull`: the status-line test, moved; `goatbuilder`: the openssl acceptance tests | The rule and the line format are unchanged by the move |
+| `a_new_serial_runs_each_component_s_play_and_writes_applied` | One play per component, in name order, with `--connection local`, `--limit`, and `-e '{"<var>": "<ref>"}'`; then one `applied` line |
+| `the_play_variable_is_passed_as_one_json_value` | A ref holding whitespace, `=` and quotes reaches the play as one value; a `var` that is not an identifier is refused |
 | `the_same_serial_again_runs_nothing_and_writes_nothing` | C5 |
 | `each_refusal_writes_refused_and_runs_no_play` | `Unverified`, `Malformed`, `OtherGoatnet`, `NotAMember`, `Older`, each with its code; the newest `applied` line stays the record |
-| `the_same_refusal_on_every_tick_writes_one_line` | A second tick refused with the same serial and code appends nothing; a new serial or another code appends a line |
+| `the_same_refusal_on_every_tick_writes_one_line` | A second tick refused with the same serial, code and detail appends nothing; another code appends a line |
 | `a_status_file_over_its_cap_keeps_the_newest_applied_line` | Over 1 MiB, the rewrite keeps the newest `applied` line and the newest 1000 lines; `read_record` and `observe_on` read the same before and after |
 | `a_failed_play_writes_failed_and_the_next_tick_runs_again` | The failed component and exit status in `detail`; the next tick reruns the whole intent |
 | `failures_back_off_and_an_applied_line_resets_them` | `interval × 2^failures`, capped at 8 × `interval`, on an injected clock |
 | `a_second_tick_while_one_runs_exits_without_reading` | The state directory lock |
 | `an_unreadable_configuration_or_source_is_coded` | The configuration and source codes; nothing is written to the status file for an unreadable configuration |
 | `goatbuilder`: `the_dry_run_refuses_what_publish_refuses` | A component no member group runs, and one whose declared ref differs from the intent's: `plan_with` gives a failing row with GB-046 and `publish` refuses with the same code and message; a push converger's plan is unchanged |
-| `goatbuilder`: `deploy_converges_as_the_agent_ticks` | `Target::Converger` with `Pull` over the agent's own state directories: deploy publishes, the agent ticks on core1 and core2 with the stand-in play, and `observe_on` reports them converged before the deadline; with core2's tick held back, deploy exits 3 with core2 pending |
+| `goatbuilder`: `deploy_converges_as_the_agent_ticks` | `Target::Converger` with `Pull` over the agent's own status files: deploy publishes, the agent ticks on core1 and core2 with `true` as the play, and `observe_on` reports them converged after one pause; with core2's tick held back, deploy waits out the deadline and exits 3 with core2 pending |
 
 The stand-in `ansible-playbook` records its arguments and exits with a status the test sets,
 as the stand-ins in `crates/goatbuilder/tests/release_deploy.rs` do.

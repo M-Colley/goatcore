@@ -1,0 +1,12 @@
+code: GB-666
+tool: goat-pull-agent
+title: a deploy play the pull agent ran on its machine did not finish
+what: The intent was accepted and the agent ran each component's deploy play against its own machine in name order. One play exited non-zero, so the agent stopped, wrote a `failed` line naming the component, the exit status and the play's last lines, and waits longer before each next attempt (up to 8 × its interval). The next tick runs the whole intent again.
+causes:
+- the play failed on this machine (read the last lines in the status line's detail)
+- the agent's configuration names no play for the component, or the intent gives no play variable for it
+fixes:
+- read the `failed` line in the agent's `status.jsonl` and run the same play by hand with `ansible-playbook --connection local --limit <machine>`
+- add the component's play to `plays` in the agent's configuration
+read: docs/design/goatbuilder-pull-converger-stages.md
+exit: 1
