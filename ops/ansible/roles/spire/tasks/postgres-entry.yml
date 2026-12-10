@@ -2,72 +2,97 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # postgres-a's registration entry (docs/design/validated-encryption-every-hop.md
-# row 5), added to spire_registration_entries on a host whose postgres_tls_name
-# is set: the host that runs postgres-a, under this host's agent.
+# row 5), on a host whose postgres_tls_name is set, under that host's own agent:
+#   - the site's SPIRE server host: added to spire_registration_entries, which
+#     entries.yml creates. Imported by main.yml before entries.yml;
+#   - an agent-only node, such as a site's streaming standby (router_role B):
+#     created on the server it attests to (spire_ca_holder) over Ansible's
+#     connection, as its join token is, parented to the node's agent, which
+#     serves only entries parented to it. Imported by agent-only.yml after the
+#     agent holds its SVID, so join-node's agent step creates it before
+#     site-bootstrap starts the node's postgres-a.
 #
 # libpq's verify-full compares the host a client dials with the server
 # certificate's DNS names, so the entry carries every name a client dials:
 # postgres_tls_name first (the SVID's CN; replication peers dial it), then
 # postgres-a (clients on the compose network). The selector matches the
 # postgres-a-spiffe-helper compose service (ops/compose/mgmt-host), which writes
-# the SVID for postgres-a. Inert until that helper runs (postgres_tls on or
-# required). An existing entry with other DNS names is updated in place.
-# Imported by main.yml before entries.yml.
+# the SVID for postgres-a; a compose service label matches exactly, so no other
+# helper on the host (postgres-a-replicator-helper) takes this SVID. Inert until
+# that helper runs (postgres_tls on or required). An existing entry with other
+# DNS names is updated in place.
 
-- name: spire | add postgres-a's entry (postgres_tls_name)
-  ansible.builtin.set_fact:
-    spire_registration_entries: >-
-      {{ spire_registration_entries + [{
-           'spiffe_id': 'postgres-a',
-           'cn_dns_name': postgres_tls_name,
-           'extra_dns_names': ['postgres-a'],
-           'selector': 'docker:label:com.docker.compose.service:postgres-a-spiffe-helper',
-           'x509_svid_ttl_seconds': spire_default_svid_ttl_seconds}] }}
-  when:
-    - postgres_tls_name | default('', true) | string | length > 0
-    - spire_registration_entries | selectattr('spiffe_id', 'equalto', 'postgres-a') | list | length == 0
-
-# A changed postgres_tls_name reaches SPIRE: entries.yml creates missing
-# entries and leaves existing ones as they are, so an existing postgres-a entry
-# under this agent whose DNS names differ from the wanted ones is updated in
-# place. The agent then issues an SVID with the new names, the helper writes it,
-# and postgres-a-tls-reload.path has Postgres load it.
-- name: spire | read postgres-a's entry under this agent
-  ansible.builtin.command:
-    argv:
-      - docker
-      - exec
-      - spire-server
-      - "{{ spire_bin_dir }}/spire-server"
-      - entry
-      - show
-      - -parentID
-      - "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
-      - -spiffeID
-      - "spiffe://{{ spire_trust_domain }}/postgres-a"
-      - -output
-      - json
-    chdir: "{{ spire_compose_dir }}"
-  register: _spire_postgres_entry
-  changed_when: false
+- name: spire | postgres-a's entry under this host's agent (postgres_tls_name)
   when: postgres_tls_name | default('', true) | string | length > 0
-
-- name: spire | update postgres-a's DNS names to postgres_tls_name, postgres-a
-  ansible.builtin.command:
-    argv: >-
-      {{ ['docker', 'exec', 'spire-server', spire_bin_dir ~ '/spire-server', 'entry', 'update',
-          '-entryID', _held.id,
-          '-parentID', 'spiffe://' ~ spire_trust_domain ~ '/' ~ spire_agent_node_path,
-          '-spiffeID', 'spiffe://' ~ spire_trust_domain ~ '/postgres-a',
-          '-selector', 'docker:label:com.docker.compose.service:postgres-a-spiffe-helper']
-         + (['-dns'] | product(_want) | flatten(levels=1) | list)
-         + ['-x509SVIDTTL', (_held.x509_svid_ttl | default(spire_default_svid_ttl_seconds) | string)] }}
-    chdir: "{{ spire_compose_dir }}"
   vars:
-    _held: "{{ (_spire_postgres_entry.stdout | from_json).entries[0] }}"
-    _want: "{{ [postgres_tls_name | string, 'postgres-a'] }}"
-  when:
-    - postgres_tls_name | default('', true) | string | length > 0
-    - (_spire_postgres_entry.stdout | from_json).entries | default([], true) | length > 0
-    - (_spire_postgres_entry.stdout | from_json).entries[0].dns_names | default([], true) != [postgres_tls_name | string, 'postgres-a']
-  changed_when: true
+    _pg_node: "{{ spire_agent_only | default(false) | bool }}"
+    _pg_server: "{{ spire_ca_holder if _pg_node else inventory_hostname }}"
+    _pg_parent: "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
+    _pg_spiffe_id: "spiffe://{{ spire_trust_domain }}/postgres-a"
+    _pg_selector: docker:label:com.docker.compose.service:postgres-a-spiffe-helper
+    _pg_want: "{{ [postgres_tls_name | string, 'postgres-a'] }}"
+  block:
+    - name: spire | add postgres-a's entry to this server's entries
+      ansible.builtin.set_fact:
+        spire_registration_entries: >-
+          {{ spire_registration_entries + [{
+               'spiffe_id': 'postgres-a',
+               'cn_dns_name': postgres_tls_name,
+               'extra_dns_names': ['postgres-a'],
+               'selector': _pg_selector,
+               'x509_svid_ttl_seconds': spire_default_svid_ttl_seconds}] }}
+      when:
+        - not _pg_node
+        - spire_registration_entries | selectattr('spiffe_id', 'equalto', 'postgres-a') | list | length == 0
+
+    # A changed postgres_tls_name reaches SPIRE: entries.yml creates missing
+    # entries and leaves existing ones as they are, so an existing postgres-a
+    # entry under this agent whose DNS names differ from the wanted ones is
+    # updated in place. The agent then issues an SVID with the new names, the
+    # helper writes it, and postgres-a-tls-reload.path has Postgres load it.
+    - name: spire | read postgres-a's entry under this agent
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - spire-server
+          - "{{ spire_bin_dir }}/spire-server"
+          - entry
+          - show
+          - -parentID
+          - "{{ _pg_parent }}"
+          - -spiffeID
+          - "{{ _pg_spiffe_id }}"
+          - -output
+          - json
+      register: _spire_postgres_entry
+      changed_when: false
+      delegate_to: "{{ _pg_server }}"
+
+    - name: spire | create postgres-a's entry under this node's agent
+      ansible.builtin.command:
+        argv: >-
+          {{ ['docker', 'exec', 'spire-server', spire_bin_dir ~ '/spire-server', 'entry', 'create',
+              '-parentID', _pg_parent, '-spiffeID', _pg_spiffe_id, '-selector', _pg_selector]
+             + (['-dns'] | product(_pg_want) | flatten(levels=1) | list)
+             + ['-x509SVIDTTL', spire_default_svid_ttl_seconds | string] }}
+      delegate_to: "{{ _pg_server }}"
+      when:
+        - _pg_node
+        - (_spire_postgres_entry.stdout | from_json).entries | default([], true) | length == 0
+      changed_when: true
+
+    - name: spire | update postgres-a's DNS names to postgres_tls_name, postgres-a
+      ansible.builtin.command:
+        argv: >-
+          {{ ['docker', 'exec', 'spire-server', spire_bin_dir ~ '/spire-server', 'entry', 'update',
+              '-entryID', _held.id, '-parentID', _pg_parent, '-spiffeID', _pg_spiffe_id, '-selector', _pg_selector]
+             + (['-dns'] | product(_pg_want) | flatten(levels=1) | list)
+             + ['-x509SVIDTTL', (_held.x509_svid_ttl | default(spire_default_svid_ttl_seconds) | string)] }}
+      vars:
+        _held: "{{ (_spire_postgres_entry.stdout | from_json).entries[0] }}"
+      delegate_to: "{{ _pg_server }}"
+      when:
+        - (_spire_postgres_entry.stdout | from_json).entries | default([], true) | length > 0
+        - (_spire_postgres_entry.stdout | from_json).entries[0].dns_names | default([], true) != _pg_want
+      changed_when: true

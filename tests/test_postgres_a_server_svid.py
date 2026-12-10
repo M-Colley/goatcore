@@ -14,6 +14,9 @@ Checked:
   - roles/spire/tasks/postgres-entry.yml adds the postgres-a entry only on a
     host with postgres_tls_name, once, and updates an existing postgres-a entry
     whose DNS names differ (a changed postgres_tls_name);
+  - on an agent-only node (a site's streaming standby) the same file creates
+    the entry on the CA holder under the node's agent, after the agent holds
+    its SVID, and updates it on a changed name;
   - the compose file: the helper is profile-gated, runs as 26:1000 with no
     network and no capabilities, writes the directory postgres-a mounts read
     only at /svid; postgres-a reads GOAT_PG_TLS from .env, empty by default;
@@ -203,6 +206,60 @@ class SpireEntry(PlayCase):
     def test_main_imports_the_postgres_entry_before_the_reconcile(self):
         main = (SPIRE_TASKS / "main.yml").read_text()
         self.assertLess(main.index("import_tasks: postgres-entry.yml"), main.index("import_tasks: entries.yml"))
+
+
+class SpireEntryOnANode(SpireEntry):
+    """An agent-only node (a site's streaming standby): the entry is created on
+    the CA holder, under the node's agent, not folded into a server's list."""
+    NODE = dict(SpireEntry.BASE, spire_agent_only=True, spire_ca_holder="localhost",
+                spire_agent_node_path="agent/zagros-a-core-b")
+
+    def run_node(self, extra_vars):
+        self.play(dict(self.NODE, spire_compose_dir=str(self.tmp), spire_registration_entries=[], **extra_vars),
+                  f"- ansible.builtin.import_tasks: {SPIRE_TASKS / 'postgres-entry.yml'}\n"
+                  "- ansible.builtin.copy:\n"
+                  "    content: \"{{ spire_registration_entries | to_json }}\"\n"
+                  f"    dest: {self.tmp / 'entries.json'}\n")
+        return json.loads((self.tmp / "entries.json").read_text())
+
+    def test_a_node_creates_its_entry_under_its_own_agent(self):
+        self.assertEqual(self.run_node({"postgres_tls_name": "pg-b.zagros-a.mesh"}), [])
+        self.assertEqual([c for c in self.docker_calls() if "create" in c], [[
+            "exec", "spire-server", "/opt/spire/bin/spire-server", "entry", "create",
+            "-parentID", f"spiffe://{TD}/agent/zagros-a-core-b",
+            "-spiffeID", f"spiffe://{TD}/postgres-a",
+            "-selector", HELPER_SELECTOR,
+            "-dns", "pg-b.zagros-a.mesh", "-dns", "postgres-a", "-x509SVIDTTL", "3600"]])
+        self.assertEqual(self.updates(), [])
+
+    def test_a_node_holding_its_entry_creates_nothing(self):
+        self.held(["pg-b.zagros-a.mesh", "postgres-a"])
+        self.run_node({"postgres_tls_name": "pg-b.zagros-a.mesh"})
+        self.assertEqual([c for c in self.docker_calls() if "create" in c or "update" in c], [])
+
+    def test_a_node_whose_name_changed_updates_its_entry(self):
+        self.held(["pg-old.zagros-a.mesh", "postgres-a"])
+        self.run_node({"postgres_tls_name": "pg-b.zagros-a.mesh"})
+        self.assertEqual([c for c in self.docker_calls() if "create" in c], [])
+        [update] = self.updates()
+        self.assertEqual(update[update.index("-parentID") + 1], f"spiffe://{TD}/agent/zagros-a-core-b")
+        self.assertEqual([update[i + 1] for i, a in enumerate(update) if a == "-dns"], ["pg-b.zagros-a.mesh", "postgres-a"])
+
+    def test_a_node_without_postgres_tls_name_calls_nothing(self):
+        self.run_node({})
+        self.assertEqual(self.docker_calls(), [])
+
+    def test_the_selector_cannot_take_another_helpers_svid(self):
+        # A compose service label is matched whole: the replicator's helper is
+        # another value of the same label.
+        self.assertTrue(HELPER_SELECTOR.endswith(":postgres-a-spiffe-helper"))
+        self.assertNotIn("postgres-a-replicator-helper", (SPIRE_TASKS / "postgres-entry.yml").read_text().split("block:")[1])
+
+    def test_agent_only_creates_it_after_the_svid_and_before_the_ledger(self):
+        tasks = (SPIRE_TASKS / "agent-only.yml").read_text()
+        at = tasks.index("import_tasks: postgres-entry.yml")
+        self.assertLess(tasks.index("the agent must actually obtain an SVID"), at)
+        self.assertLess(at, tasks.index("tasks_from: promote"))
 
 
 class Compose(unittest.TestCase):

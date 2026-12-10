@@ -162,6 +162,12 @@
   delay: 5
   until: (spire_agent_svid_after.stdout | from_json).state == 'valid'
 
+# A node that runs postgres-a (a site's streaming standby) and names its
+# certificate: its postgres-a entry, created on the CA holder under this agent
+# (design row 5). Nothing without postgres_tls_name.
+- name: spire agent-only | postgres-a's entry under this agent (postgres_tls_name)
+  ansible.builtin.import_tasks: postgres-entry.yml
+
 - name: spire agent-only | summary
   ansible.builtin.debug:
     msg: >-
