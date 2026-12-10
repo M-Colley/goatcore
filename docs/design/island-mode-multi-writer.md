@@ -957,6 +957,15 @@ while any site is below version 27 (`spock_mesh_schema_floor`; version 19 is §5
   stay, empty; the version moves each org row's token into the table and empties both
   columns. A site below it would fill the columns again and send the token to every
   site, so the `spock-mesh-peering` floor is 27.
+- **Version 28, a schema version uploaded twice is in the queue** (§5 B4). A schema row's id
+  is derived from `(topic_id, version)`, so two sites that each upload one version while cut
+  off write one id; on heal Spock keeps one row by last write and records the other in
+  `spock.resolutions` as `insert_exists`, and both sites hold the bytes kept. Where the two
+  rows' `sha256` differ, `value_collisions` lists the version (`portal_schema_version_collisions`,
+  value `<topic_id>,<version>`) with the sha256 kept and the one replaced, at each site that
+  logged the resolution; the replaced bytes are uploaded again as a new version. Two uploads
+  of the same bytes are not listed. It adds a function and changes a view only, so it sets no
+  floor.
 
 ### 5.3 The tables versions 2 to 4 added: their classes
 
