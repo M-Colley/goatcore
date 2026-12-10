@@ -101,7 +101,8 @@ def main():
             start_container()
 
         for database in ("fixture_nb", "fixture_kr", "fixture_bad", "fixture_nb_peer", "fixture_kr_peer", "kratos",
-                         "fixture_nb_role", "fixture_kr_group", "fixture_kr_sess", "fixture_hy_consent", "fixture_nb_subj", "fixture_nb_hold", "fixture_nb_hold_fk"):
+                         "fixture_nb_role", "fixture_kr_group", "fixture_kr_sess", "fixture_hy_consent", "fixture_nb_subj", "fixture_nb_hold", "fixture_nb_hold_fk",
+                         "fixture_kr_rebuild"):
             sql("postgres", "CREATE DATABASE " + database + ";")
         sql("fixture_nb", """
             CREATE TABLE setup_keys(id text PRIMARY KEY, revoked boolean NOT NULL DEFAULT false);
@@ -1264,6 +1265,83 @@ def main():
                   "--group lifts one group's removal, writes no group, and names a group not held",flush=True)
             print("PASS privileged NetBird role reinstatement lifts the cap, writes no role, and names a user with no cap; "
                   "set-owner repairs an account with no owner and is refused while it has one",flush=True)
+
+        # Rebuild holds (kratos.identity.rebuild_hold, phoenix-import.md §2):
+        # the import shuts a person off before a rebuild and releases them on
+        # a pass, under a kind of its own, so an offboard made meanwhile stands.
+        R = "fixture_kr_rebuild"
+        HELD = "00000000-0000-4000-8000-000000000011"
+        OFF = "00000000-0000-4000-8000-000000000012"
+        HOLD = "phoenix-import-hold:" + "a" * 64
+        RELEASE = "phoenix-import:" + "b" * 64
+        state = lambda i: sql(R, f"SELECT state FROM identities WHERE id='{i}';")
+        offboards = lambda i: sql(R, f"SELECT count(*) FROM goat_revocations WHERE kind='kratos.identity' AND subject_id='{i}';")
+        sql(R, schema + f"""INSERT INTO identities VALUES ('{HELD}','active',now()),('{OFF}','active',now());
+            INSERT INTO sessions VALUES ('held-session','{HELD}'),('off-session','{OFF}');""")
+        sql(R, guards["kratos"])
+        sql(R, f"SELECT goat_rebuild_hold_identity('{HELD}','{HOLD}');", fail=True)
+        assert state(HELD) == "active", "a staged rebuild hold shut the identity off"
+        sql(R, "SELECT goat_revocation_kinds_reconcile(jsonb_build_array(goat_revocation_kinds_report()));")
+        check(R, "goat_revocation_kind_live('kratos.identity.rebuild_hold')", "the rebuild hold kind did not go live")
+        sql(R, f"SELECT goat_rebuild_hold_identity('{HELD}','fixture-operator');", fail=True)
+        print("PASS a staged rebuild hold records nothing; a hold that names no extract is refused", flush=True)
+
+        for i in (HELD, OFF):
+            assert sql(R, f"SELECT goat_rebuild_hold_identity('{i}','{HOLD}');") == "t"
+        assert state(HELD) == "inactive" and state(OFF) == "inactive", "a rebuild hold left the identity active"
+        check(R, "count(*)=0 FROM sessions", "a rebuild hold left a session")
+        assert offboards(HELD) == "0", "the hold's state change was recorded as a kratos.identity revoke"
+        sql(R, f"SET session_replication_role=replica; UPDATE identities SET state='active' WHERE id='{HELD}';")
+        assert state(HELD) == "inactive", "a replicated write made a held identity active"
+        sql(R, f"UPDATE identities SET state='active' WHERE id='{HELD}';")
+        assert state(HELD) == "inactive", "a local write made a held identity active"
+        check(R, f"state_changed_at = goat_revoked_at('kratos.identity.rebuild_hold','{HELD}') FROM identities WHERE id='{HELD}'",
+              "a held identity's stamp is not the hold's")
+        print("PASS a rebuild hold shuts the identity off and ends its sessions; no write turns it on; no offboard is recorded", flush=True)
+
+        assert sql(R, f"SELECT goat_revoke_identity('{OFF}','offboard-operator');") == "t"
+        assert offboards(OFF) == "1", "an offboard during the hold wrote no row of its own"
+        sql(R, guards["kratos"])
+        assert offboards(HELD) == "0", "reinstalling the guard backfilled an offboard for a held identity"
+        sql(R, f"SELECT goat_rebuild_release_identity('{HELD}','fixture-operator');", fail=True)
+        assert sql(R, f"SELECT goat_rebuild_release_identity('{HELD}','{RELEASE}');") == "t", "a held-only identity is not free"
+        assert sql(R, f"SELECT goat_rebuild_release_identity('{OFF}','{RELEASE}');") == "f", "an offboarded identity read as free"
+        check(R, f"NOT goat_revoked('kratos.identity.rebuild_hold','{OFF}') AND goat_revoked('kratos.identity','{OFF}')",
+              "the release cancelled another kind, or left the hold")
+        sql(R, f"UPDATE identities SET state='active' WHERE id IN ('{HELD}','{OFF}');")
+        assert state(HELD) == "active", "a released identity could not be made active"
+        assert state(OFF) == "inactive", "the release undid an offboard made during the hold"
+        check(R, f"(SELECT actor FROM goat_revocations WHERE kind='kratos.identity.rebuild_hold' AND action='reinstate' "
+                 f"AND subject_id='{HELD}') = '{RELEASE}'", "the release does not name its validation record")
+        print("PASS the release cancels only rebuild holds and names its record; an offboard made during the hold stands", flush=True)
+
+        # A hold made at another site, not yet seen by the releasing site,
+        # still stands when it lands.
+        sql(R, f"SELECT goat_rebuild_hold_identity('{HELD}','{HOLD}');")
+        sql(R, f"""INSERT INTO goat_revocations(kind,subject_id,action,actor,cancels)
+                   SELECT 'kratos.identity.rebuild_hold','{HELD}','reinstate','{RELEASE}', array_agg(id)
+                     FROM goat_revocations WHERE kind='kratos.identity.rebuild_hold' AND subject_id='{HELD}' AND action='revoke';""")
+        sql(R, f"SELECT goat_rebuild_hold_identity('{HELD}','{HOLD}');")
+        assert state(HELD) == "inactive", "a hold made after a release did not stand"
+        assert sql(R, f"SELECT goat_rebuild_release_identity('{HELD}','{RELEASE}');") == "t"
+        print("PASS each hold is its own event: a release names only the holds it saw", flush=True)
+
+        # The limit the console and goat-cli guard (phoenix-import.md §2): a
+        # deactivation written over a held, already inactive identity records
+        # no offboard, so the release frees it. Those paths refuse it and send
+        # the decision through goat_revoke_identity instead.
+        sql(R, f"SELECT goat_rebuild_hold_identity('{HELD}','{HOLD}');")
+        sql(R, f"UPDATE identities SET state='inactive' WHERE id='{HELD}';")
+        assert offboards(HELD) == "0", "an inactive-over-inactive write was recorded as an offboard"
+        assert sql(R, f"SELECT goat_rebuild_release_identity('{HELD}','{RELEASE}');") == "t"
+        print("PASS a deactivation written over a held identity records nothing (the API paths refuse it)", flush=True)
+
+        sql(R, (GUARDS / "kratos-rebuild-hold-remove.sql").read_text())
+        check(R, "NOT goat_revocation_kind_live('kratos.identity.rebuild_hold') "
+                 "AND to_regprocedure('goat_rebuild_hold_identity(uuid,text)') IS NULL",
+              "the remove script left the rebuild hold live")
+        sql(R, guards["kratos"])
+        print("PASS kratos-rebuild-hold-remove.sql takes the kind out of live before a rollback", flush=True)
 
         sql("fixture_bad", f"""
             CREATE TABLE identities(id uuid PRIMARY KEY,state text NOT NULL,state_changed_at timestamptz);

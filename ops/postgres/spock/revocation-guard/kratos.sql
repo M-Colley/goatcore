@@ -40,12 +40,25 @@
 -- revoke at a site where the identity holds no session row deletes nothing
 -- (Kratos answers 404) and is not recorded.
 --
--- Rollout: kratos.identity.group and kratos.sessions are staged, as
+-- A rebuild hold (phoenix-import.md §2, ADR 1237 D3): before a site is
+-- rebuilt, goatbuilder import --hold shuts off each person of its extract
+-- with kind kratos.identity.rebuild_hold, subject the identity id, and the
+-- import releases each one that passes its comb. While a hold stands the
+-- identity is inactive at every site and its sessions end, as for
+-- kratos.identity, but under a kind of its own: a release
+-- (goat_rebuild_release_identity) cancels only rebuild holds, so an offboard
+-- (kratos.identity) made during the hold stands after it, and an identity
+-- is active again only once no kind holds it. The hold's state change is not
+-- recorded as a kratos.identity revoke, and the backfill below leaves a held
+-- identity out.
+--
+-- Rollout: kratos.identity.group, kratos.sessions and
+-- kratos.identity.rebuild_hold are staged, as
 -- netbird.sql describes: a site records one only while every peer's guard
 -- accepts it (goat_revocation_kinds_reconcile, run by the installer from each
 -- peer's goat_revocation_kinds_report()). Rolling back to a guard without
 -- one: run its remove script first (kratos-identity-group-remove.sql,
--- kratos-sessions-remove.sql).
+-- kratos-sessions-remove.sql, kratos-rebuild-hold-remove.sql).
 --
 -- Idempotent. Runs after Kratos migrations have created its tables.
 
@@ -83,7 +96,8 @@ LANGUAGE sql IMMUTABLE AS $$
   SELECT ARRAY['kratos.identity',          -- identities.state set inactive
                'kratos.identity.deleted',  -- identities row deleted
                'kratos.identity.group',    -- a group removed from metadata_public.groups
-               'kratos.sessions']          -- all of an identity's sessions ended
+               'kratos.sessions',          -- all of an identity's sessions ended
+               'kratos.identity.rebuild_hold'] -- held for a site rebuild's comb
 $$;
 ALTER TABLE public.goat_revocations DROP CONSTRAINT IF EXISTS goat_revocations_kind_check;
 -- NOT VALID: the ledger keeps every row, so a copy installed over a ledger
@@ -96,7 +110,7 @@ ALTER TABLE public.goat_revocations ADD CONSTRAINT goat_revocations_kind_check
 -- site, never in a replication set. Same contract as netbird.sql.
 CREATE OR REPLACE FUNCTION goat_revocation_staged_kinds() RETURNS text[]
 LANGUAGE sql IMMUTABLE AS $$
-  SELECT ARRAY['kratos.identity.group', 'kratos.sessions']
+  SELECT ARRAY['kratos.identity.group', 'kratos.sessions', 'kratos.identity.rebuild_hold']
 $$;
 CREATE TABLE IF NOT EXISTS public.goat_revocation_kinds_live (
     kind  text        PRIMARY KEY,
@@ -215,6 +229,18 @@ LANGUAGE sql STABLE AS $$
           AND r.id = ANY (c.cancels))
 $$;
 
+-- The two kinds that keep an identity inactive: an offboard or deactivation
+-- (kratos.identity) and a rebuild hold. Either standing holds it; its stamp is
+-- the latest of their uncancelled revokes, the same at every site.
+CREATE OR REPLACE FUNCTION goat_identity_held(p_subject text) RETURNS boolean
+LANGUAGE sql STABLE AS $$
+  SELECT goat_revoked('kratos.identity', p_subject) OR goat_revoked('kratos.identity.rebuild_hold', p_subject)
+$$;
+CREATE OR REPLACE FUNCTION goat_identity_held_at(p_subject text) RETURNS timestamp
+LANGUAGE sql STABLE AS $$
+  SELECT greatest(goat_revoked_at('kratos.identity', p_subject), goat_revoked_at('kratos.identity.rebuild_hold', p_subject))
+$$;
+
 CREATE OR REPLACE FUNCTION goat_revoke(p_kind text, p_subject text, p_actor text DEFAULT current_user)
 RETURNS void LANGUAGE sql AS $$
   INSERT INTO public.goat_revocations (kind, subject_id, action, actor) VALUES (p_kind, p_subject, 'revoke', p_actor)
@@ -256,12 +282,12 @@ DECLARE n integer := 0; m integer;
 BEGIN
   IF NOT goat_revoked(p_kind, p_subject) THEN RETURN 0; END IF;
   CASE p_kind
-    WHEN 'kratos.identity' THEN
+    WHEN 'kratos.identity', 'kratos.identity.rebuild_hold' THEN
       UPDATE public.identities
-         SET state = 'inactive', state_changed_at = coalesce(goat_revoked_at(p_kind, p_subject), state_changed_at)
+         SET state = 'inactive', state_changed_at = coalesce(goat_identity_held_at(p_subject), state_changed_at)
        WHERE id = p_subject::uuid
          AND (state <> 'inactive'
-              OR state_changed_at IS DISTINCT FROM coalesce(goat_revoked_at(p_kind, p_subject), state_changed_at));
+              OR state_changed_at IS DISTINCT FROM coalesce(goat_identity_held_at(p_subject), state_changed_at));
       GET DIAGNOSTICS n = ROW_COUNT;
     WHEN 'kratos.identity.deleted' THEN
       -- The child rows too: Spock applies with foreign-key triggers off, so a
@@ -372,7 +398,7 @@ BEGIN
       PERFORM goat_revoke('kratos.identity.deleted', OLD.id::text, 'kratos');
     END IF;
   ELSIF NEW.state = 'inactive' AND OLD.state <> 'inactive'
-        AND NOT goat_revoked('kratos.identity', NEW.id::text) THEN
+        AND NOT goat_identity_held(NEW.id::text) THEN
     PERFORM goat_revoke('kratos.identity', NEW.id::text, 'kratos');
   END IF;
   RETURN NULL;
@@ -386,9 +412,9 @@ CREATE OR REPLACE FUNCTION goat_guard_identities() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF goat_revoked('kratos.identity.deleted', NEW.id::text) THEN RETURN NULL; END IF;
-  IF goat_revoked('kratos.identity', NEW.id::text) THEN
+  IF goat_identity_held(NEW.id::text) THEN
     NEW.state := 'inactive';
-    NEW.state_changed_at := coalesce(goat_revoked_at('kratos.identity', NEW.id::text), NEW.state_changed_at);
+    NEW.state_changed_at := coalesce(goat_identity_held_at(NEW.id::text), NEW.state_changed_at);
   END IF;
   RETURN NEW;
 END $$;
@@ -539,7 +565,7 @@ SELECT goat_revocation_baseline_id('kratos.identity', i.id::text), 'kratos.ident
   FROM public.identities i
  WHERE i.state = 'inactive' AND NOT EXISTS (
    SELECT 1 FROM public.goat_revocations r
-    WHERE r.kind = 'kratos.identity' AND r.subject_id = i.id::text);
+    WHERE r.kind IN ('kratos.identity', 'kratos.identity.rebuild_hold') AND r.subject_id = i.id::text);
 
 
 -- Membership uses synchronize_data=false. Import historical events without
@@ -662,6 +688,46 @@ BEGIN
   PERFORM goat_reinstate('kratos.identity.group', goat_group_subject(p_identity, p_group), p_actor);
   RETURN NOT goat_revoked('kratos.identity.group', goat_group_subject(p_identity, p_group));
 END $$;
+
+-- A site rebuild's hold and release (phoenix-import.md §2), run by
+-- goatbuilder import at the hub. The hold records a new revoke on every call,
+-- so a release at a site that saw only an earlier hold does not end a later
+-- one. The release cancels every rebuild hold of the identity this site
+-- holds now, and no other kind; it returns whether the identity is free,
+-- that is, no kind holds it. It does not make the identity active: the import
+-- does that through the Kratos admin API, as after goat_reinstate_identity.
+-- Privileged management-host use, as goat_reinstate_identity.
+CREATE OR REPLACE FUNCTION goat_rebuild_hold_identity(p_identity uuid, p_actor text)
+RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  IF p_actor IS NULL OR p_actor !~ '^phoenix-import-hold:[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'a rebuild hold names the extract it holds for: phoenix-import-hold:<extract SHA-256>, got %', quote_literal(coalesce(p_actor, ''));
+  END IF;
+  IF NOT goat_revocation_kind_live('kratos.identity.rebuild_hold') THEN
+    RAISE EXCEPTION 'revocation kind kratos.identity.rebuild_hold is not live at this site: every peer''s guard must accept it (ory-narrow-repset reconciles it)';
+  END IF;
+  PERFORM 1 FROM public.identities WHERE id = p_identity FOR UPDATE;
+  IF NOT FOUND THEN RETURN false; END IF;
+  PERFORM goat_revoke('kratos.identity.rebuild_hold', p_identity::text, p_actor);
+  RETURN goat_revoked('kratos.identity.rebuild_hold', p_identity::text);
+END $$;
+REVOKE ALL ON FUNCTION goat_rebuild_hold_identity(uuid, text) FROM PUBLIC;
+
+CREATE OR REPLACE FUNCTION goat_rebuild_release_identity(p_identity uuid, p_actor text)
+RETURNS boolean LANGUAGE plpgsql AS $$
+BEGIN
+  IF p_actor IS NULL OR p_actor !~ '^phoenix-import:[0-9a-f]{64}$' THEN
+    RAISE EXCEPTION 'a rebuild release names its validation record: phoenix-import:<validation record SHA-256>, got %', quote_literal(coalesce(p_actor, ''));
+  END IF;
+  PERFORM 1 FROM public.identities WHERE id = p_identity FOR UPDATE;
+  IF NOT FOUND THEN RAISE EXCEPTION 'identity does not exist'; END IF;
+  IF goat_revoked('kratos.identity.rebuild_hold', p_identity::text) THEN
+    PERFORM goat_reinstate('kratos.identity.rebuild_hold', p_identity::text, p_actor);
+  END IF;
+  RETURN NOT goat_identity_held(p_identity::text)
+     AND NOT goat_revoked('kratos.identity.deleted', p_identity::text);
+END $$;
+REVOKE ALL ON FUNCTION goat_rebuild_release_identity(uuid, text) FROM PUBLIC;
 
 -- The revoke an offboard makes, without a Kratos admin write (inventory C11).
 -- PATCH /admin/identities/{id} with state=inactive makes Kratos rewrite the

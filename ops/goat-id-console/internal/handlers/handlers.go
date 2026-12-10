@@ -2357,6 +2357,14 @@ func (s *Server) handleUserPatchState(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := actorFromCtx(r.Context())
 
+	if newState == "inactive" && target.State == "inactive" {
+		s.emitAudit(r, actor, "patch_state", target, idp.Key,
+			map[string]interface{}{"state": target.State},
+			map[string]interface{}{"state": newState}, false, "refused", alreadyInactiveMsg)
+		s.renderError(w, r, 409, alreadyInactiveMsg)
+		return
+	}
+
 	// Disabling an ADMINS-bearing identity is sensitive — same risk class
 	// as delete (locks them out). Step-up + last-ADMIN guard.
 	stepUpVerified := false

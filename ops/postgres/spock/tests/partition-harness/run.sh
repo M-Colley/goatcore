@@ -395,7 +395,7 @@ for s in a b; do
   [[ "$live" == "{netbird.hold,netbird.subject,netbird.user.role,netbird.user.role.admin,netbird.user.role.auditor,netbird.user.role.network_admin}" ]] \
     || { echo "::error::site $s: staged revocation kinds not live: $live"; exit 1; }
   live=$(q "$s" kratos "SELECT goat_revocation_kinds_reconcile(jsonb_build_array('$(q "$peer" kratos "SELECT goat_revocation_kinds_report();")'::jsonb));")
-  [[ "$live" == "{kratos.identity.group,kratos.sessions}" ]] \
+  [[ "$live" == "{kratos.identity.group,kratos.identity.rebuild_hold,kratos.sessions}" ]] \
     || { echo "::error::site $s: staged kratos revocation kinds not live: $live"; exit 1; }
   live=$(q "$s" hydra "SELECT goat_revocation_kinds_reconcile(jsonb_build_array('$(q "$peer" hydra "SELECT goat_revocation_kinds_report();")'::jsonb));")
   [[ "$live" == "{hydra.consent}" ]] \

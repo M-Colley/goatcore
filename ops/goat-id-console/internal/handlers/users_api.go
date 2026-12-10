@@ -209,6 +209,15 @@ func (s *Server) apiPatchUserGroups(w http.ResponseWriter, r *http.Request) {
 // emits the same patch_state audit. Used for reactivating a returning
 // principal before a grant.
 //
+// alreadyInactiveMsg refuses a deactivation of an identity Kratos already
+// holds inactive. Such a write changes nothing and records no revocation, so
+// if a site rebuild's hold is what keeps the identity inactive
+// (kratos.identity.rebuild_hold, docs/design/phoenix-import.md §2), the
+// hold's release would turn the identity back on. The ledger records the
+// decision instead: goat_revoke_identity, which the offboard runs when
+// GOAT_KRATOS_REVOKER_DSN is set.
+const alreadyInactiveMsg = "this identity is already inactive, so deactivating it again records nothing: if a site rebuild holds it, releasing the hold would turn it back on. Record the decision in the revocation ledger: goat admin offboard with GOAT_KRATOS_REVOKER_DSN set (goat_revoke_identity)"
+
 // Body: {"email"|"id": "...", "state": "active"|"inactive"}.
 func (s *Server) apiPatchUserState(w http.ResponseWriter, r *http.Request) {
 	pr := onboardPrincipalFromCtx(r.Context())
@@ -252,6 +261,12 @@ func (s *Server) apiPatchUserState(w http.ResponseWriter, r *http.Request) {
 		msg := "an operator key may not reactivate its own holder's identity — another admin must"
 		s.emitAudit(r, actor, "patch_state", target, tenantIdPKey, before, after, false, "refused", msg)
 		onboardError(w, http.StatusForbidden, "forbidden", msg)
+		return
+	}
+
+	if req.State == "inactive" && target.State == "inactive" {
+		s.emitAudit(r, actor, "patch_state", target, tenantIdPKey, before, after, false, "refused", alreadyInactiveMsg)
+		onboardError(w, http.StatusConflict, "already_inactive", alreadyInactiveMsg)
 		return
 	}
 

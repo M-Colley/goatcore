@@ -8506,6 +8506,15 @@ async fn revoke_ory_identity(
                 })?;
             revoke_identity_through_ledger(&dsn, &id, &actor).await?;
         } else {
+            // Already inactive: a PATCH would record no revocation, so a site
+            // rebuild's hold (kratos.identity.rebuild_hold) that keeps the
+            // identity inactive would turn it back on when released. Only the
+            // ledger records this decision (phoenix-import.md §2).
+            if identities[0].get("state").and_then(|s| s.as_str()) == Some("inactive") {
+                anyhow::bail!(
+                    "identity {id} is already inactive, so deactivating it through the Kratos admin API records nothing: if a site rebuild holds it, releasing the hold would turn it back on. Set GOAT_KRATOS_REVOKER_DSN and GOAT_OPERATOR_HANDLE so the offboard records it with goat_revoke_identity, then run again"
+                );
+            }
             let patch = format!(
                 "curl -sS --max-time 30 -X PATCH -H 'Content-Type: application/json' \
                  --data-binary @- -w '\\n%{{http_code}}' '{}/admin/identities/{id}'",
@@ -15636,6 +15645,45 @@ pub(crate) mod revocation_retry_tests {
         .unwrap_err()
         .to_string();
         assert!(err.contains("GOAT_OPERATOR_HANDLE"), "{err}");
+    }
+
+    // An identity Kratos already holds inactive (a site rebuild's hold, or an
+    // earlier deactivation) is not PATCHed without a revoker DSN: the PATCH
+    // would record nothing, and a hold's release would undo it.
+    #[tokio::test]
+    async fn deactivating_an_inactive_identity_without_a_revoker_dsn_is_refused() {
+        let local = LocalCurl::enable().await;
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/admin/identities"))
+            .respond_with(
+                ResponseTemplate::new(200)
+                    .set_body_json(serde_json::json!([{ "id": ID, "state": "inactive" }])),
+            )
+            .mount(&server)
+            .await;
+        Mock::given(method("PATCH"))
+            .respond_with(ResponseTemplate::new(200))
+            .expect(0)
+            .mount(&server)
+            .await;
+        let _env = RevokerEnv::set(&local, None, Some("onboard-runner-fixture"));
+        let root = tempfile::tempdir().unwrap();
+        let targets = root.path().join("revoke-targets").join("fixture");
+        let err = revoke_ory_identity(
+            &ory_fixture(server.uri()),
+            "person@example.test",
+            false,
+            false,
+            &targets,
+        )
+        .await
+        .unwrap_err()
+        .to_string();
+        assert!(
+            err.contains("already inactive") && err.contains("GOAT_KRATOS_REVOKER_DSN"),
+            "{err}"
+        );
     }
 
     // With no revoker DSN (a single-site goatnet) the deactivation is the

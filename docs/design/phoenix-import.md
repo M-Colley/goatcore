@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** No part of this document is in code. It designs decisions D3, D4 and D8 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. The parts ADR 1319 adds here (the two rebuild modes, the eviction re-issue, re-enrolment intents and recovery codes, the root-of-trust and data-only checks, and the review page that replaces the per-element approvals of §7) are designed, not built, and are not yet written into this document |
+| Status | **Designed; built in part.** Built: the person's hold and release of §2 (ledger kind `kratos.identity.rebuild_hold`, `goat_rebuild_hold_identity` and `goat_rebuild_release_identity` in `ops/postgres/spock/revocation-guard/kratos.sql`). Every other part is designed, not built. It designs decisions D3, D4 and D8 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. The parts ADR 1319 adds here (the two rebuild modes, the eviction re-issue, re-enrolment intents and recovery codes, the root-of-trust and data-only checks, and the review page that replaces the per-element approvals of §7) are designed, not built, and are not yet written into this document |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
 | Companions | `phoenix-site-extract.md` (slice 1, pull request #2900: the extract the import reads); [`phoenix-reenrolment-intents.md`](phoenix-reenrolment-intents.md) (the intents the import writes for machines it releases, ADR 1319 decision 7); `phoenix-provenance.md` (slice 2, pull request #2908: the provenance records the indicators read); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) |
 | Audience | Whoever builds `goatbuilder import`, the approvers named in `goatnet_rebuild_approvers`, and the reviewer of the sever-and-restore drill |
@@ -36,7 +36,7 @@ site, the hub included, may write for any identity (ADR 1205 D6), under **kinds 
 
 | Element | Held by (designed) | Released by (designed) | Built today, which the hold copies |
 |---|---|---|---|
-| Person | a `revoke` of kind `kratos.identity.rebuild_hold`, subject the identity id: the identity is set `inactive` and its sessions end, as for `kratos.identity` | a `reinstate` of that kind whose `cancels` names only the hold's own events | `goat_revoke_identity`, `goat_reinstate_identity` (`ops/postgres/spock/revocation-guard/kratos.sql:707`, `:632`) |
+| Person | built: a `revoke` of kind `kratos.identity.rebuild_hold`, subject the identity id, by `goat_rebuild_hold_identity(identity, 'phoenix-import-hold:<extract SHA-256>')`: the identity is set `inactive` at every site and its sessions end, as for `kratos.identity`, and the state change is not recorded as a `kratos.identity` revoke | built: `goat_rebuild_release_identity(identity, 'phoenix-import:<validation record SHA-256>')`, a `reinstate` of that kind whose `cancels` names the holds this site holds; it returns whether no kind holds the identity any more, and the import then sets it active through the Kratos admin API | `goat_revoke_identity`, `goat_reinstate_identity` (`ops/postgres/spock/revocation-guard/kratos.sql:707`, `:632`) |
 | Mesh peer | a `revoke` of kind `netbird.rebuild_hold`, subject `<peer>/<group>` per group and `<peer>/+<hold group>`: the peer is taken out of every group into the import's own hold group | a `reinstate` of that kind naming only its own events; the peer goes back only into groups that no other standing hold keeps it out of | `goat_netbird_hold`, `goat_netbird_hold_release` (`ops/postgres/spock/revocation-guard/netbird.sql:621`, `:661`) |
 | Portal slot | the slot's generation is advanced and no leaf is minted, so the router stops admitting the CN of every leaf issued before (zenoh matches a leaf only by its CN, `<anchor>.g<N>`). A registry step that advances the generation without minting is designed here, not built | a new leaf at the new generation, by `mintSlotLeaf` | `ops/goat-zenoh-portal/internal/registry/leaves.go:19-25`; `mintSlotLeaf`, `ops/goat-zenoh-portal/internal/api/slot_leaf.go:30` |
 | Process | nothing to hold: every declared process is created again by the deploy (slice 1 §2.3). An undeclared one is listed and never created | — | — |
@@ -55,6 +55,14 @@ release would undo it. With the import's own kinds:
   is untouched by the release;
 - the guards treat an element as revoked while **any** of its kinds stands, so the release turns an element
   back on only when nothing else holds it.
+
+A person who must not come back is offboarded through the ledger while held: `goat_revoke_identity` writes
+their own `kratos.identity` row, which stands after the release. A deactivation through the Kratos admin API
+cannot do that: the held identity is already `inactive`, so the write changes nothing and records nothing,
+and the database cannot tell it from an admin's save of the held row. The ID console's state change (web
+and `/api/users/state`, which `goat admin deactivate` and the platform-admin revoke use) and goat-cli's
+offboard without `GOAT_KRATOS_REVOKER_DSN` therefore refuse to deactivate an identity Kratos already holds
+inactive, naming the ledger path. Built.
 
 Every hold row's `actor` is `phoenix-import-hold:<extract SHA-256>`, and every release row's is
 `phoenix-import:<validation record SHA-256>` (§8). The two kinds are added expand-only, staged until every
@@ -199,7 +207,7 @@ again, as ADR 1237 lets it. Each other site then joins and imports as in §2, wi
 |---|---|
 | `goatbuilder import` with `--hold`, `--element`, `--approve`, `--evidence`, `--offline` | designed here, not built |
 | `goatnet_rebuild_approvers` in each goatnet's configuration | designed (slice 1 §6, here §3); not in any goatnet |
-| The ledger kinds `kratos.identity.rebuild_hold` and `netbird.rebuild_hold`, their guards and re-apply, and the import's hold group beside ADR 1089's probation group | designed here (§2); not built |
+| The ledger kinds `kratos.identity.rebuild_hold` and `netbird.rebuild_hold`, their guards and re-apply, and the import's hold group beside ADR 1089's probation group | `kratos.identity.rebuild_hold` built (staged; `revocation-guard/kratos-rebuild-hold-remove.sql` before a rollback); `netbird.rebuild_hold` and the hold group designed here (§2), not built |
 | A registry step that advances a slot's generation without minting a leaf | designed here (§2); not built |
 | Creating a person with a given id and a passkey through the Kratos admin API (§9) | to be confirmed against the pinned Kratos release before the build |
 | The groups each machine class may hold, for the ceiling check of §5 | not recorded on main; until it is, the check is unrecorded, which fails a routine machine (§5) |
