@@ -70,10 +70,38 @@
     quiet: true
   when: oauth2_proxy_surface_upstream_mtls | bool
 
+# Mutual TLS from the front door (defaults: oauth2_proxy_surface_listener_mtls).
+- name: oauth2-proxy-surface | the mutual-TLS listener needs its clients and the build that serves it
+  ansible.builtin.assert:
+    that:
+      - oauth2_proxy_surface_listener_client_spiffe_ids | length > 0
+      - oauth2_proxy_surface_listener_client_spiffe_ids | reject('regex', '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$') | list | length == 0
+      - oauth2_proxy_surface_upstream_mtls_image is regex('@sha256:[0-9a-f]{64}$')
+      - oauth2_proxy_surface_upstream_mtls_image != oauth2_proxy_surface_image
+    fail_msg: >-
+      oauth2-proxy-surface {{ oauth2_proxy_surface_name }}: with
+      oauth2_proxy_surface_listener_mtls on, oauth2_proxy_surface_listener_client_spiffe_ids
+      lists the admitted clients' paths under the trust domain (e.g. traefik) and
+      oauth2_proxy_surface_upstream_mtls_image is the goat-oauth2-proxy-fips build
+      by digest; the upstream image has no client-certificate listener.
+    quiet: true
+  when: oauth2_proxy_surface_listener_mtls | bool
+
+- name: oauth2-proxy-surface | the plain listener goes only when the mutual-TLS one serves
+  ansible.builtin.assert:
+    that:
+      - oauth2_proxy_surface_listener_mtls | bool
+    fail_msg: >-
+      oauth2-proxy-surface {{ oauth2_proxy_surface_name }}:
+      oauth2_proxy_surface_listener_plain false leaves the door with no listener
+      unless oauth2_proxy_surface_listener_mtls is on.
+    quiet: true
+  when: not (oauth2_proxy_surface_listener_plain | bool)
+
 - name: oauth2-proxy-surface | the trust domain
   ansible.builtin.set_fact:
     _oauth2_proxy_surface_trust_domain: "{{ spire_trust_domain if spire_trust_domain is defined else (site_id | mandatory) ~ '.' ~ (site_dns_zone | mandatory) }}"
-  when: oauth2_proxy_surface_upstream_mtls | bool
+  when: _oauth2_proxy_surface_mtls | bool
 
 - name: oauth2-proxy-surface | compose directory
   ansible.builtin.file:
@@ -184,7 +212,7 @@
     group: "65532"
     mode: "0700"
   become: true
-  when: oauth2_proxy_surface_upstream_mtls | bool
+  when: _oauth2_proxy_surface_mtls | bool
 
 - name: oauth2-proxy-surface | spiffe-helper config
   ansible.builtin.template:
@@ -195,10 +223,11 @@
     mode: "0644"
   become: true
   notify: "restart oauth2-proxy-surface"
-  when: oauth2_proxy_surface_upstream_mtls | bool
+  when: _oauth2_proxy_surface_mtls | bool
 
 # The door's identity: the one client ID its upstream admits
-# (door-admit admits spiffe://<trust domain>/oauth2-proxy-ext-<name>).
+# (door-admit admits spiffe://<trust domain>/oauth2-proxy-ext-<name>), and the
+# server ID Traefik's serversTransport accepts on 4443.
 - name: oauth2-proxy-surface | SPIRE entry for the door's sidecar
   ansible.builtin.include_tasks: "{{ role_path }}/../spire/tasks/entry.yml"
   vars:
@@ -206,7 +235,7 @@
     spire_entry_selector: "docker:label:com.docker.compose.service:oauth2-proxy-{{ oauth2_proxy_surface_name }}-spiffe-helper"
     spire_entry_dns_name: "oauth2-proxy-{{ oauth2_proxy_surface_name }}"
     spire_entry_state: present
-  when: oauth2_proxy_surface_upstream_mtls | bool
+  when: _oauth2_proxy_surface_mtls | bool
 
 - name: oauth2-proxy-surface | render the sidecar env (0600)
   diff: false
@@ -231,7 +260,7 @@
 
 - name: oauth2-proxy-surface | pull the image
   community.docker.docker_image:
-    name: "{{ oauth2_proxy_surface_upstream_mtls_image if oauth2_proxy_surface_upstream_mtls | bool else oauth2_proxy_surface_image }}"
+    name: "{{ oauth2_proxy_surface_upstream_mtls_image if _oauth2_proxy_surface_mtls | bool else oauth2_proxy_surface_image }}"
     source: pull
     force_source: true
   become: true
@@ -246,7 +275,7 @@
     state: present
     pull: missing
   become: true
-  when: oauth2_proxy_surface_upstream_mtls | bool
+  when: _oauth2_proxy_surface_mtls | bool
 
 - name: oauth2-proxy-surface | the door's certificate is on disk
   ansible.builtin.wait_for:
@@ -258,7 +287,7 @@
       oauth2-proxy-{{ oauth2_proxy_surface_name }} under this host's agent and
       `docker logs oauth2-proxy-{{ oauth2_proxy_surface_name }}-spiffe-helper`.
   become: true
-  when: oauth2_proxy_surface_upstream_mtls | bool
+  when: _oauth2_proxy_surface_mtls | bool
 
 - name: oauth2-proxy-surface | bring the sidecar up
   community.docker.docker_compose_v2:
@@ -377,4 +406,4 @@
     tasks_from: promote
   vars:
     rollback_component: "oauth2-proxy-surface"
-    rollback_ref: "{{ oauth2_proxy_surface_upstream_mtls_image if oauth2_proxy_surface_upstream_mtls | bool else oauth2_proxy_surface_image }}"
+    rollback_ref: "{{ oauth2_proxy_surface_upstream_mtls_image if _oauth2_proxy_surface_mtls | bool else oauth2_proxy_surface_image }}"

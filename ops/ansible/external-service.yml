@@ -702,6 +702,11 @@
         oauth2_proxy_surface_upstream_port: "{{ '8443' if door_admit_mtls | default(false) | bool else '8080' }}"
         oauth2_proxy_surface_upstream_mtls: "{{ door_admit_mtls | default(false) | bool }}"
         oauth2_proxy_surface_upstream_spiffe_id: "door-admit-{{ ext.name }}"
+        # admit_door_listener_mtls (goatnet, default off): the door also serves
+        # 4443 to Traefik over mutual TLS, admitting only spiffe://<trust
+        # domain>/traefik; Traefik's route moves there with the same switch
+        # (traefik-acme/mgmt-dynamic.yml.j2, _backend_mtls_rows).
+        oauth2_proxy_surface_listener_mtls: "{{ admit_door_listener_mtls | default(false) | bool }}"
         # door-admit decides from the claims of the ID token this door passes,
         # so the session keeps the token: oauth2-proxy refuses to start with a
         # minimal session cookie and the Authorization header together
@@ -724,7 +729,9 @@
       vars:
         spire_entry_spiffe_id: "oauth2-proxy-ext-{{ ext.name }}"
         spire_entry_state: absent
-      when: admit_door_on and external_service_state == 'absent' and (door_admit_mtls | default(false) | bool)
+      when: >-
+        admit_door_on and external_service_state == 'absent'
+        and ((door_admit_mtls | default(false) | bool) or (admit_door_listener_mtls | default(false) | bool))
 
     # Class 5 (island-mode-write-inventory.md K15): the door's OAuth2 client is
     # deleted only at the hub, as the site's own record says

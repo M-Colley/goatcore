@@ -87,12 +87,32 @@ oauth2_proxy_surface_upstream_mtls: false
 # door-admit-<name>. Required when the switch is on.
 oauth2_proxy_surface_upstream_spiffe_id: ""
 # The build with the four upstream TLS flags (--upstream-tls-cert-file,
-# --upstream-tls-key-file, --upstream-ca-file, --upstream-spiffe-id), on the Go
-# Cryptographic Module: goat-oauth2-proxy-fips, by digest. The upstream image
-# has none of those flags and refuses to start with them. Read only when the
+# --upstream-tls-key-file, --upstream-ca-file, --upstream-spiffe-id) and the
+# mutual-TLS listener (OAUTH2_PROXY_TLS_CLIENT_CA_FILE,
+# OAUTH2_PROXY_TLS_CLIENT_SPIFFE_IDS), on the Go Cryptographic Module:
+# goat-oauth2-proxy-fips, by digest. The upstream image has none of those
+# settings and refuses to start with them. Read only when either mutual-TLS
 # switch is on. Its pin is fleet-pins.yaml's oauth2-proxy-surface-upstream-mtls.
-oauth2_proxy_surface_upstream_mtls_image: "ghcr.io/usareur-af/goat-oauth2-proxy-fips:sha-c89182b@sha256:7ae3348c79e20d8e37ff3cef66ad6c8aa6b91a4730e8858db5e8d4c064ff9b1d"
+oauth2_proxy_surface_upstream_mtls_image: "ghcr.io/usareur-af/goat-oauth2-proxy-fips:sha-e8e44be@sha256:07e92b7195a02a1f72ac299aef3020d4a55ee2ffc12030e68629adb390b08370"
 oauth2_proxy_surface_svid_dir: "/opt/oauth2-proxy-svid/{{ oauth2_proxy_surface_name }}"
+
+# ----- Mutual TLS from the front door (ADR 1302 decision 2; row 7)
+# Off by default. On: a second listener, 0.0.0.0:4443, serves TLS 1.3 with the
+# door's SPIFFE certificate (the same spiffe-helper files as the upstream hop)
+# and admits only a client whose certificate chains to the SPIRE bundle and
+# carries one of the listed SPIFFE IDs; groups SecP256r1MLKEM768, P-256 and
+# P-384 (the image's own list). Traefik routes to it through its SPIFFE
+# serversTransport (traefik-acme/mgmt-dynamic.yml.j2, _backend_mtls_rows).
+oauth2_proxy_surface_listener_mtls: false
+# Paths under the trust domain of the clients admitted on 4443.
+oauth2_proxy_surface_listener_client_spiffe_ids:
+  - traefik
+# The plain listener on 4180. It stays on beside 4443 until every route to the
+# door goes to 4443; false (OAUTH2_PROXY_HTTP_ADDRESS=-) needs the listener on.
+oauth2_proxy_surface_listener_plain: true
+# Either mutual-TLS hop on: the door runs the FIPS build, with the spiffe-helper
+# sidecar, its SVID directory and its SPIRE entry.
+_oauth2_proxy_surface_mtls: "{{ (oauth2_proxy_surface_upstream_mtls | bool) or (oauth2_proxy_surface_listener_mtls | bool) }}"
 oauth2_proxy_surface_spire_socket_dir: "/run/spire/sockets"
 oauth2_proxy_surface_spiffe_helper_image: "{{ spire_spiffe_helper_image | default('ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9') }}"
 

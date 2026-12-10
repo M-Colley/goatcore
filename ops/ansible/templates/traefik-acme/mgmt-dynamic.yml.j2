@@ -136,8 +136,18 @@
    plain. An on row sends the backend's service to https on the row's port
    through the SPIFFE serversTransport spiffe-<service> (serversTransports
    below), which accepts only spiffe://<trust domain>/<service>.
-   _backend_mtls maps each on row's service to its port. #}
-{% set _backend_mtls_rows = [
+   _backend_mtls maps each on row's service to its port.
+   Each admit door's sign-in (external-service.yml, door: admit) is a row,
+   oauth2-proxy-ext-<name> on 4443, on with the goatnet's admit_door_listener_mtls. #}
+{% set _admit_door_rows = namespace(rows=[]) %}
+{% for _ext_var in (lookup('varnames', '^external_service_', wantlist=True) | sort) %}
+{%   set _ext = lookup('vars', _ext_var) %}
+{%   if _ext is mapping and (_ext.enabled | default(true) | bool) and (_ext.tls | default('edge')) == 'edge' and (_ext.door | default('')) == 'admit' %}
+{%     set _admit_door_rows.rows = _admit_door_rows.rows + [{'service': 'oauth2-proxy-ext-' ~ _ext.name,
+         'on': admit_door_listener_mtls | default(false) | bool, 'port': 4443}] %}
+{%   endif %}
+{% endfor %}
+{% set _backend_mtls_rows = ([
      {'service': 'goat-id-console',
       'on': (id_admin_console_enabled | default(false) | bool)
             and (id_admin_console_frontdoor_tls_enabled | default(false) | bool),
@@ -146,7 +156,7 @@
       'on': (relay_health_enabled | default(false) | bool)
             and (relay_metrics_ingest_frontdoor_tls_enabled | default(false) | bool),
       'port': relay_metrics_ingest_frontdoor_tls_port | default(8443)},
-   ] | selectattr('on') | list if (traefik_backend_mtls | default(false) | bool) else [] %}
+   ] + _admit_door_rows.rows) | selectattr('on') | list if (traefik_backend_mtls | default(false) | bool) else [] %}
 {% set _backend_mtls = _backend_mtls_rows | items2dict(key_name='service', value_name='port') %}
 tls:
   options:
@@ -1229,10 +1239,18 @@ http:
         servers:
 {#     door: admit (ADR 1254) — the router goes to the service's sign-in door, which
        passes the admitted request on through door-admit-<name> to backend_url. #}
-{%     if (_ext.door | default('')) == 'admit' %}
+{%     if (_ext.door | default('')) == 'admit' and ('oauth2-proxy-ext-' ~ _ext.name) in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): the sign-in's 4443 listener
+          # presents its SVID and admits only Traefik's.
+          - url: "https://oauth2-proxy-ext-{{ _ext.name }}:{{ _backend_mtls['oauth2-proxy-ext-' ~ _ext.name] }}"
+{%     elif (_ext.door | default('')) == 'admit' %}
           - url: "http://oauth2-proxy-ext-{{ _ext.name }}:4180"
 {%     else %}
           - url: "{{ _ext.backend_url }}"
+{%     endif %}
+{#     Its own block after the server list, as for goat-id-console below. #}
+{%     if ('oauth2-proxy-ext-' ~ _ext.name) in _backend_mtls %}
+        serversTransport: spiffe-oauth2-proxy-ext-{{ _ext.name }}
 {%     endif %}
 {%   endif %}
 {% endfor %}

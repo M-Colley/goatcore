@@ -29,7 +29,7 @@ TASKS = ROLE / "tasks/main.yml"
 PLAY = ANSIBLE / "external-service.yml"
 META = ROLE / "meta/main.yml"
 FLEET_PINS = ANSIBLE.parent / "pins/fleet-pins.yaml"
-RUN_IMAGE = ("{{ oauth2_proxy_surface_upstream_mtls_image if oauth2_proxy_surface_upstream_mtls | bool"
+RUN_IMAGE = ("{{ oauth2_proxy_surface_upstream_mtls_image if _oauth2_proxy_surface_mtls | bool"
              " else oauth2_proxy_surface_image }}")
 
 TD = "zagros-b.zagros.example.org"
@@ -137,7 +137,7 @@ class TasksAndPlay(unittest.TestCase):
         self.assertEqual(v["spire_entry_spiffe_id"], "oauth2-proxy-{{ oauth2_proxy_surface_name }}")
         self.assertEqual(v["spire_entry_selector"],
                          "docker:label:com.docker.compose.service:oauth2-proxy-{{ oauth2_proxy_surface_name }}-spiffe-helper")
-        self.assertEqual(t["when"], "oauth2_proxy_surface_upstream_mtls | bool")
+        self.assertEqual(t["when"], "_oauth2_proxy_surface_mtls | bool")
 
     def test_the_helper_and_its_certificate_come_before_the_door(self):
         i = self.names.index

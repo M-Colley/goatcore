@@ -1,0 +1,73 @@
+# Front door to the admit door's sign-in (oauth2-proxy :4443) over mutual TLS with SPIFFE certificates: probe record
+
+Probe: ops/ansible/roles/oauth2-proxy-surface/tests/listener-mtls-probe.sh
+goatcore commit: 9be75c77a64571255f5d5aa895c7a3b0b600d7e7 (the files the probe runs are the same at the pull request's head)
+Target: design row 7, the admit door's sign-in; Traefik -> oauth2-proxy-ext-wiki's mutual-TLS listener (:4443), both ends as the oauth2-proxy-surface role and traefik-acme/mgmt-dynamic.yml.j2 render them, lab host cloud-horse (amd64, Docker), job hop-traefik-web-o2p-listener-probe-2
+Sign-in image: ghcr.io/usareur-af/goat-oauth2-proxy-fips:sha-e8e44be@sha256:07e92b7195a02a1f72ac299aef3020d4a55ee2ffc12030e68629adb390b08370 (fleet pin oauth2-proxy-surface-upstream-mtls)
+Control image: ghcr.io/usareur-af/goat-oauth2-proxy-fips@sha256:7ae3348c79e20d8e37ff3cef66ad6c8aa6b91a4730e8858db5e8d4c064ff9b1d (sha-c89182b, the build before the listener's client-certificate settings)
+Traefik, upstream: traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65
+Traefik, validated build (row 8): ghcr.io/usareur-af/goat-traefik-fips:sha-543cec7@sha256:b1591c4c7b6e729ebf9f47edca77029503b4a7f6ca5f7c96b5c97d374b58f4f5
+SPIRE: ghcr.io/usareur-af/goat-spire-server-fips@sha256:ff25e524ca699d108edd14b06610defbc7110a93730425142ce916f89c334331, ghcr.io/usareur-af/goat-spire-agent-fips@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148
+Module: the sign-in's oauth2-proxy is built with GOFIPS140 (Go Cryptographic Module v1.0.0-c2097c7c, CMVP certificate 5247) and runs with GODEBUG=fips140=only; so does Traefik's validated build
+Issuer, relay and group client: oidcissuer, hoptap and tlsgroup built with GOFIPS140 in golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+Clients: OpenSSL 3.0.13 on the lab host (handshake parts); the FIPS Go client (the X25519MLKEM768 refusal and the group parts)
+Date: 2026-12-09 (UTC)
+
+Traefik's SPIFFE transport takes no group list and offers X25519MLKEM768 first; the sign-in's listener accepts SecP256r1MLKEM768, P-256 and P-384, so each of Traefik's handshakes takes one HelloRetryRequest and ends on SecP256r1MLKEM768.
+The control image already leaves X25519MLKEM768 out of its groups and drops X25519 under fips140=only, so in the control only the two client-certificate refusals fail.
+
+## A: upstream Traefik (exit 0)
+PASS  module: lm-1 the door's oauth2-proxy binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: lm-2 the door's oauth2-proxy runs with GODEBUG=fips140=only
+PASS  approved: lm-3 a signed-in request through Traefik reaches the service behind the door (HTTP 200)
+PASS  approved: lm-4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: lm-5 the door's 4443: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, the door's SVID verified against the SPIRE bundle (ok TLS_AES_256_GCM_SHA384 )
+PASS  refused: lm-6 the door's 4443: no client certificate (alert certificate required alert number 116)
+PASS  refused: lm-7 the door's 4443: a valid SVID that is not Traefik's (spiffe://zagros-b.zagros.example.org/oauth2-proxy-ext-other) (alert bad certificate alert number 42)
+PASS  refused: lm-8 the door's 4443: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: lm-9 the door's 4443: TLS 1.2 ChaCha20-Poly1305 only (alert number 70 alert protocol version)
+PASS  refused: lm-10 the door's 4443: X25519 only (alert handshake failure alert number 40)
+PASS  refused: lm-11 the door's 4443: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  refused: lm-12 Traefik refuses a door presenting spiffe://zagros-b.zagros.example.org/oauth2-proxy-ext-other (HTTP 500)
+PASS  group: lm-13 Traefik's handshake ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,X25519,CurveP256,CurveP384,CurveP521)
+PASS  group: lm-14 a FIPS client offering SecP256r1MLKEM768 first ends on it
+PASS  group: lm-15 a FIPS client offering only P-384 ends on it (classical floor)
+listener-mtls-probe: every part passed
+
+## B: goat-traefik-fips (exit 0)
+PASS  module: lm-1 the door's oauth2-proxy binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: lm-2 the door's oauth2-proxy runs with GODEBUG=fips140=only
+PASS  approved: lm-3 a signed-in request through Traefik reaches the service behind the door (HTTP 200)
+PASS  approved: lm-4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: lm-5 the door's 4443: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, the door's SVID verified against the SPIRE bundle (ok TLS_AES_256_GCM_SHA384 )
+PASS  refused: lm-6 the door's 4443: no client certificate (alert certificate required alert number 116)
+PASS  refused: lm-7 the door's 4443: a valid SVID that is not Traefik's (spiffe://zagros-b.zagros.example.org/oauth2-proxy-ext-other) (alert bad certificate alert number 42)
+PASS  refused: lm-8 the door's 4443: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: lm-9 the door's 4443: TLS 1.2 ChaCha20-Poly1305 only (alert number 70 alert protocol version)
+PASS  refused: lm-10 the door's 4443: X25519 only (alert handshake failure alert number 40)
+PASS  refused: lm-11 the door's 4443: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  refused: lm-12 Traefik refuses a door presenting spiffe://zagros-b.zagros.example.org/oauth2-proxy-ext-other (HTTP 500)
+PASS  group: lm-13 Traefik's handshake ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,CurveP256,CurveP384,CurveP521)
+PASS  group: lm-14 a FIPS client offering SecP256r1MLKEM768 first ends on it
+PASS  group: lm-15 a FIPS client offering only P-384 ends on it (classical floor)
+listener-mtls-probe: every part passed
+
+## C: control: the sign-in on sha-c89182b, upstream Traefik (exit 1)
+PASS  module: lm-1 the door's oauth2-proxy binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: lm-2 the door's oauth2-proxy runs with GODEBUG=fips140=only
+PASS  approved: lm-3 a signed-in request through Traefik reaches the service behind the door (HTTP 200)
+PASS  approved: lm-4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: lm-5 the door's 4443: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, the door's SVID verified against the SPIRE bundle (ok TLS_AES_256_GCM_SHA384 )
+FAIL  refused: lm-6 the door's 4443: no client certificate was not refused with an alert (ok TLS_AES_256_GCM_SHA384 )
+FAIL  refused: lm-7 the door's 4443: a valid SVID that is not Traefik's (spiffe://zagros-b.zagros.example.org/oauth2-proxy-ext-other) was not refused with an alert (ok TLS_AES_256_GCM_SHA384 )
+PASS  refused: lm-8 the door's 4443: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: lm-9 the door's 4443: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: lm-10 the door's 4443: X25519 only (alert handshake failure alert number 40)
+PASS  refused: lm-11 the door's 4443: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  refused: lm-12 Traefik refuses a door presenting spiffe://zagros-b.zagros.example.org/oauth2-proxy-ext-other (HTTP 500)
+PASS  group: lm-13 Traefik's handshake ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,X25519,CurveP256,CurveP384,CurveP521)
+PASS  group: lm-14 a FIPS client offering SecP256r1MLKEM768 first ends on it
+PASS  group: lm-15 a FIPS client offering only P-384 ends on it (classical floor)
+listener-mtls-probe: 2 part(s) failed
+
+Control: failed exactly lm-6 lm-7, as expected (job result rc=0).

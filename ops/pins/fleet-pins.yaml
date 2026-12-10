@@ -550,9 +550,9 @@ components:
     image_workflow: .github/workflows/oauth2-proxy-fips-image.yml
     ledger_component: oauth2-proxy-surface
     deploy_playbook: external-service.yml
-    fleet: ghcr.io/{{ ghcr_org }}/goat-oauth2-proxy-fips:sha-c89182b@sha256:7ae3348c79e20d8e37ff3cef66ad6c8aa6b91a4730e8858db5e8d4c064ff9b1d
-    # the commit its sha-c89182b image was built from
-    source_commit: c89182b72f278b0505df6fd33c2a768ec51379e7
+    fleet: ghcr.io/{{ ghcr_org }}/goat-oauth2-proxy-fips:sha-e8e44be@sha256:07e92b7195a02a1f72ac299aef3020d4a55ee2ffc12030e68629adb390b08370
+    # the commit its sha-e8e44be image was built from
+    source_commit: e8e44be8fd933b10e06a7b471feffe7f9ad45da1
   # The data-flow patterns surface (gate row J28), a site service of the goatnet
   # (ADR 0860). Its play and role are goatstuff's (ops/ansible/dataflows-deploy.yml),
   # deployed in a tree that layers goatstuff. The image is the multi-arch index
