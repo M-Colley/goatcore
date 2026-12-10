@@ -747,6 +747,12 @@ export CANARY_TARGET=""
 # ops/relay/health/canary-publish.sh
 export CANARY_VANTAGE=""
 
+# ops/ci/reproduce/env.sh
+export CARGO_ENCODED_RUSTFLAGS=""
+
+# ops/ci/reproduce/env.sh
+export CARGO_HOME=""
+
 # ops/identity/cac-live-test/catcher.py
 export CATCHER_MODE=""
 
@@ -1919,6 +1925,9 @@ export GOAT_REPLACEMENT_TTL_DAYS=""
 
 # ops/scripts/replace-single-use-setup-keys.sh
 export GOAT_REPLACEMENT_USAGE_LIMIT=""
+
+# ops/ci/reproduce/env.sh
+export GOAT_REPRODUCE_PLANT=""
 
 # ops/nat-check.sh
 export GOAT_ROOT=""
@@ -3260,6 +3269,9 @@ export RUN_HOST_KNOWN_HOSTS=""
 
 # ops/netbird-loadtest/stack/run.sh
 export RUN_SCRATCH=""
+
+# ops/ci/reproduce/env.sh
+export RUSTFLAGS=""
 
 # ops/grant-crypto/transport-proof/run.sh
 export RUST_LOG=""

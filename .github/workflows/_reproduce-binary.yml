@@ -1,0 +1,186 @@
+# One Linux build of a released binary, from a fresh runner, compared with another
+# build of the same commit (ADR 1316, docs/design/reproducible-builds-checked.md §4).
+#
+# The build runs from /tmp/goatcore with the release build's CARGO_HOME path and restores
+# no cache; ops/ci/reproduce/env.sh sets the path remapping both builds use. Called by
+# _release-binary.yml once per Linux leg, which signs SHA256SUMS only when every call
+# passes, and by reproduce.yml on pull requests and workflow_dispatch.
+#
+# The toolchain pins here equal the build job's in _release-binary.yml;
+# tests/reproduce-env.bats refuses a change to one without the other.
+name: reproduce binary
+
+on:
+  workflow_call:
+    inputs:
+      package:
+        description: "cargo package, e.g. goatbuilder"
+        type: string
+        required: true
+      bin:
+        description: "binary name, e.g. goat"
+        type: string
+        required: true
+      arch:
+        description: "amd64 or arm64"
+        type: string
+        required: true
+      reference:
+        description: "artifact holding <bin>-linux-<arch> to compare with; empty uploads this build as reproduce-<bin>-linux-<arch> instead"
+        type: string
+        default: ''
+      expect:
+        description: "match, or mismatch for the planted case"
+        type: string
+        default: match
+      plant:
+        description: "empty, or cargo-home to leave CARGO_HOME unremapped (env.sh)"
+        type: string
+        default: ''
+      cargo_home:
+        description: "CARGO_HOME for this build: the release build's path, since build scripts and proc macros are compiled without the remapping"
+        type: string
+        default: /home/runner/.cargo
+
+permissions:
+  contents: read
+
+jobs:
+  reproduce:
+    name: ${{ inputs.reference == '' && 'build' || (inputs.expect == 'mismatch' && 'planted' || 'rebuild') }} ${{ inputs.bin }}-linux-${{ inputs.arch }}
+    runs-on: ${{ inputs.arch == 'arm64' && 'ubuntu-24.04-arm' || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    env:
+      CARGO_HOME: ${{ inputs.cargo_home }}
+      RUST_TARGET: ${{ inputs.arch == 'arm64' && 'aarch64-unknown-linux-gnu' || 'x86_64-unknown-linux-gnu' }}
+      GLIBC_FLOOR: '2.31'
+      ASSET: ${{ inputs.bin }}-linux-${{ inputs.arch }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: The inputs name a known case
+        env:
+          EXPECT: ${{ inputs.expect }}
+          PLANT: ${{ inputs.plant }}
+          REFERENCE: ${{ inputs.reference }}
+        run: |
+          set -euo pipefail
+          case "$EXPECT/$PLANT" in
+            match/ | mismatch/cargo-home) ;;
+            *) echo "::error::expect '$EXPECT' with plant '$PLANT': a plain build must match and a planted one must not"; exit 1 ;;
+          esac
+          if [ "$EXPECT" = mismatch ] && [ -z "$REFERENCE" ]; then
+            echo "::error::the planted case needs a reference build to differ from"; exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The checkout at /tmp/goatcore, the path every release build runs from
+        run: git clone -q "$GITHUB_WORKSPACE" /tmp/goatcore
+
+      - run: mkdir -p "$CARGO_HOME/bin" && echo "$CARGO_HOME/bin" >> "$GITHUB_PATH"
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+        with:
+          targets: ${{ env.RUST_TARGET }}
+
+      - name: Python for zig
+        id: python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: zig and cargo-zigbuild, to link against the glibc floor and not the runner's
+        env:
+          PYTHON: ${{ steps.python.outputs.python-path }}
+          ZIGLANG_VERSION: '0.16.0'
+          CARGO_ZIGBUILD_VERSION: '0.23.4'
+        run: |
+          set -euo pipefail
+          "$PYTHON" -m pip install --quiet "ziglang==${ZIGLANG_VERSION}"
+          cargo install --locked cargo-zigbuild --version "=${CARGO_ZIGBUILD_VERSION}"
+      - name: cargo-auditable
+        env:
+          CARGO_AUDITABLE_VERSION: '0.7.8'
+        run: cargo install --locked cargo-auditable --version "=${CARGO_AUDITABLE_VERSION}"
+
+      - name: cargo auditable zigbuild --release --locked -p ${{ inputs.package }}
+        working-directory: /tmp/goatcore/crates
+        env:
+          PKG: ${{ inputs.package }}
+          BIN: ${{ inputs.bin }}
+          GOAT_REPRODUCE_PLANT: ${{ inputs.plant }}
+          CARGO_ZIGBUILD_PYTHON_PATH: ${{ steps.python.outputs.python-path }}
+        run: |
+          set -euo pipefail
+          # shellcheck source=/dev/null
+          source ../ops/ci/reproduce/env.sh
+          ulimit -Sn "$(ulimit -Hn)"
+          cargo auditable zigbuild --release --locked -p "$PKG" --target "$RUST_TARGET.$GLIBC_FLOOR"
+          mkdir -p "$RUNNER_TEMP/rebuilt"
+          cp "target/$RUST_TARGET/release/$BIN" "$RUNNER_TEMP/rebuilt/$ASSET"
+
+      # The evidence for a mismatch: which compiled crates differ between two builds.
+      - name: Record what the build compiled
+        if: always()
+        working-directory: /tmp/goatcore/crates
+        run: |
+          set -euo pipefail
+          m="$RUNNER_TEMP/manifest/$ASSET.txt"
+          mkdir -p "$(dirname "$m")"
+          t=$(cargo metadata --format-version 1 --no-deps | jq -r .target_directory)
+          {
+            echo "# cpu $(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2- | sed 's/^ *//') x$(nproc); kernel $(uname -r)"
+            find -L "$t" -type f ! -name '*.d' ! -name '.*' ! -path '*/fingerprint/*' ! -path '*/incremental/*' -print0 |
+              xargs -0 -r sha256sum | sed "s#  $t/#  #" | sort -k2
+          } > "$m"
+          echo "$(grep -c . "$m") files recorded in $m"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: reproduce-manifest-${{ env.ASSET }}-${{ inputs.reference == '' && 'reference' || (inputs.plant != '' && 'planted' || 'rebuild') }}
+          path: ${{ runner.temp }}/manifest/${{ env.ASSET }}.txt
+          if-no-files-found: ignore
+          retention-days: 30
+
+      - name: Upload this build as the reference
+        if: inputs.reference == ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reproduce-${{ env.ASSET }}
+          path: ${{ runner.temp }}/rebuilt/${{ env.ASSET }}
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Download the build to compare with
+        if: inputs.reference != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.reference }}
+          path: ${{ runner.temp }}/released
+
+      - name: Compare (${{ inputs.expect }} expected)
+        if: inputs.reference != ''
+        env:
+          EXPECT: ${{ inputs.expect }}
+        run: |
+          set -euo pipefail
+          rc=0
+          bash /tmp/goatcore/ops/ci/reproduce/compare.sh "$RUNNER_TEMP/released/$ASSET" "$RUNNER_TEMP/rebuilt/$ASSET" || rc=$?
+          if [ "$EXPECT" = match ]; then
+            [ "$rc" -eq 0 ] || { echo "::error::$ASSET did not reproduce: the released bytes are not what this commit builds to"; exit 1; }
+            exit 0
+          fi
+          # The planted case: a mismatch, and one caused by the unremapped CARGO_HOME.
+          [ "$rc" -eq 1 ] || { echo "::error::the planted build of $ASSET matched (compare.sh exit $rc): the compare cannot see a build difference"; exit 1; }
+          n=$(strings -n 8 "$RUNNER_TEMP/rebuilt/$ASSET" | grep -c -F "$CARGO_HOME" || true)
+          [ "$n" -gt 0 ] || { echo "::error::the planted build of $ASSET differs but holds no $CARGO_HOME path, so the difference has another cause"; exit 1; }
+          echo "planted build differs, as it must, and holds $n $CARGO_HOME paths" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload both binaries for the evidence
+        if: failure() && inputs.reference != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: reproduce-mismatch-${{ env.ASSET }}${{ inputs.plant != '' && '-planted' || '' }}
+          path: |
+            ${{ runner.temp }}/released/${{ env.ASSET }}
+            ${{ runner.temp }}/rebuilt/${{ env.ASSET }}
+          retention-days: 30

@@ -131,6 +131,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      linux: ${{ steps.plan.outputs.linux }}
     steps:
       - id: plan
         env:
@@ -139,18 +140,21 @@ jobs:
           set -euo pipefail
           # glibc: the Linux glibc floor, linked by cargo-zigbuild, never the runner's.
           # cross: the binary is built for an architecture the runner cannot execute.
+          # crates: where the leg builds. A Linux leg builds from /tmp/goatcore, the one
+          # path its rebuild also uses (ops/ci/reproduce/env.sh, ADR 1316).
           legs='[
-            {"runner":"ubuntu-24.04",    "os_label":"linux",  "arch":"amd64","rust_target":"x86_64-unknown-linux-gnu", "glibc":"2.31","cross":false,"ext":""},
-            {"runner":"ubuntu-24.04-arm","os_label":"linux",  "arch":"arm64","rust_target":"aarch64-unknown-linux-gnu","glibc":"2.31","cross":false,"ext":""},
-            {"runner":"macos-15",        "os_label":"darwin", "arch":"amd64","rust_target":"x86_64-apple-darwin",      "glibc":"",    "cross":true, "ext":""},
-            {"runner":"macos-15",        "os_label":"darwin", "arch":"arm64","rust_target":"aarch64-apple-darwin",     "glibc":"",    "cross":false,"ext":""},
-            {"runner":"windows-latest",  "os_label":"windows","arch":"amd64","rust_target":"x86_64-pc-windows-msvc",   "glibc":"",    "cross":false,"ext":".exe"}
+            {"runner":"ubuntu-24.04",    "os_label":"linux",  "arch":"amd64","rust_target":"x86_64-unknown-linux-gnu", "glibc":"2.31","cross":false,"ext":"","crates":"/tmp/goatcore/crates"},
+            {"runner":"ubuntu-24.04-arm","os_label":"linux",  "arch":"arm64","rust_target":"aarch64-unknown-linux-gnu","glibc":"2.31","cross":false,"ext":"","crates":"/tmp/goatcore/crates"},
+            {"runner":"macos-15",        "os_label":"darwin", "arch":"amd64","rust_target":"x86_64-apple-darwin",      "glibc":"",    "cross":true, "ext":"","crates":"crates"},
+            {"runner":"macos-15",        "os_label":"darwin", "arch":"arm64","rust_target":"aarch64-apple-darwin",     "glibc":"",    "cross":false,"ext":"","crates":"crates"},
+            {"runner":"windows-latest",  "os_label":"windows","arch":"amd64","rust_target":"x86_64-pc-windows-msvc",   "glibc":"",    "cross":false,"ext":".exe","crates":"crates"}
           ]'
           if [ "$WINDOWS" != true ]; then
             legs="$(jq -c 'map(select(.os_label != "windows"))' <<<"$legs")"
           fi
           matrix="$(jq -c '{include: .}' <<<"$legs")"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "linux=$(jq -c '{include: [.include[] | select(.glibc != "") | {arch}]}' <<<"$matrix")" >> "$GITHUB_OUTPUT"
           jq -r '.include[] | "- \(.os_label)-\(.arch) on \(.runner)"' <<<"$matrix" >> "$GITHUB_STEP_SUMMARY"
 
   build:
@@ -167,9 +171,13 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: crates
+        working-directory: ${{ matrix.crates }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The checkout at /tmp/goatcore (Linux), the path the rebuild also uses
+        if: matrix.glibc != ''
+        working-directory: ${{ github.workspace }}
+        run: git clone -q "$GITHUB_WORKSPACE" /tmp/goatcore
       - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
         with:
           targets: ${{ matrix.rust_target }}
@@ -211,6 +219,9 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$GLIBC_FLOOR" ]; then
+            # The path remapping its rebuild uses too; refuses any checkout but /tmp/goatcore.
+            # shellcheck source=/dev/null
+            source ../ops/ci/reproduce/env.sh
             # zig's linker holds every object file open at once (about 1,500 for goatbuilder).
             ulimit -Sn "$(ulimit -Hn)"
             cargo auditable zigbuild --release --locked -p "$PKG" --target "$RUST_TARGET.$GLIBC_FLOOR"
@@ -306,10 +317,12 @@ jobs:
 
   # One call of actions/attest attests one SBOM, so each binary's SBOM is made and
   # attested in a job of its own; the checksums job collects and verifies them.
+  # reproduce must pass first: nothing is attested that does not rebuild to the
+  # same bytes (ADR 1316 decision 8).
   sbom:
     name: SBOM ${{ matrix.os_label }}-${{ matrix.arch }}, attested (keyless)
-    needs: [plan, build]
-    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    needs: [plan, build, reproduce]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.reproduce.result == 'success' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     strategy:
@@ -450,11 +463,32 @@ jobs:
           if-no-files-found: error
           retention-days: 30
 
+  # Each Linux binary rebuilt on a fresh runner with the same CARGO_HOME path and no cache,
+  # and compared byte for byte with the leg's asset (ADR 1316). checksums needs every
+  # call, so a binary that does not reproduce is never signed or published.
+  reproduce:
+    needs: [plan, build]
+    # A skipped nominator (workflow_dispatch) must not skip this job, so it asks
+    # for build's result rather than its default success() of every need.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.linux) }}
+    uses: ./.github/workflows/_reproduce-binary.yml
+    permissions:
+      contents: read
+    with:
+      package: ${{ inputs.package }}
+      bin: ${{ inputs.bin }}
+      arch: ${{ matrix.arch }}
+      reference: ${{ inputs.bin }}-linux-${{ matrix.arch }}
+
   checksums:
     name: SHA256SUMS, signatures, provenance and SBOMs (keyless)
-    needs: [build, sbom, docs]
-    # docs is skipped for a binary with no book.
-    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sbom.result == 'success' && (needs.docs.result == 'success' || needs.docs.result == 'skipped') }}
+    needs: [build, sbom, docs, reproduce]
+    # docs is skipped for a binary with no book. reproduce must pass: nothing is signed
+    # that does not rebuild to the same bytes.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sbom.result == 'success' && needs.reproduce.result == 'success' && (needs.docs.result == 'success' || needs.docs.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:

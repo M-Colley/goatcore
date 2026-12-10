@@ -1,0 +1,69 @@
+# Is the reproduction check itself sound? (ADR 1316, docs/design/reproducible-builds-checked.md §4)
+#
+# - Two clean builds of goat and goatbuilder, amd64 and arm64, from two fresh runners
+#   with the same paths, must give the same bytes.
+# - A planted build of goatbuilder, with CARGO_HOME left unremapped, must differ from
+#   its pair and hold the cargo home's path: a compare that always passes fails here.
+#
+# Runs on pull requests that change the check, and on workflow_dispatch, which checks
+# a commit of main before it is tagged.
+name: reproduce
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/_reproduce-binary.yml
+      - .github/workflows/_release-binary.yml
+      - .github/workflows/reproduce.yml
+      - ops/ci/reproduce/**
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: reproduce-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  # The first build of each pair, at the runner's own cargo home as the release leg is.
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - {package: goat-cli, bin: goat}
+          - {package: goatbuilder, bin: goatbuilder}
+        arch: [amd64, arm64]
+    uses: ./.github/workflows/_reproduce-binary.yml
+    with:
+      package: ${{ matrix.target.package }}
+      bin: ${{ matrix.target.bin }}
+      arch: ${{ matrix.arch }}
+
+  rebuild:
+    needs: [build]
+    strategy:
+      fail-fast: false
+      matrix:
+        target:
+          - {package: goat-cli, bin: goat}
+          - {package: goatbuilder, bin: goatbuilder}
+        arch: [amd64, arm64]
+    uses: ./.github/workflows/_reproduce-binary.yml
+    with:
+      package: ${{ matrix.target.package }}
+      bin: ${{ matrix.target.bin }}
+      arch: ${{ matrix.arch }}
+      reference: reproduce-${{ matrix.target.bin }}-linux-${{ matrix.arch }}
+
+  reproduce-planted:
+    needs: [build]
+    uses: ./.github/workflows/_reproduce-binary.yml
+    with:
+      package: goatbuilder
+      bin: goatbuilder
+      arch: amd64
+      reference: reproduce-goatbuilder-linux-amd64
+      plant: cargo-home
+      expect: mismatch

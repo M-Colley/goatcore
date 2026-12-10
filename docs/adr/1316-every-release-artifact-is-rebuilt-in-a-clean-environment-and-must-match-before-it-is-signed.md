@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed. Designed, not built: merging this record changes no workflow and no crate. Each artifact comes under the check in its own pull request, in the order [`reproducible-builds-checked.md`](../design/reproducible-builds-checked.md) §5 gives, and this record becomes Accepted in the first, for `goat` and `goatbuilder` on Linux in `_release-binary.yml`. The release roadmap proposed in goatcore #2936 (`docs/design/release-roadmap.md`, not yet on `main`) places this in goatbuilder 1.2, row 1.2-c |
+| Status | Accepted (2026-12-09), in the first pull request it names: built for `goat` and `goatbuilder` on Linux. `_release-binary.yml` rebuilds each Linux binary in `_reproduce-binary.yml`, and attests its SBOM and signs `SHA256SUMS` only when every rebuild matches. Every other artifact comes under the check in its own pull request, in the order [`reproducible-builds-checked.md`](../design/reproducible-builds-checked.md) §5 gives. The release roadmap proposed in goatcore #2936 (`docs/design/release-roadmap.md`, not yet on `main`) places this in goatbuilder 1.2, row 1.2-c |
 | Date | 2026-12-09 |
 | Repo scope | goat core: `.github/workflows/_release-binary.yml`, a new `.github/workflows/_reproduce-binary.yml`, a new `ops/ci/reproduce/`, the Go and SDK release workflows, `_image-build.yml`; crates `goat-cli`, `goat-errors`, `goatbuilder`; design [`reproducible-builds-checked.md`](../design/reproducible-builds-checked.md) |
 | Supersedes | — |
@@ -30,6 +30,8 @@ A clean build of `goatbuilder/v0.18.9` for linux-amd64 does not reproduce the pu
 4. **The check is shown to fail.** A planted case builds twice with one varying input deliberately left in (`CARGO_HOME` not remapped) and passes only if the comparison reports a mismatch. It runs on every change to the rebuild, the release workflow or `ops/ci/reproduce/`, and an artifact comes under the gate only with its planted case passing.
 5. **A mismatch leaves evidence.** `ops/ci/reproduce/compare.sh` writes each binary's per-section digest table and the differing strings to the job summary and uploads both binaries.
 6. **Artifacts come under the check one at a time**, in the order of the design document's §5: Linux `goat` and `goatbuilder` first, then the Go release workflows, the SDK, the docs tarball, macOS and Windows after a probe, and images through `_image-build.yml` with the settings the postgres-spock job already uses.
+7. **The rebuild keeps the release build's `CARGO_HOME` path**, in place of decision 1's different `CARGO_HOME`. With `--target` set, cargo compiles build scripts and proc macros without the `RUSTFLAGS` path remapping, so the path reaches the binary; with two paths every pair differed, with one every pair matched (design document §2, probe 14). The checkout path and the `CARGO_HOME` path are both fixed and documented; an outside rebuild uses the same two.
+8. **Nothing is attested before the rebuild matches.** The SBOM attestation job needs every rebuild, as the job that signs `SHA256SUMS` does (decision 2), so a binary that does not reproduce gets no attestation either.
 
 ## Alternatives considered
 
