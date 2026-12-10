@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part.** `goatbuilder extract` (`crates/goatbuilder/src/extract.rs`, `ops/ansible/site-extract.yml`, `ops/ansible/files/site-extract/*.sql`) is built for people (§2.1), machines, both slots and mesh peers (§2.2), processes (§2.3), the exclusions (§3), the file (§4) and the signature (§6), with `--at-site`. It refuses (GB-651) while any live mesh peer has no provenance row ([`phoenix-provenance.md`](phoenix-provenance.md) §3). **Not built:** the `created_site` and last-activity records of §5 for people, slots and processes. It designs decisions D1 and D2 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. ADR 1319's additions to the extract (the mode, scope and `compromised_since`, the drift report, declared-group memberships only, `is_passwordless` per passkey) are designed, not built |
+| Status | **Built in part.** `goatbuilder extract` (`crates/goatbuilder/src/extract.rs`, `ops/ansible/site-extract.yml`, `ops/ansible/files/site-extract/*.sql`) is built for people (§2.1), machines, both slots and mesh peers (§2.2), processes (§2.3), the exclusions (§3), the file (§4) with the rebuild's mode signed into it (ADR 1319 decision 1; GB-672) and each passkey's `is_passwordless`, and the signature (§6), with `--at-site`. It refuses (GB-651) while any live mesh peer has no provenance row ([`phoenix-provenance.md`](phoenix-provenance.md) §3). **Not built:** the `created_site` and last-activity records of §5 for people, slots and processes. It designs decisions D1 and D2 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. ADR 1319's other additions to the extract (the drift report, declared-group memberships only) are designed, not built |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
 | Companions | [`phoenix-architecture.md`](phoenix-architecture.md) (the phoenix-native discipline, ADR 0208); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (every write to the admin stores, and which tables replicate) |
 | Audience | Whoever builds `goatbuilder extract`, whoever designs `goatbuilder import` and its checks (ADR 1237 D4), and the reviewer of the sever-and-restore drill |
@@ -52,7 +52,7 @@ belongs to the hub (`ops/ansible/filter_plugins/kratos_owner.py`, ADR 1205 D5).
 | Created at which site | none | **unrecorded** (§5) |
 | Last active | none at the hub: `sessions` is excluded from replication (`ory-narrow-repset/defaults/main.yml:111`) | **unrecorded** (§5) |
 | Last credential change | the latest `identity_credentials.updated_at` of the identity | present |
-| Passkeys, by reference | from each `identity_credentials` row of type `webauthn`, only each credential's `id` and `public_key` | present |
+| Passkeys, by reference | from each `identity_credentials` row of type `webauthn`, only each credential's `id`, `public_key` and `is_passwordless` (false where Kratos recorded no flag; ADR 1319 decisions 4 and 11) | present |
 
 ### 2.2 Machines (NetBird `peers`, database `netbird`; the portal registry's `slots`)
 
@@ -133,6 +133,9 @@ same bytes and the signature covers exactly what a reader sees.
   "read_at": "<site the records were read at>",
   "taken_at": "<RFC 3339 UTC>",
   "signer": "<handle on goatnet_rebuild_approvers>",
+  "mode": "hygiene | eviction",
+  "scope": ["<site>", "..."],
+  "compromised_since": "<RFC 3339 UTC>",
   "people":   [ { "id": "...", "fields": { "...": "..." } } ],
   "machines": [ { "id": "...", "fields": { "...": "..." } } ],
   "processes":[ { "kind": "oauth_client", "id": "...", "fields": { "...": "..." } } ]
@@ -140,6 +143,11 @@ same bytes and the signature covers exactly what a reader sees.
 ```
 
 - `source` is `hub` or `site`; `read_at` names the site whose database was read.
+- `mode` is the rebuild's mode (ADR 1319 decision 1), given as `--mode hygiene` or `--mode eviction`;
+  `scope` (the sites presumed compromised, sorted, naming the site being rebuilt and only sites the
+  goatnet declares) and `compromised_since` (written in UTC) are present for an eviction only. The
+  extract refuses (GB-672), before reading anything, a missing or other mode, an eviction without its
+  scope or start time, and a hygiene run given either. Built.
 - Arrays are sorted by `id`; keys are sorted; the bytes are the JSON Canonicalization Scheme (RFC 8785).
 - A field with no source on `main` holds `{"unrecorded": "<reason>"}`. The import shows that to the
   approver as it stands.
@@ -178,7 +186,7 @@ an allowed-signers list made from `goatnet_rebuild_approvers`: one entry per per
 public key, held in the goatnet's configuration and not in any database (ADR 1237 D8). The signer of an
 extract must be on that list. ADR 1237 D4 already stops them approving elements of their own extract.
 
-Built: `goatbuilder extract <env> --site <site> --signer <handle> --key <path>` reads
+Built: `goatbuilder extract <env> --site <site> --signer <handle> --key <path> --mode hygiene|eviction` reads
 `goatnet_rebuild_approvers` from the site's group_vars, else `group_vars/all`, as a list of
 `{handle, ssh_key}`. Before reading anything it refuses (GB-652) a signer not on the list, a listed key that
 is not a FIDO2 type, and a `--key` whose public half is not the listed key. After signing it checks the

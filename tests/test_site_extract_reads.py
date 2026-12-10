@@ -43,7 +43,7 @@ INSERT INTO identities VALUES
 INSERT INTO identity_credentials VALUES
   (gen_random_uuid(), '11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-0000000000a1', '{{"hashed_password":"{MARK}-password"}}', '2026-03-01 00:00:00'),
   (gen_random_uuid(), '11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-0000000000a2',
-   '{{"credentials":[{{"id":"cred-1","public_key":"pk-1","display_name":"{MARK}-display","authenticator":{{"aaguid":"{MARK}-aaguid"}}}}],"user_handle":"{MARK}-handle"}}', '2026-02-01 00:00:00'),
+   '{{"credentials":[{{"id":"cred-1","public_key":"pk-1","is_passwordless":true,"display_name":"{MARK}-display","authenticator":{{"aaguid":"{MARK}-aaguid"}}}},{{"id":"cred-2","public_key":"pk-2","display_name":"{MARK}-display-2"}}],"user_handle":"{MARK}-handle"}}', '2026-02-01 00:00:00'),
   (gen_random_uuid(), '11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-0000000000a3', '{{"totp_url":"{MARK}-totp"}}', '2026-01-15 00:00:00'),
   (gen_random_uuid(), '11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-0000000000a4', '{{"recovery_codes":["{MARK}-lookup"]}}', '2026-01-15 00:00:00'),
   (gen_random_uuid(), '11111111-1111-1111-1111-111111111111', '00000000-0000-0000-0000-0000000000a5', '{{"providers":[{{"initial_access_token":"{MARK}-oidc"}}]}}', '2026-01-15 00:00:00');
@@ -153,7 +153,10 @@ class SiteExtractReads(unittest.TestCase):
         _, r = self.read()
         self.assertEqual([p["id"] for p in r["kratos"]], ["11111111-1111-1111-1111-111111111111"])
         bo = r["kratos"][0]
-        self.assertEqual(bo["passkeys"], [{"id": "cred-1", "public_key": "pk-1"}])
+        # is_passwordless is carried (ADR 1319 decision 4); a credential Kratos
+        # recorded without the flag reads false, never absent.
+        self.assertEqual(bo["passkeys"], [{"id": "cred-1", "public_key": "pk-1", "is_passwordless": True},
+                                          {"id": "cred-2", "public_key": "pk-2", "is_passwordless": False}])
         self.assertEqual(bo["created_at"], "2026-01-01T10:00:00Z")
         self.assertEqual(bo["credential_changed_at"], "2026-03-01T00:00:00Z")
         self.assertEqual(r["console"], [{"email": "bo@example.org", "sponsor": "ana"}])

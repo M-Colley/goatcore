@@ -54,6 +54,97 @@ pub struct Options<'a> {
     pub at_site: bool,
     pub via: &'a str,
     pub dry_run: bool,
+    /// `hygiene` or `eviction` (ADR 1319 decision 1); signed into the file.
+    pub mode: &'a str,
+    /// For an eviction: the sites presumed compromised.
+    pub scope: &'a [String],
+    /// For an eviction: the earliest time the compromise is presumed to have begun (RFC 3339).
+    pub compromised_since: Option<&'a str>,
+}
+
+/// The rebuild's mode, as the extract signs it (ADR 1319 decision 1).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Mode {
+    Hygiene,
+    /// `scope` sorted and unique; `compromised_since` in UTC, `YYYY-MM-DDTHH:MM:SSZ`.
+    Eviction {
+        scope: Vec<String>,
+        compromised_since: String,
+    },
+}
+
+impl Mode {
+    /// The fields the document carries for this mode.
+    fn fields(&self) -> Vec<(&'static str, Value)> {
+        match self {
+            Mode::Hygiene => vec![("mode", json!("hygiene"))],
+            Mode::Eviction {
+                scope,
+                compromised_since,
+            } => vec![
+                ("mode", json!("eviction")),
+                ("scope", json!(scope)),
+                ("compromised_since", json!(compromised_since)),
+            ],
+        }
+    }
+}
+
+/// The mode a run asks for, refused (GB-672) when it cannot be signed: no mode or
+/// another word, an eviction with no scope or no start time or one whose scope
+/// leaves out the site being rebuilt or names a site the goatnet does not
+/// declare, and a hygiene run given either.
+fn mode_of(o: &Options, known_sites: &[String]) -> Result<Mode> {
+    let refuse = |why: String| Err(coded("GB-672", why));
+    match o.mode {
+        "hygiene" => {
+            if !o.scope.is_empty() || o.compromised_since.is_some() {
+                return refuse("a hygiene rebuild presumes no compromise: --scope and --compromised-since belong to --mode eviction".into());
+            }
+            Ok(Mode::Hygiene)
+        }
+        "eviction" => {
+            let mut scope: Vec<String> = o
+                .scope
+                .iter()
+                .map(|x| x.trim().to_string())
+                .filter(|x| !x.is_empty())
+                .collect();
+            scope.sort();
+            scope.dedup();
+            if scope.is_empty() {
+                return refuse("--mode eviction needs --scope: the sites presumed compromised (ADR 1319 decision 1)".into());
+            }
+            if !scope.iter().any(|x| x == o.site) {
+                return refuse(format!("--scope {} leaves out {}, the site being rebuilt: an eviction rebuild is of a site presumed compromised", scope.join(","), o.site));
+            }
+            if let Some(unknown) = scope.iter().find(|x| !known_sites.iter().any(|k| k == *x)) {
+                return refuse(format!(
+                    "--scope names {unknown}, which this goatnet does not declare (declared: {})",
+                    known_sites.join(", ")
+                ));
+            }
+            let Some(since) = o.compromised_since else {
+                return refuse("--mode eviction needs --compromised-since: the earliest time the compromise is presumed to have begun, RFC 3339".into());
+            };
+            let t = chrono::DateTime::parse_from_rfc3339(since.trim()).map_err(|e| {
+                coded(
+                    "GB-672",
+                    format!("--compromised-since {since}: not an RFC 3339 time ({e})"),
+                )
+            })?;
+            Ok(Mode::Eviction {
+                scope,
+                compromised_since: t
+                    .with_timezone(&chrono::Utc)
+                    .format("%Y-%m-%dT%H:%M:%SZ")
+                    .to_string(),
+            })
+        }
+        other => refuse(format!(
+            "--mode {other}: a rebuild is hygiene or eviction (ADR 1319 decision 1)"
+        )),
+    }
 }
 
 /// What the verb decided before reading anything.
@@ -73,6 +164,8 @@ pub struct Plan {
     pub allowed_signers: String,
     /// The play's command, with `{dest}` where the rows directory goes.
     pub cmd: String,
+    /// The rebuild's mode, signed into the file.
+    pub mode: Mode,
 }
 
 fn coded(code: &str, what: String) -> anyhow::Error {
@@ -125,7 +218,10 @@ fn declared(repo: &Path, o: &Options) -> Result<Vec<String>> {
 /// their OAuth clients end in `-<site>` too, and are not the site's. The ids are
 /// the environment's declared sites and each `<group>_hosts` group_vars
 /// directory's `site_id` (else the group name with `-` for `_`).
-fn longer_site_endings(repo: &Path, declared: &[String], site: &str) -> Vec<String> {
+/// The goatnet's site ids: the environment's declared sites and each
+/// `<group>_hosts` group_vars directory's `site_id` (else the group name with
+/// `-` for `_`), sorted.
+fn site_ids(repo: &Path, declared: &[String]) -> Vec<String> {
     let mut ids: std::collections::BTreeSet<String> = declared.iter().cloned().collect();
     if let Ok(dirs) = std::fs::read_dir(repo.join("ops/ansible/group_vars")) {
         for d in dirs.flatten() {
@@ -138,6 +234,11 @@ fn longer_site_endings(repo: &Path, declared: &[String], site: &str) -> Vec<Stri
             }
         }
     }
+    ids.into_iter().collect()
+}
+
+fn longer_site_endings(repo: &Path, declared: &[String], site: &str) -> Vec<String> {
+    let ids = site_ids(repo, declared);
     let end = format!("-{site}");
     ids.into_iter()
         .filter(|id| id != site && id.ends_with(&end))
@@ -221,6 +322,7 @@ fn public_key(key: &Path) -> Result<String> {
 
 pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
     let sites = declared(repo, o)?;
+    let mode = mode_of(o, &site_ids(repo, &sites))?;
     let site_us = o.site.replace('-', "_");
     let site_group = format!("{site_us}_hosts");
     let vars = repo
@@ -307,6 +409,7 @@ pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
         signer_key: given,
         allowed_signers,
         cmd,
+        mode,
     })
 }
 
@@ -357,6 +460,8 @@ pub struct Head<'a> {
     pub is_hub: bool,
     /// The extracted site's Spock node name.
     pub node: &'a str,
+    /// The rebuild's mode (ADR 1319 decision 1).
+    pub mode: &'a Mode,
 }
 
 fn unrecorded(why: &str) -> Value {
@@ -533,7 +638,7 @@ pub fn document(h: &Head, rows: &Rows) -> Result<Value> {
     people.sort_by_key(key);
     machines.sort_by_key(key);
     processes.sort_by_key(key);
-    Ok(json!({
+    let mut doc = json!({
         "schema": SCHEMA,
         "goatnet": h.goatnet,
         "site": h.site,
@@ -544,7 +649,11 @@ pub fn document(h: &Head, rows: &Rows) -> Result<Value> {
         "people": people,
         "machines": machines,
         "processes": processes,
-    }))
+    });
+    for (k, v) in h.mode.fields() {
+        doc[k] = v;
+    }
+    Ok(doc)
 }
 
 /// The JSON Canonicalization Scheme (RFC 8785) bytes of a document holding
@@ -685,6 +794,18 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
                 o.signer.trim()
             ),
         ),
+        row(
+            "mode",
+            true,
+            match &p.mode {
+                Mode::Hygiene => "hygiene: people, machines and processes; keys kept where the comb passes them (ADR 1319 decision 2)".to_string(),
+                Mode::Eviction { scope, compromised_since } => format!(
+                    "eviction of {} (scope {}), compromise presumed since {compromised_since}: identities only, every key re-issued (ADR 1319 decision 3)",
+                    o.site,
+                    scope.join(",")
+                ),
+            },
+        ),
         row("cmd", true, p.cmd.clone()),
     ];
     if o.dry_run {
@@ -711,6 +832,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             hub: &p.hub,
             is_hub: p.node == p.hub,
             node: &p.node,
+            mode: &p.mode,
         },
         &rows,
     )?;
@@ -790,8 +912,13 @@ mod tests {
             at_site: false,
             via: "mesh",
             dry_run: true,
+            mode: "hygiene",
+            scope: &[],
+            compromised_since: None,
         }
     }
+
+    static HYGIENE: Mode = Mode::Hygiene;
 
     fn code<T: std::fmt::Debug>(r: Result<T>) -> String {
         r.unwrap_err()
@@ -937,13 +1064,162 @@ mod tests {
             hub: "zagros",
             is_hub: false,
             node: "zagros_b",
+            mode: &HYGIENE,
         }
+    }
+
+    #[test]
+    fn the_mode_is_hygiene_or_an_eviction_with_its_scope_and_start() {
+        let t = tree();
+        let key = t.path().join("keys/ana.pub");
+        let p = plan(t.path(), &opts("zagros-b", "ana", &key)).unwrap();
+        assert_eq!(p.mode, Mode::Hygiene);
+        let scope = vec!["zagros-b".to_string(), "zagros-b".to_string()];
+        let o = Options {
+            mode: "eviction",
+            scope: &scope,
+            compromised_since: Some("2026-12-01T10:00:00+02:00"),
+            ..opts("zagros-b", "ana", &key)
+        };
+        assert_eq!(
+            plan(t.path(), &o).unwrap().mode,
+            Mode::Eviction {
+                scope: vec!["zagros-b".into()],
+                compromised_since: "2026-12-01T08:00:00Z".into()
+            },
+            "the scope is deduplicated and the time is written in UTC"
+        );
+    }
+
+    #[test]
+    fn a_mode_that_cannot_be_signed_is_refused_before_anything_is_read() {
+        let t = tree();
+        let key = t.path().join("keys/ana.pub");
+        let b = vec!["zagros-b".to_string()];
+        let other = vec!["zagros".to_string()];
+        let unknown = vec!["zagros-b".to_string(), "nowhere".to_string()];
+        let since = Some("2026-12-01T00:00:00Z");
+        for (o, why) in [
+            (
+                Options {
+                    mode: "",
+                    ..opts("zagros-b", "ana", &key)
+                },
+                "hygiene or eviction",
+            ),
+            (
+                Options {
+                    mode: "partial",
+                    ..opts("zagros-b", "ana", &key)
+                },
+                "hygiene or eviction",
+            ),
+            (
+                Options {
+                    scope: &b,
+                    ..opts("zagros-b", "ana", &key)
+                },
+                "presumes no compromise",
+            ),
+            (
+                Options {
+                    compromised_since: since,
+                    ..opts("zagros-b", "ana", &key)
+                },
+                "presumes no compromise",
+            ),
+            (
+                Options {
+                    mode: "eviction",
+                    compromised_since: since,
+                    ..opts("zagros-b", "ana", &key)
+                },
+                "needs --scope",
+            ),
+            (
+                Options {
+                    mode: "eviction",
+                    scope: &b,
+                    ..opts("zagros-b", "ana", &key)
+                },
+                "needs --compromised-since",
+            ),
+            (
+                Options {
+                    mode: "eviction",
+                    scope: &other,
+                    compromised_since: since,
+                    ..opts("zagros-b", "ana", &key)
+                },
+                "leaves out zagros-b",
+            ),
+            (
+                Options {
+                    mode: "eviction",
+                    scope: &unknown,
+                    compromised_since: since,
+                    ..opts("zagros-b", "ana", &key)
+                },
+                "names nowhere",
+            ),
+            (
+                Options {
+                    mode: "eviction",
+                    scope: &b,
+                    compromised_since: Some("yesterday"),
+                    ..opts("zagros-b", "ana", &key)
+                },
+                "not an RFC 3339 time",
+            ),
+        ] {
+            let e = plan(t.path(), &o).unwrap_err();
+            assert_eq!(
+                e.downcast_ref::<goat_errors::Coded>()
+                    .map(|c| c.code.to_string())
+                    .as_deref(),
+                Some("GB-672"),
+                "{e:#}"
+            );
+            assert!(format!("{e:#}").contains(why), "{why}: {e:#}");
+        }
+    }
+
+    #[test]
+    fn the_document_signs_its_mode() {
+        let d = document(&head(), &rows()).unwrap();
+        assert_eq!(d["mode"], "hygiene");
+        assert!(d.get("scope").is_none() && d.get("compromised_since").is_none());
+        let ev = Mode::Eviction {
+            scope: vec!["zagros-b".into()],
+            compromised_since: "2026-12-01T08:00:00Z".into(),
+        };
+        let d = document(
+            &Head {
+                mode: &ev,
+                ..head()
+            },
+            &rows(),
+        )
+        .unwrap();
+        assert_eq!(
+            (
+                d["mode"].as_str(),
+                d["scope"][0].as_str(),
+                d["compromised_since"].as_str()
+            ),
+            (
+                Some("eviction"),
+                Some("zagros-b"),
+                Some("2026-12-01T08:00:00Z")
+            )
+        );
+        assert!(canonical(&d).unwrap().contains(r#""mode":"eviction""#));
     }
 
     fn rows() -> Rows {
         Rows {
             kratos: json!([
-                {"id": "b2", "email": "Bo@example.org", "name": {"last": "B", "first": "Bo"}, "groups": ["users"], "public_groups": null, "aff": "x", "org": "o", "owner_site": "zagros_b", "created_at": "2026-01-01T00:00:00Z", "credential_changed_at": "2026-02-01T00:00:00Z", "passkeys": [{"id": "k1", "public_key": "pk1"}]},
+                {"id": "b2", "email": "Bo@example.org", "name": {"last": "B", "first": "Bo"}, "groups": ["users"], "public_groups": null, "aff": "x", "org": "o", "owner_site": "zagros_b", "created_at": "2026-01-01T00:00:00Z", "credential_changed_at": "2026-02-01T00:00:00Z", "passkeys": [{"id": "k1", "public_key": "pk1", "is_passwordless": true}]},
                 {"id": "a1", "email": "al@example.org", "name": "Al", "groups": ["admins"], "public_groups": ["admins"], "aff": null, "org": null, "owner_site": "zagros_b", "created_at": "2026-01-02T00:00:00Z", "credential_changed_at": null, "passkeys": []}
             ]),
             console: json!([{"email": "bo@example.org", "sponsor": "ana"}]),
@@ -974,6 +1250,7 @@ mod tests {
                 && al["last_active"]["unrecorded"].is_string()
         );
         assert_eq!(bo["passkeys"][0]["public_key"], "pk1");
+        assert_eq!(bo["passkeys"][0]["is_passwordless"], true);
         let m = &d["machines"][0]["fields"];
         assert!(m["sponsor"]["unrecorded"].is_string());
         assert_eq!(m["created_at"], "2026-01-01T00:00:00Z");
@@ -1166,7 +1443,10 @@ mod tests {
                 .filter(|l| !l.trim_start().starts_with("--"))
                 .collect::<Vec<_>>()
                 .join("\n")
-                .to_lowercase();
+                .to_lowercase()
+                // The one field whose name holds "password" and is no secret: Kratos's
+                // flag that a WebAuthn credential signs in alone (ADR 1319 decision 4).
+                .replace("is_passwordless", "is_first_factor_flag");
             n += 1;
             for f in forbidden {
                 assert!(!sql.contains(f), "{} names {f}", p.display());

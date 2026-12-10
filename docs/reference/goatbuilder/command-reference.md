@@ -376,6 +376,9 @@ One site's people, machines and processes as a signed extract, the only thing a 
 | `--at-site` | Read the site's own stores instead of the hub's: the file says "source": "site", evidence only for the import (ADR 1237 D2) |  |
 | `--via <VIA>` | How this machine reaches the hosts: mesh, or door (its env door) | `mesh` |
 | `--dry-run` | Decide and print the play; read nothing |  |
+| `--mode <MODE>` | The rebuild's mode, signed into the file (ADR 1319 decision 1): hygiene (routine upkeep) or eviction (a presumed compromise) |  |
+| `--scope <SCOPE>` | For an eviction: the sites presumed compromised, comma-separated; it names the site being rebuilt |  |
+| `--compromised-since <COMPROMISED_SINCE>` | For an eviction: the earliest time the compromise is presumed to have begun, RFC 3339 |  |
 
 ## `goatbuilder rebuild-check`
 

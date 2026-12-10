@@ -1,7 +1,9 @@
 -- goatbuilder extract: the people a site owns, read at one instant from Kratos
 -- (docs/design/phoenix-site-extract.md §2.1). Named columns only (§3): of
 -- identity_credentials it reads updated_at of every row and config of webauthn
--- rows alone, and of those only each credential's id and public_key.
+-- rows alone, and of those only each credential's id, public_key and
+-- is_passwordless (ADR 1319 decisions 4 and 11: whether Kratos registered it as a
+-- passwordless, first-factor credential).
 -- psql variables: site and hub, Spock node names; an identity with no
 -- owner_site belongs to the hub (ADR 1205 D5).
 BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY;
@@ -36,7 +38,8 @@ SELECT coalesce(jsonb_agg(jsonb_build_object(
          'created_at', to_char(p.created_at, 'YYYY-MM-DD"T"HH24:MI:SS"Z"'),
          'credential_changed_at', (SELECT to_char(max(c.updated_at), 'YYYY-MM-DD"T"HH24:MI:SS"Z"')
                                      FROM public.identity_credentials c WHERE c.identity_id = p.id),
-         'passkeys', coalesce((SELECT jsonb_agg(jsonb_build_object('id', e->>'id', 'public_key', e->>'public_key') ORDER BY e->>'id')
+         'passkeys', coalesce((SELECT jsonb_agg(jsonb_build_object('id', e->>'id', 'public_key', e->>'public_key',
+                                                     'is_passwordless', CASE jsonb_typeof(e->'is_passwordless') WHEN 'boolean' THEN e->'is_passwordless' ELSE 'false'::jsonb END) ORDER BY e->>'id')
                                  FROM webauthn w,
                                       jsonb_array_elements(CASE WHEN jsonb_typeof(w.creds) = 'array' THEN w.creds ELSE '[]'::jsonb END) e
                                 WHERE w.identity_id = p.id), '[]'::jsonb)

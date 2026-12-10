@@ -757,6 +757,18 @@ pub enum Cmd {
         /// Decide and print the play; read nothing.
         #[arg(long)]
         dry_run: bool,
+        /// The rebuild's mode, signed into the file (ADR 1319 decision 1):
+        /// hygiene (routine upkeep) or eviction (a presumed compromise).
+        #[arg(long, value_name = "hygiene|eviction")]
+        mode: String,
+        /// For an eviction: the sites presumed compromised, comma-separated; it
+        /// names the site being rebuilt.
+        #[arg(long, value_name = "SITE,...", value_delimiter = ',')]
+        scope: Vec<String>,
+        /// For an eviction: the earliest time the compromise is presumed to have
+        /// begun, RFC 3339.
+        #[arg(long, value_name = "TIME")]
+        compromised_since: Option<String>,
     },
     /// The root-of-trust check an eviction rebuild passes before the first site
     /// is burnt down (ADR 1319 decision 8): the release, images, configuration
@@ -2473,7 +2485,10 @@ fn main() {
                 rebuild_check::run(&repo, &rebuild_check::Options { env, mode, release_dir: release_dir.as_deref(), version: version.as_deref(), bundle: bundle.as_deref(), json: *json, table: matches!(cli.output, OutputFormat::Table).then_some(cli.color) })
             }
         }
-        Cmd::Extract { env, site, signer, key, out, at_site, via, dry_run } => extract::run(&repo, &extract::Options { env, site, signer, key, out: out.as_deref(), at_site: *at_site, via, dry_run: *dry_run }),
+        Cmd::Extract { env, site, signer, key, out, at_site, via, dry_run, mode, scope, compromised_since } => extract::run(
+            &repo,
+            &extract::Options { env, site, signer, key, out: out.as_deref(), at_site: *at_site, via, dry_run: *dry_run, mode, scope, compromised_since: compromised_since.as_deref() },
+        ),
         Cmd::AdmitSite { env, site, reason, expires, ack, via, dry_run } => {
             if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 Err(goat_errors::coded("GB-008", "admit-site is a mutation: pass --yes without a terminal (C10)").into())
