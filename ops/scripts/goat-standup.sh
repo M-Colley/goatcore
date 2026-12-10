@@ -1028,7 +1028,7 @@ step 1 GATE "the goatnet's mutation lock is free or yours (ADR 1294)" \
 
 echo "goat-standup: site=$SITE  group=$GROUP  profile=$PROFILE  obs=$( [ "$OBS" = 1 ] && echo "$OBS_GROUP (parallel leg)" || echo "none — $OBS_WHY" )  $( [ "$PLAN" = 1 ] && echo '(PLAN — nothing executes)')"
 if [ "$OBS_ONLY" = 1 ]; then FROM=1; TO=14; run_obs_leg_fg; echo; echo "obs leg complete for $SITE."; exit 0; fi
-# The run's graph as plain ASCII, before its first step: the same drawing
+# The run's graph, before its first step: the same drawing
 # `goatbuilder standup` prints (docs/design/goatbuilder-run-graph.md), drawn by
 # standup-dag.py from this script's own --plan pass. Detailed with --plan, the
 # main stages otherwise, as the binary.
@@ -1037,7 +1037,7 @@ if [ -z "${GOAT_STANDUP_NO_DRAWING:-}" ]; then
   drawn_mode="sequential"; if [ "$PARALLEL" = 1 ]; then drawn_mode="max-speed"; fi
   echo
   GOAT_STANDUP_NO_DRAWING=1 "$0" "$SITE" ${ARGS_IN[@]+"${ARGS_IN[@]}"} --plan 2>&1 \
-    | python3 "$REPO/ops/goatbuilder/standup-dag.py" --draw --site "$SITE" --mode "$drawn_mode" --graph "$view" --from "$FROM" --to "$TO" || true
+    | PYTHONCOERCECLOCALE=0 python3 "$REPO/ops/goatbuilder/standup-dag.py" --draw --site "$SITE" --mode "$drawn_mode" --graph "$view" --from "$FROM" --to "$TO" || true
 fi
 
 # The goatnet's mutation lock (ADR 1294). A run that starts past phase 1 skips

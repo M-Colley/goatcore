@@ -151,6 +151,18 @@ Options:
           - main:     One node per phase, with the legs and where they join
           - detailed: Every step inside every phase, and which may run together
 
+      --graph-charset <GRAPH_CHARSET>
+          The characters the graph is drawn in: auto (box drawing on a UTF-8 terminal; ASCII when
+          the locale is not UTF-8, NO_COLOR is set or TERM is dumb), unicode or ascii
+
+          Possible values:
+          - auto:    Box-drawing characters when the locale is UTF-8, and ASCII when it is not, when
+            NO_COLOR is set or when TERM is dumb
+          - unicode: Box-drawing characters: ● │ ├ ─ ╮ ┬ ╯ ┴ ┼
+          - ascii:   ASCII only: * | - . ' +
+          
+          [default: auto]
+
       --reseed
           Rebuild the node from its founder after a slot it needs was lost (a joiner site or a phone
           cut off past its slot cap): eight steps, journaled, resumed where one refused. Rows only

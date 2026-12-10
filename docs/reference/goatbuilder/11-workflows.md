@@ -92,8 +92,9 @@ goatbuilder standup <goatnet> --site <site> --ack "<your name>" --mode max-speed
 goatbuilder standup <goatnet> --site <site> --ack "<your name>" --from 9 --mode max-speed --yes
 ```
 
-A run starts by drawing its graph: the phases, the steps that run side by side and
-where they join. `--mode max-speed`, the default, runs side by side everything the
+A run starts by drawing its graph: the phases down a spine, each leg in its own lane
+from where it forks off to where it joins, and the steps that run at the same time
+each on a lane of its own. `--mode max-speed`, the default, runs side by side everything the
 graph allows. `--mode sequential` runs one step at a time, the observability host and
 the image pull included: pick it to follow a run or to find what went wrong. `--graph detailed` draws every step;
 `--dry-run` draws it that way.

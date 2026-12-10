@@ -1,0 +1,77 @@
+graph: standup alpha, mode sequential, detailed
+    1  gates (7 steps)
+*      the goatnet's mutation lock is free or yours (ADR 1294)
+*      config preflight (fail-closed)
+*      every input the phases before the manual step will reach is set (one static scan of the
+|        plays; changes nothing)
+*      the NetBird ACL for alpha is declared, with no Default All->All (ADR 1185)
+*      controller builds: every binary a later phase would compile is built here, each timed (a
+|        current one costs nothing)
+*      establish the env-door (off-profile transport)
+*      host preflight (measure the targets; changes nothing)
+|   2  host baseline + LUKS
+*      host baseline + LUKS (this site's nodes only)
+*      pull: every pinned image for alpha_hosts, pulled on its hosts in parallel (joined before
+|        phase 5)
+|   3  secrets
+*      generate per-instance secrets
+|   4  leaf certificates (2 steps)
+*      mint leaf certs
+*      name-fallback snapshot (generate + sign)
+|   5  management stack (3 steps)
+*      mgmt-stack (site-bootstrap up to the account seed; the seed needs Ory and runs in phase 6)
+*      [internet] generate relay inventory from terraform
+*      [internet] relay-connect (rathole-client, site-rathole-client.yml)
+|   6  identity (Ory) + account seed (2 steps)
+*      ory (kratos/hydra/ui)
+*      the rest of site-bootstrap: wait for the netbird schema, seed the account, print + save the
+|        setup key
+|   7  public TLS + relay tier (3 steps)
+*      [internet] public TLS certificate (traefik-acme)
+*      [internet] the relay hosts as goat_relay_hosts (inventory/alpha-goat-relay-alias.ini, kept
+|        when it exists)
+*      [internet] relay tier (goat-relay + coturn + rathole + TLS renewal)
+*      renewal: the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up
+|        to 12 (joined before phase 13)
+|   8  mesh enrollment (4 steps)
+*      [internet] mesh-enroll the hosts (a single-use key each, the declared enrolment URL)
+*      [internet] record the mesh IPs (group_vars, mesh inventory, cert manifest) and re-mint the
+|        router cert
+*      [internet] mesh-enroll the goatnet's relay-health box (only where the goatnet declares one)
+*      [internet] record the relay-health box's mesh address (its inventory line,
+|        relay_health_mesh_ip)
+|   9  router + SPIRE (2 steps)
+*      zenoh router
+*      SPIRE server on this site, the founder (workload identity)
+|  10  dashboard + sign-in clients (2 steps)
+*      [internet] dashboard
+*      [internet] register OIDC clients (site-oidc-clients.yml)
+|  11  first login + bootstrap NetBird token
+*      [internet] first login, admin-promote, the bootstrap NetBird token
+|  12  NetBird ACL + services (17 steps)
+*      declared NetBird ACL: groups, then policies, then enforce (one play run)
+*      the live NetBird account holds only the declared ACL for alpha, and no All-group rule
+*      mint the NetBird service identities this goatnet needs (creates only what is missing)
+*      every required NetBird service identity is present and verified
+*      netbird account baseline (mesh-DNS nameserver group; no policy)
+*      [internet] mesh CoreDNS (only if this site has a mesh zone)
+*      portal (registry, certificate minting, grant rows)
+*      every input the phases after the manual step will reach is set (the NetBird service token
+|        phase 11 issues)
+|        alone: a gate before phase 12's writers: it reads the token phase 11 issued, and nothing
+|          may start before it passes
+*      pubsub-state Repl mirror (Block 86)
+*      onboarding intake front desk (public, ADR 1062 stage 1)
+*      onboard-runner (auto-mint on approval, ADR 1062 stage 3)
+*      grant-keyd (encryption key distribution)
+*      id-admin console (single-homed admin surface; opt-in via id_admin_console_enabled)
+*      isitup status page (opt-in via isitup_enabled)
+*      notional pub/sub (synthetic vendors - opt-in via synth_vendors_enabled)
+*      [internet] dead-man watcher on the goatnet's relay-health box (only where its group declares
+|        deadman_watch_enabled)
+*      the acceptance probe identity on the first management machine (only where the goatnet
+|        declares assay_probe_enabled)
+|  13  acceptance
+*      acceptance suite (values derived from config; all applicable rows green)
+|  14  break-glass node + cross-goatnet surfaces
+*      join the cross-goatnet surfaces (this goatnet's own relay-health box)

@@ -1,0 +1,17 @@
+graph: standup z, mode sequential, detailed
+    1  gates
+●      config preflight (fail-closed)
+│   2  host baseline + LUKS
+●      host baseline + LUKS (this site's nodes only)
+●      obs-host: observability host: baseline + LUKS, then utility (Forgejo)
+●      pull: every pinned image for z_hosts
+│   3  secrets
+●      generate per-instance secrets
+│   5  management stack
+●      mgmt-stack (site-bootstrap up to the account seed)
+│  12  NetBird ACL + services (3 steps)
+●      declared NetBird ACL: groups, then policies, then enforce (one play run)
+●      the live NetBird account holds only the declared ACL for z, and no All-group rule
+●      mint the NetBird service identities this goatnet needs (creates only what is missing)
+│  13  acceptance
+●      acceptance suite (values derived from config)

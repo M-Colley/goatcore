@@ -1,0 +1,11 @@
+graph: standup z, mode max-speed, main stages
+*       1  gates
+*       2  host baseline + LUKS
+|-*        obs-host: observability host
+|-+-*      pull: every pinned image for z_hosts
+* | |   3  secrets
+|-+-'      pull joins before 5
+* |     5  management stack
+* |    12  NetBird ACL + services (3 steps, 3 in waves)
+|-'        obs-host joins before 12
+*      13  acceptance

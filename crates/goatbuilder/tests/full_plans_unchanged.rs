@@ -66,7 +66,8 @@ fn plan(fixture: &str, env: &str, site: &str, profile: &str) -> Vec<serde_json::
     std::fs::copy(repo().join("ops/goatbuilder/fixtures").join(fixture).join("goatbuilder.yaml"), dir.path().join("ops/goatbuilder/goatbuilder.yaml")).unwrap();
     // Its own home: the dry run writes a run's log under the state directory.
     let o = test_home::isolate(&mut Command::new(env!("CARGO_BIN_EXE_goatbuilder")))
-        .args(["-o", "json", "standup", "-C", dir.path().to_str().unwrap(), env, "--site", site, "--profile", profile, "--dry-run"])
+        // The drawing's charset is fixed, so the record does not follow the locale.
+        .args(["-o", "json", "standup", "-C", dir.path().to_str().unwrap(), env, "--site", site, "--profile", profile, "--dry-run", "--graph-charset", "ascii"])
         .env("GOAT_MESH_PROBE", "0")
         .env_remove("GOAT_AWS_PROFILE")
         .env_remove("OWNER_EMAIL")

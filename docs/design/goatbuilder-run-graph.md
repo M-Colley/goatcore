@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b); maximum speed as `standup`'s default in both avenues (step 6); `join-node --mode` and `--graph`, its drawing, and `ops/goatbuilder/join-node-dag.yaml` as a chain of its 15 phases (item 10's first step); several machines of a site in one `join-node` run (`--and`, `crates/goatbuilder/src/joinmany.rs`, #1608), not run on the VM harness; the graph as one structured `--progress json` event, `graph`, for `standup` and `join-node` (`graph_event` in `crates/goatbuilder/src/standup.rs` and `joinnode.rs`); the same drawing in the scripts avenue, printed by `goat-standup.sh` before phase 1 and drawn by `standup-dag.py --draw` from the script's own `--plan` pass, compared with `goatbuilder standup`'s by the standup parity gate; `goatbuilder teardown` on the stand-up's graph with every edge reversed: `--mode sequential\|max-speed` (sequential the default, the reverse of the stand-up's order) and `--graph main\|detailed`, its drawing before the first stop and in its `--dry-run`, and maximum speed running the reversed graph's layers, each layer's stops side by side with their own logs (`down_steps`, `down_layers`, `draw_teardown` and `run_teardown_steps` in `crates/goatbuilder/src/standup.rs`). Not built: the overlap check over commands, the `writes:` declarations, the scheduler, the edges of `join-node`'s chain, and `--mode` on `goat-teardown.sh` |
+| Status | **Built in part.** Built: the graph file with a node for every step of every phase, its shape checked by `standup-dag.py --check`, and every step of every recorded plan held to exactly one node (step 2a); `--mode sequential\|max-speed` on `standup` in both avenues, with `--parallel` kept for one release as `--mode max-speed`, sequential joining the observability legs and the image pull where each starts, and maximum speed running what runs side by side today (the legs, the pull, phase 12's waves); `--graph main\|detailed` and the drawing at the start of every `goatbuilder standup` run and in its `--dry-run` (step 2b), drawn as lanes (a leg's lane forks off the spine and merges back; each step of a wave on a lane of its own) with `--graph-charset auto\|unicode\|ascii` (`crates/goatbuilder/src/rungraph.rs`); maximum speed as `standup`'s default in both avenues (step 6); `join-node --mode` and `--graph`, its drawing, and `ops/goatbuilder/join-node-dag.yaml` as a chain of its 15 phases (item 10's first step); several machines of a site in one `join-node` run (`--and`, `crates/goatbuilder/src/joinmany.rs`, #1608), not run on the VM harness; the graph as one structured `--progress json` event, `graph`, for `standup` and `join-node` (`graph_event` in `crates/goatbuilder/src/standup.rs` and `joinnode.rs`); the same drawing in the scripts avenue, printed by `goat-standup.sh` before phase 1 and drawn by `standup-dag.py --draw` from the script's own `--plan` pass, compared with `goatbuilder standup`'s by the standup parity gate; `goatbuilder teardown` on the stand-up's graph with every edge reversed: `--mode sequential\|max-speed` (sequential the default, the reverse of the stand-up's order) and `--graph main\|detailed`, its drawing before the first stop and in its `--dry-run`, and maximum speed running the reversed graph's layers, each layer's stops side by side with their own logs (`down_steps`, `down_layers`, `draw_teardown` and `run_teardown_steps` in `crates/goatbuilder/src/standup.rs`). Not built: the overlap check over commands, the `writes:` declarations, the scheduler, the edges of `join-node`'s chain, and `--mode` on `goat-teardown.sh` |
 | Applies to | `goatbuilder standup`, `goatbuilder join-node`, `goatbuilder teardown`, and the scripts avenue (`ops/scripts/goat-standup.sh`, `goat-teardown.sh`), ADR 1201 |
 | Related | [goatbuilder-speed.md](goatbuilder-speed.md) (phase 12 in waves, the legs), [goatbuilder-output.md](goatbuilder-output.md) (the output standard), issues #1569 (every stand-up saving, with a time budget per step: this record is its items 2 and 7), #1563 (the relay tier as a leg) and #1564 (this record), #1562 (output levels) |
 
@@ -12,7 +12,7 @@ A stand-up runs as a declared graph. Each step names the steps it needs and the
 shared things it writes. The operator picks one of two modes. **Sequential**
 runs one step at a time, legs included. **Maximum speed** runs every step the
 graph allows at the same time, inside a phase as well as between phases. Before
-the first step, the run prints its graph as an ASCII drawing, so the two modes
+the first step, the run prints its graph as a lane drawing, so the two modes
 look different before anything runs.
 
 Today `standup` mixes three behaviours, and the operator controls one of them.
@@ -41,6 +41,9 @@ file, as they read it today.
 | `writes` | the shared things it changes, as tokens. Absent means the step may overlap nothing (see below) |
 | `serial` | optional: a reason. The step overlaps nothing in either mode, and the detailed view prints the reason |
 | `why` | the evidence for each edge: a line of the play, the script or a design record, quoted where there is one |
+
+Beside its nodes, the file's `phases:` map names each phase (`12: NetBird ACL +
+services`) as the drawing prints it. Built.
 
 The `writes` tokens name what two concurrent steps could break by writing at
 once:
@@ -160,24 +163,69 @@ does not repeat the steps that passed.
 ## The drawing at the start of a run
 
 **Plain.** Before the first step, every `standup`, `join-node` and `teardown`
-run prints its graph as plain ASCII within 100 columns. There are two views.
-**Main stages**, the default, shows one node per phase plus the legs and where
-they join. **Detailed** shows every step inside every phase.
+run prints its graph as a lane drawing, in the manner of `git log --graph`. The
+main line runs down the left as a spine of nodes. Each parallel branch gets a
+lane of its own, with its own steps drawn in it. A lane forks off the spine where
+the branch starts and merges back where it joins. There are two views. **Main
+stages**, a run's default, has one node per phase. **Detailed**, `--dry-run`'s
+default, has every step under its phase. Built: `crate::rungraph` lays the
+drawing out; `draw`, `draw_teardown` (`crates/goatbuilder/src/standup.rs`) and
+`draw` (`joinnode.rs`) give it its rows.
 
 **Detail.**
 
-- **Main stages** draws the phases down the left as the spine, and one column
-  per leg. A phase that holds several steps shows how many: `12 services (16 steps)`.
-  A leg's column ends at its join, marked on the phase it joins before.
-- **Detailed** (`--graph detailed`) lists every node by layer. Nodes that may
-  run together share a line, separated by ` | `. A node pinned by `serial:`
-  shows its reason in brackets. `--dry-run` prints the detailed view.
-- **Sequential mode** prints the main stages as one line of steps, for example
-  `1 > 2 > 3 > ... > 14`, and the detailed view as one step per line.
-- A step is named as the progress lines name it. A finished step is not
-  redrawn: the progress lines carry state.
-- The drawing is shown at the normal output level and above, not at quiet.
-  `--progress json` carries the detailed graph as its first event instead of a
+- **The spine.** A phase is a node: its number, its name, and how many steps it
+  holds, `12  NetBird ACL + services (15 steps, 14 in waves)`. A phase's name is
+  the `phases:` map of `ops/goatbuilder/standup-dag.yaml`. Where no name is
+  declared (every `join-node` phase), the name is the phase's first step label,
+  without its `[...]` tags, up to the first ` (`, `; `, `: ` or ` - `. In the
+  detailed view the phase is a heading on the spine, and each of its steps is a
+  node under it, named as the progress lines name it.
+- **A leg's lane.** In maximum speed a leg (the image pull, the relay's renewal
+  proof, the observability host and stack) forks into a lane of its own: `├─●`,
+  with the leg's own step drawn in that lane. The lane runs beside the phases
+  (`│`) and merges into the spine before the phase that waits for it:
+  `├─╯  pull joins before 5`. A leg takes the lowest free lane. A fork or a join
+  that passes an open lane crosses it with `┼`, never with a join's `┴`. No
+  bracket or loop is drawn around main-line steps to stand for a leg.
+- **Steps that run at the same time.** Phase 12's waves, and teardown's layers,
+  give each step that runs at the same time its own lane. The spine forks into
+  as many lanes as the wave has steps (`├─┬─╮  wave 2 of 5:`). Each step's node is
+  drawn in its own lane, with its id, and every lane stays open from the fork to
+  the join (`├─┴─╯`). The number of lanes at a wave is the number of steps
+  running at once. A wave of one step is one node on the spine. The waves are
+  numbered as the run's progress lines number them (`wave 2 of 5`), and a step
+  pinned to run alone (`serial:`) is one node with its reason under it. The
+  drawing takes the order the run executes (`run_order` in `standup.rs`): the
+  run queues phase 12's wave steps and runs the queue when the next event is not
+  a phase-12 step, while a `serial:` step runs where it stands, so a serial step
+  such as `inputs-after` is drawn before the waves of its block, not between
+  them. Leg
+  lanes sit to the right of the widest wave, so a wave never crosses a leg.
+- **Sequential** draws the same spine with a single lane. Every step is a node in
+  the order it runs, and each leg is a node on the spine where it runs. The main
+  stages of the two modes name the same phases and legs in the same order
+  (`the_drawing_in_each_mode_and_view` checks it).
+- **Labels.** No label is cut. A line breaks only between words, and its
+  continuation is indented two columns past where the name starts, with the
+  lanes passing beside it. A word longer than a whole line gets a line of its
+  own. The main stages name a leg up to its detail, as a phase is named; the
+  detailed view prints every label whole.
+- **Width.** Every line fits in 100 columns. A person's page prints the drawing
+  flush left, line for line, with a blank line on either side. Measured on the
+  zagros founder fixture (`ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder`,
+  site `alpha`, internet profile): the main stages are 19 lines in maximum
+  speed and 17 in sequential, at most 82 columns wide; the detailed view is 84
+  and 75 lines, at most 100 columns wide.
+- **Charset.** `--graph-charset auto|unicode|ascii` on `standup`, `join-node`
+  and `teardown`. `auto`, the default, draws box-drawing characters
+  (`● │ ├ ─ ╮ ┬ ╯ ┴ ┼`) unless NO_COLOR is set (and not empty), TERM is `dumb`,
+  or the locale (LC_ALL, else LC_CTYPE, else LANG) does not name UTF-8. In those
+  cases it draws ASCII (`* | - . ' +`), and labels take the ASCII spelling of
+  their punctuation. The drawing has no color.
+- The drawing is shown at the normal output level and above, not at quiet. It is
+  the `graph` rows of a run's report, so `-o json` carries each line as a row.
+- `--progress json` carries the detailed graph as its first event instead of a
   drawing: `{"event": "graph", "mode": ..., "nodes": [{"id", "phase", "label",
   "leg", "serial"}], "edges": [[from, to], ...]}`. A program folds the nodes by
   `phase` to get the main-stages view. **Built** for `standup` and `join-node`:
@@ -185,35 +233,73 @@ they join. **Detailed** shows every step inside every phase.
   the ids of `ops/goatbuilder/standup-dag.yaml`, and its edges are the order the
   run keeps: in maximum speed, phase 12's waves by their needs and each leg from
   the step before it to the step it joins before; in sequential, one chain.
-  `join-node`'s nodes are its phases (`phase-<n>`), chained in both modes.
+  `join-node`'s nodes are its phases (`phase-<n>`), chained in both modes. The
+  lane drawing leaves this event unchanged.
+- Tests: `crates/goatbuilder/tests/run_graph_drawing.rs` holds the founder
+  fixture's drawing, in both modes, both views and both charsets, to
+  `crates/goatbuilder/tests/fixtures/run-graph/founder-*.txt`, and `auto`'s
+  choice to the environment. `the_drawing_in_each_mode_and_view`
+  (`standup.rs`) and `tests/test_standup_dag_draw.py` hold the two avenues to
+  the same `small-*.txt` files. Regenerate after an intended change with
+  `GOATBUILDER_GOLDEN=overwrite cargo test -p goatbuilder`.
 
-The main-stages view of an internet founder site in maximum-speed mode, with
-the relay leg of #1563, would read as follows. The layout is illustrative; the
-renderer's test fixes the exact bytes.
+The main stages of the founder fixture in maximum speed, as the binary prints
+them (`goatbuilder -C <checkout> standup zagros --site alpha --profile internet
+--dry-run --mode max-speed --graph main`):
 
 ```text
-graph: standup zagros, mode max-speed, main stages
- core                                obs                       relay
- 1  gates
- |-----------------------------------+-------------------------+
- 2  host baseline + LUKS             baseline + LUKS           relay inventory
- |-- pull images --+                 utility (Forgejo)         relay tier
- 3  secrets        |                 |                         |
- 4  leaf certs     |                 |                         |
- 5  mgmt stack (2 steps)  <- pull    |                         |
- 6  identity stack                   |                         |
- 7  public TLS                       |                         |
- 8  mesh enrolment  <- relay         |                         x
- 9  router + SPIRE                   |    stack (Prometheus)
- 10 dashboard + OIDC                 |    |
- 11 first login (a person)           |    |
- 12 services (16 steps)  <- obs      x    |
- 13 acceptance  <- obs stack              x
- 14 rescue nodes + cross-goatnet surfaces
+graph: standup alpha, mode max-speed, main stages
+●     1  gates (7 steps)
+●     2  host baseline + LUKS
+├─●      pull: every pinned image for alpha_hosts, pulled on its hosts in parallel
+● │   3  secrets
+● │   4  leaf certificates (2 steps)
+├─╯      pull joins before 5
+●     5  management stack (3 steps)
+●     6  identity (Ory) + account seed (2 steps)
+●     7  public TLS + relay tier (3 steps)
+├─●      renewal: the relay's unattended TLS renewal proven
+● │   8  mesh enrollment (4 steps)
+● │   9  router + SPIRE (2 steps)
+● │  10  dashboard + sign-in clients (2 steps)
+● │  11  first login + bootstrap NetBird token
+● │  12  NetBird ACL + services (15 steps, 14 in waves)
+├─╯      renewal joins before 13
+●    13  acceptance
+●    14  break-glass node + cross-goatnet surfaces
 ```
 
-`x` ends a leg's column at its join; `<- name` on a phase marks the leg it
-joins before it starts.
+Phase 12 of the same run in the detailed view, from its heading (the renewal
+proof's lane passes on the right):
+
+```text
+│             │  12  NetBird ACL + services (15 steps, 14 in waves)
+●             │      wave 1 of 5: acl
+├─╮           │      wave 2 of 5:
+● │           │        acl-gate
+│ ●           │        si-mint
+├─╯           │
+●             │      wave 3 of 5: si-gate
+●             │      wave 4 of 5: account-baseline
+├─╮           │      wave 5 of 5:
+● │           │        mesh-dns
+│ ●           │        portal
+├─╯           │
+●             │      every input the phases after the manual step will reach is set (the NetBird
+│             │        service token phase 11 issues)
+│             │        alone: a gate before phase 12's writers: it reads the token phase 11 issued,
+│             │          and nothing may start before it passes
+├─┬─┬─┬─┬─┬─╮ │      wave 1 of 1:
+● │ │ │ │ │ │ │        pubsub-mirror
+│ ● │ │ │ │ │ │        intake
+│ │ ● │ │ │ │ │        runner
+│ │ │ ● │ │ │ │        grant-keyd
+│ │ │ │ ● │ │ │        synth
+│ │ │ │ │ ● │ │        deadman-watch
+│ │ │ │ │ │ ● │        assay-probe
+├─┴─┴─┴─┴─┴─╯ │
+├─────────────╯      renewal joins before 13
+```
 
 ## Both avenues
 
@@ -223,8 +309,11 @@ each with its needs, writes and serial reason) for `goat-standup.sh` to run
 with background jobs and `wait`, as it runs phase 12's waves now. The standup
 parity gate compares the two avenues' detailed drawings from `--dry-run`, byte
 for byte, in both modes. Built: `standup-dag.py --draw` reads `goat-standup.sh`'s
-plan text and prints the drawing (`--graph main|detailed`, both modes), and the
-parity gate compares the detailed drawing in both modes. Not built: `--schedule`.
+plan text and prints the drawing (`--graph main|detailed`, both modes, and
+`--charset auto|unicode|ascii` with `auto` read from the environment as the
+binary reads it; `goat-standup.sh` runs it with Python's C-locale coercion off,
+`PYTHONCOERCECLOCALE=0`, so both read the same locale), and the parity gate
+compares the detailed drawing in both modes. Not built: `--schedule`.
 
 ## What users read
 

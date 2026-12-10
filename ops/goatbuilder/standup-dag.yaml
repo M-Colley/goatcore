@@ -20,6 +20,24 @@
 # account) is met. Every edge cites the dependency the script itself states.
 # Where the evidence is "both write the same NetBird account", the edge
 # serialises the writers rather than guessing that concurrent writes are safe.
+# `phases:` names each phase as the run's drawing prints it: one node per
+# phase in the main stages, and the heading over its steps in the detailed view
+# (docs/design/goatbuilder-run-graph.md, "The drawing at the start of a run").
+phases:
+  1: gates
+  2: host baseline + LUKS
+  3: secrets
+  4: leaf certificates
+  5: management stack
+  6: identity (Ory) + account seed
+  7: public TLS + relay tier
+  8: mesh enrollment
+  9: router + SPIRE
+  10: dashboard + sign-in clients
+  11: first login + bootstrap NetBird token
+  12: NetBird ACL + services
+  13: acceptance
+  14: break-glass node + cross-goatnet surfaces
 steps:
   - id: goatlite-render
     phase: 1

@@ -251,6 +251,7 @@ A site from nothing to verified: the standup's phases in the doctrine's order wi
 | `--mode <MODE>` | How the steps run: max-speed (the default), everything the graph allows side by side: the observability legs and the image pull beside the phases, phase 12 in waves (ops/goatbuilder/standup-dag.yaml); or sequential, one step at a time |  |
 | `--parallel` | Kept for one release: --mode max-speed |  |
 | `--graph <GRAPH>` | The view of the run's graph drawn before its first step: main (one node per phase, the legs and their joins; a run's default) or detailed (every step, and which run together; --dry-run's default) |  |
+| `--graph-charset <GRAPH_CHARSET>` | The characters the graph is drawn in: auto (box drawing on a UTF-8 terminal; ASCII when the locale is not UTF-8, NO_COLOR is set or TERM is dumb), unicode or ascii | `auto` |
 | `--bundle <BUNDLE>` | A site bundle (goatbuilder bundle): its images are loaded on the hosts before the pre-pull, which then fetches only what the bundle lacked and names each one. Refused before phase 1 when it is not this run's (GB-458) |  |
 | `--check` | Run the acceptance phase (13) on a goatlite, where it is off by default; `goatbuilder assay <site>` runs it on its own. Every other goatnet runs it always |  |
 | `--show-setup-key` | Show the single-use setup key phase 6 makes, once, at the end of the run, to this terminal only. Without it the key is never shown; no log ever holds it. Refused when stderr is not a terminal (GB-434) |  |
@@ -277,6 +278,7 @@ A site from verified to nothing — standup's mirror, records kept (a burn-down 
 | `--to <TO>` | Last standup phase to take down, 1..14 | `14` |
 | `--mode <MODE>` | How the stops run, on the stand-up's graph with every edge reversed: sequential (the default), one stop at a time in the reverse of the stand-up's order; or max-speed, every stop nothing still needs side by side, layer by layer |  |
 | `--graph <GRAPH>` | The view of the teardown's graph drawn before its first stop: main (a run's default) or detailed (every stop; --dry-run's default) |  |
+| `--graph-charset <GRAPH_CHARSET>` | The characters the graph is drawn in: auto (box drawing on a UTF-8 terminal; ASCII when the locale is not UTF-8, NO_COLOR is set or TERM is dumb), unicode or ascii | `auto` |
 
 ## `goatbuilder join-node`
 
@@ -305,6 +307,7 @@ One more machine of a class at a live site, declared → converged → verified:
 | `--dry-run` | Print every phase and command; run nothing |  |
 | `--mode <MODE>` | How the steps run: sequential or max-speed. join-node's graph is a chain of its phases until its edges are proved, so both run today's order; the graph drawn before the first step says so |  |
 | `--graph <GRAPH>` | The view of the run's graph drawn before its first step: main (a run's default) or detailed (every step; --dry-run's default) |  |
+| `--graph-charset <GRAPH_CHARSET>` | The characters the graph is drawn in: auto (box drawing on a UTF-8 terminal; ASCII when the locale is not UTF-8, NO_COLOR is set or TERM is dumb), unicode or ascii | `auto` |
 | `--reseed` | Rebuild the node from its founder after a slot it needs was lost (a joiner site or a phone cut off past its slot cap): eight steps, journaled, resumed where one refused. Rows only the node holds are exported first and replayed after the copy, never dropped silently. `--from`/`--to` count those steps. Takes the node's mesh address from the mesh inventory |  |
 | `--slots` | List every Spock subscription and slot of the node, each slot's wal_status read where it lives (the node, its founder, each --peer), and name the ones that cannot recover (refused GB-387 when one is lost). Reads only; needs no --yes |  |
 | `--peer <PEER>` | Another site the node replicates with, whose side of the slots `--slots` and `--reseed` also read (at its first host in the mesh inventory). Repeat for each |  |

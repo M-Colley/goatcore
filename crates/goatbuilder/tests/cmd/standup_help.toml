@@ -127,10 +127,17 @@ Options:
           [default: text]
           [possible values: text, json]
 
-      --bundle <DIR>
-          A site bundle (goatbuilder bundle): its images are loaded on the hosts before the
-          pre-pull, which then fetches only what the bundle lacked and names each one. Refused
-          before phase 1 when it is not this run's (GB-458)
+      --graph-charset <GRAPH_CHARSET>
+          The characters the graph is drawn in: auto (box drawing on a UTF-8 terminal; ASCII when
+          the locale is not UTF-8, NO_COLOR is set or TERM is dumb), unicode or ascii
+
+          Possible values:
+          - auto:    Box-drawing characters when the locale is UTF-8, and ASCII when it is not, when
+            NO_COLOR is set or when TERM is dumb
+          - unicode: Box-drawing characters: ● │ ├ ─ ╮ ┬ ╯ ┴ ┼
+          - ascii:   ASCII only: * | - . ' +
+          
+          [default: auto]
 
       --timeout <SECS>
           Seconds to bound the connect/reach phase before failing fast — the one phase that can
@@ -138,6 +145,11 @@ Options:
           play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
           
           [env: GOATBUILDER_TIMEOUT=]
+
+      --bundle <DIR>
+          A site bundle (goatbuilder bundle): its images are loaded on the hosts before the
+          pre-pull, which then fetches only what the bundle lacked and names each one. Refused
+          before phase 1 when it is not this run's (GB-458)
 
       --check
           Run the acceptance phase (13) on a goatlite, where it is off by default; `goatbuilder

@@ -85,7 +85,10 @@ existing goatnet.
 **Modes.** `--mode max-speed`, the default, runs the observability host and the
 image pull beside the phases and phase 12 in waves; `--mode sequential` runs one step
 at a time, the observability host and the image pull included. Each run first draws
-its graph (`--graph main`, or `--graph detailed` for every step)
+its graph (`--graph main`, or `--graph detailed` for every step): the phases down a
+spine, each leg in a lane of its own from where it starts to where it joins, and
+phase 12's steps that run at once each on its own lane. `--graph-charset ascii`
+draws it in ASCII, as a terminal that is not UTF-8 gets it by default
 ([goatbuilder-run-graph.md](../../design/goatbuilder-run-graph.md)).
 
 ## `federate`

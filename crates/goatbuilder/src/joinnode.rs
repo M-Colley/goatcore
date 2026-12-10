@@ -3936,52 +3936,42 @@ pub fn join_node(repo: &Path, o: &Options) -> Result<Report> {
     Ok(r)
 }
 
-/// The run's graph as plain ASCII, drawn before its first step
+/// The run's graph, drawn before its first step
 /// (docs/design/goatbuilder-run-graph.md): join-node's graph
 /// (ops/goatbuilder/join-node-dag.yaml) is a chain of its phases until its
-/// edges are proved, so both modes draw the same order. The main stages are one
-/// line per phase in maximum speed and one line of phases in sequential; the
-/// detailed view is every step.
-fn draw(phases: &[Phase], o: &Options) -> Vec<String> {
-    use crate::standup::{graph_label, graph_wrap, GraphView, GRAPH_WIDTH};
+/// edges are proved, so both modes draw the same spine. The main stages are
+/// one node per phase, named by its first step; the detailed view is every
+/// step under its phase.
+fn draw(phases: &[Phase], o: &Options, cs: crate::rungraph::Charset) -> Vec<String> {
+    use crate::rungraph::{count, render, short_name, Row};
+    use crate::standup::GraphView;
     let mode = if o.parallel { "max-speed" } else { "sequential" };
     let view = match o.graph {
         GraphView::Main => "main stages",
         GraphView::Detailed => "detailed",
     };
-    let steps: Vec<&Phase> = phases.iter().filter(|p| p.n >= o.from && p.n <= o.to).collect();
-    let mut out = vec![format!("graph: join-node {}, mode {mode}, {view}", o.node)];
-    if o.parallel {
-        out.push("  (a chain: max-speed runs the order sequential does)".to_string());
-    }
     let mut by: Vec<(u32, Vec<&Phase>)> = Vec::new();
-    for p in &steps {
+    for p in phases.iter().filter(|p| p.n >= o.from && p.n <= o.to) {
         match by.last_mut() {
             Some((n, v)) if *n == p.n => v.push(p),
             _ => by.push((p.n, vec![p])),
         }
     }
-    match (o.graph, o.parallel) {
-        (GraphView::Main, false) => {
-            let parts: Vec<String> = by.iter().map(|(n, _)| n.to_string()).collect();
-            out.extend(graph_wrap(" ", 1, &parts, " > "));
-        }
-        (GraphView::Main, true) => {
-            for (n, v) in &by {
-                let count = if v.len() > 1 { format!(" ({} steps)", v.len()) } else { String::new() };
-                let head = format!(" {n:>2}  ");
-                let room = GRAPH_WIDTH - head.chars().count() - count.chars().count();
-                out.push(format!("{head}{}{count}", graph_label(&v[0].label, room)));
-            }
-        }
-        (GraphView::Detailed, _) => {
-            for p in &steps {
-                let head = format!(" {:>2}  ", p.n);
-                out.push(format!("{head}{}", graph_label(&p.label, GRAPH_WIDTH - head.chars().count())));
+    let mut rows: Vec<Row> = Vec::new();
+    if o.parallel {
+        rows.push(Row::Note("    (a chain: max-speed runs the order sequential does)".to_string()));
+    }
+    for (n, v) in &by {
+        let head = format!("{n:>2}  {}{}", short_name(&v[0].label), count(v.len(), 0));
+        match o.graph {
+            GraphView::Main => rows.push(Row::Node(head)),
+            GraphView::Detailed => {
+                rows.push(Row::Head(head));
+                rows.extend(v.iter().map(|p| Row::Node(format!("    {}", p.label))));
             }
         }
     }
-    out
+    render(&format!("graph: join-node {}, mode {mode}, {view}", o.node), &rows, cs)
 }
 
 /// The `--progress json` `graph` event's fields: one node per phase in range,
@@ -4581,7 +4571,7 @@ fn execute(repo: &Path, o: &Options) -> Result<Report> {
         checks.push(row("probe-ran", yaml_probe().line()));
         checks.extend(listing_probes.iter().map(|l| row("probe-ran", l.clone())));
     }
-    checks.extend(draw(&phases, o).into_iter().map(|l| row("graph", l)));
+    checks.extend(draw(&phases, o, crate::rungraph::charset()).into_iter().map(|l| row("graph", l)));
     crate::progress::graph(graph_event(&phases, o));
     // This machine's NetBird client, where it would make every ssh to the node
     // open a bare connection first: a warning, the run goes on.
@@ -9270,12 +9260,16 @@ mod tests {
         let ph = |n: u32, label: &str| Phase { n, kind: "A", label: label.into(), cmd: "true".into(), writes: Vec::new() };
         let phases = vec![ph(1, "the node answers"), ph(2, "seed the SSH key"), ph(2, "the key works"), ph(13, "the type's plays")];
         let o = |parallel: bool, graph: GraphView| Options { parallel, graph, ..opts("zagros", "core", "zagros") };
-        assert_eq!(draw(&phases, &o(false, GraphView::Main)), ["graph: join-node node-x, mode sequential, main stages", " 1 > 2 > 13"]);
+        let a = crate::rungraph::Charset::Ascii;
+        assert_eq!(draw(&phases, &o(false, GraphView::Main), a), ["graph: join-node node-x, mode sequential, main stages", "*   1  the node answers", "*   2  seed the SSH key (2 steps)", "*  13  the type's plays"]);
         assert_eq!(
-            draw(&phases, &o(true, GraphView::Main)),
-            ["graph: join-node node-x, mode max-speed, main stages", "  (a chain: max-speed runs the order sequential does)", "  1  the node answers", "  2  seed the SSH key (2 steps)", " 13  the type's plays"]
+            draw(&phases, &o(true, GraphView::Main), a),
+            ["graph: join-node node-x, mode max-speed, main stages", "       (a chain: max-speed runs the order sequential does)", "*   1  the node answers", "*   2  seed the SSH key (2 steps)", "*  13  the type's plays"]
         );
-        assert_eq!(draw(&phases, &o(false, GraphView::Detailed)).len(), 5);
+        assert_eq!(
+            draw(&phases, &o(false, GraphView::Detailed), a),
+            ["graph: join-node node-x, mode sequential, detailed", "    1  the node answers", "*      the node answers", "|   2  seed the SSH key (2 steps)", "*      seed the SSH key", "*      the key works", "|  13  the type's plays", "*      the type's plays"]
+        );
     }
 
     #[test]

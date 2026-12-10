@@ -1,0 +1,21 @@
+graph: standup z, mode max-speed, detailed
+          1  gates
+*            config preflight (fail-closed)
+|         2  host baseline + LUKS
+*            host baseline + LUKS (this site's nodes only)
+|---*        obs-host: observability host: baseline + LUKS, then utility (Forgejo)
+|---+-*      pull: every pinned image for z_hosts
+|   | |   3  secrets
+*   | |      generate per-instance secrets
+|---+-'      pull joins before 5
+|   |     5  management stack
+*   |        mgmt-stack (site-bootstrap up to the account seed)
+|   |    12  NetBird ACL + services (3 steps, 3 in waves)
+*   |        wave 1 of 2: acl
+|-. |        wave 2 of 2:
+* | |          acl-gate
+| * |          si-mint
+|-' |
+|---'        obs-host joins before 12
+|        13  acceptance
+*            acceptance suite (values derived from config)

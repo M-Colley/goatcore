@@ -1449,6 +1449,20 @@ fn phased(report: &Report, color: bool) -> String {
     let mut prev = "";
     for c in &report.checks {
         let after = std::mem::replace(&mut prev, c.name.as_str());
+        // The run's graph is a drawing (crate::rungraph): its lines print as
+        // drawn, flush left, never refilled, with a blank line either side.
+        if c.name == "graph" {
+            if after != "graph" && !out.is_empty() {
+                out.push('\n');
+            }
+            let line = c.detail.trim_end();
+            out.push_str(&if after != "graph" { bold(line) } else { line.to_string() });
+            out.push('\n');
+            continue;
+        }
+        if after == "graph" && heading(c).is_none() {
+            out.push('\n');
+        }
         if let Some(h) = heading(c) {
             if !out.is_empty() {
                 out.push('\n');

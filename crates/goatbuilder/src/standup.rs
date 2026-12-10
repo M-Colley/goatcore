@@ -1479,6 +1479,9 @@ struct DagStep {
 struct DagFile {
     #[serde(default)]
     steps: Vec<DagStep>,
+    /// Each phase's name, as the drawing's main stages print it.
+    #[serde(default)]
+    phases: BTreeMap<u32, String>,
 }
 
 /// Phase 12's wave steps (not a leg, not pinned serial), as standup-dag.py
@@ -1672,57 +1675,35 @@ fn sequential(events: Vec<Event>) -> Vec<Event> {
     out
 }
 
-/// The widest line the drawing prints: with the row name before it, a line
-/// stays inside the output standard's 80 columns.
-pub(crate) const GRAPH_WIDTH: usize = 62;
-
-/// A label as the drawing prints it: ASCII dashes, cut to `max` characters.
-pub(crate) fn graph_label(label: &str, max: usize) -> String {
-    let l = label.replace(['\u{2014}', '\u{2013}'], "-").replace('\u{2225}', "||");
-    if l.chars().count() <= max {
-        l
-    } else {
-        format!("{}...", l.chars().take(max.saturating_sub(3)).collect::<String>())
-    }
+/// Each phase's name in the drawing, from the graph file's `phases:` map.
+fn phase_names(repo: &Path) -> BTreeMap<u32, String> {
+    std::fs::read_to_string(repo.join("ops/goatbuilder/standup-dag.yaml"))
+        .ok()
+        .and_then(|t| serde_yaml::from_str::<DagFile>(&t).ok())
+        .map(|d| d.phases)
+        .unwrap_or_default()
 }
 
-/// A list of names, " > " or " | " between them, wrapped at the page width.
-pub(crate) fn graph_wrap(first: &str, rest_indent: usize, parts: &[String], sep: &str) -> Vec<String> {
-    let mut lines = Vec::new();
-    let mut cur = first.to_string();
-    for (i, p) in parts.iter().enumerate() {
-        let piece = if i == 0 { p.clone() } else { format!("{sep}{p}") };
-        if cur.chars().count() + piece.chars().count() > GRAPH_WIDTH && i > 0 {
-            lines.push(cur.trim_end().to_string());
-            cur = format!("{}{} {}", " ".repeat(rest_indent), sep.trim(), p);
-        } else {
-            cur.push_str(&piece);
-        }
-    }
-    lines.push(cur);
-    lines
+/// A phase as the drawing names it: the graph file's name for it, else its
+/// first step's label up to its detail (rungraph::short_name).
+fn phase_name(names: &BTreeMap<u32, String>, n: u32, first_label: &str) -> String {
+    names.get(&n).cloned().unwrap_or_else(|| crate::rungraph::short_name(first_label))
 }
 
-/// The run's graph as plain ASCII (with its row name, within 80 columns), drawn before its first
-/// step (docs/design/goatbuilder-run-graph.md, "The drawing at the start of a
-/// run"): the main stages (one node per phase, the legs and where they join)
-/// or every step, in the run's mode. Sequential draws one line of steps; maximum
-/// speed draws what runs side by side.
-fn draw(events: &[Event], dag: &[DagStep], alone: &[(String, String)], o: &Options, site: &str) -> Vec<String> {
+/// The run's graph, drawn before its first step (docs/design/goatbuilder-run-graph.md,
+/// "The drawing at the start of a run"): the phases down a spine, each leg in
+/// its own lane from the step it starts after to the phase it joins before,
+/// and in the detailed view every step under its phase, phase 12's waves each
+/// a row of nodes side by side. Sequential draws the same spine with each leg
+/// a node on it where it runs.
+fn draw(events: &[Event], dag: &[DagStep], alone: &[(String, String)], names: &BTreeMap<u32, String>, o: &Options, site: &str, cs: crate::rungraph::Charset) -> Vec<String> {
+    use crate::rungraph::{count, render, Row};
     let mode = if o.parallel { "max-speed" } else { "sequential" };
     let view = match o.graph {
         GraphView::Main => "main stages",
         GraphView::Detailed => "detailed",
     };
     let leg_name = |leg: &str| format!("obs-{leg}");
-    let join_of = |want: &str| -> Option<u32> {
-        events.iter().find_map(|e| match e {
-            Event::LegJoin { leg, at } if leg_name(leg) == want => Some(*at),
-            Event::PullJoin { at } if want == "pull" => Some(*at),
-            Event::RenewalJoin { at } if want == "renewal" => Some(*at),
-            _ => None,
-        })
-    };
     // The steps in the run's range, in order, and where each leg starts and joins.
     enum Item<'e> {
         Step(&'e Phase),
@@ -1742,72 +1723,69 @@ fn draw(events: &[Event], dag: &[DagStep], alone: &[(String, String)], o: &Optio
             _ => {}
         }
     }
-    let mut out = vec![format!("graph: standup {site}, mode {mode}, {view}")];
-    match (o.graph, o.parallel) {
-        (GraphView::Main, false) => {
-            let mut parts: Vec<String> = Vec::new();
-            for it in &items {
-                match it {
-                    Item::Step(ph) if parts.last() != Some(&ph.n.to_string()) => parts.push(ph.n.to_string()),
-                    Item::Leg(name, _) => parts.push(name.clone()),
-                    _ => {}
-                }
-            }
-            out.extend(graph_wrap(" ", 1, &parts, " > "));
+    let waved = |ph: &Phase| o.parallel && ph.n == 12 && dag_lookup(dag, &ph.label).is_some();
+    // Each phase's line: its number, its name, how many steps it has and how
+    // many of them run in waves.
+    let head = |n: u32, first: &Phase| -> String {
+        let steps: Vec<&Phase> = items.iter().filter_map(|it| if let Item::Step(p) = it { Some(*p) } else { None }).filter(|p| p.n == n).collect();
+        let w = if o.parallel { steps.iter().filter(|p| waved(p)).count() } else { 0 };
+        format!("{n:>2}  {}{}", phase_name(names, n, &first.label), count(steps.len(), w))
+    };
+    // A leg is named by its own label: up to its detail in the main stages,
+    // whole in the detailed view. Where it joins is its own row.
+    let leg_text = |name: &str, label: &str| -> String {
+        match o.graph {
+            GraphView::Main => format!("    {name}: {}", crate::rungraph::short_name(label)),
+            GraphView::Detailed => format!("    {name}: {label}"),
         }
-        (GraphView::Main, true) => {
-            let mut phases: Vec<(u32, Vec<&Phase>)> = Vec::new();
-            let mut after: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-            let mut joins: BTreeMap<u32, Vec<String>> = BTreeMap::new();
-            for it in &items {
-                match it {
-                    Item::Step(ph) => match phases.last_mut() {
-                        Some((n, v)) if *n == ph.n => v.push(ph),
-                        _ => phases.push((ph.n, vec![ph])),
-                    },
-                    Item::Leg(name, label) => {
-                        let at = phases.last().map(|p| p.0).unwrap_or(0);
-                        let join = join_of(name).map(|j| format!(" (joins before {j})")).unwrap_or_default();
-                        let head = format!("     || {name}: ");
-                        let room = GRAPH_WIDTH - head.chars().count() - join.chars().count();
-                        after.entry(at).or_default().push(format!("{head}{}{join}", graph_label(label, room)));
-                    }
-                    Item::Join(name, at) => joins.entry(*at).or_default().push(name.clone()),
-                }
-            }
-            for (n, steps) in &phases {
-                let waves = if *n == 12 { steps.iter().filter(|p| dag_lookup(dag, &p.label).is_some()).count() } else { 0 };
-                let count = match (steps.len(), waves) {
-                    (1, _) => String::new(),
-                    (k, w) if w > 1 => format!(" ({k} steps, {w} in waves)"),
-                    (k, _) => format!(" ({k} steps)"),
-                };
-                let join = joins.get(n).map(|v| format!("  <- {}", v.join(", "))).unwrap_or_default();
-                let head = format!(" {n:>2}  ");
-                let room = GRAPH_WIDTH - head.chars().count() - count.chars().count() - join.chars().count();
-                let mut name = steps[0].label.as_str();
-                while name.starts_with('[') {
-                    match name.split_once("] ") {
-                        Some((_, rest)) => name = rest,
-                        None => break,
-                    }
-                }
-                out.push(format!("{head}{}{count}{join}", graph_label(name, room)));
-                out.extend(after.remove(n).unwrap_or_default());
+    };
+    let mut rows: Vec<Row> = Vec::new();
+    let leg = |rows: &mut Vec<Row>, name: &str, label: &str| {
+        let text = leg_text(name, label);
+        rows.push(if o.parallel { Row::Fork { leg: name.to_string(), text } } else { Row::Node(text) });
+    };
+    let join = |rows: &mut Vec<Row>, name: &str, at: u32| {
+        if !o.parallel {
+            return;
+        }
+        // Legs that join before the same phase merge on one row.
+        if let Some(Row::Join { legs, text }) = rows.last_mut() {
+            if text.ends_with(&format!(" before {at}")) {
+                legs.push(name.to_string());
+                *text = format!("    {} join before {at}", legs.join(", "));
+                return;
             }
         }
-        (GraphView::Detailed, parallel) => {
-            let say_alone = |label: &str, out: &mut Vec<String>| {
+        rows.push(Row::Join { legs: vec![name.to_string()], text: format!("    {name} joins before {at}") });
+    };
+    let mut last_phase: Option<u32> = None;
+    match o.graph {
+        GraphView::Main => {
+            for it in &items {
+                match it {
+                    Item::Step(ph) if last_phase != Some(ph.n) => {
+                        last_phase = Some(ph.n);
+                        rows.push(Row::Node(head(ph.n, ph)));
+                    }
+                    Item::Step(_) => {}
+                    Item::Leg(name, label) => leg(&mut rows, name, label),
+                    Item::Join(name, at) => join(&mut rows, name, *at),
+                }
+            }
+        }
+        GraphView::Detailed => {
+            let say_alone = |label: &str, rows: &mut Vec<Row>| {
                 let mut l = label;
                 for tag in ["[internet] ", "[lan] ", "[joiner] "] {
                     l = l.strip_prefix(tag).unwrap_or(l);
                 }
                 if let Some((_, why)) = alone.iter().find(|(a, _)| l.starts_with(a.as_str())) {
-                    out.push(format!("      alone: {}", graph_label(why, GRAPH_WIDTH - 13)));
+                    rows.push(Row::Note(format!("      alone: {why}")));
                 }
             };
+            // Phase 12's steps that run in waves, until a step that does not.
             let mut segment: Vec<&Phase> = Vec::new();
-            let flush = |segment: &mut Vec<&Phase>, out: &mut Vec<String>| {
+            let flush = |segment: &mut Vec<&Phase>, rows: &mut Vec<Row>| {
                 if segment.is_empty() {
                     return;
                 }
@@ -1816,38 +1794,42 @@ fn draw(events: &[Event], dag: &[DagStep], alone: &[(String, String)], o: &Optio
                     (d.id.clone(), d.needs.clone())
                 }).collect();
                 let w = waves(&q);
-                for wave in 1..=w.iter().copied().max().unwrap_or(0) {
+                let max = w.iter().copied().max().unwrap_or(0);
+                for wave in 1..=max {
                     let ids: Vec<String> = q.iter().zip(&w).filter(|(_, x)| **x == wave).map(|(s, _)| s.0.clone()).collect();
-                    out.extend(graph_wrap(&format!(" 12  wave {wave}: "), 12, &ids, " | "));
+                    rows.push(Row::Wave { head: format!("    wave {wave} of {max}:"), steps: ids.iter().map(|id| format!("      {id}")).collect() });
                 }
                 segment.clear();
             };
             for it in &items {
+                if let Item::Step(ph) = it {
+                    if last_phase != Some(ph.n) {
+                        flush(&mut segment, &mut rows);
+                        last_phase = Some(ph.n);
+                        rows.push(Row::Head(head(ph.n, ph)));
+                    }
+                }
                 match it {
-                    Item::Step(ph) if parallel && ph.n == 12 && dag_lookup(dag, &ph.label).is_some() => segment.push(*ph),
+                    Item::Step(ph) if waved(ph) => segment.push(*ph),
                     Item::Step(ph) => {
-                        flush(&mut segment, &mut out);
-                        let head = format!(" {:>2}  ", ph.n);
-                        out.push(format!("{head}{}", graph_label(&ph.label, GRAPH_WIDTH - head.chars().count())));
-                        say_alone(&ph.label, &mut out);
+                        flush(&mut segment, &mut rows);
+                        rows.push(Row::Node(format!("    {}", ph.label)));
+                        say_alone(&ph.label, &mut rows);
                     }
                     Item::Leg(name, label) => {
-                        flush(&mut segment, &mut out);
-                        let (head, join) = if parallel { (format!("     || {name}: "), join_of(name).map(|j| format!(" (joins before {j})")).unwrap_or_default()) } else { (format!("     {name}: "), String::new()) };
-                        let room = GRAPH_WIDTH - head.chars().count() - join.chars().count();
-                        out.push(format!("{head}{}{join}", graph_label(label, room)));
+                        flush(&mut segment, &mut rows);
+                        leg(&mut rows, name, label);
                     }
-                    Item::Join(name, _) if parallel => {
-                        flush(&mut segment, &mut out);
-                        out.push(format!("     <- {name} joins"));
+                    Item::Join(name, at) => {
+                        flush(&mut segment, &mut rows);
+                        join(&mut rows, name, *at);
                     }
-                    Item::Join(..) => {}
                 }
             }
-            flush(&mut segment, &mut out);
+            flush(&mut segment, &mut rows);
         }
     }
-    out
+    render(&format!("graph: standup {site}, mode {mode}, {view}"), &rows, cs)
 }
 
 /// The phase-12 steps pinned to run alone, each with its reason, from the graph.
@@ -1861,6 +1843,38 @@ fn alone_steps(repo: &Path) -> Vec<(String, String)> {
 
 /// Each queued step's wave: one more than the latest wave among the queued steps
 /// it needs; a need the site never queued is met.
+/// The events in the order a `--parallel` run executes them. The run queues
+/// each phase-12 step the graph places in a wave and runs the queue, as waves,
+/// when the next event is not a phase-12 step; a phase-12 step it does not
+/// queue (a `serial:` gate such as inputs-after) runs where it stands. So in
+/// each block of consecutive phase-12 steps the unqueued ones come first, in
+/// plan order, and the queued ones after them. Sequential runs keep the plan's
+/// order.
+fn run_order(events: &[Event], dag: &[DagStep], o: &Options) -> Vec<Event> {
+    if !o.parallel {
+        return events.to_vec();
+    }
+    let mut out: Vec<Event> = Vec::with_capacity(events.len());
+    let mut queued: Vec<Event> = Vec::new();
+    for e in events {
+        match e {
+            Event::Phase(ph) if ph.n == 12 => {
+                if in_range(ph.n, o) && dag_lookup(dag, &ph.label).is_some() {
+                    queued.push(e.clone());
+                } else {
+                    out.push(e.clone());
+                }
+            }
+            _ => {
+                out.append(&mut queued);
+                out.push(e.clone());
+            }
+        }
+    }
+    out.append(&mut queued);
+    out
+}
+
 fn waves(q: &[(String, Vec<String>)]) -> Vec<usize> {
     let mut w = vec![1usize; q.len()];
     loop {
@@ -2518,7 +2532,10 @@ pub fn standup(repo: &Path, o: &Options) -> Result<Report> {
             }
         }
     }
-    checks.extend(draw(&events, &load_dag(repo), &alone_steps(repo), o, &s.site).into_iter().map(|l| row("graph", l)));
+    // Drawn in the order the run below executes: a phase-12 step that is not
+    // queued runs where it stands, before the queued ones of its block.
+    let drawn = run_order(&events, &load_dag(repo), o);
+    checks.extend(draw(&drawn, &load_dag(repo), &alone_steps(repo), &phase_names(repo), o, &s.site, crate::rungraph::charset()).into_iter().map(|l| row("graph", l)));
     crate::progress::graph(graph_event(&events, &load_graph(repo), o));
     'run: for ev in &events {
         if exit != EXIT_OK {
@@ -3213,35 +3230,41 @@ fn down_layers(steps: &[DownStep]) -> Vec<usize> {
     layer
 }
 
-/// The teardown's graph as plain ASCII within 80 columns, drawn before its
-/// first stop (goatbuilder-run-graph.md, "The drawing at the start of a run").
-/// Sequential draws the stops in their order; maximum speed draws the reversed
-/// graph's layers, the stops of a layer side by side.
-fn draw_teardown(steps: &[DownStep], layer: &[usize], o: &Options, site: &str) -> Vec<String> {
+/// The teardown's graph, drawn before its first stop (goatbuilder-run-graph.md,
+/// "The drawing at the start of a run"), on the stand-up's spine: sequential
+/// draws the stops in their order, one node each; maximum speed draws the
+/// reversed graph's layers, the stops of a layer a row of nodes side by side.
+/// The main stages name each phase and leg once; the detailed view every stop.
+fn draw_teardown(steps: &[DownStep], layer: &[usize], names: &BTreeMap<u32, String>, o: &Options, site: &str, cs: crate::rungraph::Charset) -> Vec<String> {
+    use crate::rungraph::{render, Row};
     let mode = if o.parallel { "max-speed" } else { "sequential" };
     let view = match o.graph {
         GraphView::Main => "main stages",
         GraphView::Detailed => "detailed",
     };
-    let mut out = vec![format!("graph: teardown {site}, mode {mode}, {view}, the stand-up's graph reversed")];
-    let node = |d: &DownStep| d.leg.clone().unwrap_or_else(|| d.n.to_string());
+    let node = |d: &DownStep| match &d.leg {
+        Some(l) => l.clone(),
+        // A phase is named once, by the graph file or its first step.
+        None => format!("{} {}", d.n, phase_name(names, d.n, steps.iter().find(|x| x.leg.is_none() && x.n == d.n).map_or(d.label, |x| x.label))),
+    };
     let name = |d: &DownStep| match &d.leg {
         Some(l) => format!("{l}: {}", untagged(d.label)),
         None => format!("{} {}", d.n, untagged(d.label)),
     };
     let dedup = |v: Vec<String>| v.into_iter().fold(Vec::<String>::new(), |mut a, p| {
-        if a.last() != Some(&p) {
+        if !a.contains(&p) {
             a.push(p);
         }
         a
     });
+    let pad = |s: String| match s.split_once(' ') {
+        Some((n, rest)) if n.parse::<u32>().is_ok() => format!("{n:>2}  {rest}"),
+        _ => format!("    {s}"),
+    };
+    let mut rows: Vec<Row> = Vec::new();
     match (o.graph, o.parallel) {
-        (GraphView::Main, false) => out.extend(graph_wrap(" ", 1, &dedup(steps.iter().rev().map(node).collect()), " > ")),
-        (GraphView::Detailed, false) => {
-            for d in steps.iter().rev() {
-                out.push(format!(" {}", graph_label(&name(d), GRAPH_WIDTH - 1)));
-            }
-        }
+        (GraphView::Main, false) => rows.extend(dedup(steps.iter().rev().map(node).collect()).into_iter().map(|s| Row::Node(pad(s)))),
+        (GraphView::Detailed, false) => rows.extend(steps.iter().rev().map(|d| Row::Node(pad(name(d))))),
         (view, true) => {
             let top = layer.iter().copied().max().unwrap_or(0);
             for k in 0..=top {
@@ -3249,16 +3272,17 @@ fn draw_teardown(steps: &[DownStep], layer: &[usize], o: &Options, site: &str) -
                 if at.is_empty() {
                     continue;
                 }
-                let head = format!(" {:>2}  ", k + 1);
+                // Each stop of a layer on its own lane: the main stages name
+                // each phase and leg once, the detailed view every stop.
                 let parts: Vec<String> = match view {
                     GraphView::Main => dedup(at.iter().map(|d| node(d)).collect()),
-                    GraphView::Detailed => at.iter().map(|d| graph_label(&name(d), GRAPH_WIDTH - head.chars().count())).collect(),
+                    GraphView::Detailed => at.iter().map(|d| name(d)).collect(),
                 };
-                out.extend(graph_wrap(&head, head.chars().count() - 2, &parts, " | "));
+                rows.push(Row::Wave { head: format!("    layer {} of {}:", k + 1, top + 1), steps: parts.into_iter().map(|p| format!("      {p}")).collect() });
             }
         }
     }
-    out
+    render(&format!("graph: teardown {site}, mode {mode}, {view}, the stand-up's graph reversed"), &rows, cs)
 }
 
 /// `teardown <env> --site <s>`: the standup's applied steps on the stand-up's
@@ -3280,7 +3304,7 @@ pub fn teardown(repo: &Path, o: &Options, services: bool) -> Result<Report> {
     // phase it starts with (host 2, stack 9).
     let down = down_steps(&events, &decls, &load_dag(repo), o);
     let layer = down_layers(&down);
-    checks.extend(draw_teardown(&down, &layer, o, &s.site).into_iter().map(|l| row("graph", l)));
+    checks.extend(draw_teardown(&down, &layer, &phase_names(repo), o, &s.site, crate::rungraph::charset()).into_iter().map(|l| row("graph", l)));
     let mut cmds: Vec<(usize, (u32, String, String, String))> = Vec::new();
     let mut blocking: Vec<String> = Vec::new();
     for (i, DownStep { n, head, label, .. }) in down.iter().enumerate().rev() {
@@ -3708,6 +3732,29 @@ mod tests {
         ]
     }
 
+    /// The drawing's order is the run's: a phase-12 step the run does not queue
+    /// (the serial gate inputs-after) comes before the queued steps of its block,
+    /// which run as waves when the block ends; sequential keeps the plan's order.
+    #[test]
+    fn the_drawing_takes_the_order_a_parallel_run_executes() {
+        let dag = load_dag(&repo_root());
+        let ph = |n: u32, label: &str| Event::Phase(Phase { n, kind: "A", label: label.into(), cmd: "true".into(), stop_after: false });
+        let gate = "every input the phases after the manual step will reach is set";
+        let acl = "declared NetBird ACL: groups, then policies, then enforce (one play run)";
+        let mint = "mint the NetBird service identities this goatnet needs (creates only what is missing)";
+        assert!(dag_lookup(&dag, gate).is_none() && dag_lookup(&dag, acl).is_some() && dag_lookup(&dag, mint).is_some());
+        let events = vec![ph(11, "x"), ph(12, acl), ph(12, gate), ph(12, mint), Event::LegJoin { leg: "host", at: 13 }, ph(13, "y")];
+        let order = |parallel: bool| -> Vec<String> {
+            let o = Options { ack: "", env: "e", site: "z", profile: None, from: 1, to: 14, skip_obs: false, obs_only: false, dry_run: true, parallel, graph: GraphView::Detailed, bundle: None, check: false };
+            run_order(&events, &dag, &o).iter().map(|e| match e {
+                Event::Phase(p) => p.label.split(' ').next().unwrap_or("").to_string(),
+                _ => "join".into(),
+            }).collect()
+        };
+        assert_eq!(order(true), ["x", "every", "declared", "mint", "join", "y"]);
+        assert_eq!(order(false), ["x", "declared", "every", "mint", "join", "y"]);
+    }
+
     /// Sequential mode joins each leg and the image pull where it starts.
     #[test]
     fn sequential_joins_each_leg_and_the_pull_where_it_starts() {
@@ -3722,72 +3769,49 @@ mod tests {
         assert_eq!(kinds, ["1", "2", "start-host", "join-host", "start-pull", "join-pull", "3", "5", "12", "12", "12", "13"]);
     }
 
-    /// The drawing, byte for byte, in both modes and both views; every line
-    /// fits the page with its row name, and no line carries a dash the output
-    /// standard refuses.
+    /// The drawing, byte for byte, in both modes and both views and in both
+    /// charsets, against the golden files tests/test_standup_dag_draw.py holds
+    /// the scripts avenue's port to (crates/goatbuilder/tests/fixtures/run-graph/small-*).
+    /// Every line fits the page; the ASCII drawing is ASCII. Regenerate after an
+    /// intended change: GOATBUILDER_GOLDEN=overwrite cargo test -p goatbuilder the_drawing.
     #[test]
     fn the_drawing_in_each_mode_and_view() {
+        use crate::rungraph::{Charset, WIDTH};
         let dag = load_dag(&repo_root());
         let alone = alone_steps(&repo_root());
+        let names = phase_names(&repo_root());
         let o = |parallel: bool, graph: GraphView| Options { ack: "", env: "e", site: "z", profile: None, from: 1, to: 14, skip_obs: false, obs_only: false, dry_run: true, parallel, graph, bundle: None, check: false };
-        let seq = sequential(graph_events());
-        let full = graph_events();
-        let main_seq = draw(&seq, &dag, &alone, &o(false, GraphView::Main), "z");
-        assert_eq!(main_seq, ["graph: standup z, mode sequential, main stages", " 1 > 2 > obs-host > pull > 3 > 5 > 12 > 13"]);
-        let main_max = draw(&full, &dag, &alone, &o(true, GraphView::Main), "z");
-        assert_eq!(
-            main_max,
-            [
-                "graph: standup z, mode max-speed, main stages",
-                "  1  config preflight (fail-closed)",
-                "  2  host baseline + LUKS (this site's nodes only)",
-                "     || obs-host: observability host: bas... (joins before 12)",
-                "     || pull: every pinned image for z_hosts (joins before 5)",
-                "  3  generate per-instance secrets",
-                "  5  mgmt-stack (site-bootstrap up to the account ...  <- pull",
-                " 12  declared NetBird AC... (3 steps, 3 in waves)  <- obs-host",
-                " 13  acceptance suite (values derived from config)",
-            ]
-        );
-        let detail_max = draw(&full, &dag, &alone, &o(true, GraphView::Detailed), "z");
-        assert_eq!(
-            detail_max,
-            [
-                "graph: standup z, mode max-speed, detailed",
-                "  1  config preflight (fail-closed)",
-                "  2  host baseline + LUKS (this site's nodes only)",
-                "     || obs-host: observability host: bas... (joins before 12)",
-                "     || pull: every pinned image for z_hosts (joins before 5)",
-                "  3  generate per-instance secrets",
-                "     <- pull joins",
-                "  5  mgmt-stack (site-bootstrap up to the account seed)",
-                " 12  wave 1: acl",
-                " 12  wave 2: acl-gate | si-mint",
-                "     <- obs-host joins",
-                " 13  acceptance suite (values derived from config)",
-            ]
-        );
-        let detail_seq = draw(&seq, &dag, &alone, &o(false, GraphView::Detailed), "z");
-        // Sequential draws no wave and no join: each step on its own line.
-        assert_eq!(
-            detail_seq,
-            [
-                "graph: standup z, mode sequential, detailed",
-                "  1  config preflight (fail-closed)",
-                "  2  host baseline + LUKS (this site's nodes only)",
-                "     obs-host: observability host: baseline + LUKS, then ut...",
-                "     pull: every pinned image for z_hosts",
-                "  3  generate per-instance secrets",
-                "  5  mgmt-stack (site-bootstrap up to the account seed)",
-                " 12  declared NetBird ACL: groups, then policies, then enfo...",
-                " 12  the live NetBird account holds only the declared ACL f...",
-                " 12  mint the NetBird service identities this goatnet needs...",
-                " 13  acceptance suite (values derived from config)",
-            ]
-        );
-        for l in main_seq.iter().chain(&main_max).chain(&detail_max).chain(&detail_seq) {
-            assert!(l.chars().count() <= GRAPH_WIDTH && !l.contains('\u{2014}') && !l.contains('\u{2013}'), "{l}");
+        let dir = repo_root().join("crates/goatbuilder/tests/fixtures/run-graph");
+        for (mode, parallel) in [("max-speed", true), ("sequential", false)] {
+            let events = if parallel { graph_events() } else { sequential(graph_events()) };
+            for (view, graph) in [("main", GraphView::Main), ("detailed", GraphView::Detailed)] {
+                for (suffix, cs) in [("", Charset::Unicode), ("-ascii", Charset::Ascii)] {
+                    let drawn = draw(&events, &dag, &alone, &names, &o(parallel, graph), "z", cs).join("\n") + "\n";
+                    let file = dir.join(format!("small-{mode}-{view}{suffix}.txt"));
+                    if std::env::var("GOATBUILDER_GOLDEN").as_deref() == Ok("overwrite") {
+                        std::fs::write(&file, &drawn).unwrap();
+                    }
+                    let want = std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+                    assert_eq!(drawn, want, "{}", file.display());
+                    for l in drawn.lines() {
+                        assert!(l.chars().count() <= WIDTH, "{}: {l}", file.display());
+                        assert!(cs != Charset::Ascii || l.is_ascii(), "{}: {l}", file.display());
+                    }
+                }
+            }
         }
+        // Both modes' main stages draw the same phase nodes in the same order,
+        // and the same legs: sequential on the spine, maximum speed in lanes.
+        let nodes = |parallel: bool| -> (Vec<String>, Vec<String>) {
+            let events = if parallel { graph_events() } else { sequential(graph_events()) };
+            let drawn = draw(&events, &dag, &alone, &names, &o(parallel, GraphView::Main), "z", Charset::Ascii);
+            let text: Vec<&str> = drawn.iter().skip(1).filter(|l| l.contains('*')).map(|l| l.trim_start_matches(['*', '|', '-', ' ', '+'])).collect();
+            let phases = text.iter().filter_map(|t| t.split_whitespace().next().filter(|w| w.parse::<u32>().is_ok())).map(String::from).collect();
+            let legs = text.iter().filter_map(|t| t.split_once(':').map(|(l, _)| l.to_string())).collect();
+            (phases, legs)
+        };
+        assert_eq!(nodes(true), nodes(false));
+        assert_eq!(nodes(true).1, ["obs-host", "pull"]);
     }
 
     /// Under `--progress json` the graph is one event (goatbuilder-run-graph.md,
@@ -3923,21 +3947,36 @@ mod tests {
         assert_eq!(names, ["host baseline", "obs-host", "mgmt-stack", "first wave step", "second wave step", "third wave step", "cross-goatnet surfaces"]);
         let layer = down_layers(&down);
         assert_eq!(layer, vec![4, 3, 3, 2, 1, 1, 0]);
-        let drawn = draw_teardown(&down, &layer, &o, "zagros");
-        assert_eq!(drawn[0], "graph: teardown zagros, mode max-speed, detailed, the stand-up's graph reversed");
-        assert_eq!(drawn[1], "  1  14 cross-goatnet surfaces");
-        assert_eq!(drawn[2], "  2  12 third wave step | 12 second wave step");
-        assert_eq!(drawn[3], "  3  12 first wave step");
-        assert_eq!(drawn[4], "  4  5 mgmt-stack | obs-host: observability host");
-        assert_eq!(drawn[5], "  5  2 host baseline");
-        let main = draw_teardown(&down, &layer, &down_options(true, GraphView::Main), "zagros");
-        assert_eq!(&main[1..], ["  1  14", "  2  12", "  3  12", "  4  5 | obs-host", "  5  2"]);
-        // Sequential keeps the reverse of the stand-up's order, as before.
-        let seq = draw_teardown(&down, &layer, &down_options(false, GraphView::Main), "zagros");
-        assert_eq!(seq[1], " 14 > 12 > 5 > obs-host > 2");
-        let seq = draw_teardown(&down, &layer, &down_options(false, GraphView::Detailed), "zagros");
+        let names = BTreeMap::new();
+        let td = |o: &Options| draw_teardown(&down, &layer, &names, o, "zagros", crate::rungraph::Charset::Ascii);
+        let drawn = td(&o);
+        assert_eq!(
+            drawn,
+            [
+                "graph: teardown zagros, mode max-speed, detailed, the stand-up's graph reversed",
+                "*        layer 1 of 5: 14 cross-goatnet surfaces",
+                "|-.      layer 2 of 5:",
+                "* |        12 third wave step",
+                "| *        12 second wave step",
+                "|-'",
+                "*        layer 3 of 5: 12 first wave step",
+                "|-.      layer 4 of 5:",
+                "* |        5 mgmt-stack",
+                "| *        obs-host: observability host",
+                "|-'",
+                "*        layer 5 of 5: 2 host baseline",
+            ]
+        );
+        let main = td(&down_options(true, GraphView::Main));
+        assert_eq!(main[1], "*        layer 1 of 5: 14 cross-goatnet surfaces");
+        assert_eq!(main[2], "*        layer 2 of 5: 12 first wave step", "one phase on two lanes is one node in the main stages");
+        assert_eq!(&main[4..7], ["|-.      layer 4 of 5:", "* |        5 mgmt-stack", "| *        obs-host"]);
+        // Sequential keeps the reverse of the stand-up's order, one node each.
+        let seq = td(&down_options(false, GraphView::Main));
+        assert_eq!(&seq[1..], ["*  14  cross-goatnet surfaces", "*  12  first wave step", "*   5  mgmt-stack", "*      obs-host", "*   2  host baseline"]);
+        let seq = td(&down_options(false, GraphView::Detailed));
         assert_eq!(seq.len(), 8);
-        assert_eq!(seq[7], " 2 host baseline");
+        assert_eq!(seq[7], "*   2  host baseline");
         // A range cuts the graph: --from 5 leaves phase 2 and the leg it starts with.
         let cut = down_steps(&ev, &[], &dag, &Options { from: 5, ..o });
         assert_eq!(cut.len(), 5);
@@ -3987,7 +4026,7 @@ mod tests {
         let first_stop = r.checks.iter().position(|c| c.detail.starts_with("=== Teardown of ")).unwrap();
         assert!(first_graph < first_stop, "{:?}", r.checks);
         assert!(r.checks[first_graph].detail.starts_with("graph: teardown zagros-dev, mode max-speed, detailed"));
-        assert!(r.checks.iter().any(|c| c.name == "graph" && c.detail.contains(" | ")), "phase 12's independent stops share a layer: {:?}", r.checks);
+        assert!(r.checks.iter().any(|c| c.name == "graph" && (c.detail.contains("\u{252c}") || c.detail.contains("|-."))), "phase 12's independent stops share a layer, a lane each: {:?}", r.checks);
     }
 
     #[test]

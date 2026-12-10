@@ -70,6 +70,7 @@ mod redact;
 mod reseed;
 mod rollback;
 mod runner;
+mod rungraph;
 mod runs;
 mod scapegoat_machine;
 mod secrets;
@@ -510,6 +511,11 @@ pub enum Cmd {
         /// detailed (every step, and which run together; --dry-run's default).
         #[arg(long, value_enum)]
         graph: Option<standup::GraphView>,
+        /// The characters the graph is drawn in: auto (box drawing on a UTF-8
+        /// terminal; ASCII when the locale is not UTF-8, NO_COLOR is set or
+        /// TERM is dumb), unicode or ascii.
+        #[arg(long, value_enum, default_value_t = rungraph::Charset::Auto)]
+        graph_charset: rungraph::Charset,
         /// A site bundle (goatbuilder bundle): its images are loaded on the
         /// hosts before the pre-pull, which then fetches only what the bundle
         /// lacked and names each one. Refused before phase 1 when it is not this
@@ -564,6 +570,11 @@ pub enum Cmd {
         /// run's default) or detailed (every stop; --dry-run's default).
         #[arg(long, value_enum)]
         graph: Option<standup::GraphView>,
+        /// The characters the graph is drawn in: auto (box drawing on a UTF-8
+        /// terminal; ASCII when the locale is not UTF-8, NO_COLOR is set or
+        /// TERM is dumb), unicode or ascii.
+        #[arg(long, value_enum, default_value_t = rungraph::Charset::Auto)]
+        graph_charset: rungraph::Charset,
     },
     /// One more machine of a class at a live site, declared → converged →
     /// verified: the node-addition sequence of
@@ -626,6 +637,11 @@ pub enum Cmd {
         /// run's default) or detailed (every step; --dry-run's default).
         #[arg(long, value_enum)]
         graph: Option<standup::GraphView>,
+        /// The characters the graph is drawn in: auto (box drawing on a UTF-8
+        /// terminal; ASCII when the locale is not UTF-8, NO_COLOR is set or
+        /// TERM is dumb), unicode or ascii.
+        #[arg(long, value_enum, default_value_t = rungraph::Charset::Auto)]
+        graph_charset: rungraph::Charset,
         /// Rebuild the node from its founder after a slot it needs was lost (a
         /// joiner site or a phone cut off past its slot cap): eight steps,
         /// journaled, resumed where one refused. Rows only the node holds are
@@ -2266,7 +2282,7 @@ fn main() {
             Some(dir) => verbs::Fixture::open(dir).and_then(|f| inspect::adopt_mock(&f, env, cli.yes)),
             None => inspect::adopt(&repo, env, cli.yes),
         },
-        Cmd::Standup { env, site, profile, ack, from, to, skip_obs, obs_only, dry_run, mode, parallel, graph, bundle, check, .. } => match &cli.mock {
+        Cmd::Standup { env, site, profile, ack, from, to, skip_obs, obs_only, dry_run, mode, parallel, graph, graph_charset, bundle, check, .. } => match &cli.mock {
             // The site is derived when --site is left out (one box, ADR 1213), and a
             // rehearsal still honours --dry-run, --from and --to.
             Some(dir) => verbs::Fixture::open(dir).and_then(|mut f| {
@@ -2283,23 +2299,26 @@ fn main() {
                     }
                     let max_speed = *parallel || *mode != Some(standup::RunMode::Sequential);
                     let graph = graph.unwrap_or(if *dry_run { standup::GraphView::Detailed } else { standup::GraphView::Main });
+                    rungraph::set_charset(*graph_charset);
                     standup::standup(&repo, &standup::Options { ack, env, site: &site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: *skip_obs, obs_only: *obs_only, dry_run: *dry_run, parallel: max_speed, graph, bundle: bundle.as_deref(), check: *check })
                 }
                 }
             }),
         },
-        Cmd::Teardown { env, site, profile, dry_run, services, from, to, mode, graph } => match &cli.mock {
+        Cmd::Teardown { env, site, profile, dry_run, services, from, to, mode, graph, graph_charset } => match &cli.mock {
             Some(dir) => verbs::Fixture::open(dir).and_then(|mut f| standup::teardown_mock(&mut f, env, site, standup::MockRun { dry_run: *dry_run, from: *from, to: *to })),
             None if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) => {
                 Err(goat_errors::coded("GB-008", "teardown is a mutation: pass --yes without a terminal (C10)").into())
             }
             None => {
                 let graph = graph.unwrap_or(if *dry_run { standup::GraphView::Detailed } else { standup::GraphView::Main });
+                rungraph::set_charset(*graph_charset);
                 standup::teardown(&repo, &standup::Options { ack: "", env, site, profile: profile.as_deref(), from: *from, to: *to, skip_obs: false, obs_only: false, dry_run: *dry_run, parallel: *mode == Some(standup::RunMode::MaxSpeed), graph, bundle: None, check: false }, *services)
             }
         },
-        Cmd::JoinNode { env, site, node, class, address, and, bundle, pass_var, via, from, to, dry_run, mode, graph, reseed, slots, peer, accept, ack } => {
+        Cmd::JoinNode { env, site, node, class, address, and, bundle, pass_var, via, from, to, dry_run, mode, graph, graph_charset, reseed, slots, peer, accept, ack } => {
             let graph = graph.unwrap_or(if *dry_run { standup::GraphView::Detailed } else { standup::GraphView::Main });
+            rungraph::set_charset(*graph_charset);
             let o = joinnode::Options { ack, env, site, node, class, address: address.as_deref(), pass_var: pass_var.as_deref(), via, from: *from, to: *to, dry_run: *dry_run, parallel: *mode == Some(standup::RunMode::MaxSpeed), graph, bundle: bundle.as_deref() };
             if !peer.is_empty() && !*slots && !*reseed {
                 Err(goat_errors::coded("GB-247", "--peer names a site whose side of the slots --slots or --reseed reads; give it with one of them").into())
