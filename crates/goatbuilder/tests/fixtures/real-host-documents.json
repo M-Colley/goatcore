@@ -519,7 +519,7 @@
         {
           "name": "zagros/zagros_hosts/deploy",
           "ok": true,
-          "detail": "DRY: deploying ghcr.io/zagros/portal:v1.3.2@sha256:9f8e00000000000000000000000000000000000000000000000000000000aa01: (cd ops/ansible && ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini portal-deploy.yml -e target=zagros_hosts) > /tmp/goat-deploy-portal-zagros_hosts-<stamp>.log"
+          "detail": "DRY: deploying ghcr.io/zagros/portal:v1.3.2@sha256:9f8e00000000000000000000000000000000000000000000000000000000aa01: (cd ops/ansible && ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini portal-deploy.yml -e target=zagros_hosts -l zagros_hosts) > /tmp/goat-deploy-portal-zagros_hosts-<stamp>.log"
         },
         {
           "name": "zagros/zagros_hosts/verify",

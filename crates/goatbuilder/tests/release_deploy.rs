@@ -405,7 +405,7 @@ fn a_deploy_passes_what_it_verified_and_holds_the_hosts_file_to_the_pin() {
     for p in &plays {
         assert!(
             p.ends_with(&format!(
-                "release-file-deploy.yml -e target=test_hosts -e @{}",
+                "release-file-deploy.yml -e target=test_hosts -l test_hosts -e @{}",
                 w.vars().display()
             )),
             "{p}"
@@ -523,7 +523,7 @@ fn a_rollback_runs_the_play_and_believes_only_a_new_rollback_row() {
         .map(String::from)
         .collect();
     assert_eq!(plays.len(), 4, "{plays:?}");
-    assert!(plays.iter().all(|p| p.ends_with("-e target=test_hosts -e release_file_component=tool -e release_file_ledger=tool -e release_file_rollback=true")), "{plays:?}");
+    assert!(plays.iter().all(|p| p.ends_with("-e target=test_hosts -l test_hosts -e release_file_component=tool -e release_file_ledger=tool -e release_file_rollback=true")), "{plays:?}");
     // No row before, a rollback row after: it moved.
     for i in 0..2 {
         std::fs::remove_file(w.root.path().join("stub/played")).unwrap();
@@ -820,7 +820,7 @@ fn a_release_that_carries_its_play_runs_that_play_on_both_avenues() {
     for p in &plays {
         assert!(
             p.ends_with(&format!(
-                "release-archive-play.yml -e target=test_hosts -e @{}",
+                "release-archive-play.yml -e target=test_hosts -l test_hosts -e @{}",
                 vars[0].display()
             )),
             "{p}"

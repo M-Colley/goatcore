@@ -558,8 +558,9 @@ fn standup_deploys_a_types_services_to_its_machines() {
         )) && t.contains(&format!("[example-role] service tool: {}", w.pin)),
         "{t}"
     );
-    // The command as printed, run: the play reaches the type's group, and the
-    // neighbour that is down keeps it from converging.
+    // The command as printed, run: the play reaches the type's group (limited to
+    // that group, never one machine), and the neighbour that is down keeps it
+    // from converging.
     let line = cmds[0]
         .split_once(" \"$")
         .map(|(_, rest)| format!("\"${rest}"))
@@ -575,8 +576,8 @@ fn standup_deploys_a_types_services_to_its_machines() {
         .collect();
     assert!(
         plays.len() == 1
-            && plays[0].contains(&format!("svc-deploy.yml -e target={GROUP}"))
-            && !plays[0].contains(" -l "),
+            && plays[0].contains(&format!("svc-deploy.yml -e target={GROUP} -l {GROUP}"))
+            && plays[0].matches(" -l ").count() == 1,
         "{plays:?}"
     );
     // A service it cannot have stops the plan before any phase.

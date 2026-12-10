@@ -214,7 +214,7 @@ PY
 
   run_deploy router --goatnet test_site --group valid_hosts --dry-run
   [ "$status" -eq 0 ]
-  [[ "$output" == *"zenoh-deploy.yml -e target=valid_hosts -e zenoh_slot_fragment_bootstrap_if_unassigned=true"* ]]
+  [[ "$output" == *"zenoh-deploy.yml -e target=valid_hosts -l valid_hosts -e zenoh_slot_fragment_bootstrap_if_unassigned=true"* ]]
 
   run_deploy widget --goatnet test_site --group valid_hosts --dry-run
   [ "$status" -eq 0 ]

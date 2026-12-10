@@ -244,7 +244,7 @@ fi
 # <site>-zenoh and its key is zenoh-router, so neither convention finds it.
 SOURCE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(1 if json.load(sys.stdin)["source"] else 0)')"
 PLAY_WORD=""
-NO_PLAY=""; HOSTS_PLAY=""; TARGET_FLAG=""; ROUTER_VARS=()
+NO_PLAY=""; HOSTS_PLAY=""; TARGET_FLAG=""; GROUP_LIMIT=""; ROUTER_VARS=()
 # Ansible reads group_vars and host_vars beside the play or an inventory file: a play
 # kept elsewhere is run with one that names no host and is beside this checkout's own.
 PLAY_INV=""
@@ -306,6 +306,10 @@ grep -qE '^[[:space:]]*hosts:' "$HOSTS_PLAY" || die "$(basename "$PLAY") resolve
 # under set -e the assignment would end the run silently with exit 1.
 HOSTS_VAR="$(grep -m1 -E '^[[:space:]]*hosts:[[:space:]]*"?\{\{[[:space:]]*[a-z_]+' "$HOSTS_PLAY" | sed -E 's/.*\{\{[[:space:]]*([a-z_]+).*/\1/' || true)"
 if [ -n "$HOSTS_VAR" ]; then TARGET_FLAG="-e ${HOSTS_VAR}="; else TARGET_FLAG="-l "; fi
+# A play targeted by -e also gets -l <group>: the same hosts, and the limit the
+# rehearsal gate in ansible-preflight.sh resolves the run's hosts with
+# (ops/release/rehearsal_gate.py), so it judges this group and not the inventory.
+if [ -n "$HOSTS_VAR" ]; then GROUP_LIMIT=1; fi
 # The data router's play asks for its first-render check, as goatbuilder deploy,
 # standup phase 9 and join-node do: the bootstrap goes on only where a render
 # without the portal's fragment takes access from no one
@@ -754,7 +758,7 @@ if [ "$PLAY_MODE" = rollback ]; then
     if [ "$DRY" = 1 ]; then
       _vars="$("$PY" -c 'import json,sys; print(json.dumps({sys.argv[1]: "<prior_ref>", "rollback_row_action": "rollback"}))' "$VAR")"
       note "$G: DRY: would read /var/lib/goat/$LEDGER/deploy-history.jsonl on $G, take the one prior_ref its hosts name, and run"
-      note "$G: DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${ROUTER_VARS[*]:+ ${ROUTER_VARS[*]}} -e '$_vars')"
+      note "$G: DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${GROUP_LIMIT:+ -l $G}${ROUTER_VARS[*]:+ ${ROUTER_VARS[*]}} -e '$_vars')"
       continue
     fi
     [ "$TRANSPORT_KIND" != door ] || open_door || true
@@ -786,7 +790,7 @@ print(short(sys.argv[1]))" "$TARGET")"
     LOG="$LOGDIR/goat-rollback-$COMP-$G-$TS.log"
     # shellcheck disable=SC2086 # INV is words; the names in it hold no space
     ( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
-        ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${ROUTER_VARS[@]+"${ROUTER_VARS[@]}"} -e "$_vars" ) > "$LOG" 2>&1 && PLAY_RC=0 || PLAY_RC=$?
+        ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${GROUP_LIMIT:+-l "$G"} ${ROUTER_VARS[@]+"${ROUTER_VARS[@]}"} -e "$_vars" ) > "$LOG" 2>&1 && PLAY_RC=0 || PLAY_RC=$?
     RECAP="$(grep -A8 'PLAY RECAP' "$LOG" | grep -E 'ok=' || true)"
     if [ -n "$RECAP" ]; then printf '%s\n' "$RECAP" | while IFS= read -r l; do note "$G: $l"; done; fi
     if [ "$PLAY_RC" != 0 ] || [ -z "$RECAP" ]; then
@@ -847,7 +851,7 @@ if [ "$RELEASE_MODE" = rollback ]; then
       RB_PLAY=(-e "$(release_field "$_got" play | "$PY" -c 'import json,sys; print(json.dumps({"release_play": sys.stdin.read().rstrip("\n")}))')")
     fi
     if [ "$DRY" = 1 ]; then
-      note "$G: DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${ROUTER_VARS[*]:+ ${ROUTER_VARS[*]}} $RB_VARS${RB_PLAY[*]:+ ${RB_PLAY[*]}})"
+      note "$G: DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${GROUP_LIMIT:+ -l $G}${ROUTER_VARS[*]:+ ${ROUTER_VARS[*]}} $RB_VARS${RB_PLAY[*]:+ ${RB_PLAY[*]}})"
       note "$G: DRY: would read /var/lib/goat/$LEDGER/deploy-history.jsonl on $G and require a rollback row"
       continue
     fi
@@ -857,7 +861,7 @@ if [ "$RELEASE_MODE" = rollback ]; then
     BEFORE="$(ansible_read "$G" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null || true)"
     # shellcheck disable=SC2086 # INV and RB_VARS are words; the names in them hold no space
     ( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
-        ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${ROUTER_VARS[@]+"${ROUTER_VARS[@]}"} $RB_VARS ${RB_PLAY[@]+"${RB_PLAY[@]}"} ) > "$LOG" 2>&1 && PLAY_RC=0 || PLAY_RC=$?
+        ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${GROUP_LIMIT:+-l "$G"} ${ROUTER_VARS[@]+"${ROUTER_VARS[@]}"} $RB_VARS ${RB_PLAY[@]+"${RB_PLAY[@]}"} ) > "$LOG" 2>&1 && PLAY_RC=0 || PLAY_RC=$?
     RECAP="$(grep -A8 'PLAY RECAP' "$LOG" | grep -E 'ok=' || true)"
     if [ -z "$RECAP" ] && grep -q 'skipping: no hosts matched' "$LOG"; then
       note "$G: no host of this group in the loaded inventories (declared, not built?) — nothing rolled back, skipping"; continue
@@ -933,13 +937,13 @@ for G in $MEMBERS; do
     [ -z "$IMAGE_ORG" ] || SHOWN="$(printf '%s' "$WANT" | sed "s#{{ ghcr_org }}#${IMAGE_ORG}#g")"
     note "$G: deploying $SHOWN"
     if [ "$DRY" = 1 ]; then
-      note "DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${ROUTER_VARS[*]:+ ${ROUTER_VARS[*]}}${EXTRA_VARS[*]:+ ${EXTRA_VARS[*]}}${LIMIT[*]:+ ${LIMIT[*]}}) > $LOG"
+      note "DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${GROUP_LIMIT:+ -l $G}${ROUTER_VARS[*]:+ ${ROUTER_VARS[*]}}${EXTRA_VARS[*]:+ ${EXTRA_VARS[*]}}${LIMIT[*]:+ ${LIMIT[*]}}) > $LOG"
     else
       [ "$TRANSPORT_KIND" != door ] || open_door || note "$G: door to $NAME did not re-open; trying the play anyway"
       run_play() {
         # shellcheck disable=SC2086 # INV and PLAY_INV are words; the names in them hold no space
         ( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
-            ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${ROUTER_VARS[@]+"${ROUTER_VARS[@]}"} ${EXTRA_VARS[@]+"${EXTRA_VARS[@]}"} ${LIMIT[@]+"${LIMIT[@]}"} ) > "$1" 2>&1 \
+            ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${GROUP_LIMIT:+-l "$G"} ${ROUTER_VARS[@]+"${ROUTER_VARS[@]}"} ${EXTRA_VARS[@]+"${EXTRA_VARS[@]}"} ${LIMIT[@]+"${LIMIT[@]}"} ) > "$1" 2>&1 \
           && DEPLOY_RC=0 || DEPLOY_RC=$?
       }
       run_play "$LOG"
@@ -977,13 +981,16 @@ for G in $MEMBERS; do
     case "$THEN_PLAY" in
       ?*)
         THEN_LOG="$LOGDIR/goat-deploy-$COMP-$G-$TS-then.log"
+        # The then-play targets the group by -e: limit it to the group too, or
+        # to the --node machine when one is named.
+        THEN_LIMIT=(-l "$G"); [ "${#LIMIT[@]}" -eq 0 ] || THEN_LIMIT=("${LIMIT[@]}")
         if [ "$DRY" = 1 ]; then
-          note "DRY: then $THEN_PLAY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV $THEN_PLAY -e target=$G${LIMIT[*]:+ ${LIMIT[*]}}) > $THEN_LOG"
+          note "DRY: then $THEN_PLAY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV $THEN_PLAY -e target=$G ${LIMIT[*]:--l $G}) > $THEN_LOG"
         else
           note "$G: then $THEN_PLAY, for $COMP's router"
           # shellcheck disable=SC2086 # INV is words; the names in it hold no space
           ( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
-              ../scripts/ansible-preflight.sh $INV "$THEN_PLAY" -e "target=$G" ${LIMIT[@]+"${LIMIT[@]}"} ) > "$THEN_LOG" 2>&1 && THEN_RC=0 || THEN_RC=$?
+              ../scripts/ansible-preflight.sh $INV "$THEN_PLAY" -e "target=$G" "${THEN_LIMIT[@]}" ) > "$THEN_LOG" 2>&1 && THEN_RC=0 || THEN_RC=$?
           THEN_RECAP="$(grep -A8 'PLAY RECAP' "$THEN_LOG" | grep -E 'ok=' || true)"
           printf '%s\n' "$THEN_RECAP" | sed 's/^/      /'
           if [ "$THEN_RC" != 0 ] || [ -z "$THEN_RECAP" ] || printf '%s' "$THEN_RECAP" | grep -qE 'unreachable=[1-9]|failed=[1-9]'; then

@@ -979,7 +979,9 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120 update
           sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq shellcheck jq gettext-base
           # jsonschema: rc.sh refuses without it before the refusals rc-assembled-tree.bats checks.
-          pip install yamllint PyYAML jsonschema
+          # ansible-core: the rehearsal gate asks ansible-inventory for each host's pins
+          # (ansible-preflight-rehearsal-gate.bats).
+          pip install yamllint PyYAML jsonschema ansible-core==2.20.11
           bash ops/ci/install-bats.sh "$RUNNER_TEMP/goat-ci-bats" /bin/bash
           echo "$RUNNER_TEMP/goat-ci-bash32/bin" >> "$GITHUB_PATH"
           echo "$RUNNER_TEMP/goat-ci-bats/bin" >> "$GITHUB_PATH"

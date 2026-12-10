@@ -198,6 +198,29 @@ for l in sys.stdin:
 }
 
 # ---------------------------------------------------------------------------
+# Rehearsal record (GB-397): a play that deploys a fleet component to a member
+# group of a goatnet a passing rehearsal record governs (ops/release/rehearsals/
+# in the overlay) is refused unless the digest it would deploy is the one the
+# newest passing record tested, or one that record rolled back to.
+# ops/release/rehearsal_gate.py decides and names each mismatch. It runs for
+# every play, deploy-component.sh's included (GOAT_LADDER_CHECKED does not skip
+# it), and GOAT_SKIP_ANSIBLE_PREFLIGHT does not skip it either. A tree with no
+# records passes. Listing and check-only runs are not judged.
+goat_rehearsal_gate() {
+  local gate="$REPO_ROOT/ops/release/rehearsal_gate.py" out rc
+  [ -f "$gate" ] || return 0
+  out="$(python3 "$gate" play --repo "$REPO_ROOT" -- "$@")" && rc=0 || rc=$?
+  [ -n "$out" ] && printf '%s\n' "$out" | python3 -c 'import json,sys
+for l in sys.stdin:
+    l=l.strip()
+    if l: print("ansible-preflight: %s: %s" % (json.loads(l).get("group",""), json.loads(l)["message"]))' >&2
+  if [ "$rc" != 0 ]; then
+    echo "ansible-preflight: REFUSE — rehearsal record (GB-397), above. Nothing was run." >&2
+    exit 1
+  fi
+}
+
+# ---------------------------------------------------------------------------
 # Goatnet mutation lock (ADR 1294): a play whose hosts belong to a goatnet that
 # another holder has locked, unexpired, is refused (GB-510), and so is a play
 # when the lock cannot be read (GB-517). ops/scripts/goatnet-lock.py decides; it
@@ -476,6 +499,7 @@ fi
 goat_arg_guards "$@"
 goat_unresolved_reference_guard
 goat_ladder_gate "$@"
+goat_rehearsal_gate "$@"
 goat_lock_gate "$@"
 
 # The source of record this play renders from, for the deploy ledger row
