@@ -25,7 +25,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | Superseded by [ADR 1303](1303-the-mesh-takes-netbirds-hybrid-ml-kem-key-after-an-upgrade-and-a-50-peer-load-test.md) on 2026-12-10: the mesh's post-quantum mechanism is NetBird's hybrid ML-KEM pre-shared key, and Rosenpass stays off |
 | Date | 2026-04-25 |
 | Repo scope | goat core |
 | Related | [`0303-wireguard-data-plane.md`](0303-wireguard-data-plane.md), [`0600-two-pq-paths.md`](0600-two-pq-paths.md) |

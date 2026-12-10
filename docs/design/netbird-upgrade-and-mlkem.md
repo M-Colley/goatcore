@@ -1,6 +1,6 @@
 # NetBird upgrade and hybrid ML-KEM pre-shared key for the mesh
 
-Decision: [ADR 1303](../adr/1303-the-mesh-takes-netbirds-hybrid-ml-kem-key-after-an-upgrade-and-a-50-peer-load-test.md) (Proposed). Tracking: [goatcore #2699](https://github.com/USAREUR-AF/goatcore/issues/2699), which links every pull request. Upstream: [netbirdio/netbird#7098](https://github.com/netbirdio/netbird/pull/7098), watch row 5 of [`upstream-netbird-wireguard-watch.md`](upstream-netbird-wireguard-watch.md).
+Decision: [ADR 1303](../adr/1303-the-mesh-takes-netbirds-hybrid-ml-kem-key-after-an-upgrade-and-a-50-peer-load-test.md) (Accepted 2026-12-10; each goatnet's rollout follows the ladder and its own per-peer probe, not goatbuilder 1.0). Tracking: [goatcore #2699](https://github.com/USAREUR-AF/goatcore/issues/2699), which links every pull request. Upstream: [netbirdio/netbird#7098](https://github.com/netbirdio/netbird/pull/7098), watch row 5 of [`upstream-netbird-wireguard-watch.md`](upstream-netbird-wireguard-watch.md).
 
 Status: designed, not built. No pin, setting or goatnet has changed.
 
@@ -26,7 +26,7 @@ One pull request per step. Each step's record (pull request, measurement file) i
 | 2 | Load-test environment of about 50 peers; first run reproduces the Rosenpass Signal saturation at the pinned version | A recorded run under `docs/measurements/` that shows the saturation | measured: run 1 reproduces the saturation (0 of 50 peers reach the full mesh, every uplink at its cap; `docs/measurements/netbird-load-test-2026-12/`) |
 | 3 | Upgrade without post-quantum: fork sync to the latest stable release, management, signal, relay, host agents and goat-client together | Load test, goat's NetBird tests and acceptance pass on the upgrade | built in part: the `netbird-mgmt` build at v0.85.0 with three patches; fork sync and goat-client not built |
 | 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test on v0.85.0 (the first stable release with #7098), permissive and strict, mixed client versions, measured against the Rosenpass run | not built |
-| 5 | Rollout up the ladder after goatbuilder 1.0 closes, the first development goatnet first | The probe passes on each goatnet before the next | not built |
+| 5 | Rollout up the ladder, the first development goatnet first; it does not wait for goatbuilder 1.0 | The probe passes on each goatnet before the next | not built |
 
 ## Load-test environment (step 2)
 
