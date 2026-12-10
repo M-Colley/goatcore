@@ -78,9 +78,21 @@ excluded. Files called `test_*.py` outside them stay in, because some are live
 checks: the four security alerts fixed in `ops/smoketest/apptests/` came from
 those. Go is built under the tracer, so the setting does not change Go.
 
-A Go module that fails to build still emits a warning and is excluded from
-extraction, as before. This change does not strengthen that existing behavior
-or turn off the separately managed Code Quality scan.
+### A module missing from the database
+
+A run fails when the database is missing code it was configured to analyze.
+The Go step builds every tracked module under the tracer and then fails,
+naming each module that did not build, because that module would be absent
+from the database and the analysis would pass with nothing read for it.
+After `analyze`, `ops/ci/check-codeql-database-coverage.py` reads each
+language's database: the run fails when the language has no database, when its
+source archive holds no file (the extractor read nothing), and, for Go, when a
+tracked module has no `.go` file in the archive (a file counts for the deepest
+module holding it, so a nested module does not stand in for its parent). The
+detect job runs the script's self-test. Status: built. The check runs on every
+pull request and every push to main; whether it blocks a merge follows from
+CodeQL's place in the result job and the code-scanning rulesets, which the
+repository administrator sets.
 
 The seed-retry fixture intentionally renders SQL and shell with HTML escaping
 disabled. It produces no browser content. Its Jinja XSS alert is a false
@@ -104,7 +116,7 @@ provides a comparison. The restored Actions and Rust analysis
 [#1248](https://github.com/USAREUR-AF/goatcore/pull/1248)) ran successfully
 alongside Go, Python and JavaScript/TypeScript in a
 [measured baseline run on main](https://github.com/USAREUR-AF/goatcore/actions/runs/47316151558).
-Go modules that fail to build can still be omitted from extraction.
+A Go module that fails to build fails the run (see "A module missing from the database").
 
 The separate [managed Code Quality policy](../../.github/rulesets/hosted-code-quality.json)
 was designed to evaluate errors in rule-based Code Quality results. It is

@@ -41,6 +41,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+      - name: The database coverage check proves itself on fixtures
+        run: python3 ops/ci/check-codeql-database-coverage.py --self-test
       - name: Select the same languages and Go modules as main
         id: pick
         shell: bash
@@ -101,7 +103,31 @@ jobs:
           go-version: '1.26.11'
           cache-dependency-path: '**/go.sum'
 
+      # What every tracked module needs to build, so none is missing from the
+      # database: the PC/SC headers for the go-piv modules (ops/enrollment,
+      # ops/wg-cp0-mesh-reach; go-vuln in ci.yml installs the same package) and
+      # signal-server's generated proto bindings (as signal-server.yml makes them).
+      - uses: ./.github/actions/apt-failover
+        if: matrix.language == 'go'
+      - name: Go build prerequisites (PC/SC headers, protoc)
+        if: matrix.language == 'go'
+        timeout-minutes: 8
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120 update
+          sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq --no-install-recommends libpcsclite-dev protobuf-compiler
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.34.2
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+      - name: Generate signal-server's proto bindings
+        if: matrix.language == 'go'
+        working-directory: signal-server
+        run: |
+          protoc -I proto \
+            --go_out=. --go_opt=module=github.com/usareur-af/goatcore/signal-server \
+            --go-grpc_out=. --go-grpc_opt=module=github.com/usareur-af/goatcore/signal-server \
+            proto/signalexchange.proto proto/federation.proto
+
       - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        id: init
         with:
           languages: ${{ matrix.language }}
           # Go's extractor traces a real build; the others read source.
@@ -110,9 +136,10 @@ jobs:
           config-file: ./.github/codeql/codeql-config.yml
 
       # Build the same modules on pull requests and main for comparable coverage.
-      # A module that does not build is reported and left out of the
-      # database rather than failing the scan: the build gate for a module is
-      # its own workflow, not this one.
+      # Every module is built, then the step fails if any did not: a module
+      # that does not build would be missing from the database, and the scan
+      # would report no alerts for code it never read
+      # (docs/design/codeql-coverage.md, "A module missing from the database").
       - name: Build all Go modules under the CodeQL tracer
         if: matrix.language == 'go'
         shell: bash
@@ -120,19 +147,40 @@ jobs:
           MODULES: ${{ needs.detect.outputs.go_modules }}
         run: |
           set -uo pipefail
+          failed=""
           for m in $MODULES; do
             echo "::group::go build $m"
             if (cd "$m" && go build ./...); then
               echo "built $m"
             else
-              echo "::warning::$m did not build and is not in the CodeQL database"
+              failed="$failed $m"
             fi
             echo "::endgroup::"
           done
+          if [ -n "$failed" ]; then
+            for m in $failed; do
+              echo "::error::$m did not build, so it would be missing from the CodeQL database"
+            done
+            exit 1
+          fi
 
       - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        id: analyze
         with:
           category: "/language:${{ matrix.language }}"
+
+      # The database holds what was extracted, not what was configured: a
+      # language whose extractor read no file, or a Go module that left no
+      # source in the database, fails the run here instead of passing with
+      # nothing analyzed.
+      - name: Every configured language, and every Go module, is in the database
+        shell: bash
+        env:
+          CODEQL: ${{ steps.init.outputs.codeql-path }}
+          DB_LOCATIONS: ${{ steps.analyze.outputs.db-locations }}
+          LANGUAGE: ${{ matrix.language }}
+          MODULES: ${{ needs.detect.outputs.go_modules }}
+        run: python3 ops/ci/check-codeql-database-coverage.py
 
   # One check for the whole analysis, so a ruleset can require it with a single
   # name. It fails when detect or any Analyze job failed or was cancelled; a job

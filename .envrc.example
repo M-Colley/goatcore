@@ -894,6 +894,9 @@ export DATA_PROBE_TARGETS=""
 # ops/netbird/netbird-boot-selfheal.sh
 export DATA_WEDGE_ENABLED=""
 
+# ops/ci/check-codeql-database-coverage.py
+export DB_LOCATIONS=""
+
 # ops/deadman-watch/deadman-check.sh
 export DEADMAN_EVENTS_URL=""
 
@@ -2343,6 +2346,9 @@ export LAB_STEP_TIMEOUT=""
 # ops/loadtest/rca-throughput-decomposition.sh
 export LADDER=""
 
+# ops/ci/check-codeql-database-coverage.py
+export LANGUAGE=""
+
 # ops/scripts/rc.sh
 export LAST=""
 
@@ -2522,6 +2528,9 @@ export MIN_PEERS=""
 
 # ops/e2e/vm/founder.sh
 export MODE=""
+
+# ops/ci/check-codeql-database-coverage.py
+export MODULES=""
 
 # ops/goat-id-console/internal/config/config.go
 export MTLS_ONBOARD_ALLOWED_CLIENT_IDS=""
