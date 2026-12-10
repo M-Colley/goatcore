@@ -84,7 +84,11 @@
     its pinned digest either way; with `--images-present`, live.sh needs no token and logs no
     host in, and without it, a missing token is still refused. FED_LIVE_PORT_BASE_PASTURE and
     _MEADOW move the laptop's forwards. prereqs keeps a Docker with its compose plugin that the
-    host already runs, and installs Ubuntu's docker.io only where there is none.
+    host already runs; where there is none it installs Docker's own packages, the docker-engine
+    role's list from Docker's repository under the role's pinned key, never Ubuntu's docker.io,
+    which conflicts with them when the host later joins a goatnet. reset takes off everything a
+    run puts on a host: the bundle units by any partner's name, the core address unit and its
+    interface fed-core0, and the republisher's container.
     clone turns auto gc off in the repository it removes, between its init and its commit.
 13. Phase 14 on the host (lib/engine.sh's accept_as, units/solo.sh's accept_solo) runs
     goatbuilder at verbose, where it prints the acceptance-counts line the checks read,
@@ -1496,7 +1500,9 @@ def live_images_checks():
             r = subprocess.run(["bash", os.path.join(ROOT, "live-host.sh"), "packages"], env=dict(os.environ, PATH=b + ":/usr/bin:/bin"), capture_output=True, text=True)
             words = set(r.stdout.split())
             ubuntu_docker = {"docker.io", "docker-compose-v2"}
-            check(r.returncode == 0 and "wireguard-tools" in words and (ubuntu_docker.isdisjoint(words) if held else ubuntu_docker <= words),
+            role = set(read_yaml(os.path.join(os.path.dirname(ROOT), "ansible/roles/docker-engine/defaults/main.yml"))["docker_engine_packages"])
+            check(r.returncode == 0 and "wireguard-tools" in words and ubuntu_docker.isdisjoint(words)
+                  and (role.isdisjoint(words) if held else role <= words),
                   f"live packages: docker {'held' if held else 'absent'}: {r.returncode} {r.stdout}{r.stderr}")
     base = ["bash", os.path.join(ROOT, "live.sh"), "--dry-run", "--scenario", "1", "--pasture-host", "192.0.2.11", "--meadow-host", "192.0.2.12"]
     env = {k: v for k, v in os.environ.items() if k != "GHCR_READ_TOKEN"}
@@ -1520,6 +1526,42 @@ def live_images_checks():
     gb = os.path.join(tempfile.gettempdir(), "no-such-binary")
     r = subprocess.run(["bash", os.path.join(ROOT, "live.sh"), "--goat", gb, "--goatbuilder", gb, "--pasture-host", "192.0.2.11", "--meadow-host", "192.0.2.12"], env=env, capture_output=True, text=True)
     check(r.returncode != 0 and "GHCR_READ_TOKEN" not in r.stderr, f"live: a missing token is refused, though the image is public: {r.returncode} {r.stderr}")
+
+
+def live_reset_and_docker_ce_checks():
+    """reset takes off what a run leaves; prereqs installs Docker's own packages under the role's key."""
+    src = pathlib.Path(os.path.join(ROOT, "live-host.sh")).read_text(encoding="utf-8")
+    reset = src.split("\nreset)\n", 1)[1].split("\n  ;;\n", 1)[0] if "\nreset)\n" in src else ""
+    for want, what in (("'goat-peering-bundle-*'", "the bundle units by any partner's name"),
+                       ("fed-live-core-addr.service", "the core address unit"),
+                       ("ip link del fed-core0", "the core address interface"),
+                       ("--filter name=goat-fed-republisher", "the republisher's container"),
+                       ("/etc/systemd/system/fed-live-core-addr.service", "the core address unit file")):
+        check(want in reset, f"live reset: does not take off {what} ({want})")
+    check("goat-peering-bundle-in.socket" not in reset, "live reset: still names the bundle units without the partner")
+    disable = [l for l in reset.splitlines() if l.strip().startswith("systemctl disable")]
+    check(len(disable) == 1 and "*" not in disable[0],
+          f"live reset: systemctl disable takes no glob, so it must name the bundle units: {disable}")
+    check("list-unit-files --no-legend 'goat-peering-bundle-*'" in reset and "$bundles" in disable[0] if disable else False,
+          "live reset: the bundle units are not disabled by the names systemd lists")
+    check("/etc/systemd/system/*.wants/goat-peering-bundle-*" in reset,
+          "live reset: the .wants links of bundle units whose file is gone survive the reset")
+    # The script runs under set -euo pipefail, and list-unit-files exits 1 when no unit
+    # matches: on a clean host the listing line must leave bundles empty, not end the reset.
+    listing = [l.strip() for l in reset.splitlines() if l.strip().startswith("bundles=")]
+    with tempfile.TemporaryDirectory() as d:
+        write_text(os.path.join(d, "systemctl"), "#!/usr/bin/env bash\necho '0 unit files listed.' >&2\nexit 1\n")
+        os.chmod(os.path.join(d, "systemctl"), 0o755)
+        r = subprocess.run(["bash", "-c", "set -euo pipefail\n" + (listing[0] if listing else "false") + "\necho \"[$bundles]\""],
+                           env=dict(os.environ, PATH=d + os.pathsep + os.environ["PATH"]), capture_output=True, text=True)
+    check(r.returncode == 0 and r.stdout.strip() == "[]",
+          f"live reset: with no bundle unit, the listing line ends the reset under set -euo pipefail: rc={r.returncode} {r.stdout!r}")
+    prereqs = src.split("\nprereqs)\n", 1)[1].split("\n  ;;\n", 1)[0] if "\nprereqs)\n" in src else ""
+    role = read_text(os.path.join(os.path.dirname(ROOT), "ansible/roles/docker-engine/defaults/main.yml"))
+    key = re.search(r'docker_engine_apt_key_sha256: "([0-9a-f]{64})"', role).group(1)
+    check(key in src, "live prereqs: Docker's key is not pinned to the docker-engine role's digest")
+    check("https://download.docker.com/linux/ubuntu" in src and "signed-by=" in src, "live prereqs: Docker's repository is not set up under its key")
+    check("docker.io" in prereqs and "purge" in prereqs, "live prereqs: a host's Ubuntu docker.io is not replaced by Docker's packages")
 
 
 def live_clone_gc_checks():
@@ -3139,6 +3181,7 @@ rotate_refusal_checks()
 rotation_leaves_leg_checks()
 flow_reader_checks()
 live_images_checks()
+live_reset_and_docker_ce_checks()
 live_clone_gc_checks()
 twodriver_end_state_checks()
 rest_relay_checks()

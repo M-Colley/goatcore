@@ -41,10 +41,27 @@ need_images() {
 }
 td() { echo "$1.fed.test"; }
 # A host that already runs Docker with its compose plugin (Docker's own packages, as
-# the docker-engine role installs them) keeps them: Ubuntu's docker.io conflicts.
+# the docker-engine role installs them) keeps them. Where there is none, Docker's own
+# packages are installed as that role installs them: its package list, from Docker's
+# repository, under its pinned key. Never Ubuntu's docker.io: it conflicts with them
+# when the host later joins a goatnet, whose baseline installs docker-ce.
+DOCKER_PACKAGES="docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+DOCKER_KEY_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570 # the role's docker_engine_apt_key_sha256
 packages() {
   local p="wireguard-tools nftables python3-venv git openssl curl jq iproute2 ca-certificates"
-  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then echo "$p"; else echo "docker.io docker-compose-v2 $p"; fi
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then echo "$p"; else echo "$DOCKER_PACKAGES $p"; fi
+}
+# Docker's repository, as the docker-engine role writes it: the key kept as downloaded
+# and checked against the role's digest, and one source line signed by it.
+docker_source() {
+  local codename
+  install -d -m 0755 /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  echo "$DOCKER_KEY_SHA256  /etc/apt/keyrings/docker.asc" | sha256sum -c --quiet - >/dev/null \
+    || die "Docker's apt key is not the one the docker-engine role pins ($DOCKER_KEY_SHA256)"
+  codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $codename stable" \
+    > /etc/apt/sources.list.d/docker.list
 }
 
 case "$VERB" in
@@ -52,7 +69,14 @@ prereqs)
   need_images
   [ "$(uname -m)" = x86_64 ] || die "this host is $(uname -m); the goat binaries are x86_64"
   export DEBIAN_FRONTEND=noninteractive
+  # Ubuntu's docker.io, from an earlier run, makes way for Docker's own packages.
+  if dpkg -s docker.io >/dev/null 2>&1; then
+    systemctl stop docker.socket docker containerd >/dev/null 2>&1 || true
+    apt-get purge -y -qq docker.io docker-compose-v2 >/dev/null
+    apt-get autoremove -y -qq >/dev/null
+  fi
   apt-get update -qq
+  case " $(packages) " in *" docker-ce "*) docker_source; apt-get update -qq ;; esac
   # shellcheck disable=SC2046 # one package name per word
   apt-get install -y -qq --no-install-recommends $(packages) >/dev/null
   systemctl enable --now docker >/dev/null
@@ -303,18 +327,26 @@ collect)
   ;;
 
 reset)
-  systemctl stop fed-live-responder goat-peering-bundle-in.socket goat-peering-bundle-out.socket \
-    goat-peering-bundle-in.service goat-peering-bundle-out.service 'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
-  systemctl disable goat-peering-bundle-in.socket goat-peering-bundle-out.socket 'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
-  ids="$( { docker ps -aq --filter name=goat-zenoh --filter name=spire-server --filter name=spire-db --filter name=fed-probe-; docker ps -aq --filter label=org.goat.component=zenoh-core; } 2>/dev/null | sort -u || true)"
+  # The bundle units carry the partner's name (goat-peering-bundle-in-<partner>.socket):
+  # every one is matched, loaded or with its unit file already gone.
+  systemctl stop fed-live-responder fed-live-core-addr.service 'goat-peering-bundle-*' \
+    'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
+  # disable takes no glob: the bundle units are disabled by the names systemd lists,
+  # and the .wants links of any whose unit file is already gone are removed below.
+  # list-unit-files exits 1 when nothing matches (a clean host): that is no units, not a failure.
+  bundles="$(systemctl list-unit-files --no-legend 'goat-peering-bundle-*' 2>/dev/null | awk '{print $1}' || true)"
+  systemctl disable fed-live-core-addr.service $bundles 'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
+  ids="$( { docker ps -aq --filter name=goat-zenoh --filter name=spire-server --filter name=spire-db --filter name=fed-probe- --filter name=goat-fed-republisher; docker ps -aq --filter label=org.goat.component=zenoh-core; } 2>/dev/null | sort -u || true)"
   [ -z "$ids" ] || docker rm -f $ids >/dev/null
   for c in /opt/goat-zenoh-edge-*; do [ -d "$c" ] && (cd "$c" && docker compose down -v >/dev/null 2>&1 || true); done
   ip link del wg-fed0 >/dev/null 2>&1 || true
+  ip link del fed-core0 >/dev/null 2>&1 || true
   for t in $(nft list tables 2>/dev/null | awk '/goat_peering/{print $3}'); do nft delete table inet "$t"; done
   rm -rf /var/lib/goat-federation /etc/goat-core /opt/spire /etc/goat-zenoh-edge-* /opt/goat-zenoh-edge-* \
     /etc/goat-peering-wg /etc/fed-probe-* /root/.goat /opt/goat /srv/goat.git "$K" \
-    /etc/systemd/system/goat-peering-bundle-* /var/log/goat-peering-wg-*
-  systemctl daemon-reload
+    /etc/systemd/system/goat-peering-bundle-* /etc/systemd/system/*.wants/goat-peering-bundle-* \
+    /var/log/goat-peering-wg-* /etc/systemd/system/fed-live-core-addr.service
+  systemctl daemon-reload; systemctl reset-failed >/dev/null 2>&1 || true
   echo "reset ok"
   ;;
 
