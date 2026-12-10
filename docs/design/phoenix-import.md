@@ -4,7 +4,7 @@
 |---|---|
 | Status | **Designed, not built.** No part of this document is in code. It designs decisions D3, D4 and D8 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. The parts ADR 1319 adds here (the two rebuild modes, the eviction re-issue, re-enrolment intents and recovery codes, the root-of-trust and data-only checks, and the review page that replaces the per-element approvals of §7) are designed, not built, and are not yet written into this document |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
-| Companions | `phoenix-site-extract.md` (slice 1, pull request #2900: the extract the import reads); `phoenix-provenance.md` (slice 2, pull request #2908: the provenance records the indicators read); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) |
+| Companions | `phoenix-site-extract.md` (slice 1, pull request #2900: the extract the import reads); [`phoenix-reenrolment-intents.md`](phoenix-reenrolment-intents.md) (the intents the import writes for machines it releases, ADR 1319 decision 7); `phoenix-provenance.md` (slice 2, pull request #2908: the provenance records the indicators read); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) |
 | Audience | Whoever builds `goatbuilder import`, the approvers named in `goatnet_rebuild_approvers`, and the reviewer of the sever-and-restore drill |
 
 ## 1. What the import does
