@@ -285,6 +285,12 @@ jobs:
           done
           docker rm -f pg-smoke >/dev/null
 
+      - name: spire-server's uid has a name for peer authentication, and maps only to spire
+        run: bash ops/postgres/spock/tests/spire-peer/run.sh postgres-spock:smoke
+
+      - name: The Unix socket signs in by peer through postgres-a-local, kept by the entrypoint
+        run: bash ops/postgres/spock/tests/local-ident/run.sh postgres-spock:smoke
+
       - name: Two-instance Spock replication
         run: |
           set -euo pipefail

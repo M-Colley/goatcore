@@ -361,8 +361,10 @@
 # to take effect — handled at the end of the role.
 
 # psql inside {{ postgres_container_name }} reaches the server over its local socket as the
-# postgres OS user, which pg_hba.conf trusts (local all all trust): no password is needed, so
-# none is put on the docker exec command line, where it would sit in the host's process list.
+# postgres OS user, which peer authentication admits as any role (pg_hba.conf: local all all
+# peer map=postgres-a-local; ops/postgres/spock/README.md, "Sign-in on the Unix socket"): no
+# password is needed, so none is put on the docker exec command line, where it would sit in
+# the host's process list.
 - name: Check current archive_mode
   ansible.builtin.command:
     argv:

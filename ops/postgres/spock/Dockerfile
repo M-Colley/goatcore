@@ -292,6 +292,26 @@ RUN --mount=type=bind,source=build/pin-install-time.py,target=/tmp/pin-install-t
  && rm -rf /var/cache/dnf /tmp/dnf-log /var/cache/ldconfig/aux-cache \
  && python3 /tmp/pin-install-time.py pin "$mark"
 
+# --- A name for spire-server's uid ----------------------------------------
+# spire-server runs as uid 1000 and signs in to postgres-a over the shared
+# Unix socket with peer authentication. Peer authentication looks the peer's
+# uid up in this image's /etc/passwd and refuses a uid with no entry, so the
+# image carries a name for uid 1000: spire-server, in its own group (gid
+# 61000, because gid 1000 here is postgres's group), with no home and no
+# shell. No process in this image runs as it. pg_ident.conf maps that name
+# to the spire role. Fixed lines rather than useradd, which would stamp the
+# build date into /etc/shadow and make the image differ from day to day.
+RUN set -eu \
+ && if getent passwd 1000 >/dev/null || getent passwd spire-server >/dev/null \
+       || getent group 61000 >/dev/null || getent group spire-server >/dev/null; then \
+      echo "uid 1000, gid 61000 or the name spire-server is already taken in the base image" >&2; exit 1; \
+    fi \
+ && echo 'spire-server:x:61000:' >> /etc/group \
+ && echo 'spire-server:!::' >> /etc/gshadow \
+ && echo 'spire-server:x:1000:61000::/nonexistent:/usr/sbin/nologin' >> /etc/passwd \
+ && echo 'spire-server:!*:::::::' >> /etc/shadow \
+ && test "$(getent passwd 1000)" = 'spire-server:x:1000:61000::/nonexistent:/usr/sbin/nologin'
+
 # --- F-044 — scrub baked PGDATA ------------------------------------------
 # The pgedge-postgres base image ships /var/lib/pgsql/16/data already
 # populated from build-time setup. Docker named-volume first-mount
@@ -317,3 +337,13 @@ RUN set -eu \
  && chmod 0700 /var/lib/pgsql/16/data
 
 USER postgres
+
+# --- The Unix socket's map ------------------------------------------------
+# pg_hba.conf signs local connections in by peer through the postgres-a-local
+# map. goat-pg-local-ident keeps that map's lines for postgres and root in
+# $PGDATA/pg_ident.conf, on a new data directory before the init files run and
+# on every later start, then hands over to the base image's entrypoint.
+# Setting ENTRYPOINT clears the base image's CMD; it is set again to the same.
+COPY --chmod=0755 build/goat-pg-local-ident /usr/local/bin/
+ENTRYPOINT ["/usr/local/bin/goat-pg-local-ident"]
+CMD ["postgres"]

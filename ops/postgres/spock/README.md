@@ -70,6 +70,9 @@ ops/postgres/spock/
 │   ├── postgresql.conf      baked into image; used via `-c config_file=...`
 │   └── pg_hba.conf          same; Ansible renders site-specific replicator
 │                            lines between the BEGIN/END markers at deploy time
+├── build/
+│   └── goat-pg-local-ident  the entrypoint: keeps the socket's map lines in
+│                            $PGDATA/pg_ident.conf, then runs the base entrypoint
 ├── init/
 │   ├── 00-verify-config.sql fails fast if wal_level/spock preload missing
 │   ├── 01-databases.sql     CREATE DATABASE netbird, netbird_idp, netbird_events
@@ -210,6 +213,34 @@ includes followed) and the role's default. It refuses a command line that
 passes the setting, and a size written beside `max_slot_wal_keep_size` in any
 other file, except a file listed with its reason in
 `ops/ci/slot-wal-cap-mentions.allow`.
+
+## Sign-in on the Unix socket
+
+The first `local` rule of `conf/pg_hba.conf` is
+`local all all peer map=postgres-a-local`: Postgres asks the kernel which OS
+user is on the socket and looks that user up in the `postgres-a-local` map in
+`$PGDATA/pg_ident.conf`. The image's entrypoint, `build/goat-pg-local-ident`,
+keeps this block in that file before the server takes a connection, on a new
+data directory after `initdb` and before the init files run, and on every
+later start:
+
+```
+# --- BEGIN goat postgres-a-local ---
+postgres-a-local postgres all
+postgres-a-local root all
+# --- END goat postgres-a-local ---
+```
+
+So `docker exec postgres-a psql`, as postgres or root, signs in as any role
+without a password, and no password goes on the command line. Any other uid
+signs in only as a role that another line of the map names. A shared
+`pg_hba`/`pg_ident` writer, `ops/ansible/tasks/postgres-a-hba.yml` (designed,
+not built), adds such lines in its own marked blocks; the entrypoint leaves
+any other block as it is. A uid
+with no name in the image's `/etc/passwd` is refused; uid 1000 is named
+`spire-server` for that reason. A file with a `BEGIN` marker and no `END`
+marker, or the reverse, stops the start with exit 65.
+`bash tests/local-ident/run.sh <image>` checks all of this on a built image.
 
 ## Operational notes
 

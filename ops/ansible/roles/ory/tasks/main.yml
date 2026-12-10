@@ -369,7 +369,8 @@
   # changes without a full recreate.
 
 # psql inside postgres-a reaches the server over its local socket as the postgres OS user,
-# which pg_hba.conf trusts (ops/postgres/spock/conf/pg_hba.conf: local all all trust): no
+# which peer authentication admits as any role (ops/postgres/spock/conf/pg_hba.conf: local all
+# all peer map=postgres-a-local; ops/postgres/spock/README.md, "Sign-in on the Unix socket"): no
 # password is needed, so none is put on the docker exec command line, where it would sit in the
 # host's process list.
 - name: Create kratos + hydra logical databases (idempotent)
