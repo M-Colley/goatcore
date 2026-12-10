@@ -795,6 +795,7 @@ Quick triage for the most likely failures:
 | dashboard loads but every panel is empty and `/api/policies` returns `403` | your account exists as a plain user — admin comes from the promote re-run | re-run the phase-10 dashboard-deploy once (Phase 13, step 3), refresh |
 | login submits, then a 500: "Unable to accept OAuth 2.0 Login Challenge" | a login flow whose challenge expired — usually a stale tab | close the tab, start fresh from `https://dashboard.<site>.<zone>` |
 | browser `403 Forbidden` on `dashboard.`/`auth.<site>.<zone>` | the login-surface IP allowlist (`lan_allowlist_cidr`) still carries the reference site's subnet | set it to your subnet in the group vars, re-run the phase-12 play |
+| browser `403 Forbidden` on `dashboard.<site>.<zone>` while sign-in works | the LAN front door serves enrolment only (`lan_front_door_full_surface` is not set; [lan-front-door.md](../design/lan-front-door.md)) and the browser's machine reached the host's LAN address | open the dashboard from an enrolled machine at the host's mesh address, or set `lan_front_door_full_surface: true` and re-run `lan-traefik-routes.yml` |
 | phase 13 prints many `UNKNOWN … unresolved vars` and FAILs against hosts you don't have | the gate ran without `--values`/`--deployed` | author the values file and pass the deployed list, re-run |
 | any command errors `No such file or directory` on an `ops/…` path that exists | the terminal is not at the repo root (a previous block `cd`'d into a subdir) | `cd "$(git rev-parse --show-toplevel)"`, re-run |
 

@@ -54,6 +54,27 @@
         quiet: true
       when: ory_backend_mtls | default(false) | bool
 
+    # The LAN serves enrollment only, and the dashboard, the rest of sign-in and
+    # the admin APIs only the mesh (docs/design/lan-front-door.md). Enrolled
+    # machines reach those at the host's mesh address, so without
+    # lan_front_door_full_surface mesh_ip_a must be one; otherwise the play
+    # stops before it changes anything.
+    - name: lan-routes | an enrollment-only front door needs the site's services at the host's mesh address
+      ansible.builtin.assert:
+        that:
+          - mesh_ip_a | default('') | string is match('^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+$')
+        fail_msg: >-
+          GB-679 {{ inventory_hostname }}'s mesh_ip_a ({{ mesh_ip_a | default('unset') }}) is not a
+          NetBird mesh address (100.64.0.0/10). This play serves the LAN only what a
+          device needs to enroll, and the dashboard, sign-in and admin APIs at the
+          host's mesh address. Either set
+          lan_front_door_full_surface: true in group_vars/{{ target }} (the LAN keeps
+          the whole surface, as a goatlite does), or set mesh_ip_a to the host's mesh
+          address and point the site's non-enrollment names at it, then re-run.
+          Nothing on the host was changed.
+        quiet: true
+      when: not (lan_front_door_full_surface | default(false) | bool)
+
     # A site file that sets the switch is refused rather than ignored: it would
     # read as if it turned the check off. ansible-inventory --host prints the
     # inventory's own values (group_vars and host_vars, beside the inventory and

@@ -9,9 +9,20 @@
 #     (there is no public/mesh cert boundary: nothing here is
 #     internet-reachable; the LAN is the perimeter).
 #   - No `enrollment` entrypoint / rathole: peers enroll over the LAN on
-#     websecure. The apex + signal routers therefore carry NO source
-#     allowlist (peers dial pre-mesh from LAN addresses).
+#     websecure. The NetBird gRPC routers on the apex (management service and
+#     signal) therefore carry NO source allowlist (peers dial pre-mesh from LAN
+#     addresses).
 #   - Backends are identical to the public-DNS overlay (same mgmt-host compose).
+#
+# The LAN serves enrollment only (docs/design/lan-front-door.md). The routers
+# named *-enroll, with lan-mgmt-grpc and lan-signal, carry exactly the requests
+# a device makes before it has a mesh address: NetBird's management and signal
+# gRPC services, Hydra's authorization and token endpoints, and the sign-in
+# pages, their assets and Kratos's flows for login, recovery, verification and
+# settings. Every other router admits the mesh and on-host containers only,
+# through lan-mesh-allowlist. lan_front_door_full_surface: true (set by a
+# goatlite's render) puts the site LAN in lan-mesh-allowlist and leaves the
+# apex open, so every router admits it.
 #
 # A LAN instance reuses this file untouched via its own group_vars.
 #
@@ -29,11 +40,9 @@ tls:
    kratos and hydra rows of _backend_mtls_rows. #}
 {% set _lan_ory_mtls = (traefik_backend_mtls | default(false) | bool)
                        and (ory_backend_mtls | default(false) | bool) %}
+{% set _lan_full = lan_front_door_full_surface | default(false) | bool %}
 http:
   middlewares:
-    # LAN + own-mesh + on-host containers. Defense-in-depth for the identity
-    # surfaces (auth/oauth2/dashboard/mgmt-alias); the apex + signal routers
-    # deliberately do NOT carry it (pre-mesh enrollment dials).
     # goat-inflight: the per-source concurrency ceiling every portal route
     # references. The internet profile defines it in the traefik role's
     # dynamic.yml; a LAN goatnet skips that role, so the LAN surface defines
@@ -59,13 +68,30 @@ http:
           ipStrategy:
             depth: 0
 
-    lan-mesh-allowlist:
+    # lan-enroll-allowlist: the enrollment routers on auth.<site> and
+    # oauth2.<site>. The site LAN (a device before it has a mesh address), the
+    # mesh, and the mgmt Docker network only (on-host containers and
+    # docker-proxy), never 172.16.0.0/12 (GHSA-p22f). The subnet is set by
+    # tasks/mgmt-network-subnet.yml.
+    lan-enroll-allowlist:
       ipAllowList:
         sourceRange:
           - "{{ lan_allowlist_cidr | mandatory('lan_allowlist_cidr is unset — set the site LAN CIDR in group_vars/<site>_hosts (e.g. 192.168.8.0/24)') }}"
           - "100.64.0.0/10"  # own-mesh peers (netbird CGNAT)
-          # The mgmt Docker network only (on-host containers and docker-proxy),
-          # never 172.16.0.0/12 (GHSA-p22f). Set by tasks/mgmt-network-subnet.yml.
+{% if mgmt_docker_network_subnet | default('') %}
+          - "{{ mgmt_docker_network_subnet }}"
+{% endif %}
+
+    # lan-mesh-allowlist: everything that is not enrollment, here and on every
+    # per-service router that names lan-mesh-allowlist@file. The mesh and the
+    # mgmt Docker network; the site LAN only with lan_front_door_full_surface.
+    lan-mesh-allowlist:
+      ipAllowList:
+        sourceRange:
+{% if _lan_full %}
+          - "{{ lan_allowlist_cidr }}"
+{% endif %}
+          - "100.64.0.0/10"  # own-mesh peers (netbird CGNAT)
 {% if mgmt_docker_network_subnet | default('') %}
           - "{{ mgmt_docker_network_subnet }}"
 {% endif %}
@@ -98,12 +124,29 @@ http:
       service: lan-signal
       tls: {}
 
+    # NetBird's management gRPC service (GetServerKey, Login, Sync,
+    # GetPKCEAuthorizationFlow, ...): enrollment and, after it, the peer's
+    # control channel to management.
+    lan-mgmt-grpc:
+      priority: 100
+      rule: "Host(`{{ public_mgmt_fqdn }}`) && PathPrefix(`/management.ManagementService/`)"
+      entryPoints:
+        - websecure
+      service: lan-mgmt
+      tls: {}
+
+    # The rest of the apex (management's REST API under /api): no peer needs it
+    # to enroll.
     lan-mgmt-public:
       priority: 10
       rule: "Host(`{{ public_mgmt_fqdn }}`)"
       entryPoints:
         - websecure
       service: lan-mgmt
+{% if not _lan_full %}
+      middlewares:
+        - lan-mesh-allowlist
+{% endif %}
       tls: {}
 
 {% if netbird_dashboard_read_only | default(false) | bool %}
@@ -152,6 +195,29 @@ http:
 
 {% endif %}
 
+    # Kratos's browser flows a person runs before their device has a mesh
+    # address: sign-in (the PKCE login NetBird's client opens) and its return
+    # from an upstream identity provider (icam_federation's oidc callback),
+    # recovery from an administrator's code, verification, and settings (the
+    # password or passkey set after recovery); and the WebAuthn script passkey
+    # sign-in loads.
+    lan-kratos-enroll:
+      priority: 110
+      rule: >
+        Host(`auth.{{ site_id }}.{{ site_dns_zone }}`) &&
+        (PathPrefix(`/self-service/login`) ||
+         PathPrefix(`/self-service/recovery`) ||
+         PathPrefix(`/self-service/verification`) ||
+         PathPrefix(`/self-service/settings`) ||
+         PathPrefix(`/self-service/methods/oidc/callback/`) ||
+         Path(`/.well-known/ory/webauthn.js`))
+      entryPoints:
+        - websecure
+      service: lan-kratos-api
+      middlewares:
+        - lan-enroll-allowlist
+      tls: {}
+
     lan-kratos-api:
       priority: 100
       rule: >
@@ -168,6 +234,29 @@ http:
         - lan-mesh-allowlist
       tls: {}
 
+    # The sign-in pages for those flows (selfservice-ui), Hydra's consent and
+    # error pages, / and /welcome (where Kratos returns the browser after
+    # recovery, settings and a sign-in with no OAuth2 request), and the static
+    # files the pages load (selfservice-ui's public/ and @ory/elements-markup's
+    # dist/).
+    lan-selfservice-enroll:
+      priority: 20
+      rule: >
+        Host(`auth.{{ site_id }}.{{ site_dns_zone }}`) &&
+        (Path(`/login`) || Path(`/consent`) || Path(`/error`) ||
+         Path(`/recovery`) || Path(`/verification`) || Path(`/settings`) ||
+         Path(`/`) || Path(`/welcome`) ||
+         Path(`/theme.css`) || Path(`/style.css`) || Path(`/main.css`) ||
+         Path(`/auth-layout.css`) || Path(`/content-layout.css`) ||
+         Path(`/favico.png`) || Path(`/ory-small.svg`) || Path(`/ory-logo.svg`) ||
+         PathPrefix(`/assets/`))
+      entryPoints:
+        - websecure
+      service: lan-selfservice
+      middlewares:
+        - lan-enroll-allowlist
+      tls: {}
+
     lan-selfservice:
       priority: 10
       rule: "Host(`auth.{{ site_id }}.{{ site_dns_zone }}`)"
@@ -176,6 +265,18 @@ http:
       service: lan-selfservice
       middlewares:
         - lan-mesh-allowlist
+      tls: {}
+
+    # The two Hydra endpoints NetBird's PKCE login uses: the browser's
+    # authorization request and the client's code-for-token exchange.
+    lan-hydra-enroll:
+      priority: 60
+      rule: "Host(`oauth2.{{ site_id }}.{{ site_dns_zone }}`) && (Path(`/oauth2/auth`) || Path(`/oauth2/token`))"
+      entryPoints:
+        - websecure
+      service: lan-hydra
+      middlewares:
+        - lan-enroll-allowlist
       tls: {}
 
     lan-hydra:

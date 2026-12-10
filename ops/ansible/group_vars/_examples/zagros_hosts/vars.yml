@@ -144,6 +144,10 @@ lan_bind_ip: "192.0.2.10"
 lan_coredns_host_zone_route_enabled: true
 # lan-coredns serves zagros.lan on :53; consumed by goat-netbird-account-init's nameserver seed.
 mesh_coredns_port: 53
+# The LAN front door serves every route on the LAN (lan_front_door_full_surface,
+# docs/design/lan-front-door.md): the zone answers every name with the box's LAN
+# address, which is also mesh_ip_a below.
+lan_front_door_full_surface: true
 
 # -- Traefik TLS (internal-CA file certs; no ACME anywhere) -------------------
 traefik_services: []

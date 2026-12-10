@@ -403,8 +403,12 @@ SUBNET_VAR = 'mgmt_docker_network_subnet'
 # The only sources an IP allowlist may admit. 255.255.255.255/32 is the
 # refuse-everything list (mgmt-read-refuse).
 ALLOWED_SOURCES = {'100.64.0.0/10', '255.255.255.255/32', '{{ %s }}' % SUBNET_VAR}
-# A LAN goatnet admits its own site LAN on purpose (lan_allowlist_cidr is mandatory).
-LAN_EXCEPTION = ('templates/lan-traefik/lan-mgmt-dynamic.yml.j2', 'lan-mesh-allowlist', 'lan_allowlist_cidr')
+# A LAN goatnet admits its own site LAN on purpose (lan_allowlist_cidr is mandatory):
+# on its enrollment routers (lan-enroll-allowlist), and on every other router only with
+# lan_front_door_full_surface (lan-mesh-allowlist; docs/design/lan-front-door.md).
+LAN_TEMPLATE = 'templates/lan-traefik/lan-mgmt-dynamic.yml.j2'
+LAN_EXCEPTION = ({(LAN_TEMPLATE, 'lan-enroll-allowlist'), (LAN_TEMPLATE, 'lan-mesh-allowlist')},
+                 'lan_allowlist_cidr')
 
 
 def resolve_source(entry, exprs, depth=0):
@@ -585,8 +589,8 @@ class EffectiveAllowlists(unittest.TestCase):
             self.assertTrue(sources, f'{where}: empty sourceRange')
             for entry in sources:
                 for source in resolve_source(entry, exprs):
-                    if (path.removeprefix('ansible/'), name) == LAN_EXCEPTION[:2] and \
-                            source.startswith('{{ %s' % LAN_EXCEPTION[2]):
+                    if (path.removeprefix('ansible/'), name) in LAN_EXCEPTION[0] and \
+                            source.startswith('{{ %s' % LAN_EXCEPTION[1]):
                         continue
                     self.assertIn(source, ALLOWED_SOURCES, f'{where} admits {source}')
 
