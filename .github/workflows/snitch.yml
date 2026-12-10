@@ -25,6 +25,20 @@ name: snitch
 #   - Weekly cron guards against image-side drift on
 #     postgres:16-alpine (testcontainers fixture)
 #
+# What a snitch-v* release carries (ADR 1318):
+#   snitch-<os>-<arch>[.exe]  the binary, and <asset>.sha256 beside it
+#   SHA256SUMS                one line per binary, naming the release asset
+#   SHA256SUMS.cosign-bundle  a keyless cosign signature over SHA256SUMS
+#   <asset>.sigstore.json     a keyless cosign signature over that binary
+#   snitch.intoto.jsonl       SLSA build provenance naming every binary by digest
+#   snitch.spdx.intoto.jsonl  each binary's SPDX 2.3 SBOM attestation, one bundle
+#                             per line, read from the module list Go embeds
+#
+# Signatures, provenance and SBOM attestations are made only on a tag or a
+# workflow_dispatch run (the SIGN switch below). A pull request, a push to main
+# and the weekly run build every target, write SHA256SUMS and make and check
+# each SBOM, and write nothing to the transparency log.
+#
 # Pin: testcontainers-go v0.42.0 (matches ops/mgmt-host-bootstrap pin)
 
 on:
@@ -65,6 +79,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  # Signatures, provenance and SBOM attestations go to the public transparency
+  # log and stay there, so only a tag or a workflow_dispatch run makes them.
+  SIGN: ${{ github.ref_type == 'tag' || github.event_name == 'workflow_dispatch' }}
 
 # Supersede in-flight runs for the same ref. A push during review used to
 # leave the previous run going to completion, so a branch pushed three
@@ -161,13 +180,16 @@ jobs:
           # These binaries become release assets: build them from a clean
           # module download, never from a restored cache (cache poisoning).
           cache: false
-      - name: Compute output filename
+      - name: Compute output filename, the release asset's name
+        # The binary is built under the name the release publishes, so its
+        # .sha256 and SHA256SUMS name the downloaded file and `sha256sum -c`
+        # checks it.
         id: outname
         run: |
           if [ "$GOOS" = "windows" ]; then
-            echo "binary=snitch.exe" >> "$GITHUB_OUTPUT"
+            echo "binary=snitch-${GOOS}-${GOARCH}.exe" >> "$GITHUB_OUTPUT"
           else
-            echo "binary=snitch" >> "$GITHUB_OUTPUT"
+            echo "binary=snitch-${GOOS}-${GOARCH}" >> "$GITHUB_OUTPUT"
           fi
       - name: go vet (per-target view of build tags)
         run: go vet ./...
@@ -259,93 +281,196 @@ jobs:
           sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ (.*$//' > /tmp/negative.fails
           diff -u tests/negative-control.txt /tmp/negative.fails
 
-  checksums:
-    name: aggregate SHA256SUMS
+  # One call of actions/attest attests one SBOM, so each binary's SBOM is made
+  # (and, with SIGN, attested) in a job of its own; the checksums job collects
+  # and verifies them.
+  sbom:
+    name: SBOM ${{ matrix.goos }}-${{ matrix.goarch }}, attested (keyless)
     needs: build-matrix
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        goos: [linux, darwin, windows]
+        goarch: [amd64, arm64]
+    permissions:
+      contents: read
+      # The attestation is signed under this job's OIDC identity and recorded in
+      # this repository's attestations.
+      id-token: write
+      attestations: write
+    env:
+      ASSET: snitch-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.goos == 'windows' && '.exe' || '' }}
     steps:
-      - name: Download all matrix artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/actions
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: snitch-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: asset
+      - name: The downloaded binary is the one the build staged
+        run: cd asset && sha256sum -c "$ASSET.sha256"
+      - uses: ./.github/actions/attest-asset-sbom
+        with:
+          asset: asset/${{ env.ASSET }}
+          kind: go
+          out: ${{ env.ASSET }}.spdx-attestation.json
+          attest: ${{ env.SIGN }}
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: env.SIGN == 'true'
+        with:
+          # Not named snitch-*: the release job attaches only those artifacts.
+          name: sbom-snitch-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: ${{ env.ASSET }}.spdx-attestation.json
+          if-no-files-found: error
+          retention-days: 90
+
+  checksums:
+    name: SHA256SUMS, signatures, provenance and SBOMs (cosign, keyless)
+    needs: [build-matrix, sbom]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # The keyless signatures and the provenance are made under this job's OIDC identity.
+      id-token: write
+      # The provenance is also recorded in this repository's attestations.
+      attestations: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
-      - name: Build SHA256SUMS manifest
-        # Each per-target artifact already carries a `<binary>.sha256`
-        # line; concatenating them gives the canonical fleet-wide
-        # manifest. Sort for deterministic output.
+          pattern: snitch-*
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: env.SIGN == 'true'
+        with:
+          path: sboms
+          pattern: sbom-snitch-*
+          merge-multiple: true
+      - name: SHA256SUMS
         run: |
           set -euo pipefail
-          (
-            cd artifacts
-            find . -name '*.sha256' -print0 \
-              | xargs -0 cat \
-              | sort -k 2 \
-              > ../SHA256SUMS
-          )
-          echo "### snitch SHA256SUMS"
-          echo
-          echo '```'
-          cat SHA256SUMS
-          echo '```'
-          {
-            echo "### snitch SHA256SUMS"
-            echo
-            echo '```'
-            cat SHA256SUMS
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          cat artifacts/*.sha256 | sort -k 2 > SHA256SUMS
+          test "$(wc -l < SHA256SUMS)" -eq 6
+          (cd artifacts && sha256sum -c ../SHA256SUMS)
+          { echo "### snitch SHA256SUMS"; echo; echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+        if: env.SIGN == 'true'
+      - name: Sign SHA256SUMS, then verify it the way a downloader does
+        if: env.SIGN == 'true'
+        run: |
+          set -euo pipefail
+          cosign sign-blob --yes --bundle SHA256SUMS.cosign-bundle SHA256SUMS
+          cosign verify-blob --bundle SHA256SUMS.cosign-bundle \
+            --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/" \
+            --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+            SHA256SUMS
+      - name: Sign each binary SHA256SUMS names, then verify each signature
+        if: env.SIGN == 'true'
+        run: |
+          set -euo pipefail
+          # One keyless signature per binary, written beside it as
+          # <asset>.sigstore.json (the Sigstore bundle format).
+          while read -r _ asset <&3; do
+            cosign sign-blob --yes --new-bundle-format --bundle "$asset.sigstore.json" "artifacts/$asset"
+            cosign verify-blob --new-bundle-format --bundle "$asset.sigstore.json" \
+              --certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/" \
+              --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+              "artifacts/$asset"
+            test -s "$asset.sigstore.json"
+          done 3< SHA256SUMS
+      - name: SLSA build provenance for every binary SHA256SUMS names
+        if: env.SIGN == 'true'
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: SHA256SUMS
+      - name: Stage the provenance as snitch.intoto.jsonl, then verify it for each binary
+        if: env.SIGN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          OUT: snitch.intoto.jsonl
+        run: |
+          set -euo pipefail
+          test -s "$BUNDLE"
+          cp "$BUNDLE" "$OUT"
+          while read -r _ asset <&3; do
+            gh attestation verify "artifacts/$asset" --bundle "$OUT" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/snitch.yml"
+          done 3< SHA256SUMS
+      - name: Stage the SBOM attestations as snitch.spdx.intoto.jsonl, then verify one for each binary
+        if: env.SIGN == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OUT: snitch.spdx.intoto.jsonl
+        run: |
+          set -euo pipefail
+          : > "$OUT"
+          for f in sboms/*.spdx-attestation.json; do
+            jq -c . "$f" >> "$OUT"
+          done
+          assets=0
+          while read -r _ asset <&3; do
+            gh attestation verify "artifacts/$asset" --bundle "$OUT" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/snitch.yml" \
+              --predicate-type https://spdx.dev/Document/v2.3
+            assets=$((assets + 1))
+            echo "- \`$asset\`: signature, provenance, SBOM verified" >> "$GITHUB_STEP_SUMMARY"
+          done 3< SHA256SUMS
+          lines=$(wc -l < "$OUT")
+          if [ "$lines" -ne "$assets" ]; then
+            echo "::error::$OUT holds $lines SBOM attestations; SHA256SUMS names $assets binaries"
+            exit 1
+          fi
       - name: Upload manifest
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: snitch-checksums
-          path: SHA256SUMS
+          path: |
+            SHA256SUMS
+            SHA256SUMS.cosign-bundle
+            *.sigstore.json
+            *.intoto.jsonl
           if-no-files-found: error
           retention-days: 90
 
   release:
     name: attach binaries to GitHub Release
-    # Block 61H — tag-gated upload. Inert for normal pushes + PRs; fires
-    # only on `git push origin snitch-v<semver>`. The release is created
-    # if it doesn't exist; existing releases are replaced for that tag.
-    needs:
-      - build-matrix
-      - checksums
+    # Tag-gated: fires only on `git push origin snitch-v<semver>`. The release
+    # is created if it does not exist; existing assets are replaced for that tag.
+    needs: [build-matrix, checksums]
     if: startsWith(github.ref, 'refs/tags/snitch-v')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     permissions:
       contents: write
     steps:
-      - name: Download all artifacts
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: artifacts
-      - name: Stage release assets
-        # Flatten artifact dirs into a single release-assets/ tree.
-        # Naming pattern: snitch-<goos>-<goarch>[.exe] + .sha256 sidecar.
+          path: release-assets
+          # snitch-<os>-<arch> and snitch-checksums; the sbom-* artifacts are
+          # already inside snitch.spdx.intoto.jsonl.
+          pattern: snitch-*
+          merge-multiple: true
+      - name: Every binary, its digest, the signatures, provenance and SBOMs are present
         run: |
           set -euo pipefail
-          mkdir -p release-assets
-          for d in artifacts/snitch-*; do
-            name=$(basename "$d")
-            for f in "$d"/*; do
-              base=$(basename "$f")
-              if [ "$base" = "snitch" ] || [ "$base" = "snitch.exe" ]; then
-                ext=""
-                [ "$base" = "snitch.exe" ] && ext=".exe"
-                cp "$f" "release-assets/${name}${ext}"
-              elif [ "$base" = "snitch.sha256" ] || [ "$base" = "snitch.exe.sha256" ]; then
-                ext=""
-                [ "$base" = "snitch.exe.sha256" ] && ext=".exe"
-                cp "$f" "release-assets/${name}${ext}.sha256"
-              fi
-            done
-          done
-          cp artifacts/snitch-checksums/SHA256SUMS release-assets/SHA256SUMS
           ls -la release-assets/
+          test -s release-assets/SHA256SUMS.cosign-bundle
+          test -s release-assets/snitch.intoto.jsonl
+          test -s release-assets/snitch.spdx.intoto.jsonl
+          (cd release-assets && sha256sum -c SHA256SUMS)
+          while read -r _ asset <&3; do
+            test -s "release-assets/$asset.sigstore.json"
+          done 3< release-assets/SHA256SUMS
       - name: Create or update Release
         uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
         with:
           files: release-assets/*
           generate_release_notes: true
           tag_name: ${{ github.ref_name }}
+          fail_on_unmatched_files: true

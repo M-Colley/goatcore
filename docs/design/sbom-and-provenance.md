@@ -1,8 +1,8 @@
 # SBOM and build provenance for every artifact
 
 **Status:** partly built. Per-asset signatures, SLSA provenance and SBOMs are built for `goat` and
-`goatbuilder` (`_release-binary.yml`) and for three more release workflows (`wg-cp0`, `goat-pod-api`,
-the grant-crypto SDK), and are in no release yet.
+`goatbuilder` (`_release-binary.yml`) and for four more release workflows (`wg-cp0`, `goat-pod-api`,
+the grant-crypto SDK, `snitch`), and are in no release yet.
 Provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds and the 7
 images built by their own workflow, from each image's next build on `main` or a tag. Every pin of a
 built image names the commit it was built from, or carries `exempt` with a reason and an owner;
@@ -28,6 +28,7 @@ What each publishing workflow carries today, and the pull request that brings it
 | `wg-cp0` | `wg-cp0-release.yml` | built | built | built, not yet in a release | PR-B2 |
 | `goat-pod-api` | `goat-pod-api-release.yml` | built | built | built for both binaries, not yet in a release; `gatepost.html`, a page, carries provenance only | PR-B2 |
 | grant-crypto SDK | `grant-crypto-sdk-release.yml` | built | built | built for the source tarball and the four C ABI tarballs, not yet in a release; the documentation tarball carries provenance only | PR-B2 |
+| `snitch` binaries | `snitch.yml` | built, not yet in a release | built, not yet in a release | built, not yet in a release | PR-B3 |
 | 19 images built through `_image-build.yml` by 17 caller workflows (`admit-audit`, `consistency-console`, `consistency-health`, `door-admit`, `e2e-canary`, `goat-fed-republisher`, `goat-id-console`, `goat-relay`, `goat-zenoh-portal`, `grant-keyd`, `netbird-mgmt-fips`, `oauth2-proxy-fips`, `onboard-runner`, `ory-fips` (2), `signal-federation-probe`, `spire-fips` (2), `traefik-fips`) | each `*-image.yml` caller | — | built, from the next build on `main` or a tag; BuildKit's in-index attestations off | built, one per platform | PR-C1 |
 | 7 images built by their own workflow (`mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips`) | the workflow of the same name | — | built, from the next build on `main` or a tag; BuildKit's in-index attestations off | built, one per platform | PR-C2 |
 
@@ -69,7 +70,7 @@ The job gains `attestations: write` (it already holds `id-token: write`). A docu
 (`goatbuilder-docs.tar.gz`, `grant-crypto-sdk-docs-<version>.tar.gz`) and a page (`goat-pod-api`'s
 `gatepost.html`) get the signature and provenance and no SBOM.
 
-In `wg-cp0-release.yml`, `goat-pod-api-release.yml` and `grant-crypto-sdk-release.yml` the `sbom` job
+In `wg-cp0-release.yml`, `goat-pod-api-release.yml`, `grant-crypto-sdk-release.yml` and `snitch.yml` the `sbom` job
 runs the composite action `.github/actions/attest-asset-sbom`, which installs `syft`, reads the SBOM,
 refuses one without the packages its kind must list (a Go binary: its main module and the standard
 library; a Rust library: at least one crate; a source archive: at least one crate from its
@@ -286,6 +287,7 @@ row's rules. Designed: the check reads deviations in its own follow-up change af
 | PR-A | this design and ADR 1318 | `docs/design/sbom-and-provenance.md`, `docs/adr/1318-…`, `docs/adr/INDEX.md` | written |
 | PR-B | per-asset signature, provenance and SBOM in `_release-binary.yml`, with `cargo auditable` in its builds | `_release-binary.yml`, `goat-release.yml`, `goatbuilder-release.yml`, `.github/release-notes/goat.md`, `.github/release-notes/goatbuilder.md` | built |
 | PR-B2 | the SBOM step in the three release workflows that have provenance, through the composite action `attest-asset-sbom`; `cargo auditable` in the grant-crypto SDK's Rust build; signing and attesting only on a tag or `workflow_dispatch` | `.github/actions/attest-asset-sbom/action.yml`, `wg-cp0-release.yml`, `goat-pod-api-release.yml`, `grant-crypto-sdk-release.yml` | built |
+| PR-B3 | the same for `snitch`'s six release binaries: per-binary signature, provenance and SBOM, made only on a tag or `workflow_dispatch`; SHA256SUMS and each `.sha256` name the release asset | `snitch.yml`, `docs/design/snitch.md` | built |
 | Re-pin | `source_commit` on the 22 pins with a build record; `image_repository` on the 16 goatstuff-built pins, and its rules in the check (section 6) | `ops/pins/fleet-pins.yaml`, `ops/ci/check-pin-source-commits.py`, `tests/test_pin_source_commits.py` | built |
 | PR-C1 | image attestations by digest in `_image-build.yml`'s `attest` job; BuildKit attestations off | `_image-build.yml`, its 17 callers' permissions | built |
 | PR-C2 | the same in the 7 workflows that build their own image, through the composite action `attest-image`, which `_image-build.yml` uses too | `.github/actions/attest-image/action.yml`, `_image-build.yml`, `mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips` workflows | built |
