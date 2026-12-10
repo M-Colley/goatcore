@@ -620,6 +620,7 @@ entries:
       - no AWS credentials in the keychain for aws-vault (the profile in deploy.aws_profile)
       - the SSM agent on the management host is not connected (TargetNotConnected)
       - the door registry row is stale
+      - "the door's port listens but no SSH banner comes through it within 15 s, twice in a row (door-open.sh closed the first session and opened one more): the SSM hop is up and nothing answers behind it"
     fixes:
       - "ops/scripts/door-open.sh <goatnet> --status"
       - "aws-vault exec <profile> --no-session -- aws sts get-caller-identity"

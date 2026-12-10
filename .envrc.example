@@ -948,6 +948,9 @@ export DOCKER=""
 # .github/workflows/_image-build.yml
 export DOCKERFILE=""
 
+# ops/scripts/door-open.sh
+export DOOR_BANNER_TIMEOUT=""
+
 # ops/compose/goat-obs/dormancy-report/dormancy_report.py
 export DORMANCY_THRESHOLDS=""
 

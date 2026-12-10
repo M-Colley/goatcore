@@ -207,6 +207,15 @@ door whose inventories disagree — a mismatch otherwise surfaces as
   which `--close` finds by the port and stops. `--close` then confirms the port
   is free and exits 1, naming the pids, when something that is not a door
   still listens there. **Built**, tested by `tests/door-open-close.bats`.
+- **A door is open when SSH answers through it, not when its port listens.**
+  The SSM hop can hold the local port while nothing answers behind it: the
+  connect succeeds and no byte follows, so an `ssh` or an Ansible run hangs at
+  the banner. `door-open.sh` reads the SSH identification line (`SSH-2.0-…`)
+  through the door with a 15 s bound (`DOOR_BANNER_TIMEOUT`). On open, a fresh
+  door that gives no banner is closed and opened once more; a second silent
+  door is refused with GB-006 and closed. `--status` reports a listening door
+  with no banner as stale and opens nothing. **Built**, tested by
+  `tests/door-open-close.bats` with a stub door that accepts and never speaks.
 - AWS API is in the connect path. Island-mode or AWS-down means Tier 1 is
   down — same failure domain as enrollment, not worse.
 

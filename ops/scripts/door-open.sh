@@ -15,6 +15,11 @@
 #   ops/scripts/door-open.sh <env> --status  # report only; never opens anything
 #   ops/scripts/door-open.sh <env> --close   # close a door this script opened
 #
+# A door is OPEN only when an SSH identification line (SSH-2.0-...) comes back
+# through it within 15 s (DOOR_BANNER_TIMEOUT): a listening port is not enough. When
+# a fresh door gives no banner, this script closes that session and opens one
+# more, once; a second silent door is refused with GB-006.
+#
 # envs: whatever env-door.sh accepts .
 set -uo pipefail
 
@@ -58,6 +63,26 @@ LOGFILE="${RUN_DIR}/${ENV}.log"
 
 port_open() { nc -z 127.0.0.1 "$PORT" >/dev/null 2>&1; }
 
+# The door can hold its local port while nothing answers behind it: the TCP
+# connect succeeds (the listener is local) and then no byte arrives. An SSH
+# server speaks first, so the first line through the door is its
+# identification string. Read it with a bound; a silent door fails here in
+# BANNER_TIMEOUT seconds instead of hanging an ssh or ansible run.
+BANNER_TIMEOUT="${DOOR_BANNER_TIMEOUT:-15}"
+BANNER=""
+banner_ok() {
+  local line=""
+  BANNER=""
+  { exec 9<>"/dev/tcp/127.0.0.1/${PORT}"; } 2>/dev/null || return 1
+  IFS= read -r -t "$BANNER_TIMEOUT" line <&9
+  exec 9<&- 9>&-
+  line="${line%$'\r'}"
+  case "$line" in
+    SSH-*) BANNER="$line"; return 0 ;;
+  esac
+  return 1
+}
+
 # The door is env-door.sh, which execs with-aws, aws ssm start-session and
 # session-manager-plugin under it; the plugin holds the port. Killing only the
 # pid this script recorded leaves the plugin listening, so the door stays open.
@@ -96,7 +121,8 @@ ssh_lands() {
 
 case "$MODE" in
   --status)
-    if port_open && ssh_lands; then echo "door ${ENV}: OPEN and landing on ${TARGET} (127.0.0.1:${PORT})"; exit 0
+    if port_open && ! banner_ok; then echo "door ${ENV}: port ${PORT} listening but no SSH banner within ${BANNER_TIMEOUT}s — stale session, re-open with: $0 ${ENV}"; exit 1
+    elif port_open && ssh_lands; then echo "door ${ENV}: OPEN and landing on ${TARGET} (127.0.0.1:${PORT}; ${BANNER})"; exit 0
     elif port_open; then echo "door ${ENV}: port ${PORT} listening but ssh does not land — stale session, re-open"; exit 1
     else echo "door ${ENV}: closed"; exit 1; fi
     ;;
@@ -113,15 +139,7 @@ case "$MODE" in
     ;;
 esac
 
-if port_open && ssh_lands; then
-  echo "door ${ENV}: already open, ssh lands on ${TARGET}"
-else
-  # A listening port whose ssh does not land is a timed-out session holding the
-  # port. Kill ours before re-opening, or the new session cannot bind.
-  if port_open && [ -f "$PIDFILE" ]; then
-    echo "door ${ENV}: stale session on ${PORT}, replacing it"
-    close_door || exit 1
-  fi
+open_door() {
   echo "door ${ENV}: opening via env-door.sh (log: ${LOGFILE})"
   # Job control on: the background door gets its own process group (its pid),
   # which close_door stops as a whole.
@@ -135,6 +153,31 @@ else
     echo "door ${ENV}: port ${PORT} never came up after 30s. Last output:" >&2
     tail -5 "$LOGFILE" >&2
     exit 1
+  fi
+}
+
+if port_open && banner_ok && ssh_lands; then
+  echo "door ${ENV}: already open, ssh lands on ${TARGET}"
+else
+  # A listening port whose ssh does not land is a timed-out session holding the
+  # port. Kill ours before re-opening, or the new session cannot bind.
+  if port_open && [ -f "$PIDFILE" ]; then
+    echo "door ${ENV}: stale session on ${PORT}, replacing it"
+    close_door || exit 1
+  fi
+  open_door
+  # A fresh session can hold the port and still pass nothing through. Close
+  # it and open one more, once; then a silent door is a refusal, not a hang.
+  if ! banner_ok; then
+    echo "door ${ENV}: port ${PORT} is listening but no SSH banner came through within ${BANNER_TIMEOUT}s; closing that session and opening a fresh one"
+    close_door || exit 1
+    open_door
+    if ! banner_ok; then
+      echo "door-open: GB-006: door ${ENV} did not open: port ${PORT} listens but no SSH banner came through within ${BANNER_TIMEOUT}s, twice (a fresh session each time). The SSM hop holds the port and nothing answers behind it; check that the door peer is a connected peer of the ${ENV} mesh (docs/design/env-doors.md). Last output:" >&2
+      tail -5 "$LOGFILE" >&2
+      close_door
+      exit 1
+    fi
   fi
   for _ in $(seq 1 15); do ssh_lands && break; sleep 1; done
   if ! ssh_lands; then
