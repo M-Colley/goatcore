@@ -130,7 +130,9 @@ config (`assert_nonempty` + `config_file`: NetBird's `HttpConfig.AuthIssuer` and
 (`token_client` + `token_secret_env`, a wrong secret refused).
 `clients_from_containers: true` takes the clients from the running fences, every
 container whose `*CLIENT_ID` env names a client of this issuer, so the row
-follows what is deployed. Under the site's end-state model (`--endstate`) the
+follows what is deployed. A cloud credential that happens to end in
+`CLIENT_ID` is not a fence: `AZURE_CLIENT_ID`, the Entra application ID a
+DNS-01 solver for Azure DNS carries, is never counted (built). Under the site's end-state model (`--endstate`) the
 runner also hands the probe the clients the model expects of the services
 present and built at the site, and those declared but not yet built. When no
 container names a client: a client the model expects is FAIL, naming it; none

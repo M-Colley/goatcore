@@ -659,6 +659,13 @@ def _json(text):
 # Writes nothing durable: steps 2-3 create login requests Hydra and Kratos
 # expire unused; the evidence says so.
 # --------------------------------------------------------------------------
+# A *CLIENT_ID env that is a cloud credential, never a client of a goatnet
+# issuer: AZURE_CLIENT_ID is the Entra application ID of a service principal
+# (a DNS-01 solver for Azure DNS carries one). Counted, it fails the row with
+# "Hydra has no such client" on every site that holds one.
+_NOT_OIDC_CLIENT_ID = ("AZURE_CLIENT_ID",)
+
+
 def _fence_clients(host, issuer):
     fmt = "{{.Name}}{{range .Config.Env}}|{{.}}{{end}}"
     cmd = f"for c in $(docker ps -q); do docker inspect --format '{fmt}' $c; done"
@@ -673,7 +680,7 @@ def _fence_clients(host, issuer):
         if iss and iss.rstrip("/") != issuer:
             continue  # this fence trusts another issuer
         for k, v in kv.items():
-            if k.endswith("CLIENT_ID") and v:
+            if k.endswith("CLIENT_ID") and v and k not in _NOT_OIDC_CLIENT_ID:
                 clients.setdefault(v, []).append(name.lstrip("/"))
     return clients, ""
 
