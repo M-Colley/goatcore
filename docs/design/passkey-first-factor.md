@@ -30,7 +30,7 @@ passwords.
 
 All three variables default to the sign-in every goatnet runs today: `ory_kratos_passwordless: false`,
 `ory_kratos_password_enabled: true`, `ory_self_service_recovery: true`. A goatnet changes only when its
-own overlay sets them, and the change climbs the release ladder from the dev goatnet upward.
+own overlay sets them, and the change climbs the release ladder from the development goatnet upward.
 
 | Step | Overlay sets | Effect |
 |---|---|---|

@@ -38,7 +38,9 @@ that's a release in flight or drift.
 
 **Rungs are goatnets; the ladder is data.** `ops/release/ladder.yaml` names the
 rungs in graduation order, each rung's goatnet (matching `fleet-pins.yaml`
-`goatnets:` keys), and the gates per hop. The dev rung is declared now with
+`goatnets:` keys), and the gates per hop. A hop here is one promotion from a
+rung to the next (an entry of `hops:`), never a network connection as in the
+encryption documents. The dev rung is declared now with
 `status: planned` so the model survives its standup unchanged; until then
 preprod absorbs the dev role, stated in the ladder as a declared temporary
 widening, not an accident.

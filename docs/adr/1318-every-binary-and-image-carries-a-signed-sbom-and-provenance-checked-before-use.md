@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — partly built. Per-asset signatures, provenance and SBOMs are built for `goat` and `goatbuilder` (`_release-binary.yml`) and for `wg-cp0`, `goat-pod-api`, the grant-crypto SDK and `snitch`, in no release yet; provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds, from each image's next build on `main` or a tag; nothing checks them before use |
+| Status | Proposed — built in part. Per-asset signatures, provenance and SBOMs are built for `goat` and `goatbuilder` (`_release-binary.yml`) and for `wg-cp0`, `goat-pod-api`, the grant-crypto SDK and `snitch`, in no release yet; provenance and one SBOM per platform are built for the 19 images `_image-build.yml` builds, from each image's next build on `main` or a tag; nothing checks them before use |
 | Date | 2026-12-08 |
 | Deciders | maintainer |
 | Repo scope | goat core (`.github/workflows/`, goatbuilder `update`, `update verify-release`, `deploy`; the goat-get serving deploy) |
