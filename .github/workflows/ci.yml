@@ -662,6 +662,8 @@ jobs:
           dep "apt-get update" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
           dep "apt-get install" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y shellcheck ripgrep dosfstools mtools parted xz-utils openssh-server libpcsclite-dev
           dep "ansible collections" ops/ci/ansible-collections.sh install
+          dep "yq" bash ops/ci/install-yq.sh "$RUNNER_TEMP/yq"
+          echo "$RUNNER_TEMP/yq" >> "$GITHUB_PATH"
       # The CA mint end to end, a classic and a post-quantum age key through
       # mint-site-certs.sh, on its own so each result is named in the log (the run
       # below prints only its last lines). A tool that does not build fails it.
@@ -745,6 +747,8 @@ jobs:
           dep "apt-get update" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
           dep "apt-get install" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y shellcheck ripgrep dosfstools mtools parted xz-utils openssh-server libpcsclite-dev
           dep "ansible collections" ops/ci/ansible-collections.sh install
+          dep "yq" bash ops/ci/install-yq.sh "$RUNNER_TEMP/yq"
+          echo "$RUNNER_TEMP/yq" >> "$GITHUB_PATH"
       - name: CA mint with a classic and a post-quantum age key
         if: matrix.shard == 1
         run: python3 -m pytest -rA -q tests/test_mint_ca_postquantum.py
