@@ -57,10 +57,13 @@ type Server struct {
 	// activity.Disabled, which answers "unavailable" rather than zero, so the
 	// surface cannot present a fabricated count as a real one. See F-537 and
 	// internal/activity.
-	activity   activity.Source
-	staticFS   fs.FS
-	startedAt  time.Time
-	reqCounter atomic.Uint64
+	activity  activity.Source
+	staticFS  fs.FS
+	startedAt time.Time
+	// peerPolicyOverride replaces the configured peer probation policy; tests
+	// set it to drive the clock. nil in production.
+	peerPolicyOverride *registry.PeerProbationPolicy
+	reqCounter         atomic.Uint64
 
 	// legacyVendorHits counts requests that arrive on a deprecated /api/vendors*
 	// route (ADR 1052 Phase 1, vendor→org machine rename). Surfaced on
@@ -454,6 +457,15 @@ func (s *Server) mux() *http.ServeMux {
 	mux.HandleFunc("GET /api/access/probation", s.requireOperator(s.handleProbationList))
 	mux.HandleFunc("POST /api/access/probation", s.requireOperator(s.handleProbationHold))
 	mux.HandleFunc("POST /api/access/probation/{id}/decide", s.requireOperator(s.handleProbationDecide))
+	// Probation entries of kind peer (ADR 1232 stages 4 and 5), site-local
+	// (schema version 29): the reading ingest and the operator actions,
+	// operator-gated like the routes above.
+	mux.HandleFunc("POST /api/access/probation/peer/readings", s.requireOperator(s.handlePeerReadingIngest))
+	mux.HandleFunc("GET /api/access/probation/peer", s.requireOperator(s.handlePeerProbationList))
+	mux.HandleFunc("GET /api/access/probation/peer/{id}", s.requireOperator(s.handlePeerProbationGet))
+	mux.HandleFunc("POST /api/access/probation/peer/{id}/approve-first-notice", s.requireOperator(s.handlePeerApproveFirstNotice))
+	mux.HandleFunc("POST /api/access/probation/peer/{id}/cure-by", s.requireOperator(s.handlePeerOverrideCureBy))
+	mux.HandleFunc("POST /api/access/probation/peer/{id}/close", s.requireOperator(s.handlePeerCloseByHand))
 	// Audit-tail read (goat-cli G.6 / ADR 1038): mint short-TTL presigned S3
 	// GET URLs for the audit objects covering a time window, so the operator
 	// reads the Object-Lock audit-tail without MinIO credentials. Operator-

@@ -399,6 +399,8 @@ spock_mesh_admin_local_tables:
     - trashgoat_specs
     - carriage_pod_visits
     - portal_bundle_tokens
+    - probation_peer
+    - probation_peer_events
     - vendor_topic_activity
   # onboardstore.LocalTables: an installer's reports on an ssh key, at the
   # site the host reached (inventory C24, rule X9); an offboard's claim, at

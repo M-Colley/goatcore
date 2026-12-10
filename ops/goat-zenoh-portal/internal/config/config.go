@@ -63,6 +63,13 @@ type Config struct {
 	// limiter, so without it any key could open N streams for N polls a
 	// second. Operators are exempt. 0 disables the cap.
 	MaxStreamsPerPrincipal int
+
+	// Peer probation policy (ADR 1232 stages 4 and 5). Zero takes the
+	// registry default: close period 10 minutes, cure window 7 days, reminder
+	// interval 48 hours.
+	PeerProbationClosePeriod      time.Duration
+	PeerProbationCureWindow       time.Duration
+	PeerProbationReminderInterval time.Duration
 	// BundleTTL is how long a bundle download link works after it is minted.
 	// After it the link answers 410 and the bundle is re-issued by a rotate.
 	// Must be positive.
@@ -474,6 +481,7 @@ type Config struct {
 func LoadFromFlags(args []string) (*Config, error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	cfg := &Config{}
+	var envErrs []error
 
 	fs.StringVar(&cfg.Listen, "listen", envOr("PORTAL_LISTEN", "127.0.0.1:8090"), "HTTP listener address")
 	fs.StringVar(&cfg.IdentityModel, "identity-model", envOr("PORTAL_IDENTITY_MODEL", IdentityModelPerVendor), "Onboarding identity model: per-vendor or per-uuid-slot-pool (ADR 1025)")
@@ -581,6 +589,24 @@ func LoadFromFlags(args []string) (*Config, error) {
 	// Display-only lexicon (docs/design/portal-lexicon.md). Empty = legacy
 	// default wording; a goatnet overrides ProductName/ProductTitle/Org via the
 	// ansible role's portal.env. Org alone derives plural + title-case forms.
+	durationFlag := func(dst *time.Duration, name, env, usage string) {
+		dflt := time.Duration(0)
+		if v := os.Getenv(env); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil || d < 0 {
+				envErrs = append(envErrs, fmt.Errorf("%s=%q: want a non-negative Go duration such as 10m or 168h", env, v))
+			} else {
+				dflt = d
+			}
+		}
+		fs.DurationVar(dst, name, dflt, usage)
+	}
+	durationFlag(&cfg.PeerProbationClosePeriod, "peer-probation-close-period", "PORTAL_PEER_PROBATION_CLOSE_PERIOD",
+		"How long a peer must read clean before its probation entry closes (0 = 10m)")
+	durationFlag(&cfg.PeerProbationCureWindow, "peer-probation-cure-window", "PORTAL_PEER_PROBATION_CURE_WINDOW",
+		"Deadline set on a peer probation entry when it opens; past it the entry is flagged escalated (0 = 168h)")
+	durationFlag(&cfg.PeerProbationReminderInterval, "peer-probation-reminder-interval", "PORTAL_PEER_PROBATION_REMINDER_INTERVAL",
+		"Least time between two notices to a peer's owner (0 = 48h)")
 	fs.StringVar(&cfg.Lexicon.ProductName, "lex-product-name", envOr("PORTAL_LEX_PRODUCT_NAME", ""), "Display lexicon: product name title-prefix (default 'Zenoh Trial')")
 	fs.StringVar(&cfg.Lexicon.ProductTitle, "lex-product-title", envOr("PORTAL_LEX_PRODUCT_TITLE", ""), "Display lexicon: masthead <h1> (default '<ProductName> — <OrgTitle> Portal')")
 	fs.StringVar(&cfg.Lexicon.Org, "lex-org", envOr("PORTAL_LEX_ORG", ""), "Display lexicon: top-level-entity noun, singular lowercase (default 'vendor')")
@@ -597,6 +623,9 @@ func LoadFromFlags(args []string) (*Config, error) {
 
 	if err := fs.Parse(args); err != nil {
 		return nil, err
+	}
+	if len(envErrs) > 0 {
+		return nil, errors.Join(envErrs...)
 	}
 	if cfg.CARootCert == "" {
 		cfg.CARootCert = caRootCertAlias

@@ -151,6 +151,12 @@ var routeWriteClasses = map[string]routeClass{
 	// a ratified allow class 1 (P50, P56).
 	"POST /api/carriage/local-rules/{id}/ratify": cls("P60, P50, P53, P56", cNew, cOwned, cRevoke),
 	"POST /api/carriage/local-rules/{id}/lapse":  cls("P60", cOwned),
+	// Probation entries of kind peer: site-local tables (schema version 29),
+	// in no replication set, so accepted at every site.
+	"POST /api/access/probation/peer/readings":                  noWrite("P61: site-local probation_peer"),
+	"POST /api/access/probation/peer/{id}/approve-first-notice": noWrite("P62: site-local probation_peer"),
+	"POST /api/access/probation/peer/{id}/cure-by":              noWrite("P62: site-local probation_peer"),
+	"POST /api/access/probation/peer/{id}/close":                noWrite("P62: site-local probation_peer"),
 }
 
 // writeClassKey is the table key of a registered pattern: the /api/orgs form

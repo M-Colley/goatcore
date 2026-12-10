@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -102,6 +103,11 @@ func validProbationKind(k string) bool {
 // site, schema version 9; another site's hold is kept beside it). held_by is
 // the operator and must be set by the caller.
 func (r *Registry) HoldProbation(ctx context.Context, p *Probation) error {
+	// A peer entry is site-local, in probation_peer (schema version 29): the
+	// replicated probation table never holds one (peer-fault-handling.md).
+	if p.Kind == ProbationKindPeer {
+		return ErrProbationPeerManual
+	}
 	if strings.TrimSpace(p.Ref) == "" {
 		return fmt.Errorf("probation ref is required")
 	}
@@ -164,6 +170,16 @@ func (r *Registry) ListProbation(ctx context.Context, openOnly bool) ([]Probatio
 	for i := range ps {
 		ps[i].Expired = ps[i].Disposition == ProbationOpen && ps[i].CureBy > 0 && ps[i].CureBy < now
 	}
+	// One probation list holds every kind (ADR 1232 D8). Peer entries are this
+	// site's own, in probation_peer (schema version 29), and join the list here.
+	peers, err := r.ListPeerProbation(ctx, openOnly)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range peers {
+		ps = append(ps, e.Probation)
+	}
+	sort.SliceStable(ps, func(i, j int) bool { return ps[i].HeldAt > ps[j].HeldAt })
 	return ps, nil
 }
 
@@ -172,7 +188,12 @@ func (r *Registry) GetProbation(ctx context.Context, id string) (*Probation, err
 	var p Probation
 	err := r.reader().GetContext(ctx, &p, `SELECT * FROM probation WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
-		return nil, ErrNotFound
+		// A peer entry is this site's own, in probation_peer (schema version 29).
+		e, perr := r.GetPeerProbation(ctx, id)
+		if perr != nil {
+			return nil, perr
+		}
+		return &e.Probation, nil
 	}
 	if err != nil {
 		return nil, err
@@ -195,6 +216,14 @@ func (r *Registry) DecideProbation(ctx context.Context, id, disposition, decided
 	}
 	if strings.TrimSpace(decidedBy) == "" {
 		return fmt.Errorf("probation decided_by (operator) is required")
+	}
+	// A peer entry is never repaired or purged: purge dispatches to the revoke
+	// path, and a peer is never disconnected for a fault (ADR 1232 D5). It
+	// closes on a clean reading or by hand (ClosePeerByHand).
+	if _, err := r.GetPeerProbation(ctx, id); err == nil {
+		return ErrProbationPeerManual
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
 	}
 	now := time.Now().Unix()
 	res, err := r.db.ExecContext(ctx,

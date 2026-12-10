@@ -7,8 +7,8 @@ it is safe only if every write is shaped so the merge after the link returns los
 design sorts writes into five classes, each with a rule. This document lists every place goat
 writes to the portal registry, the id console, NetBird management or Kratos/Hydra, gives each
 one class, names the schema change it needs and the partition-harness scenario that proves it.
-148 write paths fit as follows: 23 in class 1, 32 in class 2, 18 in class 3, 14 in class 4,
-24 in class 5, 6 local-only, and 31 that fit no class as the code stands. §8 names 15 shapes
+150 write paths fit as follows: 23 in class 1, 32 in class 2, 18 in class 3, 14 in class 4,
+24 in class 5, 8 local-only, and 31 that fit no class as the code stands. §8 names 15 shapes
 that break the model: 12 cover those 31 paths, and 3 more (X2, X4, X14) break paths that are
 otherwise in classes 2 and 3. Each shape has a rule that resolves it. §9 lists what the design
 doc states wrongly.
@@ -39,12 +39,12 @@ Counts per store:
 
 | Store | 1 | 2 | 3 | 4 | 5 | L | X | Total |
 |---|---|---|---|---|---|---|---|---|
-| Portal (§3) | 12 | 18 | 3 | 3 | 7 | 6 | 11 | 60 |
+| Portal (§3) | 12 | 18 | 3 | 3 | 7 | 8 | 11 | 62 |
 | Console (§4) | 8 | 12 | 9 | 9 | 3 | 0 | 10 | 51 |
 | NetBird, writes made by goat (§5) | 3 | 0 | 3 | 0 | 7 | 0 | 6 | 19 |
 | Kratos and Hydra, outside the console (§6) | 0 | 2 | 3 | 2 | 4 | 0 | 4 | 15 |
 | Scripts that write SQLite directly (§7) | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3 |
-| **All** | **23** | **32** | **18** | **14** | **24** | **6** | **31** | **148** |
+| **All** | **23** | **32** | **18** | **14** | **24** | **8** | **31** | **150** |
 
 Eight more scripts open the SQLite files read-only (§7).
 
@@ -159,6 +159,8 @@ under `internal/api/`.
 | P58 | Enrolling a keyless source → `enrollKeyless` `machine_enroll_carriage.go:88` | `RecordKeylessSource` `carriage.go:716` | `carriage_keyless` (PK = the slot just claimed) | Insert only | **1** | — (the key is a slot claimed from this site's range, P9) | `portal-c2-machine-enroll-both-sides` |
 | P59 | `POST /api/carriage/pods/{pod_slot}/ledger` → `handleCarriageLedger` `carriage.go:896` | `RecordLocalRule` `carriage.go:858` | `carriage_local_rules` (`lr_` + random hex; `UNIQUE (pod_slot, seq)`) | A line sent to two sites gets two ids | **1** | Id derived from `(pod_slot, seq)`; a different line at one `seq` is a collision in `value_collisions` | `portal-c1-ledger-line-both-sides` |
 | P60 | `POST /api/carriage/local-rules/{id}/ratify` `carriage.go:1144`, `…/lapse` `:1234`; lapses after a revoke `lapseLocalRulesCoveredBy` `:1037` | `DecideLocalRule` `carriage.go:979` | `carriage_local_rules.state`, `decided_*` | `WHERE state = 'pending'` | **2** | One insert-only decision row per line, unique on the line (as `data_access_decisions`); made at the pod's owner site | `portal-c2-local-rule-decide-owner-only` |
+| P61 | `POST /api/access/probation/peer/readings` → `handlePeerReadingIngest` `access_probation_peer.go:131` | `ReconcilePeerReading` `probation_peer.go:395` (opens, updates, reopens, closes as cured and escalates) | `probation_peer` (`ppr-` + random hex; `UNIQUE (fault_kind, subject)`), `probation_peer_events` | — | **L** | Local tables, schema version 29: an entry records what this site's router measured; a peer faulty as seen from two sites has an entry at each | — |
+| P62 | `POST /api/access/probation/peer/{id}/approve-first-notice` `access_probation_peer.go:209`, `…/cure-by` `:227`, `…/close` `:254` | `ApprovePeerFirstNotice` `probation_peer.go:961`, `OverridePeerCureBy` `:888`, `ClosePeerByHand` `:928` | `probation_peer`, `probation_peer_events` | `WHERE disposition = 'probation'` | **L** | as P61: an operator acts on the entry at the site that holds it | — |
 
 ---
 

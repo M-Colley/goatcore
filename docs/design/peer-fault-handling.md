@@ -1,6 +1,6 @@
 # Peer fault handling
 
-**Status:** Partly built, not deployed on any goatnet. The reader, its deploy role, the `peer` domain in `goat health`, `goat top` and panoscope, the neighbor-observed row in the `time` domain, the federation preflight's clock check, and the rendering of the trust-refusal reading in `goat health` and `goat top` are built; attribution to an owner, notices, tracking and closing are designed. Decided in [ADR 1232](../adr/1232-faults-on-peers-we-do-not-own-follow-one-five-stage-path.md).
+**Status:** Partly built, not deployed on any goatnet. The reader, its deploy role, the `peer` domain in `goat health`, `goat top` and panoscope, the neighbor-observed row in the `time` domain, the federation preflight's clock check, the rendering of the trust-refusal reading in `goat health` and `goat top`, and site-local probation entries of kind `peer` in the portal (tracking, deadline, escalated flag, automatic close, notice text and notice state) are built; generating the attribution file, the feeder that posts readings to the portal, paging on escalation and sending notices are designed. Decided in [ADR 1232](../adr/1232-faults-on-peers-we-do-not-own-follow-one-five-stage-path.md).
 **Related:** [`environment-health-surface.md`](environment-health-surface.md) ([ADR 1036](../adr/1036-environment-health-surface.md)) · [`universal-ntp-hygiene.md`](universal-ntp-hygiene.md) · [`zenoh-ntp-integration.md`](zenoh-ntp-integration.md) · [`anomaly-probation-lifecycle.md`](anomaly-probation-lifecycle.md) ([ADR 1068](../adr/1068-anomaly-probation-lifecycle.md)) · [`zenoh-brokerless-consequences.md`](zenoh-brokerless-consequences.md)
 
 ## What this is
@@ -16,8 +16,8 @@ the measurement reads clean.
 | 1. Measure | A reader beside the router turns evidence the router already produces into a number per peer | Built for the clock fault: the reader is goatstuff `ops/zenoh-trial-peers/peer-health`, deployed by `ops/ansible/peer-health-deploy.yml` (role `peer-health`). Not deployed |
 | 2. Attribute | The peer's Zenoh ID is joined to a machine and an owner | The reader fills name and owner from a file it is given (built); nothing generates that file (not built) |
 | 3. Tell | Admins, the owner and the peer itself each see the verdict | Pager built; the reader publishes the per-peer verdict key, `goat health --domain peer`, `goat top` and panoscope render the domain, and `goat health` on a peer prints the router's verdict on that machine (built); `goat health --domain peer` and `goat top` show the trust-refusal reading, with candidate peers apart from peers at fault (built, not deployed); notices not built |
-| 4. Track | One probation entry of kind `peer` per fault, with a deadline | Probation list built for the identity kind; the `peer` kind is reserved, not built |
-| 5. Close | The entry closes when the same measurement reads clean for a set period | The reader reports a peer as cleared after a clean period (built); closing a tracked entry is not built |
+| 4. Track | One probation entry of kind `peer` per fault, with a deadline | Built in the portal (code and tests), not deployed: site-local entries opened and updated from a reading, a deadline, the escalated flag. The feeder that posts readings is not built, and escalation pages nothing |
+| 5. Close | The entry closes when the same measurement reads clean for a set period | The reader reports a peer as cleared after a clean period (built); the portal closes the entry after the close period clean and reopens it when the fault returns (built, not deployed) |
 
 A fault kind supplies a detector for stage 1 and a notice text for stage 3. Stages 2, 4 and 5 are the same
 for every kind.
@@ -152,7 +152,7 @@ Each fault becomes a probation entry of kind `peer` with a first-seen time, an o
 state: detected, owner notified, cured, or escalated when the deadline passes. Escalation flags and pages.
 It never disconnects the peer; disconnecting is an operator decision.
 
-**Where an entry lives (designed).** An entry is the record of what one site measured: the reader
+**Where an entry lives (built).** An entry is the record of what one site measured: the reader
 beside that site's router posts its readings to that site's portal, against that site's clock. So the
 entries of kind `peer` are site-local (class L of
 [`island-mode-write-inventory.md`](island-mode-write-inventory.md) §1): their tables are in no
@@ -162,14 +162,59 @@ each, each with its own deadline and history, and a view of every site's entries
 at each site, so two sites do not send it twice without an operator approving each. Entries of
 kind `peer` get a table of their own, site-local, and are never written to the portal's replicated
 `probation` table: its `kind` column lists `peer` among its values (`schema.sql`) but holds `identity`
-only, and stays so (rows P31 and P32 of the inventory). The new table, its migration and its write
-paths get their inventory rows, class L, when they are built.
+only, and stays so (rows P31 and P32 of the inventory). The tables are `probation_peer` and
+`probation_peer_events`, registry schema version 29, listed in `registry.LocalTables`; their write
+paths are inventory rows P61 and P62, class L.
+
+**What is built** (portal, `ops/goat-zenoh-portal/internal/registry/probation_peer.go` and
+`internal/api/access_probation_peer.go`, with tests; not deployed):
+
+- **One entry per fault kind and subject at a site.** The subject is the peer's Zenoh ID, or the
+  peering name for a reading taken beside a per-partner edge router. An entry is a row of
+  `probation_peer` with an id of its own (`ppr-` and random hex), ref `peer/<fault kind>/<subject>`,
+  the common probation fields (label, deadline, disposition, who decided) and what a peer fault adds:
+  the measured value, the limit, first and last seen, the router that measured it, the attribution name
+  and owner, clean time, the escalated flag and the notice state. Every state change is a row of
+  `probation_peer_events`. `GET /api/access/probation` and `goat access probation list` show this
+  site's peer entries beside the identity entries.
+- **Reconcile from a reading.** `POST /api/access/probation/peer/readings` takes one site's
+  `EnvHealthV1` of domain `peer` as protobuf JSON and runs `ReconcilePeerReading`. A row graded
+  `peer_at_fault` opens an entry, or updates last seen and the measured value on an open one. A
+  reading whose verdict is `local_clock_suspect` or `unmeasured`, a local clock that is not
+  synchronized, a row graded `candidate`, and any grade or verdict the portal does not know open
+  nothing and close nothing. The same reading twice changes nothing.
+- **Deadline.** An entry gets `cure_by` from the policy when it opens or reopens: 7 days
+  (`PORTAL_PEER_PROBATION_CURE_WINDOW`). An operator can set it per entry. Each reading runs a sweep
+  that flags an open entry escalated once its deadline passes. Escalation pages nothing.
+- **Never disconnects.** No peer entry code calls a revoke, block or remove path. The identity kind's
+  `hold` refuses kind `peer`, and its `decide` (whose purge points at the revoke path) refuses a peer
+  entry; a test asserts both.
+- **Operator actions**, operator-gated like the identity routes and each written to `audit_events`:
+  approve the first notice, override the deadline, close by hand with a reason.
+- **Notices.** The first notice is drafted when the entry has an owner, and must be approved by an
+  operator before it can be recorded as sent; the store refuses otherwise. A change of attribution
+  after drafting redrafts it and drops the approval. Reminders (at most one per 48 hours,
+  `PORTAL_PEER_PROBATION_REMINDER_INTERVAL`) and the closing notice need no approval. The states are
+  `none`, `first_notice_drafted`, `first_notice_approved`, `first_notice_sent`, `reminder_sent` (counted)
+  and `closing_notice_sent`. The clock fault's three texts state what the router measured, the limit,
+  the fix (repair time synchronization on the machine) and how to read the verdict (`goat health`).
+  The portal renders the text and records the transitions; nothing sends them.
+- **Not built:** the feeder that subscribes to `ops/peer/health/**` and posts readings, paging on
+  escalation, and a mail sender for the notices.
 
 ## Stage 5: close automatically
 
 The entry closes when the measurement that opened it reads clean for a set period, and the owner is told
 it closed. For the clock fault that is zero rejected timestamps from the peer for the period. A fault that
 returns reopens the same entry with its history.
+
+Built in the portal, not deployed. Clean time starts at the first clean reading after the last fault: a
+row graded `quiet` or `cleared`, or the subject absent from a reading of the same site and router. Clean
+evidence counts only from the site and router that last measured the fault. After the close period (10 minutes, the
+reader's own clean period; `PORTAL_PEER_PROBATION_CLOSE_PERIOD`), the entry closes with disposition
+`cured`. An operator can also close it by hand, with disposition `closed` and a reason. A later fault
+reading reopens the same entry: same id, episode count up, a new deadline, and a new first notice to
+approve. The closing notice is due only when a notice was sent; nothing sends it.
 
 ## Stopping the fault before it connects
 
@@ -194,7 +239,10 @@ Each step is one revertible change.
    Built, not deployed.
 3. **The per-peer verdict key** and the `goat health` line on the peer's side. Built.
 4. **Probation entries of kind `peer`** with owner, deadline, automatic close, the pager on escalation,
-   and the owner notice template.
+   and the owner notice template. Built in the portal (code and tests), not deployed: site-local
+   entries, deadline, escalated flag, automatic close and reopen, operator actions, the clock fault's
+   notice texts and notice state. Not built: the feeder that posts readings to the portal, paging on
+   escalation, and sending notices.
 5. **The second detector: a source that connects and holds no session.** Building a second detector on
    the same frame is the test that the method is general. The renderers are built, not deployed:
    `goat health --domain peer` prints the trust verdict (clean, unattributed, candidates or not
