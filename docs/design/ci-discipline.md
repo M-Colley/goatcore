@@ -24,6 +24,22 @@ Among the workflows listed under R4: `leak-gate` and `contributor-trust` are req
 A workflow with a `paths` filter runs only when a change touches those paths, so an upstream change (a package withdrawn from a mirror, an image tag removed) leaves it broken until an unrelated pull request touches them. `weekly-path-filtered.yml` starts every path-filtered workflow on `main` each Monday through `workflow_dispatch` (`ops/ci/weekly-path-filtered.py`), opens one issue per red workflow and closes it when the workflow is green again. A path-filtered workflow therefore declares `workflow_dispatch`; one that reads pull-request context and cannot run on `main` is listed with its reason in `ops/ci/weekly-path-filtered-exceptions.txt` (`tests/test_weekly_path_filtered.py` enforces this).
 
 
+## One result per workflow family
+
+A path-filtered workflow does not start when a change misses its paths, so it reports nothing, and a required check that never reports blocks the queue. Each workflow family below therefore takes no top-level `paths` filter and reports one result job on every pull request (and, where the family runs in the queue, on the queue's commit). A `changes` job runs `ops/ci/changed-paths.py` with the list that was the `paths` filter (GitHub's syntax: `*`, `**`, `!` to exclude, the last match wins) and gates every job on its `run` output; `push`, `schedule` and `workflow_dispatch` run everything. The result job runs `if: always()` and fails when any job it needs failed or was cancelled; a skipped job counts as passed. `weekly-path-filtered.py` counts a workflow whose changes job runs `changed-paths.py` as path-filtered, so its weekly run on `main` stays.
+
+| Result job | Workflow | Runs on | Status |
+|---|---|---|---|
+| `cargo-deny-result` | `cargo-deny.yml` | pull_request, merge_group | built; not a required check yet |
+| `goat-cli-pr-result` | `goat-cli-pr.yml` | pull_request, merge_group | built; not a required check yet |
+| `federation-e2e-result` | `federation-e2e.yml` | pull_request, merge_group | built; not a required check yet |
+| `deploy-e2e-result` | `deploy-e2e.yml` | pull_request, merge_group | built; not a required check yet |
+| `goatbuilder-pr-result` | `goatbuilder-pr.yml` | pull_request, merge_group | built; not a required check yet. In the queue, `host` stays skipped (it diffs against `github.base_ref`, which a merge group does not set); `macos` and `linux-arm64` run when the group touches goatbuilder's inputs |
+| `codeql-result` | `codeql.yml` | | its own change (ci-rest item A); see [codeql-coverage.md](codeql-coverage.md) |
+| image builds | the 26 `*-image.yml` workflows | | designed, not built: one result job per workflow, or one caller workflow for the family, is the laptop coordinator's open choice |
+
+Each result job becomes a required check in `main-protection` (26675757) only after it has reported green on `main` for a day; the ruleset is changed by the laptop coordinator, not from a pull request.
+
 ## A push to main runs post-merge effects, not tests again
 
 A push to `main` lands a change that its pull request, and the merge queue for the workflows that run there, already tested. A workflow's `push` trigger exists for what only `main` can do: publish an image, a release or a page, save a cache that pull requests restore, attest a run for a record (`partition-harness.yml` for the island G3 record), or analyze the default branch (`codeql.yml`). A workflow whose jobs only test has no `push` trigger and is started on `main` each week by `weekly-path-filtered.yml`. Built for `postgres-encoding-migrate.yml` (about 28 minutes a run) and `goat-id-console-integration.yml` (whose `push` had no branch filter and ran on every branch). `ci.yml` follows the same rule through its `changes` job (below).

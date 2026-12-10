@@ -21,6 +21,7 @@ docs/goat-cli-book/src/reference.md
 docs/operations/audit-replay-cutover.md
 docs/operations/cgnat-validation-runbook.md
 docs/operations/goat-cli-install.md
+docs/operations/goatbuilder-first-run.md
 docs/operations/goatnet-standup.md
 docs/operations/host-site-node-credentialing.md
 docs/operations/sovereign-federation-runbook.md

@@ -6,25 +6,12 @@ name: goat-cli-pr
 
 on:
   workflow_dispatch:  # the weekly path-filtered run starts it on main
+  # No path filter: goat-cli-pr-result reports on every pull request and on the
+  # queue's commit; the changes job decides whether the jobs run, and a
+  # skipped job counts as passed (docs/design/ci-discipline.md, "One result
+  # per workflow family").
   pull_request:
-    paths:
-      - 'crates/goat-cli/**'
-      - 'crates/goat-federation/**'
-      - 'ops/federation/vectors/**'
-      - 'crates/panoscope-core/**'
-      - 'crates/Cargo.toml'
-      - 'crates/Cargo.lock'
-      - 'clippy.toml'
-      - 'crates/clippy.toml'
-      - 'ops/operators/gen-roster.py'
-      - 'ops/operators/generate-affiliation-kind.py'
-      - '.github/workflows/goat-cli-pr.yml'
-      - 'crates/goat-errors/**'
-      - 'crates/goat-fun/**'
-      - 'crates/goat-selfupdate/**'
-      - 'ops/scripts/translate-ftl.py'
-      - 'ops/postgres/spock/revocation-guard/kratos.sql'
-      - 'ops/postgres/spock/tests/revoke-identity-role/**'
+  merge_group:
 
 permissions:
   contents: read
@@ -38,7 +25,47 @@ defaults:
     working-directory: crates
 
 jobs:
+  changes:
+    name: Which goat-cli-pr jobs this change needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PATHS: |
+            crates/goat-cli/**
+            crates/goat-federation/**
+            ops/federation/vectors/**
+            crates/panoscope-core/**
+            crates/Cargo.toml
+            crates/Cargo.lock
+            clippy.toml
+            crates/clippy.toml
+            ops/operators/gen-roster.py
+            ops/operators/generate-affiliation-kind.py
+            .github/workflows/goat-cli-pr.yml
+            crates/goat-errors/**
+            crates/goat-fun/**
+            crates/goat-selfupdate/**
+            ops/scripts/translate-ftl.py
+            ops/postgres/spock/revocation-guard/kratos.sql
+            ops/postgres/spock/tests/revoke-identity-role/**
+            ops/ci/changed-paths.py
+        run: python3 ops/ci/changed-paths.py
+
   host:
+    if: needs.changes.outputs.run == 'true'
+    needs: changes
     name: host check + clippy + test
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -112,6 +139,8 @@ jobs:
           }
 
   windows-portability:
+    if: needs.changes.outputs.run == 'true'
+    needs: changes
     name: windows/amd64 portability check
     runs-on: ubuntu-24.04
     permissions:
@@ -182,3 +211,23 @@ jobs:
         # compile error for this target, so a non-portable change fails
         # the PR here rather than at release time.
         run: cargo check -p goat-cli --all-targets --target x86_64-pc-windows-gnu
+
+  goat-cli-pr-result:
+    name: goat-cli-pr-result
+    if: always()
+    needs: [changes, host, windows-portability]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Every job passed or was not needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | python3 -c '
+          import json, sys
+          bad = {k: v["result"] for k, v in json.load(sys.stdin).items() if v["result"] not in ("success", "skipped")}
+          print(bad or "every job passed or was not needed")
+          sys.exit(1 if bad else 0)'

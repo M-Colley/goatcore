@@ -73,7 +73,10 @@ fi
 python3 - "$WF" <<'PY' || FAILS=$((FAILS + 1))
 import sys, yaml
 wf = yaml.safe_load(open(sys.argv[1])); jobs = wf.get("jobs", {})
-need = lambda j: [jobs[j].get("needs")] if isinstance(jobs[j].get("needs"), str) else (jobs[j].get("needs") or [])
+# The family's changes job and result job (ci-discipline.md, "One result per workflow
+# family") sit around the stages: leave them out, and `needs: changes` with them.
+jobs = {j: v for j, v in jobs.items() if j != "changes" and not j.endswith("-result")}
+need = lambda j: [x for x in ([jobs[j].get("needs")] if isinstance(jobs[j].get("needs"), str) else (jobs[j].get("needs") or [])) if x != "changes"]
 required = "two sovereigns through the real driver, proved from the receiving side"
 gate = [j for j, v in jobs.items() if v.get("name") == required]
 builds = [j for j in jobs if not need(j) and j not in gate]
@@ -87,7 +90,8 @@ def legs(j):  # a matrix job is one job per leg
 nscen = sum(legs(j) for j in scen)
 nofail = all(((jobs[j].get("strategy") or {}).get("fail-fast") is False) for j in scen if legs(j) > 1)
 ok = len(gate) == 1 and builds and nscen >= 2 and nofail and all(set(need(s)) & set(builds) for s in scen) \
-     and set(scen) <= set(need(gate[0])) and jobs[gate[0]].get("if", "").replace(" ", "") in ("always()", "${{always()}}")
+     and set(scen) <= set(need(gate[0])) and jobs[gate[0]].get("if", "").replace(" ", "") in (
+         "always()", "${{always()}}", "${{needs.changes.outputs.run=='true'&&(always())}}")  # gated by the changes job
 if ok:
     print(f"PASS  case 2: build job(s) {builds}, {nscen} scenario jobs (fail-fast off), the required check needs them all and always runs")
 else:

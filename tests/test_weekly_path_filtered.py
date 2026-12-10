@@ -96,6 +96,23 @@ class Weekly(unittest.TestCase):
         self.assertNotIn("_reusable.yml", out)  # a reusable workflow runs through its callers
         self.assertIn("2 of 3 path-filtered workflows can be run on main", out)
 
+    def test_a_workflow_whose_changes_job_filters_paths_is_listed(self):
+        # One result per workflow family: no top-level paths, the list moved into a
+        # changes job that runs ops/ci/changed-paths.py. Still path-filtered.
+        with open(os.path.join(self.wf, "e.yml"), "w") as fh:
+            fh.write(textwrap.dedent("""\
+                on:
+                  workflow_dispatch:
+                  pull_request:
+                jobs:
+                  changes:
+                    runs-on: ubuntu-24.04
+                    steps:
+                      - run: python3 ops/ci/changed-paths.py
+                """))
+        rc, out = self.run_tool("list", "--workflows", self.wf)
+        self.assertIn("dispatch  e.yml", out)
+
     def test_dispatch_then_report_files_one_issue_per_red_workflow(self):
         rc, out = self.run_tool("dispatch", "--workflows", self.wf, "--out", "runs.json", "--poll-seconds", "0")
         self.assertEqual(rc, 0, out)

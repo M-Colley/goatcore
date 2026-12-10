@@ -996,6 +996,9 @@ export ENROLWATCH_WINDOW=""
 # ops/scripts/forgejo-mint-pubsub-bot.sh
 export ENVRC=""
 
+# ops/ci/changed-paths.py
+export EVENT=""
+
 # .github/commit-identity/check.py
 export EVENT_NAME=""
 
@@ -2457,6 +2460,9 @@ export MEMORY_MIB=""
 # ops/federation-e2e/env
 export MERGED=""
 
+# ops/ci/changed-paths.py
+export MERGE_GROUP_BASE=""
+
 # .github/commit-identity/check.py, ops/ci/review-verdict.py
 export MERGE_GROUP_SHA=""
 
@@ -2853,7 +2859,7 @@ export PAGERDUTY_EVENTS_URL=""
 # ops/bootstrap/publish-containers.sh
 export PART_MB=""
 
-# .github/workflows/contract-gates.yml
+# .github/workflows/contract-gates.yml, ops/ci/changed-paths.py
 export PATHS=""
 
 # ops/loadtest/rca-throughput-decomposition.sh

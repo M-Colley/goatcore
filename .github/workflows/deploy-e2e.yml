@@ -19,36 +19,12 @@ name: deploy-e2e
 # ops/e2e/live-canary.sh.
 # No GitHub runner reaches a goatnet (ops/validation/goatnet-runners.yaml).
 on:
+  # No path filter: deploy-e2e-result reports on every pull request and on the
+  # queue's commit; the changes job decides whether the jobs run, and a
+  # skipped job counts as passed (docs/design/ci-discipline.md, "One result
+  # per workflow family").
   pull_request:
-    paths:
-      - 'ops/scripts/**'
-      - 'ops/ansible/roles/rollback-ledger/**'
-      - 'ops/ansible/roles/release-file/**'
-      - 'ops/ansible/release-file-deploy.yml'
-      - 'ops/ansible/roles/e2e-canary/**'
-      - 'ops/ansible/roles/e2e-canary-secret/**'
-      - 'ops/ansible/e2e-canary*.yml'
-      - 'ops/ansible/teardown-*.yml'
-      - 'ops/ansible/roles/site-cache-client/**'
-      - 'ops/release/**'
-      - 'ops/pins/**'
-      - 'ops/validation/**'
-      - 'ops/consistency/python/**'
-      - 'ops/e2e/**'
-      - 'ops/ci/check-secrets-coverage.py'
-      - 'ops/ci/check-deps-named.py'
-      - 'crates/goatbuilder/**'
-      - 'crates/goat-cli/**'
-      - 'crates/panoscope-core/**'
-      - 'ops/goat-zenoh-portal/**'
-      - 'ops/goat-id-console/**'
-      - 'crates/Cargo.toml'
-      - 'crates/Cargo.lock'
-      - '.github/workflows/deploy-e2e.yml'
-      # No Markdown under the paths above is read by a job here, except the
-      # page doc-as-test runs (ops/e2e/hermetic.sh). A later pattern wins.
-      - '!**/*.md'
-      - 'docs/operations/goatbuilder-first-run.md'
+  merge_group:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
@@ -61,7 +37,53 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Which deploy-e2e jobs this change needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PATHS: |
+            ops/scripts/**
+            ops/ansible/roles/rollback-ledger/**
+            ops/ansible/roles/release-file/**
+            ops/ansible/release-file-deploy.yml
+            ops/ansible/roles/e2e-canary/**
+            ops/ansible/roles/e2e-canary-secret/**
+            ops/ansible/e2e-canary*.yml
+            ops/ansible/teardown-*.yml
+            ops/ansible/roles/site-cache-client/**
+            ops/release/**
+            ops/pins/**
+            ops/validation/**
+            ops/consistency/python/**
+            ops/e2e/**
+            ops/ci/check-secrets-coverage.py
+            ops/ci/check-deps-named.py
+            crates/goatbuilder/**
+            crates/goat-cli/**
+            crates/panoscope-core/**
+            ops/goat-zenoh-portal/**
+            ops/goat-id-console/**
+            crates/Cargo.toml
+            crates/Cargo.lock
+            .github/workflows/deploy-e2e.yml
+            !**/*.md
+            docs/operations/goatbuilder-first-run.md
+            ops/ci/changed-paths.py
+        run: python3 ops/ci/changed-paths.py
+
   gates:
+    if: needs.changes.outputs.run == 'true'
+    needs: changes
     name: secrets-coverage + deps-named
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -83,6 +105,8 @@ jobs:
     # debug binary reads its message catalogs from the checkout path it was built
     # in, which every job here checks out to), handed to the jobs as an artifact.
     name: build (goatbuilder, goat)
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -124,8 +148,9 @@ jobs:
   # Two parts per distribution, side by side: the hermetic tier, and a release
   # component (its own clone, container and network; it needs no registry).
   hermetic:
+    if: needs.changes.outputs.run == 'true'
     name: ${{ matrix.part }} (${{ matrix.host_distro }} hosts) — the real drivers on container hosts, proved from the ledger
-    needs: build
+    needs: [changes, build]
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -190,12 +215,13 @@ jobs:
           if-no-files-found: warn
 
   goat-suite:
+    if: needs.changes.outputs.run == 'true'
     # The goat CLI suite (docs/design/goat-cli-e2e-testing.md §T1s): the real goat
     # binary operates a real portal, console and Zenoh router (mTLS) started on this
     # runner, and every case asserts on the object the service stored. Shares the
     # run record and report with the hermetic tier above.
     name: goat suite — the real CLI against a local portal, console and router
-    needs: build
+    needs: [changes, build]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -235,3 +261,20 @@ jobs:
           name: deploy-e2e-goat-suite-record
           path: ${{ runner.temp }}/goat-e2e-report
           if-no-files-found: warn
+
+  deploy-e2e-result:
+    name: deploy-e2e-result
+    if: always()
+    needs: [changes, gates, build, hermetic, goat-suite]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every job passed or was not needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | python3 -c '
+          import json, sys
+          bad = {k: v["result"] for k, v in json.load(sys.stdin).items() if v["result"] not in ("success", "skipped")}
+          print(bad or "every job passed or was not needed")
+          sys.exit(1 if bad else 0)'

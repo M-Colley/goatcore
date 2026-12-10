@@ -25,128 +25,12 @@ on:
   schedule:
     - cron: '17 3 * * *'
   workflow_dispatch:
+  # No path filter: goatbuilder-pr-result reports on every pull request and on the
+  # queue's commit; the changes job decides whether the jobs run, and a
+  # skipped job counts as passed (docs/design/ci-discipline.md, "One result
+  # per workflow family").
   pull_request:
-    paths:
-      - 'crates/goatbuilder/**'
-      - 'crates/Cargo.toml'
-      - 'crates/Cargo.lock'
-      - 'ops/goatbuilder/schema/**'
-      - 'ops/goatbuilder/targets/**'      # tests/target_types.rs, target_type_plans_unchanged.rs
-      - 'ops/goatbuilder/families/**'
-      # tests/small_computer_live.rs: the collector, its stand-in machine, and what a model delivers
-      - 'ops/scripts/small-computer-endstate.py'
-      - 'tests/fixtures/small-computer/**'
-      # tests/image_rpi5.rs: the builder goatbuilder image runs, and its card check
-      - 'ops/rpi-base-image/**'
-      - 'docs/tutorials/00-goatlite.md'   # tests/goatlite_budget.rs: the first-run budget (G2)
-      # tests/doc_configs.rs: every whole goatbuilder.yaml example in any document
-      # validates, so a change to any document runs it, and a new example is
-      # checked by its own pull request.
-      - 'docs/**/*.md'
-      - 'ops/goatbuilder/goatbuilder.yaml'
-      - 'ops/goatbuilder/parity-*.sh'
-      - 'ops/pins/**'
-      - 'ops/release/graduate.py'
-      - 'ops/release/tests/**'
-      - 'ops/release/ladder_gate.py'
-      - 'ops/release/ladder.yaml'
-      - 'ops/consistency/python/**'
-      - 'ops/scripts/rc.sh'
-      - 'ops/scripts/fastlane.sh'
-      - 'ops/scripts/pr-land.sh'
-      - '.github/workflows/goatbuilder-pr.yml'
-      - 'ops/ci/goatbuilder-pr-scope.sh'
-      - 'crates/goat-errors/**'
-      - 'crates/goat-federation/**'
-      - 'crates/goat-cli/src/cmd/federate.rs'
-      - 'crates/goat-cli/src/main.rs'
-      - 'crates/goat-cli/src/profile.rs'
-      - 'ops/federation/vectors/**'
-      - 'crates/goat-fun/**'
-      - 'crates/goat-selfupdate/**'
-      - 'crates/goat-pull/**'
-      - 'crates/goat-pull-agent/**'
-      # The committed command reference (docs::tests regenerates it from the
-      # clap tree and refuses a diff) — a hand edit to it must run the gate too.
-      - 'docs/reference/goatbuilder/command-reference.md'
-      - 'ops/scripts/translate-ftl.py'
-      # What check-goatbuilder-portable.py scans beyond the crate.
-      - 'ops/ci/check-goatbuilder-portable.py'
-      # The promise to the last release (ops/goatbuilder/compat/ is under ops/goatbuilder/**).
-      - 'ops/ci/check-goatbuilder-compat.sh'
-      - 'ops/errors/catalog.yaml'
-      # The catalog's per-code files and their loader (ADR 1281).
-      - 'ops/errors/catalog.d/**'
-      - 'ops/errors/catalog_files.py'
-      - 'docs/reference/goatbuilder/**'
-      # The phase catalog the C11 conformance test reads (tests/legibility.rs).
-      - 'ops/phases/catalog.yaml'
-      - 'ops/ci/check-one-door-allow-shrinks.py'
-      - 'ops/ci/check-goatbuilder-tests-leave-home.sh'
-      # The scripts avenue (ADR 1201): a change to a script, a parity gate or the
-      # tools both avenues call must run the gates too, or "both avenues identical"
-      # is only ever checked when the binary changes.
-      - 'ops/goatbuilder/**'
-      - 'ops/scripts/deploy-component.sh'
-      - 'ops/scripts/rollback.sh'
-      - 'ops/scripts/goat-standup.sh'
-      - 'ops/scripts/goat-teardown.sh'
-      - 'ops/scripts/goatnet-endstate.sh'
-      - 'ops/ci/check-role-honours-presence-flag.py'
-      - 'ops/ci/presence-flag-allowlist.txt'
-      - 'ops/scripts/envrc-var.sh'
-      - 'ops/scripts/standup-required-inputs.py'
-      - 'ops/scripts/test_standup_required_inputs.py'
-      - 'ops/scripts/standup-images.py'
-      - 'ops/scripts/standup-image-pull.sh'
-      - 'ops/scripts/test_standup_image_pull.py'
-      - 'ops/scripts/standup-mesh-record.py'
-      - 'ops/scripts/test_standup_mesh_record.py'
-      - 'ops/scripts/node-seed.py'
-      - 'ops/scripts/test_node_seed.py'
-      - 'ops/scripts/netbird-service-identities.py'
-      - 'ops/scripts/test_netbird_service_identity_storage.py'
-      - 'ops/scripts/external-service-finish.py'
-      - 'ops/scripts/test_external_service_finish.py'
-      - 'ops/scripts/lifecycle-sweep.py'
-      - 'ops/scripts/test_lifecycle_sweep.py'
-      - 'ops/scripts/join-readiness.py'
-      - 'ops/scripts/test_join_readiness.py'
-      - 'ops/warrant/membership.py'
-      - 'ops/scripts/mint-site-certs.sh'
-      - 'ops/goatnets/cross-env-apply.sh'
-      - 'ops/scripts/goatlite-render.py'
-      - 'ops/secrets/off-when-empty.txt'
-      - 'ops/ansible/**'
-      - 'ops/errors/**'
-      - 'ops/scripts/peering-standup.sh'
-      - 'ops/scripts/deploy-secrets-needed.py'
-      - 'ops/scripts/ansible-preflight.sh'
-      - 'ops/scripts/fresh-source.sh'
-      - 'ops/scripts/lib/source_of_record.py'
-      - 'ops/ci/test-source-of-record.sh'
-      - 'ops/scripts/env-door.sh'
-      - 'ops/scripts/generate-door-inventory.py'
-      - 'tests/test_door_inventory_records_its_write.py'
-      - 'ops/scripts/lib/standup_written.py'
-      - 'ops/ansible/relay-ingress-add-site.yml'
-      - 'ops/scripts/standup-phase-run'
-      - 'ops/secrets/posture.py'
-      - 'tests/test_standup_phase_run.py'
-      - 'ops/scripts/standup-timings-close.py'
-      - 'tests/test_standup_timings_close.py'
-      - 'tests/test_deploy_secrets_*.py'
-      - 'ops/scripts/goatlite-render.py'
-      - 'tests/test_goatlite_render_*.py'
-      - 'ops/ci/check-phase-numbering.sh'
-      - 'ops/release/**'
-      - 'ops/validation/**'
-      # The goatnet tutorials (ADR 1202): their rehearsals run as written.
-      - 'docs/tutorials/**'
-      - 'ops/tutorials/**'
-      # The unit suite checks that every play's templated hosts: line resolves
-      # to an extra-var target mode (the F-587 shape), so a play change runs it.
-      - 'ops/ansible/*.yml'
+  merge_group:
 
 permissions:
   contents: read
@@ -160,6 +44,130 @@ defaults:
     working-directory: crates
 
 jobs:
+  changes:
+    name: Which goatbuilder-pr jobs this change needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PATHS: |
+            crates/goatbuilder/**
+            crates/goat-pull/**
+            crates/goat-pull-agent/**
+            crates/Cargo.toml
+            crates/Cargo.lock
+            ops/goatbuilder/schema/**
+            ops/goatbuilder/targets/**      # tests/target_types.rs, target_type_plans_unchanged.rs
+            ops/goatbuilder/families/**
+            ops/scripts/small-computer-endstate.py
+            tests/fixtures/small-computer/**
+            ops/rpi-base-image/**
+            docs/tutorials/00-goatlite.md   # tests/goatlite_budget.rs: the first-run budget (G2)
+            docs/**/*.md
+            ops/goatbuilder/goatbuilder.yaml
+            ops/goatbuilder/parity-*.sh
+            ops/pins/**
+            ops/release/graduate.py
+            ops/release/tests/**
+            ops/release/ladder_gate.py
+            ops/release/ladder.yaml
+            ops/consistency/python/**
+            ops/scripts/rc.sh
+            ops/scripts/fastlane.sh
+            ops/scripts/pr-land.sh
+            .github/workflows/goatbuilder-pr.yml
+            ops/ci/goatbuilder-pr-scope.sh
+            crates/goat-errors/**
+            crates/goat-federation/**
+            crates/goat-cli/src/cmd/federate.rs
+            crates/goat-cli/src/main.rs
+            crates/goat-cli/src/profile.rs
+            ops/federation/vectors/**
+            crates/goat-fun/**
+            crates/goat-selfupdate/**
+            docs/reference/goatbuilder/command-reference.md
+            ops/scripts/translate-ftl.py
+            ops/ci/check-goatbuilder-portable.py
+            ops/ci/check-goatbuilder-compat.sh
+            ops/errors/catalog.yaml
+            ops/errors/catalog.d/**
+            ops/errors/catalog_files.py
+            docs/reference/goatbuilder/**
+            ops/phases/catalog.yaml
+            ops/ci/check-one-door-allow-shrinks.py
+            ops/ci/check-goatbuilder-tests-leave-home.sh
+            ops/goatbuilder/**
+            ops/scripts/deploy-component.sh
+            ops/scripts/rollback.sh
+            ops/scripts/goat-standup.sh
+            ops/scripts/goat-teardown.sh
+            ops/scripts/goatnet-endstate.sh
+            ops/ci/check-role-honours-presence-flag.py
+            ops/ci/presence-flag-allowlist.txt
+            ops/scripts/envrc-var.sh
+            ops/scripts/standup-required-inputs.py
+            ops/scripts/test_standup_required_inputs.py
+            ops/scripts/standup-images.py
+            ops/scripts/standup-image-pull.sh
+            ops/scripts/test_standup_image_pull.py
+            ops/scripts/standup-mesh-record.py
+            ops/scripts/test_standup_mesh_record.py
+            ops/scripts/node-seed.py
+            ops/scripts/test_node_seed.py
+            ops/scripts/netbird-service-identities.py
+            ops/scripts/test_netbird_service_identity_storage.py
+            ops/scripts/external-service-finish.py
+            ops/scripts/test_external_service_finish.py
+            ops/scripts/lifecycle-sweep.py
+            ops/scripts/test_lifecycle_sweep.py
+            ops/scripts/join-readiness.py
+            ops/scripts/test_join_readiness.py
+            ops/warrant/membership.py
+            ops/scripts/mint-site-certs.sh
+            ops/goatnets/cross-env-apply.sh
+            ops/scripts/goatlite-render.py
+            ops/secrets/off-when-empty.txt
+            ops/ansible/**
+            ops/errors/**
+            ops/scripts/peering-standup.sh
+            ops/scripts/deploy-secrets-needed.py
+            ops/scripts/ansible-preflight.sh
+            ops/scripts/fresh-source.sh
+            ops/scripts/lib/source_of_record.py
+            ops/ci/test-source-of-record.sh
+            ops/scripts/env-door.sh
+            ops/scripts/generate-door-inventory.py
+            tests/test_door_inventory_records_its_write.py
+            ops/scripts/lib/standup_written.py
+            ops/ansible/relay-ingress-add-site.yml
+            ops/scripts/standup-phase-run
+            ops/secrets/posture.py
+            tests/test_standup_phase_run.py
+            ops/scripts/standup-timings-close.py
+            tests/test_standup_timings_close.py
+            tests/test_deploy_secrets_*.py
+            ops/scripts/goatlite-render.py
+            tests/test_goatlite_render_*.py
+            ops/ci/check-phase-numbering.sh
+            ops/release/**
+            ops/validation/**
+            docs/tutorials/**
+            ops/tutorials/**
+            ops/ansible/*.yml
+            ops/ci/changed-paths.py
+        run: python3 ops/ci/changed-paths.py
+
   # A pull request that changes only documents no gate here reads, beyond the
   # documents' configuration examples, runs tests/doc_configs.rs alone:
   # ops/ci/goatbuilder-pr-scope.sh says which paths those are. Both required
@@ -168,6 +176,8 @@ jobs:
   # change, and any scope that is not exactly `docs-only` (this job failing
   # included), runs every gate.
   scope:
+    if: needs.changes.outputs.run == 'true'
+    needs: changes
     name: scope (documents only, or every gate)
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -199,10 +209,10 @@ jobs:
 
   host:
     name: check + clippy + test
-    needs: scope
+    needs: [changes, scope]
     # Runs for every pull request, documents only included: its steps choose.
     # Not nightly: rows A1 and the parity gates diff against github.base_ref.
-    if: ${{ !cancelled() && github.event_name == 'pull_request' }}
+    if: ${{ needs.changes.outputs.run == 'true' && (!cancelled() && github.event_name == 'pull_request') }}
     runs-on: ubuntu-24.04
     permissions:
       contents: read
@@ -571,11 +581,11 @@ jobs:
   # shipped for Windows (goat-cli-pr.yml's windows job has no counterpart here).
   macos:
     name: macOS test (unit, golden, flows)
-    needs: scope
+    needs: [changes, scope]
     # On a pull request that changes crates/ (or this workflow, or the scope
     # script), and nightly on main. Skipped, which counts as passed, otherwise;
     # anything but exactly `skip` (the scope job failing included) runs it.
-    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs-only' && needs.scope.outputs.macos != 'skip' }}
+    if: ${{ needs.changes.outputs.run == 'true' && (!cancelled() && needs.scope.outputs.scope != 'docs-only' && needs.scope.outputs.macos != 'skip') }}
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -674,10 +684,10 @@ jobs:
   # pull requests: the Intel macOS pool queues long (gate row E3).
   linux-arm64:
     name: linux-arm64 upgrade test (gate rows E1, E2, E3)
-    needs: scope
+    needs: [changes, scope]
     # Skipped, which counts as passed, only for a pull request of documents
     # only. Also nightly on main, which saves the caches it restores.
-    if: ${{ !cancelled() && needs.scope.outputs.scope != 'docs-only' }}
+    if: ${{ needs.changes.outputs.run == 'true' && (!cancelled() && needs.scope.outputs.scope != 'docs-only') }}
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 30
     steps:
@@ -746,3 +756,22 @@ jobs:
           path: ~/.cache/goatbuilder-upgrade
           key: ${{ steps.upgrade-cache.outputs.cache-primary-key }}
 
+  goatbuilder-pr-result:
+    name: goatbuilder-pr-result
+    if: always()
+    needs: [changes, scope, host, macos, linux-arm64]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Every job passed or was not needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | python3 -c '
+          import json, sys
+          bad = {k: v["result"] for k, v in json.load(sys.stdin).items() if v["result"] not in ("success", "skipped")}
+          print(bad or "every job passed or was not needed")
+          sys.exit(1 if bad else 0)'
