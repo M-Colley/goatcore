@@ -190,9 +190,16 @@ RUN git clone --depth 1 --branch ${ROCKSDB_BACKEND_TAG} \
 # (`default` is only a passthrough to zenoh/default, which both sides already
 # carry via their direct zenoh dep — the code is identical, only the record
 # token differs). Align the dep, fail loudly if the manifest shape moved.
+# The backend links its own zenoh, so it takes the same patched rustls and
+# rustls-webpki copies as the router, with the same one-copy asserts.
 RUN cd /src/rocksdb-backend \
     && sed -i "s|zenoh_backend_traits = { version = \"${ROCKSDB_BACKEND_TAG}\"}|zenoh_backend_traits = { version = \"${ROCKSDB_BACKEND_TAG}\", default-features = false }|" Cargo.toml \
     && grep -q 'default-features = false' Cargo.toml \
+    && printf '\n[patch.crates-io]\nrustls = { path = "/src/vendor/rustls" }\nrustls-webpki = { path = "/src/vendor/rustls-webpki" }\n' >> Cargo.toml \
+    && cargo update --package rustls \
+    && cargo update --package rustls-webpki \
+    && test "$(awk '/^\[\[package\]\]/{n=0} $0=="name = \"rustls\""{n=1; c++} n&&/^version = /{v=$3} n&&/^source = /{s=1} END{print c, v, s+0}' Cargo.lock)" = "1 \"${RUSTLS_FIPS_HOLD}\" 0" \
+    && test "$(awk '/^\[\[package\]\]/{n=0} $0=="name = \"rustls-webpki\""{n=1; c++} n&&/^version = /{v=$3} n&&/^source = /{s=1} END{print c, v, s+0}' Cargo.lock)" = "1 \"${RUSTLS_WEBPKI_FIPS_HOLD}\" 0" \
     && cargo build --release \
     && ls target/release/libzenoh_backend_rocksdb.so
 

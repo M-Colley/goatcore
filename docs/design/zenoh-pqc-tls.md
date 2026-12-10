@@ -228,7 +228,8 @@ authoritative and shows the certificates issued**:
   module boundary, so the certificate is unchanged. fips-probe takes the
   copies through `[patch.crates-io]`; the image build adds the same entries
   to zenoh's workspace and fails unless the lock holds one of each, at the
-  hold, from the copy. `upstream-pins.yml` (rule kind `vendored`, one rule
+  hold, from the copy. The rocksdb storage backend stage takes the same
+  patched copies, with the same check on its lock. `upstream-pins.yml` (rule kind `vendored`, one rule
   per copy) fails a second copy, a copy at another version, a
   `[patch.crates-io]` entry that points elsewhere, and a fips-probe lock that
   takes either crate from crates.io. The copies go when the hold moves to a
