@@ -143,8 +143,16 @@ jobs:
       - name: spock-drift-watch reports unfinished table copies on a run with peers (stand-in psql)
         run: bash ops/ansible/roles/spock-drift-watch/tests/copy-count.sh
 
-      - name: a governor-only run writes no pgbackrest rollback-ledger row (localhost only)
+      - name: a governor-only run writes its own ledger row and no pgbackrest row (localhost only)
         run: bash ops/ansible/roles/pgbackrest/tests/governor-only-ledger.sh
+
+      - name: the wal-retention-governor fleet pin is the sha256 of the governor script
+        run: |
+          set -euo pipefail
+          pin="$(awk '/^  wal-retention-governor:/{f=1} f && /fleet:/{print; exit}' ops/pins/fleet-pins.yaml | sed -E 's/.*fleet: *//')"
+          want="wal-retention-governor@sha256:$(sha256sum ops/ansible/roles/pgbackrest/files/wal-retention-governor.sh | cut -d' ' -f1)"
+          echo "pin:  $pin"; echo "file: $want"
+          [ "$pin" = "$want" ] || { echo "::error file=ops/pins/fleet-pins.yaml::wal-retention-governor's pin is not the sha256 of files/wal-retention-governor.sh; move the pin to $want"; exit 1; }
 
       - name: wal-retention-governor switches archive_timeout by slot lag (real PostgreSQL 16)
         timeout-minutes: 10

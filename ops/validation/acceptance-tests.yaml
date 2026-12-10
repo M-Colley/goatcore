@@ -148,6 +148,14 @@ tests:
     params: {host: "{{ orin_a }}", cmd: "docker exec postgres-a pgbackrest --stanza={{ site_id }}-netbird info --output=json", expect_jq: '.[0].status.code == 0'}
     requires: [pgbackrest]
     caught_would_have: "row 37 — stanza-create against the standby; backups silently absent"
+  - id: wal-retention-governor-timer-active
+    aspect: data/backups
+    probe: cmd-assert
+    # The governor runs as a systemd timer on the site's Postgres host
+    # (roles/pgbackrest/tasks/wal-retention-governor.yml). A site that switches it
+    # off (wal_retention_governor_enabled: false) fails this row.
+    params: {host: "{{ orin_a }}", cmd: "systemctl is-active wal-retention-governor.timer", expect: "active"}
+    requires: [wal-retention-governor]
 
   # ---- federation (JOINER axis; ADR 1084, node-addition.md §4/§6) ----------
   # pg-replication-standby-streaming above is INTRA-site (A→B on the same site's

@@ -36,13 +36,14 @@ portal           alpha-core-1        converged  v1.4.0   v1.4.0
 portal           alpha-core-2        converged  v1.4.0   v1.4.0
 zenoh-router     alpha-core-1        converged  v1.9.0   v1.9.0
 zenoh-router     alpha-core-2        converged  v1.9.0   v1.9.0
-assay plan: env=zagros  62 applicable rows, 39 N/A
+assay plan: env=zagros  63 applicable rows, 39 N/A
 
   audit (1)
     prove  audit-offload-pipeline-runs                  container-health
 
-  data (1)
+  data (2)
     prove  pgbackrest-stanza-and-first-backup           cmd-assert
+    prove  wal-retention-governor-timer-active          cmd-assert
 
   deploy (3)
     prove  goat-health-consistency                      goat-cli

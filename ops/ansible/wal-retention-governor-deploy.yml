@@ -19,6 +19,11 @@
 # (has_durable_independent_state false): the governor exists to keep its
 # archived WAL fresh. Undo: -e wal_retention_governor_enabled=false stops and
 # disables the timer; archive_timeout keeps its last value until set again.
+#
+# Each run writes a rollback-ledger row for component wal-retention-governor
+# (/var/lib/goat/wal-retention-governor/deploy-history.jsonl), whose ref is the
+# sha256 of the governor script it installs; no pgbackrest row. A goatnet whose
+# fleet pins carry wal_retention_governor_ref installs only that script.
 
 - name: wal-retention-governor — install it on a site's Postgres host
   hosts: "{{ target | mandatory }}"
@@ -34,7 +39,35 @@
       ansible.builtin.meta: end_host
       when: not (has_durable_independent_state | default(true) | bool)
 
+    - name: wal-retention-governor | the digest of the script this run installs
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/roles/pgbackrest/files/wal-retention-governor.sh"
+        checksum_algorithm: sha256
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: wal_governor_script
+
+    - name: wal-retention-governor | the script is the pinned one
+      ansible.builtin.assert:
+        that:
+          - wal_governor_script.stat.exists
+          - (wal_retention_governor_ref | default('', true)) in ['', 'wal-retention-governor@sha256:' ~ wal_governor_script.stat.checksum]
+        fail_msg: >-
+          wal-retention-governor: the checkout's script has sha256
+          {{ wal_governor_script.stat.checksum | default('(missing)') }}; this goatnet pins
+          {{ wal_retention_governor_ref | default('') }}. Nothing was installed.
+        quiet: true
+
   tasks:
+    - name: wal-retention-governor | record the deploy in its own ledger
+      ansible.builtin.include_role:
+        name: rollback-ledger
+      vars:
+        rollback_component: wal-retention-governor
+        rollback_artifact_type: config
+        rollback_ref: "wal-retention-governor@sha256:{{ wal_governor_script.stat.checksum }}"
+
     - name: wal-retention-governor | install, configure and start it
       ansible.builtin.import_role:
         name: pgbackrest

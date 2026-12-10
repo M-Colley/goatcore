@@ -77,6 +77,20 @@ components:
     deploy_playbook: hub-authority-deploy.yml
     ledger_component: hub-authority
     fleet: hub-authority@sha256:3fff8700a0b81aeb000f71d5aee7c1e7dc86fdb8746360323ef01b2a75a1af28
+  # The WAL retention governor (roles/pgbackrest, files/wal-retention-governor.sh),
+  # installed alone by wal-retention-governor-deploy.yml, which records each run
+  # in its own ledger. The pin is the sha256 of that script; the play installs
+  # no other. A revert runs the play with the earlier script.
+  wal-retention-governor:
+    owns_state: false
+    rollback: pin-revert
+    rollback_via: play
+    artifact_type: config
+    var: wal_retention_governor_ref
+    image_workflow: null
+    deploy_playbook: wal-retention-governor-deploy.yml
+    ledger_component: wal-retention-governor
+    fleet: wal-retention-governor@sha256:e4c34a1e85bb22d4bfb74e310d1fe2db62d4e81fe336720d19e24e7921b25d53
   signal-server:
     owns_state: false
     rollback: pin-revert

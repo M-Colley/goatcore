@@ -31,13 +31,14 @@ ory           pasture-core-1  converged  v1.3.0   v1.3.0
 portal        pasture-core-1  converged  v1.4.0   v1.4.0
 spire         pasture-core-1  converged  v1.11.0  v1.11.0
 zenoh-router  pasture-core-1  converged  v1.9.0   v1.9.0
-assay plan: env=pasture  48 applicable rows, 53 N/A
+assay plan: env=pasture  49 applicable rows, 53 N/A
 
   audit (1)
     prove  audit-offload-pipeline-runs                  container-health
 
-  data (1)
+  data (2)
     prove  pgbackrest-stanza-and-first-backup           cmd-assert
+    prove  wal-retention-governor-timer-active          cmd-assert
 
   deploy (3)
     prove  goat-health-consistency                      goat-cli

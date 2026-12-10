@@ -179,6 +179,18 @@ services:
     ledger: null
     assay: [pgbackrest]
     guard: [ops/ansible/site-bootstrap.yml]
+  # The WAL retention governor: a timer on each site's Postgres host that sets
+  # archive_timeout from Spock subscriber lag (roles/pgbackrest). It goes with
+  # a site's backups, and has no container of its own: its acceptance row (the
+  # timer is active on the site's Postgres host) grades it active.
+  wal-retention-governor:
+    class: mgmt
+    play: wal-retention-governor-deploy.yml
+    present: {pin: wal-retention-governor, var: has_durable_independent_state, default: true}
+    containers: []
+    ledger: wal-retention-governor
+    assay: [wal-retention-governor]
+    guard: [ops/ansible/wal-retention-governor-deploy.yml]
   # join-node builds the data router at every joining site's core node (phase
   # 13, zenoh-deploy.yml; gate row I3). A pin's `absent: true` still decides.
   zenoh-router:

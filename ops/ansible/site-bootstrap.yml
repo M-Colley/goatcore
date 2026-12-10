@@ -1151,6 +1151,30 @@
         name: pgbackrest
       when: has_durable_independent_state | default(true) | bool
 
+    # The role installs the WAL retention governor too; it is its own
+    # component (fleet pin wal-retention-governor), recorded in its own
+    # ledger, as wal-retention-governor-deploy.yml records it.
+    - name: The governor script's digest
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/roles/pgbackrest/files/wal-retention-governor.sh"
+        checksum_algorithm: sha256
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: wal_governor_script
+      when: has_durable_independent_state | default(true) | bool
+
+    - name: Record the WAL retention governor in its own ledger
+      ansible.builtin.include_role:
+        name: rollback-ledger
+      vars:
+        rollback_component: wal-retention-governor
+        rollback_artifact_type: config
+        rollback_ref: "wal-retention-governor@sha256:{{ wal_governor_script.stat.checksum }}"
+      when:
+        - has_durable_independent_state | default(true) | bool
+        - wal_retention_governor_enabled | default(true) | bool
+
 # ============================================================================
 # Phase 6 — admit-audit C1+C3 sidecar
 #

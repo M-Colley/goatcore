@@ -38,7 +38,7 @@ ENDSTATE = _load("endstate", ROOT / "ops/goatbuilder/endstate/endstate.py")
 ACCEPTANCE = _load("run_acceptance", ROOT / "ops/validation/run-acceptance.py")
 
 JOIN_NODE_BUILDS = {
-    "postgres-spock", "netbird-mgmt", "signal-server", "pgbackrest", "traefik", "admit-audit",
+    "postgres-spock", "netbird-mgmt", "signal-server", "pgbackrest", "wal-retention-governor", "traefik", "admit-audit",
     "ory", "kratos-selfservice-ui", "zenoh-router", "mesh-coredns", "spire", "spire-agent",
 }
 # Declared at every site and not built at a joining site yet, each with what closes it.

@@ -6465,13 +6465,15 @@ const BUILDERS: [(&str, &[&str]); 25] = [
 ];
 
 /// What a site's bootstrap play (site-bootstrap.yml, through mgmt-host.yml)
-/// builds: the replication core of passes 1 and 3, and admit-audit (its role,
-/// on unless the site sets `admit_audit_enabled: false`).
-const BOOTSTRAP_BUILDS: [&str; 6] = [
+/// builds: the replication core of passes 1 and 3, admit-audit (its role,
+/// on unless the site sets `admit_audit_enabled: false`), and the WAL
+/// retention governor, which the pgbackrest role installs.
+const BOOTSTRAP_BUILDS: [&str; 7] = [
     "postgres-spock",
     "netbird-mgmt",
     "signal-server",
     "pgbackrest",
+    "wal-retention-governor",
     "traefik",
     "admit-audit",
 ];

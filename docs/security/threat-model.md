@@ -138,6 +138,7 @@ Metrics, alerts, logs and the audit archive leave each service for collectors in
 | `postgres-spock` | `state` | — |
 | `change-journal` | `state` | — |
 | `hub-authority` | `state`, `front` | — |
+| `wal-retention-governor` | `state` | — |
 | `signal-server` | `mesh`, `fed` | — |
 | `admit-audit` | `front` | — |
 | `mgmt-host-bootstrap` | `front` | — |
