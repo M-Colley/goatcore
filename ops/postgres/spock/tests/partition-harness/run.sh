@@ -67,6 +67,12 @@
 #   the host's: the image is IMAGE with libfaketime added); kill (site B's
 #   database container, or HARNESS_FAULT_SITE's, is killed with SIGKILL and
 #   started again after both sides' island writes, before the heal).
+#   HARNESS_PLANT (ADR 1322 decision 5, step 3) plants a known defect, so the
+#   nightly run shows it catches one: none (the default); skip-hub-check
+#   (after the hub is named, goat_is_hub_node at both sites says every node is
+#   the hub, so a site that is not the hub can grant PLATFORM-ADMIN and the
+#   hub applies it: scenarios/kratos-c2-platform-admin-grant-hub-only.sh must
+#   then fail). Never set outside that check.
 #   Every scenario records its convergence time, heal to both sites' slots
 #   confirmed, in HARNESS_CONVERGE (default a file in the run's work
 #   directory: scenario, seconds); with HARNESS_CONVERGE_BOUND=<seconds> set,
@@ -157,6 +163,9 @@ fi
 CONVERGE_BOUND="${HARNESS_CONVERGE_BOUND:-}"
 [[ -z "$CONVERGE_BOUND" || "$CONVERGE_BOUND" =~ ^[1-9][0-9]*$ ]] || { echo "HARNESS_CONVERGE_BOUND='$CONVERGE_BOUND' is not a whole number of seconds above 0" >&2; exit 2; }
 echo "  fault: $FAULT$([[ "$FAULT" == kill ]] && echo " (site $FAULT_SITE)")"
+PLANT="${HARNESS_PLANT:-none}"
+case "$PLANT" in none|skip-hub-check) ;; *) echo "HARNESS_PLANT='$PLANT' is not none or skip-hub-check" >&2; exit 2 ;; esac
+[[ "$PLANT" == none ]] || echo "  planted defect: $PLANT"
 
 PY=(python3 "$HERE/harness.py")
 DBS=(netbird kratos hydra)
@@ -436,6 +445,16 @@ for s in a b; do
     | docker exec -i "$PFX-$s" psql -X -U postgres -d kratos -v ON_ERROR_STOP=1 -q >/dev/null
 done
 echo "  goat_hub_site = site_a at both sites"
+if [[ "$PLANT" == skip-hub-check ]]; then
+  # The planted defect: the hub check answers yes for every node.
+  for s in a b; do
+    q "$s" kratos "CREATE OR REPLACE FUNCTION goat_is_hub_node(node text) RETURNS boolean
+                   LANGUAGE sql STABLE SET search_path = pg_catalog, public AS \$\$ SELECT true \$\$;" >/dev/null
+    [[ "$(q "$s" kratos "SELECT goat_is_hub_node('site_b');")" == t ]] \
+      || { echo "::error::$PFX-$s: the planted hub check did not take"; exit 1; }
+  done
+  echo "  planted: goat_is_hub_node is true for every node at both sites"
+fi
 # The portal registry reads the hub and this site's name only from the record
 # the installer keeps in its database (ops/goat-zenoh-portal/installer/hub.sql),
 # written here as the goat-zenoh-portal-store role writes it

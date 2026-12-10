@@ -1133,8 +1133,13 @@ twice.
   database after every write and before the heal. The nightly job `revoke` runs it with the
   revocation guard installed under each class; the verdict is the suite's own, every
   revocation surviving on both sites, and a failure fails the job (no known-failure list). Measured, first run (Actions run 48552528542, on its pull request): all four classes pass with the guard on; site B's clock read 119 s behind under `skew`, and B's database came back after SIGKILL under `kill`; each job took about two minutes.
-  Designed, not built: asymmetric partition and long severance, a planted defect the run
-  must catch, and per-release results in `docs/measurements/chaos-<release>/`.
+  Built: the planted defect the run must catch (step 3). `run.sh` takes `HARNESS_PLANT`;
+  `skip-hub-check`, after the hub is named, makes `goat_is_hub_node` true for every node at
+  both sites, so a site that is not the hub grants PLATFORM-ADMIN and the hub applies it.
+  The nightly job `planted` runs `kratos-c2-platform-admin-grant-hub-only` (TM-state-5)
+  under it and passes only when that scenario fails. Designed, not built: asymmetric
+  partition and long severance, and per-release results in
+  `docs/measurements/chaos-<release>/`.
 
 ---
 
