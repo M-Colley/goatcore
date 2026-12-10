@@ -941,7 +941,7 @@ impl ResolvesServerCert for OfferedGroups {
 fn loopback_suite() {
     let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
     let cert = vec![CertificateDer::from(ck.cert.der().to_vec())];
-    let key = PrivateKeyDer::try_from(ck.key_pair.serialize_der()).unwrap();
+    let key = PrivateKeyDer::try_from(ck.signing_key.serialize_der()).unwrap();
     let mut roots = RootCertStore::empty();
     roots.add(cert[0].clone()).unwrap();
 
