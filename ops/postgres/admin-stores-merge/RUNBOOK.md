@@ -57,8 +57,17 @@ Spock subscription that is not replicating afterwards.
 
 ## 4. Switch, and roll back if needed
 
-Set `admin_stores_shared_database: true` for the site, run the store roles,
-start the services, and check the portal's and the console's health.
+Set `admin_stores_shared_database: true` for the site, run the store roles
+with the Postgres superuser password, as `ops/scripts/goat-standup.sh` runs
+them (`-e 'postgres_superuser_password={{ lookup("env", "<SITE>_PG_PASS") }}'`
+on `portal-deploy.yml` and `id-admin-console-deploy.yml`), start the services,
+and check the portal's and the console's health. On a host that already has a
+store, the store roles add the pg_hba line that admits each service to
+`goat_admin` only when they have that password
+(`roles/goat-zenoh-portal-store/tasks/main.yml`,
+`roles/id-admin-console-store/tasks/main.yml`); without it the service is
+pointed at `goat_admin`, Postgres refuses it (`no pg_hba.conf entry`), and the
+play stops at its settle check.
 
 If health fails or anything is wrong:
 
