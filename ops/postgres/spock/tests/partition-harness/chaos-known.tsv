@@ -13,6 +13,7 @@ skew	console-c1-negative-pair-both-sides	spock.exception_log / spock.resolutions
 skew	console-c1-reactivation-request-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	console-c3-admin-invite-revoke-vs-accept	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	console-c3-hold-release-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	console-c3-invite-revoke-vs-consume	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	console-c3-offboard-decision-at-a-cut-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	console-c3-offboard-runs-at-both-sites	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	console-c3-operator-key-revoke-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time

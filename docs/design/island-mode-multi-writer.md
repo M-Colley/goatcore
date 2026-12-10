@@ -1113,8 +1113,8 @@ twice.
   `partition-harness/chaos-known.tsv` does not list for its fault (every failure of the
   scenario is read, from `run.sh`'s `HARNESS_FAILS`), or when a scenario it was to run has
   no result; `chaos-summary.sh` decides, and `test-chaos-summary.sh` tests the verdict. The
-  list holds the 32 `skew` scenarios below whose only failure is the clock-ordered
-  resolution rows. Report-only: no required check, not in `ci-result`. `lib/test-faults.sh` checks that
+  list holds the 33 `skew` scenarios whose only failure is the clock-ordered
+  resolution rows: the 32 below, and `console-c3-invite-revoke-vs-consume`. Report-only: no required check, not in `ci-result`. `lib/test-faults.sh` checks that
   each fault takes effect and that the sites still replicate under it. Measured, first
   run (Actions run 48499353650, 126 scenarios per class, 12 jobs, 409 runner-minutes):
   `none` and `loss` pass all 126; mean convergence 2.9 s under `none` (max 5 s) and
@@ -1122,8 +1122,13 @@ twice.
   NetBird management at site A did not come up (unconfirmed whether the kill caused it).
   `skew` fails 36: in 32 the `spock.exception_log` / `spock.resolutions` rows are those of
   the other site winning, since last-update-wins reads the skewed commit times; in
-  `console-c3-invite-revoke-vs-consume` the consumed invite stays `submitted` at both
-  sites instead of `revoked`; in `netbird-x6-role-demote-at-a-login-at-b` B's login is not
+  `console-c3-invite-revoke-vs-consume` the table's `status` column stays `submitted` at
+  both sites: it is last-update-wins, and A's consume is the later commit under the skew.
+  The invite is revoked for every reader: the console reads invites through
+  `onboard_invites_effective`, which takes the revocation from the ledger with no
+  timestamp compared, and the token is refused at both sites after the heal. The scenario
+  now asserts that view (#3256); its only failure under `skew` is the clock-ordered
+  resolution row. Nothing corrects the column itself; doing so is a change of its own. In `netbird-x6-role-demote-at-a-login-at-b` B's login is not
   kept; `portal-c1-schema-same-version-both-sides` keeps A's bytes; and
   `kratos-c3-deactivate-at-a-edit-at-b` leaves `kratos.identities` different between the
   sites. No class issued anything to two subjects. Built: the partition-revoke suite
