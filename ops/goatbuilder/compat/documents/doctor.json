@@ -1,0 +1,116 @@
+{
+  "schema": "goatbuilder.output/v1",
+  "verb": "doctor",
+  "ok": false,
+  "exit": 1,
+  "checks": [
+    {
+      "name": "config",
+      "ok": false,
+      "detail": "cannot read config ./ops/goatbuilder/goatbuilder.yaml: No such file or directory (os error 2)",
+      "fix": "fix the config, then re-run `goatbuilder validate`"
+    },
+    {
+      "name": "targets",
+      "ok": true,
+      "detail": "goatbuilder 0.18.10 reads this checkout's 16 machine types and their families"
+    },
+    {
+      "name": "tool:git",
+      "ok": true,
+      "detail": "the source of record"
+    },
+    {
+      "name": "tool:gh",
+      "ok": true,
+      "detail": "release tags, pull requests and checks"
+    },
+    {
+      "name": "tool:ansible-playbook",
+      "ok": false,
+      "detail": "ansible-playbook is not on PATH (the push converger)",
+      "fix": "pip install ansible (or pipx)"
+    },
+    {
+      "name": "tool:aws-vault",
+      "ok": false,
+      "detail": "aws-vault is not on PATH (every ansible call runs under the AWS profile the checkout declares (deploy.aws_profile); the door needs it too)",
+      "fix": "brew install aws-vault, then aws-vault add <your AWS profile>"
+    },
+    {
+      "name": "tool:go",
+      "ok": true,
+      "detail": "signs the regenerated intents (ops/enrollment/cmd/intent-sign) on release and fastlane"
+    },
+    {
+      "name": "tool:ssh",
+      "ok": true,
+      "detail": "reaches the hosts (mesh or door) and reads their ledgers"
+    },
+    {
+      "name": "tool:image-digest",
+      "ok": true,
+      "detail": "docker reads a candidate's digest from the registry (release)"
+    },
+    {
+      "name": "tool:cosign",
+      "ok": true,
+      "detail": "not on PATH: needed only for a cosign-signed publication"
+    },
+    {
+      "name": "python:deps",
+      "ok": true,
+      "detail": "PyYAML + jsonschema present (the pins and intents render)"
+    },
+    {
+      "name": "env:op-refs",
+      "ok": true,
+      "detail": "no op:// reference in the environment (op run will validate only the env-file)"
+    },
+    {
+      "name": "tool:live-rows",
+      "ok": true,
+      "detail": "ops/goat-id-console/web/e2e has no node_modules: the live rows (intake-form-browser-submit, review-gate-accepts-open-field-invite) run onboard-intake-smoke.sh from this machine and it exits 2 before touching the goatnet; optional unless a release runs the live rows (`goatbuilder doctor --browser-tests` makes this a failure)",
+      "fix": "(cd ./ops/goat-id-console/web/e2e && npm ci && npx playwright install chromium)"
+    },
+    {
+      "name": "tool:op-session",
+      "ok": true,
+      "detail": "no .envrc.local.d/*.refs and OP_ACCOUNT unset: nothing here resolves through op"
+    },
+    {
+      "name": "tool:aws-vault",
+      "ok": false,
+      "detail": "aws-vault is not on PATH (the SSM doors and ansible-preflight run under it)",
+      "fix": "brew install aws-vault && aws-vault add default"
+    },
+    {
+      "name": "tool:crane",
+      "ok": false,
+      "detail": "crane is not on PATH: a candidate's digest cannot be resolved, and the refusal reads as the image not existing",
+      "fix": "brew install crane"
+    },
+    {
+      "name": "tool:goat-contexts",
+      "ok": false,
+      "detail": "ops/validation/goatnet-runners.yaml has no goatnets:",
+      "fix": "fix the yaml"
+    },
+    {
+      "name": "checkout",
+      "ok": true,
+      "detail": "on the release tag goatbuilder/v0.18.10, the release of this goatbuilder: a run is judged against the tag, not origin/main (C3)"
+    },
+    {
+      "name": "secrets:posture",
+      "ok": true,
+      "detail": "store env-file (from the default)"
+    },
+    {
+      "name": "secrets:env-file",
+      "ok": false,
+      "detail": ".envrc.local.d/secrets.env does not exist",
+      "fix": "goatbuilder secrets init --env <goatnet>"
+    }
+  ]
+}

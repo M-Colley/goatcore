@@ -426,10 +426,18 @@ documents:
   - .
   exit: 3
   release_exit: 3
+- name: doctor
+  format: json
+  args:
+  - doctor
+  - -C
+  - .
+  machine_dependent: its rows are this machine's tools, credentials and network and its exit says how this machine fared, so only the envelope and the fields every row carries are held, and the exit code is not compared
+  exit: 1
+  release_exit: 1
 not_kept:
   completion: prints a shell script, not a document
   docs: prints the command reference as Markdown, not a document
-  doctor: its rows are this machine's tools, credentials and network, so its document differs from machine to machine
   pins: reads the checkout's ops/pins/fleet-pins.yaml and the goatnets it lists, and refuses --mock, so a fixture's declared/pins.yaml (as in the kept standup fixture) cannot stand in for it; this repository declares no deployment
   promote: reads the checkout's release records and ladder; there is no fixture for it yet
   release: reads git tags and the checkout's release records; a shallow CI clone differs from a full one, and there is no fixture for it yet

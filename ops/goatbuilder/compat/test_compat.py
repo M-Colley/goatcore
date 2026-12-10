@@ -739,6 +739,66 @@ class A4ExitCodesFrozenFrom10(unittest.TestCase):
         self.assertRegex(v, r"^\d+\.\d+\.\d+")
 
 
+class A4MachineDependent(unittest.TestCase):
+    """A document whose rows depend on the machine that runs it (`doctor`: this
+    machine's tools, credentials and network) is kept with `machine_dependent:`
+    and its reason. Its exit code is not compared, and in each list only the
+    fields every entry of the release's document carried are held, so a row that
+    passes here and fails there (and so lacks or gains `fix`) is no break. The
+    envelope and its version are held as for any document (README, "A document
+    that depends on the machine")."""
+
+    BASE = {
+        "schema": "goatbuilder.output/v1",
+        "verb": "doctor",
+        "ok": False,
+        "exit": 1,
+        "checks": [
+            {"name": "tool:git", "ok": True, "detail": "the source of record"},
+            {"name": "tool:crane", "ok": False, "detail": "crane is not on PATH", "fix": "install crane"},
+        ],
+    }
+
+    def test_an_entry_without_a_field_only_some_release_entries_had_passes(self):
+        new = copy.deepcopy(self.BASE)
+        new["checks"] = [{"name": "tool:crane", "ok": True, "detail": "the digest resolver"}]
+        new["ok"], new["exit"] = True, 0
+        self.assertEqual(compat.document_problems(self.BASE, new, machine_dependent=True), [])
+        self.assertTrue(compat.document_problems(self.BASE, new), "an ordinary kept document holds every field it carried")
+
+    def test_a_field_every_release_entry_had_is_still_held(self):
+        new = copy.deepcopy(self.BASE)
+        for c in new["checks"]:
+            del c["detail"]
+        p = compat.document_problems(self.BASE, new, machine_dependent=True)
+        self.assertEqual(p, ["checks[].detail: the field is gone"])
+
+    def test_the_envelope_and_its_version_are_held(self):
+        new = copy.deepcopy(self.BASE)
+        del new["checks"]
+        self.assertEqual(compat.document_problems(self.BASE, new, machine_dependent=True), ["checks: the field is gone"])
+        new = copy.deepcopy(self.BASE)
+        new["schema"] = "goatbuilder.output/v2"
+        self.assertTrue(compat.document_problems(self.BASE, new, machine_dependent=True))
+        new = copy.deepcopy(self.BASE)
+        new["checks"] = []
+        self.assertTrue(compat.document_problems(self.BASE, new, machine_dependent=True), "a list with entries must keep entries")
+
+    def test_its_exit_is_not_compared(self):
+        self.assertFalse(compat.exit_compared({"name": "doctor", "machine_dependent": "this machine's tools"}))
+        self.assertTrue(compat.exit_compared({"name": "status-dev"}))
+
+    def test_the_reason_must_be_words(self):
+        for reason in (" ", True, ["x"], 1):
+            self.assertTrue(compat.machine_dependent_problems({"name": "d", "machine_dependent": reason}), reason)
+        self.assertEqual(compat.machine_dependent_problems({"name": "d", "machine_dependent": "its rows are this machine's tools"}), [])
+        self.assertEqual(compat.machine_dependent_problems({"name": "d"}), [])
+
+    def test_every_kept_machine_dependent_document_names_its_reason(self):
+        for d in compat.Baseline(HERE).documents():
+            self.assertEqual(compat.machine_dependent_problems(d), [], d)
+
+
 class A4EveryVerbIsKept(unittest.TestCase):
     """Every verb of the last release has a kept -o json document, or says why not.
 
@@ -764,6 +824,14 @@ class A4EveryVerbIsKept(unittest.TestCase):
         kept = {compat.invocation_verb(d["args"], self.verbs()) for d in compat.Baseline(HERE).documents()}
         for v in ("deploy", "rollback", "plan", "standup", "teardown"):
             self.assertIn(v, kept)
+
+    def test_doctor_is_kept_as_machine_dependent(self):
+        """doctor's document is held as machine-dependent: its rows are this
+        machine's, so only the fields every row carries are held."""
+        docs = compat.Baseline(HERE).documents()
+        by = {compat.invocation_verb(d["args"], self.verbs()): d for d in docs}
+        self.assertIn("doctor", by)
+        self.assertTrue(by["doctor"].get("machine_dependent"))
 
     def test_an_invocation_on_a_scratch_copy_names_only_kept_fixtures(self):
         for d in compat.Baseline(HERE).documents():
