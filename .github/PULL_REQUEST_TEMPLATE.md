@@ -120,6 +120,18 @@ approvals. Confirm:
 - [ ] Not security-sensitive — single review is fine.
 - [ ] Security-sensitive — two approvals required, both reviewers acknowledged the change rationale.
 
+## Held on a person
+
+<!--
+If this PR may merge only after a person acts, name it on its own line, one
+line per hold. ops/scripts/daily-review.sh lists it with its age and asks
+after 24 hours; a hold on an ADR clears when the ADR is Accepted on main.
+  Held on: ADR <n> accepted
+  Held on: environment approval for <environment>
+  Held on: warrant widening for <what>
+Delete this section when nothing holds the merge.
+-->
+
 ## Notes for reviewers
 
 <!-- Anything specific you want eyes on — known unknowns, deferred follow-ups, areas you're unsure about. -->

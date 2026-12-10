@@ -126,4 +126,15 @@ else
   echo "PRS  (gh did not answer — gh pr list --author @me)"
 fi
 echo
+# --- 4. pull requests held on a person ----------------------------------------
+# A merge that waits on a decision (ADR acceptance), an environment approval
+# or a warrant is listed with its age; past 24 hours it is an ASK, printed
+# first with what to ask for. The holds a script can read are in held-prs.py.
+HELD_ARGS=""
+for r in $PR_REPOS; do HELD_ARGS="$HELD_ARGS --repo $r"; done
+# shellcheck disable=SC2086
+if ! python3 "$HERE/held-prs.py" $HELD_ARGS 2>/dev/null; then
+  echo "HELD ON A PERSON  (gh did not answer — ops/scripts/held-prs.py)"
+fi
+echo
 echo "evening: ops/scripts/closeout-check.sh, then the close-out's open-items table (this session / outside this session)"

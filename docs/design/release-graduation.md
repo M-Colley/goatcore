@@ -436,6 +436,16 @@ the script's name.
 review, the developer's tracks (`ops/work/work list`) and open PRs. `--json`
 gives a session the same document.
 
+Last it lists the pull requests held on a person (built:
+`ops/scripts/held-prs.py`, `--json` for a session). A pull request is held
+when its body has a line `Held on: <what>` (for example `Held on: ADR 1278
+accepted` or `Held on: environment approval for release`) or the sentence
+`Merge after ADR <n> is accepted`, or when a job on its head waits for an
+environment approval. Each hold shows its age, from the pull request's opening
+or the job's start. Past 24 hours it is an ASK, printed first with what to ask
+for. A hold that names an ADR clears itself once that ADR's Status on
+`origin/main` (the script fetches it first) is Accepted; the review then tells the author to remove the line.
+
 **The ceremony.** Every developer, every working day:
 
 1. **Morning.** Run `ops/scripts/daily-review.sh --ack "<name>"`. Act on ACT
