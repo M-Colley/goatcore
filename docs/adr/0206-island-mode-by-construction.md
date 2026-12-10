@@ -57,6 +57,10 @@ Specific consequences across the stack:
 - **Management plane.** Every site has its own complete copy
   ([`0204`](0204-multi-site-active-active.md)). New peer
   enrollment, ACL changes, key rotations work in isolation.
+  *Note, 2026-12-10:* this bullet states the design goal. What a
+  cut-off site can change today, and how each write class is opened
+  to it, is stated in [ADR 1165](1165-island-mode-multi-writer-every-site-admits.md)
+  and [`island-mode-multi-writer.md`](../design/island-mode-multi-writer.md).
 - **Database.** PostgreSQL Spock multi-master
   ([`0801`](0801-postgresql-spock-multi-master.md)) — each
   site writes locally; conflicts resolve on reconnection.
