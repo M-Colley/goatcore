@@ -10,6 +10,115 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.10 — 2026-12-09
+
+### For someone deploying
+
+#### Added: goatnet_name, so the admin-write guard groups hosts by goatnet
+
+A goatnet can declare `goatnet_name` in its group_vars, beside `goatnet_hub_site`. The admin-write guard (`ops/ansible/tasks/assert-admin-write-host.yml`) then compares `island_write_classes`, site names and the hub among the hosts that carry that name. Two named goatnets in one inventory can both open island write classes; a host of a named goatnet that names a different hub is refused whether or not it carries a class; and a hub named by hosts of two goatnets is refused once a class is open there. Hosts with no `goatnet_name` are grouped by the hub they name, as before. `host-net-publish` reports under `goatnet_name` unless `host_net_goatnet` is set. (#3054)
+
+#### Fixed: one goatnet opening island write classes no longer refuses other goatnets' plays
+
+The admin-write guard (`ops/ansible/tasks/assert-admin-write-host.yml`) compares `island_write_classes` and site names among the hosts that name the same hub (`goatnet_hub_site`), not across the whole inventory. An inventory that holds several goatnets can open classes at one of them while the others stay single-homed. A host that carries the classes and names a different hub is still refused. (#2915)
+
+#### Fixed: retire never retires our next CA, and switch --back undoes a switch --and-retire whole
+
+`goatbuilder federate rotate <partner> ca retire` now retires the CA it replaces and never the next CA, whichever CA our package names, so our current CA is never one the CA rotation record lists as retired. `rotate <partner> ca switch --back` now clears the record's `retire`: the next switch is a plain one unless it is given `--and-retire`, its retire runs phases 3 to 14, and preflight names our next CA again while the rotation is switched back. retire after a `switch --and-retire` runs no phase, and is now refused (GB-318) until that switch's phase 6 has passed since its record, as well as its phase 14; its report says that this run ran no phase and that those phases passed (#2974).
+
+#### Changed: the console intake form's default handset limit is 0
+
+The console's onboarding intake form asks "Phones or tablets" with 0 as the default and fills in 0 when the question is not answered, so a person onboarded through the console gets no handset key unless one is asked for, as with `goat admin onboard`. Both copies of the operator manifest schema state that default. (#2851)
+
+#### Added: doctor and image read a Raspberry Pi set up by the Ubuntu 26.04 steps
+
+`goatbuilder doctor --target --live` and `goatbuilder image` read a Pi whose initramfs dracut built, whose boot files are piboot-try's two copies, whose root is named by `rd.luks.name`, and whose YubiKey is enrolled as a FIDO2 token. On a dracut initramfs a keyscript on the root's crypttab line is a fault, and a FIDO2 token needs a recovery keyslot beside it. The 24.04 path with initramfs-tools reads as before (#2985).
+
+#### Added: the FIPS data router can take SecP256r1MLKEM768 as its only key exchange, off by default
+
+`goat_zenoh_kx_pq_only` (role goat-zenoh) and `goat_zenoh_edge_kx_pq_only` (role goat-zenoh-edge), both `false`, set `GOAT_ZENOH_KX_PQ_ONLY` for the FIPS router image. With the defaults a deploy renders the same files as before and restarts no router. When true, the core role requires `goat_zenoh_fips_variant`, and both roles fail the play unless the running router reports SecP256r1MLKEM768-only key exchange, so an older image pin is refused. A switched-on router refuses a client or partner router that does not offer SecP256r1MLKEM768: turn it on only after every one that reaches it does (ADR 1305 decision 5, step 3) (#2890).
+
+#### Changed: a site other than the hub's first peer joins only after the hub admits it
+
+The hub's operator runs `goatbuilder admit-site <env> --site <node> --reason '<why>' --expires <time with its offset> --ack <name>`, which writes an `admit_site` directive at the hub through `ops/ansible/admit-site.yml`. Before either side of a join creates a Spock subscription, the join check reads the hub's authorization for the joining site; a site not admitted is refused with GB-646, which prints the hub's command, and `join-node` phase 0 makes the same check before anything changes. A severed site rejoins only after a `restore_site`. The hub's first join passes unchecked, and `join-node` phase 13 installs the hub-directive applier at the founder after its mirror (ADR 1205 D9, ADR 1309) (#2894).
+
+#### Fixed: join-node --help lists every machine class
+
+`goatbuilder join-node --help` named five machine classes under `--class`. It now names every
+type this build carries, read from the same type files join-node reads, and says that a
+checkout's own type files and a private overlay's are read too.
+
+#### Added: `join-node --class phone-peer` plans a phone that is a mesh peer, not a replication member
+
+A new machine type, `phone-peer` (`ops/goatbuilder/targets/phone-peer.yaml`),
+is the Linux VM on an Android phone as a node at a site with its own Zenoh
+router and node exporter, and no Postgres, Spock slot, NetBird management or
+signal, Kratos, Hydra or admission audit. `goatbuilder join-node <env> --site
+<site> --node <node> --class phone-peer --via usb --dry-run` plans it: phase 1
+reaches the phone over USB and phase 2 prepares and checks its VM, as for
+`--class phone`; phase 13 runs only the node's router and exporter, in the
+group `<site>_phone_peer_hosts`. The type declares no NetBird group yet, so a
+run is refused at its first phase (GB-430) until it does. `--class phone` is
+unchanged and is still the full core joiner. Design:
+`docs/design/phone-peer-profile.md` (#2873).
+
+#### Fixed: phase 12 refuses a router host whose reload script predates --check, with GB-640
+
+A portal deploy on a site whose router role is older than the portal role used
+to wait out the whole load budget and stop with GB-576, because the installed
+slot-fragment reload script has no `--check`. The portal role now checks the
+script first and refuses with GB-640, which names the fix: deploy the router,
+phase 9 (`goatbuilder standup <goatnet> --site <site> --from 9 --to 9`), then
+resume with `--from 12`.
+
+#### Fixed: a key rotation started in the same second as the last one gets its own id
+
+`goatbuilder federate rotate <partner> carrier`, `transport`, `ipsec-leaf`, `ipsec-ca` and `signing` named each rotation by the UTC time to the second. A second rotation of the same key started in that second took the first one's id. The roles set a key aside once per id, so it set nothing aside, made no new key and still reported the rotation done; for IPsec, the repeated id also blocked every later rotation with GB-298. Rotation ids now carry the time to the nanosecond, such as `carrier-20261208T234343123456789Z`, and an IPsec or signing id already in use takes a `-2` suffix. The stages of `rotate <partner> ca` (announce, switch, switch --and-retire, retire, gap, switch --back) get new ids the same way, so a stage started in the same second as the last one still gives phase 3 a new `rotation.json`. Rotations already under way keep the id they recorded (#2955).
+
+#### Fixed: a pin move on a data router that is not the portal's host deploys again
+
+In per-uuid-slot-pool mode, `goatbuilder deploy --component zenoh-router` on a router with no portal beside it (an A/B pair's router B, or a site router) stopped at the "fragment is missing" guard even when no slot named a certificate. Such a router whose slots are all unassigned now renders them unassigned again; `goatbuilder deploy`, its play rollback, the release deploy and `ops/scripts/deploy-component.sh` ask for that on every run of `zenoh-deploy.yml`. A slot that names a certificate is still refused there (#2995).
+
+### For someone contributing
+
+#### Added: a model-based property test of the CA rotation record
+
+`federate/ca_stages.rs` gains a proptest that runs random sequences of `rotate <partner> ca` stages (announce, switch, switch --and-retire, switch --back, retire, gap, distrust) with random inputs, phase 14 passing and record writes killed part way, through the stages' real preconditions, the read-back check, `ca_rotation::write` and `read`, and checks the record against a reference model after every step: the stage moves only along the designed edges, a retired CA of ours never becomes current or next again, `compromised` and the partner's distrusted CAs only grow, a resumed stage keeps its id, and a killed write leaves the previous record. Each stage's record change moves, unchanged, into one pure function, `next_record`, which the stages call. A failing case's seed is committed in `proptest-regressions/federate/ca_stages.txt` (#2977).
+
+#### Added: a model-based property test of the federation run journal
+
+`federate/state.rs` gains a proptest that runs random sequences of the run journal's operations against a reference model and checks after every step that a resumed run skips a phase only when its last record passed with the same digests, that a killed write leaves the previous journal readable, and the journal's other invariants. A failing case's seed is committed to the test's `proptest-regressions` file when one is found. The resume rule moves into `State::passed_unchanged`, which `federate/run.rs` calls. proptest is a new dev-dependency (#2950).
+
+#### Added: a model-based property test of the federation key rotation records
+
+`federate/rotation.rs` gains a proptest that runs random sequences of IPsec, carrier and transport rotation starts, retire steps and phases passing against a reference model, and checks the rotation records in the working folder after every step: the IPsec ledger, the record of the rotation under way, the kept carrier and transport ids, and that every new rotation id is unused. A failing case's seed is committed in `proptest-regressions/federate/rotation.txt` (#2956).
+
+#### Added: fuzz targets for goatbuilder's readers, through a library target
+
+goatbuilder has a library target, and `crates/goatbuilder/fuzz` fuzzes the release file pin reader (#2997), the fleet pin table reader (#3012) and the Ansible INI inventory readers (#3022) through it (ADR 1314, `docs/design/fuzzing-and-property-tests.md`). A teardown layer's test proves its stops ran side by side by having them meet, not by timing them (#3005).
+
+#### Changed: the partition drill runs on a standing goatnet without the lab administrator
+
+`ops/e2e/partition-drill.py run` and `teardown` take the six seed arguments together or not at all. Given none, as on a goatnet the VM harness did not build, teardown runs no tool and records `not needed`, so a drill whose steps all pass exits 0. Given only some, both commands refuse before writing a record. (#2911)
+
+#### Fixed: rc.sh's dry run on an assembled tree prints the commands goatbuilder release prints
+
+On goatcore plus an overlay, `rc.sh --dry-run` and `goatbuilder release --dry-run` now print the same steps, so `ops/goatbuilder/parity-release.sh` passes there; it takes quotes out of `DRY:` lines on both sides (#2893).
+
+#### Changed: release, fastlane and doctor reach the forge through one interface
+
+`goatbuilder release`, `goatbuilder fastlane` and `goatbuilder doctor` now reach
+the code-hosting service through `forge::Forge` (`crates/goatbuilder/src/forge.rs`,
+ADR 1308). `github` is its only value and makes the same `gh` and
+`ops/scripts/pr-land.sh` calls as before, so nothing changes for a checkout
+that declares no forge. `repo.forge` in `goatbuilder.yaml` chooses the value;
+any value other than `github` is refused with GB-650 before anything is read
+or changed, and `doctor` shows it as its `forge` row (#2913).
+
+### To be removed
+
+Nothing.
+
 ## 0.18.9 — 2026-12-08
 
 ### For someone deploying
