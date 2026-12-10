@@ -79,7 +79,7 @@ libc = "0.2"
 
 [dev-dependencies]
 # Self-signed test cert generation for the listener integration test.
-rcgen = "0.13"
+rcgen = "0.14"
 # tokio's test-util feature enables `tokio::time::pause` / `advance` for
 # the keepalive task's interval-based unit tests. Re-importing tokio here
 # with `test-util` extends the feature set used in test builds.
