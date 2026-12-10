@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** No part of this document is in code. It designs the drill of decision D7 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md), which is Proposed; building waits for that ADR to be accepted and for `goatbuilder extract` and `goatbuilder import` |
+| Status | **Designed, not built.** No part of this document is in code. It designs the drill of decision D7 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. Building waits for `goatbuilder import`. An eviction run of the drill (ADR 1319) is designed, not built, and not yet written here |
 | Gate | Not a gate row. Listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md): the phoenix row (ADR 1237) and, in the same run, the sever-and-restore row (ADR 1205 D4 and D12) |
 | Companions | `phoenix-site-extract.md` (slice 1, pull request #2900), `phoenix-provenance.md` (slice 2, #2908), `phoenix-import.md` (slice 3, #2914); the partition drill of gate row I5 (`ops/e2e/partition-drill.py`), whose shape this drill follows |
 | Audience | Whoever builds the drill, whoever runs it, and the reviewer of its record |
@@ -84,4 +84,4 @@ a later run of the same tool, once this one passes.
 | 2 | Provenance (`phoenix-provenance.md`) | design | written |
 | 3 | The import (`phoenix-import.md`) | design | written |
 | 4 | This document | design | written |
-| 5 | `goatbuilder extract`, the provenance records, `goatbuilder import`, then `ops/e2e/phoenix-drill.py` | code | waits for ADR 1237 to be accepted |
+| 5 | `goatbuilder extract`, the provenance records, `goatbuilder import`, then `ops/e2e/phoenix-drill.py` | code | `goatbuilder extract` built in part; the provenance records, `goatbuilder import` and `ops/e2e/phoenix-drill.py` not built |

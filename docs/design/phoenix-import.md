@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** No part of this document is in code. It designs decisions D3, D4 and D8 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md), which is Proposed; building waits for that ADR to be accepted |
+| Status | **Designed, not built.** No part of this document is in code. It designs decisions D3, D4 and D8 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. The parts ADR 1319 adds here (the two rebuild modes, the eviction re-issue, re-enrolment intents and recovery codes, the root-of-trust and data-only checks, and the review page that replaces the per-element approvals of §7) are designed, not built, and are not yet written into this document |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
 | Companions | `phoenix-site-extract.md` (slice 1, pull request #2900: the extract the import reads); `phoenix-provenance.md` (slice 2, pull request #2908: the provenance records the indicators read); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) |
 | Audience | Whoever builds `goatbuilder import`, the approvers named in `goatnet_rebuild_approvers`, and the reviewer of the sever-and-restore drill |
@@ -197,7 +197,7 @@ again, as ADR 1237 lets it. Each other site then joins and imports as in §2, wi
 
 | Item | State |
 |---|---|
-| `goatbuilder import` with `--hold`, `--element`, `--approve`, `--evidence`, `--offline` | designed here; code waits for ADR 1237 |
+| `goatbuilder import` with `--hold`, `--element`, `--approve`, `--evidence`, `--offline` | designed here, not built |
 | `goatnet_rebuild_approvers` in each goatnet's configuration | designed (slice 1 §6, here §3); not in any goatnet |
 | The ledger kinds `kratos.identity.rebuild_hold` and `netbird.rebuild_hold`, their guards and re-apply, and the import's hold group beside ADR 1089's probation group | designed here (§2); not built |
 | A registry step that advances a slot's generation without minting a leaf | designed here (§2); not built |
@@ -213,4 +213,4 @@ again, as ADR 1237 lets it. Each other site then joins and imports as in §2, wi
 | 2 | Provenance (`phoenix-provenance.md`) | design | written |
 | 3 | This document | design | written |
 | 4 | The drill of ADR 1237 D7 on gate row I5's two-site goatnet | design | not written |
-| 5 | `goatbuilder extract`, the provenance records, `goatbuilder import` | code | waits for ADR 1237 to be accepted |
+| 5 | `goatbuilder extract`, the provenance records, `goatbuilder import` | code | `goatbuilder extract` built in part; the provenance records and `goatbuilder import` not built |
