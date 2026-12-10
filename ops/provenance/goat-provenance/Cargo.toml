@@ -26,5 +26,5 @@ x509-parser = { version = "0.16", features = ["verify"] }
 zenoh = { version = "=1.10.2", default-features = false, features = ["transport_tls", "transport_tcp"] }
 
 [dev-dependencies]
-rcgen = "0.13"
+rcgen = "0.14"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

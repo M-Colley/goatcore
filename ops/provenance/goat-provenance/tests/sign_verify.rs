@@ -13,6 +13,7 @@ const TS: &str = "2026-11-19T10:00:00.123456789Z";
 
 struct Ca {
     cert: rcgen::Certificate,
+    params: CertificateParams,
     key: KeyPair,
 }
 
@@ -23,7 +24,11 @@ fn ca() -> Ca {
         .push(DnType::CommonName, "zagros test CA");
     p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
     let cert = p.self_signed(&key).unwrap();
-    Ca { cert, key }
+    Ca {
+        cert,
+        params: p,
+        key,
+    }
 }
 
 fn leaf(ca: &Ca, cn: &str) -> (String, String) {
@@ -32,7 +37,9 @@ fn leaf(ca: &Ca, cn: &str) -> (String, String) {
     p.distinguished_name.push(DnType::CommonName, cn);
     p.not_before = rcgen::date_time_ymd(2025, 1, 1);
     p.not_after = rcgen::date_time_ymd(2030, 1, 1);
-    let cert = p.signed_by(&key, &ca.cert, &ca.key).unwrap();
+    let cert = p
+        .signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+        .unwrap();
     (cert.pem(), key.serialize_pem())
 }
 
