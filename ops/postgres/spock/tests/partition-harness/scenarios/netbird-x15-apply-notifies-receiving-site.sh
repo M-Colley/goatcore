@@ -29,6 +29,11 @@ write_b() {
   heard > "$SCRATCH/heard-own"
 }
 
+# With HARNESS_FAULT=kill at B, B's database is killed and started again
+# before the heal, and the LISTEN session above ends with it: listen again on
+# the restarted database, before the heal applies A's peer.
+after_kill() { if [[ "$1" == b ]]; then listen_start b; fi; }
+
 check() {
   expect_eq "b: its own write notifies nothing" "$(cat "$SCRATCH/heard-own")" 0
   local n=0

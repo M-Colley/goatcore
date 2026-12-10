@@ -17,6 +17,14 @@
 #   seed        optional, at A before the cut, replicated to B
 #   write_a     at A while cut off
 #   write_b     at B while cut off
+#   after_kill  optional, with HARNESS_FAULT=kill: after the killed site's
+#               database is started again, before the heal; given the site.
+#               The kill ends every process the scenario ran in that container
+#               (docker exec sessions, so a LISTEN) and every database session
+#               with its session state (temporary tables, session settings,
+#               advisory locks); committed rows stay. A scenario that holds any
+#               of these into the killed site opens them again here. Called
+#               only when the scenario defines it
 #   after_heal  optional, the hub (A) after heal
 #               then one run of spock-hub-directives.sh at each site, as its
 #               timer does, with the owner's re-assert on
@@ -809,7 +817,10 @@ run_scenario() { # run_scenario <file>
     if [[ "$MODE" == delay ]]; then rd_delay "$DELAY" "${DBS[@]}"; t0=$(date +%s); else ts_cut "${DBS[@]}"; fi
     if declare -F write_a >/dev/null; then write_a; fi
     if declare -F write_b >/dev/null; then write_b; fi
-    if [[ "$FAULT" == kill ]]; then fault_kill "$FAULT_SITE"; fi
+    if [[ "$FAULT" == kill ]]; then
+      fault_kill "$FAULT_SITE"
+      if declare -F after_kill >/dev/null; then after_kill "$FAULT_SITE"; fi
+    fi
     if [[ "$MODE" == delay ]]; then
       took=$(( $(date +%s) - t0 ))
       if (( took >= DELAY )); then
