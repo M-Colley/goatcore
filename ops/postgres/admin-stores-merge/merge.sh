@@ -89,12 +89,14 @@ restore_held() { # restore a limit an earlier, interrupted run left at 0
 # (format('%s', row): the row type's output, the text a cast would give) in a
 # stable order. Equal fingerprints mean equal content.
 fingerprint() { # fingerprint <db> <schema>
-  local tables t out=""
+  local tables t sum out=""
   tables=$(q "$1" "SELECT c.relname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace
                    WHERE n.nspname = '$2' AND c.relkind IN ('r','p') ORDER BY 1") || return 1
   for t in $tables; do
-    out+="$t $(q "$1" "SELECT count(*) || ' ' || coalesce(md5(string_agg(format('%s', x), E'\n' ORDER BY format('%s', x))), '-')
-                       FROM \"$2\".\"$t\" x") || return 1"$'\n'
+    # A table that cannot be read fails the fingerprint, so it never compares equal.
+    sum=$(q "$1" "SELECT count(*) || ' ' || coalesce(md5(string_agg(format('%s', x), E'\n' ORDER BY format('%s', x))), '-')
+                  FROM \"$2\".\"$t\" x") || return 1
+    out+="$t $sum"$'\n'
   done
   printf '%s' "$out"
 }

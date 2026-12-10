@@ -14,7 +14,8 @@
 #   5  a failed earlier run's staging and scratch are dropped and the merge completes
 #   5c-g objects owned by a login role refused before any row is read; no-login owner accepted
 #   S2 connection limit held and restored; K a killed run's held limit restored by the next run; S4 login-controlled owners; S5 other schemas and large objects;
-#   I  the store role's installer schema; T  triggers and rules by owner; V  verify-only and print-fingerprint
+#   I  the store role's installer schema; T  triggers and rules by owner; V  verify-only and print-fingerprint;
+#   Ve a table whose read fails fails the fingerprint; Vf each fingerprint line is <table> <rows> <md5>
 #   6  missing source: exit 2
 #   7  bad identifier: exit 2
 #   8  rollback: dropping the schema leaves the source intact and a re-run restores it
@@ -182,6 +183,14 @@ q postgres "CREATE DATABASE vnone" >/dev/null && q vnone "CREATE TABLE t (id int
 expect "Vc verify-only with no such schema -> exit 6" 6 "$MERGE" vnone vnone --verify-only
 fp1=$("$MERGE" trg trg --print-fingerprint 2>/dev/null); fp2=$("$MERGE" trg trg --print-fingerprint 2>/dev/null)
 [[ -n "$fp1" && "$fp1" == "$fp2" ]] && ok "Vd print-fingerprint is stable" || bad "Vd fingerprint unstable or empty"
+# Ve  fingerprint() alone, with a q whose per-table read fails: the function fails, not the line
+( eval "$(sed -n '/^fingerprint() {/,/^}/p' "$MERGE")"
+  # shellcheck disable=SC2317,SC2329  # called by the eval'd fingerprint()
+  q() { case "$2" in *pg_class*) echo t1 ;; *) return 1 ;; esac; }
+  fingerprint db public >/dev/null ) && bad "Ve a failed table read still gave a fingerprint" || ok "Ve a failed table read fails the fingerprint"
+# Vf  each line is the table, its row count and the md5 of its rows (or - when empty), nothing else
+bad_lines=$(printf '%s\n' "$fp1" | grep -Ev '^[A-Za-z_][A-Za-z0-9_]* [0-9]+ ([0-9a-f]{32}|-)$' || true)
+[[ -z "$bad_lines" ]] && ok "Vf each fingerprint line is <table> <rows> <md5>" || bad "Vf fingerprint lines: $bad_lines"
 
 # 6, 7
 expect "6 missing source -> exit 2" 2 "$MERGE" no_such_db no_such_db
