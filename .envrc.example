@@ -564,6 +564,9 @@ export ADR_STATUS_BASELINE=""
 # ops/ci/check-federated-trust-retirement.sh
 export AFTER=""
 
+# ops/ansible/roles/spire/templates/spire-trust-sync.sh.j2
+export AGENTS=""
+
 # ops/ci/check-no-agent-references.sh
 export AGENT_REF_RANGE_BASE=""
 
@@ -992,6 +995,9 @@ export ENROLWATCH_THRESHOLD=""
 
 # ops/ansible/roles/enrolment-watch/files/enrolment-watch.sh
 export ENROLWATCH_WINDOW=""
+
+# ops/ansible/roles/spire/templates/spire-trust-sync.sh.j2
+export ENTRIES=""
 
 # ops/scripts/forgejo-mint-pubsub-bot.sh
 export ENVRC=""

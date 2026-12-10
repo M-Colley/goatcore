@@ -312,6 +312,9 @@ jobs:
       - name: Peering SPIRE bundle import keeps a newer bundle the server holds (stand-in docker)
         run: bash ops/ansible/roles/goat-peering-spire/tests/test-bundle-import.sh
 
+      - name: SPIRE trust-sync agent rescue asks the server before it mints a token (stand-in docker)
+        run: bash ops/ansible/roles/spire/tests/trust-sync-rescue-test.sh
+
       - name: Spock mesh expected-subscriptions textfiles from the declared peers (localhost only)
         run: bash ops/ansible/roles/spock-mesh-peering/tests/test-expected-metrics.sh
 

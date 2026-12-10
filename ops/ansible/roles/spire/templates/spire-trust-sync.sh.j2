@@ -386,21 +386,41 @@ if [ "$AGENT_RESCUE_ENABLED" = "1" ] \
    && docker ps -a --format '{{.Names}}\t{{.Status}}' | grep -E '^spire-agent\s+Restarting' >/dev/null \
    && docker logs spire-agent --tail 10 2>&1 | grep -q 'join token does not exist'; then
 {% endraw %}
-  if dry; then
+  # A banned agent removes its own SVID and restarts with this same error. Each
+  # token is minted for spiffe://$TRUST_DOMAIN/$AGENT_NODE_PATH, so each agent
+  # this node attested is the parent of an entry for that ID: no token while
+  # the server has banned one of them, or while its records cannot be read.
+  banned="$(
+    entries="$(docker exec spire-server "$SPIRE_BIN/spire-server" entry show \
+      -spiffeID "spiffe://$TRUST_DOMAIN/$AGENT_NODE_PATH" -output json)" || exit 1
+    agents="$(docker exec spire-server "$SPIRE_BIN/spire-server" agent list -output json)" || exit 1
+    ENTRIES="$entries" AGENTS="$agents" python3 -c '
+import json, os
+ident = lambda i: "spiffe://%s%s" % (i["trust_domain"], i["path"])
+node = {ident(e["parent_id"]) for e in json.loads(os.environ["ENTRIES"]).get("entries") or []}
+print(" ".join(sorted(ident(a["id"]) for a in json.loads(os.environ["AGENTS"]).get("agents") or []
+                      if a.get("banned") and ident(a["id"]) in node)))'
+  )" || banned="unknown"
+  if [ "$banned" = "unknown" ]; then
+    log "WARNING: agent is join-token-dead, but the server's agent records could not be read; no token minted"
+  elif [ -n "$banned" ]; then
+    log "agent is join-token-dead and the server has banned this node's agent ($banned); no token minted"
+  elif dry; then
     log "would mint a fresh join token and recreate spire-agent"
     log "done (dry run; nothing was changed)"
     exit 0
-  fi
-  log "agent is join-token-dead; minting fresh token + recreating agent"
-  token="$(docker exec spire-server "$SPIRE_BIN/spire-server" token generate \
-    -spiffeID "spiffe://$TRUST_DOMAIN/$AGENT_NODE_PATH" | sed -n 's/^Token: *//p')"
-  if [ -n "$token" ]; then
-    sed -i "s/^SPIRE_JOIN_TOKEN=.*/SPIRE_JOIN_TOKEN=${token}/" "$COMPOSE_DIR/.env.spire"
-    (cd "$COMPOSE_DIR" && docker compose --env-file .env --env-file .env.spire \
-      -f docker-compose.yml -f docker-compose.spire.yml -f docker-compose.spire-bundle.yml up -d --force-recreate spire-agent)
-    log "agent recreated with fresh join token"
   else
-    log "WARNING: token generation produced no token; agent left as-is"
+    log "agent is join-token-dead; minting fresh token + recreating agent"
+    token="$(docker exec spire-server "$SPIRE_BIN/spire-server" token generate \
+      -spiffeID "spiffe://$TRUST_DOMAIN/$AGENT_NODE_PATH" | sed -n 's/^Token: *//p')"
+    if [ -n "$token" ]; then
+      sed -i "s/^SPIRE_JOIN_TOKEN=.*/SPIRE_JOIN_TOKEN=${token}/" "$COMPOSE_DIR/.env.spire"
+      (cd "$COMPOSE_DIR" && docker compose --env-file .env --env-file .env.spire \
+        -f docker-compose.yml -f docker-compose.spire.yml -f docker-compose.spire-bundle.yml up -d --force-recreate spire-agent)
+      log "agent recreated with fresh join token"
+    else
+      log "WARNING: token generation produced no token; agent left as-is"
+    fi
   fi
 fi
 
