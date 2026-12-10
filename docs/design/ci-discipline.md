@@ -349,7 +349,7 @@ The list is shrink-only. Wiring a listed file makes its line stale, and the chec
 
 ## python-tests in shards
 
-**Status:** built, not yet required. `ci.yml` job `python-tests-shards` runs the same tests as `python-tests` in three jobs, `python-tests (shard 1 of 3)` to `(shard 3 of 3)`, beside the single job. It is not a need of `ci-result`, so it decides nothing yet: it runs beside `python-tests` for a day of real runs to compare times, then a later change makes it the job `ci-result` needs and removes `python-tests`.
+**Status:** built, required through `ci-result`. `ci.yml` job `python-tests-shards` runs the same tests as `python-tests` in three jobs, `python-tests (shard 1 of 3)` to `(shard 3 of 3)`, beside the single job. Both are needs of `ci-result`: a failing shard fails the matrix job and with it `ci-result`, in a merge group as on a pull request, and `fail-fast` cancels the run at the first failed shard. A later change removes `python-tests`.
 
 Each shard collects the whole suite (`pytest --collect-only`, about 4 s) and runs only its own test files: `ops/ci/pytest-shard.py` deals whole files, largest first by test count, to the shard holding the fewest tests so far, so a file's fixtures run once and every collected file is in exactly one shard (`tests/test_pytest_shard.py`). Each shard runs its files with `pytest -n auto`. The CA mint step runs in shard 1 and the two far-end files, which must not share a host with other tests, in shard 2, each once.
 

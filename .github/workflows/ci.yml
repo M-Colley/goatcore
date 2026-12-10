@@ -538,6 +538,10 @@ jobs:
           python3 ops/ci/check-joiner-roles-follow-distribution.py
       - name: The merge-queue fail-fast watches exactly ci-result's needs
         run: python3 ops/ci/ci-fail-fast.py --self-test
+      - name: Every ci.yml job is a need of ci-result, or named with its reason
+        run: |
+          python3 ops/ci/check-ci-result-needs.py --self-test
+          python3 ops/ci/check-ci-result-needs.py
       - name: Container memory limits are variables with defaults
         run: |
           bash ops/ci/check-compose-memory-is-variable.sh --self-test
@@ -691,9 +695,9 @@ jobs:
           # handed out, where other workers' sockets can sit (Address already in use).
           python3 -m pytest -q tests/test_vm_tap_farend_base.py tests/test_vm_tap_farend.py 2>&1 | tail -20
 
-  # python-tests in three shards, beside python-tests and not required (no
-  # ci-result need): it runs for a day beside the single job to compare times,
-  # then replaces it (docs/design/ci-discipline.md, "python-tests in shards").
+  # python-tests in three shards, beside python-tests: a need of ci-result, so a
+  # failing shard fails ci-result as a failing python-tests does. A later change
+  # removes the single job (docs/design/ci-discipline.md, "python-tests in shards").
   python-tests-shards:
     needs: changes
     strategy:
@@ -1227,7 +1231,7 @@ jobs:
 
   ci-result:
     if: always()
-    needs: [changes, rust-build, rust-test, go, python-and-ansible, rpi-dracut-tang, python-tests, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards, goat-zenoh-portal-test]
+    needs: [changes, rust-build, rust-test, go, python-and-ansible, rpi-dracut-tang, python-tests, python-tests-shards, federation-standup-python, peering-forwarder, peering-host-firewall, bats-bash32, go-vuln, zenoh-tls-link-lockfiles, no-identifiers, ops-ci-guards, goat-zenoh-portal-test]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:

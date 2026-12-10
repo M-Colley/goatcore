@@ -24,6 +24,7 @@ import shutil
 import ssl
 import subprocess
 import threading
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -169,9 +170,15 @@ def server(tls_cert, monkeypatch):
     ctx.load_cert_chain(str(crt), str(key))
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     monkeypatch.setenv("SSL_CERT_FILE", str(crt))
+    # urllib builds its process-wide opener, and with it the TLS trust store, on the
+    # first urlopen in the process. Under pytest-xdist an earlier test in the same
+    # worker may have built it before SSL_CERT_FILE named this certificate; drop it
+    # so the directory's requests trust the test server, and drop ours afterwards.
+    urllib.request.install_opener(None)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"https://127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()
+    urllib.request.install_opener(None)
 
 
 def refused(path):
