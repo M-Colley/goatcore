@@ -22,16 +22,29 @@
 #     CA:TRUE) whose URI SANs are exactly `spiffe://<trust domain>`, as SPIRE's
 #     CA certificates are. Nothing else from the read reaches `bundle set`.
 #
-# A sibling rebuilt under the same trust domain has a new CA that the held
-# bundle does not chain, and its refresh fails: remove the old bundle on this
-# server (`spire-server bundle delete -id spiffe://<trust domain>`) and deploy
-# again, which bootstraps the new one.
+# A sibling rebuilt under the same trust domain (ADR 1319 decision 3: an
+# eviction rebuild starts the site's SPIRE server with a new CA) has a CA that
+# the held bundle does not chain, so the refresh fails. Name its trust domain in
+# `spire_federation_rebuilt_siblings` and deploy SPIRE at every site: a server
+# that holds a bundle for a named trust domain reads the sibling's bundle as for
+# a bootstrap, with the same checks, and when that bundle shares no certificate
+# with the one held, `bundle set` replaces the held one with it, so the old CA is
+# trusted no more. A named sibling whose bundle still shares a certificate is
+# left to the refresh. A name this server does not federate with is ignored, so
+# one list in group_vars/all serves every site. Remove the name once every site
+# has deployed: while it is listed, each deploy reads that sibling's server.
 
 - name: spire | the sibling sites bootstrapped from their own servers
   ansible.builtin.set_fact:
     spire_federation_siblings: >-
       {{ ((spire_federates_with | default([])) if (spire_federation_enabled | default(false) | bool) else [])
          | selectattr('bootstrap_from', 'defined') | list }}
+
+- name: spire | the sibling trust domains declared rebuilt
+  ansible.builtin.set_fact:
+    spire_federation_rebuilt_tds: >-
+      {{ (spire_federation_rebuilt_siblings | default([], true))
+         | map('string') | map('regex_replace', '^spiffe://', '') | list }}
 
 - name: spire | each sibling's bundle comes from an inventory host
   ansible.builtin.assert:
@@ -87,7 +100,9 @@
   loop: "{{ spire_sibling_bundle_held.results }}"
   loop_control:
     label: "{{ item.item.trust_domain }} on {{ item.item.bootstrap_from }}"
-  when: item.rc != 0
+  when: >-
+    item.rc != 0
+    or (item.item.trust_domain | regex_replace('^spiffe://', '')) in spire_federation_rebuilt_tds
 
 - name: spire | refuse a host whose SPIRE server runs another trust domain
   ansible.builtin.assert:
@@ -105,7 +120,7 @@
   loop_control:
     label: "{{ item.item.item.trust_domain }}"
 
-- name: spire | read each missing sibling's public bundle on its own server
+- name: spire | read each missing or rebuilt sibling's public bundle on its own server
   ansible.builtin.command:
     argv:
       - docker
@@ -122,7 +137,9 @@
   loop: "{{ spire_sibling_bundle_held.results }}"
   loop_control:
     label: "{{ item.item.trust_domain }} from {{ item.item.bootstrap_from }}"
-  when: item.rc != 0
+  when: >-
+    item.rc != 0
+    or (item.item.trust_domain | regex_replace('^spiffe://', '')) in spire_federation_rebuilt_tds
 
 - name: spire | keep only the read bundle's certificates that are CAs of the sibling's trust domain
   # Prints the checked certificates, nothing else, and fails when any PEM block
@@ -159,7 +176,7 @@
   loop_control:
     label: "{{ item.item.item.trust_domain }}"
 
-- name: spire | set each missing sibling's bundle (one-time bootstrap), from the checked certificates only
+- name: spire | set each missing sibling's bundle, or replace a rebuilt sibling's, from the checked certificates only
   ansible.builtin.command:
     argv:
       - docker
@@ -174,7 +191,21 @@
       - -id
       - "spiffe://{{ item.item.item.item.trust_domain | regex_replace('^spiffe://', '') }}"
     stdin: "{{ item.stdout }}"
+  vars:
+    spire_cert_re: '-----BEGIN CERTIFICATE-----[^-]+-----END CERTIFICATE-----'
+    spire_sibling_held_certs: >-
+      {{ (item.item.item.stdout if item.item.item.rc == 0 else '')
+         | regex_findall(spire_cert_re) | map('regex_replace', '\\s', '') | list }}
+    spire_sibling_read_certs: >-
+      {{ item.stdout | regex_findall(spire_cert_re) | map('regex_replace', '\\s', '') | list }}
   changed_when: true
   loop: "{{ spire_sibling_bundle_checked.results }}"
   loop_control:
-    label: "{{ item.item.item.item.trust_domain }}"
+    label: >-
+      {{ item.item.item.item.trust_domain }}
+      ({{ 'bootstrap' if item.item.item.rc != 0 else 'rebuilt: replaces the held bundle' }})
+  # A held bundle is replaced only when it shares no certificate with the
+  # sibling's: one that shares any is the refresh's to keep current.
+  when: >-
+    item.item.item.rc != 0
+    or (spire_sibling_held_certs | intersect(spire_sibling_read_certs) | length) == 0

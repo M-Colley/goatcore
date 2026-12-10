@@ -151,6 +151,15 @@ spire_federation_enabled: false
 #     endpoint_spiffe_id: "spiffe://partner-a.pod/spire/server"
 #     bundle_b64: "<base64 of the partner's PUBLIC bundle>"   # one-time bootstrap (optional)
 spire_federates_with: []
+# Trust domains of sibling sites rebuilt with a new SPIRE CA (ADR 1319
+# decision 3, an eviction rebuild). Where this server holds a bundle for one,
+# the deploy reads the sibling's bundle on its own server and, when the two
+# share no certificate, replaces the held bundle with it
+# (tasks/federation-bootstrap.yml). A name this server does not federate with
+# is ignored, so one list in group_vars/all serves every site. Remove each name
+# once every site has deployed SPIRE after the rebuild.
+#   spire_federation_rebuilt_siblings: ["zagros-b.zagros.lan"]
+spire_federation_rebuilt_siblings: []
 spire_federation_bundle_endpoint_address: "0.0.0.0"
 spire_federation_bundle_endpoint_port: 8443
 # Publish the bundle endpoint on the host for the goatnet's other sites (ADR

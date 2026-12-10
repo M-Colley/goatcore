@@ -27,7 +27,15 @@ Checked:
   - one of two certificates names another trust domain: refused, nothing set;
   - a certificate that is not a CA, one with a second name, or a PEM block that is
     not a certificate: refused;
-  - federation off: nothing is read or set.
+  - federation off: nothing is read or set;
+  - a sibling named in spire_federation_rebuilt_siblings whose bundle shares no
+    certificate with the one held (ADR 1319 decision 3): read and the held bundle
+    replaced, so the old CA is no longer held;
+  - a named sibling whose bundle shares a certificate with the held one: read,
+    nothing set;
+  - a named sibling whose bundle fails the certificate checks: refused, the held
+    bundle kept;
+  - a named trust domain this server does not federate with: ignored.
 
 Run: python3 -m pytest tests/test_spire_federation_bootstrap.py
 """
@@ -104,7 +112,8 @@ class SiblingBundleBootstrap(unittest.TestCase):
                        check=True, capture_output=True)
         return (d / "c.pem").read_text()
 
-    def run_with(self, held, sibling_pem, enabled=True, source="zagros-core-1", sibling_td=SIBLING_TD, list_error=False):
+    def run_with(self, held, sibling_pem, enabled=True, source="zagros-core-1", sibling_td=SIBLING_TD, list_error=False,
+                 rebuilt=()):
         (self.tmp / "sibling/server.conf").write_text(f'server {{\n    trust_domain       = "{sibling_td}"\n}}\n')
         state, log, pem = self.tmp / "state.json", self.tmp / "calls.log", self.tmp / "sibling.pem"
         state.write_text(json.dumps(held))
@@ -117,6 +126,7 @@ class SiblingBundleBootstrap(unittest.TestCase):
               vars:
                 spire_bin_dir: /opt/spire/bin
                 spire_federation_enabled: {json.dumps(enabled)}
+                spire_federation_rebuilt_siblings: {json.dumps(list(rebuilt))}
                 spire_federates_with:
                   - trust_domain: {SIBLING_TD}
                     bundle_endpoint_url: "https://100.127.0.1:8443"
@@ -205,6 +215,36 @@ class SiblingBundleBootstrap(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertEqual(held, {})
         self.assertNotIn("set", calls)
+
+    def test_a_rebuilt_sibling_s_bundle_replaces_the_held_one(self):
+        old, new = self.cert(f"spiffe://{SIBLING_TD}"), self.cert(f"spiffe://{SIBLING_TD}")
+        r, held, calls = self.run_with({f"spiffe://{SIBLING_TD}": old}, new, rebuilt=[f"spiffe://{SIBLING_TD}"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(held, {f"spiffe://{SIBLING_TD}": new}, "the old CA is no longer held")
+        self.assertEqual(calls, ["list", "show", "set"])
+
+    def test_a_rebuilt_sibling_that_shares_a_certificate_is_left_to_the_refresh(self):
+        old, added = self.cert(f"spiffe://{SIBLING_TD}"), self.cert(f"spiffe://{SIBLING_TD}")
+        r, held, calls = self.run_with({f"spiffe://{SIBLING_TD}": old}, old + added, rebuilt=[SIBLING_TD])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(held, {f"spiffe://{SIBLING_TD}": old})
+        self.assertEqual(calls, ["list", "show"])
+
+    def test_a_rebuilt_sibling_s_bundle_that_fails_the_checks_is_refused(self):
+        old = self.cert(f"spiffe://{SIBLING_TD}")
+        r, held, calls = self.run_with({f"spiffe://{SIBLING_TD}": old}, self.cert("spiffe://elsewhere.example.org"),
+                                       rebuilt=[SIBLING_TD])
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertEqual(held, {f"spiffe://{SIBLING_TD}": old})
+        self.assertNotIn("set", calls)
+
+    def test_a_rebuilt_trust_domain_this_server_does_not_federate_with_is_ignored(self):
+        old = self.cert(f"spiffe://{SIBLING_TD}")
+        r, held, calls = self.run_with({f"spiffe://{SIBLING_TD}": old}, self.cert(f"spiffe://{SIBLING_TD}"),
+                                       rebuilt=["zagros-c.zagros.lan"])
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual((held, calls), ({f"spiffe://{SIBLING_TD}": old}, ["list"]))
+
 
 if __name__ == "__main__":
     unittest.main()
