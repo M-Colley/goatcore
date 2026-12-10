@@ -18,8 +18,9 @@ use goatbuilder::provenance_claim::claims_provenance;
 use goatbuilder::release_pin::{
     is_digest, is_release_ref, is_release_signer, pin_repository_is_signers, signer_repository, Pin,
 };
+use goatbuilder::signature::attestation::{self, Kind};
 use goatbuilder::signature::sigstore_bundle::{self, Inclusion};
-use goatbuilder::signature::{attestation, Component};
+use goatbuilder::signature::Component;
 use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
@@ -816,9 +817,11 @@ const ATTEST_C: Component = Component {
     signer: "https://github.com/example-org/example-tool/.github/workflows/release.yml",
 };
 
-/// What an accepted statement must hold, read with `Value` from the in-toto
-/// and SLSA formats and the certificate's Build Config URI.
-fn ref_statement(payload: &[u8], name: &str, sha256: &str, build_config: &str) {
+/// What an accepted statement of either kind must hold, read with `Value`
+/// from the in-toto format: its type, the kind's predicate, only the
+/// statement's four keys, and exactly one subject of the file's name with the
+/// file's sha256 in any case. Returns the statement.
+fn ref_envelope(payload: &[u8], kind: Kind, name: &str, sha256: &str) -> Value {
     let text = std::str::from_utf8(payload).expect("an accepted statement is UTF-8");
     let v: Value = serde_json::from_str(text).expect("an accepted statement is one JSON document");
     assert_eq!(
@@ -828,8 +831,15 @@ fn ref_statement(payload: &[u8], name: &str, sha256: &str, build_config: &str) {
     );
     assert_eq!(
         v["predicateType"],
-        attestation::PREDICATE_TYPE,
-        "an accepted statement's predicate"
+        kind.predicate_type(),
+        "an accepted {kind} statement's predicate"
+    );
+    let keys = v.as_object().expect("an accepted statement is an object");
+    assert!(
+        keys.keys()
+            .all(|k| ["_type", "subject", "predicateType", "predicate"].contains(&k.as_str())),
+        "an accepted statement has a key in-toto does not define: {:?}",
+        keys.keys().collect::<Vec<_>>()
     );
     let subjects = v["subject"]
         .as_array()
@@ -849,6 +859,24 @@ fn ref_statement(payload: &[u8], name: &str, sha256: &str, build_config: &str) {
         sha256.to_ascii_lowercase(),
         "the subject's digest"
     );
+    v
+}
+
+/// What an accepted SBOM must hold besides its statement: an SPDX 2.3
+/// document as its predicate.
+fn ref_sbom(payload: &[u8], name: &str, sha256: &str) {
+    let v = ref_envelope(payload, Kind::Sbom, name, sha256);
+    assert_eq!(
+        v["predicate"]["spdxVersion"],
+        attestation::SPDX_VERSION,
+        "an accepted SBOM's document version"
+    );
+}
+
+/// What an accepted provenance must hold besides its statement, read from
+/// the SLSA format and the certificate's Build Config URI.
+fn ref_statement(payload: &[u8], name: &str, sha256: &str, build_config: &str) {
+    let v = ref_envelope(payload, Kind::Provenance, name, sha256);
     let b = &v["predicate"]["buildDefinition"];
     assert_eq!(
         b["buildType"],
@@ -895,62 +923,119 @@ fn swap_case(s: &str) -> String {
 }
 
 /// The in-toto statement reader (`check_statement`,
-/// `src/update/attestation.rs`), which takes SLSA provenance v1 and refuses
-/// every other predicate, an SBOM's among them. The input is a statement, then
-/// 0xFF and the file's name, its sha256, the certificate's Build Config URI
-/// and a workflow path, each after a 0xFF. Asserts:
-///  - every refusal is the statement check's, and another payload type is
-///    refused;
+/// `src/update/attestation.rs`), which reads the kind of attestation its
+/// caller asks for: SLSA provenance v1, or an SBOM as an SPDX 2.3 document.
+/// The input is a statement, then 0xFF and the file's name, its sha256, the
+/// certificate's Build Config URI and a workflow path (an SPDX version for
+/// the SBOM), each after a 0xFF. Asserts, for each kind:
+///  - every refusal is the statement check's, another payload type is
+///    refused, and no statement is read as both kinds;
 ///  - an accepted statement agrees with the reference;
-///  - a statement made from the name, digest (in the other case) and path,
-///    naming the component's repository (in another case) at its tag, with
-///    the Build Config URI of that path, is accepted exactly when the path is
-///    under `.github/workflows/`.
+///  - a provenance statement made from the name, digest (in the other case)
+///    and path, naming the component's repository (in another case) at its
+///    tag, with the Build Config URI of that path, is accepted exactly when
+///    the path is under `.github/workflows/`;
+///  - an SBOM statement made from the name and digest (in the other case) is
+///    accepted, whatever Build Config URI is given, exactly when its
+///    document's version is SPDX 2.3; and each made statement is refused as
+///    the other kind.
 pub fn attestation_statement(data: &[u8]) {
     let p = split(data, 5);
     let payload = p[0];
     let [name, sha, ran, path] =
         [p[1], p[2], p[3], p[4]].map(|b| String::from_utf8_lossy(b).into_owned());
-    let check = |ptype: &str, payload: &[u8], ran: &str| {
-        attestation::check_statement(
-            ptype,
-            payload,
-            attestation::Kind::Provenance,
-            &name,
-            &sha,
-            &ATTEST_C,
-            ran,
-        )
+    let check = |kind: Kind, ptype: &str, payload: &[u8], ran: &str| {
+        attestation::check_statement(ptype, payload, kind, &name, &sha, &ATTEST_C, ran)
     };
 
-    match check(attestation::PAYLOAD_TYPE, payload, &ran) {
-        Ok(()) => ref_statement(payload, &name, &sha, &ran),
-        Err(e) => assert_eq!(e.check, "statement", "refusal check {:?}", e.check),
+    let provenance = check(Kind::Provenance, attestation::PAYLOAD_TYPE, payload, &ran);
+    let sbom = check(Kind::Sbom, attestation::PAYLOAD_TYPE, payload, &ran);
+    for answer in [&provenance, &sbom] {
+        if let Err(e) = answer {
+            assert_eq!(e.check, "statement", "refusal check {:?}", e.check);
+        }
     }
     assert!(
-        check("application/json", payload, &ran).is_err(),
-        "a payload that is not an in-toto statement was read"
+        provenance.is_err() || sbom.is_err(),
+        "a statement was read as both provenance and an SBOM"
     );
+    if provenance.is_ok() {
+        ref_statement(payload, &name, &sha, &ran);
+    }
+    if sbom.is_ok() {
+        ref_sbom(payload, &name, &sha);
+    }
+    for kind in [Kind::Provenance, Kind::Sbom] {
+        assert!(
+            check(kind, "application/json", payload, &ran).is_err(),
+            "a payload that is not an in-toto statement was read as {kind}"
+        );
+    }
 
     let repository = format!("https://github.com/{}", ATTEST_C.repo);
     let tag = format!("refs/tags/{}", ATTEST_C.tag);
+    let built_by = format!("{repository}/{path}@{tag}");
     let st = serde_json::json!({
         "_type": attestation::STATEMENT_TYPE,
         "subject": [{"name": name, "digest": {"sha256": swap_case(&sha)}}],
         "predicateType": attestation::PREDICATE_TYPE,
         "predicate": {"buildDefinition": {"buildType": attestation::BUILD_TYPE,
             "externalParameters": {"workflow": {"ref": tag, "repository": swap_case(&repository), "path": path}}}},
-    });
+    })
+    .to_string();
     let made = check(
+        Kind::Provenance,
         attestation::PAYLOAD_TYPE,
-        st.to_string().as_bytes(),
-        &format!("{repository}/{path}@{tag}"),
+        st.as_bytes(),
+        &built_by,
     );
     assert_eq!(
         made.is_ok(),
         path.starts_with(".github/workflows/"),
         "a statement of this file by the workflow {path:?} at the tag: {made:?}"
     );
+    assert!(
+        check(
+            Kind::Sbom,
+            attestation::PAYLOAD_TYPE,
+            st.as_bytes(),
+            &built_by
+        )
+        .is_err(),
+        "a provenance statement was read as an SBOM"
+    );
+
+    let spdx = |version: &str| {
+        serde_json::json!({
+            "_type": attestation::STATEMENT_TYPE,
+            "subject": [{"name": name, "digest": {"sha256": swap_case(&sha)}}],
+            "predicateType": attestation::SBOM_PREDICATE_TYPE,
+            "predicate": {"spdxVersion": version, "SPDXID": "SPDXRef-DOCUMENT", "name": name},
+        })
+        .to_string()
+    };
+    for (version, read) in [
+        (attestation::SPDX_VERSION, true),
+        (path.as_str(), path == attestation::SPDX_VERSION),
+    ] {
+        let st = spdx(version);
+        let made = check(Kind::Sbom, attestation::PAYLOAD_TYPE, st.as_bytes(), &ran);
+        assert_eq!(
+            made.is_ok(),
+            read,
+            "an SBOM of this file whose document is {version:?}: {made:?}"
+        );
+        assert!(
+            check(
+                Kind::Provenance,
+                attestation::PAYLOAD_TYPE,
+                st.as_bytes(),
+                &built_by
+            )
+            .is_err(),
+            "an SBOM was read as provenance"
+        );
+    }
 }
 
 /// A target's entry point: the bytes libFuzzer generated.
