@@ -20,7 +20,7 @@ deployment e2e harness reads: the hosts' own records, never a play's report.
 | 0 | goatlite: a first goatnet on one LAN box, from one file (the learner's rung before the founder site) | `docs/tutorials/00-goatlite.md` | **written** 2026-11-02; rehearsal on the fixture `goatnet-from-scratch/00-goatlite`; hardware drill not run; WIP ([goatlite.md](goatlite.md), ADR 1213) |
 | 1 | A new goatnet, from nothing: its founder site | `docs/tutorials/01-new-goatnet.md` | **built**; rehearsal **measured** on the fixture |
 | 2 | The first federated node: a joiner site attached to the founder | `docs/tutorials/02-first-federated-node.md` | **built**; rehearsal **measured** on the fixture |
-| 3 | A boundary node for ally and partner data sharing across environments | `docs/tutorials/03-boundary-node.md` | **built**; rehearsal **measured** on the fixture |
+| 3 | A federation boundary node for ally and partner data sharing across environments | `docs/tutorials/03-boundary-node.md` | **built**; rehearsal **measured** on the fixture |
 | 4 | Two sovereigns, end to end: run both sides of a peering yourself | `docs/tutorials/04-two-sovereigns.md` | **written** 2026-11-02; **measured** in CI and on two real hosts |
 
 ## Where each part lives

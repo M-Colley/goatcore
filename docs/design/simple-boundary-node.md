@@ -16,11 +16,11 @@ for what it does on the far side.
 
 | Kind | Short name | Far side | What crosses | Decision |
 |---|---|---|---|---|
-| Boundary node | `bn` | another sovereign's goatnet | Zenoh, through a dedicated edge router per partner, `release/<set>/**` republished as `from/<us>/<set>/**` | [ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md), [`03-boundary-node.md`](../tutorials/03-boundary-node.md) |
+| Federation boundary node | `bn` | another sovereign's goatnet | Zenoh, through a dedicated edge router per partner, `release/<set>/**` republished as `from/<us>/<set>/**` | [ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md), [`03-boundary-node.md`](../tutorials/03-boundary-node.md) |
 | Simple boundary node | `simple-bn` | a system that is not goat and does not speak Zenoh | plain UDP or TCP messages in the receiver's own format (for radar: ASTERIX CAT034 and CAT048), one way | ADR 1253 |
 | Pseudo boundary node | `pseudo-bn` | another goatnet of the same sovereign (another environment) | whatever the crossing declares; may join the far goatnet instead of opening a tunnel | ADR 1253 |
 
-**Detail.** The canonical boundary node federates two fabrics and so carries the full trust model of
+**Detail.** The federation boundary node federates two fabrics and so carries the full trust model of
 [`federated-trust-model.md`](federated-trust-model.md) and [ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md): SPIRE federation, a per-partner router, a deny-by-default
 ACL. A simple-bn federates nothing. The receiver never sees a Zenoh key, a certificate or a mesh address; it gets a stream
 of datagrams on one port. The pseudo boundary node sits between the two: the far side is ours, so trust is already shared,
@@ -72,7 +72,7 @@ release/<set>/** on the fabric ──► simple-bn ──► encoder (ASTERIX CA
 
 **The fabric input (built).** The sender inside the goatnet (`--input fabric`) subscribes to each feed's declared key,
 which must be under `release/` (profile `key`), and sends each sample's payload unchanged. Only released keys leave, for
-the same reason the canonical boundary node republishes only `release/`
+the same reason the federation boundary node republishes only `release/`
 ([ADR 1208](../adr/1208-sovereign-environments-release-namespaces-and-grant-encryption.md)): what crosses a boundary is
 a deliberate act of the data's owner, not a property of where the boundary host sits. The payload is raw ASTERIX, as the
 ingress adapter publishes a keyless radar's frames ([ADR 1251](../adr/1251-every-source-keeps-its-identity-through-a-pod-carriage-rules-provenance-at-entry-and-pod-local-authority.md),
@@ -130,7 +130,7 @@ The host is a machine of its own: always up and connected, joined to the goatnet
 else. It is never a core-services machine, a host-site node, a person's laptop, or a host shared with another service.
 
 **Detail.** A boundary host is the one place a goatnet talks to an outside party, so it is kept off every machine whose
-failure or compromise would take the goatnet with it. The same rule puts the canonical boundary node's edge router on its
+failure or compromise would take the goatnet with it. The same rule puts the federation boundary node's edge router on its
 own host and never on the core router (F-424, [`03-boundary-node.md`](../tutorials/03-boundary-node.md)). A host shared with another service shares its failures,
 its public exposure and its teardown, so a boundary host serves nothing else. The module `terraform/modules/boundary-host`
 makes one: a cloud instance in its own Terraform root, joined to the mesh, managed over SSM, with a static Elastic IP a
@@ -193,7 +193,7 @@ deployment step that follows goatbuilder 1.0.
 **Detail, stage 1.**
 
 - **Tunnel.** The simple-bn runs one WireGuard interface (`sbn-<receiver>`) with one peer, the receiver. It uses the
-  same role the canonical boundary node uses for its partner tunnel, `goat-peering-wg`.
+  same role the federation boundary node uses for its partner tunnel, `goat-peering-wg`.
 - **Keys.** Each side generates its own key pair, and only the public keys are exchanged, out of band: a signed email
   or a call that reads the key back. Neither side ever holds the other's private key. Our public key, the receiver's
   public key, the receiver's tunnel endpoint and the tunnel addresses are recorded in the private overlay. Our private key
@@ -387,9 +387,9 @@ documents for the node it runs on, visible only from inside the goatnet.
             "per_minute": [[0, 0]]}]}
 ```
 
-**The canonical boundary node (designed, not built).** A small adapter beside the edge router reads the router's admin
+**The federation boundary node (designed, not built).** A small adapter beside the edge router reads the router's admin
 space (sessions, and messages in and out per key) and writes the same document with `kind: bn`, one feed per released set.
-The same page then shows a canonical boundary node and a simple-bn side by side.
+The same page then shows a federation boundary node and a simple-bn side by side.
 
 **Acknowledgement.**
 

@@ -1,6 +1,6 @@
-# Tutorial 3 — A boundary node for ally and partner sharing
+# Tutorial 3 — A federation boundary node for ally and partner sharing
 
-You will stand up a **boundary node**: a dedicated router that lets your goatnet
+You will stand up a **federation boundary node**: a dedicated router that lets your goatnet
 release chosen data to an ally or partner who runs their own goatnet, under
 their own authority, without either side joining the other's network. You
 declare the peering, exchange packages with the counterparty through the
@@ -18,7 +18,7 @@ alone.
 | Prior | [Tutorial 2 — the first federated node](02-first-federated-node.md) |
 
 A joiner (tutorial 2) is a second site of **your own** goatnet: it receives your
-account by replication and you vouch for its identities. A boundary node is the
+account by replication and you vouch for its identities. A federation boundary node is the
 opposite act. The party on the far side owns their goatnet, their certificate
 authority and their identities; you recognise them, you do not vouch for them,
 and no account replicates across. The two goatnets stay separate and exchange
@@ -56,7 +56,7 @@ tooling and the onboarding guide, never with a one-off script
 - **sovereign** — a party that runs its own goatnet under its own authority: its
   own certificate authority, management plane and identity domain. You are one
   sovereign; the counterparty is another.
-- **boundary node** — one dedicated router process per partner, run on an edge
+- **federation boundary node** — one dedicated router process per partner, run on an edge
   host, that terminates the peering. It is deny-by-default and trusts only that
   partner's trust bundle. It is never your core router with the partner's trust
   added: a second certificate authority in the core router would let it mint any
