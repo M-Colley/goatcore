@@ -64,7 +64,7 @@
       }
     },
     "checks": {
-      "description": "What doctor --target --live reads on each machine of the type and holds to its rule. automatic-updates: the machine installs security updates by itself (unattended-upgrades enabled, its apt timers on, APT::Periodic asking for both). billie: every kid a declared sensor (billie_sensors) names running, a running kid no sensor names reported as a warning, and the platform's own billie verify passing. simple-boundary: the sender and the boundary monitor running, the receiver file root's alone, the monitor on the mesh address only, and the declared encryption stage's tunnel up. first-bite: first-bite's release is in place, its settings capture on the declared first_bite_interface, which is on the machine, and decode with the installed dictionary when one is declared, and its service is running. vendor-bridges: for each bridge the machine's vendor_bridges names, an installed version under /opt/vendor-bridges that is the version of its release in place, its configuration files root's with group vendor-bridges and mode 640, and its service enabled and running as vendor-bridges.",
+      "description": "What doctor --target --live reads on each machine of the type and holds to its rule. automatic-updates: the machine installs security updates by itself (unattended-upgrades enabled, its apt timers on, APT::Periodic asking for both). billie: every kid a declared sensor (billie_sensors) names running, a running kid no sensor names reported as a warning, and the platform's own billie verify passing. simple-boundary: the sender and the boundary monitor running, the receiver file root's alone, the monitor on the mesh address only, and the declared encryption stage's tunnel up. first-bite: first-bite's release is in place, its settings capture on the declared first_bite_interface, which is on the machine, and decode with the installed dictionary when one is declared, and its service is running. scapegoat: the release in place is the one the play last installed (/opt/scapegoat/goat-release), the installed program carries that release's version, /etc/scapegoat/scapegoat.toml is there and not empty, and scapegoat.service is running. vendor-bridges: for each bridge the machine's vendor_bridges names, an installed version under /opt/vendor-bridges that is the version of its release in place, its configuration files root's with group vendor-bridges and mode 640, and its service enabled and running as vendor-bridges.",
       "type": "array",
       "uniqueItems": true,
       "items": {
@@ -72,6 +72,7 @@
           "automatic-updates",
           "billie",
           "first-bite",
+          "scapegoat",
           "simple-boundary",
           "vendor-bridges"
         ]

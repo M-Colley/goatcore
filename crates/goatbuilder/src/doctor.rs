@@ -3053,6 +3053,16 @@ pub fn target(repo: &Path, type_name: &str, site: &str, node: Option<&str>, live
     } else if first_bite {
         checks.push(ok("first-bite", format!("not checked: --live reads on each machine of {type_name} its installed release, its settings against the declared interface and dictionary, and its service")));
     }
+    let scapegoat = t.checks.iter().any(|c| c == crate::scapegoat_machine::KEY);
+    if live && scapegoat {
+        let transport = crate::push::transport(repo, site, std::slice::from_ref(&group), false)?;
+        let inv = crate::push::inventory_args(&transport);
+        for m in &machines {
+            checks.push(crate::scapegoat_machine::row(repo, &inv, m));
+        }
+    } else if scapegoat {
+        checks.push(ok("scapegoat", format!("not checked: --live reads on each machine of {type_name} its installed version, the release it came from, its scapegoat.toml and its service")));
+    }
     let bridges = t.checks.iter().any(|c| c == crate::vendor_bridges_machine::KEY);
     if live && bridges {
         let transport = crate::push::transport(repo, site, std::slice::from_ref(&group), false)?;

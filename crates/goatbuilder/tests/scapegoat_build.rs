@@ -98,3 +98,16 @@ fn the_play_is_in_the_checkout_and_refuses_a_machine_without_its_configuration()
     assert!(pre.contains("scapegoat_toml") && pre.contains("GB-604"), "{pre}");
     assert!(serde_yaml::to_string(&v[0]["roles"]).unwrap().contains("release-file"), "{play}");
 }
+
+/// Without `--live`, `doctor --target scapegoat` names what `--live` reads on
+/// each machine (the type file's `checks: [scapegoat]`), not that it reads
+/// nothing.
+#[test]
+fn doctor_target_names_what_live_reads_on_each_machine() {
+    let t = checkout();
+    let (_, out) = run(t.path(), &["doctor", "--target", "scapegoat", "--site", "zagros"]);
+    let r = rows(&out);
+    let sg = r.iter().find(|x| x["name"] == "scapegoat").unwrap_or_else(|| panic!("{out}"));
+    assert!(sg["detail"].as_str().unwrap().contains("not checked: --live reads on each machine of scapegoat its installed version, the release it came from, its scapegoat.toml and its service"), "{sg}");
+    assert!(r.iter().all(|x| x["name"] != "live"), "scapegoat declares what --live reads: {out}");
+}

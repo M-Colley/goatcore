@@ -11,6 +11,9 @@
 # yet, so standup builds none.
 schema: goatbuilder-target/v1
 type: scapegoat
+# doctor --target scapegoat --live reads each machine: its installed version,
+# the release it came from, its scapegoat.toml and its service.
+checks: [scapegoat]
 families: [small-computer, host-class]
 encryption: root
 # Its NetBird group (ADR 1300): SCAPEGOAT, never delegable, with VENDOR-GATEWAY's
