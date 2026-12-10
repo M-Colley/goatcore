@@ -1600,8 +1600,10 @@ version = "0.0.0"
 dependencies = [
  "ciborium",
  "goat-cli",
+ "goat-selfupdate",
  "libfuzzer-sys",
  "p256",
+ "serde_json",
 ]
 
 [[package]]

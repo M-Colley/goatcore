@@ -25,7 +25,7 @@ goat-relay-protocol/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: carg
 goat-relay/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: relay server (ADR 0709)
 crates/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the operator and build tooling
 crates/goat-cli/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the goat operator CLI
-crates/goat-cli/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz target for the goat CLI enrolment bundle verifier, outside the workspace, nightly toolchain only (ADR 1314)
+crates/goat-cli/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz targets for the goat CLI enrolment bundle verifier and self-update readers, outside the workspace, nightly toolchain only (ADR 1314)
 crates/goat-errors/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the error catalog interpreter (ADR 1199)
 crates/goat-federation/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: federation package, plan and acceptance library shared by goat and goatbuilder (ADR 1225)
 crates/goat-fun/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goat CLI extras

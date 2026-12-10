@@ -5,3 +5,4 @@
 //! re-exports it, so a caller names it as before.
 
 pub mod bundle_wire;
+pub mod update_wire;
