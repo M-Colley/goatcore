@@ -12,6 +12,10 @@ cache (`VM_IMAGES`, default `~/.cache/goat-vm-images`).
 - KVM when the VM's architecture is this machine's and `/dev/kvm` is usable, else
   emulation. A machine with no emulator for the architecture runs it from the
   container in `Dockerfile`. The record's `accel` says which.
+- Several runs may share one machine. A type whose tap interfaces have far ends
+  on the loopback (`VM_TAP_FAREND`) takes its port base from `vm_tap_farend_base`
+  in `vm.sh`, which holds the base for the whole run, so no two runs are given the
+  same ports.
 - Each interface has the name the seed gives it (`mgmt0`, `tap<N>`, `link0`) before
   any phase runs. Where cloud-init could not rename one on the first boot (on
   Ubuntu 26.04 the interface is already up), `vm_named` in `vm.sh` restarts the

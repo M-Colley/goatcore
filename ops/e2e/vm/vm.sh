@@ -86,6 +86,53 @@ EOF
   fi
 }
 
+# vm_tap_farend_base: sets VM_TAP_FAREND to a base whose far-end ports (base+10N+0..3
+# for interfaces 1 and 2) are free, and holds it for this shell's life. The bases lie
+# below the kernel's ephemeral range (32768 and up on Ubuntu): a port there can be
+# handed mid-run to any socket bound to port 0, such as a QEMU user network
+# forwarding its guest's UDP. QEMU binds a
+# dgram netdev's port with SO_REUSEADDR, so two VMs on one base both start and take
+# each other's frames; a base only checked free is free again for the next run until
+# this run's QEMU binds it. The hold is a lock on /tmp/goat-vm-tap-farend/<base>.lock,
+# taken on file descriptor 7 of this shell, which the kernel lets go when the run and
+# what it started have ended. Call it in the run's own shell, never in $(...).
+vm_tap_farend_base() {
+  local dir=/tmp/goat-vm-tap-farend base
+  # Any account's runs share the directory and its locks.
+  mkdir -p "$dir" 2>/dev/null && chmod 1777 "$dir" 2>/dev/null
+  for base in $(seq 24000 100 32600); do
+    # Create the lock file once, open to every account, then open it read-only:
+    # flock needs no write access, and in a sticky directory the kernel refuses an
+    # open with O_CREAT of another account's file (fs.protected_regular=2, Ubuntu's
+    # default), which `>>` would be. The braces keep 2>/dev/null to the redirections.
+    [ -e "$dir/$base.lock" ] || { ( umask 0; : >>"$dir/$base.lock" ); } 2>/dev/null
+    { exec 7<"$dir/$base.lock"; } 2>/dev/null || continue
+    if python3 - "$base" <<'EOF'
+import fcntl, socket, sys
+base = int(sys.argv[1])
+try:
+    fcntl.flock(7, fcntl.LOCK_EX | fcntl.LOCK_NB)
+except OSError:
+    sys.exit(1)
+held = []
+try:
+    for p in [base + 10 * h + e for h in (1, 2) for e in range(4)]:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        s.bind(("127.0.0.1", p))
+        held.append(s)
+except OSError:
+    fcntl.flock(7, fcntl.LOCK_UN)
+    sys.exit(1)
+EOF
+    then
+      VM_TAP_FAREND="$base"
+      return 0
+    fi
+    exec 7<&-
+  done
+  vm_die "no free far-end ports from 24000 to 32699 (each base held by a run, or in use)"
+}
+
 # vm_tap_net N: the netdev and device arguments of extra interface N, one a line: one
 # end of hub N, with VM_TAP_FAREND its far ends a and b, each a UDP datagram peer on
 # the loopback (one frame a datagram): end a is QEMU's port base+10N, whose peer is

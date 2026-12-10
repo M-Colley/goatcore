@@ -17,7 +17,7 @@ SCRIPT = ROOT / "ops/e2e/vm/types/scapegoat.sh"
 def host_vars(arch, family=None, run_host=None):
     env = "" if family is None else f"VM_FAMILY={family}; "
     env += "" if run_host is None else f"RUN_HOST={run_host}; "
-    script = f"set -euo pipefail\nHERE={ROOT / 'ops/e2e/vm'}; NODE=vm-node-1; SITE=zagros; VM_ARCH={arch}; {env}\n. {SCRIPT}\nprintf '%s\\n' \"$HOST_VARS\" | head -1\n"
+    script = f"set -euo pipefail\nHERE={ROOT / 'ops/e2e/vm'}; NODE=vm-node-1; SITE=zagros; VM_ARCH={arch}; {env}\n. {ROOT / 'ops/e2e/vm/vm.sh'}; . {SCRIPT}\nprintf '%s\\n' \"$HOST_VARS\" | head -1\n"
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
     return p.returncode, p.stdout.strip(), p.stderr
 

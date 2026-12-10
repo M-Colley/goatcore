@@ -27,18 +27,8 @@
 # still holds to its declaration. deploy verifies the goatnet's signed intent first, so
 # the synthetic goatnet's intent is signed by a key made for this run alone.
 VM_TAPS=2
-# Two far ends on each of the two hubs: eight loopback UDP ports from a free base.
-VM_TAP_FAREND="$(python3 -c '
-import socket
-for base in range(41000, 60000, 100):
-    try:
-        ss = []
-        for p in [base + 10 * h + e for h in (1, 2) for e in range(4)]:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", p)); ss.append(s)
-    except OSError:
-        continue
-    print(base); break
-')"
+# Two far ends on each of the two hubs: eight loopback UDP ports from a base held for this run.
+vm_tap_farend_base || exit 2
 FAREND=(python3 "$HERE/tap-farend.py" "$VM_TAP_FAREND" feed)
 FAREND_UDP=(python3 "$HERE/tap-farend.py" "$VM_TAP_FAREND" udp)
 STEADY=(python3 "$HERE/tap-farend.py" "$VM_TAP_FAREND" steady)

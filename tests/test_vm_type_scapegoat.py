@@ -170,7 +170,7 @@ class Sensor(unittest.TestCase):
 
 def scenario(*names, host=""):
     """The values the type's file sets, as run.sh sources it (on amd64; RUN_HOST=host)."""
-    script = 'VM_ARCH=amd64; NODE=vm-node-1; SITE=zagros; RUN_HOST="$3"; HERE="$1"; . "$2"; ' + \
+    script = 'VM_ARCH=amd64; NODE=vm-node-1; SITE=zagros; RUN_HOST="$3"; HERE="$1"; . "$1/vm.sh"; . "$2"; ' + \
         "; ".join('printf "%%s\\0" "$%s"' % n for n in names)
     out = subprocess.run(["bash", "-c", script, "-", str(FAREND.parent), str(TYPE), host],
                          capture_output=True, text=True, check=True).stdout

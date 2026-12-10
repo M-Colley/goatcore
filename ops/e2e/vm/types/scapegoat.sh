@@ -20,18 +20,8 @@
 # spoken to, on the host's loopback, started once phase 13 has installed it; the session
 # is on the loopback too. The host is first cleared of an earlier run's scapegoat.
 VM_TAPS=1
-# One far end pair on the one hub: four loopback UDP ports from a free base.
-VM_TAP_FAREND="$(python3 -c '
-import socket
-for base in range(41000, 60000, 100):
-    try:
-        ss = []
-        for p in range(base + 10, base + 14):
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", p)); ss.append(s)
-    except OSError:
-        continue
-    print(base); break
-')"
+# The far ends on the one hub: loopback UDP ports from a base held for this run.
+vm_tap_farend_base || exit 2
 SENSOR=(python3 "$HERE/tap-farend.py" "$VM_TAP_FAREND" sensor)
 PUBLIC="scapegoat"
 OPT_IN="scapegoat"

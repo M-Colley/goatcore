@@ -34,7 +34,7 @@ def sourced(typ, arch, family=None):
         env["VM_FAMILY"] = family
     script = (
         f'NODE=vm-node-1; SITE=zagros; ENV=zagros; GROUP=g; WORK=/nonexistent; VM_ARCH={arch}; '
-        f'. "{TYPES / typ}.sh"; '
+        f'. "{TYPES.parent / "vm.sh"}"; . "{TYPES / typ}.sh"; '
         'echo "family=$VM_FAMILY"; '
         'printf "%s\\n%s\\n%s\\n" "$HOST_VARS" "${TAP_INLINE:-}" "${TAP_LISTEN:-}" | grep "^platform_family:" | sort -u; '
         'for f in $(declare -F | awk \'{print $3}\'); do case "$f" in type_cases) ;; *) eval "$f() { :; }" ;; esac; done; '

@@ -27,7 +27,7 @@ tap_declare() { :; }; vm_ssh() { :; }
 def source(arch="amd64", family=None, then=""):
     env = "" if family is None else f"VM_FAMILY={family}; "
     script = (f"set -euo pipefail\nHERE={VM}; NODE=vm-node-1; SITE=zagros; VM_ARCH={arch}; {env}JOIN=(join); DOCTOR=(doctor)\n"
-              f". {VM / 'types/goatrope.sh'}\n{STUBS}\n{then}\n")
+              f". {VM / 'vm.sh'}; . {VM / 'types/goatrope.sh'}\n{STUBS}\n{then}\n")
     p = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30)
     return p
 
