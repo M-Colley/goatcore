@@ -23,6 +23,8 @@ on:
       - 'ops/grant-crypto/keyd/**'
       - 'ops/grant-crypto/sdk/core/**'
       - 'vendor/zenoh-link-tls/**'
+      - 'vendor/rustls/**'
+      - 'vendor/rustls-webpki/**'
       - '.github/workflows/grant-keyd-image.yml'
     tags: ['grant-keyd/v*']
   pull_request:
@@ -30,6 +32,8 @@ on:
       - 'ops/grant-crypto/keyd/**'
       - 'ops/grant-crypto/sdk/core/**'
       - 'vendor/zenoh-link-tls/**'
+      - 'vendor/rustls/**'
+      - 'vendor/rustls-webpki/**'
       - '.github/workflows/grant-keyd-image.yml'
   workflow_dispatch:
 

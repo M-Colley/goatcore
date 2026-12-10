@@ -34,10 +34,7 @@ use zenoh_config::Config as ZenohConfig;
 use zenoh_link_commons::{
     parse_dscp,
     tcp::TcpSocketConfig,
-    tls::{
-        config::{self, *},
-        WebPkiVerifierAnyServerName,
-    },
+    tls::config::{self, *},
     ConfigurationInspector, BIND_INTERFACE, BIND_SOCKET, TCP_SO_RCV_BUF, TCP_SO_SND_BUF,
 };
 use zenoh_protocol::core::{
@@ -45,6 +42,8 @@ use zenoh_protocol::core::{
     parameters,
 };
 use zenoh_result::{bail, zerror, ZError, ZResult};
+
+use crate::verifier::AnyServerNameVerifier;
 
 #[derive(Default, Clone, Copy, Debug)]
 pub struct TlsConfigurator;
@@ -411,9 +410,10 @@ impl<'a> TlsClientConfig<'a> {
             } else {
                 builder
                     .dangerous()
-                    .with_custom_certificate_verifier(Arc::new(WebPkiVerifierAnyServerName::new(
-                        root_cert_store,
-                    )))
+                    .with_custom_certificate_verifier(Arc::new(
+                        AnyServerNameVerifier::new(root_cert_store)
+                            .map_err(|e| zerror!("TLS client: {e}"))?,
+                    ))
                     .with_client_auth_cert(certs, keys.remove(0))
             }
             .map_err(|e| zerror!("Bad certificate/key: {}", e))?
@@ -426,9 +426,10 @@ impl<'a> TlsClientConfig<'a> {
             } else {
                 builder
                     .dangerous()
-                    .with_custom_certificate_verifier(Arc::new(WebPkiVerifierAnyServerName::new(
-                        root_cert_store,
-                    )))
+                    .with_custom_certificate_verifier(Arc::new(
+                        AnyServerNameVerifier::new(root_cert_store)
+                            .map_err(|e| zerror!("TLS client: {e}"))?,
+                    ))
                     .with_no_client_auth()
             }
         };

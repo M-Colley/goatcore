@@ -65,6 +65,15 @@ fn main() -> Result<(), BoxErr> {
             std::process::exit(1);
         }
     }
+    // Before anything opens a zenoh session: zenoh's links take the process default.
+    match grant_keyd::install_fips_tls_provider() {
+        Ok(Some(line)) => eprintln!("{line}"),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
     if args.first().map(String::as_str) == Some("keypackage") {
         return keypackage(&args[1..]);
     }
@@ -155,6 +164,12 @@ fn main() -> Result<(), BoxErr> {
     let mut looked_up: std::collections::BTreeSet<String> = Default::default();
     let mut resign = false;
 
+    if let Err(e) = grant_keyd::require_fips_tls_default()
+        .and_then(|()| grant_keyd::require_fips_endpoints(&cfg.zenoh_connect))
+    {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
     let publisher = ZenohBundlePublisher::connect(zenoh_config(&cfg))?;
     let key_source = recipient_source(&cfg)?;
     // Select the audience source: the portal's grant-row endpoint (a data owner's

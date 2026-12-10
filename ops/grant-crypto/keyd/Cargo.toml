@@ -29,7 +29,10 @@ publisher = ["dep:zenoh"]
 # (grant-crypto's `fips` feature; AWS-LC FIPS 3.1.0, linked statically: CMVP
 # certificate 5314). A fips build refuses to start unless the module reports FIPS
 # mode. Building it needs cmake, Go, Perl and clang (see Dockerfile).
-fips = ["grant-crypto/fips", "dep:aws-lc-fips-sys"]
+# The same build installs a rustls provider from that module before zenoh opens its
+# session, offering SecP256r1MLKEM768 alone (ADR 1305): zenoh's TLS and QUIC links
+# build their rustls configs from the process default.
+fips = ["grant-crypto/fips", "dep:aws-lc-fips-sys", "dep:rustls"]
 
 [[bin]]
 name = "grant-keyd"
@@ -48,6 +51,10 @@ grant-crypto = { path = "../sdk/core", version = "0.1.0" }
 # The module grant-crypto's `fips` feature links, pinned here too: the version of
 # record is ops/upstream/deps/aws-lc-fips.yaml.
 aws-lc-fips-sys = { version = "=0.13.11", optional = true }
+# rustls on the FIPS hold (ops/upstream/deps/aws-lc-fips.yaml): the newest release
+# that builds against aws-lc-rs 1.17.1, taken from the patched copy at
+# vendor/rustls (the [patch.crates-io] entry below).
+rustls = { version = "=0.23.43", default-features = false, features = ["std", "fips"], optional = true }
 zenoh = { version = "=1.10.2", optional = true }
 # Sync HTTP client for the portal resolver (GET /api/access/data-roles). Sync by
 # design — matches the daemon's poll-and-publish loop; no async runtime. The
@@ -78,6 +85,9 @@ rcgen = "0.13"
 hex = "0.4"
 # Explicit cert validity windows in the SVID-expiry test.
 time = "0.3"
+# tests/fips_tls.rs builds the router-certificate verifier zenoh-link-tls builds
+# (the patched copy, see [patch.crates-io]).
+zenoh-link-tls = "=1.10.2"
 
 # Finding F-614: the published zenoh-link-tls shares one TLS stream between
 # its read and write tasks. The patched 1.10.2 copy at the repository root
@@ -86,3 +96,9 @@ time = "0.3"
 # with the copy (see its README.md) once a zenoh release ships the fix.
 [patch.crates-io]
 zenoh-link-tls = { path = "../../../vendor/zenoh-link-tls" }
+# rustls 0.23.43 with the upstream fixes for RUSTSEC-2026-0285 and
+# RUSTSEC-2026-0349 backported, and rustls-webpki 0.103.13 with the upstream
+# fix for RUSTSEC-2026-0382; see vendor/rustls/README.md and
+# vendor/rustls-webpki/README.md. Both builds take them (one lock).
+rustls = { path = "../../../vendor/rustls" }
+rustls-webpki = { path = "../../../vendor/rustls-webpki" }

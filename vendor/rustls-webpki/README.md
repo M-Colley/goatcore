@@ -30,6 +30,7 @@ To reproduce: unpack the crate, `git diff --binary v/0.103.13 <branch with the c
 | Consumer | How |
 |---|---|
 | `ops/zenoh/pqc-image/fips-probe` | `[patch.crates-io]` in its `Cargo.toml`; `Cargo.lock` carries rustls-webpki with no `source` line |
+| `ops/grant-crypto/keyd` (grant-keyd, every build: one lock) | `[patch.crates-io]` in its `Cargo.toml`; its image passes `vendor` as a named build context |
 | The data router FIPS image (`ops/zenoh/pqc-image/Dockerfile.fips`) | the named build context `vendor` (`--build-context vendor=vendor`); the build adds the `[patch.crates-io]` entry to zenoh's workspace and fails unless the lock holds one rustls-webpki, at the hold, from this copy |
 
 `upstream-pins.yml` (rule kind `vendored` in `aws-lc-fips.yaml`) fails a second copy, a copy at another version, a `[patch.crates-io]` entry for rustls-webpki that points elsewhere, and a listed lock file that takes rustls-webpki from crates.io.

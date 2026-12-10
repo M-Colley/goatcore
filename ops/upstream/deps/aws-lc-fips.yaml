@@ -112,7 +112,7 @@ rules:
     crate: rustls
     copy: vendor/rustls
     fact: rustls_fips_hold
-    include: ["ops/zenoh/pqc-image/fips-probe/Cargo.lock"]
+    include: ["ops/zenoh/pqc-image/fips-probe/Cargo.lock", "ops/grant-crypto/keyd/Cargo.lock"]
   - kind: text
     what: the data router FIPS image patches zenoh onto the vendored rustls
     path: ops/zenoh/pqc-image/Dockerfile.fips
@@ -121,7 +121,7 @@ rules:
     crate: rustls-webpki
     copy: vendor/rustls-webpki
     fact: rustls_webpki_fips_hold
-    include: ["ops/zenoh/pqc-image/fips-probe/Cargo.lock"]
+    include: ["ops/zenoh/pqc-image/fips-probe/Cargo.lock", "ops/grant-crypto/keyd/Cargo.lock"]
   - kind: text
     what: the data router FIPS image patches zenoh onto the vendored rustls-webpki
     path: ops/zenoh/pqc-image/Dockerfile.fips
@@ -129,4 +129,8 @@ rules:
   - kind: regex
     what: rustls held for the FIPS module in fips-probe
     globs: ["ops/zenoh/pqc-image/fips-probe/Cargo.toml"]
+    pattern: '^rustls\s*=\s*\{\s*version\s*=\s*"=(?P<rustls_fips_hold>[^"]+)"'
+  - kind: regex
+    what: rustls held for the FIPS module in grant-keyd
+    globs: ["ops/grant-crypto/keyd/Cargo.toml"]
     pattern: '^rustls\s*=\s*\{\s*version\s*=\s*"=(?P<rustls_fips_hold>[^"]+)"'

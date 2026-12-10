@@ -48,6 +48,8 @@ ENV PATH=/usr/local/go/bin:$PATH
 WORKDIR /build/ops/grant-crypto
 COPY . .
 COPY --from=vendor zenoh-link-tls /build/vendor/zenoh-link-tls
+COPY --from=vendor rustls /build/vendor/rustls
+COPY --from=vendor rustls-webpki /build/vendor/rustls-webpki
 RUN cargo build --release -p grant-keyd --locked --features fips --manifest-path keyd/Cargo.toml \
     && keyd/target/release/grant-keyd --fips-status
 

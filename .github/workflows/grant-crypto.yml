@@ -17,6 +17,8 @@ on:
       - 'ops/grant-crypto/**'
       - '.golangci.yml'
       - 'vendor/zenoh-link-tls/**'
+      - 'vendor/rustls/**'
+      - 'vendor/rustls-webpki/**'
       - '.github/workflows/grant-crypto.yml'
       - 'tests/rustcrypto_wire_interop.sh'
       - 'ops/goat-zenoh-portal/internal/certmint/**'
@@ -234,7 +236,9 @@ jobs:
     # with the feature on (the conformance vectors and X-Wing known-answer tests
     # included), the module probes (core tests/fips_module.rs and the
     # service-indicator test in src/backend.rs: FIPS mode on, every primitive an
-    # approved service), and grant-keyd's suite with tests/fips.rs.
+    # approved service), and grant-keyd's suite with tests/fips.rs and
+    # tests/fips_tls.rs (the TLS provider zenoh's links build from: FIPS,
+    # SecP256r1MLKEM768 only).
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     container:

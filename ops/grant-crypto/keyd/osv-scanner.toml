@@ -21,3 +21,23 @@ reason = "grant-crypto uses AWS-LC only through aws-lc-rs, which exposes no X.50
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0043"
 reason = "grant-crypto uses AWS-LC only for AES-256-GCM, never AES-CCM."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0285"
+reason = "rustls here is the patched copy at vendor/rustls, which carries the upstream fix (f9d4ee92); a scanner reading only the version number reports 0.23.43 as affected."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0346"
+reason = "Nothing in grant-keyd's tree defines a ClientSessionStore; rustls's built-in session cache, the one in use, redacts its Debug output."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0348"
+reason = "rustls is built here without the brotli feature; brotli is not in this lock file."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0349"
+reason = "rustls here is the patched copy at vendor/rustls, which carries the upstream fix (f04804fa); a scanner reading only the version number reports 0.23.43 as affected."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0382"
+reason = "rustls-webpki here is the patched copy at vendor/rustls-webpki, which carries the upstream fix (bb7dcc8d); a scanner reading only the version number reports 0.103.13 as affected."

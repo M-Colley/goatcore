@@ -30,8 +30,10 @@ use zenoh_result::ZResult;
 
 mod unicast;
 mod utils;
+mod verifier;
 pub use unicast::*;
 pub use utils::TlsConfigurator;
+pub use verifier::{AnyServerNameVerifier, NoDefaultProvider};
 
 // Default MTU (TLS PDU) in bytes.
 // NOTE: Since TLS is a byte-stream oriented transport, theoretically it has
