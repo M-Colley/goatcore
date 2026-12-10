@@ -57,6 +57,12 @@ var (
 func main() {
 	flag.Parse()
 
+	if err := fipsCheck(); err != nil {
+		slog.Error("refusing to start", "err", err)
+		os.Exit(2)
+	}
+	slog.Info(fipsState())
+
 	// Tag every safego panic-recovery counter with this service name.
 	safego.SetService(serviceName)
 

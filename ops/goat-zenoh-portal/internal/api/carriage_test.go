@@ -103,6 +103,11 @@ func certPEM(c *x509.Certificate) []byte {
 }
 
 func newCarriageFixture(t *testing.T) *carriageFixture {
+	return newCarriageFixtureAt(t, pgtest.DSN(t))
+}
+
+// newCarriageFixtureAt is newCarriageFixture on the registry at dsn.
+func newCarriageFixtureAt(t *testing.T, dsn string) *carriageFixture {
 	t.Helper()
 	dir := t.TempDir()
 	write := func(name string, b []byte) string {
@@ -138,7 +143,7 @@ func newCarriageFixture(t *testing.T) *carriageFixture {
 		CarriageSignerCert:  write("signer.pem", certPEM(signerCert)),
 		CARootCert:          write("root.pem", certPEM(caCert)),
 	}
-	reg, err := registry.Open(pgtest.DSN(t))
+	reg, err := registry.MigrateAndOpen(dsn)
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}

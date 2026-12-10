@@ -10,6 +10,12 @@
 #
 # Operator-deployed via spire-deploy.yml -e target=<site>_hosts.
 
+- name: spire | each federation entry names one source for its bundle
+  ansible.builtin.import_tasks: federation-entries.yml
+
+- name: spire | a joining site federates with its founder alone
+  ansible.builtin.import_tasks: joining-site-federation.yml
+
 - name: spire | refuse to run on a node not designated as the SPIRE server
   ansible.builtin.assert:
     that:
@@ -125,6 +131,23 @@
       from this phase.
     quiet: true
 
+# The SPIRE server logs in with it over SCRAM-SHA-256, which keys an HMAC with the
+# password; the Go FIPS module refuses an HMAC key under 112 bits, so on the server's
+# FIPS image (fips140=on) a shorter one is a non-approved use of the module. Only
+# where that image is pinned: on the upstream image the check does not apply, and
+# rotating is the wave-1 step of the move. Prints the length, never the value.
+- name: spire | the datastore password is at least 14 bytes (a SCRAM password on the Go FIPS module)
+  ansible.builtin.assert:
+    that:
+      - spire_db_password | length >= 14
+    fail_msg: >-
+      spire_db_password is {{ spire_db_password | length }} characters; a SCRAM password of a
+      component on the Go FIPS module is at least 14 bytes (112 bits). Rotate
+      {{ spire_db_password_env_prefix }}_SPIRE_DB_PASS to a longer value (goatbuilder secrets init
+      generates 43 characters) before this deploy.
+    quiet: true
+  when: (spire_server_image | default('')) is search('/goat-spire-server-fips[:@]')
+
 # The superuser password reaches psql through a 0600 env file that the always
 # section removes, and each role password through psql's stdin, so neither is on
 # a command line on the host, nor in ansible's output (no_log).
@@ -217,6 +240,23 @@
   register: spire_hba
   changed_when: "'spire_hba_changed' in spire_hba.stdout"
 
+# --- Where the server reaches its datastore (design row 5) -----------------
+# Checked, and the socket-peer block written, before server.conf and .env.spire
+# name the socket and before spire-server starts with it.
+- name: spire | the datastore connection
+  ansible.builtin.import_tasks: datastore-socket.yml
+
+# --- The bundle endpoint on the host (ADR 1164 D2) -------------------------
+# Checked and rendered before anything is started, so a refused address is never
+# published. In bundle-endpoint.yml, so tests/test_spire_bundle_endpoint.py runs
+# it alone.
+- name: spire | the bundle endpoint on the host
+  ansible.builtin.import_tasks: bundle-endpoint.yml
+
+# --- Where the attestation port is published (ADR 1164) --------------------
+- name: spire | the attestation port's address
+  ansible.builtin.import_tasks: server-bind.yml
+
 # --- Render config + env ---------------------------------------------------
 - name: spire | render server.conf
   ansible.builtin.template:
@@ -225,6 +265,7 @@
     owner: root
     group: root
     mode: "0644"
+  register: spire_server_conf
 
 - name: spire | render agent.conf
   ansible.builtin.template:
@@ -249,158 +290,11 @@
   # `vars: spire_join_token: "{{ spire_join_token | default('') }}"` here —
   # Jinja treats it as a recursive definition and fails (max recursion depth).
 
-# --- Bring up server, then attest agent ------------------------------------
-- name: spire | up spire-server
-  ansible.builtin.command:
-    cmd: >-
-      docker compose --env-file .env --env-file .env.spire
-      -f docker-compose.yml -f docker-compose.spire.yml up -d spire-server
-    chdir: "{{ spire_compose_dir }}"
-  changed_when: true
-
-- name: spire | wait for spire-server healthcheck
-  ansible.builtin.command:
-    cmd: "docker exec spire-server {{ spire_bin_dir }}/spire-server healthcheck"
-  register: spire_srv_health
-  retries: 10
-  delay: 6
-  until: spire_srv_health.rc == 0
-  changed_when: false
-
-- name: spire | export trust-bundle (CA) to host for the router to trust
-  # The SPIRE image is distroless — no `sh` inside, so the redirect must run on
-  # the HOST shell (ansible.builtin.shell), invoking the binary directly via
-  # docker exec. The host path is the bind-mounted data dir, so the file lands
-  # at {{ spire_data_dir }}/server/spire-ca.pem either way.
-  ansible.builtin.shell:
-    cmd: >-
-      docker exec spire-server {{ spire_bin_dir }}/spire-server bundle show -format pem
-      > {{ spire_data_dir }}/server/spire-ca.pem
-  changed_when: false
-  # goat_zenoh_extra_ca_paths points the router CA bundle at it.
-
-# --- Federation (Phase C, recognition layer; docs/design/federated-trust-model.md) -----
-# One-time out-of-band bootstrap: import each declared partner's PUBLIC bundle so
-# the https_spiffe endpoint can verify the partner and self-refresh thereafter.
-# Set only while the server holds none for that trust domain, never over a held
-# bundle (partner-bundle-bootstrap.yml). Only partners that supply `bundle_b64` are
-# bootstrapped here (others are expected pre-seeded or reachable). trust-sync
-# then folds the federated bundles into the router trust every tick.
-- name: spire | bootstrap federated partner bundles (one-time bundle set)
-  ansible.builtin.import_tasks: partner-bundle-bootstrap.yml
-
-- name: spire | drop a retired partner's bundle from the SPIRE datastore
-  # Defence in depth behind the edge trust file. The file is what a router reads,
-  # and the trust-sync retired pass has already converged it; this removes the
-  # partner's authority from SPIRE itself so it cannot be handed back out.
-  #
-  # NOT fatal, deliberately. `bundle delete` defaults to mode=restrict: it
-  # REFUSES while any registration entry still federates with that domain. That
-  # refusal is information — the peering is not finished being dismantled — and
-  # it must not stop a deploy that has already done the part that matters. rc and
-  # stderr are reported so the operator sees which of the two happened.
-  when:
-    - spire_federation_enabled | default(false)
-    - item.trust_domain is defined
-    - (item.trust_domain | regex_replace('^spiffe://', '') | length) > 0
-  loop: "{{ spire_trust_sync_federated_edges_retired | default([]) }}"
-  loop_control:
-    label: "{{ item.trust_domain }}"
-  ansible.builtin.command:
-    cmd: >-
-      docker exec spire-server {{ spire_bin_dir }}/spire-server
-      bundle delete -id spiffe://{{ item.trust_domain | regex_replace('^spiffe://', '') }}
-  register: spire_bundle_delete
-  failed_when: false
-  changed_when: spire_bundle_delete.rc == 0
-
-- name: spire | report the retired-bundle delete outcome
-  when:
-    - spire_federation_enabled | default(false)
-    - spire_bundle_delete is defined
-    - spire_bundle_delete.results is defined
-  # Skipped loop items carry no rc; only report the ones that actually ran.
-  ansible.builtin.debug:
-    msg: >-
-      spire: retired bundle {{ item.item.trust_domain }} —
-      {{ 'removed from the SPIRE datastore' if item.rc == 0
-         else 'NOT removed (' ~ (item.stderr | default(item.stdout | default('no output'))) ~ ') — the edge trust file is still converged, but the authority remains in SPIRE' }}
-  loop: "{{ spire_bundle_delete.results | default([]) | selectattr('rc', 'defined') | list }}"
-  loop_control:
-    label: "{{ item.item.trust_domain | default('?') }}"
-
-- name: spire | is the agent already attested? (persisted SVID on disk)
-  ansible.builtin.stat:
-    path: "{{ spire_data_dir }}/agent/agent_svid.der"
-  register: spire_agent_svid
-
-- name: spire | generate one-time join token (only when agent not yet attested)
-  ansible.builtin.command:
-    cmd: >-
-      docker exec spire-server {{ spire_bin_dir }}/spire-server token generate
-      -spiffeID spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}
-  register: spire_token_gen
-  when: not spire_agent_svid.stat.exists
-  # Its output is the join token.
-  no_log: true
-  changed_when: true
-
-- name: spire | extract token + re-render .env.spire with it
-  when: not spire_agent_svid.stat.exists
-  block:
-    - name: spire | parse token
-      ansible.builtin.set_fact:
-        spire_join_token: "{{ spire_token_gen.stdout | regex_search('Token:\\s*(\\S+)', '\\1') | first }}"
-      no_log: true
-
-    - name: spire | re-render .env.spire carrying the join token
-      diff: false
-      ansible.builtin.template:
-        src: env.spire.j2
-        dest: "{{ spire_compose_dir }}/.env.spire"
-        owner: root
-        group: root
-        mode: "0600"
-      no_log: true
-
-- name: spire | up spire-agent
-  ansible.builtin.command:
-    cmd: >-
-      docker compose --env-file .env --env-file .env.spire
-      -f docker-compose.yml -f docker-compose.spire.yml up -d spire-agent
-    chdir: "{{ spire_compose_dir }}"
-  changed_when: true
-
-# --- Fold in PLATFORM workload entries (ADR 1098 stage 4, Option B) ---------
-# `spire_platform_workload_entries` is generated from the portal's recorded
-# PLATFORM workload declarations by ops/identity/gen-platform-spire-entries.py.
-# Each entry's CN is the platform's slot anchor (compose-by-CN) and its spiffe_id
-# is <platform>/<function>. The `selector` is deploy-time: the generator emits it
-# null (NEEDS_DEPLOY_SELECTOR); the operator fills it in the group_var per
-# deployment. We register ONLY the entries whose selector is filled, and warn
-# (never silently drop) about the rest — a half-declared platform is visible.
-- name: spire | fold in PLATFORM workload entries that have a deploy selector
-  ansible.builtin.set_fact:
-    spire_registration_entries: >-
-      {{ spire_registration_entries
-         + (spire_platform_workload_entries | default([]) | selectattr('selector', 'string') | list) }}
-
-- name: spire | warn on PLATFORM workloads still awaiting a deploy selector
-  ansible.builtin.debug:
-    msg: >-
-      spire: PLATFORM workload {{ item.spiffe_id }} (platform {{ item.platform | default('?') }})
-      has no selector yet — NOT registered. Fill its selector in
-      spire_platform_workload_entries (ADR 1098).
-  loop: "{{ spire_platform_workload_entries | default([]) | rejectattr('selector', 'string') | list }}"
-  loop_control:
-    label: "{{ item.spiffe_id }}"
-
-# --- Reconcile declarative registration entries (create-if-missing) --------
-# In entries.yml, so tests/test_spire_entry_check_by_parent.py runs them alone.
-- name: spire | reconcile registration entries
-  ansible.builtin.import_tasks: entries.yml
-
-# --- spire-trust-sync timer (router trust freshness + agent rescue)
+# --- spire-trust-sync script (router trust freshness + agent rescue) --------
+# Checked and installed before the server is brought up: its agent rescue runs
+# compose for the agent, and through depends_on the server, so a script from
+# before the bundle overlay existed must never run against the new server. Its
+# systemd units and timer follow below, as before.
 - name: spire | refuse the deprecated flat federated trust-file list
   # spire_trust_sync_federated_trust_files was a LIST OF FILES with no way to say
   # which partner's bundle belonged in which file, so the trust-sync script wrote
@@ -430,7 +324,7 @@
   # The CI guard checks the DECLARATION in group_vars; this checks the value that
   # actually reached this host, which may have come from -e, host_vars or an
   # inventory the guard never reads.
-  when: spire_federation_enabled | default(false)
+  when: spire_federation_enabled | default(false) | bool
   ansible.builtin.assert:
     that:
       - item.trust_file is defined and (item.trust_file | length) > 0
@@ -452,7 +346,7 @@
   # it and keeps the one-time `bundle set` bootstrap re-importing its bundle —
   # so the authority stays live in the SPIRE datastore and one edit to the edges
   # list puts it straight back on an edge. Retire it in both places.
-  when: spire_federation_enabled | default(false)
+  when: spire_federation_enabled | default(false) | bool
   ansible.builtin.assert:
     that:
       - (item.trust_domain | default('') | regex_replace('^spiffe://', ''))
@@ -476,7 +370,7 @@
   #     restarting the edge router each time.
   #   - a retired trust_file that is the CORE router's: the retired pass writes
   #     our own bundle ALONE, which would strip every other CA the core carries.
-  when: spire_federation_enabled | default(false)
+  when: spire_federation_enabled | default(false) | bool
   ansible.builtin.assert:
     that:
       - item.trust_file is defined and (item.trust_file | length) > 0
@@ -498,7 +392,7 @@
   # with a retirement declared it means the partner authority stays on that edge,
   # and a deploy that says nothing is how that becomes permanent.
   when:
-    - spire_federation_enabled | default(false)
+    - spire_federation_enabled | default(false) | bool
     - not (spire_trust_sync_prune_enabled | default(true))
     - (spire_trust_sync_federated_edges_retired | default([]) | length) > 0
   ansible.builtin.debug:
@@ -519,6 +413,238 @@
     group: root
     mode: "0755"
   when: spire_trust_sync_enabled
+
+# --- Bring up server, then attest agent ------------------------------------
+# Every compose call that reaches spire-server passes the bundle overlay, the
+# agent's too (its depends_on starts the server), so the server's config is the
+# same on each and compose never recreates it for a missing file.
+# The agent runs in the server's network namespace. `up -d spire-server` can
+# recreate the server, and a server.conf reload restarts it, leaving the agent
+# in the old namespace. Once the server reports healthy, an `up` naming both
+# brings the agent into the server's namespace; an `up` naming the agent while
+# the server is not healthy would replace a running agent with one that never
+# starts, so a server that never reports healthy is refused instead
+# (docs/design/spire-agent-server-link.md).
+- name: spire | whether the spire-agent container exists
+  ansible.builtin.command:
+    argv: [docker, container, inspect, spire-agent]
+  register: spire_agent_container
+  failed_when: false
+  changed_when: false
+  check_mode: false
+
+- name: spire | up spire-server
+  ansible.builtin.command:
+    cmd: >-
+      docker compose --env-file .env --env-file .env.spire
+      -f docker-compose.yml -f docker-compose.spire.yml
+      -f docker-compose.spire-bundle.yml up -d spire-server
+    chdir: "{{ spire_compose_dir }}"
+  changed_when: true
+
+# Load a changed server.conf (server-conf-reload.yml); the checksum of the file
+# the server loaded is recorded once it answers (server-conf-loaded.yml).
+- name: spire | restart spire-server when server.conf changed since it was loaded
+  ansible.builtin.import_tasks: server-conf-reload.yml
+
+# The wait reads the health Docker last recorded, not a fresh healthcheck:
+# the agent's depends_on (condition: service_healthy) gates on that recorded
+# status, which lags a recovered server by up to one healthcheck interval
+# (30 s). An up naming the agent while it still reads unhealthy replaces a
+# running agent with one left created.
+- name: spire | wait for spire-server healthcheck
+  ansible.builtin.command:
+    cmd: "docker inspect -f {% raw %}'{{.State.Health.Status}}'{% endraw %} spire-server"
+  register: spire_srv_health
+  retries: "{{ spire_server_health_retries | int }}"
+  delay: "{{ spire_server_health_delay_s | int }}"
+  until: spire_srv_health.rc == 0 and (spire_srv_health.stdout | trim) == 'healthy'
+  failed_when: false
+  changed_when: false
+  # --check runs no command, so there is no status to wait for; the up
+  # tasks around it do not run either.
+  when: not ansible_check_mode
+
+- name: spire | refuse when spire-server never reports healthy
+  ansible.builtin.fail:
+    msg: >-
+      X-ANSIBLE-007 {{ inventory_hostname }}: Docker did not record spire-server
+      as healthy in {{ (spire_server_health_retries | int) + 1 }} checks
+      {{ spire_server_health_delay_s | int }} s apart (last answer:
+      {{ (spire_srv_health.stdout | default('') or spire_srv_health.stderr | default('') or ('exit ' ~ (spire_srv_health.rc | default('unknown')))) | trim }}).
+      spire-agent was left as it was. Read: docker logs --tail 50 spire-server
+  when:
+    - not ansible_check_mode
+    - spire_srv_health.rc != 0 or (spire_srv_health.stdout | trim) != 'healthy'
+
+- name: spire | up spire-agent with the healthy spire-server
+  ansible.builtin.command:
+    cmd: >-
+      docker compose --env-file .env --env-file .env.spire
+      -f docker-compose.yml -f docker-compose.spire.yml
+      -f docker-compose.spire-bundle.yml up -d spire-server spire-agent
+    chdir: "{{ spire_compose_dir }}"
+  when: spire_agent_container.rc == 0
+  changed_when: true
+
+# Only once the server answers on the file it loaded.
+- name: spire | record the server.conf the running spire-server loaded
+  ansible.builtin.import_tasks: server-conf-loaded.yml
+
+# Once spire-server runs without the socket volume.
+- name: spire | the socket-peer block, when the datastore is not on the socket
+  ansible.builtin.import_tasks: datastore-socket-off.yml
+
+- name: spire | export trust-bundle (CA) to host for the router to trust
+  # The SPIRE image is distroless — no `sh` inside, so the redirect must run on
+  # the HOST shell (ansible.builtin.shell), invoking the binary directly via
+  # docker exec. The host path is the bind-mounted data dir, so the file lands
+  # at {{ spire_data_dir }}/server/spire-ca.pem either way.
+  ansible.builtin.shell:
+    cmd: >-
+      docker exec spire-server {{ spire_bin_dir }}/spire-server bundle show -format pem
+      > {{ spire_data_dir }}/server/spire-ca.pem
+  changed_when: false
+  # goat_zenoh_extra_ca_paths points the router CA bundle at it.
+
+# --- Federation (Phase C, recognition layer; docs/design/federated-trust-model.md) -----
+# One-time out-of-band bootstrap: import each declared partner's PUBLIC bundle so
+# the https_spiffe endpoint can verify the partner and self-refresh thereafter.
+# Set only while the server holds none for that trust domain, never over a held
+# bundle (partner-bundle-bootstrap.yml). Only partners that supply `bundle_b64` are
+# bootstrapped here (others are expected pre-seeded or reachable). trust-sync
+# then folds the federated bundles into the router trust every tick.
+- name: spire | bootstrap federated partner bundles (one-time bundle set)
+  ansible.builtin.import_tasks: partner-bundle-bootstrap.yml
+
+# Sibling sites of this goatnet (ADR 1164 D2): their bundles are read on their
+# own servers over the control path, checked to name their trust domain, and set
+# only while this server holds none. In federation-bootstrap.yml, so
+# tests/test_spire_federation_bootstrap.py runs it alone.
+- name: spire | bootstrap sibling sites' bundles from their own servers
+  ansible.builtin.import_tasks: federation-bootstrap.yml
+
+- name: spire | drop a retired partner's bundle from the SPIRE datastore
+  # Defence in depth behind the edge trust file. The file is what a router reads,
+  # and the trust-sync retired pass has already converged it; this removes the
+  # partner's authority from SPIRE itself so it cannot be handed back out.
+  #
+  # NOT fatal, deliberately. `bundle delete` defaults to mode=restrict: it
+  # REFUSES while any registration entry still federates with that domain. That
+  # refusal is information — the peering is not finished being dismantled — and
+  # it must not stop a deploy that has already done the part that matters. rc and
+  # stderr are reported so the operator sees which of the two happened.
+  when:
+    - spire_federation_enabled | default(false) | bool
+    - item.trust_domain is defined
+    - (item.trust_domain | regex_replace('^spiffe://', '') | length) > 0
+  loop: "{{ spire_trust_sync_federated_edges_retired | default([]) }}"
+  loop_control:
+    label: "{{ item.trust_domain }}"
+  ansible.builtin.command:
+    cmd: >-
+      docker exec spire-server {{ spire_bin_dir }}/spire-server
+      bundle delete -id spiffe://{{ item.trust_domain | regex_replace('^spiffe://', '') }}
+  register: spire_bundle_delete
+  failed_when: false
+  changed_when: spire_bundle_delete.rc == 0
+
+- name: spire | report the retired-bundle delete outcome
+  when:
+    - spire_federation_enabled | default(false) | bool
+    - spire_bundle_delete is defined
+    - spire_bundle_delete.results is defined
+  # Skipped loop items carry no rc; only report the ones that actually ran.
+  ansible.builtin.debug:
+    msg: >-
+      spire: retired bundle {{ item.item.trust_domain }} —
+      {{ 'removed from the SPIRE datastore' if item.rc == 0
+         else 'NOT removed (' ~ (item.stderr | default(item.stdout | default('no output'))) ~ ') — the edge trust file is still converged, but the authority remains in SPIRE' }}
+  loop: "{{ spire_bundle_delete.results | default([]) | selectattr('rc', 'defined') | list }}"
+  loop_control:
+    label: "{{ item.item.trust_domain | default('?') }}"
+
+- name: spire | can the agent use the SVID it has stored (agent-svid.yml)
+  ansible.builtin.include_tasks: agent-svid.yml
+  vars:
+    spire_agent_svid_server: "{{ inventory_hostname }}"
+
+- name: spire | generate one-time join token (only when the agent holds no usable SVID)
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - token
+      - generate
+      - -spiffeID
+      - "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
+  register: spire_token_gen
+  when: not spire_agent_svid_usable
+  # Its output is the join token.
+  no_log: true
+  changed_when: true
+
+- name: spire | extract token + re-render .env.spire with it
+  when: not spire_agent_svid_usable
+  block:
+    - name: spire | parse token
+      ansible.builtin.set_fact:
+        spire_join_token: "{{ spire_token_gen.stdout | regex_search('Token:\\s*(\\S+)', '\\1') | first }}"
+      no_log: true
+
+    - name: spire | re-render .env.spire carrying the join token
+      diff: false
+      ansible.builtin.template:
+        src: env.spire.j2
+        dest: "{{ spire_compose_dir }}/.env.spire"
+        owner: root
+        group: root
+        mode: "0600"
+      no_log: true
+
+- name: spire | up spire-agent
+  ansible.builtin.command:
+    cmd: >-
+      docker compose --env-file .env --env-file .env.spire
+      -f docker-compose.yml -f docker-compose.spire.yml
+      -f docker-compose.spire-bundle.yml up -d spire-agent
+    chdir: "{{ spire_compose_dir }}"
+  changed_when: true
+
+# --- Fold in PLATFORM workload entries (ADR 1098 stage 4, Option B) ---------
+# `spire_platform_workload_entries` is generated from the portal's recorded
+# PLATFORM workload declarations by ops/identity/gen-platform-spire-entries.py.
+# Each entry's CN is the platform's slot anchor (compose-by-CN) and its spiffe_id
+# is <platform>/<function>. The `selector` is deploy-time: the generator emits it
+# null (NEEDS_DEPLOY_SELECTOR); the operator fills it in the group_var per
+# deployment. We register ONLY the entries whose selector is filled, and warn
+# (never silently drop) about the rest — a half-declared platform is visible.
+- name: spire | fold in PLATFORM workload entries that have a deploy selector
+  ansible.builtin.set_fact:
+    spire_registration_entries: >-
+      {{ spire_registration_entries
+         + (spire_platform_workload_entries | default([]) | selectattr('selector', 'string') | list) }}
+
+- name: spire | warn on PLATFORM workloads still awaiting a deploy selector
+  ansible.builtin.debug:
+    msg: >-
+      spire: PLATFORM workload {{ item.spiffe_id }} (platform {{ item.platform | default('?') }})
+      has no selector yet — NOT registered. Fill its selector in
+      spire_platform_workload_entries (ADR 1098).
+  loop: "{{ spire_platform_workload_entries | default([]) | rejectattr('selector', 'string') | list }}"
+  loop_control:
+    label: "{{ item.spiffe_id }}"
+
+# --- postgres-a's server certificate (design row 5) --------------------------
+- name: spire | add postgres-a's entry on a host that names its certificate
+  ansible.builtin.import_tasks: postgres-entry.yml
+
+# --- Reconcile declarative registration entries (create-if-missing) --------
+# In entries.yml, so tests/test_spire_entry_check_by_parent.py runs them alone.
+- name: spire | reconcile registration entries
+  ansible.builtin.import_tasks: entries.yml
 
 - name: spire | install spire-trust-sync systemd units
   ansible.builtin.template:
@@ -544,6 +670,17 @@
   register: spire_trust_sync_now
   changed_when: "'restarted' in spire_trust_sync_now.stdout or 'recreated' in spire_trust_sync_now.stdout"
   when: spire_trust_sync_enabled
+
+# Explicit promotion (meta/main.yml): the last step of the co-located path, so a run
+# that fails before it leaves the row `pending`. The agent-only path promotes at the
+# end of tasks/agent-only.yml.
+- name: spire | record the deploy in the ledger, after the last step of the co-located path
+  ansible.builtin.include_role:
+    name: rollback-ledger
+    tasks_from: promote
+  vars:
+    rollback_component: spire
+    rollback_ref: "{{ spire_server_image }}"
 
 - name: spire | summary
   ansible.builtin.debug:

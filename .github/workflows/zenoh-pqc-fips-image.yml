@@ -3,18 +3,25 @@ name: zenoh-pqc-fips-image
 # Builds ops/zenoh/pqc-image/Dockerfile.fips — the FIPS variant of the
 # PQ-hybrid-TLS zenoh router (docs/design/zenoh-pqc-tls.md §5): zenohd on the
 # aws-lc-rs FIPS backend with aws-lc-fips-sys pinned =0.13.11 (the exact
-# CMVP #5298/#5314-validated AWS-LC FIPS 3.1.0 source), X25519MLKEM768
-# preferred. Publishes to ghcr.io/usareur-af/zenoh-pqc-fips.
+# CMVP #5298/#5314-validated AWS-LC FIPS 3.1.0 source), SecP256r1MLKEM768
+# preferred (ADR 1305). Publishes to ghcr.io/usareur-af/zenoh-pqc-fips.
 #
 # Verification is layered fail-closed:
 #   - build-time: fips-probe runs inside the builder (module enters FIPS
-#     mode; X25519MLKEM768 offered fips=true + preferred; negotiates on
-#     loopback; classical ring client down-negotiates to P-256).
+#     mode; SecP256r1MLKEM768 offered first, fips=true; negotiates on
+#     loopback; X25519MLKEM768-first and classical ring clients still connect).
 #   - smoke (ops/zenoh/pqc-image/smoke-fips.sh, per-arch): boot the image with the full baked plugin set
-#     over a real TLS listener; assert the "goat FIPS" boot marker, the
-#     F-122/F-136 plugin-ABI class, the rest plugin answering, AND a live
-#     fips-probe --connect handshake negotiating X25519MLKEM768 against the
-#     running zenohd.
+#     over a real mutual-TLS listener; assert the "goat FIPS" boot marker, the
+#     F-122/F-136 plugin-ABI class, the rest plugin answering, AND fips-probe
+#     --connect against the running zenohd's listener (approved handshake
+#     with a client certificate accepted; ChaCha20, X25519-only and
+#     certificate-less handshakes refused; SecP256r1MLKEM768 negotiated), AND
+#     fips-probe --serve seeing the running zenohd's outbound client present
+#     its certificate and offer SecP256r1MLKEM768 first, AND fips-probe
+#     --serve-after-classical seeing its next dial after a P-256-only answer
+#     lead with SecP256r1MLKEM768 again; then the same with
+#     GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305 decision 5 step 3: SecP256r1MLKEM768
+#     alone, other groups refused), and a bad value of it refused at start.
 #
 # IMPORTANT (fleet pinning discipline): deploys pin the multi-arch LIST
 # digest from the merge job, never a per-arch leaf.
@@ -24,11 +31,15 @@ on:
     branches: [main]
     paths:
       - 'ops/zenoh/pqc-image/**'
+      - 'vendor/rustls/**'
+      - 'vendor/rustls-webpki/**'
       - '.github/workflows/zenoh-pqc-fips-image.yml'
     tags: ['zenoh-pqc-fips/v*']
   pull_request:
     paths:
       - 'ops/zenoh/pqc-image/**'
+      - 'vendor/rustls/**'
+      - 'vendor/rustls-webpki/**'
       - '.github/workflows/zenoh-pqc-fips-image.yml'
   workflow_dispatch:
 
@@ -84,6 +95,8 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/zenoh/pqc-image
+          # vendor/rustls and vendor/rustls-webpki, the patched copies the image builds with
+          build-contexts: vendor=vendor
           file: ops/zenoh/pqc-image/Dockerfile.fips
           target: runtime
           platforms: linux/${{ matrix.arch }}
@@ -97,6 +110,8 @@ jobs:
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/zenoh/pqc-image
+          # vendor/rustls and vendor/rustls-webpki, the patched copies the image builds with
+          build-contexts: vendor=vendor
           file: ops/zenoh/pqc-image/Dockerfile.fips
           target: probe
           platforms: linux/${{ matrix.arch }}
@@ -106,7 +121,7 @@ jobs:
       # The smoke is a script so a pipeline that builds this image from the
       # same tree (`sh <script> <image>`) runs the same assertions; without
       # PROBE_IMAGE the script builds the probe stage itself.
-      - name: Smoke — FIPS boot marker + plugin ABI + live X25519MLKEM768
+      - name: Smoke — FIPS boot marker + plugin ABI + live SecP256r1MLKEM768 in and out
         env:
           PROBE_IMAGE: zenoh-pqc-fips-probe:smoke-${{ matrix.arch }}
         run: sh ops/zenoh/pqc-image/smoke-fips.sh zenoh-pqc-fips:smoke-${{ matrix.arch }}
@@ -115,7 +130,13 @@ jobs:
         id: push
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          # The attestations are signed in the attest job (ADR 1318); BuildKit's
+          # own would put attestation manifests in the index.
+          provenance: false
+          sbom: false
           context: ops/zenoh/pqc-image
+          # vendor/rustls and vendor/rustls-webpki, the patched copies the image builds with
+          build-contexts: vendor=vendor
           file: ops/zenoh/pqc-image/Dockerfile.fips
           target: runtime
           platforms: linux/${{ matrix.arch }}
@@ -147,6 +168,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.index.outputs.image }}
+      digest: ${{ steps.index.outputs.digest }}
     steps:
       - name: Resolve self-referential registry namespace (lowercased)
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
@@ -180,9 +204,61 @@ jobs:
           # heredoc), and jq parses `Invalid literal at line 1, column 6`.
           META_JSON: ${{ steps.meta.outputs.json }}
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$META_JSON") \
-            $(printf "${{ env.REGISTRY_IMAGE }}@sha256:%s " *)
+          mapfile -t tag_args < <(jq -r '.tags[] | "-t", .' <<< "$META_JSON")
+          sources=()
+          for digest in *; do sources+=("${REGISTRY_IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
       - name: Inspect image
         run: |
           docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:latest
+
+      - name: The index digest, and an index of exactly the two platform images
+        id: index
+        env:
+          META_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          set -euo pipefail
+          # The sha- tag names this commit alone; latest or a version tag can move to another run's index.
+          tag=$(jq -r '[.tags[] | select(test(":sha-[0-9a-f]+$"))] | if length == 1 then .[0] else empty end' <<< "$META_JSON")
+          if [ -z "$tag" ]; then
+            echo "::error::no single sha- tag in the metadata tags"
+            exit 1
+          fi
+          docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' > index.json
+          digest=$(jq -r .digest index.json)
+          platforms=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(" ")' index.json)
+          if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
+            echo "::error::$tag ($digest) holds '$platforms', not linux/amd64 and linux/arm64 alone"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "image=$REGISTRY_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "- \`${{ env.REGISTRY_IMAGE }}@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Signed provenance and per-platform SBOMs for an index published from main
+  # or a tag, the refs a pin may name (ADR 1318 decision 4). An index pushed
+  # from any other ref (a workflow_dispatch on a branch) is never attested.
+  # The action's steps run in this job, so the certificate names this
+  # workflow as the signer.
+  attest:
+    needs: [merge]
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # push-to-registry writes the attestations beside the image.
+      packages: write
+      # Signed under this job's OIDC identity, recorded in this repository's attestations.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provenance and per-platform SBOMs, signed and verified
+        uses: ./.github/actions/attest-image
+        with:
+          image: ${{ needs.merge.outputs.image }}
+          digest: ${{ needs.merge.outputs.digest }}
+          signer-workflow: .github/workflows/zenoh-pqc-fips-image.yml

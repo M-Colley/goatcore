@@ -57,6 +57,27 @@ minus recorded exclusions, re-threaded — not one hand-written vars file.
 **Proven by:** `standup-config-preflight.py` file-inventory check against
 `.groupvars-parity.yaml`.
 
+A goatnet with no goatnet of its own to copy takes the example site as its
+reference (built): `group_vars/_examples/zagros_hosts/`, one core host on a LAN
+for the synthetic goatnet `zagros`, written by `ops/scripts/example-site.py`
+from the goatlite preset of the same tree, with the site's entries in the files
+outside group_vars and the pin deviations a one-core-host site declares absent.
+`--scaffold <site> --scaffold-from _examples/zagros_hosts` re-threads the
+example's name, marks its documentation addresses `TBD_`, and prints the absent
+block for `ops/pins/fleet-pins.yaml`. A secret in the example is a binding to an
+environment variable, never a value; the scaffold keeps a binding under the new
+site's prefix (`lookup('env', 'MEADOW_RELAY_SECRET')`) and marks any other secret
+`TBD_`. From a real goatnet's group, which is not re-threaded, every secret is
+marked `TBD_`. The example's inventory entry carries the site's line under
+`[mgmt_hosts:children]`, and its ACL groups carry their parent key
+`netbird_acl_taxonomy:`. The config preflight refuses a site with no stanza
+there before the run, as phase 1's ACL gate does. With `assay_probe_enabled: true` it
+also refuses a goatnet with no assertions under `netbird_acl_tests:`, and it reads a joining
+site at its founder's scope (`join_founder_site`), the scope the acceptance row
+`goat-acl-declaration-holds` checks (built). `tests/test_example_site.py` fails when
+the committed example is not what the script writes from the tree, so the
+example ships at the release it belongs to.
+
 ## P4 — Coupled facts derive or assert, before a host is touched.
 
 Two values that must move together (image pin ↔ variant flag; cert ↔ key;
@@ -77,6 +98,14 @@ Promotion to the second node stays the operator action §D3 says it is —
 `-e admin_write_role=B` **moves** the single home; there is deliberately no flag
 that turns the guard off.
 Which components may be single-homed at all, and why only those, is P13.
+
+Two of the preflight's coupled facts concern what a site turns on (built):
+`assay_probe_enabled: true` needs `zenoh_universal_read_cns` to list the probe's
+CN and `netbird_acl_tests` to hold assertions for the goatnet, and a component
+whose image `ops/compose/mgmt-host/docker-compose.yml` requires (an `_IMAGE` variable it interpolates with `:?`)
+cannot be declared absent for the goatnet. The pin resolver
+(`goat_consistency/resolve.py`, and `goatbuilder pins`) names every `fleet: null`
+component a goatnet lacks a deviation for in one refusal, with the block to add.
 
 **Proven by:** `standup-config-preflight.py` (coupled-fact asserts) + the
 cert-mint orphan-key guard + `tasks/assert-admin-write-host.yml` (single-homed

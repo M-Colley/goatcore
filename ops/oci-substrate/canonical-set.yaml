@@ -76,21 +76,23 @@ canonical_set:
     notes:
       - "Docker Hub upstream; multi-arch index preserved by crane copy."
 
-  - upstream_name: oryd/kratos:v1.3.1
+  - upstream_name: ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5e257e9
     canonical_name: kratos
-    digest: sha256:fe2428f103a6240c064b6ea77d3088610865c55fcebccb30355857eccdc25b4b
-    sign_anchor: third-party-anonymous
+    digest: sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409
+    sign_anchor: goat-first-party
     consumers: [mgmt-host]
     notes:
       - "Ory Kratos identity service per ADR 0411 + Block 21C."
+      - "Kratos v1.3.1 rebuilt on the Go FIPS module (ADR 1302 row 1), .github/workflows/ory-fips-image.yml."
 
-  - upstream_name: oryd/hydra:v2.3.0
+  - upstream_name: ghcr.io/usareur-af/goat-ory-hydra-fips:sha-5e257e9
     canonical_name: hydra
-    digest: sha256:b94007e19a1f7f78157e7f4ea340da8a55b5f104a0f1198755c256f38ef32b4b
-    sign_anchor: third-party-anonymous
+    digest: sha256:d4b34fd57b083cf87c6f46348069e158e6bace27ead961445d7699f1a9b149c9
+    sign_anchor: goat-first-party
     consumers: [mgmt-host]
     notes:
       - "Ory Hydra OAuth2 provider per ADR 0411 + Block 21C."
+      - "Hydra v2.3.0 rebuilt on the Go FIPS module (ADR 1302 row 1), .github/workflows/ory-fips-image.yml."
 
   - upstream_name: netbirdio/dashboard:latest
     canonical_name: dashboard

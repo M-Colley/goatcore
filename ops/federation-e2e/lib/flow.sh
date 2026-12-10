@@ -15,7 +15,8 @@
 # Each sample is named fl<label><epoch>n<i>, and <i> counts up from 1 for the whole flow:
 # the number the key-rotation scenario's samples-<key> check reads (federation-key-rotation.md
 # §6). The reader is the receiver core's REST subscription (Server-Sent Events) on the
-# sender's release keys; its records are in flow-<label>.arrived. It is a subscriber, so a
+# sender's release keys, opened again whenever its stream ends until flow_stop; its records
+# are in flow-<label>.arrived. It is a subscriber, so a
 # unit that measures reception with nothing subscribed (gate row B4, units/flow.sh) starts
 # its flow without one.
 #
@@ -27,12 +28,21 @@ flow_start() { # $1 sender, $2 receiver, $3 label, $4 "reader" for an arrival-re
   : > "$RECORD/flow-$l.sent"
   : > "$RECORD/flow-$l.arrived"
   printf '%s %s\n' "$s" "$them" > "$RECORD/flow-$l.pair"
-  rm -f "$RECORD/flow-$l.reader.pid"
+  rm -f "$RECORD/flow-$l.reader.pid" "$RECORD/flow-$l.curl.pid"
   if [ "${4:-}" = reader ]; then
-    # The reader first, so the first sample has someone to arrive at.
+    # The reader first, so the first sample has someone to arrive at. It opens the
+    # subscription again whenever its stream ends (the receiving core restarting), until
+    # flow_stop, and one recorder reads every stream in turn. A number that does not
+    # arrive counts as lost, and a number is judged by its first arrival and its time, so
+    # the time the reader was away shows as a gap.
     (
-      curl -sN -H 'Accept: text/event-stream' "http://$(core_ip "$them"):8000/from/$s/all/**" \
-        | python3 "$HERE/lib/samples.py" record "$RECORD/flow-$l.arrived" --prefix "fl$l"
+      while [ ! -e "$RECORD/flow-$l.stop" ]; do
+        curl -sN -H 'Accept: text/event-stream' "http://$(core_ip "$them"):8000/from/$s/all/**" < /dev/null &
+        echo $! > "$RECORD/flow-$l.curl.pid"
+        wait $! || true
+        echo # ends a line a stream cut mid-event left open
+        [ -e "$RECORD/flow-$l.stop" ] || sleep 1
+      done | python3 "$HERE/lib/samples.py" record "$RECORD/flow-$l.arrived" --prefix "fl$l"
     ) > /dev/null 2>&1 &
     echo $! > "$RECORD/flow-$l.reader.pid"
     sleep 1
@@ -56,9 +66,18 @@ flow_stop() { # $1 label
   read -r s them < "$RECORD/flow-$l.pair"
   sleep 8 # the last values travel, and reach the reader
   if [ -e "$RECORD/flow-$l.reader.pid" ]; then
-    # The reader's subshell, its curl and its recorder.
-    pkill -P "$(cat "$RECORD/flow-$l.reader.pid")" 2>/dev/null || true
-    kill "$(cat "$RECORD/flow-$l.reader.pid")" 2>/dev/null || true
+    # The stop file is in place, so the reader's loop ends with its current stream: the
+    # stream is ended until the reader has exited, then the reader's subshell, its loop,
+    # its recorder and its last curl are stopped in case any is still running.
+    local rp; rp="$(cat "$RECORD/flow-$l.reader.pid")"
+    for _ in 1 2 3 4 5 6 7 8 9 10; do
+      kill -0 "$rp" 2>/dev/null || break
+      [ -e "$RECORD/flow-$l.curl.pid" ] && kill "$(cat "$RECORD/flow-$l.curl.pid")" 2>/dev/null || true
+      sleep 1
+    done
+    pkill -P "$rp" 2>/dev/null || true
+    kill "$rp" 2>/dev/null || true
+    [ -e "$RECORD/flow-$l.curl.pid" ] && kill "$(cat "$RECORD/flow-$l.curl.pid")" 2>/dev/null || true
   fi
   : > "$RECORD/flow-$l.read"
   while IFS=$'\t' read -r t k code; do

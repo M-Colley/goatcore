@@ -33,7 +33,7 @@ func TestReplayGateAndMetadataProjection(t *testing.T) {
 	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: store.Certificate().Raw}), 0600); err != nil {
 		t.Fatal(err)
 	}
-	cfg := &config.Config{OperatorAPIKeys: map[string]string{"operator": "fixture-key"}, AuditS3Endpoint: store.URL, AuditS3CABundle: ca, AuditS3Bucket: "audit-integrity", AuditS3Region: "us-east-1", AuditS3AccessKey: "fixture", AuditS3SecretKey: "fixture", AuditSubscriberID: "site"}
+	cfg := &config.Config{OperatorAPIKeys: map[string]string{"operator": "fixture-key"}, AuditS3Endpoint: store.URL, AuditS3CABundle: ca, AuditS3Bucket: "audit-integrity", AuditS3Region: "us-east-1", AuditS3AccessKey: "fixture", AuditS3SecretKey: "fixture-secret", AuditSubscriberID: "site"}
 	s := authTestServer(t, cfg)
 	mux := s.Routes()
 	vendorKey := seedPrincipal(t, s.reg, "history-vendor", false, "")

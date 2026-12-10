@@ -450,21 +450,44 @@ LANGUAGE sql IMMUTABLE AS $$
                OR p_stem ~ '^machine-[^-[:space:]]+(-[^-[:space:]]+)*$'
                OR p_stem ~ '^=[^[:space:]]+$', false)
 $$;
--- The standing subject a name belongs to, or NULL.
-CREATE OR REPLACE FUNCTION goat_netbird_subject_of(p_name text) RETURNS text
+-- Whether a name belongs to a subject, by the name alone.
+CREATE OR REPLACE FUNCTION goat_netbird_name_in_subject(p_name text, p_subject text) RETURNS boolean
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT CASE WHEN left(p_subject, 1) = '=' THEN p_name = substr(p_subject, 2)
+              ELSE p_name = p_subject OR left(p_name, length(p_subject) + 1) = p_subject || '-' END
+$$;
+-- Whether a key's or a peer's name belongs to a subject at this site. A
+-- machine handle may contain '-', so the stem machine-gw also begins machine
+-- gw-1's names. The portal names a machine's key machine-<handle> exactly and
+-- its peers machine-<handle>-<host>, and gives a peer to the longest handle
+-- it begins with (MatchMachineHandle, internal/access/graph.go); the machine
+-- keys stored here are the list of handles. So a machine stem takes only the
+-- key of its own name, and a peer only when no longer machine's key, revoked
+-- or not, covers that peer's name.
+-- plpgsql, so the body is not checked against setup_keys when it is created:
+-- a store whose setup_keys has no name column installs it and never calls it.
+CREATE OR REPLACE FUNCTION goat_netbird_row_in_subject(p_name text, p_subject text, p_is_key boolean)
+RETURNS boolean
+LANGUAGE plpgsql STABLE AS $$
+BEGIN
+  IF p_name IS NULL OR NOT goat_netbird_name_in_subject(p_name, p_subject) THEN RETURN false; END IF;
+  IF left(p_subject, 8) <> 'machine-' OR p_name = p_subject THEN RETURN true; END IF;
+  IF p_is_key THEN RETURN false; END IF;
+  RETURN NOT EXISTS (SELECT 1 FROM public.setup_keys k
+                      WHERE left(k.name, length(p_subject) + 1) = p_subject || '-'
+                        AND goat_netbird_name_in_subject(p_name, k.name));
+END $$;
+-- The standing subject a key's or a peer's name belongs to here, or NULL.
+DROP FUNCTION IF EXISTS goat_netbird_subject_of(text);
+CREATE OR REPLACE FUNCTION goat_netbird_subject_of(p_name text, p_is_key boolean) RETURNS text
 LANGUAGE sql STABLE AS $$
   SELECT r.subject_id FROM public.goat_revocations r
    WHERE p_name IS NOT NULL AND r.kind = 'netbird.subject' AND r.action = 'revoke'
      AND r.subject_id = ANY (goat_netbird_name_stems(p_name) || ('=' || p_name))
      AND goat_netbird_subject_valid(r.subject_id)
      AND goat_revoked('netbird.subject', r.subject_id)
+     AND goat_netbird_row_in_subject(p_name, r.subject_id, p_is_key)
    ORDER BY length(r.subject_id) DESC LIMIT 1
-$$;
--- Whether a name belongs to a subject.
-CREATE OR REPLACE FUNCTION goat_netbird_name_in_subject(p_name text, p_subject text) RETURNS boolean
-LANGUAGE sql IMMUTABLE AS $$
-  SELECT CASE WHEN left(p_subject, 1) = '=' THEN p_name = substr(p_subject, 2)
-              ELSE p_name = p_subject OR left(p_name, length(p_subject) + 1) = p_subject || '-' END
 $$;
 -- A subject revoke names one principal, however it arrives (local,
 -- replicated or imported): a row naming 'peer' would cut every operator.
@@ -506,6 +529,42 @@ BEGIN
   PERFORM goat_revocation_apply('netbird.subject', p_stem);
   RETURN 0;
 END $$;
+
+-- The portal's machine revoke (DELETE /api/machines/{anchor}, row P11)
+-- records its machine here after CutMachine, in the forms the cut matches:
+-- the key by exact name (=machine-<handle>, since one handle can begin
+-- another's), the peers by the key stem (machine-<handle>, the match
+-- CutMachine uses) and the bare handle (=<handle>, the peer name the mint
+-- sets). Returns how many of the three it recorded; 0 when all stood.
+-- The stem takes no other machine's key or peers (goat_netbird_row_in_subject).
+-- SECURITY DEFINER so the portal's NetBird role needs EXECUTE on this and
+-- goat_netbird_machine_revoked only, and no right on any table.
+CREATE OR REPLACE FUNCTION goat_netbird_machine_subjects(p_handle text) RETURNS text[]
+LANGUAGE sql IMMUTABLE AS $$
+  SELECT ARRAY['=machine-' || p_handle, 'machine-' || p_handle, '=' || p_handle]
+$$;
+CREATE OR REPLACE FUNCTION goat_revoke_netbird_machine(p_handle text, p_actor text) RETURNS integer
+LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
+DECLARE s text; n integer := 0;
+BEGIN
+  IF p_handle IS NULL OR NOT goat_netbird_subject_valid('machine-' || p_handle) THEN
+    RAISE EXCEPTION 'machine handle % names no one machine', quote_literal(coalesce(p_handle, ''));
+  END IF;
+  FOREACH s IN ARRAY goat_netbird_machine_subjects(p_handle) LOOP
+    n := n + goat_revoke_netbird_subject(s, p_actor);
+  END LOOP;
+  RETURN n;
+END $$;
+-- Whether this machine's own subjects stand revoked here: the portal's mint
+-- asks before it mints a key named machine-<handle>, and refuses. Only the
+-- machine's own three forms count: gw's revocation must not read as gw-1's.
+CREATE OR REPLACE FUNCTION goat_netbird_machine_revoked(p_handle text) RETURNS boolean
+LANGUAGE sql STABLE SECURITY DEFINER SET search_path = public, pg_temp AS $$
+  SELECT EXISTS (SELECT 1 FROM unnest(goat_netbird_machine_subjects(p_handle)) s
+                  WHERE goat_revoked('netbird.subject', s))
+$$;
+REVOKE ALL ON FUNCTION goat_revoke_netbird_machine(text, text) FROM PUBLIC;
+REVOKE ALL ON FUNCTION goat_netbird_machine_revoked(text) FROM PUBLIC;
 
 -- Holds (rule X6), where NetBird keeps group membership in group_peers.
 CREATE OR REPLACE FUNCTION goat_netbird_group_peers_exist() RETURNS boolean
@@ -647,11 +706,11 @@ BEGIN
         -- Wait for peers and keys being written to commit, and hold new ones
         -- off until this commits; the guard then sees the subject.
         LOCK TABLE public.peers, public.setup_keys IN SHARE ROW EXCLUSIVE MODE;
-        EXECUTE 'DELETE FROM public.peers WHERE goat_netbird_name_in_subject(name, $1)'
+        EXECUTE 'DELETE FROM public.peers WHERE goat_netbird_row_in_subject(name, $1, false)'
           USING p_subject;
         GET DIAGNOSTICS n = ROW_COUNT;
         EXECUTE 'UPDATE public.setup_keys SET revoked = true
-                  WHERE goat_netbird_name_in_subject(name, $1) AND NOT revoked'
+                  WHERE goat_netbird_row_in_subject(name, $1, true) AND NOT revoked'
           USING p_subject;
         GET DIAGNOSTICS m = ROW_COUNT; n := n + m;
       END IF;
@@ -872,7 +931,7 @@ BEGIN
        OR NOT goat_revocation_kind_applies('netbird.subject') THEN
       RETURN NEW;
     END IF;
-    s := goat_netbird_subject_of(NEW.name);
+    s := goat_netbird_subject_of(NEW.name, TG_TABLE_NAME = 'setup_keys');
     IF s IS NULL THEN RETURN NEW; END IF;
     IF current_setting('session_replication_role') <> 'replica'
        AND (TG_OP = 'INSERT' OR NEW.name IS DISTINCT FROM OLD.name) THEN

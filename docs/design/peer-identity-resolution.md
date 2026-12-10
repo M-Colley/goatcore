@@ -70,6 +70,25 @@ here, so that every consumer gets them.
    fallback that never overrides a resolved answer. A declared-owner tier
    belongs in the registry rather than in one surface's config.
 
+## Machine names and their NetBird peer names
+
+A machine enrolled with `goat machine enroll` (ADR 1096) is named by
+[ADR 1261](../adr/1261-systems-are-named-and-placed-when-they-join-and-archived-with-what-brings-them-back.md)
+(Proposed; designed, not built in goatcore): its handle follows one name rule,
+`<kind>-<site>-<function>-<nn>`, and a peer whose mesh name is not its handle is reported with the rename
+to make. Today enrollment checks only the characters of a handle. A goatnet's own built machines are named by
+[ADR 1282](../adr/1282-machine-names-and-labels.md) instead (its section 4).
+
+Resolution accepts each form a machine's peer takes: `owned_peer_name` (goat-cli `machine_ssh.rs`) and
+`MatchMachineHandle` (portal `access/graph.go`) match `machine-<handle>`, `machine-<handle>-<host>` and
+the bare handle.
+
+Enrollment names the setup key `machine-<handle>`, and NetBird appends `-<hostname>`, so a machine joins
+as `machine-<handle>-<hostname>`. The rename ADR 1261 reports, to the bare handle, is done by hand through
+the NetBird management API and recorded with the machine (`E_MESH_PEER_UNRESOLVED`,
+[goat-cli-error-codes.md](goat-cli-error-codes.md)); naming the peer its handle at enrollment is designed,
+not built.
+
 ## The owner comes from the record, not the roster
 
 **Status:** the resolver's record tiers for machines and for slot-linked

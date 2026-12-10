@@ -9,11 +9,11 @@
 # fed by the registry's ApprovedVendorPrefixes, as renderACL calls it on an org
 # approval (internal/api/handlers.go), through the harness's portal helper
 # (reg_render in ../admin-stores.sh); the approvals are SQL in the shape of
-# CreateVendor then ApproveVendor (reg_org). The portal renders only on an
-# approval at that site, so nothing renders after heal here: a render after
-# heal, once built, runs in check before the comparison. The stanzas are
-# compared as a set of lines, since each site inserts them in the order it
-# learned of the orgs.
+# CreateVendor then ApproveVendor (reg_org). After heal each site runs the
+# portal's periodic render (api.KeepACLRendered, which cmd/portal/main.go
+# starts at boot; reg_rerender), which brings in the org approved at the other
+# site. The stanzas are compared as a set of lines, since each site inserts
+# them in the order it learned of the orgs.
 
 ORG_A="ha$(xid | cut -c1-8)"
 ORG_B="hb$(xid | cut -c1-8)"
@@ -25,6 +25,7 @@ write_b() { reg_org b "$ORG_B"; reg_render b "$SCRATCH/router-b"; }
 
 check() {
   local s org
+  for s in a b; do reg_rerender "$s" "$SCRATCH/router-$s"; done
   for s in a b; do
     for org in "$ORG_A" "$ORG_B"; do
       expect_eq "$s: router config rules for $org" "$(grep -c "id: \"trial-peer-w-$org\"" "$SCRATCH/router-$s/config.json5")" 1

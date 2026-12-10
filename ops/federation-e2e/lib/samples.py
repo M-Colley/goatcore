@@ -19,20 +19,24 @@ recorder and the check of §6's `samples-<key>` row.
         SENT is lib/flow.sh's flow-<label>.sent (<release time> TAB <key> TAB <HTTP code>),
         ARRIVED this recorder's file for the same flow. The step is the time window
         [T0, T1]. Every sample released inside the window counts, at every reader:
-          - a release the sending core did not accept (a code other than 2xx) fails;
+          - a release the sending core did not accept (a code other than 2xx) fails,
+            except as --gap below;
           - a number that never reached the reader is missing, and missing fails;
-          - with --gap (the transport and carrier keys, whose step has a gap by design,
-            §3), a late number passes, and so does a number lost inside a rotation's gap:
-            a run of consecutive late or lost numbers at least GAP_MIN_S long, from the
-            last number on time before it to the first on time after it. The fabric does
+          - with --gap (the leaves, carrier and transport keys, whose step restarts what
+            carries the flow, §3), a late number passes, and so does a number lost inside
+            a rotation's gap:
+            a run of consecutive late or lost numbers, of any length, from the last
+            number on time before it to the first on time after it. The fabric does
             not re-deliver what was released while the tunnel was down (measured in the
             ADR 1229 trial, §6), so each gap is recorded with its numbers, its length in
             seconds and how many it lost. A run that lost numbers counts as a gap only
             when the flow recovers after it (an on-time number follows), it is no longer
-            than GAP_MAX_S, and it lies inside a rotated side's window (--rotation, one
-            gap per window, and no more such runs than windows). A number lost outside a
-            gap fails: no rotation explains it. Each run refused as a gap is listed in
-            "not_gaps" with why.
+            than GAP_MAX_S, and it lies inside a rotated side's window (--rotation) that
+            holds no other run that lost numbers: one gap per window. A release the sending
+            core refused inside a rotated side's window counts as a number lost there,
+            in its place in the release order, under the same rules ("refused_in_window").
+            A number lost outside a gap fails: no rotation explains it. Each run refused
+            as a gap is listed in "not_gaps" with why.
         A number is late when it arrived more than LATE_S seconds after its release.
         Prints one JSON object per flow and a last line "samples: PASS|FAIL <why>".
         Exits 0 on PASS, 1 on FAIL, 2 when an input cannot be read.
@@ -47,9 +51,9 @@ import sys
 import time
 
 LATE_S = 5.0
-# A rotation's gap is the link restarting onto a new key until the far side takes it:
-# tens of seconds, measured (§6). A shorter run of losses is not one.
-GAP_MIN_S = 5.0
+# The shortest a rotation's gap may be: none. The criterion bounds loss, not the gap's
+# length: at most one gap per rotated side, at most GAP_MAX_S, nothing lost outside it.
+GAP_MIN_S = 0.0
 # The longest a rotation's gap may be: the harness's own tunnel-back check gives up 60 s
 # after the partner's step begins (units/rotation.sh, rot-tunnel-back), and that is
 # about three times the ~21.5 s measured (§6). A longer run of losses is an outage.
@@ -105,9 +109,15 @@ def judge(sent_rows, arrived_rows, t0, t1, gap, rotations=()):
         n = number(r[1])
         if n is not None and n not in arrivals:
             arrivals[n] = float(r[0])
-    refused = [n for n, _, code in released if not code.startswith("2")]
-    accepted = [(n, t) for n, t, code in released if code.startswith("2")]
-    missing = [n for n, _ in accepted if n not in arrivals]
+    # With --gap, a release the sending core refused inside a rotated side's window (the
+    # core restarting) is a number lost there: it stays in the release order as missing, and
+    # the gap rules below judge it with its neighbours. Any other refused release fails.
+    def in_window(t):
+        return any(lo <= t <= hi for lo, hi in rotations)
+    refused_in_window = [n for n, t, code in released if not code.startswith("2") and gap and in_window(t)]
+    refused = [n for n, t, code in released if not code.startswith("2") and n not in refused_in_window]
+    accepted = [(n, t) for n, t, code in released if code.startswith("2") or n in refused_in_window]
+    missing = [n for n, _ in accepted if n not in arrivals or n in refused_in_window]
     late = [n for n, t in accepted if n in arrivals and arrivals[n] - t > LATE_S]
     # The gap: from the last on-time number before the first late or missing one, to the
     # first on-time number after the last of them, by release time.
@@ -130,9 +140,17 @@ def judge(sent_rows, arrived_rows, t0, t1, gap, rotations=()):
             runs.append([i])
     gaps, lost_outside, not_gaps = [], [], []
     windows = sorted(rotations)
-    used = set()
-    # The runs that lost numbers and are long enough to be a rotation's gap.
-    lossy = [r for r in runs if any(accepted[i][0] in missing_set for i in r) and span(r[0], r[-1]) >= GAP_MIN_S]
+
+    def window_of(r):
+        lo, hi = accepted[r[0]][1], accepted[r[-1]][1]
+        return next((w for w in windows if w[0] <= lo and hi <= w[1]), None)
+    # The runs that lost numbers, counted per rotated side's window: one side has at most
+    # one gap, so a window holding two lossy runs holds no gap.
+    per_window = {}
+    for r in runs:
+        if any(accepted[i][0] in missing_set for i in r) and span(r[0], r[-1]) >= GAP_MIN_S:
+            w = window_of(r)
+            per_window[w] = per_window.get(w, 0) + 1
     for r in runs:
         lost = [accepted[i][0] for i in r if accepted[i][0] in missing_set]
         s_ = span(r[0], r[-1])
@@ -144,12 +162,11 @@ def judge(sent_rows, arrived_rows, t0, t1, gap, rotations=()):
         if not gap:
             lost_outside += lost
             continue
-        # A run that lost numbers is a rotation's gap only when it is long enough to be
-        # one, the flow recovers after it (an on-time number follows), it is no longer
-        # than GAP_MAX_S, and it lies inside a rotated side's window not already used by
-        # another gap; and only as many such runs as there are rotated sides.
-        lo, hi = accepted[r[0]][1], accepted[r[-1]][1]
-        win = next((w for w in windows if w[0] <= lo and hi <= w[1] and w not in used), None)
+        # A run that lost numbers is a rotation's gap only when it is at least GAP_MIN_S
+        # long, the flow recovers after it (an on-time number follows), it is no longer
+        # than GAP_MAX_S, and it lies inside a rotated side's window that holds no other
+        # lossy run.
+        win = window_of(r)
         why = None
         if s_ < GAP_MIN_S:
             why = f"shorter than {GAP_MIN_S:g} s"
@@ -157,19 +174,19 @@ def judge(sent_rows, arrived_rows, t0, t1, gap, rotations=()):
             why = "not followed by an on-time number (the flow did not recover)"
         elif s_ > GAP_MAX_S:
             why = f"longer than {GAP_MAX_S:g} s"
-        elif len(lossy) > len(windows):
-            why = f"more lossy runs than rotated sides ({len(lossy)} runs, {len(windows)} rotation window(s))"
         elif win is None:
             why = "outside every rotation's window"
+        elif per_window[win] > 1:
+            why = f"one of {per_window[win]} lossy runs inside one rotated side's window, which may hold one gap"
         if why:
             lost_outside += lost
             not_gaps.append(dict(rec, why=why))
         else:
-            used.add(win)
             gaps.append(rec)
     report = {"released": len(released), "refused_by_sender": refused, "arrived": len(accepted) - len(missing),
               "missing": missing, "late": late, "gap_s": gap_s}
     if gap:
+        report["refused_in_window"] = refused_in_window
         report["gaps"] = gaps
         report["lost_outside"] = lost_outside
         report["not_gaps"] = not_gaps

@@ -41,6 +41,15 @@ const ctx = await browser.newContext({ ignoreHTTPSErrors: true });
 const page = await ctx.newPage();
 let code = 1;
 let token = '';
+// What the page did, kept for the record of a failure: console errors, and requests that
+// failed or were refused (method, status, path; never a query string or a header).
+const seen = [];
+const path = (u) => { try { const x = new URL(u); return `${x.host}${x.pathname}`; } catch { return '?'; } };
+// A console line can quote a URL whose query holds the sign-in's code and state: its path only.
+const noQuery = (t) => t.replace(/(\bhttps?:\/\/[^\s?#'"]*)[?#][^\s'"]*/g, '$1');
+page.on('console', (m) => { if (m.type() === 'error') seen.push(`console: ${noQuery(m.text()).slice(0, 200)}`); });
+page.on('requestfailed', (r) => seen.push(`${r.method()} ${path(r.url())} failed: ${r.failure()?.errorText}`));
+page.on('response', (r) => { if (r.status() >= 400) seen.push(`${r.request().method()} ${path(r.url())} ${r.status()}`); });
 try {
   await page.goto(`${DASHBOARD}/`, { waitUntil: 'domcontentloaded', timeout: 60000 });
   await page.waitForSelector('input[name="identifier"]', { timeout: 60000 });
@@ -77,13 +86,25 @@ try {
 } catch (e) {
   // The first line only, with the known secrets blanked: Playwright's call log
   // can quote a typed value or a request's headers.
-  let msg = String(e.message || e).split('\n')[0];
-  for (const [secret, mark] of [[PASSWORD, '<one-time password>'], [token, '<access token>']]) {
-    if (secret) msg = msg.split(secret).join(mark);
-  }
-  console.error(`phase11-answer: ${msg}`);
+  const blank = (s) => {
+    for (const [secret, mark] of [[PASSWORD, '<one-time password>'], [token, '<access token>']]) {
+      if (secret) s = s.split(secret).join(mark);
+    }
+    return s;
+  };
+  console.error(`phase11-answer: ${blank(String(e.message || e).split('\n')[0])}`);
   const at = new URL(page.url());
   console.error(`phase11-answer: the page was ${at.origin}${at.pathname}`);
+  // What the page keeps, by name and size only: its values hold the access token.
+  const kept = await page.evaluate(() => ({
+    session: Object.keys(sessionStorage).map((k) => `${k}(${(sessionStorage.getItem(k) || '').length})`),
+    local: Object.keys(localStorage).map((k) => `${k}(${(localStorage.getItem(k) || '').length})`),
+    text: (document.body?.innerText || '').replace(/\s+/g, ' ').slice(0, 400),
+  })).catch((err) => ({ session: [], local: [], text: `(not readable: ${String(err.message || err).split('\n')[0]})` }));
+  console.error(`phase11-answer: sessionStorage ${kept.session.join(' ') || '(empty)'}`);
+  console.error(`phase11-answer: localStorage ${kept.local.join(' ') || '(empty)'}`);
+  console.error(`phase11-answer: the page said ${blank(kept.text)}`);
+  for (const line of seen.slice(-30)) console.error(`phase11-answer: seen: ${blank(line)}`);
 } finally {
   await browser.close();
 }

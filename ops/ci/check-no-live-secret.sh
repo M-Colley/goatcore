@@ -17,8 +17,8 @@
 # deleted tee-up doc carried the live portal operator key. Neither has a
 # recognisable shape; both would have sailed through every shape-based guard.
 # NB_ENCKEY in particular has no rotation path, so its leak is
-# permanent — which is why the operator's instruction was specifically that a
-# real environment's NB_ENCKEY must never be committed.
+# permanent — which is why the rule is specifically that a real
+# environment's NB_ENCKEY must never be committed.
 #
 # THE ONE PLACE THIS CAN RUN is where the live values are: the operator laptop,
 # via direnv. CI cannot run it — the CI runner has no .envrc.local.d and must

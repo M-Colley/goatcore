@@ -39,7 +39,11 @@ def run(tmp, *extra):
     inv = os.path.join(tmp, "inv.ini")
     with open(inv, "w") as f:
         f.write("[zagros_hosts]\nlocalhost ansible_connection=local\n")
-    env = dict(os.environ, ANSIBLE_ROLES_PATH=os.path.join(ANSIBLE, "roles"),
+    # The client role's hub-only gate (roles/ory/tasks/hub-only.yml) reads the
+    # site's hub record through docker; the stand-in answers as the hub.
+    hub_record = os.path.join(ANSIBLE, "tests", "hub-record")
+    env = dict(os.environ, PATH=hub_record + os.pathsep + os.environ.get("PATH", ""),
+               ANSIBLE_ROLES_PATH=os.path.join(ANSIBLE, "roles"),
                ANSIBLE_LOCAL_TEMP=os.path.join(tmp, "ansible-tmp"), ANSIBLE_NOCOLOR="1",
                ANSIBLE_RETRY_FILES_ENABLED="0", ANSIBLE_CACHE_PLUGIN="memory")
     r = subprocess.run(

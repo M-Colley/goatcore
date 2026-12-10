@@ -47,6 +47,9 @@ on:
 env:
   IMAGE_NAME: kratos-selfservice-ui-node-patched
 
+permissions:
+  contents: read
+
 # Supersede in-flight runs for the same ref. A push during review used to
 # leave the previous run going to completion, so a branch pushed three
 # times paid three times for an answer only the last one needed. Keyed on
@@ -180,6 +183,10 @@ jobs:
         id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          # The attestations are signed in the attest job (ADR 1318); BuildKit's
+          # own would put attestation manifests in the index.
+          provenance: false
+          sbom: false
           context: ops/ory-consent
           platforms: linux/${{ matrix.arch }}
           labels: |
@@ -224,6 +231,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.index.outputs.image }}
+      digest: ${{ steps.index.outputs.digest }}
     steps:
       - name: Resolve self-referential registry namespace (lowercased)
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
@@ -266,10 +276,62 @@ jobs:
         env:
           META_JSON: ${{ steps.meta.outputs.json }}
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$META_JSON") \
-            $(printf "${{ env.REGISTRY_IMAGE }}@sha256:%s " *)
+          mapfile -t tag_args < <(jq -r '.tags[] | "-t", .' <<< "$META_JSON")
+          sources=()
+          for digest in *; do sources+=("${REGISTRY_IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
 
       - name: Inspect image
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:sha-$(git rev-parse --short HEAD)
+          docker buildx imagetools inspect "${REGISTRY_IMAGE}:sha-$(git rev-parse --short HEAD)"
+
+      - name: The index digest, and an index of exactly the two platform images
+        id: index
+        env:
+          META_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          set -euo pipefail
+          # The sha- tag names this commit alone; latest or a version tag can move to another run's index.
+          tag=$(jq -r '[.tags[] | select(test(":sha-[0-9a-f]+$"))] | if length == 1 then .[0] else empty end' <<< "$META_JSON")
+          if [ -z "$tag" ]; then
+            echo "::error::no single sha- tag in the metadata tags"
+            exit 1
+          fi
+          docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' > index.json
+          digest=$(jq -r .digest index.json)
+          platforms=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(" ")' index.json)
+          if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
+            echo "::error::$tag ($digest) holds '$platforms', not linux/amd64 and linux/arm64 alone"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "image=$REGISTRY_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "- \`${{ env.REGISTRY_IMAGE }}@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Signed provenance and per-platform SBOMs for an index published from main
+  # or a tag, the refs a pin may name (ADR 1318 decision 4). An index pushed
+  # from any other ref (a workflow_dispatch on a branch) is never attested.
+  # The action's steps run in this job, so the certificate names this
+  # workflow as the signer.
+  attest:
+    needs: [merge]
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # push-to-registry writes the attestations beside the image.
+      packages: write
+      # Signed under this job's OIDC identity, recorded in this repository's attestations.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provenance and per-platform SBOMs, signed and verified
+        uses: ./.github/actions/attest-image
+        with:
+          image: ${{ needs.merge.outputs.image }}
+          digest: ${{ needs.merge.outputs.digest }}
+          signer-workflow: .github/workflows/ory-consent-image.yml

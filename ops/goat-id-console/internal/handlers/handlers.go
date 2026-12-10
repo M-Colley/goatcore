@@ -66,7 +66,7 @@ type Server struct {
 	Cfg         *config.Config
 	Kratos      map[string]*kratos.Client // keyed by IdP.Key
 	Hydra       map[string]*hydra.Client  // keyed by IdP.Key
-	Invites     *store.Memory
+	Invites     store.InviteStore
 	Audit       audit.Emitter
 	Permissions *permissions.Matrix
 	Templates   *template.Template
@@ -147,7 +147,7 @@ func NewServer(
 	cfg *config.Config,
 	kratosClients map[string]*kratos.Client,
 	hydraClients map[string]*hydra.Client,
-	invites *store.Memory,
+	invites store.InviteStore,
 	auditEmitter audit.Emitter,
 	perms *permissions.Matrix,
 	onboard *onboardstore.Store,
@@ -2224,7 +2224,7 @@ func (s *Server) handleUserCreate(w http.ResponseWriter, r *http.Request) {
 		s.renderError(w, r, 502, fmt.Sprintf("Kratos create failed: %v", err))
 		return
 	}
-	rl, err := cli.MintRecoveryLink(r.Context(), identity.ID)
+	rl, err := s.mintRecoveryRecorded(r.Context(), cli, identity.ID, actor.Email, mintReasonCreated)
 	if err != nil {
 		s.emitAudit(r, actor, "mint_recovery_link", identity, idp.Key, nil, nil, false, "error", err.Error())
 		s.renderError(w, r, 502, fmt.Sprintf("Kratos recovery-link failed: %v", err))
@@ -2271,7 +2271,7 @@ func (s *Server) handleUserMintRecovery(w http.ResponseWriter, r *http.Request) 
 			return
 		}
 	}
-	rl, err := cli.MintRecoveryLink(r.Context(), id)
+	rl, err := s.mintRecoveryRecorded(r.Context(), cli, id, actor.Email, mintReasonAdmin)
 	if err != nil {
 		s.emitAudit(r, actorFromCtx(r.Context()), "mint_recovery_link", target, idp.Key, nil, nil, false, "error", err.Error())
 		s.renderError(w, r, 502, fmt.Sprintf("Kratos recovery-link failed: %v", err))
@@ -2357,6 +2357,14 @@ func (s *Server) handleUserPatchState(w http.ResponseWriter, r *http.Request) {
 	}
 	actor := actorFromCtx(r.Context())
 
+	if newState == "inactive" && target.State == "inactive" {
+		s.emitAudit(r, actor, "patch_state", target, idp.Key,
+			map[string]interface{}{"state": target.State},
+			map[string]interface{}{"state": newState}, false, "refused", alreadyInactiveMsg)
+		s.renderError(w, r, 409, alreadyInactiveMsg)
+		return
+	}
+
 	// Disabling an ADMINS-bearing identity is sensitive — same risk class
 	// as delete (locks them out). Step-up + last-ADMIN guard.
 	stepUpVerified := false
@@ -2435,8 +2443,7 @@ func (s *Server) handleUserPatchState(w http.ResponseWriter, r *http.Request) {
 // --- handlers: invites -------------------------------------------------
 
 type inviteRow struct {
-	Token        string
-	TokenPrefix  string
+	ID           string
 	PresetGroups []string
 	Status       string
 	TTLHuman     string
@@ -2470,16 +2477,12 @@ func (s *Server) handleInvitesList(w http.ResponseWriter, r *http.Request) {
 }
 
 func inviteRowFromInvite(inv store.Invite) inviteRow {
-	prefix := inv.Token
-	if len(prefix) > 8 {
-		prefix = prefix[:8]
-	}
 	used := ""
 	if inv.UsedAt != nil {
 		used = inv.UsedByEmail
 	}
 	return inviteRow{
-		Token: inv.Token, TokenPrefix: prefix,
+		ID:           inv.ID,
 		PresetGroups: inv.PresetGroups, Status: inv.Status(),
 		TTLHuman:  kratos.FormatExpiresIn(inv.TTLAt),
 		CreatedBy: inv.CreatedBy, CreatedHuman: inv.CreatedAt.UTC().Format(time.RFC3339),
@@ -2575,6 +2578,7 @@ func (s *Server) handleInviteCreate(w http.ResponseWriter, r *http.Request) {
 	if len(tokPrefix) > 8 {
 		tokPrefix = tokPrefix[:8]
 	}
+	details["invite_id"] = inv.ID
 	s.emitAuditWithInviteToken(r, actor, "mint_invite", tokPrefix, idp.Key, nil, details, stepUpVerified, "ok", "")
 
 	acceptURL := fmt.Sprintf("%s/invites/%s/accept", s.Cfg.StepUpReturnToBase, inv.Token)
@@ -2593,18 +2597,17 @@ func (s *Server) handleInviteRevoke(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	idp := idpFromCtx(r.Context())
-	token := r.PathValue("token")
+	// The list page posts the invite's id, never its token: the store keeps
+	// only the token's hash. The route keeps its {token} name.
+	id := r.PathValue("token")
 	actor := actorFromCtx(r.Context())
-	tokPrefix := token
-	if len(tokPrefix) > 8 {
-		tokPrefix = tokPrefix[:8]
-	}
-	if err := s.Invites.Revoke(token, actor.Email); err != nil {
-		s.emitAuditWithInviteToken(r, actor, "revoke_invite", tokPrefix, idp.Key, nil, nil, false, "error", err.Error())
+	details := map[string]interface{}{"invite_id": id}
+	if err := s.Invites.Revoke(id, actor.Email); err != nil {
+		s.emitAuditWithInviteToken(r, actor, "revoke_invite", "", idp.Key, nil, details, false, "error", err.Error())
 		s.renderError(w, r, 400, err.Error())
 		return
 	}
-	s.emitAuditWithInviteToken(r, actor, "revoke_invite", tokPrefix, idp.Key, nil, nil, false, "ok", "")
+	s.emitAuditWithInviteToken(r, actor, "revoke_invite", "", idp.Key, nil, details, false, "ok", "")
 	http.Redirect(w, r, "/invites?idp="+idp.Key, http.StatusSeeOther)
 }
 
@@ -2849,6 +2852,13 @@ func (s *Server) adminTargetGate(action string, stepUp bool, next http.HandlerFu
 			return
 		}
 		actor := actorFromCtx(r.Context())
+		if ownerOnlyActions[action] {
+			if reason := s.identityOwnerRefusal(target); reason != "" {
+				s.emitAudit(r, actor, action, target, idp.Key, nil, nil, false, "refused", reason)
+				s.renderError(w, r, http.StatusConflict, reason)
+				return
+			}
+		}
 		if !s.targetAdminBearing7788(target) {
 			next(w, r)
 			return
@@ -2887,6 +2897,33 @@ func (s *Server) adminTargetGate(action string, stepUp bool, next http.HandlerFu
 		}
 		next(w, r)
 	}
+}
+
+// ownerOnlyActions are the adminTargetGate actions that hand over a way into
+// a person's login or change their credentials: ADR 1205 D6 makes them only
+// at the site that owns the identity. The take-down actions (revoke
+// sessions, disable, delete) are revocations, which any site may make.
+var ownerOnlyActions = map[string]bool{"mint_recovery_link": true, "reset_2fa": true}
+
+// identityOwnerRefusal is the refusal for an owner-only change of target made
+// at a site that does not own it, or "" where this console may make it: a
+// single-site console, or the site named by the identity's
+// metadata_admin.owner_site (none recorded = the hub). The Kratos store
+// refuses an administrator's recovery code or link there too
+// (ops/postgres/spock/hub-authority/kratos.sql).
+func (s *Server) identityOwnerRefusal(target *kratos.Identity) string {
+	site := s.Cfg.Site
+	if site.SingleSite() {
+		return ""
+	}
+	owner := target.OwnerSite()
+	if owner == "" {
+		owner = site.Hub
+	}
+	if owner == site.Site {
+		return ""
+	}
+	return "refused (" + codeNotOwner + "): site " + owner + " owns this identity; make this change there (ADR 1205 D6)"
 }
 
 // Refusal for creating or inviting an admin-bearing identity directly.

@@ -43,6 +43,7 @@ def main():
     for value in (container, database):
         if not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]*", value):
             parser.error("invalid configured PostgreSQL container or database")
+    # psql-search-path: only netbird — the configured database is NetBird's; its guard's functions use the database's own path
     command = ["docker", "exec", "-i", "-u", "postgres", container, "psql", "-X",
                "-U", "postgres", "-d", database, "-v", "ON_ERROR_STOP=1", "-tAXq",
                "--set=user=" + args.user, "--set=actor=" + args.actor, "--set=reason=" + args.reason]

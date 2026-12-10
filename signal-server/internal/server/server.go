@@ -107,6 +107,12 @@ type Config struct {
 
 	// PresenceSyncInterval is the full-snapshot push cadence. Zero = 2 s.
 	PresenceSyncInterval time.Duration
+
+	// PeerQueueMessages and PeerQueueBytes bound each registered peer's
+	// outbound queue; a message that would pass either is dropped and counted
+	// as outbound_full. Zero = 128 messages and 256 KiB (registry.go).
+	PeerQueueMessages int
+	PeerQueueBytes    int64
 }
 
 // New constructs a Server, registers its Prometheus collectors with reg,
@@ -126,7 +132,7 @@ func New(node string, logger *slog.Logger, reg prometheus.Registerer, federation
 	if cfg == nil {
 		cfg = &Config{}
 	}
-	r := newRegistry()
+	r := newRegistryWithQueue(cfg.PeerQueueMessages, cfg.PeerQueueBytes)
 	m := newMetrics(reg, node, r)
 	registerPanicCounter(reg, node)
 

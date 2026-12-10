@@ -9,7 +9,7 @@
 
 # Image pin. registry:2 is the canonical Distribution project image,
 # Apache 2.0. Pin to a specific tag for reproducibility.
-docker_registry_mirror_image: "registry:2.8.3"
+docker_registry_mirror_image: "registry:2.8.3@sha256:a3d8aaa63ed8681a604f1dea0aa03f100d5895b6a58ace528858a7b332415373"
 
 # Docker network the mirrors share. Each mirror is on its own port; the
 # network exists so future co-located services can reach mirrors by

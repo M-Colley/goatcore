@@ -1,0 +1,43 @@
+---
+# The declared-topic snapshot (goat_declared_topic, for the undeclared-topic rule)
+# into node-exporter's one textfile directory, when the deployment supplies it.
+#
+# node-exporter v1.8.2 reads one textfile directory, which the stack mounts
+# read-only at /textfile from expected-vendors/textfile. A second bind of this
+# one file into it cannot start: the mount point would have to be made inside
+# the read-only mount. So the file is copied there instead. goatcore carries no
+# snapshot; expected-topics/generate.py renders one from a deployment's
+# declared-topics.yml to expected-topics/textfile/goat_declared_topic.prom.
+#
+# Needs compose_dest_dir (the synced compose tree on the host) and the
+# collector directory made before this (tasks/node-exporter-textfile-dir.yml).
+# obs_topics_owned (default true): false leaves owner and group as they are,
+# for a test fixture that runs without root.
+
+- name: declared topics | what the synced tree holds at the snapshot's path
+  ansible.builtin.stat:
+    path: "{{ compose_dest_dir }}/expected-topics/textfile/goat_declared_topic.prom"
+  register: _obs_topics_src
+
+# The old single-file bind made a directory here when no snapshot was supplied.
+- name: declared topics | remove the directory a missing bind source left
+  ansible.builtin.file:
+    path: "{{ compose_dest_dir }}/expected-topics/textfile/goat_declared_topic.prom"
+    state: absent
+  when: _obs_topics_src.stat.isdir | default(false)
+
+- name: declared topics | the supplied snapshot, in the collector directory
+  ansible.builtin.copy:
+    src: "{{ compose_dest_dir }}/expected-topics/textfile/goat_declared_topic.prom"
+    dest: "{{ compose_dest_dir }}/expected-vendors/textfile/goat_declared_topic.prom"
+    remote_src: true
+    owner: "{{ 'root' if (obs_topics_owned | default(true) | bool) else omit }}"
+    group: "{{ 'root' if (obs_topics_owned | default(true) | bool) else omit }}"
+    mode: "0644"
+  when: _obs_topics_src.stat.isreg | default(false)
+
+- name: declared topics | no snapshot supplied, no copy left behind
+  ansible.builtin.file:
+    path: "{{ compose_dest_dir }}/expected-vendors/textfile/goat_declared_topic.prom"
+    state: absent
+  when: not (_obs_topics_src.stat.isreg | default(false))

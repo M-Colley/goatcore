@@ -111,11 +111,7 @@ pub async fn run(ctx: &super::Ctx, args: WhoArgs) -> anyhow::Result<()> {
     // The portal client backs the lazy per-identity `access who` fetcher. None
     // (or disabled) → the detail pane honestly reads "portal unreachable" rather
     // than an empty allow-list.
-    let portal = ctx
-        .profile
-        .portal_client()
-        .ok()
-        .filter(|c| c.is_enabled());
+    let portal = ctx.profile.portal_client().ok().filter(|c| c.is_enabled());
 
     // Read-only random ZID: a long-lived browser must not hold the operator's
     // pinned slot ZID, or concurrent goat commands hit MAX_LINKS.

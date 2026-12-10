@@ -25,6 +25,7 @@
       {{ hosts }}
 
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | read the revocation kinds each peer's guard accepts and records"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.command:
     argv: [docker, exec, -u, postgres,
            "{{ hostvars[item].ory_spock_postgres_container | default(ory_spock_postgres_container) }}",
@@ -50,6 +51,7 @@
     label: "[{{ ory_spock_db }}] {{ item.item }}"
 
 - name: "ory-narrow-repset[{{ ory_spock_db }}] | reconcile the staged revocation kinds live at this site"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
   ansible.builtin.command:
     argv: [docker, exec, -i, -u, postgres, "{{ ory_spock_postgres_container }}",
            psql, -X, -U, postgres, -d, "{{ ory_spock_db }}", -v, ON_ERROR_STOP=1, -tAXq]

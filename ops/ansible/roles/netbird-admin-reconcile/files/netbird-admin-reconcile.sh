@@ -151,6 +151,7 @@ done
 # --- 1b. strays: human netbird admins the map does NOT entitle to admin -----
 # Read before the promote loop so an empty entitled set still reports strays.
 mapfile -t nb_admins < <(
+  # psql-search-path: only netbird — NetBird's database (NB_DB); its guard's functions use the database's own path
   docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$NB_DB" -tAc \
     "SELECT id FROM users WHERE role = 'admin' AND NOT COALESCE(is_service_user, false);" 2>/dev/null \
     | tr -d '[:blank:]' | grep -v '^$' || true
@@ -187,6 +188,7 @@ held=0
 # Rule X6: with the revocation guard installed, a user whose role a cap holds
 # below the entitled role is left unwritten. A write would be lowered anyway,
 # and it would replicate on every tick.
+# psql-search-path: only netbird — NetBird's database (NB_DB); its guard's functions use the database's own path
 has_caps=$(docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$NB_DB" -tAc \
   "SELECT to_regprocedure('public.goat_netbird_role_ceiling(text)') IS NOT NULL;" 2>/dev/null | tr -d '[:space:]')
 for row in "${want[@]}"; do
@@ -195,6 +197,7 @@ for row in "${want[@]}"; do
   email="${rest%%$'\t'*}"
   target="${row##*$'\t'}"
 
+  # psql-search-path: only netbird — NetBird's database (NB_DB); its guard's functions use the database's own path
   current=$(docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$NB_DB" -tAc \
     "SELECT role FROM users WHERE id = '${sub}' AND NOT COALESCE(is_service_user, false);" 2>/dev/null | tr -d '[:space:]')
 
@@ -213,6 +216,7 @@ for row in "${want[@]}"; do
     user|auditor)
       capped=""
       if [ "$has_caps" = t ]; then
+        # psql-search-path: only netbird — NetBird's database (NB_DB); its guard's functions use the database's own path
         capped=$(docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$NB_DB" -tAc \
           "SELECT NOT goat_netbird_role_le('${target}', c) FROM (SELECT goat_netbird_role_ceiling('${sub}') c) x WHERE c IS NOT NULL;" 2>/dev/null | tr -d '[:space:]')
       fi
@@ -232,6 +236,7 @@ for row in "${want[@]}"; do
         # RETURNING gives the role actually written: the revocation guard
         # (rule X6) lowers a role a demotion capped, and the UPDATE still
         # succeeds, so success alone is not a promotion.
+        # psql-search-path: only netbird — NetBird's database (NB_DB); its guard's functions use the database's own path
         if written=$(docker exec "$PG_CONTAINER" psql -U "$PG_USER" -d "$NB_DB" -tAq -c \
           "UPDATE users SET role = '${target}' WHERE id = '${sub}' AND ${from_clause} AND NOT COALESCE(is_service_user, false) RETURNING role;" 2>/dev/null); then
           written=$(printf '%s' "$written" | tr -d '[:space:]')

@@ -18,7 +18,8 @@
 #      host that holds the NetBird database, as site-bootstrap.yml does. It is
 #      held under no_log, written to a 0600 file under /run on the enrolling
 #      host, handed to `netbird up --setup-key-file`, and the file is removed
-#      whatever the outcome. The rosenpass flags come from `rosenpass_enabled`.
+#      whatever the outcome. The rosenpass flags come from `rosenpass_enabled`,
+#      the ML-KEM flags from `pq_mlkem_enabled` and `pq_mlkem_strict`.
 #   4. The play waits for the management connection and a mesh IP
 #      (mesh_enroll_wait_seconds, default 180 s).
 # Then one JSON object {host: mesh IP} is written on the operator machine at
@@ -77,6 +78,16 @@
           https://<enrolment name>:443 (the name resolves to the relays) or
           https://<enrolment name>:8443 (it resolves to this host itself), F-188.
           Got: {{ _me_url | default('(unset)', true) }}
+        quiet: true
+
+    - name: mesh-enroll | Rosenpass and ML-KEM are not both on
+      ansible.builtin.assert:
+        that:
+          - not ((rosenpass_enabled | default(false) | bool)
+                 and ((pq_mlkem_enabled | default(false) | bool) or (pq_mlkem_strict | default(false) | bool)))
+        fail_msg: >-
+          group_vars set rosenpass_enabled and pq_mlkem_enabled or pq_mlkem_strict
+          together. ML-KEM replaces Rosenpass (ADR 1303): set rosenpass_enabled: false.
         quiet: true
 
     - name: mesh-enroll | read the netbird client's state
@@ -355,6 +366,7 @@
                   '--setup-key-file', '/run/goat-phase8-setup-key']
                  + (['--enable-rosenpass', '--rosenpass-permissive']
                     if (rosenpass_enabled | default(false) | bool) else [])
+                 + (pq_mlkem_up_flags | default('') | split)
                  + (['--dns-resolver-address', '127.0.0.1:53']
                     if ('BREAKGLASS' in (mesh_enroll_group_names | default([]) | map('regex_replace', '^.*-', '') | list)) else []) }}
           changed_when: true

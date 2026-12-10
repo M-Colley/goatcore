@@ -1,0 +1,12 @@
+code: GB-667
+tool: goat-pull-agent
+title: the pull agent could not read its configuration or its state directory
+what: The agent's configuration file is missing, is not YAML, has an unknown field or lacks a required one, or its state directory, failure count, status file or CA key could not be read. Nothing was run and no status line was written.
+causes:
+- the configuration file is missing or has a field the agent does not know
+- the state directory does not exist or the agent cannot write it
+- the CA key file named by `ca_key` is missing
+fixes:
+- correct the file named in the message; the fields are listed in docs/design/goatbuilder-pull-converger-stages.md
+read: docs/design/goatbuilder-pull-converger-stages.md
+exit: 1

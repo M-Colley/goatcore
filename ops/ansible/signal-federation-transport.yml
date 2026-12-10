@@ -108,6 +108,7 @@
       register: _fedproxy_cfg
 
     - name: Set SIGNAL_FEDERATION_TOKEN in .env
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^SIGNAL_FEDERATION_TOKEN="
@@ -116,30 +117,35 @@
       no_log: true
 
     - name: Point FEDERATION_PEERS at the local dual-path proxy
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^FEDERATION_PEERS="
         line: "FEDERATION_PEERS={{ federation_peers_for_a | default('', true) }}"
 
     - name: Set the peer authority for the public leg's Host match
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^SIGNAL_FEDERATION_AUTHORITY="
         line: "SIGNAL_FEDERATION_AUTHORITY={{ federation_peer_public_sni }}"
 
     - name: Raise the per-Forward deadline for the dual path
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^SIGNAL_FEDERATION_FORWARD_TIMEOUT_MS="
         line: "SIGNAL_FEDERATION_FORWARD_TIMEOUT_MS={{ signal_federation_forward_timeout_ms | default(1000) }}"
 
     - name: Shorten the breaker window for the dual path
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^SIGNAL_FEDERATION_CIRCUIT_OPEN="
         line: "SIGNAL_FEDERATION_CIRCUIT_OPEN={{ signal_federation_circuit_open | default('3s') }}"
 
     - name: Set the negative-cache TTL (ADR 1081 L2) when declared
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^SIGNAL_NEGATIVE_CACHE_TTL="
@@ -147,6 +153,7 @@
       when: signal_negative_cache_ttl | default(0, true) | int > 0
 
     - name: Enable the federation-proxy compose profile
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^COMPOSE_PROFILES="
@@ -156,6 +163,7 @@
     # pin the image from the group_var mgmt-host.yml renders, so the two
     # writers agree and the pull below cannot fetch an older build.
     - name: Pin the signal-server image in .env
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^SIGNAL_SERVER_IMAGE="

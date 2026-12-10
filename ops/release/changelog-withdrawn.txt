@@ -5,3 +5,6 @@
 # 1.0.0-rc.1: folded on main, not tagged; the same release is 0.10.0. A 1.0.0-rc.N is
 # cut only once every code row of docs/design/goatbuilder-v1-gate.md is built.
 1.0.0-rc.1 replaced by 0.10.0
+#
+# 0.17.0: withdrawn before its tag (#2504); its section is folded into 0.18.0.
+0.17.0 replaced by 0.18.0

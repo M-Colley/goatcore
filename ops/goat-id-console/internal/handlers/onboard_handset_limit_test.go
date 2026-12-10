@@ -8,9 +8,10 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/web"
 )
 
-// netbird.handset_limit (ADR 1175) defaults to 1 from the intake form's
-// defaults block: a person who is never asked still gets one handset key.
-func TestAssembleManifestHandsetLimitDefaultsToOne(t *testing.T) {
+// netbird.handset_limit (ADR 1175) defaults to 0 from the intake form's
+// defaults block: a person who is never asked gets no handset key, as in the
+// goat CLI (DEFAULT_HANDSET_LIMIT).
+func TestAssembleManifestHandsetLimitDefaultsToZero(t *testing.T) {
 	hints, err := loadIntakeHints()
 	if err != nil {
 		t.Fatalf("loadIntakeHints: %v", err)
@@ -22,8 +23,8 @@ func TestAssembleManifestHandsetLimitDefaultsToOne(t *testing.T) {
 		t.Fatalf("assembleManifest: %v", err)
 	}
 	got, ok := toInt(getPath(m, "netbird.handset_limit"))
-	if !ok || got != 1 {
-		t.Fatalf("netbird.handset_limit: want 1 from the form defaults, got %v", getPath(m, "netbird.handset_limit"))
+	if !ok || got != 0 {
+		t.Fatalf("netbird.handset_limit: want 0 from the form defaults, got %v", getPath(m, "netbird.handset_limit"))
 	}
 }
 
@@ -65,8 +66,8 @@ func TestIntakeFormAsksForHandsets(t *testing.T) {
 				if f.Type != "number" || f.Label != "Phones or tablets" {
 					t.Errorf("handset question shape: type=%q label=%q", f.Type, f.Label)
 				}
-				if d, ok := toInt(f.Default); !ok || d != 1 {
-					t.Errorf("handset question default: want 1, got %v", f.Default)
+				if d, ok := toInt(f.Default); !ok || d != 0 {
+					t.Errorf("handset question default: want 0, got %v", f.Default)
 				}
 			}
 		}
@@ -74,7 +75,7 @@ func TestIntakeFormAsksForHandsets(t *testing.T) {
 	if !found {
 		t.Fatalf("netbird.handset_limit question not in the admin form")
 	}
-	if d, ok := toInt(form.Defaults["netbird.handset_limit"]); !ok || d != 1 {
-		t.Fatalf("defaults block: netbird.handset_limit want 1, got %v", form.Defaults["netbird.handset_limit"])
+	if d, ok := toInt(form.Defaults["netbird.handset_limit"]); !ok || d != 0 {
+		t.Fatalf("defaults block: netbird.handset_limit want 0, got %v", form.Defaults["netbird.handset_limit"])
 	}
 }

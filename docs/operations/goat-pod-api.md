@@ -59,6 +59,12 @@ first-boot writes `<state>/pod-api/config.json` and the systemd unit. The config
 HTTPS with client-certificate sign-in. Any certificate the pod's CA roots verify may read; only a certificate whose CN the
 held generation names in `local_authority` may change rules. Routes and bodies: design §7.4.
 
+The service runs its TLS and signatures in the Go Cryptographic Module v1.0.0 in FIPS mode (`fips140=only`, set in the
+binary), and logs `FIPS 140-3: Go Cryptographic Module v1.0.0 (GOFIPS140=v1.0.0-c2097c7c), fips140 enabled=true
+enforced=true` when it starts. Clients connect with TLS 1.2 or 1.3, AES-GCM, and P-256, P-384, P-521,
+SecP256r1MLKEM768 or X25519MLKEM768; ChaCha20 and X25519 are refused. Design:
+`docs/design/validated-encryption-every-hop.md` §1.1.
+
 | Question | Route |
 |---|---|
 | Is the pod connected, how old are its rules, what does it carry? | `GET /v1/status` |
@@ -84,6 +90,8 @@ the portal and the core alone; the core side is [`pod-carriage.md`](pod-carriage
 
 | Symptom | Meaning and action |
 |---|---|
+| `the Go Cryptographic Module is not in FIPS mode` at start | `GODEBUG` in the service's environment sets `fips140`; remove that setting |
+| `status.last_pull_error` names `tls: handshake failure` | the portal offers no approved cipher suite or key-exchange group; a goat-side operator checks the portal's TLS settings |
 | `status.last_pull_error` names a signature | the generation does not verify against `portal_signer_cert`; confirm the signer certificate through the onboarding channel. The pod keeps the generation it holds |
 | `... is lower than the N this pod holds` | the portal served an older generation; the pod refuses it. A goat-side operator checks the portal |
 | `generation N was rejected by the router earlier` | the generation only added sources and the router did not come up with it; the previous configuration is running. The pod waits for a newer generation. Router log: `docker logs goat-moon-zenoh-router` |

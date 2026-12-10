@@ -111,11 +111,32 @@ def goat_leaf(name, site=None, root=None):
     return str(paths[1] if os.environ.get("GOAT_LEAF_DIR") else paths[0])
 
 
+def ca_root_missing(site):
+    """True when the site's manifest names a CA root certificate that is not there yet: a new
+    goatnet, whose CA mint-site-certs.sh --mint-ca-if-missing creates. False with no manifest."""
+    manifest = OPS / "enrollment" / "manifests" / f"{site}-certs.yaml"
+    if not manifest.is_file():
+        return False
+    in_ca = False
+    for line in manifest.read_text(encoding="utf-8").splitlines():
+        if not line.startswith((" ", "\t")):
+            in_ca = line.startswith("ca:")
+            continue
+        if in_ca and line.strip().startswith("root_cert:"):
+            value = line.split(":", 1)[1].split("#", 1)[0].strip().strip("'\"")
+            if not value or value.startswith("TBD"):
+                return False
+            path = Path(os.path.expanduser(value))
+            return not (path if path.is_absolute() else REPO / path).is_file()
+    return False
+
+
 def goat_leaf_mint(name, site=None):
-    """The command that puts a missing leaf where goat_leaf looks first."""
+    """The command that puts a missing leaf where goat_leaf looks first. On a goatnet whose CA
+    does not exist yet, the command mints the CA first (--mint-ca-if-missing), so it works."""
     site, rel = _split(name, site)
     leaf = rel.rsplit("-", 1)[0] if rel.endswith(("-cert.pem", "-key.pem")) else rel
-    return f"ops/scripts/mint-site-certs.sh {site} --only {leaf}"
+    return f"ops/scripts/mint-site-certs.sh {site} --only {leaf}" + (" --mint-ca-if-missing" if ca_root_missing(site) else "")
 
 
 @pass_context

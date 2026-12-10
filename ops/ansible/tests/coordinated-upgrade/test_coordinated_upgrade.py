@@ -81,6 +81,30 @@ class Order(unittest.TestCase):
                 self.assertIn("marker-on", o[:o.index("start")], f"{p['name']}: started without the marker")
 
 
+
+class WaitsOnThePublishedPort(unittest.TestCase):
+    """Each wait reads management-a's published port from the container, never a fixed number.
+
+    The host port is per site (mgmt_container_host_port), and a fixed one can be held by an
+    unrelated service, so the wait would pass with management down, or time out with it up.
+    """
+
+    def test_each_wait_follows_docker_port_of_management(self):
+        waits = 0
+        for p in plays():
+            tasks = p.get("tasks") or []
+            for i, t in enumerate(tasks):
+                w = t.get("ansible.builtin.wait_for")
+                if w is None:
+                    continue
+                waits += 1
+                reg = [x.get("register") for x in tasks[:i]
+                       if "docker port management-a 80" in str((x.get("ansible.builtin.command") or {}).get("cmd", ""))]
+                self.assertTrue(reg, f"{p['name']}: no docker port management-a 80 before the wait")
+                for key in ("host", "port"):
+                    self.assertIn(reg[-1], str(w.get(key)), f"{p['name']}: wait {key} is not read from {reg[-1]}")
+        self.assertEqual(waits, 2, "the migrator's wait and each other site's wait")
+
 class SyntaxCheck(unittest.TestCase):
     def test_syntax_check(self):
         if not shutil.which("ansible-playbook"):

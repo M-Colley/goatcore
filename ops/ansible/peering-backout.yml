@@ -12,7 +12,7 @@
 # holds the rules for its resources and refuses to touch one that another peering
 # can be shown to hold.
 #
-# Five switches, all off by default, so a run with none of them changes nothing
+# Six switches, all off by default, so a run with none of them changes nothing
 # on any host and only reports what exists:
 #   peering_backout_id           the partner (required)
 #   peering_backout_apply        remove the edge, tunnel, SPIRE, republisher and
@@ -28,6 +28,13 @@
 #   peering_backout_core_by_driver  the core's admission was placed from the driver
 #                                (FED_CORE_*): the driver backs it out, and the core
 #                                tasks write one row and run nothing on the core host
+#   peering_backout_core_slot_pool  the core is the goat-zenoh role's in per-uuid-slot-pool
+#                                mode, which keeps no org fragment: the core tasks read the live
+#                                configuration (peering_backout_core_config) and report whether
+#                                any rule of the partner, or its CN
+#                                (peering_backout_core_partner_cn), is still in it; the driver
+#                                takes the partner out of zenoh_sovereign_peerings and runs the
+#                                role play
 #
 # Run by hand with the same -e the driver passes:
 #   cd ops/ansible

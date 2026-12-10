@@ -97,7 +97,11 @@ func TestReissue_endsAllowancesInheritedBeforeTheAssignment(t *testing.T) {
 	exec(`INSERT INTO audit_events (occurred_at, actor, action, target, details) VALUES ($1,'op','slot-onboard','person-a',$2)`,
 		t0, fmt.Sprintf(`{"anchor":%q}`, p.SlotID))
 	exec(`UPDATE slots SET generation = 0 WHERE slot_id IN ($1, $2)`, p.SlotID, m)
+	// A leaf row is never deleted (version 19's guard); the fixture stands
+	// in for a registry from before leaves were recorded.
+	exec(`ALTER TABLE slot_leaves DISABLE TRIGGER slot_leaves_guard`)
 	exec(`DELETE FROM slot_leaves WHERE slot_id = $1`, p.SlotID)
+	exec(`ALTER TABLE slot_leaves ENABLE ALWAYS TRIGGER slot_leaves_guard`)
 	exec(`UPDATE slots SET assigned_to = 'person-b', assigned_at = $1, identity_id = $2, revoked_at = NULL WHERE slot_id = $3`, tB, idB, p.SlotID)
 	// B's own grant, made after B's assignment, must survive.
 	mine := &registry.Grant{GranteeKind: "org", GranteeID: "b-reader", Producer: p.SlotID, GrantedBy: "b", Justification: "t"}

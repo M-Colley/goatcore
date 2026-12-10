@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built:** the tool (`check`, `bump`, `patches`, `watch`), `check` in CI, manifests for Zenoh, NetBird and Ory, the Zenoh mixed-version candidate row. **Written, not yet run:** the private weekly watcher and the Zenoh candidate workflow. **Designed, not built:** NetBird and Ory candidate suites, manifests for the other dependencies in the inventory |
+| Status | **Built:** the tool (`check`, `bump`, `patches`, `watch`), `check` in CI, the 7-day minimum age and the source-ref check in `bump` with the `adoption` record `check` enforces (§3.1, ADR 1324), manifests for Zenoh, NetBird and Ory, the Zenoh mixed-version candidate row. **Written, not yet run:** the private weekly watcher and the Zenoh candidate workflow. **Designed, not built:** NetBird and Ory candidate suites, manifests for the other dependencies in the inventory |
 | Decision | [ADR 1262](../adr/1262-one-upgrade-process-for-load-bearing-upstream-dependencies.md) |
 | Tool | [`ops/upstream/upstream.py`](../../ops/upstream/upstream.py) |
 | Manifests | [`ops/upstream/deps/`](../../ops/upstream/deps/) |
@@ -23,9 +23,9 @@ tests differ.
 | 1. Manifest | — | `ops/upstream/deps/<name>.yaml` holds version, facts, rules, patches, moves-with | goatcore, goatstuff | `upstream.py check` in CI on every pull request | goat-owners review |
 | 2. Watch | Weekly schedule or by hand | `upstream.py watch --json`: newer releases of the dependency and its companions, keyword hits in release notes, carried patches whose upstream pull request has shipped | Private overlay (scheduled workflow, one private issue per dependency) | None; a notice | — |
 | 3. Assess | The issue | An engineer reads the notes against our findings and patches and writes go or no-go in the issue | Private issue | Written decision | One platform admin |
-| 4. Bump | Go | `upstream.py bump <name> <version> --set fact=value --lockfiles`; deletes patches whose fix shipped; `patches --src` proves the rest still apply | A branch in goatcore (and goatstuff) | `check` passes; the image builds apply every remaining patch | goat-owners |
+| 4. Bump | Go, and the release is 7 days old (§3.1) | `upstream.py bump <name> <version> --set fact=value --lockfiles`; deletes patches whose fix shipped; `patches --src` proves the rest still apply | A branch in goatcore (and goatstuff) | `bump` refuses a younger release and a `source_ref` outside the release; `check` passes; the image builds apply every remaining patch | goat-owners |
 | 5. Embargo stop | Before first push | The private public-push scan refuses a push that changes a file an open embargo's patch changes | Operator laptop and session hooks | Fails closed | Embargo owner, in writing |
-| 6. Build | Candidate branch pushed | The dependency's existing image workflows, dispatched on the branch; when the tree pins images built from itself (Zenoh's router images), a second `bump --set` points those pins at the candidate builds | goatcore CI | Plugin or service boot test, FIPS probe where applicable | — |
+| 6. Build | Candidate branch pushed | The dependency's existing image workflows, dispatched on the branch (a workflow that calls `_image-build.yml`, such as `netbird-mgmt-fips-image.yml` or `ory-fips-image.yml`, builds there without publishing; its image is published from `main`); when the tree pins images built from itself (Zenoh's router images), a second `bump --set` points those pins at the candidate builds | goatcore CI | Plugin or service boot test, FIPS probe where applicable | — |
 | 7. Candidate suite | Build green | `upstream-candidate-<name>.yml` (§4), dispatched with the candidate image; reusable rows in `ops/upstream/candidate/<name>/` | Private overlay CI on throwaway runners (finding rigs and advance builds are private) | Every row passes; results attached to the candidate record | — |
 | 8. Ladder | Suite green | `graduate.py` moves the pin up the dev, preprod and prod rungs with a soak per rung; clients and partner text follow the server via `coupled_with` | Private overlay | ADR 1120 gates, rollout preflight (ADR 1211) | A platform admin per rung, by explicit instruction. Never automated (ADR 1177) |
 
@@ -39,9 +39,10 @@ carry. Those get a manifest. Everything else stays with Dependabot.
 
 | Dependency | Ours | Upstream latest | Carried on top | Moves with it | Manifest |
 |---|---|---|---|---|---|
-| Zenoh (router, rocksdb plugin, Rust, Python, TypeScript clients) | 1.9.0 | 1.10.2 | 7 patch files in `ops/zenoh/pqc-image/patches/` (F-253, F-268, F-524, F-614, PQC, FIPS, one backport); vendored `zenoh-link-tls` copies | Every fabric service, partner clients, partner-facing portal text | [`zenoh.yaml`](../../ops/upstream/deps/zenoh.yaml) |
-| NetBird (management built here as netbird-mgmt; dashboard; stock fallbacks) | 0.71.4 | 0.83.2 | 7 patch files in `ops/netbird/patches/`; goat-client embeds a fork branch | Dashboard, host agents, goat-client, goat-relay | [`netbird.yaml`](../../ops/upstream/deps/netbird.yaml) |
+| Zenoh (router, rocksdb plugin, Rust, Python, TypeScript clients) | 1.9.0 | 1.10.2 | 7 patch files in `ops/zenoh/pqc-image/patches/` (F-253, F-268, F-524, F-614, PQC, FIPS, one backport); the vendored `zenoh-link-tls` at `vendor/zenoh-link-tls`, one copy | Every fabric service, partner clients, partner-facing portal text | [`zenoh.yaml`](../../ops/upstream/deps/zenoh.yaml) |
+| NetBird (management built here as netbird-mgmt; dashboard; stock fallbacks) | 0.85.0 (source; fleet image moves on the ladder) | 0.85.0 | 3 patch files in `ops/netbird/patches/`, 2 client patches in `ops/netbird/client-patches/` applied by no build here; goat-client embeds a fork branch | Dashboard, host agents, goat-client, goat-relay | [`netbird.yaml`](../../ops/upstream/deps/netbird.yaml) |
 | Ory (Kratos, self-service UI, Hydra) | Kratos 1.3.1, Hydra 2.3.0 | 26.2.0 (one calendar version for both) | 5 patch files in `ops/ory-consent/patches/` | Consent image, goat-id-console, every sign-in | [`ory.yaml`](../../ops/upstream/deps/ory.yaml) |
+| AWS-LC FIPS (`aws-lc-fips-sys`, with `aws-lc-rs`, rustls and rustls-webpki held to it) | 0.13.11 (AWS-LC FIPS 3.1.0, CMVP 5298/5314) | set by the CMVP certificate, not the release calendar | none | the data router FIPS image and its fips-probe; every Rust crate built with `aws-lc-rs` `fips` | [`aws-lc-fips.yaml`](../../ops/upstream/deps/aws-lc-fips.yaml) |
 
 Further rows are added as each dependency's manifest lands; the full inventory with every
 pinned location is kept beside the fleet pins in the private overlay, because it names where
@@ -57,14 +58,22 @@ Upstream main carries the fixes for F-253 (#2919) and the link-tls defect (#2910
 release containing both drops two more patches and every vendored copy. goatstuff moves after
 goatcore: three of its workspaces take `panoscope-core` from goatcore by git ref.
 
-**NetBird 0.71.4 → 0.83.2.** Four patches rebase (`skip-migrations`, `auto-peer-name`,
-`service-user-token-bootstrap`, `setupkey-user-id-stamp`); `peer-id-bound-relay-tokens` drops in
-favour of upstream #8493 when that ships; the two ADR 1081 client patches leave the management
-build, which compiles neither into a shipped binary. Before the bump: from 0.83.0 the
-`peers.peer_status_*` columns are no longer written (live state moves to `peer_connections`),
-so every direct SQL reader of them must move first; the Spock repset list needs a decision for
-`peer_connections`, `management_instances` and the agent-network tables; rollback is a
-pgBackRest restore. 0.84.0 waits until goat-relay accepts the relay v2 auth envelope.
+**NetBird 0.71.4 → 0.85.0 (source moved; the fleet image moves on the release ladder).**
+Three patches rebased onto v0.85.0 (`1cbd780b`): `skip-migrations` (also gating the access log
+store's AutoMigrate, which left the main store's model list in 0.83), `auto-peer-name`, and
+`service-user-token-bootstrap` (its `--datadir` binds upstream's admin-command variable). Dropped:
+`peer-id-bound-relay-tokens` (off everywhere; upstream #8493 in 0.84.0 is its upstream form) and
+`setupkey-user-id-stamp` (never called, F-237). The two ADR 1081 client patches left the
+management build for `ops/netbird/client-patches/`. From 0.83.0 the
+`peers.peer_status_connected/last_seen/session_started_at` columns are no longer written;
+goatcore's SQL readers read `peer_connections` and `management_instances` when those tables exist
+and the old columns otherwise. From 0.78 management reads `public_id` of groups, policies, routes and nameserver groups as a non-null string and backfills it only when it starts with migrations on, so goatcore's direct SQL writers (`mgmt-host-bootstrap create-account`, `goat-netbird-account-init.yml`) set it where the column exists. The tables 0.83 to 0.85 add stay out of the `netbird_mgmt` repset,
+so liveness is per site ([ADR 1306](../adr/1306-netbird-0-85-tables-stay-out-of-the-management-repset.md)),
+and a joiner of an upgraded goatnet adds the columns a fresh schema lacks before its seed (same
+ADR). Relay: a 0.85.0 management issues the legacy relay token, and its clients send the version 1
+`Auth` message `goat-relay` accepts, unless management's `PeerAuth.SigningKeyFile` is set; no goat
+configuration sets it (watch row 9). Rollback is a pgBackRest restore. The stock management and
+relay images stay at their pins until the rollout (ADR 1303).
 
 **Ory → 26.2.0.** Skip 25.4.0 (the only release hit by the pagination-token SQL injection
 advisories, fixed in 26.2.0). All five consent patches carry; `verify-patched.sh` decides on the
@@ -90,12 +99,43 @@ Every other place either matches it or fails CI.
 | `patches` | Each carried patch: `file`, `finding`, `purpose`, `upstream_pr` or `upstream_issue`, `fixed_in` (first release containing the fix, or null). `bump` names every patch whose `fixed_in` is reached. `patch_dirs` makes an unlisted patch file fail `check` |
 | `moves_with` | What follows the server up the ladder, in order |
 | `candidate_suite` | The workflow that tests a candidate |
+| `adoption` | Written by `bump`: `version`, `published` (upstream's date), `published_from` (the GitHub release, or `--published` by hand), `adopted` (the bump's date, UTC), and `fast_path` (an advisory id) when the release was taken early. See §3.1 |
 
 A line carrying `upstream-pin: allow` is skipped by every rule; use it for a historical
 mention, never for a pin. `<name>.private.yaml`, present only in an assembled tree, is merged
 into the manifest and carries rules and patches that must not be described publicly. Its
 top-level `exclude` (path globs) removes paths from every rule: private places that keep a
 version on purpose, such as deploy records, frozen snapshots and values the release ladder moves.
+
+### 3.1 Minimum age and the fast path
+
+**Plain.** goat adopts an upstream release only once it has been public for seven days. Most
+malicious releases are found and pulled within hours to two days, so the week keeps goat out of
+them. An urgent security fix normally does not wait: it is backported.
+
+**Detail.** `bump` reads the upstream GitHub release of the version (tag `v<version>` or
+`<version>`) and refuses it when it was published less than 7 days ago, printing the first date
+it will take it. A dependency with no GitHub release for the version (AWS-LC FIPS's crate)
+passes `--published YYYY-MM-DD` read from its registry; `bump` refuses `--published` when upstream has a
+GitHub release for the version and the dates disagree, and the `adoption` record says where the date came
+from (`published_from`). Dates are compared in UTC, the calendar of GitHub's `published_at`. When the bump sets `source_ref`, the
+commit must be the release tag's commit or an ancestor of it in the upstream repository; a
+commit reachable only from a fork is refused.
+
+The fast path for a security fix, in order of preference:
+
+1. **Backport.** Apply the upstream fix commit as a patch to the version already soaked, list it
+   under `patches` with its advisory, and climb the ladder through the hotfix record. The
+   version of record does not change, so the minimum age does not apply.
+2. **Early adoption.** When the fix cannot be backported, `bump <name> <version> --fast-path
+   <advisory id>` (`GHSA-…`, `CVE-…`, `RUSTSEC-…`, `GO-…`) takes the younger release and records
+   the advisory in the manifest's `adoption` record, where the pull request's reviewer reads it.
+   ADR 1324 decision 2 makes a code owner's review required for `ops/upstream/`.
+
+`bump` writes the `adoption` record on every bump. `check`, which runs in CI, refuses a
+manifest with no record, a record that names another version (a version edited by hand), or a
+recorded age under 7 days with no fast path. The four manifests at the versions they held when
+the minimum age began (`PRE_GATE` in `upstream.py`) may lack a record until their next bump.
 
 ## 4. Candidate suites
 

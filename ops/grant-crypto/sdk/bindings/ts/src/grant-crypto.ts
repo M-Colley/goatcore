@@ -126,6 +126,19 @@ export class Identity {
   }
 
   /**
+   * Give this identity its hybrid (X-Wing, suite `v2-x25519-mlkem768`) private key, as
+   * its 32-byte seed, so admit and acquire open the member's v2 slots as well as its v1
+   * slots. Setting it again replaces the earlier seed (zeroized in the core). Throws
+   * {@link MalformedError} for a seed that is not exactly 32 bytes.
+   */
+  setHybrid(seed32: Uint8Array): void {
+    if (seed32.length !== 32) {
+      throw errorForCode(Code.Malformed, "seed32 must be exactly 32 bytes");
+    }
+    check(gc.identity_set_hybrid(this.handle, asBytes(seed32)));
+  }
+
+  /**
    * Rotate this identity's leaf key to `newScalar32` (raw 32-byte P-256 scalar). The
    * handle swaps to the new scalar in place (the old one is zeroized).
    *

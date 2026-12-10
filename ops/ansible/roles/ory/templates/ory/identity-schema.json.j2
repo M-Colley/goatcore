@@ -25,10 +25,14 @@
             },
             "verification": {
               "via": "email"
+{% if (ory_self_service_recovery | default(true) | bool) and not (ory_kratos_passwordless | default(false) | bool) %}
             },
             "recovery": {
               "via": "email"
             }
+{% else %}
+            }
+{% endif %}
           }
         },
         "name": {

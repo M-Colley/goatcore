@@ -33,12 +33,12 @@ value holding a placeholder (`<`, `{{`, `$`) is a template and is skipped.
 When values are documented but none is held, the check fails closed (exit 1)
 and asks for --release-repo: a check that checked nothing does not pass.
 
-THE RULE. A held regexp must start with `^`, must match at least one of those
-identities (as cosign does: case-sensitive), and must match none of them moved
-to another repository. A held exact --certificate-identity must be one of them,
-with any version. Not checked: that the dots are escaped (an unescaped `.`
-matches any character), and that the regexp names the signing workflow rather
-than the whole repository.
+THE RULE. A held regexp must start with `^`, escape every `.` (`\\.`; an
+unescaped `.` matches any character), name the signing workflow at a tag
+(`\\.github/workflows/<file>\\.yml@refs/tags/`, not the whole repository), match
+at least one of those identities (as cosign does: case-sensitive), and match
+none of them moved to another repository. A held exact --certificate-identity
+must be one of them, with any version.
 
 Usage: check-doc-signer-identity.py [--self-test] [--release-repo OWNER/REPO]
 Exit 0 ok; 1 naming each file:line, the regexp and the identities; 2 when the
@@ -61,6 +61,10 @@ except ImportError:
 SAMPLE_VERSION = "0.0.0"
 FLAG = re.compile(r"--certificate-identity(-regexp)?[= ]+(?:'([^']*)'|\"([^\"]*)\"|(\S+))")
 PLACEHOLDER = re.compile(r"<|\{\{|\$")
+# A `.` with no backslash before it (`\.` is an escaped one).
+UNESCAPED_DOT = re.compile(r"(?<!\\)\.")
+# The regexp names a workflow file at a tag: `/\.github/workflows/<file>\.yml@refs/tags/`.
+WORKFLOW_AT_TAG = re.compile(r"/\\\.github/workflows/[^@]+\\\.ya?ml@refs/tags/")
 
 
 def repository(root, release_repo=None):
@@ -168,6 +172,14 @@ def problems(root, repo):
             out.append(f"{path}:{n}: --certificate-identity-regexp {value!r} is not anchored: start it with "
                        f"^https://github.com/{repo}/, or cosign accepts the identity anywhere in a longer one")
             continue
+        if UNESCAPED_DOT.search(value):
+            out.append(f"{path}:{n}: --certificate-identity-regexp {value!r} has an unescaped `.`, which matches "
+                       f"any character; write `\\.`")
+            continue
+        if not WORKFLOW_AT_TAG.search(value):
+            out.append(f"{path}:{n}: --certificate-identity-regexp {value!r} names no signing workflow at a tag; "
+                       f"end it with \\.github/workflows/<workflow>\\.yml@refs/tags/<tag prefix>")
+            continue
         try:
             rx = re.compile(value)
         except re.error as e:
@@ -188,29 +200,34 @@ def self_test():
     exact = r"'^https://github\.com/Org/Repo/\.github/workflows/_sign\.yml@refs/tags/tool/v'"
     vendor = "\"^https://github.com/chainguard-images/.*\""
     # A second documented line, so a case that skips a vendor's identity still checks one of this repository's.
-    also_own = " \\\n  --certificate-identity-regexp '^https://github.com/Org/Repo/'"
+    also_own = " \\\n  --certificate-identity-regexp " + exact
     # (name, documented value, expected to pass, --release-repo, GITHUB_REPOSITORY)
     cases = [
         ("the exact workflow identity, anchored", exact, True, None, None),
-        ("the repository prefix in its own case", "'^https://github.com/Org/Repo/'", True, None, None),
-        ("a lowercase owner", "'^https://github.com/org/repo/'", False, None, None),
+        ("a bare repository prefix names no signing workflow", r"'^https://github\.com/Org/Repo/'", False, None, None),
+        ("an unescaped dot matches any character",
+         r"'^https://github.com/Org/Repo/\.github/workflows/_sign\.yml@refs/tags/tool/v'", False, None, None),
+        ("the signing workflow at another tag",
+         r"'^https://github\.com/Org/Repo/\.github/workflows/_sign\.yml@refs/tags/other/v'", False, None, None),
+        ("a lowercase owner", r"'^https://github\.com/org/repo/\.github/workflows/_sign\.yml@refs/tags/tool/v'", False, None, None),
         ("the wrong workflow", r"'^https://github\.com/Org/Repo/\.github/workflows/other\.yml@'", False, None, None),
         ("not anchored to the repository", "'Repo/'", False, None, None),
         ("the full prefix without a leading ^", r"'https://github\.com/Org/Repo/'", False, None, None),
         ("a placeholder is a template", "'^https://github.com/<owner>/<repo>/'", True, None, None),
         ("an exact identity at a real version", "'https://github.com/Org/Repo/.github/workflows/_sign.yml@refs/tags/tool/v1.2.3'", True, None, None),
-        ("the owner alone, which also matches its other repositories", "'^https://github.com/Org/'", False, None, None),
+        ("any repository of the owner, which also matches its other repositories",
+         r"'^https://github\.com/Org/[^/]+/\.github/workflows/_sign\.yml@refs/tags/tool/v'", False, None, None),
         ("a third party's signer is not this repository's claim", vendor + also_own, True, None, None),
         ("a third party's exact identity",
          "'https://github.com/chainguard-images/images/.github/workflows/release.yaml@refs/heads/main'" + also_own,
          True, None, None),
         ("only another signer's identity: nothing is checked, so it fails closed", vendor, False, None, None),
         ("a consumer's CI without --release-repo checks nothing, so it fails closed",
-         "'^https://github.com/USAREUR-AF/goatcore/'", False, None, "example-org/consumer"),
+         r"'^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/_sign\.yml@refs/tags/tool/v'", False, None, "example-org/consumer"),
         ("--release-repo overrides GITHUB_REPOSITORY in a consumer's CI",
-         "'^https://github.com/USAREUR-AF/goatcore/'", True, "USAREUR-AF/goatcore", "example-org/consumer"),
+         r"'^https://github\.com/USAREUR-AF/goatcore/\.github/workflows/_sign\.yml@refs/tags/tool/v'", True, "USAREUR-AF/goatcore", "example-org/consumer"),
         ("a lowercase copy is refused under --release-repo",
-         "'^https://github.com/usareur-af/goatcore/'", False, "USAREUR-AF/goatcore", "example-org/consumer"),
+         r"'^https://github\.com/usareur-af/goatcore/\.github/workflows/_sign\.yml@refs/tags/tool/v'", False, "USAREUR-AF/goatcore", "example-org/consumer"),
     ]
     failed = 0
     saved = os.environ.get("GITHUB_REPOSITORY")

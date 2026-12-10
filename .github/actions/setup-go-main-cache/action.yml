@@ -1,0 +1,88 @@
+name: setup Go, cache saved from main only
+description: >-
+  actions/setup-go with its own cache off, and the Go module and build caches restored
+  under a key this action computes. A run on main restores and, when the key was missing,
+  saves at the end of the job; any other ref (a pull request, a merge-queue branch)
+  restores only. A cache saved on a pull request or a queue branch can be read from that
+  ref alone and pushes main's caches out of the repository's 10 GB budget
+  (docs/design/ci-discipline.md, "Actions cache").
+
+inputs:
+  go-version:
+    description: The Go version, as actions/setup-go reads it. Give this or go-version-file.
+    default: ''
+  go-version-file:
+    description: A go.mod or go.work naming the Go version, as actions/setup-go reads it.
+    default: ''
+  cache-dependency-path:
+    description: >-
+      One pattern a line, relative to the workspace (go.sum, go.*, a ** glob): the files
+      whose contents key the cache. A pattern that matches nothing is skipped.
+    required: true
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      with:
+        go-version: ${{ inputs.go-version }}
+        go-version-file: ${{ inputs.go-version-file }}
+        cache: false
+
+    - id: key
+      shell: bash
+      env:
+        PATTERNS: ${{ inputs.cache-dependency-path }}
+      run: |
+        # Key: OS, architecture, the Go release setup-go installed, and a hash over the
+        # contents of every file the patterns match (sorted, so the order of the patterns
+        # does not change it). The prefix without the hash is the fallback: the nearest
+        # cache main saved for the same Go release.
+        shopt -s globstar nullglob
+        cd "$GITHUB_WORKSPACE"
+        files=()
+        while IFS= read -r pattern; do
+          pattern="${pattern#"${pattern%%[![:space:]]*}"}"
+          pattern="${pattern%"${pattern##*[![:space:]]}"}"
+          [ -n "$pattern" ] || continue
+          # The pattern is expanded as a glob on purpose; a name with no glob
+          # characters stays as written, so only files that exist are kept.
+          # shellcheck disable=SC2206
+          matched=( $pattern )
+          for f in "${matched[@]}"; do
+            if [ -f "$f" ]; then files+=( "$f" ); fi
+          done
+        done <<< "$PATTERNS"
+        if [ "${#files[@]}" -eq 0 ]; then
+          # As actions/setup-go does: a module with no dependencies has no go.sum,
+          # so no file means no cache, not a failure.
+          echo "::warning title=setup-go-main-cache::cache-dependency-path matches no file, so nothing is cached: $PATTERNS"
+          exit 0
+        fi
+        sum() { if command -v sha256sum >/dev/null; then sha256sum; else shasum -a 256; fi; }
+        hash=$(printf '%s\n' "${files[@]}" | LC_ALL=C sort -u | while IFS= read -r f; do
+          printf '%s ' "$f"; sum < "$f"
+        done | sum | cut -c1-64)
+        prefix="go-${RUNNER_OS}-${RUNNER_ARCH}-$(go env GOVERSION)-"
+        {
+          echo "key=${prefix}${hash}"
+          echo "prefix=${prefix}"
+          echo "paths<<GO_CACHE_PATHS"
+          go env GOMODCACHE
+          go env GOCACHE
+          echo "GO_CACHE_PATHS"
+        } >> "$GITHUB_OUTPUT"
+
+    - if: steps.key.outputs.key != '' && github.ref != 'refs/heads/main'
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.key.outputs.paths }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.prefix }}
+
+    - if: steps.key.outputs.key != '' && github.ref == 'refs/heads/main'
+      uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ steps.key.outputs.paths }}
+        key: ${{ steps.key.outputs.key }}
+        restore-keys: ${{ steps.key.outputs.prefix }}

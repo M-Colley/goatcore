@@ -1,0 +1,15 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Record the server.conf the running spire-server loaded (see
+# server-conf-reload.yml). Imported by main.yml once the server answers its
+# health check.
+
+- name: spire | record the server.conf the running spire-server loaded
+  ansible.builtin.copy:
+    content: "{{ spire_server_conf_now.stat.checksum }}\n"
+    dest: "{{ spire_config_dir }}/.server.conf.loaded"
+    owner: "{{ spire_overlay_owner | default('root') }}"
+    group: "{{ spire_overlay_group | default('root') }}"
+    mode: "0644"
+  when: not ansible_check_mode

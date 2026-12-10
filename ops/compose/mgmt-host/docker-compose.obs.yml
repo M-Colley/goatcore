@@ -25,6 +25,11 @@
 #   POSTGRES_EXPORTER_PASSWORD — password for the 'monitoring' PG role
 #                                (created by the observability Ansible role
 #                                before this stack is brought up)
+#   POSTGRES_EXPORTER_DB_SSL   — the exporter DSN's TLS parameters; unset is
+#                                sslmode=disable. With postgres_exporter_db_tls
+#                                the deployer sets sslmode=verify-full and the
+#                                SVID files in /svid
+#                                (docs/design/validated-encryption-every-hop.md row 5)
 #
 # Ports (all bind localhost-only except node-exporter which must be
 # reachable by the peer over the Netbird mesh):
@@ -40,7 +45,7 @@ services:
 
   prometheus:
     # Pinned per ADR 0703 — index digest captured 2026-04-27.
-    image: prom/prometheus:v2.54.1@sha256:69961df6ffa67598048a31aa2822d61f3c93b91d7db24e44d9bb03f99d520da9
+    image: prom/prometheus:v2.54.1@sha256:f6639335d34a77d9d9db382b92eeb7fc00934be8eae81dbc03b31cfe90411a94
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
@@ -88,7 +93,7 @@ services:
       - mgmt
 
   alertmanager:
-    image: prom/alertmanager:v0.27.0@sha256:45c3a586d4332d710bef92b06e90380c0b1f588968c00100d4b5e4e44c40ca5f
+    image: prom/alertmanager:v0.27.0@sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5
     # GHSA-6x9h: no capabilities. In particular no CAP_NET_RAW, which a
     # container on the shared mgmt bridge could use to ARP-spoof a
     # neighbour's address. Verified to start and serve without any.
@@ -117,7 +122,7 @@ services:
       - mgmt
 
   node-exporter:
-    image: prom/node-exporter:v1.8.2@sha256:065914c03336590ebed517e7df38520f0efb44465fde4123c3f6b7328f5a9396
+    image: prom/node-exporter:v1.8.2@sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
@@ -141,10 +146,15 @@ services:
       - --path.sysfs=/host/sys
       - --collector.filesystem.mount-points-exclude=^/(sys|proc|dev|host|etc|var/lib/docker/.+)($$|/)
       - --web.listen-address=:9100
+      # Metrics other roles write as files: spock-drift-watch's Spock checks
+      # (spock_ceiling_refused_rows and the rest) among them. The directory is
+      # the one the node-exporter role mounts, so the same writers serve here.
+      - --collector.textfile.directory=/textfile
     volumes:
       - /:/host:ro,rslave
       - /proc:/host/proc:ro
       - /sys:/host/sys:ro
+      - /var/lib/node_exporter/textfile:/textfile:ro
     ports:
       # 0.0.0.0 intentional — the peer mgmt-host scrapes us via our
       # Netbird mesh IP. Mesh ACLs restrict who can reach port 9100.
@@ -153,7 +163,8 @@ services:
       - mgmt
 
   postgres-exporter:
-    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0@sha256:31bdf410910646a05c7edde8d95ab771c9d78fbfbc26b50a52548707496c284d
+    # The multi-platform index of v0.15.0, so each chip pulls its own image.
+    image: quay.io/prometheuscommunity/postgres-exporter:v0.15.0@sha256:386b12d19eab2a37d7cd8ca8b4c7491cc7a830d9581f49af6c98a393da9605e6
     # GHSA-6x9h: no CAP_NET_RAW, so this container cannot ARP-spoof a
     # neighbour on the shared mgmt bridge. Nothing here uses raw sockets.
     cap_drop:
@@ -180,7 +191,7 @@ services:
       # schema, so each Spock query failed there on every scrape
       # (monitoring/postgres-exporter-queries.yml, "Which database a query
       # runs in").
-      DATA_SOURCE_NAME: "postgresql://monitoring:${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}@postgres-a:5432/netbird?sslmode=disable"
+      DATA_SOURCE_NAME: "postgresql://monitoring:${POSTGRES_EXPORTER_PASSWORD:?set POSTGRES_EXPORTER_PASSWORD in .env}@postgres-a:5432/netbird?${POSTGRES_EXPORTER_DB_SSL:-sslmode=disable}"
       PG_EXPORTER_EXTEND_QUERY_PATH: "/etc/postgres-exporter/queries.yml"
       # Spock replicates several databases (netbird, and kratos and hydra when
       # Ory replicates), each with its own spock schema. The exporter also
@@ -191,10 +202,47 @@ services:
       PG_EXPORTER_INCLUDE_DATABASES: "${POSTGRES_EXPORTER_SPOCK_DATABASES:-netbird}"
     volumes:
       - ./monitoring/postgres-exporter-queries.yml:/etc/postgres-exporter/queries.yml:ro
+      # The `monitoring` SVID, written by postgres-exporter-spiffe-helper below;
+      # read only when POSTGRES_EXPORTER_DB_SSL names the files.
+      - /opt/docker-data/postgres-exporter-svid:/svid:ro
     ports:
       - "127.0.0.1:9187:9187"
     networks:
       - mgmt
+
+  # postgres-exporter's database client certificate from this site's SPIRE
+  # (docs/design/validated-encryption-every-hop.md row 5). Fetches and renews
+  # the `monitoring` X509-SVID from the SPIRE agent's Workload API and writes the
+  # certificate, key (0600) and this site's trust bundle into /opt/docker-data/postgres-exporter-svid,
+  # which postgres-exporter mounts as /svid. The `monitoring` SPIRE entry selects
+  # this service by its compose label. Runs as the exporter image's user
+  # (nobody, 65534), so lib/pq accepts the key as the exporter's own.
+  # Profile-gated: the observability role starts it with postgres_exporter_db_tls;
+  # everywhere else it is inert.
+  postgres-exporter-spiffe-helper:
+    # The goatnet's pinned helper (POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE, written
+    # to .env from fabric_health_spiffe_helper_image when the switch is on).
+    image: ${POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE:-ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9}
+    cap_drop:
+      - ALL
+    container_name: postgres-exporter-spiffe-helper
+    profiles: ["postgres-exporter-tls"]
+    restart: unless-stopped
+    user: "65534:65534"
+    # The Workload API is a Unix socket; the helper needs no network.
+    network_mode: none
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: "${POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY:-64M}"
+        reservations:
+          memory: "${POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION:-16M}"
+    volumes:
+      - /run/spire/sockets:/run/spire/sockets:ro
+      - ./postgres-exporter-spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro
+      - /opt/docker-data/postgres-exporter-svid:/svid
 
 volumes:
   prometheus-data:

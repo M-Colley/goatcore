@@ -26,5 +26,6 @@ phases, gates, rollback, cleanup) is
 | `tasks/finish.yml`, `tasks/start-writers.yml` | 9 |
 | `tasks/reconcile.yml`, `tasks/rollback.yml`, `tasks/cleanup.yml`, `tasks/status.yml` | actions |
 | `files/pg-utf8-stream.py` | byte scan of a dump; the restore filter (encoding declarations, optional LATIN1 repair) |
+| `files/pg-restore-owners.py` | phase 5's restore plan: pre-data as postgres; each data and post-data entry a role other than postgres owns, over that owner's own connection |
 
 Tests: `tests/syntax-check.sh` (CI), `tests/run-test.sh` (Docker: two members, a stopped peer, a physical standby; `tests/standby-wire.yml` builds the standby), run in CI by `.github/workflows/postgres-encoding-migrate.yml`.

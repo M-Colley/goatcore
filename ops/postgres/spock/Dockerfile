@@ -31,6 +31,74 @@
 #     extension in each replicated DB. Role creation + Spock subscriptions
 #     are driven by Ansible at runtime, not baked into the image.
 
+# --- contrib package source ----------------------------------------------
+# The contrib RPM comes from one of two stages, chosen by CONTRIB_FROM:
+#   cache   (default) a bridge while dnf.pgedge.com does not serve: the package
+#           is copied out of our last good published image, pinned by digest
+#           below, only after it is tied back to pgEdge. The installed header's
+#           signature is checked against pgEdge's RPM signing key, committed as
+#           build/pgedge-rpm-packages.asc and pinned by its primary fingerprint
+#           (PGEDGE_RPM_KEY_FPR), never against a key in that image's rpmdb
+#           (build/rpm-header-sig.py: rpm 4.16 does not check a signature made
+#           by a signing subkey, which pgEdge uses, so gpg checks it). Then
+#           rpm -V checks every file against the digests in that signed header,
+#           and the package is rebuilt into an RPM with rpmrebuild (EPEL, pinned
+#           below) reproducibly: the main stage installs it only when its sha256
+#           matches the pin. No step reaches dnf.pgedge.com.
+#   pgedge  the pgedge repo the base enables, by exact version-release, with
+#           dnf's own signature check. It replaces the bridge: once
+#           dnf.pgedge.com serves again, CONTRIB_FROM goes back to pgedge, and
+#           the cache stage, its pins, the key file and the side-b offline build
+#           (.github/workflows/postgres-spock.yml) are removed in that change.
+# The key file was exported from pgEdge's base image below (its rpmdb's
+# gpg-pubkey-b212ddac); compare it with https://dnf.pgedge.com/keys/pgedge-rsa.pub
+# when that serves. A new rpmrebuild release, or a new contrib, means new RPM
+# pins: the cache stage prints the header digest when it differs, and
+#   docker buildx build --platform linux/<arch> --target contrib-cache \
+#     --output type=local,dest=<dir> ops/postgres/spock && sha256sum <dir>/rpm/*.rpm
+# gives the RPM's (once per architecture).
+ARG CONTRIB_FROM=cache
+ARG CONTRIB_CACHE_IMAGE=ghcr.io/usareur-af/postgres-spock@sha256:6c37ed66bab3ac2a8c1087b88a29eeff141876125852d2f2a06a0c6c0c499b92
+
+FROM ${CONTRIB_CACHE_IMAGE} AS contrib-cache
+ARG TARGETARCH
+ARG POSTGRES_CONTRIB_VERSION=16.15
+ARG PGEDGE_CONTRIB_RELEASE=1.el9
+ARG CONTRIB_HEADER_SHA256_X86_64=dcc7ef29cf47843dfa2e617eb2f63338bfe828a1b5b496cddcfff6862e512930
+ARG CONTRIB_HEADER_SHA256_AARCH64=8dcc2057899c58af4ee9a8c4c8d7e9c59d5ab3dba01c83c1579af6c586060808
+ARG PGEDGE_RPM_KEY_FPR=1D4C01A20C2A2C8748ED992D947BF4EFB212DDAC
+ARG RPMREBUILD_NEVRA=rpmrebuild-2.21-1.el9
+USER root
+RUN --mount=type=bind,source=build/spec-installed-files.sh,target=/tmp/spec-installed-files.sh \
+    --mount=type=bind,source=build/rpm-header-sig.py,target=/tmp/rpm-header-sig.py \
+    --mount=type=bind,source=build/pgedge-rpm-packages.asc,target=/tmp/pgedge-rpm-packages.asc \
+    set -eu \
+ && case "${TARGETARCH:-amd64}" in \
+      amd64) HDR=$CONTRIB_HEADER_SHA256_X86_64 ;; \
+      arm64) HDR=$CONTRIB_HEADER_SHA256_AARCH64 ;; \
+      *) echo "Unsupported TARGETARCH: $TARGETARCH"; exit 1 ;; \
+    esac \
+ && pkg="pgedge-postgresql16-contrib-${POSTGRES_CONTRIB_VERSION}-${PGEDGE_CONTRIB_RELEASE}" \
+ && rpm -q "$pkg" \
+ && got=$(rpm -q --qf '%{SHA256HEADER}' "$pkg") \
+ && { [ "$got" = "$HDR" ] || { echo "contrib cache: $pkg header sha256 is $got, pinned $HDR"; exit 1; }; } \
+ && python3 /tmp/rpm-header-sig.py "$pkg" /tmp/pgedge-rpm-packages.asc "$PGEDGE_RPM_KEY_FPR" \
+ && rpm -V "$pkg" \
+ && dnf install -y --setopt=logdir=/tmp/dnf-log --setopt='*.countme=0' --disablerepo='pgedge*' "$RPMREBUILD_NEVRA" \
+ && printf '%s\n' '%use_source_date_epoch_as_buildtime 1' '%clamp_mtime_to_source_date_epoch 1' \
+      '%_buildhost reproducible' '%source_date_epoch_from_changelog 0' > /root/.rpmmacros \
+ && mkdir /rpm \
+ && HOME=/root SOURCE_DATE_EPOCH=1700000000 rpmrebuild --batch --directory=/tmp/rebuilt \
+      --change-spec-files=/tmp/spec-installed-files.sh "$pkg" \
+ && mv /tmp/rebuilt/*/"$pkg".*.rpm /rpm/ \
+ && ls -l /rpm
+
+FROM ghcr.io/pgedge/pgedge-postgres:16-spock5-minimal@sha256:676baa1c1b2234eced313d3bb9a4cb768bf217d90885b03eaf3d27fc283abac6 AS contrib-pgedge
+USER root
+RUN mkdir /rpm
+
+FROM contrib-${CONTRIB_FROM} AS contrib
+
 FROM ghcr.io/pgedge/pgedge-postgres:16-spock5-minimal@sha256:676baa1c1b2234eced313d3bb9a4cb768bf217d90885b03eaf3d27fc283abac6
 
 # Baked config lives at /etc/postgresql/. The upstream entrypoint doesn't use
@@ -129,7 +197,7 @@ RUN --mount=type=bind,source=build/pin-install-time.py,target=/tmp/pin-install-t
  && rpm --dbpath /tmp/pgdg/db --checksig "$ssh_rpm" "$br_rpm" \
  && cd / \
  && mark=$(python3 /tmp/pin-install-time.py mark) \
- && dnf install -y --setopt=logdir=/tmp/dnf-log --setopt=*.countme=0 "/tmp/pgdg/$ssh_rpm" "/tmp/pgdg/$br_rpm" \
+ && dnf install -y --setopt=logdir=/tmp/dnf-log --setopt=*.countme=0 --disablerepo='pgedge*' "/tmp/pgdg/$ssh_rpm" "/tmp/pgdg/$br_rpm" \
  && rm -rf /tmp/pgdg \
  && mkdir -p /etc/pgbackrest /var/log/pgbackrest /var/spool/pgbackrest \
  && chown -R postgres:postgres /var/log/pgbackrest /var/spool/pgbackrest /etc/pgbackrest \
@@ -147,26 +215,38 @@ RUN --mount=type=bind,source=build/pin-install-time.py,target=/tmp/pin-install-t
 # pattern (Spock multi-master, pgBackRest paired-stanza, active-active over
 # Router-A/B) for identity state without forking a separate Postgres image.
 #
-# pgEdge ships the contrib package (pgedge-postgresql16-contrib, which
-# provides postgresql16-contrib) in the pgedge repo the base already enables.
-# It is named by exact version-release so the layer does not depend on what
-# the repo serves that day; its dependencies (perl and friends from Rocky
-# appstream/baseos) resolve from the repos as they stand. Resolution order:
-#   1. dnf install pgedge-postgresql16-contrib-<version>-<release>
-#   2. fall back to PGDG community RPM if that pgEdge package is missing
+# The package is pgEdge's pgedge-postgresql16-contrib (provides
+# postgresql16-contrib), by exact version-release, from the contrib stage at
+# the top (CONTRIB_FROM: our cache by default, or the pgedge repo). Its
+# dependencies (perl and friends from Rocky appstream/baseos) resolve from the
+# Rocky repos as they stand; the pgedge repo is disabled for the cache path.
+# PGDG's community contrib cannot stand in: it requires PGDG's own
+# postgresql16-libs release, which pgEdge's libs package does not provide.
 # Bump both ARGs with the base (see header): the contrib must match the
 # server's minor.
+ARG CONTRIB_FROM=cache
 ARG POSTGRES_CONTRIB_VERSION=16.15
 ARG PGEDGE_CONTRIB_RELEASE=1.el9
+ARG CONTRIB_RPM_SHA256_X86_64=7bb6d4dcaaf8738b80dfc08f7bd3efd50a2b4866a2c06abf7af9555f74089333
+ARG CONTRIB_RPM_SHA256_AARCH64=87a24645484d1eb91a64700ed95c7e4ad508791ad3b2dde22f98733c02eda08a
 RUN --mount=type=bind,source=build/pin-install-time.py,target=/tmp/pin-install-time.py \
+    --mount=type=bind,from=contrib,source=/rpm,target=/tmp/contrib \
     set -eu \
  && case "${TARGETARCH:-amd64}" in \
-      amd64) RPM_ARCH=x86_64 ;; \
-      arm64) RPM_ARCH=aarch64 ;; \
+      amd64) RPM_ARCH=x86_64; RPM_SHA=$CONTRIB_RPM_SHA256_X86_64 ;; \
+      arm64) RPM_ARCH=aarch64; RPM_SHA=$CONTRIB_RPM_SHA256_AARCH64 ;; \
+      *) echo "Unsupported TARGETARCH: $TARGETARCH"; exit 1 ;; \
     esac \
+ && pkg="pgedge-postgresql16-contrib-${POSTGRES_CONTRIB_VERSION}-${PGEDGE_CONTRIB_RELEASE}" \
  && mark=$(python3 /tmp/pin-install-time.py mark) \
- && (dnf install -y --setopt=logdir=/tmp/dnf-log --setopt=*.countme=0 "pgedge-postgresql16-contrib-${POSTGRES_CONTRIB_VERSION}-${PGEDGE_CONTRIB_RELEASE}" 2>/dev/null \
-     || dnf install -y --setopt=logdir=/tmp/dnf-log --setopt=*.countme=0 "https://download.postgresql.org/pub/repos/yum/common/redhat/rhel-9-${RPM_ARCH}/postgresql16-contrib-${POSTGRES_CONTRIB_VERSION}-2PGDG.rhel9.${RPM_ARCH}.rpm") \
+ && case "$CONTRIB_FROM" in \
+      cache) cp "/tmp/contrib/$pkg.$RPM_ARCH.rpm" /tmp/ \
+          && printf '%s  %s\n' "$RPM_SHA" "/tmp/$pkg.$RPM_ARCH.rpm" | sha256sum -c - \
+          && dnf install -y --setopt=logdir=/tmp/dnf-log --setopt=*.countme=0 --disablerepo='pgedge*' "/tmp/$pkg.$RPM_ARCH.rpm" \
+          && rm -f "/tmp/$pkg.$RPM_ARCH.rpm" ;; \
+      pgedge) dnf install -y --setopt=logdir=/tmp/dnf-log --setopt=*.countme=0 "$pkg" ;; \
+      *) echo "CONTRIB_FROM must be cache or pgedge, not $CONTRIB_FROM"; exit 1 ;; \
+    esac \
  && dnf clean all --setopt=logdir=/tmp/dnf-log \
  && rm -rf /var/cache/dnf /tmp/dnf-log /var/cache/ldconfig/aux-cache \
  && python3 /tmp/pin-install-time.py pin "$mark" \
@@ -212,6 +292,26 @@ RUN --mount=type=bind,source=build/pin-install-time.py,target=/tmp/pin-install-t
  && rm -rf /var/cache/dnf /tmp/dnf-log /var/cache/ldconfig/aux-cache \
  && python3 /tmp/pin-install-time.py pin "$mark"
 
+# --- A name for spire-server's uid ----------------------------------------
+# spire-server runs as uid 1000 and signs in to postgres-a over the shared
+# Unix socket with peer authentication. Peer authentication looks the peer's
+# uid up in this image's /etc/passwd and refuses a uid with no entry, so the
+# image carries a name for uid 1000: spire-server, in its own group (gid
+# 61000, because gid 1000 here is postgres's group), with no home and no
+# shell. No process in this image runs as it. pg_ident.conf maps that name
+# to the spire role. Fixed lines rather than useradd, which would stamp the
+# build date into /etc/shadow and make the image differ from day to day.
+RUN set -eu \
+ && if getent passwd 1000 >/dev/null || getent passwd spire-server >/dev/null \
+       || getent group 61000 >/dev/null || getent group spire-server >/dev/null; then \
+      echo "uid 1000, gid 61000 or the name spire-server is already taken in the base image" >&2; exit 1; \
+    fi \
+ && echo 'spire-server:x:61000:' >> /etc/group \
+ && echo 'spire-server:!::' >> /etc/gshadow \
+ && echo 'spire-server:x:1000:61000::/nonexistent:/usr/sbin/nologin' >> /etc/passwd \
+ && echo 'spire-server:!*:::::::' >> /etc/shadow \
+ && test "$(getent passwd 1000)" = 'spire-server:x:1000:61000::/nonexistent:/usr/sbin/nologin'
+
 # --- F-044 — scrub baked PGDATA ------------------------------------------
 # The pgedge-postgres base image ships /var/lib/pgsql/16/data already
 # populated from build-time setup. Docker named-volume first-mount
@@ -237,3 +337,13 @@ RUN set -eu \
  && chmod 0700 /var/lib/pgsql/16/data
 
 USER postgres
+
+# --- The Unix socket's map ------------------------------------------------
+# pg_hba.conf signs local connections in by peer through the postgres-a-local
+# map. goat-pg-local-ident keeps that map's lines for postgres and root in
+# $PGDATA/pg_ident.conf, on a new data directory before the init files run and
+# on every later start, then hands over to the base image's entrypoint.
+# Setting ENTRYPOINT clears the base image's CMD; it is set again to the same.
+COPY --chmod=0755 build/goat-pg-local-ident /usr/local/bin/
+ENTRYPOINT ["/usr/local/bin/goat-pg-local-ident"]
+CMD ["postgres"]

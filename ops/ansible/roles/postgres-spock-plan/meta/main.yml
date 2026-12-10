@@ -1,0 +1,18 @@
+---
+galaxy_info:
+  role_name: postgres_spock_plan
+  author: goat-maintainer
+  description: >-
+    Decide the order a site's postgres-a hosts move to the pinned postgres-spock
+    image in (standbys first when its limits rise or stay, the primary first when
+    they fall), from each host's own pg_is_in_recovery(), and refuse a host whose
+    turn has not come. Reads only; writes no ledger row.
+  license: Apache-2.0
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+
+dependencies: []

@@ -5,9 +5,7 @@
 
 ## Context
 
-A bad deploy (a config split-brain between an inventory group and its group_vars) can crash-loop a service and serve `502 Bad Gateway` until someone debugs it by hand. The gap is *structural*, not a one-off:
-
-> "let's enable easy rollback to latest good deployment for all services so that we can rapidly fix anything that we break as we keep changing this … let's make it an engineering principle"
+A bad deploy (a config split-brain between an inventory group and its group_vars) can crash-loop a service and serve `502 Bad Gateway` until someone debugs it by hand. The gap is *structural*, not a one-off. The requirement: every service rolls back easily to its latest good deployment, so that anything a change breaks is fixed fast, and this is an engineering principle.
 
 The substrate already supports many flavors of recovery (Ansible roles are idempotent, compose files are checked in, image SHAs persist on host), but each service's recovery has its own ad-hoc dance. Eleven tier-0 services × eleven different dances ≈ no dance. Under deploy pressure, this looks like outage time.
 

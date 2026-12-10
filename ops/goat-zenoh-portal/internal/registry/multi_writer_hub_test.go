@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 // A portal with a site name and no slot ranges does not start: every site
@@ -55,6 +56,7 @@ func TestASlotOutsideEveryRangeBelongsToTheHub(t *testing.T) {
 	if err := r.SetHub(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -64,6 +66,7 @@ func TestASlotOutsideEveryRangeBelongsToTheHub(t *testing.T) {
 	if err := r.StampSlotCollectedAt(ctx, last.SlotID, last.Generation, ""); !errors.Is(err, registry.ErrNotOwnerSite) {
 		t.Fatalf("collect an out-of-range slot away from the hub: %v, want ErrNotOwnerSite", err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -87,6 +90,7 @@ func TestARequestWithNoOwnerIsDecidedAtTheHub(t *testing.T) {
 	if err := r.SetHub(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -97,6 +101,7 @@ func TestARequestWithNoOwnerIsDecidedAtTheHub(t *testing.T) {
 	if err := r.DecideRequest(ctx, req.ID, registry.RequestDeclined, "custodian", "", ""); !errors.Is(err, registry.ErrNotOwnerSite) {
 		t.Fatalf("decline an ownerless request away from the hub: %v, want ErrNotOwnerSite", err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}

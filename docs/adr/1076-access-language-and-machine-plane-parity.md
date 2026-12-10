@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted-direction (identity-owner decision 2026-07-09); declared + build-sequenced |
+| Status | Accepted-direction (decided 2026-07-09); declared + build-sequenced |
 | Date | 2026-07-09 |
 | Repo scope | goat core (portal API, goat-cli `access`, the COP web surface) |
 | Related | [ADR 1074](1074-data-access-role-architecture.md) (the grammar this language operates on), [ADR 1075](1075-producer-data-labels-and-access-request-loop.md) (grant rows + labels), [ADR 1026](1026-data-access-common-operating-picture.md) (the COP — the visualization home and the existing `goat access who/topic/why`), [ADR 1027](1027-partner-release-set-governance.md), F-207 (mutation audit) |
@@ -52,7 +52,7 @@ One functional verb set, exposed identically as `goat access <verb>` (CLI) and p
 - **A SQL dialect.** Rejected: nothing here is a table scan; verbs over rows are smaller, and the CLI/API duality matters more than query composability we don't need yet.
 - **A policy rule language for the machine plane.** Rejected again (XACML lesson; SP 800-178): rules are un-auditable by enumeration and there is no engine to run them in-path.
 - **Forking the router to add read checks.** Standing rejection (ADR 0858, brokerless-consequences).
-- **Leaving machine reads as a contingency.** Rejected (identity-owner decision, 2026-07-09) — parity is the goal; this ADR commits the path.
+- **Leaving machine reads as a contingency.** Rejected (decided 2026-07-09) — parity is the goal; this ADR commits the path.
 
 ## Consequences
 

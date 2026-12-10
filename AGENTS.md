@@ -38,7 +38,7 @@ A tool or image built from this repository is the same for every deployment that
 
 ## Rules CI enforces
 
-1. **No identifier of a real deployment.** Hostnames, domains, addresses, account ids, keys, people, places and organisations of any real goatnet never enter a file or a commit message. Use the example goatnet `zagros`, documentation addresses (RFC 5737, and `100.127.0.0/16` for mesh), and `example.org` mail. The leak gate (`.github/workflows/leak-gate.yml`) checks every added line against a private list of deployment names. It never prints what matched, so a red leak gate means: rename the identifier. Locally, `ops/ci/check-no-identity-spillage.sh` and `ops/ci/check-no-live-secret.sh` catch keys, addresses and credential shapes; the name list itself is not available outside CI.
+1. **No identifier of a real deployment.** Hostnames, domains, addresses, account ids, keys, people, places and organisations of any real goatnet never enter a file or a commit message. Use the example goatnet `zagros`, documentation addresses (RFC 5737, and `100.127.0.0/16` for mesh), and `example.org` mail. The leak gate (`.github/workflows/leak-gate.yml`) checks every added line against a private list of deployment names. It never prints what matched, so a red leak gate means: rename the identifier. Locally, `ops/ci/check-no-identity-spillage.sh` and `ops/ci/check-no-live-secret.sh` catch keys, addresses and credential shapes; the name list itself is not available outside CI. A pull request or issue title, body or comment is public once posted and stays in GitHub's edit history: scan it before posting with `git public-text-scan < body.md` (a maintainer's clone; prints `hit on line N`, never the name). If a name reached a public page, follow [If identifying text reached a public page](CONTRIBUTING.md#if-identifying-text-reached-a-public-page): rename in place, check the branch's commits and comments, see `leak-gate` pass, delete the earlier revisions in the web UI, record it privately without the name.
 2. **Commits.** Conventional Commits subject of 100 characters or fewer, with a scope (`fix(goatbuilder): …`). Every commit is signed off (`git commit -s`, the DCO) and signed with a key GitHub verifies; the required check `verified-commits` refuses a pull request holding any unverified commit (ADR 1226). One logical change per pull request.
 3. **No assistant session links.** `ops/ci/check-no-agent-references.sh` refuses assistant session URLs and session trailers outside `CLAUDE.md` and `.claude/`.
 4. **Design documents move with the code.** A change to behaviour, data flow, topology or an integration point updates its `docs/design/` document in the same pull request, using the status words built, measured, designed and not built exactly.
@@ -46,15 +46,21 @@ A tool or image built from this repository is the same for every deployment that
 
 ## Before you push
 
-Run the gates for what you touched; the table in [CONTRIBUTING.md](CONTRIBUTING.md#gates) maps each kind of change to its script. The common ones:
+Run the CI gates your change faces, here, before every push:
 
 ```bash
-cd crates && cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace
-bash ops/ci/check-no-identity-spillage.sh
-bash ops/ci/check-bash-portability.sh        # shell runs on bash 3.2
+ops/ci/local-gates.sh            # every gate CI will run for this change; exits non-zero on a failure
+ops/ci/local-gates.sh --list     # what CI will run and why, without running it
+ops/ci/local-gates.sh --fast     # skip the slow suites while iterating; run it in full before the push
 ```
 
-A red check names its script, so every failure reproduces locally.
+It selects with the workflows' own triggers, paths filters and conditions, so it is the same selection a person or an agent gets. [CONTRIBUTING.md](CONTRIBUTING.md#gates) has every flag, how the merge queue works, and what to do when a pull request is red. The rules that save the most CI time:
+
+- A pull request red twice in a row: stop pushing, run `ops/ci/local-gates.sh` on the exact head, fix every failure together, push once.
+- Documents-only changes go in their own pull request: they run no build job and merge fast. Some Markdown counts as code (`docs/reference/`, `docs/operators/`, `docs/tutorials/`, and the files in `ops/ci/doc-test-inputs.txt`); `ops/ci/local-gates.sh --list` shows which a change is.
+- Poll checks at most every 5 to 10 minutes, prefer GraphQL, and never loop `gh run watch` on a shared account.
+
+The `ci` skill in `.claude/skills/ci/` is this procedure for an agent.
 
 ### Build and validate the affected component
 
@@ -95,4 +101,4 @@ The `security-reviewed` label records the review described in [CONTRIBUTING.md](
 
 ## Skills
 
-`.claude/skills/` holds task instructions for coding agents, each a `SKILL.md` with a `GUIDE.md` for people: [goat-cli](.claude/skills/goat-cli/SKILL.md) (driving a goatnet with the `goat` CLI), [goatlite](.claude/skills/goatlite/SKILL.md) (standing up a goatnet on one host by following the goatlite tutorial) and [adr](.claude/skills/adr/SKILL.md) (proposing an ADR).
+`.claude/skills/` holds task instructions for coding agents, each a `SKILL.md` with a `GUIDE.md` for people: [goat-cli](.claude/skills/goat-cli/SKILL.md) (driving a goatnet with the `goat` CLI), [goatbuilder](.claude/skills/goatbuilder/SKILL.md) (building, deploying, proving and changing a goatnet with `goatbuilder`), [goatlite](.claude/skills/goatlite/SKILL.md) (standing up a goatnet on one host by following the goatlite tutorial) and [adr](.claude/skills/adr/SKILL.md) (proposing an ADR).

@@ -4,7 +4,7 @@
 |---|---|
 | Status | **Built; the hour not yet measured on hardware.** Built: SSH multiplexing for direct hosts, per-phase timing, a static required-input scan as a phase-1 gate, phase 12 in dependency waves (`--parallel`), the bot-token pause removed, phase 8 enrolment as a scripted step, a parallel pre-pull of every pinned image, the site cache on the obs host, and a teardown with a built way down for every step that is not refused, in both avenues. The autoinstall seed per node class is built and **Status: WIP, not for production use — gate: a timed host baseline on a seeded Karbon 801 against a stock one, recorded as a measurement** |
 | Design | [goatbuilder.md](goatbuilder.md) §"Standing up a goatnet in an hour" · [phoenix-architecture.md](phoenix-architecture.md) · [ADR 1201](../adr/1201-two-avenues-scripts-documented-cli-supported.md) (both avenues) |
-| Targets | founder site declared → verified ≤ 90 min for 1.0, ≤ 60 min after it · one new node ≤ 15 min · burn-down to nothing, records kept ≤ 15 min |
+| Targets | founder site declared → verified ≤ 90 min for 1.0, ≤ 60 min after it · one new node ≤ 15 min · burn-down to nothing, records kept ≤ 15 min. Each is a goal, with 10 minutes' leeway (decided 3 Dec 2026; recorded in row C1 of [goatbuilder-v1-gate.md](goatbuilder-v1-gate.md)) |
 
 ## Where the day goes
 
@@ -23,6 +23,7 @@ Ranked by the minutes each costs a founder standup:
 | 4 | Serial phase-12 steps | 16 steps one after another | **built**: every step declares `needs:`; `--mode max-speed` runs them in 6 waves | **modelled**: 14 step-durations become 6, about 8 min at a minute a step |
 | 5 | Host baseline + LUKS per host (215 tasks) | 10–20 min per host (**modelled**) | **built, WIP**: an autoinstall seed per node class (`node-seed.py`); unproven until a seeded host is timed | **modelled**: 3–5 min per host |
 | 6 | Image pulls per role | unmeasured | **built**: every pinned image pulled on the box in parallel between phases 2 and 5; the obs host runs apt-cacher-ng and a registry mirror, and a core host that declares `site_cache_host` uses both, with fallback to upstream | pre-pull: phases 3–4 overlap the pulls. Cache: apt and Docker Hub pulls on rebuilds and joiners, not the first standup; ghcr.io images do not go through it (below) |
+| 9 | The relay's renewal proof (`certbot renew --dry-run`, a full ACME round trip with a DNS propagation wait) inside phase 7's relay tier | minutes, on the critical path of an internet site | **built**: a run that reaches phase 13 tells the relay tier to leave it (`relay_renewal_proof_later=true`), runs it as `relay-renewal-proof.yml` beside phases 8 to 12, and joins it before acceptance, which a failed proof stops (GB-500); a run that ends earlier proves renewal inside the relay tier as before, and a resume from phase 8 to 12 runs the proof again. The proof runs in its own process group, which a run that stops before the join kills (the script by an EXIT trap, the binary by a guard and a watcher on its own pid); certbot on the relay, under Ansible's async, ends by itself, and the next proof waits for it. `--mode sequential` joins it where it starts | **modelled**: the round trip leaves the critical path whenever phases 8 to 12 outlast it; not yet timed on hardware |
 | 7 | Fact gathering per play | small | `gathering = smart` with a one-hour cache | none needed |
 | 8 | A Go build on the operator's machine inside a phase (the time-hygiene agent, the certificate tools) | 265 s measured in phase 5 on a cold build cache | **built**: phase 1 runs `ops/scripts/controller-builds.sh`, which builds every such binary before any host changes and prints the time of each; the plays' own build-if-absent tasks then find them current. A goatlite's first run is exempt: it has a step budget of its own, gains no step, and its plays build what is absent | **measured**: the compile leaves the phases; a current tree costs under a second |
 
@@ -77,22 +78,32 @@ both avenues and as `goatbuilder doctor --site <s>`.
 GB-063 is a note at phase 1, where a new site may have no hosts in the
 inventory yet. The plays that run on the founder alone (SPIRE, the LAN service
 surface, the LAN TLS routes, the dashboard, the NetBird admin reconcile, the
-NetBird account baseline, the portal, grant-keyd) are limited with
-`-l 'mgmt-<site>-01*'`, the declared naming rule. The account baseline writes
+NetBird account baseline, the portal, grant-keyd) are limited to the site's
+first host: the host of `<site>_hosts` whose inventory line declares
+`router_role=A` (the A side of an ADR 1282 core pair, `core-a-...`, or a
+goatlite's one box), else, where no host declares it, the hosts named
+`mgmt-<site>-01*`. The host is found by its declared role, so a founder named by
+ADR 1282 is found as one named `mgmt-<site>-01`. The account baseline writes
 the NetBird store, which only the founder holds: limited to the site's group,
 it also ran on a node join-node had added to that group, and a rerun of phase
 12 failed there (`standup::tests::the_account_baseline_reaches_the_founder_alone`). When the play runs,
-its own command checks first that a host of `<site>_hosts` in
-`inventory/mgmt-hosts.ini` and `inventory/mgmt-hosts-mesh.ini` matches the
-limit (`ops/scripts/inventory-hosts.py --match <limit> --require GB-355`). It
-refuses the play with GB-355 when none does. Without the check, a founder named
-off the rule, beside another host the pattern matches, let ansible print
-"skipping: no hosts matched" and exit 0 having done nothing. Both avenues run
-it (`founder_check` in `crates/goatbuilder/src/standup.rs`, `FOUNDER_CHECK` in
-`ops/scripts/goat-standup.sh`). **Built**: tested by
+its own command first reads that host from `inventory/mgmt-hosts.ini` and
+`inventory/mgmt-hosts-mesh.ini` into `FOUNDER_HOST`
+(`ops/scripts/inventory-hosts.py <site>_hosts --first-host <site> --require
+GB-355`), and the play runs with `-l "$FOUNDER_HOST"`. It refuses the play with
+GB-355 when there is no such host. Without the check, a limit that selects no
+host of the group let ansible print "skipping: no hosts matched" and exit 0
+having done nothing. Both avenues run it (`founder_check` in
+`crates/goatbuilder/src/standup.rs`, `FOUNDER_CHECK` in
+`ops/scripts/goat-standup.sh`), and the phase-1 preflight
+(`check_first_host_name` in `ops/scripts/standup-config-preflight.py`) applies
+the same rule. **Built**: tested by
 `standup::tests::a_founder_limit_that_selects_no_host_of_the_group_is_refused`,
-which runs each check against an off-pattern founder (refused) and a founder
-named by the rule (passes). **Not measured** on a running site.
+which runs each check against a founder that neither declares the role nor
+follows the name rule (refused), a founder named by the rule (limits to it) and
+an ADR 1282 core pair (limits to the `router_role=A` host), and by
+`tests/goat-standup-lan-services.bats` for the shell avenue. **Not measured** on
+a running site.
 
 Measured on 2026-10-29, with the secrets check off:
 
@@ -123,7 +134,8 @@ step the run skips counts as met.
 | 5 | service-identity gate |
 | 6 | account baseline, alone |
 | 7 | portal, mesh DNS |
-| 8 | pub/sub mirror, intake, runner, grant-keyd, synthetic publishers |
+| 8 | pub/sub mirror, intake, runner, grant-keyd, id-admin console, synthetic publishers |
+| 9 | isitup |
 
 The steps that write the site's NetBird account (the declared ACL, the
 enrolment, the INFRA peers, the service-identity mint and the account
@@ -323,7 +335,7 @@ remove it. Nothing here removes a check or changes what a play does.
 | 3 | The relay hosts use the session-manager connection plugin. It copies every module through an object-storage bucket and fetches it with `curl`, and it has no pipelining. That is several seconds for each task | `ansible_connection=community.aws.aws_ssm` in `ops/ansible/inventory/generate-relays.sh`; the plugin's documentation |
 | 4 | Every step pays a fixed cost before its first task: the credential wrapper, the phase runner, the preflight with several interpreter starts, the inventory parse and Ansible's own start. Each step now records where it goes ("Where a step's start-up goes", below); the split on a run with a reference store is not measured yet | `ANSIBLE_PRE` in `goat-standup.sh`; `ops/scripts/standup-phase-run`; `ops/scripts/ansible-preflight.sh` |
 | 5 | Readiness waits poll every 5 or 10 s. 34 waits use `delay: 5` and 19 use `delay: 10`. A service that is ready after 1 s is seen after 5 | `retries:` and `delay:` across `ops/ansible`; for example `site-bootstrap.yml` lines 624 to 626 and 816 to 818 |
-| 6 | Plays still pull images one service at a time after the pre-pull has run: 52 `compose pull` commands in the tree. Docker's default of three concurrent layer downloads is unchanged | `site-bootstrap.yml` line 558; the docker-engine role renders no `max-concurrent-downloads` |
+| 6 | Plays still pull images one service at a time after the pre-pull has run: 52 `compose pull` commands in the tree. Docker's default of three concurrent layer downloads is unchanged. The management stack's pull (`mgmt-host.yml`, "Pull images") tries again, up to four more times 15 s apart, when the registry or the network does not answer (`mgmt_host_pull_network_errors`), and stops at the first try on any other error; built (`tests/test_mgmt_host_pull_retry.py`) | `site-bootstrap.yml` line 558; the docker-engine role renders no `max-concurrent-downloads` |
 | 7 | Package installs refresh the index more than once in a play. 47 tasks set `update_cache`, 38 bound it with `cache_valid_time` | `relay-server.yml` lines 90, 171 and 232 |
 | 8 | Every play uses the default `linear` strategy, so in a play over several hosts the slowest host holds every other host at each task | no `strategy:` in `ops/ansible` |
 | 9 | Facts cached for an hour can be older than the host's state. A play read the mesh interface from facts gathered before the host was enrolled | the router play, found in a timed run |

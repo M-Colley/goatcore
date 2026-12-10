@@ -91,7 +91,7 @@ class Session(Fixture):
     def test_a_good_bundle_is_imported_as_peer_reported(self):
         them, path = ses.import_bundle(self.manifest, "xaa", self.evidence, self.peer_bundle(), now=at(10))
         self.assertEqual(them, "xab")
-        stored = json.load(open(path))
+        stored = json.loads(Path(path).read_text())
         self.assertEqual(stored["imported"]["peer_reported"], True)
         self.assertEqual(stored["imported"]["authenticated"], False)
         self.assertTrue(path.startswith(os.path.join(self.evidence, "peer", "xab")))
@@ -203,7 +203,7 @@ class Session(Fixture):
         shutil.copy(p, copy)
         with self.assertRaises(ses.Refused):
             ses.import_bundle(self.manifest, "xaa", self.evidence, copy, now=at(11))
-        index = json.load(open(os.path.join(self.evidence, "peer", "xab", "imported.json")))
+        index = json.loads(Path(os.path.join(self.evidence, "peer", "xab", "imported.json")).read_text())
         self.assertEqual(list(index), [ses.sha256_file(p)])
 
     def test_combine_requires_the_mirror_of_every_row_of_ours_and_ignores_their_required(self):
@@ -296,10 +296,10 @@ class Publish(Fixture):
 
     def test_a_passing_bilateral_result_becomes_a_proposed_change_not_an_edit(self):
         self.ready()
-        before = open(self.partner).read()
+        before = Path(self.partner).read_text()
         proposed, diff = self.propose()
-        self.assertEqual(open(self.partner).read(), before, "the deployment's file was edited in place")
-        text = open(proposed).read()
+        self.assertEqual(Path(self.partner).read_text(), before, "the deployment's file was edited in place")
+        text = Path(proposed).read_text()
         self.assertIn("status: exchanging", text)
         self.assertIn('session: "%s"' % self.m["session_id"], text)
         self.assertIn("level: exchanging", text)
@@ -334,11 +334,11 @@ class Publish(Fixture):
 
     def test_the_proposal_is_never_written_over_the_deployments_file(self):
         self.ready()
-        before = open(self.partner).read()
+        before = Path(self.partner).read_text()
         self.out = os.path.dirname(self.partner)
         with self.assertRaises(ses.Refused):
             self.propose()
-        self.assertEqual(open(self.partner).read(), before)
+        self.assertEqual(Path(self.partner).read_text(), before)
 
     def test_an_old_block_at_the_end_without_a_newline_is_replaced_whole(self):
         self.ready()
@@ -346,9 +346,9 @@ class Publish(Fixture):
             f.write("acceptance:\n  status: stale\n  session: old")
         proposed, _ = self.propose()
         import yaml
-        d = yaml.safe_load(open(proposed))
+        d = yaml.safe_load(Path(proposed).read_text())
         self.assertEqual(d["acceptance"]["session"], self.m["session_id"])
-        self.assertNotIn("session: old", open(proposed).read())
+        self.assertNotIn("session: old", Path(proposed).read_text())
 
     def test_nothing_is_proposed_without_the_whole_scope_cleanup_and_both_approvals(self):
         for why, kw, approvals in (("our cleanup", dict(cleanup=False), None),
@@ -366,7 +366,7 @@ class Publish(Fixture):
         self.ready()
         proposed, _ = self.propose(("xaa=Operator \"A\" \\ the first", "xab=Operator B"))
         import yaml
-        self.assertEqual(yaml.safe_load(open(proposed))["acceptance"]["approved_by"]["xaa"],
+        self.assertEqual(yaml.safe_load(Path(proposed).read_text())["acceptance"]["approved_by"]["xaa"],
                          'Operator "A" \\ the first')
         for bad in ("xaa=Operator\nlevel: exchanging", "xaa=Op\x1berator"):
             with self.subTest(bad=bad), self.assertRaises(ses.Refused):
@@ -396,12 +396,12 @@ class Publish(Fixture):
         with open(os.path.join(self.evidence, "result.json"), "w") as f:
             json.dump(r, f)
         self.assertEqual(ses.freshness(proposed, self.ag, self.evidence, now=now)[0], "degraded")
-        ag = json.load(open(self.ag))
+        ag = json.loads(Path(self.ag).read_text())
         ag["expires"] = "2027-01-01"
-        json.dump(ag, open(self.ag, "w"))
-        before = open(proposed).read()
+        Path(self.ag).write_text(json.dumps(ag))
+        before = Path(proposed).read_text()
         self.assertEqual(ses.freshness(proposed, self.ag, now=now)[0], "stale")
-        self.assertEqual(open(proposed).read(), before)
+        self.assertEqual(Path(proposed).read_text(), before)
         self.assertEqual(ses.freshness(self.partner, self.ag, now=now)[0], "none")
 
 

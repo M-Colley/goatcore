@@ -108,3 +108,42 @@ func TestReinstatementCheckRefusesForeignEnvironment(t *testing.T) {
 		t.Fatalf("foreign request mutated identity: %s", state)
 	}
 }
+
+// A deactivation of an identity Kratos already holds inactive records nothing,
+// so a site rebuild's release would undo it: refused, naming the ledger path,
+// and Kratos is never patched.
+func TestApiPatchUserStateRefusesDeactivatingAnInactiveIdentity(t *testing.T) {
+	cli, read := fakeKratosMigrated7788(t, "fixture-identity", "returning@example.test", "Fixture", nil, "inactive")
+	patched := false
+	base := cli.HTTP.Transport
+	cli.HTTP.Transport = roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		if r.Method == http.MethodPatch {
+			patched = true
+		}
+		return base.RoundTrip(r)
+	})
+	s := newUsersAPITestServer(t, cli)
+	s.Audit = audit.NewStderrEmitter(8)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/api/users/state",
+		strings.NewReader(`{"email":"returning@example.test","state":"inactive"}`))
+	r.Header.Set("Authorization", "Bearer runner-key")
+	w := httptest.NewRecorder()
+	s.Routes().ServeHTTP(w, r)
+	if w.Code != http.StatusConflict || !strings.Contains(w.Body.String(), "goat_revoke_identity") {
+		t.Fatalf("status %d, want 409 naming the ledger path: %s", w.Code, w.Body)
+	}
+	if patched {
+		t.Fatal("Kratos was patched")
+	}
+	if _, state := read(); state != "inactive" {
+		t.Fatalf("state changed to %q", state)
+	}
+	events := s.Audit.Recent(8)
+	if len(events) != 1 || events[0].Result != "refused" {
+		t.Fatalf("refusal not audited as refused: %+v", events)
+	}
+}
+
+type roundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) { return f(r) }

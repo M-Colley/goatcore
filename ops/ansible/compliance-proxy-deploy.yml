@@ -31,6 +31,11 @@
 #      Traefik route -> oauth2-proxy-compliance:4180 with the mesh-only
 #      middleware (re-render traefik-acme.yml with compliance_proxy_enabled).
 #   4. Dashboard Lambda trusts the forwarded X-Auth-Request-* identity.
+#
+# This play writes no Hydra client. At a joining site, `goatbuilder join-node`
+# writes it at the goatnet's hub (site-oidc-client-at-hub.yml, write inventory
+# K15) under compliance-proxy-<site_id>, then runs this play with
+# compliance_proxy_oidc_client_id=compliance-proxy-<site_id>.
 
 - name: compliance-proxy | deploy
   hosts: "{{ target | mandatory }}"

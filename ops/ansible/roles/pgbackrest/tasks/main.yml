@@ -361,8 +361,10 @@
 # to take effect — handled at the end of the role.
 
 # psql inside {{ postgres_container_name }} reaches the server over its local socket as the
-# postgres OS user, which pg_hba.conf trusts (local all all trust): no password is needed, so
-# none is put on the docker exec command line, where it would sit in the host's process list.
+# postgres OS user, which peer authentication admits as any role (pg_hba.conf: local all all
+# peer map=postgres-a-local; ops/postgres/spock/README.md, "Sign-in on the Unix socket"): no
+# password is needed, so none is put on the docker exec command line, where it would sit in
+# the host's process list.
 - name: Check current archive_mode
   ansible.builtin.command:
     argv:
@@ -413,7 +415,7 @@
       - "ALTER SYSTEM SET archive_command = 'pgbackrest --config=/etc/pgbackrest/pgbackrest.conf --stanza={{ pgbackrest_stanza }} archive-push %p';"
   changed_when: true
 
-- name: ALTER SYSTEM SET archive_timeout = '60s'
+- name: ALTER SYSTEM SET archive_timeout (the connected value; wal-retention-governor adjusts it)
   ansible.builtin.command:
     argv:
       - docker
@@ -427,7 +429,7 @@
       - -v
       - ON_ERROR_STOP=1
       - -c
-      - "ALTER SYSTEM SET archive_timeout = '60s';"
+      - "ALTER SYSTEM SET archive_timeout = '{{ postgres_archive_timeout_connected }}';"
   changed_when: true
 
 - name: Reload postgres config (picks up archive_command + archive_timeout)
@@ -604,3 +606,10 @@
       --stanza={{ pgbackrest_stanza }}
       --type=incr backup
       >> /var/log/pgbackrest/cron.log 2>&1
+
+# --- wal-retention-governor: archive_timeout follows subscriber lag ---------
+# Its own file, so wal-retention-governor-deploy.yml can install it on a host
+# whose backups are already set up, without the cipher passphrase or a change
+# to pgbackrest.conf.
+- name: wal-retention-governor
+  ansible.builtin.import_tasks: wal-retention-governor.yml

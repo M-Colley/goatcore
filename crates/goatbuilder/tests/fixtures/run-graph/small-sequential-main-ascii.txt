@@ -1,0 +1,9 @@
+graph: standup z, mode sequential, main stages
+*   1  gates
+*   2  host baseline + LUKS
+*      obs-host: observability host
+*      pull: every pinned image for z_hosts
+*   3  secrets
+*   5  management stack
+*  12  NetBird ACL + services (3 steps)
+*  13  acceptance

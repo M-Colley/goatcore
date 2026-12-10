@@ -61,7 +61,11 @@ impl DecodeCache {
     pub async fn decode(&mut self, topic_key: &str, body: &[u8]) -> String {
         let descriptor = match self.resolve(topic_key).await {
             Some(d) => d,
-            None => return format!("DECODE-ERR: no schema for `{topic_key}` (portal disabled / no .fds uploaded)"),
+            None => {
+                return format!(
+                    "DECODE-ERR: no schema for `{topic_key}` (portal disabled / no .fds uploaded)"
+                )
+            }
         };
         match DynamicMessage::decode(descriptor.clone(), body) {
             Ok(msg) => match serde_json::to_string(&msg) {
@@ -114,8 +118,10 @@ impl DecodeCache {
                     topic = topic_key, %reason, backoff_secs = TRANSIENT_BACKOFF.as_secs(),
                     "schema fetch transient failure, backing off before retry"
                 );
-                self.transient_until
-                    .insert(topic_key.to_string(), std::time::Instant::now() + TRANSIENT_BACKOFF);
+                self.transient_until.insert(
+                    topic_key.to_string(),
+                    std::time::Instant::now() + TRANSIENT_BACKOFF,
+                );
                 return None;
             }
         };

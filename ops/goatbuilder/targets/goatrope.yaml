@@ -1,0 +1,40 @@
+# A goatrope machine (docs/design/goatbuilder-build-targets.md section 3.8): a
+# machine on one Ethernet link that runs goatrope beyond the tap, as a
+# decode-and-send stage: it sends the datagrams it names to UDP, TCP, HTTP or a
+# file, over its management interface and never on a tap port. goatrope's relay
+# role, which transmits on the link, is not part of this type. It states its tap
+# as a network tap does: mode listen (fail-open, with its source) or inline
+# (fail-closed), with no default. A machine that only records the link is a
+# network tap, not this type. Its root is encrypted, as a tap's is: it keeps a
+# recording.
+#
+# goatrope installs it at a pinned, signed release: the release component
+# goatrope of ops/pins/fleet-pins.yaml, opt-in, whose play is in goatrope's own
+# release archive and writes /etc/goatrope/goatrope.toml from the machine's tap,
+# goatrope_record and goatrope_extra_toml. Phase 13 installs it where it has a
+# pin for the machine's group, and is a declared skip that says why where it has
+# none. No site declares one, so standup builds none.
+schema: goatbuilder-target/v1
+type: goatrope
+families: [small-computer, host-class]
+encryption: root
+declares: [tap, decode-and-send]
+# decode-and-send: goatrope_extra_toml, the rest of goatrope's declaration as
+# TOML, holds one or more [[send]] or [[decode]] tables and no [relay]: relay is
+# designed, not built in goatbuilder. Refused before any phase otherwise (GB-605).
+# What goatrope's play writes the machine's recording from, besides the tap:
+# refused before any phase without it.
+inputs:
+  - var: goatrope_record
+    kind: mapping
+    why: "goatrope records the link and refuses a declaration without the recording: declare goatrope_record (ports, filter, file_mb, files) in the machine's host_vars, as goatrope's docs/deploy.md gives it"
+# What reads the recording on the machine, besides goatrope's own decode: first-bite,
+# put on it by goatbuilder deploy, as on a tap. join-node does not install it.
+may_run: [first-bite]
+phases:
+  - label: "goatrope machine (section 3.8: tcpdump, ethtool and the hardware watchdog device goatrope needs)"
+    plays:
+      - {play: network-tap-machine.yml, args: "-e target={group}"}
+  - label: "goatrope (section 3.8: the tap, then its decode-and-send, from the machine's declaration)"
+    component: goatrope
+    skip: "goatrope installs the machine at a pinned, signed release, and it has no pin here: nothing is installed, and this machine is not a working goatrope machine"

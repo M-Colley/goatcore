@@ -140,9 +140,8 @@ impl PortalError {
     /// The portal's `Retry-After`, when it sent one.
     pub fn retry_after(&self) -> Option<&str> {
         match self {
-            PortalError::Http { retry_after, .. } | PortalError::HttpWithBody { retry_after, .. } => {
-                retry_after.as_deref()
-            }
+            PortalError::Http { retry_after, .. }
+            | PortalError::HttpWithBody { retry_after, .. } => retry_after.as_deref(),
             _ => None,
         }
     }
@@ -2096,7 +2095,11 @@ impl PortalClient {
             Err(_) => false,
         };
         let _ = inner.orgs_seg.set(orgs);
-        if orgs { "orgs" } else { "vendors" }
+        if orgs {
+            "orgs"
+        } else {
+            "vendors"
+        }
     }
 
     /// Build a `/api/<orgs|vendors><suffix>` URL with the resolved segment.
@@ -2345,10 +2348,7 @@ impl PortalClient {
     /// Admin-gated server-side via the PORTAL_OPERATOR_API_KEY token
     /// scope; this client just submits the request and surfaces the
     /// portal's 401/403 if the token isn't admin.
-    pub async fn create_vendor(
-        &self,
-        req: NewVendor,
-    ) -> Result<(), PortalError> {
+    pub async fn create_vendor(&self, req: NewVendor) -> Result<(), PortalError> {
         // Same endpoint + admin gate as onboard_org; the only difference is
         // that `goat admin vendor create` does not render an onboarding bundle,
         // so it drops the response body. Delegate to keep one HTTP path.
@@ -3422,10 +3422,7 @@ impl PortalClient {
     ) -> Result<serde_json::Value, PortalError> {
         let inner = self.inner.as_ref().ok_or(PortalError::Disabled)?;
         let url = format!("{}{}", inner.base_url, path);
-        let mut req = inner
-            .http
-            .request(method, &url)
-            .bearer_auth(&inner.api_key);
+        let mut req = inner.http.request(method, &url).bearer_auth(&inner.api_key);
         if let Some(b) = body {
             req = req.json(b);
         }
@@ -3720,8 +3717,11 @@ impl PortalClient {
             body.insert("composition".into(), c.into());
         }
         body.insert("justification".into(), justification.into());
-        self.org_registry_post(&format!("orgs/{id}/update"), serde_json::Value::Object(body))
-            .await
+        self.org_registry_post(
+            &format!("orgs/{id}/update"),
+            serde_json::Value::Object(body),
+        )
+        .await
     }
 
     /// `POST /api/org-registry/orgs/{id}/aliases` — record a name variant that
@@ -3836,7 +3836,10 @@ impl PortalClient {
         note: &str,
     ) -> Result<ApproveResult, PortalError> {
         let inner = self.inner.as_ref().ok_or(PortalError::Disabled)?;
-        let url = format!("{}/api/onboard/proposals/{id}/{action}", inner.onboard_base_url);
+        let url = format!(
+            "{}/api/onboard/proposals/{id}/{action}",
+            inner.onboard_base_url
+        );
         let resp = inner
             .http
             .post(&url)
@@ -3862,7 +3865,10 @@ impl PortalClient {
     /// username + token state. Read-scoped server-side like the proposal GET.
     pub async fn repo_access_get(&self, id: &str) -> Result<RepoAccessView, PortalError> {
         let inner = self.inner.as_ref().ok_or(PortalError::Disabled)?;
-        let url = format!("{}/api/onboard/proposals/{id}/repo-access", inner.onboard_base_url);
+        let url = format!(
+            "{}/api/onboard/proposals/{id}/repo-access",
+            inner.onboard_base_url
+        );
         let resp = inner
             .http
             .get(&url)
@@ -3912,7 +3918,10 @@ impl PortalClient {
         remove: Vec<RepoGrantRef>,
     ) -> Result<RepoAccessView, PortalError> {
         let inner = self.inner.as_ref().ok_or(PortalError::Disabled)?;
-        let url = format!("{}/api/onboard/proposals/{id}/repo-access", inner.onboard_base_url);
+        let url = format!(
+            "{}/api/onboard/proposals/{id}/repo-access",
+            inner.onboard_base_url
+        );
         let resp = inner
             .http
             .post(&url)
@@ -3937,7 +3946,11 @@ impl PortalClient {
     /// portal base is prepended. The URL is token-gated in its path (no Bearer
     /// auth, matching the playbook's `curl`); it is one-time and ~24 h-lived.
     /// Bundles are small (a cert tarball), so the body is buffered, not streamed.
-    pub async fn download_bundle(&self, path: &str, dest: &std::path::Path) -> Result<(), PortalError> {
+    pub async fn download_bundle(
+        &self,
+        path: &str,
+        dest: &std::path::Path,
+    ) -> Result<(), PortalError> {
         let inner = self.inner.as_ref().ok_or(PortalError::Disabled)?;
         let url = format!("{}{}", inner.base_url, path);
         let resp = inner
@@ -4196,11 +4209,7 @@ impl PortalClient {
     /// `Err(NotFound)` mapped to `Err(Http {status: 409})` for
     /// already-exists. (Caller can `list_topics` to fetch the existing
     /// ID in the 409 case.)
-    pub async fn create_topic(
-        &self,
-        vendor: &str,
-        req: NewTopic,
-    ) -> Result<i64, PortalError> {
+    pub async fn create_topic(&self, vendor: &str, req: NewTopic) -> Result<i64, PortalError> {
         let inner = self.inner.as_ref().ok_or(PortalError::Disabled)?;
         let url = self.vurl(inner, &format!("/{}/topics", vendor)).await;
         let resp = inner
@@ -4230,12 +4239,7 @@ impl PortalClient {
     /// Portal-side semantics decide soft-vs-hard retention (the goat-
     /// cli passes `?hard=true` for the operator's explicit purge
     /// request; the portal may still refuse based on audit-tail policy).
-    pub async fn delete_topic(
-        &self,
-        vendor: &str,
-        id: i64,
-        hard: bool,
-    ) -> Result<(), PortalError> {
+    pub async fn delete_topic(&self, vendor: &str, id: i64, hard: bool) -> Result<(), PortalError> {
         let inner = self.inner.as_ref().ok_or(PortalError::Disabled)?;
         let url = self
             .vurl(
@@ -4349,69 +4353,72 @@ impl PortalClient {
         let mut total_bytes = 0usize;
         let mut total_rows = 0usize;
         for object in objects {
-            let result: anyhow::Result<Vec<crate::audit_event::AuditEvent>> = async {
-                anyhow::ensure!(
-                    matches!(
-                        object.source.as_str(),
-                        "legacy-projection" | "metadata-projection"
-                    ),
-                    "history server does not support metadata projection"
-                );
-                let url = base.join(&object.url)?;
-                anyhow::ensure!(
-                    url.origin() == base.origin()
-                        && url.path() == "/api/audit/object"
-                        && url.username().is_empty()
-                        && url.password().is_none(),
-                    "invalid projection origin or route"
-                );
-                let mut response = http
-                    .get(url)
-                    .bearer_auth(&inner.api_key)
-                    .send()
-                    .await
-                    .map_err(|e| {
-                        anyhow::anyhow!(
-                            "portal request failed (no HTTP status): {}",
-                            e.without_url()
-                        )
-                    })?;
-                let status = response.status();
-                if !status.is_success() {
-                    let error = non_2xx(response).await;
-                    anyhow::bail!(
-                        "portal HTTP {status}: {}",
-                        error.server_message().unwrap_or("audit metadata request refused")
-                    );
-                }
-                let mut body = Vec::new();
-                while let Some(chunk) = response.chunk().await.map_err(|e| {
-                    anyhow::anyhow!("portal body read failed: {}", e.without_url())
-                })? {
-                    total_bytes += chunk.len();
+            let result: anyhow::Result<Vec<crate::audit_event::AuditEvent>> =
+                async {
                     anyhow::ensure!(
-                        total_bytes <= 64 * 1024 * 1024,
-                        "metadata projection aggregate byte limit exceeded"
+                        matches!(
+                            object.source.as_str(),
+                            "legacy-projection" | "metadata-projection"
+                        ),
+                        "history server does not support metadata projection"
                     );
-                    body.extend_from_slice(&chunk);
-                }
-                let mut events = Vec::new();
-                for line in body.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
-                    let raw: serde_json::Value = serde_json::from_slice(line)?;
+                    let url = base.join(&object.url)?;
                     anyhow::ensure!(
-                        raw.get("payload_bytes_b64").is_none(),
-                        "body field in metadata projection"
+                        url.origin() == base.origin()
+                            && url.path() == "/api/audit/object"
+                            && url.username().is_empty()
+                            && url.password().is_none(),
+                        "invalid projection origin or route"
                     );
-                    total_rows += 1;
-                    anyhow::ensure!(
-                        total_rows <= 100_000,
-                        "metadata projection aggregate row limit exceeded"
-                    );
-                    events.push(serde_json::from_value(raw)?);
+                    let mut response = http
+                        .get(url)
+                        .bearer_auth(&inner.api_key)
+                        .send()
+                        .await
+                        .map_err(|e| {
+                            anyhow::anyhow!(
+                                "portal request failed (no HTTP status): {}",
+                                e.without_url()
+                            )
+                        })?;
+                    let status = response.status();
+                    if !status.is_success() {
+                        let error = non_2xx(response).await;
+                        anyhow::bail!(
+                            "portal HTTP {status}: {}",
+                            error
+                                .server_message()
+                                .unwrap_or("audit metadata request refused")
+                        );
+                    }
+                    let mut body = Vec::new();
+                    while let Some(chunk) = response.chunk().await.map_err(|e| {
+                        anyhow::anyhow!("portal body read failed: {}", e.without_url())
+                    })? {
+                        total_bytes += chunk.len();
+                        anyhow::ensure!(
+                            total_bytes <= 64 * 1024 * 1024,
+                            "metadata projection aggregate byte limit exceeded"
+                        );
+                        body.extend_from_slice(&chunk);
+                    }
+                    let mut events = Vec::new();
+                    for line in body.split(|b| *b == b'\n').filter(|line| !line.is_empty()) {
+                        let raw: serde_json::Value = serde_json::from_slice(line)?;
+                        anyhow::ensure!(
+                            raw.get("payload_bytes_b64").is_none(),
+                            "body field in metadata projection"
+                        );
+                        total_rows += 1;
+                        anyhow::ensure!(
+                            total_rows <= 100_000,
+                            "metadata projection aggregate row limit exceeded"
+                        );
+                        events.push(serde_json::from_value(raw)?);
+                    }
+                    Ok(events)
                 }
-                Ok(events)
-            }
-            .await;
+                .await;
             match result {
                 Ok(events) => out.events.extend(events),
                 Err(error) => out.skipped.push(crate::audit_tail::SkippedObject {
@@ -4446,12 +4453,17 @@ impl PortalClient {
                 params.push(("key", k));
             }
         }
-        let base = url::Url::parse(&inner.base_url).map_err(|e| PortalError::Transient(e.to_string()))?;
+        let base =
+            url::Url::parse(&inner.base_url).map_err(|e| PortalError::Transient(e.to_string()))?;
         if base.scheme() != "https" && !(cfg!(test) && base.host_str() == Some("127.0.0.1")) {
-            return Err(PortalError::Transient("history portal requires HTTPS".into()));
+            return Err(PortalError::Transient(
+                "history portal requires HTTPS".into(),
+            ));
         }
-        let http = Client::builder().timeout(std::time::Duration::from_secs(60))
-            .redirect(reqwest::redirect::Policy::none()).build()
+        let http = Client::builder()
+            .timeout(std::time::Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
             .map_err(|e| PortalError::Transient(e.to_string()))?;
         let resp = http
             .get(&url)
@@ -5557,9 +5569,15 @@ mod tests {
         // No envelope, or a code that is not a plain identifier: nothing to match on.
         assert_eq!(salvage_code(r#"{"error":"no"}"#), None);
         assert_eq!(salvage_code("plain text"), None);
-        assert_eq!(salvage_code(r#"{"error":{"code":"Self Only","message":"x"}}"#), None);
+        assert_eq!(
+            salvage_code(r#"{"error":{"code":"Self Only","message":"x"}}"#),
+            None
+        );
         assert_eq!(salvage_code(r#"{"error":{"code":"","message":"x"}}"#), None);
-        assert_eq!(salvage_code(r#"{"error":{"code":"a[31m","message":"x"}}"#), None);
+        assert_eq!(
+            salvage_code(r#"{"error":{"code":"a[31m","message":"x"}}"#),
+            None
+        );
     }
 
     // Regression for the `goat schema show`/`diff` decode failure that
@@ -5594,7 +5612,8 @@ mod tests {
     fn govern_admin_row_tolerates_absent_optional_fields() {
         let row: GovernAdminRow = serde_json::from_str(
             r#"{"id":"gadm-9","org":"acme","identity_id":"uuid-2","status":"active"}"#,
-        ).expect("minimal row decodes");
+        )
+        .expect("minimal row decodes");
         assert_eq!(row.nominated_by, "");
         assert_eq!(row.justification, "");
     }
@@ -5616,10 +5635,13 @@ mod tests {
             },
             "schema": {"version": "v1", "compatibility": "none", "all_versions": ["v1"], "size_bytes": 637, "format_storage": "protobuf-fds"}
         }"#;
-        let resp: RenderResponse = serde_json::from_str(body).expect("live render payload must decode");
+        let resp: RenderResponse =
+            serde_json::from_str(body).expect("live render payload must decode");
         assert_eq!(resp.primary_message, "TakTest");
         assert_eq!(
-            resp.proto_source.get("taktest.proto").map(|s| s.starts_with("syntax")),
+            resp.proto_source
+                .get("taktest.proto")
+                .map(|s| s.starts_with("syntax")),
             Some(true)
         );
         assert_eq!(resp.rendered.messages.len(), 1);
@@ -5638,7 +5660,8 @@ mod tests {
             "rendered": {"files": null, "messages": null, "enums": null},
             "schema": {"version": "v1", "all_versions": null}
         }"#;
-        let resp: RenderResponse = serde_json::from_str(body).expect("null collections must decode");
+        let resp: RenderResponse =
+            serde_json::from_str(body).expect("null collections must decode");
         assert!(resp.proto_source.is_empty());
         assert!(resp.rendered.messages.is_empty());
         assert!(resp.schema.all_versions.is_empty());
@@ -5687,14 +5710,27 @@ mod tests {
         // Legacy portal: only `vendors`.
         let legacy: VendorsEnvelope =
             serde_json::from_str(r#"{"vendors":[{"prefix":"acme"}]}"#).unwrap();
-        assert_eq!(legacy.into_rows().into_iter().map(|v| v.prefix).collect::<Vec<_>>(), vec!["acme"]);
+        assert_eq!(
+            legacy
+                .into_rows()
+                .into_iter()
+                .map(|v| v.prefix)
+                .collect::<Vec<_>>(),
+            vec!["acme"]
+        );
 
         // Migrated portal: BOTH keys present (dual-emit) — must parse, prefer orgs.
         let dual: VendorsEnvelope = serde_json::from_str(
             r#"{"orgs":[{"prefix":"neworg"}],"vendors":[{"prefix":"neworg"}]}"#,
         )
         .unwrap();
-        assert_eq!(dual.into_rows().into_iter().map(|v| v.prefix).collect::<Vec<_>>(), vec!["neworg"]);
+        assert_eq!(
+            dual.into_rows()
+                .into_iter()
+                .map(|v| v.prefix)
+                .collect::<Vec<_>>(),
+            vec!["neworg"]
+        );
 
         // Org-only (future Phase-3 portal that stopped emitting vendors).
         let org_only: VendorsEnvelope =
@@ -5720,10 +5756,9 @@ mod tests {
         assert_eq!(dual.vendor_prefix, "acme");
 
         // Phase-4 portal: only `org_prefix` — the alias keeps the field populated.
-        let org_only: Topic = serde_json::from_str(
-            r#"{"id":2,"org_prefix":"neworg","key_pattern":"neworg/bar/v1"}"#,
-        )
-        .unwrap();
+        let org_only: Topic =
+            serde_json::from_str(r#"{"id":2,"org_prefix":"neworg","key_pattern":"neworg/bar/v1"}"#)
+                .unwrap();
         assert_eq!(org_only.vendor_prefix, "neworg");
 
         // Legacy portal: only `vendor_prefix` (the field's own name).
@@ -5740,6 +5775,7 @@ mod tests {
     }
 
     #[tokio::test]
+    #[rustfmt::skip]
     async fn disabled_client_short_circuits_all_calls() {
         let c = PortalClient::new(String::new(), String::new());
         assert!(!c.is_enabled());
@@ -5806,7 +5842,10 @@ mod tests {
     #[tokio::test]
     async fn disabled_client_short_circuits_rekey() {
         let c = PortalClient::new(String::new(), String::new());
-        assert!(matches!(c.rekey_vendor("acme").await, Err(PortalError::Disabled)));
+        assert!(matches!(
+            c.rekey_vendor("acme").await,
+            Err(PortalError::Disabled)
+        ));
     }
 
     #[tokio::test]
@@ -5822,10 +5861,16 @@ mod tests {
             sponsor_email: String::new(),
             ..Default::default()
         };
-        assert!(matches!(c.onboard_org(req).await, Err(PortalError::Disabled)));
         assert!(matches!(
-            c.download_bundle("/api/vendor-bundle/x/t.tar.gz", std::path::Path::new("/tmp/none"))
-                .await,
+            c.onboard_org(req).await,
+            Err(PortalError::Disabled)
+        ));
+        assert!(matches!(
+            c.download_bundle(
+                "/api/vendor-bundle/x/t.tar.gz",
+                std::path::Path::new("/tmp/none")
+            )
+            .await,
             Err(PortalError::Disabled)
         ));
     }
@@ -5874,17 +5919,31 @@ mod tests {
             pods: None,
         };
         let j = serde_json::to_string(&spec).unwrap();
-        assert!(!j.contains("custodian"), "custodian must be omitted when None: {j}");
-        assert!(!j.contains("display_name"), "display_name must be omitted when None: {j}");
-        assert!(!j.contains("workloads"), "workloads must be omitted when None: {j}");
-        assert!(!j.contains("exercise"), "exercise must be omitted when None: {j}");
+        assert!(
+            !j.contains("custodian"),
+            "custodian must be omitted when None: {j}"
+        );
+        assert!(
+            !j.contains("display_name"),
+            "display_name must be omitted when None: {j}"
+        );
+        assert!(
+            !j.contains("workloads"),
+            "workloads must be omitted when None: {j}"
+        );
+        assert!(
+            !j.contains("exercise"),
+            "exercise must be omitted when None: {j}"
+        );
         assert!(j.contains("\"node_class\":\"PROCESSOR\""));
         // present when set
         let spec2 = MachineEnrollSpec {
             custodian: Some("bob".into()),
             ..spec
         };
-        assert!(serde_json::to_string(&spec2).unwrap().contains("\"custodian\":\"bob\""));
+        assert!(serde_json::to_string(&spec2)
+            .unwrap()
+            .contains("\"custodian\":\"bob\""));
     }
 
     #[tokio::test]
@@ -5903,11 +5962,21 @@ mod tests {
             receive: None,
             pods: None,
         };
-        assert!(matches!(c.enroll_machine(&spec).await, Err(PortalError::Disabled)));
-        assert!(matches!(c.list_machines(None).await, Err(PortalError::Disabled)));
-        assert!(matches!(c.list_machines(Some("alice")).await, Err(PortalError::Disabled)));
         assert!(matches!(
-            c.machine_mesh_key("a1b2c3d4e5f60718293a4b5c6d7e8f90", None).await,
+            c.enroll_machine(&spec).await,
+            Err(PortalError::Disabled)
+        ));
+        assert!(matches!(
+            c.list_machines(None).await,
+            Err(PortalError::Disabled)
+        ));
+        assert!(matches!(
+            c.list_machines(Some("alice")).await,
+            Err(PortalError::Disabled)
+        ));
+        assert!(matches!(
+            c.machine_mesh_key("a1b2c3d4e5f60718293a4b5c6d7e8f90", None)
+                .await,
             Err(PortalError::Disabled)
         ));
         let bulk = MachineBulkEnrollSpec {
@@ -5915,7 +5984,10 @@ mod tests {
             exercise: None,
             machines: vec![],
         };
-        assert!(matches!(c.enroll_machines_bulk(&bulk).await, Err(PortalError::Disabled)));
+        assert!(matches!(
+            c.enroll_machines_bulk(&bulk).await,
+            Err(PortalError::Disabled)
+        ));
     }
 
     // ADR 1096 stage 5 — decode a single-custodian machine list (machines + quota).
@@ -6035,9 +6107,18 @@ mod tests {
             }],
         };
         let j = serde_json::to_string(&spec).unwrap();
-        assert!(!j.contains("custodian"), "custodian must be omitted when None: {j}");
-        assert!(!j.contains("exercise"), "exercise must be omitted when None: {j}");
-        assert!(!j.contains("display_name"), "display_name must be omitted when None: {j}");
+        assert!(
+            !j.contains("custodian"),
+            "custodian must be omitted when None: {j}"
+        );
+        assert!(
+            !j.contains("exercise"),
+            "exercise must be omitted when None: {j}"
+        );
+        assert!(
+            !j.contains("display_name"),
+            "display_name must be omitted when None: {j}"
+        );
         assert!(j.contains("\"machine_handle\":\"fra-sensor-01\""));
 
         let spec2 = MachineBulkEnrollSpec {
@@ -6073,7 +6154,10 @@ mod tests {
         assert_eq!(r.custodian, "alice");
         assert_eq!((r.minted, r.failed, r.quota_remaining), (1, 1, 3));
         assert_eq!(r.entries.len(), 2);
-        let minted = r.entries[0].result.as_ref().expect("minted entry carries the bundle");
+        let minted = r.entries[0]
+            .result
+            .as_ref()
+            .expect("minted entry carries the bundle");
         assert_eq!(minted.mesh_setup_key, "nbsk-1");
         assert!(r.entries[0].error_code.is_empty());
         assert_eq!(r.entries[1].status, "failed");

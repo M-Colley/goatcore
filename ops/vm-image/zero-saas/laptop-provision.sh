@@ -13,8 +13,21 @@ GO_VERSION="${GO_VERSION:-1.26.11}"; YQ_VERSION="${YQ_VERSION:-v4.44.3}"
 ARCH="$(dpkg --print-architecture)"
 say() { printf '\n=== %s ===\n' "$*"; }
 
-say "packages (tutorial 00 section 1, Ubuntu 24.04)"
+say "packages (tutorial 00 section 1)"
 sudo cloud-init status --wait >/dev/null || true
+# A fresh Ubuntu VM runs apt-daily and unattended-upgrades on its first boot, and they hold
+# apt's locks. Stop the timers, wait for a run already started (both services are oneshot,
+# so a start job ordered after them waits for them), then make every apt call here wait for
+# the dpkg lock, the one `playwright install --with-deps` makes too. apt-get update does not
+# wait on DPkg::Lock::Timeout, so the wait comes first.
+sudo systemctl stop apt-daily.timer apt-daily-upgrade.timer
+sudo systemd-run --quiet --wait --property=After=apt-daily.service --property=After=apt-daily-upgrade.service true
+# This VM is saved and booted for every run, and stopped timers come back on that boot:
+# an unattended upgrade mid-run restarts systemd-networkd and drops the run's resolver
+# settings. Masked once no run is going, the apt units stay off in the saved image.
+sudo systemctl mask apt-daily.timer apt-daily-upgrade.timer apt-daily.service apt-daily-upgrade.service >/dev/null 2>&1
+sudo systemctl disable --now unattended-upgrades.service >/dev/null 2>&1
+echo 'DPkg::Lock::Timeout "600";' | sudo tee /etc/apt/apt.conf.d/90-lab-apt-lock-timeout >/dev/null
 sudo apt-get -o Acquire::Retries=3 update -qq
 sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq \
   git openssh-client curl ca-certificates build-essential python3 python3-venv nodejs npm age pkg-config libpcsclite-dev jq
@@ -31,6 +44,11 @@ export PATH="$HOME/.local/bin:/usr/local/go/bin:$HOME/.cargo/bin:$PATH"
 [ -f "$HOME/.venvs/goatlite/bin/activate" ] && . "$HOME/.venvs/goatlite/bin/activate"
 EOF
 export PATH="$HOME/.local/bin:/usr/local/go/bin:$PATH"
+
+say "for the site bundle (goatbuilder bundle --ubuntu): docker from the Ubuntu archive, and crane"
+sudo DEBIAN_FRONTEND=noninteractive apt-get -o Acquire::Retries=3 install -y -qq docker.io
+sudo usermod -aG docker "$USER"  # the next SSH login, prepare-laptop's bundle step, has the group
+GOBIN="$HOME/.local/bin" go install github.com/google/go-containerregistry/cmd/crane@v0.20.2
 
 say "the checkout at $COMMIT"
 git clone -q "$BUNDLE" "$HOME/goatcore"
@@ -57,6 +75,16 @@ python3 -m pip install -q pyyaml jsonschema jmespath 'ansible-core==2.20.11'
 ansible-galaxy collection install -r ops/ansible/requirements.yml >/dev/null
 
 say "the browser for the acceptance checks"
+# >>> playwright-platform
+# Playwright builds no Chromium for Ubuntu 26.04; there it takes its 24.04 build for this
+# architecture, which runs on 26.04. /etc/environment carries the setting to every later
+# SSH command on this VM (the phase 11 stand-in, the page checks), as the install needs it.
+if [ "$(. /etc/os-release && printf '%s' "$VERSION_ID")" = 26.04 ]; then
+  PLAYWRIGHT_HOST_PLATFORM_OVERRIDE="ubuntu24.04-$([ "$ARCH" = arm64 ] && echo arm64 || echo x64)"
+  export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE
+  echo "PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=$PLAYWRIGHT_HOST_PLATFORM_OVERRIDE" | sudo tee -a /etc/environment >/dev/null
+fi
+# <<< playwright-platform
 (cd ops/goat-id-console/web/e2e && npm ci --no-audit --no-fund >/dev/null && npx playwright install --with-deps chromium >/dev/null)
 
 say "phase 1's certificate tools: their Go modules, fetched now"

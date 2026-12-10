@@ -148,7 +148,7 @@ def establish(env, doors, files):
             f"  A FOUNDER declares its own door (ssm: type+instance+region+port+user; "
             f"tailscale: type+ip+user; direct: type+host+user — a LAN goatnet with no door).\n"
             f"  A JOINER (goatnet_founder: false) is reached through its founder's door — "
-            f"list its nodes under that door with gv_group: {env}_hosts.\n"
+            f"list its nodes under that door with gv_group: {env.replace('-', '_')}_hosts.\n"
             f"  See docs/design/env-doors.md.")
     out = dict(files)
     missing = []
@@ -179,6 +179,20 @@ def _read_files():
 _PATHS = {"doors_ini": DOORS_INI, "groupvars_ini": GROUPVARS_INI}
 
 
+def _record_written(paths):
+    """Record the rendered inventories as this stand-up's own write
+    (lib/standup_written.py), so the source-of-record check of the run's next
+    play names them to commit to the overlay instead of refusing them (GB-064)."""
+    sys.path.insert(0, str(HERE / "lib"))
+    try:
+        import standup_written
+        standup_written.record(REPO, paths)
+    except (ImportError, OSError):
+        pass  # the record helps a later check; it never fails the render
+    finally:
+        sys.path.remove(str(HERE / "lib"))
+
+
 def run(envs, check):
     doors = _load_registry()
     files = _read_files()
@@ -196,10 +210,14 @@ def run(envs, check):
         print(f"ok: every requested goatnet has an env-door ({', '.join(envs)}).")
         return 0
     changed = False
+    wrote = []
     for key, path in _PATHS.items():
         if files[key] != path.read_text():
             path.write_text(files[key]); changed = True
+            wrote.append(path)
             print("updated", path.relative_to(REPO))
+    if wrote:
+        _record_written(wrote)
     if not changed:
         print(f"door(s) already established: {', '.join(envs)}.")
     return 0

@@ -90,7 +90,8 @@ class ThenBreakglass(unittest.TestCase):
 
     def test_the_machine_names_its_out_of_band_interface_and_the_record_names_the_stand_in(self):
         body = self.leg()
-        self.assertIn("breakglass_oob_interface: oob0", body)
+        self.assertIn("breakglass_oob_interface: $BG_OOB", body)
+        self.assertIn("\nBG_OOB=oob0\n", self.src)
         # The host baseline installs the NetBird client only where the machine's group
         # declares it; without it phase 9 found no client (measured).
         self.assertIn('netbird_version: \\"$NB_VERSION\\"', body)
@@ -134,7 +135,8 @@ class ThenBreakglass(unittest.TestCase):
         runs = re.findall(r"goatbuilder -v --offline (?:--yes )?(?:standup|join-node) \$NET\S*", self.src)
         self.assertGreater(len(runs), 5)
         for r in runs:
-            self.assertTrue(r.endswith("$NET$MODEARG"), r)
+            # a standup also names its site under --preset full ($SITEARG, empty under lite)
+            self.assertTrue(r.endswith("$NET$MODEARG") or r.endswith("$NET$SITEARG$MODEARG"), r)
         self.assertIn("join-node $NET$MODEARG --site $NET --node $BG --class breakglass", self.leg())
 
 if __name__ == "__main__":

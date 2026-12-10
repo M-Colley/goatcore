@@ -2,7 +2,7 @@
 
 > **Anchor:** [ADR 0407 — Internal X.509 CA for service TLS](../adr/0407-internal-x509-ca-for-service-tls.md).
 > Implementation tracker: `../project/implementation-plan.md` Block 22J.
-> Trust root: same Ed25519 key as ADR 0406.
+> Trust root: the offline CA key of ADR 0406, an ECDSA P-256 key (`ops/enrollment/ca/age_ca.go`).
 > First consumer: Block 22 wg-cp0 silent control plane at vega.
 
 This doc concretizes the X.509 issuance machinery and the
@@ -12,7 +12,7 @@ ADR 0407 is the *why*; this is the *how*.
 ## 1. Trust hierarchy at a glance
 
 ```
-Offline-CA Ed25519 root  (age-encrypted file in dev mode; YubiKey-PIV per [ADR 0406])
+Offline-CA ECDSA P-256 root  (age-encrypted file in dev mode; YubiKey-PIV per [ADR 0406])
   │
   ├──► CBOR-bundle signing  (offline-enrollment.md)        — existing
   │
@@ -31,11 +31,11 @@ when-to-add-an-intermediate pivot.
 
 | Artifact | Algorithm | Encoding | Format |
 |---|---|---|---|
-| Root private key | Ed25519 | PKCS8 inside age-encrypted file (dev) or YubiKey-PIV slot 9c (prod future) | unchanged from ADR 0406 |
-| Root public key | Ed25519 | PEM SubjectPublicKeyInfo | available today via `Signer.PublicKey()` |
-| Root self-signed cert | Ed25519 | X.509 v3, PEM | **new — this doc** |
-| Leaf private key | Ed25519 | PKCS8 PEM | new — generated per cert |
-| Leaf cert | Ed25519 | X.509 v3, PEM, signed by root | new |
+| Root private key | ECDSA P-256 | PKCS8 inside age-encrypted file (dev) or YubiKey-PIV slot 9c (prod future) | unchanged from ADR 0406 |
+| Root public key | ECDSA P-256 | PEM SubjectPublicKeyInfo | available today via `Signer.PublicKey()` |
+| Root self-signed cert | ECDSA P-256, signed with ECDSA SHA-256 | X.509 v3, PEM | **new — this doc** |
+| Leaf private key | ECDSA P-256 (x509ca default; Ed25519 when the caller asks for `LeafKeyEd25519`) | PKCS8 PEM | new — generated per cert |
+| Leaf cert | the leaf key's algorithm, signed with ECDSA SHA-256 | X.509 v3, PEM, signed by root | new |
 | Trust anchor for distribution | DER-encoded root cert | binary | embedded in CBOR bundle as `tls_trust_anchor` |
 
 The root cert is technically self-signed (root is its own issuer)
@@ -51,13 +51,13 @@ Issuer:                O=goat, OU=offline-ca, CN=goat Root CA
 Subject:               O=goat, OU=<site_id>, CN=<service-fqdn>
 Validity:              now → now+1 year
 Subject Alt Names:     <FQDN>, <wg-cp0 internal IP>, 127.0.0.1, <mesh-IP if known>, <VIP if applicable>
-Public Key:            Ed25519 (leaf)
-Signature Algorithm:   Ed25519 (root signs this)
+Public Key:            ECDSA P-256 (leaf; cert-sign -key-type auto picks it for serverAuth, Ed25519 for other EKUs)
+Signature Algorithm:   ECDSA with SHA-256 (the P-256 root signs this)
 Key Usage:             digitalSignature, keyEncipherment
 Extended Key Usage:    serverAuth (also clientAuth if mTLS planned)
 Basic Constraints:     CA:FALSE
-SubjectKeyID:          SHA-1 of leaf SPKI
-AuthorityKeyID:        SHA-1 of root SPKI
+SubjectKeyID:          leftmost 160 bits of SHA-256 of the leaf's subjectPublicKey (RFC 7093 §2 method 1)
+AuthorityKeyID:        the issuer's SubjectKeyID, as stored in its certificate
 ```
 
 Notes:
@@ -115,7 +115,7 @@ type Issued struct {
 
 Implementation notes:
 
-- The Ed25519 leaf keypair is generated **inside `IssueCert`** so
+- The leaf keypair (ECDSA P-256 by default, Ed25519 for `LeafKeyEd25519`) is generated **inside `IssueCert`** so
   the leaf private key never crosses a process boundary. Caller
   receives PEM bytes and writes them under their own custody.
 - SAN parsing: `net.ParseIP()` first → if nil, treat as DNS name.
@@ -157,7 +157,7 @@ CLI before exit. Audit-log line written before exit.
 ca-init --mode dev --out ops/enrollment/ca/dev/ca.key.age ...
 ```
 
-today produces an age-encrypted Ed25519 *key* but no X.509 cert.
+today produces an age-encrypted ECDSA P-256 *key* but no X.509 cert.
 We extend `ca-init` with a `--gen-root-cert <path>` flag that
 generates a self-signed X.509 v3 root cert from the just-created
 key, validity 10 years, written to the given path. Existing
@@ -298,17 +298,70 @@ the target host. Each `cert-sign` ceremony produces files the
 operator commits to a local-only path under their `~/.goat/`
 state dir; Ansible reads them via `lookup('file', ...)`.
 
+### 6.4 management-a's trust on a LAN site
+
+Status: built.
+
+The management server validates dashboard tokens against the issuer's
+JWKS, which it fetches from the public issuer URL through Traefik. On a
+LAN site Traefik serves the internal-CA certificate, so management-a needs
+the root in its trust store. `lan-traefik-routes.yml` builds
+`<tls_root>/lan-trust-bundle.pem` (the system CAs plus the delivered
+mgmt-identity chain, which ends in the root) and renders
+`/opt/mgmt-host/docker-compose.lan-tls.yml`, which mounts the bundle into
+management-a and sets `SSL_CERT_FILE` to it.
+
+Traefik depends on management-a in `ops/compose/mgmt-host/docker-compose.yml`,
+so any `docker compose up` of traefik also recreates management-a from the
+files that call names. Without the overlay, management-a comes back with no
+`SSL_CERT_FILE`, the JWKS fetch fails with `x509: certificate signed by
+unknown authority`, and every dashboard call answers 401. So:
+
+| Where | What keeps the overlay |
+|---|---|
+| a bare `docker compose` in `/opt/mgmt-host` | `.env` `COMPOSE_FILE` names it; `lan-traefik-routes.yml` pins it and `mgmt-host.yml` renders the same value |
+| a call with an explicit `-f` set (`mgmt-host.yml`, the `traefik` role) | names `docker-compose.lan-tls.yml` when it exists |
+| a management-a recreated without it anyway | `lan-traefik-routes.yml` reads the running container and re-ups it when `SSL_CERT_FILE` is absent, not only when the files changed |
+| a new call | `ops/ci/check-compose-overlay-safety.sh` refuses an explicit `-f` set that can recreate traefik or management-a without the ACME and lan-tls overlays |
+
+### 6.5 oauth2-proxy sidecars' trust on a LAN site
+
+Status: built.
+
+Each oauth2-proxy sidecar runs OIDC discovery against the site Hydra at
+`https://oauth2.<site>.<zone>/`. On a LAN site Traefik serves that name with
+an internal-CA certificate, which the oauth2-proxy image does not trust. The
+`oauth2-proxy-provider-ca` role takes the goatnet's root by the rule the
+onboard runner uses (`ops/enrollment/ca/<join_founder_site or site_id>/root-cert.pem`
+when `dashboard_cert_delivery_mode` is `file` and `netbird_api_ca` is not
+`public`) and places it at `/opt/mgmt-host/oauth2-proxy-provider-ca.pem`. The
+sidecar mounts it read-only at `/etc/oauth2-proxy/provider-ca.pem` and its env
+file sets `OAUTH2_PROXY_PROVIDER_CA_FILES` to it, with
+`OAUTH2_PROXY_USE_SYSTEM_TRUST_STORE=true` so the public roots stay trusted
+alongside it. Where no CA is declared the sidecar gets neither.
+
+| Role | How the mount is rendered |
+|---|---|
+| `oauth2-proxy-dashboard` (and its admin instance), `oauth2-proxy-id-console` | an overlay `/opt/mgmt-host/docker-compose.<service>.provider-ca.yml` from the shared role, named in the role's `docker compose` calls and in `mgmt-host-compose-watch`'s file list; removed where no CA is declared |
+| `oauth2-proxy-surface` | its own compose template |
+
 ## 7. Operator workflow
 
 ### 7.1 First-time CA setup (one-time per environment)
 
 ```
-# 1. Generate Ed25519 root key (existing, dev mode)
+# 1. Generate the ECDSA P-256 root key (dev mode)
 ca-init --mode dev \
   --out ops/enrollment/ca/dev/ca.key.age \
   --recipients "$AGE_PUB,$AGE_BREAK_GLASS_PUB" \
   --gen-root-cert ops/enrollment/ca/dev/root-cert.pem
 ```
+
+The recipients are age public keys, all classic X25519 (`age1...`) or all
+post-quantum hybrid ML-KEM-768 + X25519 (`age1pq1...`, what `age-keygen` 1.4
+makes by default). age refuses to encrypt to a mix, and so does `ca-init`
+(`parseRecipients`, `ops/enrollment/cmd/ca-init/main.go`). This is built:
+`ca-init` and `cert-sign` read either kind of key with `filippo.io/age` v1.3.1.
 
 `--gen-root-cert` is the new flag (§4.3). The root cert PEM goes
 into the bundle generator's input set so future bundles carry
@@ -365,6 +418,114 @@ Traefik picks up the new files (file-watch enabled).
 4. If root-key compromise: full re-issue including the bundle CRL
    field flipping every issued bundle. Larger ceremony per ADR
    0406.
+
+### 7.6 The ceremony as one script, run by CI
+
+Sections 7.1 and 7.2 are one script, `ops/ceremonies/ca-cert-signing.sh`,
+for the example goatnet zagros with synthetic keys
+([ADR 1320](../adr/1320-the-documented-ceremonies-are-scripts-ci-runs-against-software-tokens.md)).
+It creates the CA key and root certificate, checks them with
+`ca-init --verify`, issues one leaf with `cert-sign`, checks the leaf with
+`openssl`, and checks that a second `ca-init` over the same key is refused
+(threat TM-ca-4 in [the threat model](../security/threat-model.md)). Built:
+`.github/workflows/ceremonies.yml` runs it every night and on every pull
+request that changes `ops/enrollment/` or the script, in the image built from
+`ops/ceremonies/image/Dockerfile`, so a pull request that renames or removes
+a flag the ceremony uses fails there. The check is not required.
+
+The block below is the script, byte for byte.
+`ops/ci/check-ceremony-runbooks.py` refuses a difference, and
+`python3 ops/ci/check-ceremony-runbooks.py --write` copies the script in.
+
+To run it: `GOFIPS140=v1.0.0-c2097c7c go build -o <bin> ./cmd/ca-init ./cmd/cert-sign filippo.io/age/cmd/age-keygen`
+in `ops/enrollment`, put `<bin>` on `PATH`, and run
+`bash ops/ceremonies/ca-cert-signing.sh <empty directory>`.
+
+<!-- ceremony: ops/ceremonies/ca-cert-signing.sh -->
+```bash
+#!/usr/bin/env bash
+# The certificate-signing ceremony of docs/design/internal-tls-ca.md section 7:
+# create the CA key and its root certificate, check them, issue one leaf
+# certificate, and check the leaf. The runbook shows this file verbatim
+# (ops/ci/check-ceremony-runbooks.py refuses a difference), and CI runs it
+# every night and on every change to the commands it calls (ADR 1320).
+#
+# Usage: bash ops/ceremonies/ca-cert-signing.sh <empty-directory>
+# Needs on PATH: ca-init, cert-sign, age-keygen, openssl.
+# Every key it makes is synthetic, for the example goatnet zagros.
+set -euo pipefail
+
+work="${1:?usage: ca-cert-signing.sh <empty-directory>}"
+if [ ! -d "$work" ] || [ -n "$(ls -A "$work")" ]; then
+  echo "ca-cert-signing: $work must be an existing empty directory" >&2
+  exit 2
+fi
+cd "$work"
+mkdir -p ca public-keys state
+
+echo "step 1: two age identities, the operator's and the break-glass holder's"
+age-keygen -o operator.key 2>/dev/null
+age-keygen -o break-glass.key 2>/dev/null
+operator_pub="$(age-keygen -y operator.key)"
+break_glass_pub="$(age-keygen -y break-glass.key)"
+
+echo "step 2: the CA key, encrypted to both identities, and its root certificate"
+ca-init --mode dev \
+  --id zagros-ca \
+  --out ca/ca.key.age \
+  --recipients "$operator_pub,$break_glass_pub" \
+  --age-identity operator.key \
+  --gen-root-cert ca/root-cert.pem \
+  --root-cn "zagros Root CA" \
+  --public-key-dir public-keys
+
+echo "step 3: check the CA: recipients, root subject, public key"
+ca-init --verify \
+  --out ca/ca.key.age \
+  --root-cert ca/root-cert.pem \
+  --public-key public-keys/dev-zagros-ca.pem
+
+echo "step 4: issue a leaf certificate for the management host of site-a"
+cert-sign \
+  --root-cert ca/root-cert.pem \
+  --root-key ca/ca.key.age \
+  --age-identity operator.key \
+  --ca-id dev-zagros-ca \
+  --site-id site-a \
+  --cn mgmt.site-a.zagros.example.org \
+  --san 192.0.2.10 \
+  --san 127.0.0.1 \
+  --san mgmt.site-a.zagros.example.org \
+  --validity 8760h \
+  --eku serverAuth \
+  --out-cert state/mgmt-a-cert.pem \
+  --out-key state/mgmt-a-key.pem \
+  --audit-log state/ca-audit.jsonl
+
+echo "step 5: check the leaf: it chains to the root and carries its names"
+openssl verify -CAfile ca/root-cert.pem state/mgmt-a-cert.pem
+openssl x509 -in state/mgmt-a-cert.pem -noout -text \
+  | grep -E "Subject:|DNS:|IP Address:|Not After|TLS Web Server Authentication"
+openssl x509 -in state/mgmt-a-cert.pem -noout -ext subjectAltName \
+  | grep -q "DNS:mgmt.site-a.zagros.example.org"
+openssl x509 -in state/mgmt-a-cert.pem -noout -ext subjectAltName \
+  | grep -q "IP Address:192.0.2.10"
+test "$(stat -c %a state/mgmt-a-key.pem)" = 400
+test "$(wc -l < state/ca-audit.jsonl)" -eq 1
+
+echo "step 6: a second run over the same CA key is refused and changes nothing"
+before="$(openssl dgst -sha256 ca/ca.key.age)"
+if ca-init --mode dev \
+  --id zagros-ca \
+  --out ca/ca.key.age \
+  --recipients "$operator_pub,$break_glass_pub" 2>/dev/null; then
+  echo "ca-cert-signing: ca-init overwrote an existing CA key" >&2
+  exit 1
+fi
+test "$before" = "$(openssl dgst -sha256 ca/ca.key.age)"
+
+echo "ceremony complete: root ca/root-cert.pem, leaf state/mgmt-a-cert.pem"
+```
 
 ## 8. Monitoring
 

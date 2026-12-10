@@ -1,0 +1,19 @@
+---
+# Runs tasks/mounted-files-restart.yml on localhost against files test-mounted-files.sh
+# writes, with a stand-in docker on PATH that reports the edge container's start time.
+# The restart handler is a stand-in that records each restart, so the test can count
+# them. vars_files outranks play vars, so the test passes the peering's values as extra
+# vars.
+- name: goat-zenoh-edge restart for mounted files replaced after the edge started
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+  handlers:
+    - name: Restart goat zenoh edge
+      ansible.builtin.shell: "echo restart >> {{ restart_log | quote }}"
+      changed_when: true
+  tasks:
+    - name: Restart the edge for a mounted file replaced after it started
+      ansible.builtin.include_tasks: ../tasks/mounted-files-restart.yml

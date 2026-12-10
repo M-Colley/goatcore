@@ -1,0 +1,833 @@
+# Which image each component runs. A goatnet's own row is added by goatlite or by hand.
+# Not deployed by goatcore: flashlight, goat-map, goat-topology, herd, herd-connector, microscope, netvis, panoscope, stethoscope.
+# Their roles and playbooks are in goatstuff (ops/ansible/roles/<name>/); a goatnet
+# that does not run them needs no row for them.
+# herd and herd-connector have no public image: their fleet pins are null, and a
+# goatnet that runs them supplies its own image (herd_image, herd_connector_image).
+goatnets: {}
+components:
+  netbird-mgmt:
+    owns_state: true
+    rollback: none
+    var: netbird_mgmt_image
+    image_workflow: .github/workflows/netbird-mgmt.yml
+    deploy_playbook: mgmt-host.yml
+    fleet: ghcr.io/{{ ghcr_org }}/netbird-mgmt@sha256:7174a067664d70758930a34ce2b63a11740d45c06bcfd88d1fbf430274f1b87d
+  postgres-spock:
+    owns_state: true
+    # The image swap is a pin revert: postgres-spock-deploy.yml changes only
+    # POSTGRES_SPOCK_IMAGE and recreates postgres-a on its own data directory,
+    # and the previous pin is in each host's ledger. A change that alters the
+    # data (an extension upgrade, a schema migration) is not this component's
+    # pin and goes through its own path; the stanza below is the floor for it.
+    rollback: pin-revert
+    # The revert runs through the deploy play, never a container flip: each
+    # host's previous image goes back in the play's order (a site's standbys and
+    # primary, by which way the limits move) and is verified as a deploy is
+    # (goatbuilder rollback / rollback.sh; src/play_rollback.rs).
+    rollback_via: play
+    restore_from:
+      pointer: pgBackRest stanza {{ site_id }}-netbird
+      retention_days: 28
+    var: postgres_spock_image
+    image_workflow: .github/workflows/postgres-spock.yml
+    source_commit: bb27d6613b136f623532e071d7914fb12b963fda
+    deploy_playbook: postgres-spock-deploy.yml
+    ledger_component: postgres-spock
+    fleet: ghcr.io/{{ ghcr_org }}/postgres-spock@sha256:038f12f0e5339b2722754c06273a2277fcc4e4e17056c8afd2f52f28ed16e56c
+  # The compacted change journal (ADR 1290) in each site's replicated databases
+  # (roles/change-journal, change-journal-deploy.yml). The pin is the sha256 of
+  # ops/postgres/change-journal/sql/change_journal.sql (version 0.1.0); the role
+  # installs no other SQL, and a change to that file moves this pin with it.
+  # Opt-in, and the role's change_journal_enabled on top: a goatnet that does
+  # not list it, or does not set it, runs nothing. The journal is a table per
+  # database, rebuilt from the tracked tables' own writes, so it is state the
+  # site owns but holds no row the tables do not. A revert runs the play: an
+  # earlier pin re-installs that SQL; change_journal_state=absent removes it.
+  change-journal:
+    opt_in: true
+    owns_state: true
+    rollback: pin-revert
+    rollback_via: play
+    artifact_type: config
+    var: change_journal_ref
+    image_workflow: null
+    deploy_playbook: change-journal-deploy.yml
+    ledger_component: change-journal
+    fleet: change-journal@sha256:1d505b29622c7eeb6c4e1cf433d4ceea81ec2eecbadd61fb05fdfc900e43d5b4
+  # The hub-authority guard (ADR 1205 D6, D8, D10) in each Spock site's Kratos
+  # database (hub-authority-deploy.yml, which runs ory-narrow-repset's
+  # tasks/hub_authority.yml). The pin is the sha256 of
+  # ops/postgres/spock/hub-authority/kratos.sql; a change to that file moves this
+  # pin with it. Not opt-in: every Spock site carries the guard, and a site
+  # bootstrap installs the same SQL. Its tables (goat_ceiling_refused, goat_hub_site,
+  # the owner tables) are each site's own. A revert runs the play from a checkout
+  # whose SQL is the earlier pin.
+  hub-authority:
+    owns_state: true
+    rollback: pin-revert
+    rollback_via: play
+    artifact_type: config
+    var: hub_authority_ref
+    image_workflow: null
+    deploy_playbook: hub-authority-deploy.yml
+    ledger_component: hub-authority
+    fleet: hub-authority@sha256:3fff8700a0b81aeb000f71d5aee7c1e7dc86fdb8746360323ef01b2a75a1af28
+  signal-server:
+    owns_state: false
+    rollback: pin-revert
+    var: signal_server_image
+    image_workflow: .github/workflows/signal-server.yml
+    source_commit: bb27d6613b136f623532e071d7914fb12b963fda
+    ledger_component: null
+    fleet: ghcr.io/{{ ghcr_org }}/signal-server@sha256:3a26d0e8884e90edcf8dfc0fba5261a16ce45c7e585d9ca325a0913d9029241d
+  admit-audit:
+    owns_state: false
+    rollback: pin-revert
+    var: admit_audit_image
+    image_workflow: .github/workflows/admit-audit-image.yml
+    source_commit: bb27d6613b136f623532e071d7914fb12b963fda
+    ledger_component: admit-audit
+    fleet: ghcr.io/{{ ghcr_org }}/goat-admit-audit@sha256:4b4d996ced4999507630266a21ec69a16bf19644df102d205c268d972ca64645
+  # The management host's account-seed CLI (ops/mgmt-host-bootstrap/). The digest is the
+  # multi-arch index mgmt-host-bootstrap.yml published from main at 8c40f006.
+  mgmt-host-bootstrap:
+    owns_state: false
+    rollback: pin-revert
+    var: mgmt_host_bootstrap_image
+    fleet: ghcr.io/{{ ghcr_org }}/mgmt-host-bootstrap@sha256:bb3fa8b03e923b89cec7d333750ef6ec390f0b742af066e3b0aeca031c12f4eb
+    image_workflow: .github/workflows/mgmt-host-bootstrap.yml
+    source_commit: 8c40f0062163d69f2524fd29d97623d38988343c
+    deploy_playbook: mgmt-host.yml
+    # Run on demand (compose run --rm): no play writes a deploy-ledger row for it.
+    ledger_component: null
+  # The outbound republisher of a sovereign peering, on the core host the edge
+  # dials (roles/goat-fed-republisher, peering phase 12). The digest is the
+  # multi-arch index goat-fed-republisher-image.yml published from main at 4f1493b.
+  goat-fed-republisher:
+    owns_state: false
+    rollback: pin-revert
+    var: goat_fed_republisher_image
+    image_workflow: .github/workflows/goat-fed-republisher-image.yml
+    source_commit: 4f1493bd1d23c63dd550e92d941547680e8d4c0d
+    deploy_playbook: peering-republisher.yml
+    ledger_component: goat-fed-republisher
+    fleet: ghcr.io/{{ ghcr_org }}/goat-fed-republisher@sha256:e12d3a146b8548703eab7f9aa084fdf09c970118ddb7c8a737328da22f936070
+  ory-kratos:
+    owns_state: true
+    rollback: pin-revert
+    var: ory_kratos_image
+    image_workflow: .github/workflows/ory-fips-image.yml
+    ledger_component: ory
+    deploy_playbook: ory-deploy.yml
+    fleet: ghcr.io/{{ ghcr_org }}/goat-ory-kratos-fips:sha-3a356b0@sha256:ae93876683f945c4d46c2e7f817187fadbffa2d64259d1c9cd33965e981d12fa
+    # the commit its sha-3a356b0 image was built from
+    source_commit: 3a356b02af1ff02ff258fb1e75817965b4982da3
+  ory-hydra:
+    owns_state: true
+    rollback: pin-revert
+    var: ory_hydra_image
+    image_workflow: .github/workflows/ory-fips-image.yml
+    ledger_component: ory
+    deploy_playbook: ory-deploy.yml
+    fleet: ghcr.io/{{ ghcr_org }}/goat-ory-hydra-fips:sha-3a356b0@sha256:d92e00b45fda73157d50e5682df296133edb9b8b3adf85dc6e66b85a59489459
+    # the commit its sha-3a356b0 image was built from
+    source_commit: 3a356b02af1ff02ff258fb1e75817965b4982da3
+  spire:
+    owns_state: true
+    rollback: none
+    var: spire_server_image
+    image_workflow: .github/workflows/spire-fips-image.yml
+    ledger_component: spire
+    fleet: ghcr.io/{{ ghcr_org }}/goat-spire-server-fips:sha-d900865@sha256:ff25e524ca699d108edd14b06610defbc7110a93730425142ce916f89c334331
+    # the commit its sha-d900865 image was built from
+    source_commit: d900865949e5a76c376dd458b83ff5511468dac5
+  spire-agent:
+    owns_state: true
+    rollback: none
+    coupled_with:
+    - spire
+    var: spire_agent_image
+    image_workflow: .github/workflows/spire-fips-image.yml
+    ledger_component: null
+    fleet: ghcr.io/{{ ghcr_org }}/goat-spire-agent-fips:sha-d900865@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148
+    # the commit its sha-d900865 image was built from
+    source_commit: d900865949e5a76c376dd458b83ff5511468dac5
+  zenoh-router:
+    owns_state: true
+    rollback: pin-revert
+    var: zenoh_router_image
+    image_workflow: .github/workflows/zenoh-pqc-fips-image.yml
+    ledger_component: nova-zenoh
+    deploy_playbook: zenoh-deploy.yml
+    render_watch:
+    - /opt/{{ zenoh_stack }}/docker-compose.yml
+    fleet: ghcr.io/{{ ghcr_org }}/zenoh-pqc-fips@sha256:0f5265daf9cafa34e922b3df63026f24aa4f9f569b38e15e6fb5095e2a9588ef
+    # the commit its sha-e3e36b4 image was built from
+    source_commit: e3e36b4ae21f81ec26c78ac77e67661225006db7
+  portal:
+    owns_state: true
+    rollback: restore-required
+    restore_from:
+      pointer: SQLite archive /var/lib/goat-zenoh-portal/sqlite-archive/CURRENT
+      retention_days: 28
+    var: portal_image
+    image_workflow: .github/workflows/goat-zenoh-portal-image.yml
+    ledger_component: goat-zenoh-portal
+    single_homed_role: A
+    # Whether the pinned image reads audit storage over verified HTTPS only: its
+    # io.goat.zenoh-portal.storage-tls label (required), or no such label (none).
+    # Standup's phase-1 inputs gate reads it (issue #1555). This digest (main
+    # build sha-ca95376) carries the label with the value required.
+    storage_tls: required
+    # This digest has install-sql with --schema (registry schema version 27),
+    # so the store role's portal_store_install_sql is true and the registry
+    # installs into goat_admin when admin_stores_shared_database is true, as a
+    # new goatnet is born (ADR 1296). Moving the pin means recording the new
+    # digest in ops/ci/check-portal-install-sql-pin.py and setting that default
+    # to match.
+    fleet: ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:1360bfa70d4a43b9ffaad2d907b50ff2800fb3927cfdf435890e085e1c303c88
+    # the commit its sha-bc99125 image was built from
+    source_commit: bc991254ce1ffc9a80c5e33d4ac5ed1063ee2152
+  consistency-health:
+    owns_state: false
+    rollback: pin-revert
+    var: consistency_health_image
+    image_workflow: .github/workflows/consistency-health-image.yml
+    ledger_component: consistency-health
+    fleet: ghcr.io/{{ ghcr_org }}/goat-consistency-health:sha-325f16c@sha256:afbacf4bcae2bae8387c7bef2d0544456295427ba67ca235ca449ad50e2f1935
+  consistency-console:
+    owns_state: false
+    rollback: pin-revert
+    var: consistency_console_image
+    image_workflow: .github/workflows/consistency-console-image.yml
+    ledger_component: consistency-console
+    fleet: ghcr.io/{{ ghcr_org }}/goat-consistency-console:sha-325f16c@sha256:a43dc2d070625339c3f7e1930560497af62fc194ff23b049a78965e7e63d7aa6
+  id-admin-console:
+    owns_state: true
+    rollback: restore-required
+    restore_from:
+      pointer: SQLite archive /var/lib/goat-id-console/sqlite-archive/CURRENT
+      retention_days: 28
+    var: id_admin_console_image
+    image_workflow: .github/workflows/goat-id-console-image.yml
+    ledger_component: id-admin-console
+    single_homed_role: A
+    # The onboarding store at schema version 10 and the orgs store at 5 (gate
+    # row I1), and its stores as schemas of goat_admin when
+    # admin_stores_shared_database is true (ADR 1296).
+    fleet: ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:b2d75b24b4923e34e309062d901f8aa7a817e970f145b1943b6ed105b4e34ac6
+    # the commit its sha-569f086 image was built from
+    source_commit: 569f0862ebb331d9bbd0d628881cf692dd8d611f
+  onboard-runner:
+    owns_state: true
+    rollback: pin-revert
+    var: onboard_runner_image
+    image_workflow: .github/workflows/onboard-runner-image.yml
+    ledger_component: onboard-runner
+    single_homed_role: A
+    fleet: ghcr.io/{{ ghcr_org }}/onboard-runner@sha256:3ed6f8dc01bfcaa8063029cbf2b7cff3cd4314aa293b17a2f4240357d0b4b444
+    # the commit its sha-ec8578a image was built from
+    source_commit: ec8578a05f76b1a08810e34e1ab58cb32f52f39b
+  audit-subscriber:
+    owns_state: true
+    rollback: pin-revert
+    var: audit_subscriber_image
+    image_workflow: .github/workflows/audit-subscriber-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: audit-subscriber
+    single_homed_role: A
+    # io.goat.audit-subscriber.cutover label of the pinned image: v2 or none
+    cutover: none
+    fleet: ghcr.io/{{ ghcr_org }}/goat-audit-subscriber@sha256:6aacd50c4f6a8937e1750374a4e0b9a1150ddffe66a81d37fdb77c9e1ff49ae5
+  microscope:
+    owns_state: true
+    rollback: pin-revert
+    var: microscope_image
+    image_workflow: .github/workflows/microscope-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: microscope
+    single_homed_role: A
+    fleet: ghcr.io/{{ ghcr_org }}/microscope@sha256:8a5462ffbc6c766373d6771dcd36e4ebec92453c2a9b187fbf1db9b19b815364
+  netvis:
+    owns_state: false
+    rollback: pin-revert
+    var: netvis_image
+    image_workflow: .github/workflows/netvis-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: netvis
+    single_homed_role: A
+    fleet: ghcr.io/{{ ghcr_org }}/netvis@sha256:89528e88c0814c4629d4c9facfb7083c005e4e9b4e74f48d6334cd3daf0cf053
+  consistency-aggregator:
+    owns_state: false
+    rollback: pin-revert
+    var: consistency_aggregator_image
+    fleet: null
+    image_workflow: .github/workflows/consistency-console-image.yml
+    ledger_component: null
+  crypto-posture:
+    owns_state: false
+    rollback: pin-revert
+    var: crypto_posture_image
+    image_workflow: .github/workflows/crypto-posture-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: crypto-posture
+    deploy_playbook: crypto-posture-deploy.yml
+    fleet: ghcr.io/{{ ghcr_org }}/goat-crypto-posture@sha256:d7128303dcf829f7133d43239dc196f2803ce165c243eb0373288abc8fe620c3
+  fabric-crawler:
+    owns_state: false
+    rollback: pin-revert
+    var: fabric_crawler_image
+    image_workflow: .github/workflows/fabric-crawler-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: fabric-crawler
+    fleet: ghcr.io/{{ ghcr_org }}/goat-fabric-crawler@sha256:06ba0657585cf2e07a0ca24b63ca135e7d9bdefb5d7b5405a9ca55195a46998c
+    single_homed_role: A
+  fabric-health:
+    owns_state: false
+    rollback: pin-revert
+    var: fabric_health_image
+    image_workflow: .github/workflows/fabric-health-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: fabric-health
+    fleet: ghcr.io/{{ ghcr_org }}/goat-fabric-health@sha256:253970777185295252f3e30d4ee8096a85552af3bc9aa03f5d8b17751aff57ef
+    single_homed_role: A
+  goat-topology:
+    owns_state: false
+    rollback: pin-revert
+    var: goat_topology_image
+    image_workflow: .github/workflows/goat-topology-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: goat-topology
+    deploy_playbook: topology-deploy.yml
+    render_watch:
+    - /opt/goat-topology/docker-compose.yml
+    fleet: ghcr.io/{{ ghcr_org }}/goat-topology@sha256:3a3d9311fd68544b81655aa8f5e9ce039703ad2bafc78a540cd47c104c3569f1
+  flashlight:
+    owns_state: false
+    rollback: pin-revert
+    var: flashlight_image
+    image_workflow: .github/workflows/flashlight-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: 88f56e710ec6925320c6b41a4d83b4f93ef1ab22
+    ledger_component: flashlight
+    deploy_playbook: flashlight.yml
+    fleet: ghcr.io/{{ ghcr_org }}/flashlight@sha256:3042df91b7f2c5846719a5ef12862cf27da49ff125dccc211161187ce6f78af5
+  grant-keyd:
+    owns_state: true
+    rollback: none
+    var: grant_keyd_image
+    image_workflow: .github/workflows/grant-keyd-image.yml
+    ledger_component: grant-keyd
+    single_homed_role: A
+    fleet: null
+  herd:
+    owns_state: true
+    rollback: none
+    var: herd_image
+    image_workflow: null
+    ledger_component: herd
+    fleet: null
+  herd-connector:
+    owns_state: false
+    rollback: pin-revert
+    var: herd_connector_image
+    image_workflow: null
+    ledger_component: herd-connector
+    fleet: null
+  mesh-health:
+    owns_state: false
+    rollback: pin-revert
+    var: mesh_health_image
+    image_workflow: .github/workflows/mesh-health-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: mesh-health
+    fleet: ghcr.io/{{ ghcr_org }}/goat-mesh-health@sha256:c788a98aa3ce8b3aa00afe91e86d935115a41b4894a1f949d90844e31c68f9ea
+    single_homed_role: A
+  node-net-health:
+    owns_state: false
+    rollback: pin-revert
+    var: node_net_health_image
+    image_workflow: .github/workflows/node-net-health-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: node-net-health
+    fleet: ghcr.io/{{ ghcr_org }}/goat-node-net-health@sha256:fc1741dc7b9035129acf9e0ec54d47adf39b097bdd39286618857f21caa2895a
+  ntp-health-pub:
+    owns_state: false
+    rollback: pin-revert
+    var: ntp_health_pub_image
+    image_workflow: .github/workflows/ntp-health-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: ntp-health-pub
+    fleet: ghcr.io/{{ ghcr_org }}/goat-ntp-health-pub@sha256:327760d397571be90a6ade4181d5c3024374ce065ce28e2882b0f460aa1789db
+  kratos-selfservice-ui:
+    owns_state: true
+    rollback: none
+    var: kratos_selfservice_ui_image
+    image_workflow: .github/workflows/ory-consent-image.yml
+    source_commit: ef94e9a182dd634ef99482b853b993c793561dbc
+    ledger_component: ory
+    fleet: ghcr.io/{{ ghcr_org }}/kratos-selfservice-ui-node-patched:sha-ef94e9a@sha256:618352eac1cfe374e855afead991dda62373f82a983bf5f2d2be3e6153b02f8c
+  panoscope:
+    owns_state: false
+    rollback: pin-revert
+    var: panoscope_image
+    image_workflow: .github/workflows/panoscope-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: 88f56e710ec6925320c6b41a4d83b4f93ef1ab22
+    ledger_component: panoscope
+    single_homed_role: A
+    deploy_playbook: panoscope.yml
+    fleet: ghcr.io/{{ ghcr_org }}/panoscope@sha256:8f8f61b3f6090b3a37db94e5dea525d7fb67e521eda1861e5f226a2c9dd1eefe
+  presence-health:
+    owns_state: false
+    rollback: pin-revert
+    var: presence_health_image
+    image_workflow: .github/workflows/presence-health-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: presence-health
+    fleet: ghcr.io/{{ ghcr_org }}/goat-presence-health@sha256:88a12cf48c1dd9868659d573f3895ebff5accdce6537ac08007fad5166ed5a8e
+    single_homed_role: A
+  stethoscope:
+    owns_state: false
+    rollback: pin-revert
+    var: stethoscope_image
+    image_workflow: .github/workflows/stethoscope-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: stethoscope
+    deploy_playbook: stethoscope.yml
+    fleet: ghcr.io/{{ ghcr_org }}/stethoscope@sha256:66b41440561660adff5024ccd679aad6b16779c50b81458207011bfbd47c2b31
+  time-health:
+    owns_state: false
+    rollback: pin-revert
+    var: time_health_image
+    image_workflow: .github/workflows/time-health-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: b6ae6952102464785acbacb2f2bd41d7c6f10e39
+    ledger_component: time-health
+    fleet: ghcr.io/{{ ghcr_org }}/goat-time-health@sha256:d875d0d11ca1fe236367cdae109975ddd6e03cc2ebc2cac09c730b5b0fb32bec
+    single_homed_role: A
+  # The reader beside a Zenoh router that turns its timestamp-rejection log lines
+  # into a per-peer reading (ADR 1232, roles/peer-health). Built in goatstuff by
+  # peer-health-image.yml; the digest is the multi-arch index published from
+  # goatstuff main at 5ba1191.
+  peer-health:
+    owns_state: false
+    rollback: pin-revert
+    var: peer_health_image
+    image_workflow: .github/workflows/peer-health-image.yml
+    image_repository: USAREUR-AF/goatstuff
+    source_commit: 5ba119107057e1ab0e0fcf6d127a219d57b48480
+    ledger_component: peer-health
+    deploy_playbook: peer-health-deploy.yml
+    fleet: ghcr.io/{{ ghcr_org }}/goat-peer-health@sha256:99765edd5097aecd3a262ba2b34f3b1348583360c15088384075a4883d5474a7
+    single_homed_role: A
+  e2e-canary:
+    owns_state: false
+    rollback: pin-revert
+    var: e2e_canary_image
+    image_workflow: .github/workflows/e2e-canary-image.yml
+    ledger_component: e2e-canary
+    fleet: null
+  goat-get:
+    owns_state: false
+    rollback: pin-revert
+    var: goat_get_image
+    image_workflow: null
+    ledger_component: goat-get
+    fleet: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+  goat-docs:
+    owns_state: false
+    rollback: pin-revert
+    var: goat_docs_image
+    image_workflow: null
+    ledger_component: goat-docs
+    fleet: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+  # Opt-in services (`opt_in: true`): each runs only on a goatnet whose row
+  # lists it under `opt_in:`, so these rows move no other goatnet's resolved
+  # components. The fleet value is the digest each role pins today; its play is
+  # the component's own *-deploy.yml.
+  isitup:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: isitup_image
+    image_workflow: null
+    ledger_component: isitup
+    fleet: nginx:1.30.6-alpine@sha256:583b7f2fce1cdb8da5ad5c39ebd3c33b98b87d493190e548bdee1fa8c619c311
+  goat-logship:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: logship_vector_image
+    image_workflow: null
+    ledger_component: goat-logship
+    fleet: timberio/vector:0.44.0-debian@sha256:f8933ff1a3ec08df45abc6130947938d98dc85792a25592ec1aa6fe83a7f562c
+  surface-visit:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: surface_visit_image
+    image_workflow: null
+    ledger_component: surface-visit
+    fleet: ghcr.io/{{ ghcr_org }}/goat-surface-visit:sha-6c47976@sha256:3ee36a9d077254a504580f1a41780b4636c494d06bb41f725fc51dbe804283f6
+  node-exporter:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: node_exporter_image
+    image_workflow: null
+    ledger_component: node-exporter
+    fleet: prom/node-exporter:v1.8.2@sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706
+  # The relay-fleet health dashboard on a mgmt host (relay-health-deploy.yml),
+  # behind its admin gate. With relay_health_enabled off its role takes the
+  # dashboard down and keeps the feeders the cloud dashboard reads.
+  relay-health:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: relay_health_oauth2_proxy_image
+    image_workflow: null
+    ledger_component: relay-health
+    fleet: quay.io/oauth2-proxy/oauth2-proxy:v7.6.0@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d
+  # The same dashboard in standalone mode on the goatnet's cloud box
+  # (relay-health-cloud-deploy.yml), the host Terraform's relay-health-host
+  # module makes. A goatnet lists it under `opt_in:` and its <site>_relay_health
+  # group among its members; the group's relay_health_standalone picks the mode.
+  # Each play ends a host of the other's kind (the cloud play any host outside a
+  # <site>_relay_health group, the mesh play any host in one), so listing both
+  # is safe; declaring each `absent` on the other's groups keeps the resolved
+  # pins plain.
+  relay-health-cloud:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    # Its own var: a var belongs to one component. The play hands it to the role
+    # as relay_health_oauth2_proxy_image.
+    var: relay_health_cloud_oauth2_proxy_image
+    image_workflow: null
+    ledger_component: relay-health
+    deploy_playbook: relay-health-cloud-deploy.yml
+    fleet: quay.io/oauth2-proxy/oauth2-proxy:v7.6.0@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d
+  # The admit door's sign-in, oauth2-proxy-ext-<name> (roles/oauth2-proxy-surface,
+  # external-service.yml), with door_admit_mtls on: the goat-oauth2-proxy-fips
+  # build, which dials door-admit over mutual TLS with a SPIFFE certificate
+  # (design row 7). With the switch off the sign-in runs oauth2_proxy_surface_image
+  # and this pin is not read.
+  oauth2-proxy-surface-upstream-mtls:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: oauth2_proxy_surface_upstream_mtls_image
+    image_workflow: .github/workflows/oauth2-proxy-fips-image.yml
+    ledger_component: oauth2-proxy-surface
+    deploy_playbook: external-service.yml
+    fleet: ghcr.io/{{ ghcr_org }}/goat-oauth2-proxy-fips:sha-c89182b@sha256:7ae3348c79e20d8e37ff3cef66ad6c8aa6b91a4730e8858db5e8d4c064ff9b1d
+    # the commit its sha-c89182b image was built from
+    source_commit: c89182b72f278b0505df6fd33c2a768ec51379e7
+  # The data-flow patterns surface (gate row J28), a site service of the goatnet
+  # (ADR 0860). Its play and role are goatstuff's (ops/ansible/dataflows-deploy.yml),
+  # deployed in a tree that layers goatstuff. The image is the multi-arch index
+  # goatstuff's dataflows-image.yml built (tag sha-6e6c0c6), the role's own pin.
+  # Opt-in is its only lock: the role's dataflows_enabled defaults to true.
+  dataflows:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: dataflows_image
+    image_workflow: null
+    ledger_component: dataflows
+    fleet: ghcr.io/{{ ghcr_org }}/dataflows:sha-6e6c0c6@sha256:15c928b328fd740d2daa03a8b676bd6bd6987f31e3603d948c778d13a2d80943
+  # The training surface (gate row J28; ADR 1132, "a training service"). Its play
+  # and role are goatstuff's (ops/ansible/gym-deploy.yml), deployed in a tree that
+  # layers goatstuff; the site it serves is rendered from that tree at deploy
+  # time. The role names only the tag nginx:1.27-alpine; the row pins the index
+  # that tag resolves to, the one goat-docs pins. Two locks: opt-in, and the
+  # role's gym_enabled, without which the play refuses with the role's message.
+  gym:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: gym_image
+    image_workflow: null
+    ledger_component: gym
+    fleet: nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10
+  # The MinIO console behind the goatnet's own sign-in, with its mesh route
+  # (minio-console-deploy.yml): it provisions the console's OAuth2 client, then
+  # applies the minio role with it, which writes the `minio` ledger row. A
+  # goatnet lists it under `opt_in:`. The play ends, with one line, a host at a
+  # joining site (the client is an identity write the founding site makes, gate
+  # row I4) and a host that declares minio_enabled: false. MinIO holds data, so
+  # an image re-pin does not restore objects.
+  minio-console:
+    owns_state: true
+    rollback: restore-required
+    restore_from:
+      pointer: the site's MinIO buckets, restored from their replication or backup; an image re-pin restores no object
+    opt_in: true
+    var: minio_image
+    image_workflow: null
+    ledger_component: minio
+    deploy_playbook: minio-console-deploy.yml
+    fleet: cgr.dev/chainguard/minio:latest-dev@sha256:604ce09e2099ab20704a4c3bf25863bbb9bdaa643e7f522dc652098a6284bd6a
+  # The map surface (gate row J25). Its play and roles are goatstuff's
+  # (ops/ansible/goat-map-deploy.yml), deployed in a tree that layers goatstuff,
+  # as microscope and netvis are. The image is the multi-arch index goatstuff's
+  # goat-map-image.yml built from goatstuff 08adeefb (tag sha-08adeef). Opt-in: a
+  # goatnet lists it under `opt_in:`. It runs on the one host goat_map_host names
+  # in each member group, and the play ends every other host.
+  goat-map:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    one_host_var: goat_map_host
+    var: goat_map_image
+    image_workflow: null
+    ledger_component: goat-map
+    fleet: ghcr.io/{{ ghcr_org }}/goat-map@sha256:808ecef0399eeedb0c0f6783ff4cff428ead5823b66090763b2f379f4af92a2d
+  # Opt-in services on fixed cloud host groups. Their plays target the group by
+  # name (`hosts: goat_relay_hosts`, `hosts: crutch_tier`), so a goatnet runs one
+  # by listing it under `opt_in:` and that group among its members; deploy then
+  # limits the play to it (`-l <group>`). Terraform makes the machines only.
+  goat-relay:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: goat_relay_image
+    image_workflow: .github/workflows/goat-relay-image.yml
+    ledger_component: goat-relay
+    fleet: ghcr.io/{{ ghcr_org }}/goat-relay:sha-d5f492e@sha256:08602535f642153b43466d0be07de476e468ea16d6c15f6e14c044dd7d984f42
+  crutch-tier:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: crutch_traefik_image
+    image_workflow: null
+    ledger_component: goat-public-mtls-crutch
+    fleet: traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65
+  # The goat-processors runner (gate J24): a signed .deb per architecture, installed by its
+  # deploy contract. Opt-in: only a goatnet whose row lists it under `opt_in:` runs it, and
+  # that goatnet sets goat_processors_runner_config (ops/ansible/goat-processors-runner-deploy.yml).
+  # The file names carry the version, so a newer release moves the pin and the names together.
+  goat-processors-runner:
+    opt_in: true
+    owns_state: false
+    rollback: pin-revert
+    var: goat_processors_runner_release
+    artifact_type: release
+    deploy_playbook: goat-processors-runner-deploy.yml
+    fleet: "USAREUR-AF/goat-processors@runner-v0.8.1@sha256:1875d7d63631726b8720fb46fc6726b840e4bc3d07c559a544372b9d4cbf4097"
+    release:
+      checksums: SHA256SUMS
+      bundle: sigstore
+      files: {amd64: goat-processors_0.8.1_amd64.deb, arm64: goat-processors_0.8.1_arm64.deb}
+      signer: https://github.com/USAREUR-AF/goat-processors/.github/workflows/runner-release.yml
+  # goat-xf-pipe-zenoh (gate J24): a goat-transformers conversion between two formats on the
+  # fabric, one archive per architecture, each file attested by its release workflow (no
+  # signature over SHA256SUMS). Opt-in: only a goatnet whose row lists it under `opt_in:` runs
+  # it, and that goatnet sets goat_xf_pipe (ops/ansible/goat-xf-pipe-deploy.yml).
+  goat-xf-pipe-zenoh:
+    opt_in: true
+    owns_state: false
+    rollback: pin-revert
+    var: goat_xf_pipe_release
+    artifact_type: release
+    deploy_playbook: goat-xf-pipe-deploy.yml
+    fleet: "USAREUR-AF/goat-transformers@xf-pipe-v0.1.6@sha256:b0c0355acb03ace412b3d2fb3b9908e58b9489cd40dc62e240b831fe39b07388"
+    release:
+      checksums: SHA256SUMS
+      bundle: attestation
+      files: {amd64: goat-xf-pipe-zenoh_0.1.6_linux_amd64.tar.gz, arm64: goat-xf-pipe-zenoh_0.1.6_linux_arm64.tar.gz}
+      signer: https://github.com/USAREUR-AF/goat-transformers/.github/workflows/release-pipe.yml
+  # goat-feeds (gate J24): self-service delivery of fabric topics to mesh systems, from
+  # goatstuff. One static binary per architecture; SHA256SUMS keyless-signed by goatstuff's
+  # goat-feeds-release.yml (Sigstore bundle v0.3). Its play is goatstuff's
+  # goat-feeds-deploy.yml, so it deploys from a tree that layers goatstuff; in goatcore
+  # alone the declared play is missing and deploy refuses. Opt-in: only a goatnet whose row
+  # lists it under `opt_in:` runs it, and that goatnet sets goat_feeds_host and the fence
+  # settings the play asks for.
+  goat-feeds:
+    opt_in: true
+    owns_state: false
+    rollback: pin-revert
+    var: goat_feeds_release
+    artifact_type: release
+    deploy_playbook: goat-feeds-deploy.yml
+    fleet: "USAREUR-AF/goatstuff@goat-feeds-v0.5.0@sha256:a7f5d27d53a4bea28aee34137fa1727c88bb20bc0e11cb60f57a9890833b78a8"
+    release:
+      checksums: SHA256SUMS
+      bundle: sigstore
+      files: {amd64: goat-feeds-0.5.0-linux-amd64, arm64: goat-feeds-0.5.0-linux-arm64}
+      signer: https://github.com/USAREUR-AF/goatstuff/.github/workflows/goat-feeds-release.yml
+  # goatrope (gate J21), the network tap's own software: the ports, the bridge or the egress
+  # drop, the watchdog, the recording ring (docs/design/goatbuilder-build-targets.md
+  # section 3.8). One archive for both architectures; SHA256SUMS keyless-signed by
+  # goatrope's release.yml (cosign's older bundle). Its play runs from the verified archive
+  # (`release.play`). Opt-in: only a goatnet whose row lists it under `opt_in:` runs it, and
+  # then only on its network taps' groups, where join-node phase 13 installs it.
+  goatrope:
+    opt_in: true
+    owns_state: true             # a tap keeps its declaration and its recording ring on a rollback
+    rollback: pin-revert
+    var: goatrope_release
+    artifact_type: release
+    fleet: "USAREUR-AF/goatrope@goatrope-v0.4.2@sha256:da552c1da54edf58970dd15453bc2fe50884090a1a7bc69b6ac9fb4f4ec2c764"
+    release:
+      checksums: SHA256SUMS
+      files: {amd64: goatrope-0.4.2.tar.gz, arm64: goatrope-0.4.2.tar.gz}
+      signer: https://github.com/USAREUR-AF/goatrope/.github/workflows/release.yml
+      play: deploy/ansible/goatrope-deploy.yml
+  # scapegoat, the C2 side of a sensor link: it keeps the sensor sending and
+  # forwards what it sends (docs/design/goatbuilder-build-targets.md section 3.12).
+  # One archive for both architectures (Python, standard library only); SHA256SUMS
+  # keyless-signed by scapegoat's release.yml (cosign's older bundle). Its play is
+  # ops/ansible/scapegoat-deploy.yml, found by the component's name, which calls the
+  # archive's own deploy/install.sh. Opt-in: only a goatnet whose row lists it under
+  # `opt_in:` runs it, and then only on its scapegoat machines' groups, where join-node
+  # phase 13 installs it.
+  scapegoat:
+    opt_in: true
+    owns_state: true             # a machine keeps /etc/scapegoat on a rollback
+    rollback: pin-revert
+    var: scapegoat_release
+    artifact_type: release
+    fleet: "USAREUR-AF/scapegoat@scapegoat-v0.1.0@sha256:068c47a46db4e75e2f604edc9188b582647f9e3dd7ba2a1963aa6d783eca5bc5"
+    release:
+      checksums: SHA256SUMS
+      files: {amd64: scapegoat-0.1.0.tar.gz, arm64: scapegoat-0.1.0.tar.gz}
+      signer: https://github.com/USAREUR-AF/scapegoat/.github/workflows/release.yml
+  # first-bite (gate J20), the decoder: it decodes binary messages captured on a
+  # network interface against a declarative dictionary (docs/design/
+  # goatbuilder-build-targets.md section 3.2). first-bite signs no checksums file:
+  # each archive carries its own GitHub artifact attestation by first-bite's
+  # release.yml at the tag (`bundle: attestation`); the pin fixes the unsigned
+  # SHA256SUMS by its digest. Its play is ops/ansible/first-bite-deploy.yml, found
+  # by the component's name, which calls the archive's own installer. Opt-in: only a
+  # goatnet whose row lists it under `opt_in:` carries it, and then on its first-bite
+  # machines' groups, where join-node phase 13 installs it, and on its network taps'
+  # groups, whose type may run it (`may_run`), where join-node does not install it.
+  first-bite:
+    opt_in: true
+    owns_state: true             # a machine keeps its settings and dictionary on a rollback
+    rollback: pin-revert
+    var: first_bite_release
+    artifact_type: release
+    fleet: "USAREUR-AF/first-bite@v1.1.0@sha256:b8776f12584ae4bf283ca647b87c86d21b5e0835ff3ae153c4d8e7d89f4bc499"
+    release:
+      checksums: SHA256SUMS
+      bundle: attestation
+      files: {amd64: first-bite-1.1.0-x86_64-linux-gnu.tar.gz, arm64: first-bite-1.1.0-aarch64-linux-gnu.tar.gz}
+      signer: https://github.com/USAREUR-AF/first-bite/.github/workflows/release.yml
+  # The Billie node's sensor platform and its kids (gate J17; docs/design/
+  # goatbuilder-build-targets.md section 3.4), from open-billie's v0.3.0 release: one
+  # SHA256SUMS, keyless-signed by its release.yml at the tag (Sigstore bundle v0.3),
+  # lists the platform's .deb and the kid bundles, so both rows carry one pin and one
+  # verification. A kid is pinned only as a file of a signed release: an unsigned kid
+  # bundle has no row. Opt-in: only a goatnet whose row lists them under `opt_in:`
+  # runs them. The file names carry the versions, so a newer release moves the pin and
+  # the names together.
+  billie-platform:
+    opt_in: true
+    owns_state: true             # the node's identity and fabric credentials stay on a rollback
+    rollback: pin-revert
+    var: billie_platform_release
+    artifact_type: release
+    fleet: "USAREUR-AF/open-billie@v0.3.0@sha256:4fd47e3eceb575abea7c5cad2359bd56e56a630060d718ae0b04417fe703ac23"
+    release:
+      checksums: SHA256SUMS
+      bundle: sigstore
+      files: {amd64: billie-platform_0.3.0-5d88a39_amd64.deb, arm64: billie-platform_0.3.0-5d88a39_arm64.deb}
+      signer: https://github.com/USAREUR-AF/open-billie/.github/workflows/release.yml
+  # open-billie's synthetic example kid: weather-station messages decoded by a first-bite
+  # dictionary, one UDP listener. A kid is stateless (open-billie keeps the previous
+  # version for its own rollback).
+  billie-kid-weather-station-bite:
+    opt_in: true
+    owns_state: false
+    rollback: pin-revert
+    deploy_playbook: billie-kid-deploy.yml  # every kid's play: billie kid install, configure, activate
+    var: billie_kid_weather_station_bite_release
+    artifact_type: release
+    fleet: "USAREUR-AF/open-billie@v0.3.0@sha256:4fd47e3eceb575abea7c5cad2359bd56e56a630060d718ae0b04417fe703ac23"
+    release:
+      checksums: SHA256SUMS
+      bundle: sigstore
+      files: {amd64: billie-kid-weather-station-bite_0.1.0_amd64.tar.gz, arm64: billie-kid-weather-station-bite_0.1.0_arm64.tar.gz}
+      signer: https://github.com/USAREUR-AF/open-billie/.github/workflows/release.yml
+  # The vendor bridges' picogrid-ecn bridge (gate J19; ADR 1255), on a vendor gateway: one
+  # archive per architecture, carrying the bridge, its gateway and every dependency, listed
+  # in one SHA256SUMS keyless-signed by vendor-bridges' bridge-release.yml at the tag.
+  # Opt-in: only a goatnet whose row lists it under `opt_in:` runs it, and that goatnet sets
+  # vendor_bridges.picogrid-ecn (ops/ansible/vendor-bridge-deploy.yml).
+  vendor-bridge-picogrid-ecn:
+    opt_in: true
+    owns_state: false
+    rollback: pin-revert
+    var: vendor_bridge_picogrid_ecn_release
+    artifact_type: release
+    deploy_playbook: vendor-bridge-deploy.yml
+    fleet: "USAREUR-AF/vendor-bridges@picogrid-ecn-v0.1.1@sha256:d2cbb718cbc93806e37a68248742c6ab802bf62ed5a52288c643d2717ffed3b0"
+    release:
+      checksums: SHA256SUMS
+      bundle: sigstore
+      files: {amd64: vendor-bridges-picogrid-ecn_0.1.1_linux_amd64.tar.gz, arm64: vendor-bridges-picogrid-ecn_0.1.1_linux_arm64.tar.gz}
+      signer: https://github.com/USAREUR-AF/vendor-bridges/.github/workflows/bridge-release.yml
+  # The mesh front of a cloud compliance dashboard (compliance-proxy-deploy.yml).
+  # Its play turns the proxy on for every host it runs on and needs the cloud
+  # function it fronts to exist first, so it runs only on a goatnet that lists
+  # it under `opt_in:`.
+  compliance-proxy:
+    owns_state: false
+    rollback: pin-revert
+    opt_in: true
+    var: oauth2_proxy_compliance_image
+    image_workflow: null
+    ledger_component: compliance-proxy
+    fleet: quay.io/oauth2-proxy/oauth2-proxy:v7.6.0@sha256:dcb6ff8dd21bf3058f6a22c6fa385fa5b897a9cd3914c88a2cc2bb0a85f8065d
+�---
+# ops/pins/lite-pins.yaml — the lite sidecar of the fleet pin table.
+#
+# A goatlite goatnet (ADR 1213, docs/design/goatlite.md) is declared HERE, never
+# in fleet-pins.yaml. ops/pins/generate-pins.py and `goatbuilder pins` read both
+# files and work on ONE merged table: goatnets are unioned (a name in both is an
+# error) and each component's `deviations:` are unioned by scope (a scope in
+# both is an error). Everything downstream — pins.yml, intent.json, --check —
+# sees the merged table.
+#
+# WHY a sidecar: every committed intent carries the sha256 of fleet-pins.yaml in
+# its `sources`. A learner rendering a goatlite into their checkout must not
+# move that hash, because they cannot re-sign goat's intents. A goatnet declared
+# here carries this file's hash as well, in its own intent only.
+#
+# This file carries two things and refuses everything else:
+#   goatnets:                              same shape as fleet-pins.yaml
+#     <goatnet>:
+#       description: <one line>
+#       members: [<group_vars dir>, ...]
+#       ca_id_var: <ansible var name>
+#   components:                            DEVIATIONS ONLY
+#     <component-name>:                    must be a component of fleet-pins.yaml
+#       deviations:
+#         <goatnet or member>:             declared in THIS file's goatnets:
+#           absent: true | value: <ref>
+#           reason: <why>
+# A `var:`, `fleet:` or any other component key here is refused: component
+# definitions live in fleet-pins.yaml.
+#
+# ops/scripts/goatlite-render.py writes a goatlite's row and deviation blocks
+# between `# BEGIN goatlite <name>` / `# END goatlite <name>` markers and
+# `--remove` takes them back out; hand content outside the markers is kept.
+goatnets: {}
+components: {}

@@ -1,0 +1,19 @@
+code: GB-516
+tool: goatbuilder
+title: A key list goatbuilder image was given is not a list of SSH public keys
+what: "A key list (--authorized-key FILE, or the file GOATBUILDER_AUTHORIZED_KEYS names) holds one OpenSSH public key a line: a key type (ssh-ed25519, ecdsa-sha2-nistp256, ecdsa-sha2-nistp384, ecdsa-sha2-nistp521, sk-ssh-ed25519@openssh.com, sk-ecdsa-sha2-nistp256@openssh.com or ssh-rsa), its base64 key, and an optional comment of letters, digits, spaces and . _ - @ + = : , / ( ). Blank lines and lines starting with # are skipped. The keys go on the card as items of a YAML list written as root, so a line is taken only when it is exactly one key. The file named could not be read, holds no key, or the line named (file:line) is not exactly one key. The message names the file and line, never the line's text. Nothing ran."
+causes:
+  - "the file does not exist, cannot be read, is not a regular file, or is larger than 64 KiB"
+  - "the file holds only blank lines and comments"
+  - "the line has options before the key (from=, command=, no-pty), as an authorized_keys file can: the list takes the key alone"
+  - "the key type is not one the list takes (ssh-dss, a certificate), or the key is cut short, not base64, or of another type than the line names"
+  - "the comment holds a quote, #, $, backslash, a backquote or another character outside the set above"
+  - "two keys on one line"
+fixes:
+  - "open the file at the line the message names and keep the key alone: <type> <base64> <comment>, as ssh-keygen writes a .pub file"
+  - "change the comment to letters, digits and - . _ @ only, or drop it"
+  - "check the file: ssh-keygen -l -f <file> prints one line a key it can read"
+read: ops/rpi-base-image/README.md
+exit: 1
+matches:
+  - "GB-516: "

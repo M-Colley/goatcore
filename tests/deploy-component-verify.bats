@@ -99,6 +99,30 @@ refused() {
   [[ "$output" == *"every host's ledger names the declared ref"* ]]
 }
 
+# A component with no deploy play of its own (a stand-up deploys it, as it does
+# admit-audit) is read on its members like any other, as goatbuilder verify reads
+# it (#1793); a deploy of it still refuses.
+no_play() {
+  sed -i.bak '/deploy_playbook: widget-deploy.yml/d' "$FIXTURE/ops/pins/fleet-pins.yaml"
+  rm -f "$FIXTURE/ops/pins/fleet-pins.yaml.bak" "$FIXTURE/ops/ansible/widget-deploy.yml"
+}
+
+@test "verify reads a component with no deploy play on its members" {
+  no_play
+  verify
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"playbook none: no deploy playbook for widget"*"reading the ledgers runs no play; ledger component widget"* ]]
+  [[ "$output" == *"host-a: converged on sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"* ]]
+  [[ "$output" == *"every host's ledger names the declared ref"* ]]
+}
+
+@test "a deploy of a component with no deploy play still refuses" {
+  no_play
+  real_deploy
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"no deploy playbook for widget"* ]]
+}
+
 @test "verify refuses empty ledger output" {
   : > "$STUBS/rows"
   verify

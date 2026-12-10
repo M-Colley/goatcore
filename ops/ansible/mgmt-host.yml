@@ -61,6 +61,10 @@
 
   vars:
     compose_dir: /opt/mgmt-host
+    # The registry errors the image pull tries again: the network, or the
+    # registry or its token endpoint not answering. Never a refusal.
+    mgmt_host_pull_network_errors: >-
+      timeout awaiting response headers|i/o timeout|TLS handshake timeout|context deadline exceeded|connection reset by peer|connection refused|temporary failure in name resolution|no such host|unexpected EOF|toomanyrequests|429 Too Many Requests|500 Internal Server Error|502 Bad Gateway|503 Service Unavailable|504 Gateway Time-?out
     secrets_dir: /opt/secrets
     site_name: "{{ inventory_hostname | regex_replace('^mgmt-host-', '') }}"
     phase2: false
@@ -73,6 +77,40 @@
     # and break kratos-migrate. The
     # .env template below guards each with `is defined` so sites with no pin
     # still render cleanly.
+
+  pre_tasks:
+    # The Kratos image this run leaves running: ory_kratos_image when the group_vars pin
+    # it (the .env render writes it), else the ORY_KRATOS_IMAGE the ory role wrote into
+    # .env, which the merge keeps. Reads that one key only, and changes nothing.
+    - name: Read the Kratos image the stack's .env names (that key only)
+      ansible.builtin.command:
+        cmd: sed -n 's/^ORY_KRATOS_IMAGE=//p' {{ compose_dir }}/.env
+      register: _mgmt_env_kratos_image
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    # In pre_tasks: before the roles and the watcher pause change anything. Kratos and Hydra
+    # log in with this password over SCRAM-SHA-256, which keys an HMAC with it; the Go
+    # FIPS module refuses an HMAC key under 112 bits, so Kratos on its FIPS image
+    # (fips140=only) does not start on a shorter one. Only where that image runs: on the
+    # upstream image a short password still works, and rotating it is the wave-1 step
+    # of the move. Prints the length, never the value. No `always` tag: like the
+    # deploy that reads the password it carries the play's tags (stack, from
+    # site-bootstrap), so a run tagged for another play (hub-directives,
+    # after-ory, compose-watch) passes no password and is not refused for it.
+    - name: POSTGRES_SUPERUSER_PASSWORD is at least 14 bytes (a SCRAM password on the Go FIPS module)
+      ansible.builtin.assert:
+        that: postgres_superuser_password | default('') | length >= 14
+        fail_msg: >-
+          postgres_superuser_password is {{ postgres_superuser_password | default('') | length }} characters
+          (0: not set; pass -e postgres_superuser_password=... or source it from the environment); a SCRAM
+          password of a component on the Go FIPS module is at least 14 bytes (112 bits). Rotate it to a
+          longer value (goatbuilder secrets init generates 43 characters). Nothing on the host was changed.
+        quiet: true
+      when: >-
+        (ory_kratos_image | default('', true) or _mgmt_env_kratos_image.stdout | default(''))
+        is search('/goat-ory-kratos-fips[:@]')
 
   tasks:
     # The stack's watcher (mgmt-host-compose-watch) revives any exited service of
@@ -390,23 +428,38 @@
             path: "{{ compose_dir }}/docker-compose.acme.yml"
           register: _mgmt_acme_overlay
 
+        # The LAN sibling (lan-traefik-routes.yml): management-a's SSL_CERT_FILE
+        # trust in the goatnet's root. traefik depends on management-a, so a
+        # call that recreates either names this overlay too.
+        - name: Detect the lan-tls compose overlay (lan-traefik-routes.yml)
+          ansible.builtin.stat:
+            path: "{{ compose_dir }}/docker-compose.lan-tls.yml"
+          register: _mgmt_lan_tls_overlay
+
         # FAIL CLOSED. An unresolvable token would render an empty value and carry
         # on -- the same outage arriving quietly. A host carrying the overlay
         # cannot serve TLS without this token, so refuse to write a .env that
         # would break it.
-        - name: Assert the Cloudflare DNS-01 token resolves on an ACME host
+        # The DNS-01 credential depends on traefik_acme_dns_provider
+        # (traefik-acme.yml): Cloudflare's API token by default, the Entra
+        # client secret of a service principal for azure.
+        - name: Assert the DNS-01 credential resolves on an ACME host
+          vars:
+            _acme_provider: "{{ traefik_acme_dns_provider | default('cloudflare', true) }}"
+            _acme_credential_var: >-
+              {{ 'traefik_acme_azure_client_secret' if _acme_provider == 'azure' else 'cloudflare_api_token' }}
           ansible.builtin.assert:
             that:
-              - cloudflare_api_token is defined
-              - (cloudflare_api_token | default('') | trim) | length > 0
+              - _acme_provider in ['cloudflare', 'azure']
+              - (lookup('ansible.builtin.vars', _acme_credential_var | trim, default='') | string | trim) | length > 0
             fail_msg: >-
               {{ inventory_hostname }} carries {{ compose_dir }}/docker-compose.acme.yml,
-              so Traefik mints Let's Encrypt certs here and needs
-              CLOUDFLARE_DNS_API_TOKEN in {{ compose_dir }}/.env, but
-              `cloudflare_api_token` is unset or empty for this host. Declare it in
-              group_vars/<group>/vars.yml as a lookup of this goatnet's own
-              CLOUDFLARE_API_TOKEN_* variable (see group_vars/zagros_hosts/vars.yml)
-              and export that variable in .envrc.local.d before re-running.
+              so Traefik mints Let's Encrypt certs here (DNS-01 via {{ _acme_provider }})
+              and needs its credential in {{ compose_dir }}/.env, but
+              `{{ _acme_credential_var | trim }}` is unset or empty for this host. Declare it in
+              group_vars/<group>/vars.yml as a lookup of this goatnet's own variable
+              (CLOUDFLARE_API_TOKEN_* as in group_vars/zagros_hosts/vars.yml, or
+              AZURE_DNS_CLIENT_SECRET_* for azure) and export it before re-running.
               Refusing to render a .env that would drop the ACME resolver.
             quiet: true
           when: _mgmt_acme_overlay.stat.exists
@@ -429,10 +482,16 @@
               same value, in group_vars.
             quiet: true
 
+        # postgres-a's TLS (design row 5, tasks/postgres-a-tls.yml). Refused
+        # before .env is written, so a wrong value recreates nothing.
+        - name: Assert postgres_tls is off, on or required, and names its certificate
+          ansible.builtin.import_tasks: tasks/postgres-tls-assert.yml
+
         - name: Render this play's .env keys
           # F-471 -- this task renders POSTGRES_SUPERUSER_PASSWORD,
-          # SIGNAL_FEDERATION_TOKEN and CLOUDFLARE_DNS_API_TOKEN inline.
-          # Without no_log, `--diff` and high verbosity print all three.
+          # SIGNAL_FEDERATION_TOKEN and CLOUDFLARE_DNS_API_TOKEN (or, on an
+          # Azure DNS site, TRAEFIK_ACME_AZURE_CLIENT_SECRET) inline.
+          # Without no_log, `--diff` and high verbosity print them.
           no_log: true
           ansible.builtin.set_fact:
             _mgmt_env_rendered: |
@@ -447,6 +506,12 @@
               {# on an empty PGDATA.                                             #}
               {% if postgres_initdb_encoding is defined and postgres_initdb_encoding %}
               POSTGRES_INITDB_ARGS="--locale=C --encoding={{ postgres_initdb_encoding }}"
+              {% endif %}
+              {# ADR 1296: a host born with admin_stores_shared_database makes #}
+              {# goat_admin and none of the admin stores' own databases       #}
+              {# (ops/postgres/spock/init/01b-admin-store-databases.sh).       #}
+              {% if admin_stores_shared_database | default(false) | bool %}
+              GOAT_ADMIN_STORES_SHARED=true
               {% endif %}
               {# F-102 closure — SITE_FQDN feeds docker-compose.yml's          #}
               {# `extra_hosts: ["oauth2.${SITE_FQDN}:host-gateway", ...]`     #}
@@ -573,6 +638,16 @@
               {% if _pg_args | length > 0 %}
               POSTGRES_A_MEMORY_ARGS={{ _pg_args }}
               {% endif %}
+              {# postgres-a's TLS: off, on or required; empty is off. Always   #}
+              {# rendered, so unsetting postgres_tls turns TLS off again.      #}
+              {# tasks/mgmt-host-ceilings-env.yml writes the same key.         #}
+              GOAT_PG_TLS={{ postgres_tls | default('', true) }}
+              {# The host directory postgres-a and its helper mount as /svid; #}
+              {# tasks/postgres-a-tls.yml writes and watches the same one.     #}
+              POSTGRES_A_SVID_DIR={{ postgres_tls_svid_dir | default('/opt/docker-data/postgres-a-svid', true) }}
+              {% if postgres_a_spiffe_helper_image | default(fabric_health_spiffe_helper_image | default(''), true) | length > 0 %}
+              POSTGRES_A_SPIFFE_HELPER_IMAGE={{ postgres_a_spiffe_helper_image | default(fabric_health_spiffe_helper_image, true) }}
+              {% endif %}
               {# Every other container memory limit and reservation of the mgmt-host #}
               {# compose files. Unset -> the compose file's default, today's value. #}
               {# The same list is in tasks/mgmt-host-ceilings-env.yml;              #}
@@ -593,6 +668,8 @@
                    ['SELFSERVICE_UI_MEMORY_RESERVATION', 'mgmt_selfservice_ui_memory_reservation'],
                    ['ADMIT_AUDIT_MEMORY', 'mgmt_admit_audit_memory'],
                    ['ADMIT_AUDIT_MEMORY_RESERVATION', 'mgmt_admit_audit_memory_reservation'],
+                   ['ADMIT_AUDIT_SPIFFE_HELPER_MEMORY', 'mgmt_admit_audit_spiffe_helper_memory'],
+                   ['ADMIT_AUDIT_SPIFFE_HELPER_MEMORY_RESERVATION', 'mgmt_admit_audit_spiffe_helper_memory_reservation'],
                    ['DASHBOARD_ADMIN_MEMORY', 'mgmt_dashboard_admin_memory'],
                    ['OAUTH2_PROXY_DASHBOARD_ADMIN_MEMORY', 'mgmt_oauth2_proxy_dashboard_admin_memory'],
                    ['PROMETHEUS_MEMORY', 'mgmt_prometheus_memory'],
@@ -603,6 +680,10 @@
                    ['NODE_EXPORTER_MEMORY_RESERVATION', 'mgmt_node_exporter_memory_reservation'],
                    ['POSTGRES_EXPORTER_MEMORY', 'mgmt_postgres_exporter_memory'],
                    ['POSTGRES_EXPORTER_MEMORY_RESERVATION', 'mgmt_postgres_exporter_memory_reservation'],
+                   ['POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY', 'mgmt_postgres_exporter_spiffe_helper_memory'],
+                   ['POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION', 'mgmt_postgres_exporter_spiffe_helper_memory_reservation'],
+                   ['POSTGRES_A_SPIFFE_HELPER_MEMORY', 'mgmt_postgres_a_spiffe_helper_memory'],
+                   ['POSTGRES_A_SPIFFE_HELPER_MEMORY_RESERVATION', 'mgmt_postgres_a_spiffe_helper_memory_reservation'],
                  ] %}
               {% if lookup('vars', _v, default='') | string | length > 0 %}
               {{ _k }}={{ lookup('vars', _v) }}
@@ -643,9 +724,18 @@
               {# unchanged. COMPOSE_FILE is what makes a BARE `docker compose`   #}
               {# keep the overlay; an explicit -f set still overrides it, so     #}
               {# every scoped call in the roles behaves exactly as before.       #}
+              {# The DNS-01 credential follows traefik_acme_dns_provider, as in  #}
+              {# traefik-acme.yml: an azure site's Entra client secret, else the #}
+              {# Cloudflare token.                                                #}
               {% if _mgmt_acme_overlay.stat.exists %}
+              {% if (traefik_acme_dns_provider | default('cloudflare', true)) == 'azure' %}
+              TRAEFIK_ACME_AZURE_CLIENT_SECRET={{ traefik_acme_azure_client_secret }}
+              {% else %}
               CLOUDFLARE_DNS_API_TOKEN={{ cloudflare_api_token }}
-              COMPOSE_FILE=docker-compose.yml:docker-compose.acme.yml
+              {% endif %}
+              {% endif %}
+              {% if _mgmt_acme_overlay.stat.exists or _mgmt_lan_tls_overlay.stat.exists %}
+              COMPOSE_FILE=docker-compose.yml{{ ':docker-compose.acme.yml' if _mgmt_acme_overlay.stat.exists else '' }}{{ ':docker-compose.lan-tls.yml' if _mgmt_lan_tls_overlay.stat.exists else '' }}
               {% endif %}
 
         - name: Read the current .env
@@ -678,6 +768,11 @@
             mode: "0600"
             content: "{{ _mgmt_env_existing | dotenv_merge(_mgmt_env_rendered) }}"
 
+        # Before postgres-a is brought up below: on a host whose postgres_tls is
+        # on or required, the helper writes postgres-a's certificate first.
+        - name: postgres-a's server certificate (postgres_tls)
+          ansible.builtin.include_tasks: tasks/postgres-a-tls.yml
+
         - name: Render federation-proxy haproxy.cfg
           when: signal_federation_proxy_enabled | default(false) | bool
           block:
@@ -693,11 +788,26 @@
                 mode: "0644"
               register: _fedproxy_cfg_render
 
+        # A registry's network errors (mgmt_host_pull_network_errors) are tried
+        # again, a few times; any other error (an unknown manifest, a refused
+        # login, a compose file it cannot read) stops at the first try. The
+        # last error is docker compose's own, which names the image.
+        # files/pull-needed.py asks the registry only about images the host
+        # does not already hold by digest.
         - name: Pull images
-          ansible.builtin.command:
-            cmd: docker compose pull
+          ansible.builtin.script:
+            cmd: pull-needed.py compose
             chdir: "{{ compose_dir }}"
-          changed_when: true
+            executable: python3
+          register: _pull
+          retries: "{{ mgmt_host_pull_retries | default(4) }}"
+          delay: "{{ mgmt_host_pull_delay | default(15) }}"
+          until: >-
+            _pull.rc == 0 or not
+            (((_pull.stderr | default('')) ~ (_pull.stdout | default('')))
+             is search(mgmt_host_pull_network_errors, ignorecase=true))
+          failed_when: _pull.rc != 0
+          changed_when: "'pulled: 0' not in (_pull.stdout | default(''))"
 
         # F-312 / F-471: this one legitimately brings up
         # the WHOLE stack, so it cannot be service-scoped. Every compose file the
@@ -712,6 +822,52 @@
         # files here does not depend on .env at all.
         #
         # The stat this reads is registered before the .env render, above.
+        # management-a fetches its OIDCConfigEndpoint's discovery document at
+        # start and exits when it cannot. A site whose management.json names its
+        # own Hydra (http://hydra:4444/...) brings this stack up before Ory
+        # (standup phase 5, join-node pass 1, then ory-deploy.yml), so a
+        # management-a started here would restart in a loop and not migrate its
+        # schema until Hydra answered. While that Hydra does not answer and
+        # management-a is not running, the stack comes up with management-a
+        # created and not started; ory-deploy.yml starts it once the discovery
+        # document answers. A management-a that already runs is brought up as
+        # before: a converge never stops it.
+        - name: Read whether management-a's own issuer answers
+          ansible.builtin.uri:
+            url: "http://127.0.0.1:{{ hydra_public_host_port | default(4444) }}/.well-known/openid-configuration"
+            status_code: 200
+            timeout: 5
+          register: _mgmt_issuer_probe
+          failed_when: false
+          when:
+            - (auth_oidc_config_endpoint | default('')) is search('^http://hydra:')
+            - not ansible_check_mode
+
+        - name: Read whether management-a is running
+          ansible.builtin.command:
+            cmd: docker inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' management-a
+          register: _mgmt_management_running
+          changed_when: false
+          failed_when: false
+          when: not ansible_check_mode
+
+        - name: Decide whether management-a waits for its issuer
+          ansible.builtin.set_fact:
+            _mgmt_wait_for_issuer: >-
+              {{ (auth_oidc_config_endpoint | default('')) is search('^http://hydra:')
+                 and (router_role | default('A') | upper) == 'A'
+                 and not ansible_check_mode
+                 and (_mgmt_issuer_probe.status | default(-1)) != 200
+                 and (_mgmt_management_running.stdout | default('') | trim) != 'true' }}
+
+        - name: Say that management-a waits for its issuer
+          ansible.builtin.debug:
+            msg: >-
+              management-a is created and not started: its issuer
+              ({{ auth_oidc_config_endpoint }}) does not answer yet.
+              ory-deploy.yml starts it once Hydra's discovery document answers.
+          when: _mgmt_wait_for_issuer | bool
+
         - name: Bring up stack
           ansible.builtin.command:
             cmd: >-
@@ -719,16 +875,37 @@
               -f docker-compose.yml
               {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
               {% if _mgmt_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
+              {% if _mgmt_lan_tls_overlay.stat.exists %}-f docker-compose.lan-tls.yml{% endif %}
               up -d
+              {% if _mgmt_wait_for_issuer | bool %}--scale management-a=0{% endif %}
             chdir: "{{ compose_dir }}"
+          changed_when: true
+
+        # Created from the same files, so ory-deploy.yml starts it with `docker
+        # start` and needs no compose file list. mgmt-host-compose-watch revives
+        # exited services only, never a created one.
+        - name: Create management-a, not started, while its issuer does not answer
+          ansible.builtin.command:
+            cmd: >-
+              docker compose
+              -f docker-compose.yml
+              {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
+              {% if _mgmt_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
+              {% if _mgmt_lan_tls_overlay.stat.exists %}-f docker-compose.lan-tls.yml{% endif %}
+              create management-a
+            chdir: "{{ compose_dir }}"
+          when: _mgmt_wait_for_issuer | bool
           changed_when: true
 
         # compose recreates management-a when its definition changes, not when a
         # mounted file does; a new or changed CA file needs the process restarted.
+        # A management-a left created starts later with these files in place.
         - name: Restart management-a after its trusted CA files changed
           ansible.builtin.command:
             cmd: docker restart management-a
-          when: _mgmt_trust_certs is changed
+          when:
+            - _mgmt_trust_certs is changed
+            - not (_mgmt_wait_for_issuer | bool)
           changed_when: true
 
         # =====================================================================
@@ -822,6 +999,13 @@
           delay: 2
           until: pg_ready.rc == 0
           changed_when: false
+
+        # goat's blocks in postgres-a's pg_hba.conf and pg_ident.conf
+        # (the local block: postgres_a_hba_local_lines, postgres_a_ident_lines);
+        # blocks other tasks keep stay as they are; nothing on a host that sets
+        # neither and never did.
+        - name: postgres-a pg_hba and pg_ident blocks
+          ansible.builtin.include_tasks: tasks/postgres-a-hba.yml
 
         # F-044 preflight — assert postgres-a's `postgres` role password matches
         # the env-derived value. Forces a TCP connect (-h 127.0.0.1) so scram-sha-256
@@ -990,6 +1174,25 @@
         rollback_artifact_type: image
         rollback_ref: "{{ netbird_mgmt_image }}"
       when: netbird_mgmt_image | default('') | length > 0
+    # postgres-a runs in this stack too, so a standup (which runs this play, not
+    # postgres-spock-deploy.yml) brings up the pinned postgres-spock image and
+    # records it the same way. Later image moves go through
+    # postgres-spock-deploy.yml, which writes to the same ledger.
+    - role: rollback-ledger
+      vars:
+        rollback_component: postgres-spock
+        rollback_artifact_type: image
+        rollback_ref: "{{ postgres_spock_image }}"
+      when: postgres_spock_image | default('') | length > 0
+    # signal-a runs in this stack as well, so this play is signal-server's
+    # deploy (fleet-pins deploy_playbook) and its ledger row is the one the
+    # release ladder reads on the rung below.
+    - role: rollback-ledger
+      vars:
+        rollback_component: signal-server
+        rollback_artifact_type: image
+        rollback_ref: "{{ signal_server_image }}"
+      when: signal_server_image | default('') | length > 0
     - role: mgmt-host-bootstrap-wrapper
       tags: [bootstrap-wrapper]
 

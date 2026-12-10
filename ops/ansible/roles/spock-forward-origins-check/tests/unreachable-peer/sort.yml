@@ -1,0 +1,23 @@
+---
+# The role's sorting (tasks/sort.yml) given results as the read task registers
+# them: this host read with nothing set; site-b read, carrying unreachable:
+# false, with one subscription that has forward_origins set; site-c not read.
+# site-b must be read (its subscription refused, GB-351), never named as owed;
+# site-c must be named as owed.
+- name: "forward-origins sorting with a result that carries unreachable: false"
+  hosts: site-a
+  gather_facts: false
+  tasks:
+    - name: "results as the read task registers them"
+      ansible.builtin.set_fact:
+        spock_forward_origins_found: []
+        spock_forward_origins_read:
+          results:
+            - {item: site-a, stdout_lines: []}
+            - {item: site-b, unreachable: false, stdout_lines: ["goat\tsub_pg_b\t1\t{all}"]}
+            - {item: site-c, unreachable: true, msg: "timed out"}
+
+    - name: "the role's sorting"
+      ansible.builtin.include_role:
+        name: spock-forward-origins-check
+        tasks_from: sort.yml

@@ -59,7 +59,7 @@ class EdgeKeys(unittest.TestCase):
         )
         stand_in.chmod(0o755)
 
-    def play(self, install_certs=True, new_keys=False, cns=None, check=False, certs=None):
+    def play(self, install_certs=True, new_keys=False, cns=None, check=False, certs=None, partner="xab"):
         pb = self.d / "play.yml"
         result = self.d / "requests.json"
         if result.exists():
@@ -76,7 +76,7 @@ class EdgeKeys(unittest.TestCase):
             "        mode: '0600'\n"
         )
         extra = {
-            "_ze_keys_partner": "xab",
+            "_ze_keys_partner": partner,
             "_ze_keys_install": install_certs,
             "_ze_keys_new": new_keys,
             "_ze_keys_certs": certs or {},
@@ -147,6 +147,14 @@ class EdgeKeys(unittest.TestCase):
         self.assertIn("goat_zenoh_edge_install_certs", r.stdout + r.stderr)
         self.assertFalse(self.key("peering-outward").exists())
         self.assertFalse(self.log.exists() and "umask" in self.log.read_text())
+
+    def test_no_key_is_made_for_an_unnamed_partner(self):
+        # The directory and its .peering file name the partner; an empty one would put the
+        # keys where phase 12 never reads them.
+        r, _ = self.play(partner="")
+        self.assertNotEqual(r.returncode, 0, r.stdout)
+        self.assertIn("goat_zenoh_edge_partner_id", r.stdout + r.stderr)
+        self.assertFalse(self.key("peering-outward").exists())
 
     def place_key(self, leaf):
         self.tls.mkdir(parents=True, exist_ok=True)

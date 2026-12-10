@@ -52,6 +52,21 @@ postgres_container_name: "postgres-a"
 # archive_mode. See design §4.1.
 pgbackrest_archive_mode: "on"
 
+# archive_timeout closes a part-filled WAL segment so it can be archived; each
+# close advances the WAL position to the next 16 MB boundary, and
+# max_slot_wal_keep_size counts WAL position. While every Spock subscriber keeps
+# up, the short value keeps backups fresh at no cost. Once a subscriber falls
+# wal_retention_governor_degrade_segments behind, the governor switches to the
+# long value so the cap lasts for the absent peer, and back once every
+# subscriber is within wal_retention_governor_recover_segments. Replication to
+# connected peers streams per commit and does not depend on either value.
+postgres_archive_timeout_connected: "1min"
+postgres_archive_timeout_degraded: "15min"
+wal_retention_governor_enabled: true
+wal_retention_governor_interval: "1min"
+wal_retention_governor_degrade_segments: 15   # 15 one-minute segments unsynced
+wal_retention_governor_recover_segments: 2
+
 # RPM spec for the in-container install. pgedge base is RHEL/UBI; pgbackrest
 # comes from the PGDG repo. Version wildcard pulls whatever's current —
 # pin in a future iteration once we've run through one upgrade cycle.

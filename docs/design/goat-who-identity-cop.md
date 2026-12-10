@@ -17,11 +17,10 @@ subscription), never faked. Pure consumer + read-only portal queries —
 it reserves nothing, enforces nothing, mints nothing.
 ([ADR 1047](../adr/1047-goat-who-identity-cop.md))
 
-> **The bar (the operator's framing).** *"`who` is a quick view and
-> drill-downable tool to see who has active permissions, what they are, and what
-> they are being used for … able to look across permission levels of NetBird →
-> Ory → SPIRE/SPIFFE → Zenoh and see role/permissions and last activity across
-> them for any given entity."* The 0.4.9 rework (below) makes the roster deliver
+> **The bar.** `who` is a quick, drill-down view of who holds active permissions,
+> what they are and what they are used for, across the permission levels of NetBird →
+> Ory → SPIRE/SPIFFE → Zenoh, with the role, permissions and last activity of any
+> entity across them. The 0.4.9 rework (below) makes the roster deliver
 > this: permissions are real and **instant** for the whole fleet (the W/R `0/0`
 > bug and the per-row fetch bottleneck are fixed), the `STATE` column carries a
 > **meaningful cross-layer status** instead of a uniform "active," and the

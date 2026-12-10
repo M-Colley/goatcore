@@ -24,8 +24,8 @@ icam_mtls_proxy_pki_dir: /opt/mgmt-host/pki
 icam_mtls_proxy_verify_depth: 3
 
 icam_mtls_proxy_compose_dir: /opt/mgmt-host/icam-mtls-proxy
-icam_mtls_proxy_nginx_image: "nginx:1.27-alpine"   # ships ngx_http_js_module (njs) for SAN parsing
-icam_mtls_proxy_dex_ref: "ghcr.io/dexidp/dex:v2.41.1"
+icam_mtls_proxy_nginx_image: "nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"   # ships ngx_http_js_module (njs) for SAN parsing
+icam_mtls_proxy_dex_ref: "ghcr.io/dexidp/dex:v2.41.1@sha256:bc7cfce7c17f52864e2bb2a4dc1d2f86a41e3019f6d42e81d92a301fad0c8a1d"
 icam_mtls_proxy_https_port: 8543           # mesh-only bind; card mTLS ingress
 icam_mtls_proxy_bind_ip: 127.0.0.1         # a real goatnet binds its mgmt host's mesh address (mesh_ip_a)
 

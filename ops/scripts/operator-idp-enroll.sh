@@ -38,7 +38,7 @@ KRATOS_ADMIN_PORT="${KRATOS_ADMIN_PORT:-4436}"
 KRATOS_ADMIN="http://${KRATOS_ADMIN_HOST}:${KRATOS_ADMIN_PORT}"
 
 # Allowed group strings — must match the enum in
-# operator-idp-kratos/templates/identity-schema.json.j2. Drift here =
+# ops/operators/schema/operator-manifest.schema.json (ory_idp.groups.items.enum). Drift here =
 # silent rejection by Kratos schema validation.
 ALLOWED_GROUPS=(
   obs-admin

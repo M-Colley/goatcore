@@ -161,6 +161,10 @@ var (
 	ErrCarriageReactivatedTwice = errors.New("this archived rule has already been reactivated")
 )
 
+// carriagePodSelect reads a pod with what this site saw of its visits.
+const carriagePodSelect = `SELECT p.*, v.last_pulled_at, v.last_pulled_generation, v.last_ledger_at
+  FROM carriage_pods p LEFT JOIN carriage_pod_visits v ON v.pod_slot = p.pod_slot`
+
 // CarriagePod is one registered pod.
 type CarriagePod struct {
 	PodSlot        string `db:"pod_slot"        json:"pod_slot"`
@@ -172,8 +176,9 @@ type CarriagePod struct {
 	CreatedBy      string `db:"created_by"      json:"created_by"`
 	CreatedAt      int64  `db:"created_at"      json:"created_at"`
 	UpdatedAt      int64  `db:"updated_at"      json:"updated_at"`
-	// What the portal last saw of the pod (migration 4): the generation it
-	// last served the pod and when, and when the pod last posted its ledger.
+	// What this site last saw of the pod (migration 4; from migration 23 in
+	// carriage_pod_visits, this site's own): the generation it last served
+	// the pod and when, and when the pod last posted its ledger.
 	LastPulledAt         *int64 `db:"last_pulled_at"         json:"last_pulled_at,omitempty"`
 	LastPulledGeneration *int64 `db:"last_pulled_generation" json:"last_pulled_generation,omitempty"`
 	LastLedgerAt         *int64 `db:"last_ledger_at"         json:"last_ledger_at,omitempty"`
@@ -216,6 +221,10 @@ type CarriageRule struct {
 	Origin          string  `db:"origin"           json:"origin"`
 	CreatedAt       int64   `db:"created_at"       json:"created_at"`
 	UpdatedAt       int64   `db:"updated_at"       json:"updated_at"`
+	// OwnerSite is the site that made the rule, where it is accepted and
+	// extended (schema version 16); empty for a rule from before it, which is
+	// the hub's.
+	OwnerSite string `db:"owner_site" json:"owner_site,omitempty"`
 }
 
 // KeylessSource is a source enrolled without a key (§7.3).
@@ -330,7 +339,7 @@ func (r *Registry) RegisterCarriagePod(ctx context.Context, podSlot, org string,
 		if _, err := tx.ExecContext(ctx,
 			`INSERT INTO carriage_pods (pod_slot, org, local_authority, created_by, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $5)`,
 			podSlot, org, string(la), actor, now); err != nil {
-			return nil, nil, fmt.Errorf("register pod: %w", err)
+			return nil, nil, mapSiteError(err) // refused away from the slot's owner (schema version 23)
 		}
 	case err != nil:
 		return nil, nil, fmt.Errorf("register pod: %w", err)
@@ -339,14 +348,14 @@ func (r *Registry) RegisterCarriagePod(ctx context.Context, podSlot, org string,
 	default:
 		if _, err := tx.ExecContext(ctx,
 			`UPDATE carriage_pods SET local_authority = $1, updated_at = $2 WHERE pod_slot = $3`, string(la), now, podSlot); err != nil {
-			return nil, nil, fmt.Errorf("register pod: %w", err)
+			return nil, nil, mapSiteError(err) // refused away from the pod's owner (schema version 23)
 		}
 	}
 
 	var rule *CarriageRule
 	var rules []CarriageRule
 	if err := tx.SelectContext(ctx, &rules,
-		`SELECT * FROM carriage_rules WHERE kind = 'org' AND source_org = $1 ORDER BY created_at DESC, id`, org); err != nil {
+		`SELECT * FROM carriage_rules_effective WHERE kind = 'org' AND source_org = $1 ORDER BY created_at DESC, id`, org); err != nil {
 		return nil, nil, fmt.Errorf("register pod: org rule: %w", err)
 	}
 	for i := range rules {
@@ -367,7 +376,7 @@ func (r *Registry) RegisterCarriagePod(ctx context.Context, podSlot, org string,
 			return nil, nil, fmt.Errorf("register pod: create org rule: %w", err)
 		}
 		rule = &CarriageRule{}
-		if err := tx.GetContext(ctx, rule, `SELECT * FROM carriage_rules WHERE id = $1`, id); err != nil {
+		if err := tx.GetContext(ctx, rule, `SELECT * FROM carriage_rules_effective WHERE id = $1`, id); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -381,7 +390,7 @@ func (r *Registry) RegisterCarriagePod(ctx context.Context, podSlot, org string,
 // CarriagePod returns one pod, or ErrNotFound.
 func (r *Registry) CarriagePod(ctx context.Context, podSlot string) (*CarriagePod, error) {
 	var p CarriagePod
-	err := r.reader().GetContext(ctx, &p, `SELECT * FROM carriage_pods WHERE pod_slot = $1`, podSlot)
+	err := r.reader().GetContext(ctx, &p, carriagePodSelect+` WHERE p.pod_slot = $1`, podSlot)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -394,7 +403,7 @@ func (r *Registry) CarriagePod(ctx context.Context, podSlot string) (*CarriagePo
 // CarriagePods lists every registered pod.
 func (r *Registry) CarriagePods(ctx context.Context) ([]CarriagePod, error) {
 	out := []CarriagePod{}
-	if err := r.reader().SelectContext(ctx, &out, `SELECT * FROM carriage_pods ORDER BY org, pod_slot`); err != nil {
+	if err := r.reader().SelectContext(ctx, &out, carriagePodSelect+` ORDER BY p.org, p.pod_slot`); err != nil {
 		return nil, fmt.Errorf("carriage pods: %w", err)
 	}
 	return out, nil
@@ -461,7 +470,7 @@ func (r *Registry) CreateCarriageRule(ctx context.Context, n NewCarriageRule, li
 // CarriageRule returns one rule, or ErrNotFound.
 func (r *Registry) CarriageRule(ctx context.Context, id string) (*CarriageRule, error) {
 	var c CarriageRule
-	err := r.reader().GetContext(ctx, &c, `SELECT * FROM carriage_rules WHERE id = $1`, id)
+	err := r.reader().GetContext(ctx, &c, `SELECT * FROM carriage_rules_effective WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -485,7 +494,7 @@ func (r *Registry) ListCarriageRules(ctx context.Context, f CarriageRuleFilter) 
 	if _, err := r.ArchiveExpiredCarriageRules(ctx); err != nil {
 		return nil, err
 	}
-	q := `SELECT * FROM carriage_rules`
+	q := `SELECT * FROM carriage_rules_effective`
 	var where []string
 	var args []any
 	if f.State != "" {
@@ -518,17 +527,17 @@ func (r *Registry) ListCarriageRules(ctx context.Context, f CarriageRuleFilter) 
 	return out, nil
 }
 
-// ArchiveExpiredCarriageRules archives every active or proposed rule whose end
-// date has passed. Never deletes. Returns how many it archived.
+// ArchiveExpiredCarriageRules archives every rule revoked in the ledger and
+// every active or proposed rule whose end date has passed, at any site: the
+// archive of a revoked rule writes the time and actor of its first revocation,
+// and of an expired rule its end date, so two sites that archive one rule
+// write the same row (schema version 16, portal_archive_carriage_rules). Never
+// deletes. Returns how many it archived.
 func (r *Registry) ArchiveExpiredCarriageRules(ctx context.Context) (int64, error) {
-	now := CarriageClock().Unix()
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE carriage_rules SET state = 'archived', archived_at = until, archive_reason = 'expired', archived_by = 'expiry', updated_at = $1
-		  WHERE state <> 'archived' AND until IS NOT NULL AND until <= $1`, now)
-	if err != nil {
-		return 0, fmt.Errorf("archive expired carriage rules: %w", err)
+	var n int64
+	if err := r.db.GetContext(ctx, &n, `SELECT portal_archive_carriage_rules($1)`, CarriageClock().Unix()); err != nil {
+		return 0, fmt.Errorf("archive expired carriage rules: %w", mapSiteError(err))
 	}
-	n, _ := res.RowsAffected()
 	return n, nil
 }
 
@@ -541,7 +550,7 @@ func (r *Registry) AcceptCarriageRule(ctx context.Context, id, by string) (*Carr
 		`UPDATE carriage_rules SET state = 'active', accepted_by = $1, updated_at = $2 WHERE id = $3 AND state = 'proposed'`,
 		by, CarriageClock().Unix(), id)
 	if err != nil {
-		return nil, fmt.Errorf("accept carriage rule: %w", err)
+		return nil, fmt.Errorf("accept carriage rule: %w", mapSiteError(err))
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		if _, err := r.CarriageRule(ctx, id); err != nil {
@@ -576,28 +585,31 @@ func (r *Registry) ExtendCarriageRule(ctx context.Context, id string, until int6
 	}
 	if _, err := r.db.ExecContext(ctx,
 		`UPDATE carriage_rules SET until = $1, updated_at = $2 WHERE id = $3 AND state <> 'archived'`, until, now, id); err != nil {
-		return nil, fmt.Errorf("extend carriage rule: %w", err)
+		return nil, fmt.Errorf("extend carriage rule: %w", mapSiteError(err))
 	}
 	return r.CarriageRule(ctx, id)
 }
 
-// RevokeCarriageRule archives a rule at once, as revoked.
+// RevokeCarriageRule revokes a rule at once, at any site: a goat_revocations
+// row of kind portal.carriage_rule (schema version 16), which every read of
+// the rule takes as archived, as revoked, and the archive that follows from
+// it. A revoke made at two sites is two ledger rows and one revoked rule.
 func (r *Registry) RevokeCarriageRule(ctx context.Context, id, by string) (*CarriageRule, error) {
 	if _, err := r.ArchiveExpiredCarriageRules(ctx); err != nil {
 		return nil, err
 	}
-	now := CarriageClock().Unix()
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE carriage_rules SET state = 'archived', archived_at = $1, archive_reason = 'revoked', archived_by = $2, updated_at = $1
-		  WHERE id = $3 AND state <> 'archived'`, now, by, id)
+	c, err := r.CarriageRule(ctx, id)
 	if err != nil {
+		return nil, err
+	}
+	if c.State == CarriageArchived {
+		return nil, ErrCarriageNotActive
+	}
+	if _, err := r.db.ExecContext(ctx, `SELECT goat_revoke('portal.carriage_rule', $1, $2)`, id, by); err != nil {
 		return nil, fmt.Errorf("revoke carriage rule: %w", err)
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := r.CarriageRule(ctx, id); err != nil {
-			return nil, err
-		}
-		return nil, ErrCarriageNotActive
+	if _, err := r.ArchiveExpiredCarriageRules(ctx); err != nil {
+		return nil, err
 	}
 	return r.CarriageRule(ctx, id)
 }
@@ -617,7 +629,7 @@ func (r *Registry) ReactivateCarriageRule(ctx context.Context, id string, until 
 	}
 	defer func() { _ = tx.Rollback() }()
 	var c CarriageRule
-	err = tx.GetContext(ctx, &c, `SELECT * FROM carriage_rules WHERE id = $1`, id)
+	err = tx.GetContext(ctx, &c, `SELECT * FROM carriage_rules_effective WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -662,7 +674,7 @@ func (r *Registry) ReactivateCarriageRule(ctx context.Context, id string, until 
 	} else {
 		var live int
 		if err := tx.GetContext(ctx, &live,
-			`SELECT COUNT(*) FROM carriage_rules WHERE kind = 'org' AND source_org = $1 AND state <> 'archived'`, c.SourceOrg); err != nil {
+			`SELECT COUNT(*) FROM carriage_rules_effective WHERE kind = 'org' AND source_org = $1 AND state <> 'archived'`, c.SourceOrg); err != nil {
 			return nil, err
 		}
 		if live > 0 {
@@ -686,22 +698,31 @@ func (r *Registry) ReactivateCarriageRule(ctx context.Context, id string, until 
 	return r.CarriageRule(ctx, nid)
 }
 
-// SetCarriageOptOut records or removes a source's opt-out from the org rule.
+// SetCarriageOptOut records a source's opt-out from the org rule, or its
+// opting back in. Opting back in sets opted_in_at on the row instead of
+// deleting it, so an opt-out and an opt-in made at two sites resolve on one
+// row; either is made only at the site that owns the source slot (schema
+// version 16; ErrNotOwnerSite elsewhere).
 func (r *Registry) SetCarriageOptOut(ctx context.Context, sourceSlot string, optOut bool, by string) error {
+	var err error
 	if optOut {
-		_, err := r.db.ExecContext(ctx,
+		_, err = r.db.ExecContext(ctx,
 			`INSERT INTO carriage_opt_outs (source_slot, opted_out_by, opted_out_at) VALUES ($1, $2, $3)
-			 ON CONFLICT (source_slot) DO NOTHING`, sourceSlot, by, CarriageClock().Unix())
-		return err
+			 ON CONFLICT (source_slot) DO UPDATE SET opted_out_by = EXCLUDED.opted_out_by, opted_out_at = EXCLUDED.opted_out_at,
+			        opted_in_at = NULL, opted_in_by = NULL
+			  WHERE carriage_opt_outs.opted_in_at IS NOT NULL`, sourceSlot, by, CarriageClock().Unix())
+	} else {
+		_, err = r.db.ExecContext(ctx,
+			`UPDATE carriage_opt_outs SET opted_in_at = $2, opted_in_by = $3 WHERE source_slot = $1 AND opted_in_at IS NULL`,
+			sourceSlot, CarriageClock().Unix(), by)
 	}
-	_, err := r.db.ExecContext(ctx, `DELETE FROM carriage_opt_outs WHERE source_slot = $1`, sourceSlot)
-	return err
+	return mapSiteError(err)
 }
 
 // CarriageOptOuts returns the set of sources that opted out of the org rule.
 func (r *Registry) CarriageOptOuts(ctx context.Context) (map[string]bool, error) {
 	var slots []string
-	if err := r.reader().SelectContext(ctx, &slots, `SELECT source_slot FROM carriage_opt_outs`); err != nil {
+	if err := r.reader().SelectContext(ctx, &slots, `SELECT source_slot FROM carriage_opt_outs WHERE opted_in_at IS NULL`); err != nil {
 		return nil, fmt.Errorf("carriage opt-outs: %w", err)
 	}
 	out := make(map[string]bool, len(slots))
@@ -763,8 +784,9 @@ func (r *Registry) LiveCarriageSlots(ctx context.Context) ([]CarriageSlot, error
 
 // IssueCarriageGeneration records the generation number for a pod's rendered
 // content. When contentHash equals the stored hash nothing changes and the
-// stored number and issue time come back; otherwise the number goes up by one
-// and the issue time is now. Monotonic per pod.
+// stored number and issue time come back, at any site; otherwise the number
+// goes up by one and the issue time is now, only at the site that owns the
+// pod (ErrNotOwnerSite elsewhere, schema version 23). Monotonic per pod.
 func (r *Registry) IssueCarriageGeneration(ctx context.Context, podSlot, contentHash string) (gen int64, issuedAt int64, err error) {
 	tx, err := r.beginLocked(ctx)
 	if err != nil {
@@ -790,7 +812,7 @@ func (r *Registry) IssueCarriageGeneration(ctx context.Context, podSlot, content
 	if _, err := tx.ExecContext(ctx,
 		`UPDATE carriage_pods SET generation = $1, content_hash = $2, issued_at = $3, updated_at = $3 WHERE pod_slot = $4`,
 		gen, contentHash, now, podSlot); err != nil {
-		return 0, 0, fmt.Errorf("issue generation: %w", err)
+		return 0, 0, mapSiteError(err)
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, 0, fmt.Errorf("issue generation: commit: %w", err)
@@ -801,7 +823,8 @@ func (r *Registry) IssueCarriageGeneration(ctx context.Context, podSlot, content
 // RecordCarriagePull notes that pod was served generation gen now.
 func (r *Registry) RecordCarriagePull(ctx context.Context, podSlot string, gen int64) error {
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE carriage_pods SET last_pulled_at = $1, last_pulled_generation = $2 WHERE pod_slot = $3`,
+		`INSERT INTO carriage_pod_visits (pod_slot, last_pulled_at, last_pulled_generation) VALUES ($3, $1, $2)
+		 ON CONFLICT (pod_slot) DO UPDATE SET last_pulled_at = EXCLUDED.last_pulled_at, last_pulled_generation = EXCLUDED.last_pulled_generation`,
 		CarriageClock().Unix(), gen, podSlot)
 	if err != nil {
 		return fmt.Errorf("record carriage pull: %w", err)
@@ -811,7 +834,9 @@ func (r *Registry) RecordCarriagePull(ctx context.Context, podSlot string, gen i
 
 // RecordCarriageLedger notes that pod posted its ledger now.
 func (r *Registry) RecordCarriageLedger(ctx context.Context, podSlot string) error {
-	_, err := r.db.ExecContext(ctx, `UPDATE carriage_pods SET last_ledger_at = $1 WHERE pod_slot = $2`, CarriageClock().Unix(), podSlot)
+	_, err := r.db.ExecContext(ctx,
+		`INSERT INTO carriage_pod_visits (pod_slot, last_ledger_at) VALUES ($2, $1)
+		 ON CONFLICT (pod_slot) DO UPDATE SET last_ledger_at = EXCLUDED.last_ledger_at`, CarriageClock().Unix(), podSlot)
 	if err != nil {
 		return fmt.Errorf("record carriage ledger: %w", err)
 	}
@@ -825,7 +850,7 @@ func (r *Registry) PendingLocalRuleCounts(ctx context.Context) (map[string]int64
 		N   int64  `db:"n"`
 	}
 	if err := r.reader().SelectContext(ctx, &rows,
-		`SELECT pod_slot, COUNT(*) AS n FROM carriage_local_rules WHERE state = 'pending' GROUP BY pod_slot`); err != nil {
+		`SELECT pod_slot, COUNT(*) AS n FROM carriage_local_rules_effective WHERE state = 'pending' GROUP BY pod_slot`); err != nil {
 		return nil, fmt.Errorf("pending local rules: %w", err)
 	}
 	out := make(map[string]int64, len(rows))
@@ -852,9 +877,12 @@ type NewLocalRule struct {
 	StateNote         string
 }
 
-// RecordLocalRule stores a ledger entry. The same entry at the same seq is a
-// duplicate (returned with dup=true, nothing written); a different entry at a
-// seq already on file is ErrCarriageLedgerConflict.
+// RecordLocalRule stores a ledger entry under the id derived from its pod and
+// seq (schema version 20), so a line sent to two sites is one row. The same
+// entry at the same seq is a duplicate (returned with dup=true, nothing
+// written); a different entry at a seq already on file is
+// ErrCarriageLedgerConflict. A line recorded lapsed gets its decision here, at
+// the site it arrived at.
 func (r *Registry) RecordLocalRule(ctx context.Context, n NewLocalRule) (lr *LocalRule, dup bool, err error) {
 	tx, err := r.beginLocked(ctx)
 	if err != nil {
@@ -862,7 +890,7 @@ func (r *Registry) RecordLocalRule(ctx context.Context, n NewLocalRule) (lr *Loc
 	}
 	defer func() { _ = tx.Rollback() }()
 	var have LocalRule
-	err = tx.GetContext(ctx, &have, `SELECT * FROM carriage_local_rules WHERE pod_slot = $1 AND seq = $2`, n.PodSlot, n.Seq)
+	err = tx.GetContext(ctx, &have, `SELECT * FROM carriage_local_rules_effective WHERE pod_slot = $1 AND seq = $2`, n.PodSlot, n.Seq)
 	if err == nil {
 		if have.Entry == n.Entry {
 			return &have, true, nil
@@ -872,22 +900,30 @@ func (r *Registry) RecordLocalRule(ctx context.Context, n NewLocalRule) (lr *Loc
 	if !errors.Is(err, sqlErrNoRows()) {
 		return nil, false, fmt.Errorf("record local rule: %w", err)
 	}
-	id, err := newCarriageID("lr_")
-	if err != nil {
-		return nil, false, err
-	}
 	now := CarriageClock().Unix()
-	var decidedAt any
-	var decidedBy any
-	if n.State == LocalLapsed {
-		decidedAt, decidedBy = now, "portal"
-	}
-	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO carriage_local_rules (id, pod_slot, seq, entry, action, pod_rule_id, source_slot, until, reason, authority_identity, authority_cn, entry_ts, state, state_note, received_at, decided_at, decided_by)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)`,
-		id, n.PodSlot, n.Seq, n.Entry, n.Action, n.PodRuleID, n.SourceSlot, n.Until, n.Reason, n.AuthorityIdentity, n.AuthorityCN,
-		n.EntryTS, n.State, n.StateNote, now, decidedAt, decidedBy); err != nil {
+	var id string
+	if err := tx.GetContext(ctx, &id,
+		`INSERT INTO carriage_local_rules (pod_slot, seq, entry, action, pod_rule_id, source_slot, until, reason, authority_identity, authority_cn, entry_ts, received_at, arrival_note)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13) RETURNING id`,
+		n.PodSlot, n.Seq, n.Entry, n.Action, n.PodRuleID, n.SourceSlot, n.Until, n.Reason, n.AuthorityIdentity, n.AuthorityCN,
+		n.EntryTS, now, arrivalNote(n)); err != nil {
 		return nil, false, fmt.Errorf("record local rule: %w", err)
+	}
+	// A lapse on arrival is a decision, made only at the site that owns the
+	// pod's slot (schema version 20). Elsewhere the line stays pending, with the
+	// reason in arrival_note, until the owner decides.
+	here := false
+	if n.State == LocalLapsed {
+		if err := tx.GetContext(ctx, &here, `SELECT portal_local_rule_decided_here($1)`, id); err != nil {
+			return nil, false, fmt.Errorf("record local rule: owner: %w", err)
+		}
+	}
+	if here {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO carriage_local_rule_decisions (local_rule_id, state, note, decided_at, decided_by) VALUES ($1, $2, $3, $4, 'portal')`,
+			id, LocalLapsed, n.StateNote, now); err != nil {
+			return nil, false, fmt.Errorf("record local rule: lapse: %w", err)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return nil, false, fmt.Errorf("record local rule: commit: %w", err)
@@ -896,10 +932,18 @@ func (r *Registry) RecordLocalRule(ctx context.Context, n NewLocalRule) (lr *Loc
 	return got, false, err
 }
 
+// arrivalNote is the reason a line lapses on arrival, kept on the line.
+func arrivalNote(n NewLocalRule) string {
+	if n.State == LocalLapsed {
+		return n.StateNote
+	}
+	return ""
+}
+
 // LocalRule returns one local rule, or ErrNotFound.
 func (r *Registry) LocalRule(ctx context.Context, id string) (*LocalRule, error) {
 	var l LocalRule
-	err := r.reader().GetContext(ctx, &l, `SELECT * FROM carriage_local_rules WHERE id = $1`, id)
+	err := r.reader().GetContext(ctx, &l, `SELECT * FROM carriage_local_rules_effective WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -912,7 +956,7 @@ func (r *Registry) LocalRule(ctx context.Context, id string) (*LocalRule, error)
 // ListLocalRules returns local rules in a state ("" = all), optionally for
 // one pod, oldest first.
 func (r *Registry) ListLocalRules(ctx context.Context, state, podSlot string) ([]LocalRule, error) {
-	q := `SELECT * FROM carriage_local_rules`
+	q := `SELECT * FROM carriage_local_rules_effective`
 	var where []string
 	var args []any
 	if state != "" {
@@ -954,7 +998,7 @@ func (r *Registry) CreateCarriageExclusion(ctx context.Context, sourceSlot, podS
 	}
 	defer func() { _ = tx.Rollback() }()
 	var id string
-	err = tx.GetContext(ctx, &id, `SELECT id FROM carriage_rules WHERE kind = 'exclusion' AND state = 'active' AND source_slot = $1 AND pod_slot = $2`, sourceSlot, podSlot)
+	err = tx.GetContext(ctx, &id, `SELECT id FROM carriage_rules_effective WHERE kind = 'exclusion' AND state = 'active' AND source_slot = $1 AND pod_slot = $2`, sourceSlot, podSlot)
 	if errors.Is(err, sqlErrNoRows()) {
 		if id, err = newCarriageID("cr_"); err != nil {
 			return nil, err
@@ -975,23 +1019,29 @@ func (r *Registry) CreateCarriageExclusion(ctx context.Context, sourceSlot, podS
 	return r.CarriageRule(ctx, id)
 }
 
-// DecideLocalRule moves a pending local rule to ratified or lapsed.
+// RequireLocalRuleOwner refuses (ErrNotOwnerSite) a decision on a local rule
+// whose pod's slot another site owns, before the caller acts on it.
+func (r *Registry) RequireLocalRuleOwner(ctx context.Context, id string) error {
+	if _, err := r.db.ExecContext(ctx, `SELECT portal_require_local_rule_owner($1)`, id); err != nil {
+		return mapSiteError(err)
+	}
+	return nil
+}
+
+// DecideLocalRule ratifies a pending local rule or lets it lapse: one
+// insert-only decision, made at the site that owns the pod's slot
+// (ErrNotOwnerSite elsewhere).
 func (r *Registry) DecideLocalRule(ctx context.Context, id, state, note, by, ratifiedRuleID string) (*LocalRule, error) {
 	if state != LocalRatified && state != LocalLapsed {
 		return nil, invalid(fmt.Errorf("state %q is not ratified or lapsed", state))
 	}
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE carriage_local_rules SET state = $1, state_note = $2, decided_at = $3, decided_by = $4, ratified_rule_id = $5
-		  WHERE id = $6 AND state = 'pending'`,
-		state, note, CarriageClock().Unix(), by, strPtr(ratifiedRuleID), id)
-	if err != nil {
-		return nil, fmt.Errorf("decide local rule: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		if _, err := r.LocalRule(ctx, id); err != nil {
-			return nil, err
+	if _, err := r.db.ExecContext(ctx, `SELECT portal_decide_local_rule($1, $2, $3, $4, $5, $6)`,
+		id, state, note, by, ratifiedRuleID, CarriageClock().Unix()); err != nil {
+		err = mapSiteError(err)
+		if errors.Is(err, ErrAlreadyDone) {
+			return nil, ErrCarriageLocalNotPending
 		}
-		return nil, ErrCarriageLocalNotPending
+		return nil, fmt.Errorf("decide local rule: %w", err)
 	}
 	return r.LocalRule(ctx, id)
 }

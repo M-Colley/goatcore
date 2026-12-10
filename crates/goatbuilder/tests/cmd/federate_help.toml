@@ -43,9 +43,10 @@ Commands:
              is there, not uploaded by the party, or a route the directory's release does not serve.
              URL from --url or $FED_DIRECTORY_URL
   rotate     Replace one key of a running peering and run the command again from the first phase it
-             changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` (phases
-             2 to 14), or on an ipsec-fips peering `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11
-             to 14). The other keys are refused, each saying why
+             changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` or
+             `transport` (phases 2 to 14), `rotate <partner> signing --new-seed <file>` (phases 3 to
+             5, stopping at confirmation 1 with our new key to read aloud), or on an ipsec-fips
+             peering `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11 to 14). `ca` runs in stages
              (docs/design/federation-key-rotation.md)
   import     A two-driver peering's import of an edge result, as a hand-off object names it: checked
              against the edge driver's confirm code, placed under the working directory and
@@ -113,9 +114,9 @@ Options:
 
       --progress <PROGRESS>
           How progress reaches stderr: text for a person, or json, one event per line
-          (goatbuilder.progress/v1: run-start, step-start, step-running, step-finish, run-finish)
-          for a program, with the tools' output in the run's log only. Results stay on stdout either
-          way
+          (goatbuilder.progress/v1: run-start, graph, step-start, step-running, step-finish,
+          run-finish) for a program, with the tools' output in the run's log only. Results stay on
+          stdout either way
           
           [default: text]
           [possible values: text, json]
@@ -198,6 +199,11 @@ Options:
           checkout, and the sha256 the hand-off names. The run refuses a file that is not there or
           has another digest (GB-278)
 
+      --stop <STOP>
+          With --side edge at phase 11 or 13: the stop's own value, as the hand-off's command names
+          it. The edge's result carries it, and the controller imports only a result for the stop
+          that waits
+
       --plan <FILE>
           deploy: the plan to execute (default <work>/plan.json)
 
@@ -218,7 +224,9 @@ Options:
           Phase 5: the partner's verifying key, as read aloud on the call
 
       --partner-ca-fingerprint <SHA256>
-          Phase 5: the partner's CA fingerprint, as read aloud on the call
+          Phase 5: the partner's CA fingerprint, as read aloud on the call. Give it once per CA
+          their package names: its current CA and, on package v2 during a planned rotation, the next
+          CA it announces (ADR 1242)
 
       --agreement-digest <SHA256>
           Phase 6: the agreement digest, as compared with the partner

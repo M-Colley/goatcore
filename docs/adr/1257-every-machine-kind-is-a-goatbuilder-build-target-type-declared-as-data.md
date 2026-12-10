@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-11-26, operator: "let's do this and aim for the lower range", said in answer to accepting this ADR and fanning group J out now; proposed 2026-11-19); built in part (gate group J) |
+| Status | Accepted (2026-11-26, aiming for the lower range, with group J fanned out at once; proposed 2026-11-19); built in part (gate group J) |
 | Date | 2026-11-19 |
 | Deciders | operator |
 | Repo scope | goat core: `crates/goatbuilder`, `ops/goatbuilder/targets/`, `ops/goatbuilder/families/`, `ops/bootstrap/` |
@@ -22,31 +22,31 @@ The tool builds any machine from those files and checks the result, however the 
 
 ## Context
 
-The operator set this as 1.0 scope on 2026-11-19 and corrected the model through the evening, in these words, quoted as written. `[kit]` replaces the name of a private sensor-kit product line, `[service]` the name of a military service and `[a teammate]` a person's name; every other word is the operator's.
+This was set as 1.0 scope on 2026-11-19 and the model was refined the same evening. The requirements, numbered so that the decisions below can cite them. `[kit]` stands for a private sensor-kit product line and `[service]` for a military service.
 
-1. "we need a deployment plan that is able to holistically deploy our services on a machine from the baremetal up just like we can do for other things like host site machines for core and obs and break glass and network jump box, and pods and [kit] kids and boundary nodes for federation and simple boundary nodes, we need the ability to build goat-processing nodes. all of these actually need to be first class build target types in goatbuilder and they should be sequenced to be built and proven capabilities before the 1.0 release I think."
-2. "there might be a gap in that we manually install ubuntu and do luks encryption first, but we should really guide as much as possible without createing a negative abstraction constraint by forcing it to muuch to be on rails"
-3. "yeah and I think that goatbuilder should incoproate the rpi and [kit] buildout stuff as much as that is possible so that admins can really use one tool for all infra mangement, unless it's just stoo special and sprawled to reign into the cli"
-4. "let's be careful not to overdo it on the managment of os and such things though it's really hard to get that right with a cli, we can probably provide a golden path on known hardware and some generalization, but we need to maintain a supported generalized approach that relaies on a smart and driven human to understand intent and end state and work through gneral directions"
-5. "I'm not so concerned about the nuances of before or after the cutoff for every detail as long as it's roughly corectr and everythign relevant is properly sequenced"
-6. "the pis need certain attention to prep them and in the future we will use the smaller computer that onLogic produces instead of pis by the way. and the [kit] kid is what runs on a small computer or a pod or a boundary node" ... "or a break glass or a network jump box"
-7. ""small computer" is a family of platform type, not a target type. ... you also forgot octopod and firstbite"
-8. "the [service] approved hardware that is the mobile edge node call the TSI V3 (the regular size and the mini)" ... "one that we probably wont meddle with because it's such a pain in the ass but worth mentioning and putting in the structure now"
-9. "if we list aws ec2 we should probably list the other two counterparts for azure and gcp"
-10. "the karbon 801/802 and thor and orin all belong to a familly of platforms that are suitable for running core services and obs services"
-11. "I think [kit] kids just run integration componenets and nothing else"
-12. "i think the gateway would b e another thing that runs on a small computer"
-13. "for the pis pay attention to the pi script that [a teammate] has been honing even recently, I think we need that level of builder for any hardware that we use"
-14. (about a strictly linear build order) "you think that each one needs to build on the last? where is that coming from?"
-15. "not included but it should be acknowledged is the network gear the switches and routers that connecting things at local sites and connect them to transport" ... "jump box needs to be clarified that it's for network gear only"
-16. "break glass and network jump box are both small computers they just facilitate entery into othe rmachines"
-17. "boundary nodes and pods could be eithe rmsall omcputers or host class computers depednign on the load the need for resilience and ruggedization"
-18. "processing should probably be host class due to the load the need for resilience"
+1. A deployment plan deploys goat's services on a machine from bare metal up, as it already does for host-site machines: core, obs, break-glass, network jump box, pods, [kit] kids, boundary nodes for federation, simple boundary nodes, and goat-processing nodes. Each is a first-class goatbuilder build target type, sequenced to be built and proven before 1.0.
+2. Ubuntu and LUKS encryption are installed by hand first today. The tool guides as much of that as it can, without the negative constraint of forcing every step on rails.
+3. goatbuilder takes in the Raspberry Pi and [kit] build-out as far as possible, so that admins use one tool for all infrastructure management, unless a part is too special or sprawling for the command line.
+4. Operating-system management is not overdone. There is a golden path on known hardware, some generalization, and a supported general approach in which a capable person understands the intent and end state and works through general directions.
+5. The cut line before or after 1.0 need not be exact for every detail, as long as it is roughly right and everything relevant is sequenced.
+6. The Pis need preparation. A smaller computer from OnLogic replaces the Pis in future. A [kit] kid runs on a small computer, a pod, a boundary node, a break-glass machine or a network jump box.
+7. "Small computer" is a family of platform types, not a target type. octo-pod and first-bite are types too.
+8. The [service]'s approved mobile edge node, the TSI V3 in its regular and mini sizes, is named in the structure now, though the tool is unlikely to build it.
+9. Where AWS EC2 is listed, its Azure and GCP counterparts are listed too.
+10. The Karbon 801/802, Thor and Orin are one family of platforms suitable for core and obs services.
+11. A [kit] kid runs integration components and nothing else.
+12. The gateway is another thing that runs on a small computer.
+13. The Pi builder script already in use sets the level of builder needed for every kind of hardware goat uses.
+14. The build order is not strictly linear: a type need not build on the one before it.
+15. Network gear (the switches and routers that connect machines at a site and connect the site to its transport) is not included, and is acknowledged. The jump box is for network gear only.
+16. Break-glass and the network jump box are both small computers; each gives entry into other machines.
+17. Boundary nodes and pods may be small computers or host-class computers, depending on load and the need for resilience and ruggedization.
+18. Processing is host class, for its load and the need for resilience.
 
-Added on 22 and 23 November (`[...]` marks words left out):
+Added on 22 and 23 November:
 
-19. "we need to be able to build a passive fail open tab on a small computer (like a pi) with two nics."
-20. "we need to get goatbuilder to 1.0 and we need to enable it's ability to build all possible goat services including th enew ones that we built out this week [...]"
+19. goatbuilder builds a passive, fail-open network tap on a small computer (such as a Pi) with two network interfaces.
+20. goatbuilder reaches 1.0 able to build every goat service, including the ones built that week.
 
 What exists today is measured in the design document (§2). In short:
 
@@ -128,7 +128,7 @@ What exists today is measured in the design document (§2). In short:
     - **Small-computer lane:** the small-computer builder first; then break-glass, network-gear jump box, Billie node, octo-pod, vendor gateway, first-bite and network tap on it.
     - **Services lane:** the `release` artifact type and the services that need it, and the check that every deploy play is reached by a verb or listed; these wait for nothing. Overlay declarations and a type's services list wait for the foundation (Decisions 13 and 14).
 
-    Exact 1.0 cut lines are not decided item by item (statement 5). octo-pod is push-deployed like every other type; the pull converger comes after 1.0, as the operator decided on 15 November (gate group D).
+    Exact 1.0 cut lines are not decided item by item (statement 5). octo-pod is push-deployed like every other type; the pull converger comes after 1.0, as decided on 15 November (gate group D).
 
 11. **Network gear is outside goatbuilder, and acknowledged** (statement 15). Each site's switches and routers connect its machines to each other and the site to its transport. goatbuilder does not configure them, reaches them only through the network-gear jump box, and every machine it builds depends on them.
 
@@ -141,21 +141,21 @@ What exists today is measured in the design document (§2). In short:
 ### Open questions for the operator
 
 1. **How the sensor kit is installed.** The kit's original design installs one package on every edge machine and turns on only the relays for its sensors. Its current prototype composes a chosen set of relays per machine and starts only those whose sensor is discovered live on the local network. Its public sensor-neutral platform (release 0.3.0 in preparation, unsigned so far) installs a platform package and then one bundle per sensor and architecture, with `install`, `configure` and `activate` per machine. The recommendation is the public platform's model: it is the one with a per-machine command set goatbuilder can call and check, and it matches what both newer lines already do (per machine, not uniform). It needs a signed release and signed bundles before goatbuilder relies on it.
-2. **Fabric client certificates.** Decided by the operator (23 Nov): the site's own certificate authority issues them for Billie nodes.
+2. **Fabric client certificates.** Decided 23 Nov: the site's own certificate authority issues them for Billie nodes.
 3. **Relays on other types.** Do any types besides the Billie node run sensor relays, given that the kit's platform brings its own local router and container runtime?
 4. **The Pi's OS baseline.** Ubuntu Server 24.04 (the public sensor platform supports only 24.04) or 26.04?
-5. **The tap's repository.** Decided by the operator (23 Nov): a public repository of its own, usable without goat, with its own releases and owner. first-bite is not its home: it never transmits on its capture interface, and an inline tap does. Open: the name and the owner.
-6. **The fail-open part.** Decided by the operator (23 Nov): the Raspberry Pi setup is fully supported now, inline included, and the hardware is improved later. No fail-open source is standardized yet.
+5. **The tap's repository.** Decided 23 Nov: a public repository of its own, usable without goat, with its own releases and owner. first-bite is not its home: it never transmits on its capture interface, and an inline tap does. Open: the name and the owner.
+6. **The fail-open part.** Decided 23 Nov: the Raspberry Pi setup is fully supported now, inline included, and the hardware is improved later. No fail-open source is standardized yet.
 
 ## Alternatives considered
 
 - **Keep the classes in code and add arms for the new kinds.** Every new kind would be new Rust, and the image builder and `standup` would keep their own lists. Rejected.
-- **One concept, "machine kind", covering hardware, role and software.** The first draft. It made the sensor kit a machine kind and tied it to the Pi; the operator corrected it. Rejected.
+- **One concept, "machine kind", covering hardware, role and software.** The first draft. It made the sensor kit a machine kind and tied it to the Pi, which was wrong. Rejected.
 - **The sensor kit as a payload tier deployed onto many types.** The second draft. A kid is an integration component, not a stack to place on any machine (statement 11). Rejected.
 - **The small computer as a target type.** It is hardware that several roles run on (statement 7). Rejected.
 - **A strictly linear build order.** Nothing but the foundation and the small-computer builder forces an order (statement 14). Rejected in favour of parallel lanes.
 - **goatbuilder reimplements the edge kinds' installers.** Duplicates working tools and takes them from their owners. Rejected in favour of calling and checking them at a pinned release.
-- **goatbuilder installs and manages the operating system everywhere.** The rails the operator warned against (statements 2 and 4). Rejected.
+- **goatbuilder installs and manages the operating system everywhere.** The rails that statements 2 and 4 rule out. Rejected.
 - **Leave the OS to the operator entirely, with no checks.** Today's state: a hand install that misses its encryption fails later, far from its cause. Rejected.
 - **A target type for every service.** A service has no OS, encryption or enrolment of its own, and many run on one machine. Rejected in favor of components and a type's services list.
 - **A network tap that is inline by default.** The link would depend on the machine without anyone having said so. Rejected; inline is supported and declared.

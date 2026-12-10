@@ -57,13 +57,13 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: cargo build (--workspace -p goat-relay-protocol)
-        run: cargo build -p goat-relay-protocol --tests --benches
+        run: cargo build --locked -p goat-relay-protocol --tests --benches
 
       - name: cargo test (unit + proptest + fuzz_parse)
-        run: cargo test -p goat-relay-protocol --all-features
+        run: cargo test --locked -p goat-relay-protocol --all-features
         env:
           # Keep the proptest case count stable across CI vs developer runs.
           PROPTEST_CASES: '1024'
 
       - name: cargo clippy (deny warnings)
-        run: cargo clippy -p goat-relay-protocol --all-targets -- -D warnings
+        run: cargo clippy --locked -p goat-relay-protocol --all-targets -- -D warnings

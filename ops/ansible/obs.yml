@@ -104,6 +104,10 @@
     pg_monitoring_role: monitoring
 
   pre_tasks:
+    # Variables only: checked before the play changes anything.
+    - name: postgres-exporter's database TLS switch (postgres_exporter_db_tls)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/postgres-exporter-db-tls-assert.yml"
+
     - name: Pre-flight | site_id is a legacy on-mgmt-host obs site
       ansible.builtin.assert:
         that:
@@ -215,6 +219,30 @@
             ALTER ROLE {{ pg_monitoring_role }} WITH PASSWORD '{{ postgres_exporter_password }}';
       changed_when: true
       no_log: true
+
+    # The exporter counts spock.exception_log in every database that has it
+    # (compose/goat-obs/postgres-exporter/queries.yml). pg_monitor does not
+    # reach Spock's schema: the login gets USAGE on it and SELECT on that one
+    # table, in each such database, and nothing else there.
+    - name: Databases the exporter discovers
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres,
+               -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+               postgres-a, psql, -X, -At, -U, postgres, -d, postgres, -v, ON_ERROR_STOP=1,
+               -c, "SELECT datname FROM pg_database WHERE datallowconn AND NOT datistemplate ORDER BY 1"]
+      register: _obs_databases
+      changed_when: false
+
+    - name: The exporter's login may read spock.exception_log in each database that has it
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres,
+               -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+               postgres-a, psql, -X, -At, -U, postgres, -d, "{{ item }}", -v, ON_ERROR_STOP=1,
+               -c, "SELECT CASE WHEN to_regclass('spock.exception_log') IS NULL THEN 'none' WHEN has_schema_privilege('{{ pg_monitoring_role }}', 'spock', 'USAGE') AND has_table_privilege('{{ pg_monitoring_role }}', 'spock.exception_log', 'SELECT') THEN 'had' ELSE 'grant' END",
+               -c, "DO $$ BEGIN IF to_regclass('spock.exception_log') IS NOT NULL THEN EXECUTE 'GRANT USAGE ON SCHEMA spock TO {{ pg_monitoring_role }}'; EXECUTE 'GRANT SELECT ON spock.exception_log TO {{ pg_monitoring_role }}'; END IF; END $$"]
+      loop: "{{ _obs_databases.stdout_lines }}"
+      register: _obs_exception_grant
+      changed_when: _obs_exception_grant.stdout_lines[0] | default('') == 'grant'
 
     # ---------------------------------------------------------------------
     # 2. Register Grafana OAuth2 client at site Hydra.
@@ -492,6 +520,10 @@
           # from inside the container — derived per-site so it can't bleed.
           GRAFANA_OIDC_HYDRA_HOST=oauth2.{{ site_id }}.{{ site_dns_zone }}:{{ mesh_ip_a }}
           POSTGRES_EXPORTER_PASSWORD={{ postgres_exporter_password }}
+          {% if _pedt_db_tls %}
+          POSTGRES_EXPORTER_DB_SSL={{ _pedt_db_ssl }}
+          POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE={{ _pedt_helper_image }}
+          {% endif %}
           NODE_EXPORTER_LISTEN_ADDR={{ _docker_bridge_gw.stdout | trim }}
           # Blackbox probes mesh-zone names from inside a container, which cannot
           # reach mesh CoreDNS on :5353 — map the portal probe target to
@@ -513,6 +545,8 @@
                ['BLACKBOX_EXPORTER_MEMORY_RESERVATION', 'obs_blackbox_exporter_memory_reservation'],
                ['POSTGRES_EXPORTER_MEMORY', 'obs_postgres_exporter_memory'],
                ['POSTGRES_EXPORTER_MEMORY_RESERVATION', 'obs_postgres_exporter_memory_reservation'],
+               ['POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY', 'obs_postgres_exporter_spiffe_helper_memory'],
+               ['POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION', 'obs_postgres_exporter_spiffe_helper_memory_reservation'],
                ['GRAFANA_MEMORY', 'obs_grafana_memory'],
                ['GRAFANA_MEMORY_RESERVATION', 'obs_grafana_memory_reservation'],
                ['ALERTMANAGER_MEMORY', 'obs_alertmanager_memory'],
@@ -531,6 +565,20 @@
     # never-built minio-quota-scraper sidecar) and goat_container_info (the
     # id→name join for raw-cgroup cadvisor series) into the textfile dir
     # node-exporter already mounts. Script lives in the synced compose tree.
+    # The tree copied above carries no textfile directory (the repository holds
+    # only expected-vendors/README.md and generate.py), so it is made here, by
+    # the shared task that sets its owner and mode, before the script below and
+    # the later textfile writers use it.
+    - name: obs textfile directory
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/node-exporter-textfile-dir.yml"
+      vars:
+        textfile_dir_path: "{{ compose_dest_dir }}/expected-vendors/textfile"
+
+    # node-exporter reads this one directory; a deployment's declared-topic
+    # snapshot is copied into it (no second bind inside its read-only mount).
+    - name: obs declared-topic snapshot into the textfile directory
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/obs-declared-topics.yml"
+
     - name: cron is installed (the entry below is a crontab entry; a minimal image has no cron)
       ansible.builtin.apt:
         name: cron
@@ -743,6 +791,16 @@
            + (['node-exporter', 'cadvisor', 'process-exporter', 'blackbox-exporter', 'postgres-exporter']
               if (obs_exporters_enabled | default(true) | bool) else []) }}
 
+    # After .env and the compose file are in place, before the exporter comes up.
+    - name: postgres-exporter's database client certificate (postgres_exporter_db_tls)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/tasks/postgres-exporter-db-tls.yml"
+      vars:
+        pedt_on: "{{ _pedt_db_tls and 'postgres-exporter' in _obs_services }}"
+        pedt_compose_dir: "{{ compose_dest_dir }}"
+        pedt_compose_files: [docker-compose.yml]
+        pedt_svid_dir: "/opt/docker-data/{{ obs_prefix }}-postgres-exporter-svid"
+        pedt_helper: "{{ obs_prefix }}-postgres-exporter-spiffe-helper"
+
     - name: docker compose pull (refresh pinned images)
       ansible.builtin.command:
         chdir: "{{ compose_dest_dir }}"
@@ -801,12 +859,16 @@
             3. Visit Grafana, click "Sign in with Ory" → Kratos login.
 
   handlers:
+    # Each restart runs only for a service the site runs (_obs_services, the
+    # declared end state): a site that turns a service off still has its config
+    # staged, and a changed config must not restart a container that is not there.
     # F-137: prometheus.yml is bind-mounted as a single file. Any
     # content change to /opt/<site>-obs/prometheus/prometheus.yml needs a
     # container restart so the bind mount re-resolves against the new
     # host inode; `kill -HUP 1` alone reloads the old inode.
     - name: Restart obs prometheus
       ansible.builtin.command: "docker restart {{ obs_prefix }}-prometheus"
+      when: "'prometheus' in _obs_services"
 
     # Same reasoning as prometheus above, for the prober's own config. A
     # blackbox module the running container has never loaded makes its targets
@@ -816,6 +878,7 @@
     - name: Restart obs blackbox
       ansible.builtin.command: "docker restart {{ obs_prefix }}-blackbox"
       changed_when: true
+      when: "'blackbox-exporter' in _obs_services"
 
     # Alertmanager re-reads its config on SIGHUP (no inode re-resolve needed —
     # it's a dir mount, not a single-file bind). On the first deploy the
@@ -831,9 +894,11 @@
       ansible.builtin.command: "docker restart {{ obs_prefix }}-alertmanager"
       changed_when: true
       failed_when: false
+      when: "'alertmanager' in _obs_services"
 
     # Grafana loads provisioned datasources at boot; restart to pick up a change.
     - name: Restart obs grafana
       ansible.builtin.command: "docker restart {{ obs_prefix }}-grafana"
       changed_when: true
       failed_when: false
+      when: "'grafana' in _obs_services"

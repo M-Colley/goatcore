@@ -103,7 +103,8 @@ def edge(log_path, prefix, iface_prefix="wg-"):
 
 
 def read_sent(path):
-    rows = [ln.rstrip("\n").split("\t") for ln in open(path, encoding="utf-8") if ln.strip()]
+    with open(path, encoding="utf-8") as fh:
+        rows = [ln.rstrip("\n").split("\t") for ln in fh if ln.strip()]
     return rows, sum(1 for r in rows if len(r) > 2 and r[2].startswith("2"))
 
 
@@ -191,7 +192,8 @@ def metric(stream):
 
 
 def hz(config, key):
-    text = open(config, encoding="utf-8").read()
+    with open(config, encoding="utf-8") as fh:
+        text = fh.read()
     m = re.search(r'key_expr:\s*"' + re.escape(key) + r'"\s*,\s*freq:\s*([0-9.]+)', text)
     if not m:
         print(f"no downsampling rule for {key} in {config}", file=sys.stderr)

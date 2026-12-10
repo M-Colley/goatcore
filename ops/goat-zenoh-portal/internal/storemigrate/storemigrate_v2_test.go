@@ -23,7 +23,7 @@ func TestImportStopsAtVersion1AndExportRefusesVersion2(t *testing.T) {
 	if _, _, err := Import(ctx, Registry, src, dsn); err != nil {
 		t.Fatalf("import: %v", err)
 	}
-	r, err := registry.Open(dsn)
+	r, err := registry.MigrateAndOpen(dsn)
 	if err != nil {
 		t.Fatalf("open after import: %v", err)
 	}

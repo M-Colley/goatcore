@@ -12,7 +12,6 @@ enrolment skips a host already connected; a resume through phase 9 meets an
 enrolled node. The script runs here with stand-ins for ip, pgrep, netbird and curl.
 """
 import email.utils
-import os
 from pathlib import Path
 import subprocess
 import tempfile

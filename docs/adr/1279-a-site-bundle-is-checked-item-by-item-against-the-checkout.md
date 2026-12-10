@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-11-29). Decided by the program coordinator under the maintainer delegation of that day, which asked that open decisions be made now, reversibly, for later review; the maintainer reviews it afterwards. Reverting this change returns it to Proposed. Built in part: an image is trusted only by its pin's digest, and `goatbuilder bundle` builds from a checkout (decisions 1 and 3; #1622, #1643); not built: the package and binary checks, `--sign`, the release path's bundle and the refusal of an unchecked download |
+| Status | Accepted (2026-11-29). Decided by the program coordinator under the maintainer delegation of that day, which asked that open decisions be made now, reversibly, for later review; the maintainer reviews it afterwards. Reverting this change returns it to Proposed. Built in part: an image is trusted only by its pin's digest, and `goatbuilder bundle` builds from a checkout (decisions 1 and 3; #1622, #1643); a package only through `apt`'s signature chain from the archive's unchanged `InRelease` (decision 1; #2087, #2115, #2239); a binary only when it matches the checksum the checkout declares (decision 1; #2144, #2155, #2231); the bundle's optional signature, `--sign`, and its check by a run (decision 4; #2654); the refusal of a download with no declared checksum by the bundle build, naming its task (decision 5; #2021, #2443). Not built: the release path's signed bundle of the public example goatnet |
 | Date | 2026-11-29 |
 | Repo scope | goat core (goatbuilder, the image pre-pull, the roles that install packages or download binaries) |
 | Supersedes | — |

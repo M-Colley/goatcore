@@ -14,10 +14,10 @@ index 9f9028c..3c28be5 100644
  git-version = { workspace = true }
  json5 = { workspace = true }
 diff --git a/zenohd/src/main.rs b/zenohd/src/main.rs
-index 17e52ec..497faa8 100644
+index 4d43a11..3cb02ba 100644
 --- a/zenohd/src/main.rs
 +++ b/zenohd/src/main.rs
-@@ -77,6 +77,16 @@ struct Args {
+@@ -77,6 +77,32 @@ struct Args {
  }
  
  fn main() {
@@ -27,7 +27,23 @@ index 17e52ec..497faa8 100644
 +    // ignore the error when a provider is already installed, so this single
 +    // call flips every rustls ClientConfig/ServerConfig built via builder()
 +    // to the aws-lc-rs provider without touching any zenoh library crate.
-+    rustls::crypto::aws_lc_rs::default_provider()
++    //
++    // Key exchange (ADR 1305 decision 5, step 1): this image makes no FIPS
++    // claim, so X25519MLKEM768 stays first. SecP256r1MLKEM768 is added
++    // right after it, so a client that offers it first (FIPS routers and
++    // goat's own clients) negotiates it here; every group accepted before
++    // (X25519MLKEM768, X25519, secp256r1, secp384r1) is still accepted.
++    use rustls::crypto::aws_lc_rs::kx_group;
++    let mut provider = rustls::crypto::aws_lc_rs::default_provider();
++    let after_x25519mlkem768 = provider
++        .kx_groups
++        .iter()
++        .position(|g| g.name() == kx_group::X25519MLKEM768.name())
++        .map_or(0, |i| i + 1);
++    provider
++        .kx_groups
++        .insert(after_x25519mlkem768, kx_group::SECP256R1MLKEM768);
++    provider
 +        .install_default()
 +        .expect("goat PQC: aws-lc-rs CryptoProvider install must be first");
 +

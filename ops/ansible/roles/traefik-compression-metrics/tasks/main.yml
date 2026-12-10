@@ -45,10 +45,9 @@
   become: true
   block:
     - name: traefik-compression-metrics | ensure textfile collector directory exists
-      ansible.builtin.file:
-        path: "{{ traefik_compression_metrics_textfile_dir }}"
-        state: directory
-        mode: "0755"
+      ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+      vars:
+        textfile_dir_path: "{{ traefik_compression_metrics_textfile_dir }}"
 
     - name: traefik-compression-metrics | install exporter
       ansible.builtin.copy:

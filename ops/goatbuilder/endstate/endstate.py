@@ -100,6 +100,80 @@ def role_default(root, key):
     return _ROLE_DEFAULTS[root].get(key, None)
 
 
+def _sets(path, key):
+    """Whether a vars file, or any file of a vars directory, sets `key`."""
+    files = [path] if path.is_file() else sorted(path.glob("*.y*ml")) if path.is_dir() else []
+    return any(key in (_load_yaml(f) or {}) for f in files)
+
+
+def parent_groups(root, group):
+    """The inventory groups whose children chain reaches `group` (`[parent:children]`)."""
+    d = root / "ops/ansible/inventory"
+    up = {}
+    for p in sorted(d.glob("*.ini")) if d.is_dir() else []:
+        parent = None
+        for line in p.read_text().splitlines():
+            s = line.split("#")[0].strip()
+            if s.startswith("["):
+                parent = s[1:-1][:-len(":children")] if s.endswith(":children]") else None
+            elif parent and s:
+                up.setdefault(s.split()[0], set()).add(parent)
+    seen, todo = set(), [group]
+    while todo:
+        for q in up.get(todo.pop(), ()):
+            if q not in seen and q != "all":
+                seen.add(q)
+                todo.append(q)
+    return seen
+
+
+def set_where_unread(root, group, key):
+    """Whether `key` is set for the site's hosts somewhere site_vars does not read:
+    a host's host_vars (they outrank the group), group_vars/all/, or a parent
+    group's group_vars (they outrank all.yml, not the site's own group). An
+    inventory file the model cannot read may name either, so it counts as set
+    there: join-node refuses that file itself, naming it (GB-513)."""
+    try:
+        return _set_where_unread(root, group, key)
+    except OSError:
+        return True
+
+
+def _set_where_unread(root, group, key):
+    gv, hv = root / "ops/ansible/group_vars", root / "ops/ansible/host_vars"
+    if any(_sets(hv / h, key) or _sets(hv / f"{h}.yml", key) for h in inventory_hosts(root, group)):
+        return True
+    if _sets(gv / "all", key):
+        return True
+    own = any(_sets(gv / f"{group}{ext}", key) for ext in ("", ".yml", ".yaml"))
+    return not own and any(_sets(gv / f"{p}{ext}", key) for p in parent_groups(root, group) for ext in ("", ".yml", ".yaml"))
+
+
+def switch_says(root, v, key, group=None):
+    """A site switch as the play reads it: the site's group_vars, else the role
+    default; a role default of the form `{{ other | default(x) }}` is followed
+    once. True, False, or None when the model cannot decide, which includes a
+    key set for the site's hosts where the model does not read (host_vars, a
+    parent group, group_vars/all/)."""
+    if group and set_where_unread(root, group, key):
+        return None
+    if key in v:
+        return truthy(v[key])
+    rd = role_default(root, key)
+    if rd is None:
+        return None
+    m = re.fullmatch(r"\{\{\s*([a-z_][a-z0-9_]*)\s*\|\s*default\(\s*([^)]*?)\s*\)\s*\}\}", str(rd).strip())
+    if not m:
+        return truthy(rd)
+    other, fallback = m.groups()
+    if group and set_where_unread(root, group, other):
+        return None
+    if other in v:
+        return truthy(v[other])
+    od = role_default(root, other)
+    return truthy(od if od is not None else fallback)
+
+
 def truthy(v):
     if isinstance(v, bool):
         return v
@@ -343,22 +417,60 @@ def island_classes_open(v):
     return [x for x in c if str(x).strip()] if isinstance(c, list) else []
 
 
+def replicated_databases(v):
+    """The databases the goatnet's Spock mesh replicates (the names in
+    `spock_mesh_databases`); empty when the value is not a list."""
+    d = v.get("spock_mesh_databases")
+    return {str(x.get("name")) for x in d if isinstance(x, dict)} if isinstance(d, list) else set()
+
+
 def gap_at(spec, decls, joiner, v=None):
     """The catalog's gap for this row at this site, or None: a joining site whose
     own flag does not turn the service on. A gap that names `opens:
     island_write_classes` (an admin surface) also closes when the goatnet opens a
     write class: the admin-write guard then installs the surface at every site
-    that declares its name, and join-node builds it."""
+    that declares its name, and join-node builds it, unless the gap also names
+    `waits_on_replication`: a surface whose store must replicate first stays a
+    gap, under that entry's row and why, until the goatnet's
+    spock_mesh_databases names its database: `shared_database` where the
+    site sets admin_stores_shared_database true (ADR 1296, the admin stores
+    in one database), `database` otherwise. A gap that names
+    `closes_with: <key>` closes at a site whose group_vars set that key true
+    (`closed_by`)."""
     g = spec.get("gap")
     if not g or not joiner:
         return None
     if any(d["kind"] == "var" and d["says"] is True for d in decls):
         return None
     if g.get("opens") == "island_write_classes" and island_classes_open(v or {}):
+        w = g.get("waits_on_replication")
+        shared = w and w.get("shared_database") and truthy((v or {}).get("admin_stores_shared_database")) is True
+        if w and (w["shared_database"] if shared else w["database"]) not in replicated_databases(v or {}):
+            return {"row": str(w["row"]), "why": str(w["why"])}
+        return None
+    if closed_by(g, v):
         return None
     if g.get("decision") and not g.get("row"):
         return {"row": "", "why": str(g["why"]), "decision": str(g["decision"])}
     return {"row": str(g["row"]), "why": str(g["why"])}
+
+
+def is_hub(v):
+    """Whether the site is the goatnet's hub: its Spock node name, derived as
+    spock-mesh-peering derives it (`spock_node_name` when set and not templated, else `site_id`
+    with `-` as `_`, and `_a` for an `intra_site_pair` site), is
+    `goatnet_hub_site`."""
+    hub = str(v.get("goatnet_hub_site") or "")
+    declared = str(v.get("spock_node_name") or "")
+    node = declared if declared and "{{" not in declared else str(v.get("site_id") or "").replace("-", "_") + ("_a" if truthy(v.get("intra_site_pair")) is True else "")
+    return bool(hub) and hub == node
+
+
+def closed_by(g, v):
+    """Whether a gap's site switch (`closes_with`) is true in the site's
+    group_vars. The switch is not a presence vote: it only closes the gap."""
+    key = (g or {}).get("closes_with")
+    return bool(key) and truthy((v or {}).get(key)) is True
 
 
 def declaration_reason(d):
@@ -419,10 +531,31 @@ def model(site, root=REPO):
     claimed_surfaces = set()
     for name, spec in (cat.get("services") or {}).items():
         present, contradiction, decls = presence(root, name, spec.get("present") or {}, v, group, pins)
-        gap = None if contradiction else gap_at(spec, decls, truthy(v.get("goatnet_founder", True)) is False, v)
+        joiner = truthy(v.get("goatnet_founder", True)) is False
+        # A pin's `absent: true` for the site means NEVER at this site (GBI-42): the
+        # service reads absent, with the pin's reason, never present with a gap. A
+        # service coming later is not pinned absent; the catalog's `gap` marks it.
+        pin_absent = present is False and any(d["kind"] == "pin" and d["says"] is False for d in decls)
+        gap = None if contradiction or pin_absent else gap_at(spec, decls, joiner, v)
         if gap:
             present = True
+        # A joiner whose site switch closed the gap runs what the gap names.
+        g = spec.get("gap") or {}
+        if joiner and not gap and closed_by(g, v):
+            spec = dict(spec, **{k: g[k] for k in ("containers", "surfaces", "oidc_clients") if k in g})
+        # A joining site that is not the hub gets the client join-node writes
+        # for it at the hub (site-oidc-client-at-hub.yml), under its own id.
+        if joiner and "joiner_oidc_clients" in spec and not is_hub(v):
+            spec = dict(spec, oidc_clients=spec["joiner_oidc_clients"])
+        # A service whose sign-in its site switches on names its clients only
+        # where that switch is on.
+        if spec.get("oidc_clients_when") and switch_says(root, v, spec["oidc_clients_when"], group) is False:
+            spec = dict(spec, oidc_clients=[])
         cls = spec.get("class", "mgmt")
+        # An obs-class service at a site with an obs host of its own runs from the obs-host
+        # role there, with the clients of the site's issuer that role gives it.
+        if cls == "obs" and obs and "obs_host_oidc_clients" in spec:
+            spec = dict(spec, oidc_clients=spec["obs_host_oidc_clients"])
         row = {
             "present": present,
             "contradiction": contradiction,
@@ -438,7 +571,7 @@ def model(site, root=REPO):
             "ledger": spec.get("ledger"),
             "want": None,
             "surfaces": [],
-            "oidc_clients": list(spec.get("oidc_clients") or []),
+            "oidc_clients": [render(c, v) for c in (spec.get("oidc_clients") or [])],
             "spiffe": list(spec.get("spiffe") or []),
             "assay": list(spec.get("assay") or []),
             "assay_exclude": list(spec.get("assay_exclude") or []),
@@ -1180,6 +1313,21 @@ def check(root=REPO):
             errs.append(f"catalog: {name}'s gap needs a row (the gate row that closes it) or a decision (the ADR it waits on), and a why")
         if isinstance(g, dict) and g.get("opens") not in (None, "island_write_classes"):
             errs.append(f"catalog: {name}'s gap opens with `{g.get('opens')}`; the one switch a gap can open with is `island_write_classes`")
+        w = g.get("waits_on_replication") if isinstance(g, dict) else None
+        if w is not None and not (isinstance(w, dict) and {"database", "row", "why"} <= set(w) <= {"database", "shared_database", "row", "why"} and all(isinstance(w[k], str) and w[k] for k in w) and g.get("opens") == "island_write_classes"):
+            errs.append(f"catalog: {name}'s gap waits_on_replication needs database, row and why (and may name shared_database), on a gap that opens with island_write_classes")
+        if isinstance(g, dict) and "closes_with" in g and not (isinstance(g["closes_with"], str) and re.fullmatch(r"[a-z][a-z0-9_]*", g["closes_with"])):
+            errs.append(f"catalog: {name}'s gap closes_with `{g['closes_with']}`, which is not a group_vars key")
+        jc = spec.get("joiner_oidc_clients")
+        if jc is not None and not (isinstance(jc, list) and jc and all(isinstance(c, str) and "{site}" in c for c in jc)):
+            errs.append(f"catalog: {name}'s joiner_oidc_clients must be a list of client ids, each naming the site ({{site}})")
+        oc = spec.get("obs_host_oidc_clients")
+        if oc is not None and not (isinstance(oc, list) and all(isinstance(c, str) and c for c in oc)):
+            errs.append(f"catalog: {name}'s obs_host_oidc_clients must be a list of client ids")
+        if oc is not None and spec.get("class", "mgmt") != "obs":
+            errs.append(f"catalog: {name} names obs_host_oidc_clients and is not of the obs class, which alone runs on an obs host")
+        if isinstance(g, dict) and ({"containers", "surfaces", "oidc_clients"} & set(g)) and "closes_with" not in g:
+            errs.append(f"catalog: {name}'s gap names what a site runs once it closes, and no closes_with switch closes it")
         if p.get("pin") and p["pin"] not in comps:
             errs.append(f"catalog: {name} names pin `{p['pin']}`, which is not a component in ops/pins/fleet-pins.yaml")
         if spec.get("class", "mgmt") not in ("mgmt", "obs"):
@@ -1343,6 +1491,22 @@ def self_test():
     return 1 if failed else 0
 
 
+def not_running(m, service):
+    """Why the site of model `m` runs no `service`, in the words the grade
+    prints: the catalog's gap ("declared, not yet built at this site: ...")
+    or the reason it is declared absent. Empty when the site runs it, or the
+    catalog names no such service. `goat status` reads it from the context
+    (`portal_absent`, written by ops/scripts/create-founder-identity.sh)."""
+    row = (m.get("services") or {}).get(service)
+    if not row:
+        return ""
+    if row.get("gap"):
+        return gap_text(row["gap"])
+    if row.get("present") is False:
+        return str(row.get("reason") or "declared absent at this site")
+    return ""
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--self-test", action="store_true")
@@ -1360,6 +1524,10 @@ def main(argv=None):
             p.add_argument("--facts-out")
             p.add_argument("--strict", action="store_true", help="a grade with no signal (UNOBSERVED) fails too")
             p.add_argument("--json-out", help="also write the grades to this file as JSON")
+    p = sub.add_parser("not-running", help="why the site runs no such service; prints nothing when it runs it")
+    p.add_argument("site")
+    p.add_argument("service")
+    p.add_argument("--root", default=str(REPO))
     p = sub.add_parser("check")
     p.add_argument("--root", default=str(REPO))
     a = ap.parse_args(argv)
@@ -1371,6 +1539,11 @@ def main(argv=None):
         ap.print_help()
         return 2
     m = model(a.site, Path(a.root))
+    if a.cmd == "not-running":
+        why = not_running(m, a.service)
+        if why:
+            print(why)
+        return 0
     if a.cmd == "model":
         print(json.dumps(m, indent=2))
         return 0

@@ -42,7 +42,7 @@ on:
         description: 'Netbird git ref to build: tag, branch, or commit SHA'
         required: true
         # Keep in sync with ops/netbird/Dockerfile ARG NETBIRD_REF default.
-        default: '0358be23136da50e829ba99a83e54ef555071a7f'  # upstream v0.71.4
+        default: '1cbd780bbed539a0e8bd2f62b201110f9f81ba8c'  # upstream v0.85.0
 
 # REGISTRY_IMAGE is NOT a workflow-level `env:` literal: ghcr requires a
 # lowercase namespace and the usareur-af org owner is mixed-case, and workflow
@@ -74,13 +74,15 @@ jobs:
     steps:
       - name: Resolve Netbird ref
         id: ver
+        env:
+          NETBIRD_REF_INPUT: ${{ github.event.inputs.netbird_ref }}
         run: |
-          R="${{ github.event.inputs.netbird_ref }}"
+          R="${NETBIRD_REF_INPUT}"
           # Keep fallback in sync with ops/netbird/Dockerfile ARG NETBIRD_REF
           # default. `push` events don't supply github.event.inputs.netbird_ref,
           # so this fallback is what the workflow actually builds against on
           # most fires.
-          if [ -z "$R" ]; then R=0358be23136da50e829ba99a83e54ef555071a7f; fi  # upstream v0.71.4
+          if [ -z "$R" ]; then R=1cbd780bbed539a0e8bd2f62b201110f9f81ba8c; fi  # upstream v0.85.0
           if [ "${#R}" = 40 ]; then
             SHORT="${R:0:7}"
           else
@@ -176,7 +178,8 @@ jobs:
           docker tag "$want" goat-ci/netbird-mgmt:under-test
           echo "tested amd64: $want" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
+        # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           go-version: '1.26.11'
           cache-dependency-path: ops/mgmt-host-bootstrap/go.sum
@@ -198,8 +201,7 @@ jobs:
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/netbird" && cd "$RUNNER_TEMP/netbird"
           git init -q . && git fetch -q --depth 1 https://github.com/netbirdio/netbird.git "$NETBIRD_REF" && git checkout -q FETCH_HEAD
-          for p in skip-migrations auto-peer-name peer-id-bound-relay-tokens setupkey-user-id-stamp \
-                   client-signal-backoff-jitter client-offer-circuit-breaker service-user-token-bootstrap; do
+          for p in skip-migrations auto-peer-name service-user-token-bootstrap; do
             git apply "$GITHUB_WORKSPACE/ops/netbird/patches/$p.patch"
           done
           CGO_ENABLED=1 go test -count=1 -run '^TestServiceUser' ./management/cmd/
@@ -274,6 +276,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.index.outputs.image }}
+      digest: ${{ steps.index.outputs.digest }}
     steps:
       - name: Resolve self-referential registry namespace (lowercased)
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/netbird-mgmt" >> "$GITHUB_ENV"
@@ -313,10 +318,62 @@ jobs:
           # the heredoc), and jq parses `Invalid literal at line 1, column 6`.
           META_JSON: ${{ steps.meta.outputs.json }}
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$META_JSON") \
-            $(printf "${{ env.REGISTRY_IMAGE }}@sha256:%s " *)
+          mapfile -t tag_args < <(jq -r '.tags[] | "-t", .' <<< "$META_JSON")
+          sources=()
+          for digest in *; do sources+=("${REGISTRY_IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
 
       - name: Inspect image
         run: |
           docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:${{ needs.resolve.outputs.patch_tag }}
+
+      - name: The index digest, and an index of exactly the two platform images
+        id: index
+        env:
+          META_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          set -euo pipefail
+          # The sha- tag names this commit alone; latest or a version tag can move to another run's index.
+          tag=$(jq -r '[.tags[] | select(test(":sha-[0-9a-f]+$"))] | if length == 1 then .[0] else empty end' <<< "$META_JSON")
+          if [ -z "$tag" ]; then
+            echo "::error::no single sha- tag in the metadata tags"
+            exit 1
+          fi
+          docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' > index.json
+          digest=$(jq -r .digest index.json)
+          platforms=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(" ")' index.json)
+          if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
+            echo "::error::$tag ($digest) holds '$platforms', not linux/amd64 and linux/arm64 alone"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "image=$REGISTRY_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "- \`${{ env.REGISTRY_IMAGE }}@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Signed provenance and per-platform SBOMs for an index published from main
+  # or a tag, the refs a pin may name (ADR 1318 decision 4). An index pushed
+  # from any other ref (a workflow_dispatch on a branch) is never attested.
+  # The action's steps run in this job, so the certificate names this
+  # workflow as the signer.
+  attest:
+    needs: [merge]
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # push-to-registry writes the attestations beside the image.
+      packages: write
+      # Signed under this job's OIDC identity, recorded in this repository's attestations.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provenance and per-platform SBOMs, signed and verified
+        uses: ./.github/actions/attest-image
+        with:
+          image: ${{ needs.merge.outputs.image }}
+          digest: ${{ needs.merge.outputs.digest }}
+          signer-workflow: .github/workflows/netbird-mgmt.yml

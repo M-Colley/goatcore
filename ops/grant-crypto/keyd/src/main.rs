@@ -8,15 +8,18 @@
 //! `poll_interval_secs`.
 //!
 //! Usage: `grant-keyd <config.json> [--once]`, or `grant-keyd --healthcheck
-//! [config.json] [--addr ip:port] [--strict]` to probe a running daemon.
+//! [config.json] [--addr ip:port] [--strict]` to probe a running daemon, or
+//! `grant-keyd --fips-status` to report whether the validated module is active
+//! (exit 0 only when it is).
 
 use std::path::Path;
 use std::time::Duration;
 
-use grant_crypto::service::{AudienceResolver, KeyService};
+use grant_crypto::service::{AudienceResolver, KeyService, WriteSuite};
 use grant_keyd::config::Config;
 use grant_keyd::daemon::Daemon;
 use grant_keyd::directory::AudienceClient;
+use grant_keyd::hybrid;
 use grant_keyd::metrics::{AudienceSource, KeySourceMode, Metrics};
 use grant_keyd::portal::{PortalCertRecipientKeys, PortalCertValidator, PortalSyncedRecipientKeys};
 use grant_keyd::publisher::ZenohBundlePublisher;
@@ -40,6 +43,39 @@ fn main() -> Result<(), BoxErr> {
         .any(|a| a == "--healthcheck" || a == "healthcheck")
     {
         std::process::exit(healthcheck(&args));
+    }
+    // A fips build runs nothing that signs or wraps unless the module is in FIPS mode.
+    match grant_keyd::fips_gate() {
+        Ok(line) => {
+            if args.iter().any(|a| a == "--fips-status") {
+                println!(
+                    "{}",
+                    line.as_deref().unwrap_or(
+                        "grant-keyd: built without fips; cryptography runs in RustCrypto"
+                    )
+                );
+                std::process::exit(if line.is_some() { 0 } else { 1 });
+            }
+            if let Some(line) = line {
+                eprintln!("{line}");
+            }
+        }
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+    // Before anything opens a zenoh session: zenoh's links take the process default.
+    match grant_keyd::install_fips_tls_provider() {
+        Ok(Some(line)) => eprintln!("{line}"),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("{e}");
+            std::process::exit(1);
+        }
+    }
+    if args.first().map(String::as_str) == Some("keypackage") {
+        return keypackage(&args[1..]);
     }
     let once = args.iter().any(|a| a == "--once");
     let config_path = args
@@ -88,7 +124,25 @@ fn main() -> Result<(), BoxErr> {
     let (signer, svid) = signer_files
         .reload_if_changed()?
         .ok_or("signer files unreadable at start")?;
-    let mut svc = KeyService::new(signer, cfg.signer_id.clone());
+    let write_suite = cfg.write_suite()?;
+    let mut svc = KeyService::new(signer, cfg.signer_id.clone()).with_write_suite(write_suite);
+    metrics.set_write_suite(write_suite);
+    match (write_suite, cfg.grant_crypto_suite.is_some()) {
+        (WriteSuite::V2, _) => eprintln!(
+            "grant-keyd: new generations wrap with suite {} (X-Wing: ML-KEM-768 + X25519) for every member",
+            write_suite.as_str()
+        ),
+        (WriteSuite::V1, true) => eprintln!(
+            "grant-keyd: new generations wrap with suite {} (grant_crypto_suite: the rollback value)",
+            write_suite.as_str()
+        ),
+        (WriteSuite::V1, false) => eprintln!(
+            "grant-keyd: WARNING — new generations wrap with suite {}: member_hybrid_keys is off, so \
+             members have no hybrid key to receive a {} slot",
+            write_suite.as_str(),
+            grant_crypto::SUITE_V2
+        ),
+    }
     if let Some(svid) = svid {
         svc = svc.with_signer_svid(svid);
         eprintln!("grant-keyd: bundles will carry the key-service SVID (self-describing)");
@@ -110,6 +164,12 @@ fn main() -> Result<(), BoxErr> {
     let mut looked_up: std::collections::BTreeSet<String> = Default::default();
     let mut resign = false;
 
+    if let Err(e) = grant_keyd::require_fips_tls_default()
+        .and_then(|()| grant_keyd::require_fips_endpoints(&cfg.zenoh_connect))
+    {
+        eprintln!("{e}");
+        std::process::exit(1);
+    }
     let publisher = ZenohBundlePublisher::connect(zenoh_config(&cfg))?;
     let key_source = recipient_source(&cfg)?;
     // Select the audience source: the portal's grant-row endpoint (a data owner's
@@ -133,7 +193,11 @@ fn main() -> Result<(), BoxErr> {
             ))
         }
     };
-    let mut daemon = Daemon::new(svc, resolver, publisher);
+    let mut daemon = Daemon::new(svc, resolver, publisher).with_standby(cfg.standby);
+    metrics.set_standby(cfg.standby);
+    if cfg.standby {
+        eprintln!("grant-keyd: STANDBY: connected and healthy, publishing nothing; another site's key service is the goatnet's writer of keys/**");
+    }
 
     // The sweep list = which release-sets to rotate. In grant-row mode it is
     // DERIVED each sweep from the portal's producers-with-active-grants
@@ -200,7 +264,8 @@ fn main() -> Result<(), BoxErr> {
             Err(e) => eprintln!("grant-keyd: signer reload: {e}"),
         }
         for rs in &sets {
-            if !looked_up.insert(rs.clone()) {
+            // A standby daemon adopts nothing: it publishes nothing to re-sign.
+            if cfg.standby || !looked_up.insert(rs.clone()) {
                 continue;
             }
             let Some((validator, ks_id)) = &own_bundles else {
@@ -368,6 +433,55 @@ fn healthcheck(args: &[String]) -> i32 {
 /// they chain (first validated success wins); with neither, the unvalidated
 /// cert-dir stopgap runs with a loud warning. All read PEMs from `cert_dir`.
 fn recipient_source(cfg: &Config) -> Result<Box<dyn RecipientKeys>, BoxErr> {
+    let base = recipient_key_source(cfg)?;
+    if !cfg.member_hybrid_keys {
+        return Ok(base);
+    }
+    // Config::validate guarantees the SPIRE pair or the portal pair is set when
+    // member_hybrid_keys is: packages are verified on the plane each member's
+    // recipient key resolves on (hybrid.rs).
+    let svid = match (&cfg.trust_bundle, &cfg.trust_domain) {
+        (Some(bundle_path), Some(domain)) => Some(
+            SvidValidator::new(domain.clone(), TrustBundle::load(bundle_path)?)
+                .with_federated_trust_domains(cfg.federated_trust_domains.clone()),
+        ),
+        _ => None,
+    };
+    let portal = match (&cfg.portal_ca_bundle, &cfg.portal_uri_prefix) {
+        (Some(bundle_path), Some(prefix)) => Some(PortalCertValidator::new(
+            prefix.clone(),
+            TrustBundle::load(bundle_path)?,
+        )),
+        _ => None,
+    };
+    let max = cfg
+        .member_hybrid_key_max_lifetime_secs
+        .unwrap_or(hybrid::DEFAULT_MAX_LIFETIME_SECS);
+    let Some(state) = &cfg.member_hybrid_key_state else {
+        return Err("member_hybrid_keys needs member_hybrid_key_state".into());
+    };
+    let planes = match (svid.is_some(), portal.is_some()) {
+        (true, true) => "portal-CA and SPIRE members",
+        (false, true) => "portal-CA members",
+        _ => "SPIRE members",
+    };
+    eprintln!(
+        "grant-keyd: member hybrid key packages required for {planes} (max lifetime {max} s, \
+         state {})",
+        state.display()
+    );
+    Ok(Box::new(hybrid::WithHybridKeys::new(
+        base,
+        hybrid::MemberHybridKeys::new(
+            &cfg.cert_dir,
+            hybrid::HybridAnchors { svid, portal },
+            max,
+            state,
+        )?,
+    )))
+}
+
+fn recipient_key_source(cfg: &Config) -> Result<Box<dyn RecipientKeys>, BoxErr> {
     let mut sources: Vec<Box<dyn RecipientKeys>> = Vec::new();
     if let (Some(bundle_path), Some(prefix)) = (&cfg.portal_ca_bundle, &cfg.portal_uri_prefix) {
         let bundle = TrustBundle::load(bundle_path)?;
@@ -466,4 +580,99 @@ fn zenoh_config(cfg: &Config) -> zenoh::Config {
         let _ = c.insert_json5("transport/link/tls/enable_mtls", "true");
     }
     c
+}
+
+/// `grant-keyd keypackage --member <identity> (--svid <leaf.pem> --svid-key <key.pem> |
+/// --portal-leaf <leaf.pem> --portal-key <key.pem>) --out <package.xwing.json>
+/// --seed-out <seed file> [--lifetime-days <n>]`
+///
+/// Generates a member's suite `v2` hybrid key: writes the 32-byte secret seed
+/// (mode 0600, never over an existing file) and the package signed with the
+/// certificate the member is identified by, ready to place at
+/// `<cert_dir>/<member-id>.xwing.json`. A SPIRE member signs with its SVID and
+/// `--member` is its full SPIFFE ID; a portal-CA member signs with its portal leaf
+/// (the leaf PEM, with any intermediates after it) and `--member` is its identity
+/// URI, `<portal_uri_prefix><member-id>`. Rotation is the same command with a new
+/// seed file; the old seed stays with the member until no generation it can open is
+/// still needed.
+fn keypackage(args: &[String]) -> Result<(), BoxErr> {
+    use grant_crypto::keypackage::HybridKeyPackage;
+    use grant_crypto::pqc::HybridSecret;
+    use p256::pkcs8::DecodePrivateKey;
+    use std::io::Write;
+
+    const USAGE: &str = "usage: grant-keyd keypackage --member <identity> \
+                         (--svid <leaf.pem> --svid-key <key.pem> | \
+                         --portal-leaf <leaf.pem> --portal-key <key.pem>) \
+                         --out <package.xwing.json> --seed-out <seed> [--lifetime-days <n>]";
+    let opt = |name: &str| -> Option<&String> {
+        args.iter()
+            .position(|a| a == name)
+            .and_then(|i| args.get(i + 1))
+    };
+    let need = |name: &str| opt(name).ok_or_else(|| format!("{name} missing; {USAGE}"));
+    let member = need("--member")?;
+    let (cert_opt, key_opt) = match (opt("--svid").is_some(), opt("--portal-leaf").is_some()) {
+        (true, false) => {
+            if !member.starts_with("spiffe://") {
+                return Err(
+                    format!("--member must be a full SPIFFE ID with --svid; {USAGE}").into(),
+                );
+            }
+            ("--svid", "--svid-key")
+        }
+        (false, true) => {
+            if member.starts_with("spiffe://") || !member.contains(':') {
+                return Err(format!(
+                    "--member must be the portal identity URI (<portal_uri_prefix><member-id>) \
+                     with --portal-leaf; {USAGE}"
+                )
+                .into());
+            }
+            ("--portal-leaf", "--portal-key")
+        }
+        _ => return Err(format!("give exactly one of --svid and --portal-leaf; {USAGE}").into()),
+    };
+    let svid = std::fs::read_to_string(need(cert_opt)?)?;
+    let key_pem = zeroize::Zeroizing::new(std::fs::read_to_string(need(key_opt)?)?);
+    let svid_key = p256::ecdsa::SigningKey::from_pkcs8_pem(&key_pem)
+        .map_err(|e| format!("{key_opt}: not a PKCS#8 P-256 key: {e}"))?;
+    let days: u64 = match opt("--lifetime-days") {
+        Some(d) => d
+            .parse()
+            .map_err(|_| format!("--lifetime-days: not a number; {USAGE}"))?,
+        None => 7,
+    };
+    if days == 0 || days * 86_400 > hybrid::DEFAULT_MAX_LIFETIME_SECS {
+        return Err("--lifetime-days must be 1 to 30".into());
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)?
+        .as_secs();
+    let secret = HybridSecret::generate();
+    let pkg = HybridKeyPackage::sign(
+        member,
+        &secret.public(),
+        now,
+        now + days * 86_400,
+        &svid,
+        &svid_key,
+    )
+    .map_err(|e| format!("sign package: {e:?}"))?;
+
+    let mut open = std::fs::OpenOptions::new();
+    open.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        open.mode(0o600);
+    }
+    let seed_out = need("--seed-out")?;
+    open.open(seed_out)
+        .map_err(|e| format!("--seed-out {seed_out}: {e}"))?
+        .write_all(secret.seed())?;
+    let out = need("--out")?;
+    std::fs::write(out, pkg.to_json().map_err(|e| format!("encode: {e:?}"))?)?;
+    eprintln!("grant-keyd: wrote {out} (expires in {days} days) and seed {seed_out}");
+    Ok(())
 }

@@ -1,0 +1,14 @@
+code: GB-539
+tool: goatbuilder
+title: goatbuilder bundle has no pinned container for the Ubuntu release named
+what: "goatbuilder bundle --ubuntu resolves the site's packages in a container of that Ubuntu release, which ops/goatbuilder/bundle-ubuntu.yaml pins by digest. The file declares no container for the release named, so nothing was written."
+causes:
+  - "the release is misspelt: it is named as ops/goatbuilder/bundle-ubuntu.yaml names it, for example 24.04"
+  - "the release is newer than this checkout, which declares no container for it"
+fixes:
+  - "name a release ops/goatbuilder/bundle-ubuntu.yaml declares"
+  - "declare the release's official image there, pinned by the digest of its multi-arch index, with its codename"
+read: docs/design/site-bundle.md
+exit: 1
+matches:
+  - "GB-539: "

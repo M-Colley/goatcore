@@ -94,24 +94,73 @@ def log(m):
 _CARD_COLS = ["name", "id", "aff", "ip", "os", "host", "seen", "conn"]
 
 
+# The session options fetch_peers starts with need Postgres 16.4 or later.
+SESSION_FLOOR = 160004
+
+
+def check_floor():
+    """Stop with GB-498, naming the server and its version, below 16.4."""
+    out = subprocess.check_output(
+        ["docker", "exec", PG_C, "psql", "-X", "-U", PG_U, "-d", "postgres", "-tA", "-c",
+         "SELECT current_setting('server_version_num') || '|' || current_setting('server_version')"],
+        text=True, timeout=30,
+    ).strip()
+    num, _, ver = out.partition("|")
+    if not num.isdigit():
+        sys.exit(f"relay-peer-names: cannot read the server version of {PG_C}")
+    if int(num) < SESSION_FLOOR:
+        sys.exit(f"GB-498: the Postgres server {PG_C} runs version {ver} (server_version_num {num}); "
+                 "this script's sessions start with restrict_nonsystem_relation_kind, which needs 16.4 (160004) or later")
+
+
+def _has_peer_connections():
+    """True when the management database has NetBird 0.83.0's peer_connections table."""
+    out = subprocess.check_output(
+        ["docker", "exec", "-e", "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", PG_C, "psql", "-X", "-U", PG_U, "-d", PG_DB, "-t", "-A", "-c",
+         "SELECT to_regclass('public.peer_connections') IS NOT NULL;"],
+        text=True, timeout=30,
+    )
+    return out.strip() == "t"
+
+
 def fetch_peers():
     """Return {relay_hex_id: {name,id,aff,ip,os,host,seen,conn}} — the baseball-card
     fields for every peer with a pubkey. Affiliation is the peer's NetBird groups
     minus the default 'All' (e.g. ZAGROS-DEVELOPER/ZAGROS-OBSERVER); '' when only 'All'."""
+    # NetBird 0.83.0 (upstream #8426) stopped writing peers.peer_status_*: a
+    # peer's liveness is its peer_connections row plus the heartbeat of the
+    # management instance holding it. Connected = that instance heartbeated
+    # within upstream's InstanceStaleAfter (5 minutes); seen = the later of the
+    # two timestamps. Both tables are site-local (ADR 1306), so on a
+    # multi-site goatnet this shows the liveness THIS site's management holds.
+    # A database before 0.83.0 has no peer_connections and keeps the old columns.
+    if _has_peer_connections():
+        seen_conn = ("GREATEST(pc.last_seen, mi.last_seen), "
+                     "COALESCE(mi.last_seen > now() - interval '5 minutes', false) ")
+        liveness_join = ("LEFT JOIN public.peer_connections pc ON pc.peer_id = p.id "
+                         "LEFT JOIN public.management_instances mi ON mi.id = pc.instance_id ")
+        group_by = "GROUP BY p.id, pc.last_seen, mi.last_seen;"
+    else:
+        seen_conn = "p.peer_status_last_seen, p.peer_status_connected "
+        liveness_join = ""
+        group_by = "GROUP BY p.id;"
     sql = (
         "SELECT p.\"key\", p.name, p.id, "
         "COALESCE(string_agg(g.name, ',' ORDER BY g.name) "
         "  FILTER (WHERE g.name IS NOT NULL AND g.name <> 'All'), ''), "
         "p.ip, COALESCE(NULLIF(p.meta_os_version,''), p.meta_os), p.meta_hostname, "
-        "p.peer_status_last_seen, p.peer_status_connected "
-        "FROM peers p "
-        "LEFT JOIN group_peers gp ON gp.peer_id = p.id "
-        "LEFT JOIN groups g ON g.id = gp.group_id "
+        + seen_conn +
+        "FROM public.peers p "
+        + liveness_join +
+        "LEFT JOIN public.group_peers gp ON gp.peer_id = p.id "
+        "LEFT JOIN public.groups g ON g.id = gp.group_id "
         "WHERE p.\"key\" <> '' "
-        "GROUP BY p.id;"
+        + group_by
     )
     out = subprocess.check_output(
-        ["docker", "exec", PG_C, "psql", "-U", PG_U, "-d", PG_DB,
+        # PG_U defaults to postgres: names resolve only from pg_catalog.
+        ["docker", "exec", "-e", "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", PG_C, "psql", "-X",
+         "-U", PG_U, "-d", PG_DB,
          "-t", "-A", "-F", "\t", "-c", sql],
         text=True, timeout=30,
     )
@@ -134,7 +183,7 @@ def fetch_peers():
 
 # The cloud relay-health box gets the names it always had and the owner STATE
 # only: no person, identity id, organization or nationality leaves the
-# management host (operator decision, 2026-11-16). The full owner block stays
+# management host (decided 2026-11-16). The full owner block stays
 # in the on-host file.
 _REMOTE_CARD_KEYS = tuple(_CARD_COLS)
 # The cloud ingest's body cap (relay-metrics-ingest.py RELAY_METRICS_MAX_BYTES).
@@ -263,6 +312,7 @@ def _all_unread(cards, why, at):
 
 
 if __name__ == "__main__":
+    check_floor()
     names = fetch_peers()
     if not names:
         log("no peers resolved — refusing to publish an empty map")

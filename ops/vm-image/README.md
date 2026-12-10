@@ -23,7 +23,7 @@ Two things Ubuntu's cloud image starts would ask a vendor service on their own, 
 
 | Part | What the build does | Why |
 |---|---|---|
-| `systemd-timesyncd` | stopped and disabled | it asks the vendor's NTP pool, its compiled-in fallback server. The standup sets the site's time sources itself: the `ntp-hygiene` role installs chrony with them, and chrony's package replaces `systemd-timesyncd`. Until then the clock is the hypervisor's |
+| the release's time daemon: `systemd-timesyncd` on 24.04, `chrony` on 26.04 | stopped and disabled | it asks the vendor's time servers: `systemd-timesyncd` its compiled-in fallback NTP pool, 26.04's `chrony` the vendor's NTS servers it is configured with. The standup sets the site's time sources itself: the `ntp-hygiene` role configures chrony with them and enables it, and chrony's package replaces `systemd-timesyncd`. Until then the clock is the hypervisor's |
 | `snapd` | purged, and kept out by `/etc/apt/preferences.d/goatlite-no-snapd` (from `files/apt-preferences-no-snapd`) | it asks the snap store. Nothing a goatlite runs is a snap, and the cloud image installs none. The pin stops phase 2's apt upgrade, which runs on every standup, from installing it again. Remove the pin file to install snapd on purpose |
 
 The image's other vendor checks are turned off too. Each one was measured asking a vendor name on its own:
@@ -45,7 +45,7 @@ Nothing in it belongs to one machine: cloud-init state, machine-id, SSH host key
 
 ## How it is built
 
-`.github/workflows/goatlite-vm-image.yml` runs `ops/vm-image/build.sh` on a GitHub-hosted Ubuntu runner under QEMU (KVM when the runner has it). It runs on every push to main that changes the baseline playbook, the roles it runs, `group_vars/all.yml`, the pin table, the image list or the builder, and on demand (`gh workflow run goatlite-vm-image.yml`). After the build, the workflow boots the written image as a learner would, with a new cloud-init user, and fails unless that user can SSH in, Docker runs on `/var/lib/docker`, the build user is gone, `systemd-timesyncd` is disabled, snapd is not installed, and the standup's pull step reports every image already on the host by digest.
+`.github/workflows/goatlite-vm-image.yml` runs `ops/vm-image/build.sh` on a GitHub-hosted Ubuntu runner under QEMU (KVM when the runner has it). It runs on every push to main that changes the baseline playbook, the roles it runs, `group_vars/all.yml`, the pin table, the image list or the builder, and on demand (`gh workflow run goatlite-vm-image.yml`). After the build, the workflow boots the written image as a learner would, with a new cloud-init user, and fails unless that user can SSH in, Docker runs on `/var/lib/docker`, the build user is gone, neither `systemd-timesyncd` nor `chrony` is enabled, snapd is not installed, and the standup's pull step reports every image already on the host by digest.
 
 The image is the run's artifact `goatlite-ubuntu-24.04-amd64` (kept 14 days): the qcow2, its JSON record, `SHA256SUMS`, `build.log` and the VM's `console.log`.
 
@@ -89,4 +89,4 @@ An image built before a pin changed still works: a pin the image does not hold i
 |---|---|
 | a timed standup from the image (the gate above) | M-126 timed a standup on an AWS `m6i.xlarge`; the same shape from this image needs the image imported as an AMI, which needs a cloud account the CI does not hold. The timing is read from `~/.goat/state/standup-<name>-timings.tsv`, which both standup drivers write, and set against M-126's table in goatlite.md §11 |
 | cloud images (AMI, Azure, GCE) | each needs an account in that cloud to import into |
-| arm64 | the M-126 shape and the runner are amd64; an arm64 build needs an arm64 runner |
+| arm64 in CI | the M-126 shape and the workflow's runner are amd64. `build.sh --arch arm64 [--ubuntu 26.04]` builds `goatlite-ubuntu-<ubuntu>-arm64.qcow2` on an arm64 machine with KVM (built; not yet measured), as the founder harness's arm64 runs need |

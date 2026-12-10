@@ -45,10 +45,15 @@ usual time on this machine (the median of its last five passes in the run
 records), and the task Ansible last named. On a terminal the line is redrawn in
 place and erased when the phase ends; in a pipe or a log a new one prints every
 30 seconds. Past one and a half times its usual time it says `longer than
-usual`, which is a hint, never a limit.
+usual`, which is a hint, never a limit. Steps that run at the same time (the
+observability legs, the image pull, phase 12's waves) each get their own
+running line, named by the step, with the task its log last named: on a
+terminal they are one block, one line per running step in the order they
+started; in a pipe or a log each prints its own line every 30 seconds.
 
 A program follows a run with `--progress json`: stderr then carries one JSON
-object per line (`goatbuilder.progress/v1`: `run-start`, `step-start`,
+object per line (`goatbuilder.progress/v1`: `run-start`, `graph` (the run's
+steps and the order it keeps, from `standup` and `join-node`), `step-start`,
 `step-running` every 30 seconds, `step-finish` with the result, and on a failure
 why, the codes and the fix, then `run-finish`), the tools' output goes to the log
 only, and the result stays on stdout, so `-o json --progress json` gives both.
@@ -56,7 +61,8 @@ Every stderr line is then an event: goatbuilder's own notes go to the log, and
 a refusal is the `run-finish` event with its error and code. In max-speed, a
 step that runs beside others (a phase 12 wave step, an observability leg, the
 image pull) ends with its own `step-finish` when the run waits for it; the wave
-steps carry `node`, their id in the stand-up's graph, to tell them apart.
+steps carry `node`, their id in the stand-up's graph, to tell them apart, and
+each such step's `step-running` carries `node` too.
 
 The whole output, at debug, always goes to that log, `output.log` in the run's
 directory, so a quiet or normal run loses nothing. A run that writes a record
@@ -79,7 +85,10 @@ existing goatnet.
 **Modes.** `--mode max-speed`, the default, runs the observability host and the
 image pull beside the phases and phase 12 in waves; `--mode sequential` runs one step
 at a time, the observability host and the image pull included. Each run first draws
-its graph (`--graph main`, or `--graph detailed` for every step)
+its graph (`--graph main`, or `--graph detailed` for every step): the phases down a
+spine, each leg in a lane of its own from where it starts to where it joins, and
+phase 12's steps that run at once each on its own lane. `--graph-charset ascii`
+draws it in ASCII, as a terminal that is not UTF-8 gets it by default
 ([goatbuilder-run-graph.md](../../design/goatbuilder-run-graph.md)).
 
 ## `federate`
@@ -105,7 +114,7 @@ explain federate <phase>` prints one phase's whole entry.
 | 9 | T | `apply --confirm` |
 | 10 | MANUAL | admit the edge on our core |
 | 11 | A | open the transport the AGREEMENT selected |
-| 12 | A | deploy the edge, then the outbound republisher (`peering-zenoh-edge.yml`, then `peering-republisher.yml` with `--limit <peering>_core`) |
+| 12 | A | deploy the edge, then the outbound republisher (`peering-zenoh-edge.yml`, then `peering-republisher.yml` with `--limit <edge-group>:<peering>_core`, whose last play restarts the edge and the republisher together) |
 | 13 | A | federate the SPIRE trust domains (ADR 1157 step 2) |
 | 14 | GATE | acceptance: carries, refuses, and round-trips |
 

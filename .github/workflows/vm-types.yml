@@ -1,9 +1,10 @@
 name: vm-types
 
 # One machine of each target type that has an ops/e2e/vm/types/<type>.sh, from a
-# published Ubuntu cloud image to `doctor --target`, in a VM on the runner (gate
-# J1; docs/design/goatbuilder-build-targets.md section 3.6). Reads nothing but
-# this checkout and the public image and package mirrors; no secret, no host.
+# published Ubuntu cloud image (amd64: 24.04 and 26.04) to `doctor --target`, in
+# a VM on the runner (gate J1; docs/design/goatbuilder-build-targets.md section
+# 3.6). Reads nothing but this checkout and the public image and package
+# mirrors; no secret, no host.
 # Every job prints whether its runner has /dev/kvm before anything uses it.
 # fed-peering (gate J8) builds two federation-boundary machines and runs a
 # peering's acceptance over them (ops/e2e/vm/fed-peering.sh); the router image it
@@ -28,6 +29,7 @@ on:
       - 'ops/ansible/vendor-bridge-deploy.yml'
       - 'ops/ansible/files/xf-pipe-unpack.py'
       - 'ops/ansible/billie-platform-deploy.yml'
+      - 'ops/ansible/scapegoat-deploy.yml'
       - 'ops/ansible/billie-kid-deploy.yml'
       - 'crates/goatbuilder/src/billie_machine.rs'
       - 'crates/goatbuilder/src/sensors.rs'
@@ -53,14 +55,113 @@ permissions:
   contents: read
 
 jobs:
+  build:
+    # One build for the amd64 jobs of this workflow: goat and goatbuilder in
+    # release (a debug build reads its message catalogs from the checkout it was
+    # built in), handed to them as an artifact.
+    name: build (amd64)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust toolchain (1.100.0)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
+      # Restored everywhere, saved from main only (ci-discipline.md, "Actions cache").
+      - name: Restore cargo registry + build target
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: vm-types-build-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/Cargo.lock') }}
+      - name: Build goat and goatbuilder
+        working-directory: crates
+        run: cargo build --release --locked -p goat-cli -p goatbuilder
+      - name: Save cargo registry + build target (main)
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+      - name: Upload the binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-types-bin-amd64
+          path: |
+            crates/target/release/goat
+            crates/target/release/goatbuilder
+          if-no-files-found: error
+          retention-days: 1
+
+  build-arm64:
+    # One build for the arm64 jobs of this workflow: goatbuilder in
+    # release (a debug build reads its message catalogs from the checkout it was
+    # built in), handed to them as an artifact.
+    name: build (arm64)
+    if: github.event_name != 'pull_request'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust toolchain (1.100.0)
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
+      # Restored everywhere, saved from main only (ci-discipline.md, "Actions cache").
+      - name: Restore cargo registry + build target
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: vm-types-build-cargo-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/Cargo.lock') }}
+      - name: Build goatbuilder
+        working-directory: crates
+        run: cargo build --release --locked -p goatbuilder
+      - name: Save cargo registry + build target (main)
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+      - name: Upload the binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: vm-types-bin-arm64
+          path: crates/target/release/goatbuilder
+          if-no-files-found: error
+          retention-days: 1
+
   amd64:
-    name: ${{ matrix.type }} (amd64)
+    name: ${{ matrix.type }} (amd64, ${{ matrix.ubuntu }})
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway, billie]
+        type: [network-tap, breakglass, federation-boundary, octo-pod, simple-boundary, first-bite, example-overlay, example-overlay-tag, goat-processors, network-jump, example-services, vendor-gateway, billie, small-computer, scapegoat, goatrope]
+        # Ubuntu 26.04 runs in CI; the host-class family keeps 26.04 'not built' until
+        # every type passes it. Each exclude is a type not yet passing on 26.04, and the
+        # change that makes it pass removes its line.
+        ubuntu: ['24.04', '26.04']
+        exclude:
+          # billie-platform-deploy.yml installs the Billie platform on Ubuntu 24.04 only.
+          - {type: billie, ubuntu: '26.04'}
+          # The small-computer family declares no Ubuntu 26.04 build.
+          - {type: small-computer, ubuntu: '26.04'}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -76,35 +177,29 @@ jobs:
         run: |
           set -euo pipefail
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update -qq
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils ubuntu-cloudimage-keyring gpgv openssh-client
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq --no-install-recommends qemu-system-x86 qemu-utils cloud-image-utils ubuntu-cloudimage-keyring gpgv openssh-client tang jose socat curl
           python3 -m pip install --quiet --retries 5 --timeout 30 pyyaml jsonschema jmespath 'ansible-core>=2.16,<2.21'
           ops/ci/ansible-collections.sh install
           if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
-      - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
-      - name: Cache cargo registry + build target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: goat and goatbuilder, from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            crates/target
-          key: vm-types-cargo-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock') }}
-      - name: Build goatbuilder
-        working-directory: crates
-        run: cargo build -p goatbuilder
+          name: vm-types-bin-amd64
+          path: crates/target/release
+      - name: Make them executable (an artifact keeps no file mode)
+        run: chmod +x crates/target/release/goat crates/target/release/goatbuilder
       - name: The machine, from the cloud image to doctor --target
         # The job's own read-only token: goatbuilder sends it to GitHub's
         # attestations API alone, so a release's attestation read is not held to
         # the per-address limit of unauthenticated reads.
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: ops/e2e/vm/run.sh "${{ matrix.type }}" --goatbuilder crates/target/debug/goatbuilder --work "$RUNNER_TEMP/vm" --record "$RUNNER_TEMP/vm-record"
+        run: ops/e2e/vm/run.sh "${{ matrix.type }}" --ubuntu "${{ matrix.ubuntu }}" --goatbuilder crates/target/release/goatbuilder --work "$RUNNER_TEMP/vm" --record "$RUNNER_TEMP/vm-record"
       - name: Upload the run record
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vm-types-${{ matrix.type }}-amd64
+          name: vm-types-${{ matrix.type }}-amd64-${{ matrix.ubuntu }}
           path: ${{ runner.temp }}/vm-record
           if-no-files-found: warn
 
@@ -114,6 +209,7 @@ jobs:
     # scenario 1 then federates them with `goatbuilder federate`, to phase 14's
     # strict acceptance from both sides.
     name: fed-peering (amd64)
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -154,21 +250,14 @@ jobs:
           image="$(sed -n 's/^ZENOH_IMAGE="\(.*@sha256:[0-9a-f]\{64\}\)"$/\1/p' ops/federation-e2e/live.sh)"
           [ -n "$image" ] || { echo "::error::ops/federation-e2e/live.sh pins no zenoh image by digest"; exit 1; }
           for n in 1 2 3; do timeout -k 10 300 docker pull -q "$image" && break; [ "$n" = 3 ] && exit 1; sleep $((n * 15)); done
-      - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
-      - name: Cache cargo registry + build target
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # Release builds (the build job): both binaries also run on the machines.
+      - name: goat and goatbuilder, from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            crates/target
-          key: vm-types-fed-peering-cargo-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock') }}
-      # Release builds: a debug build reads its message catalogs from this
-      # checkout at run time, and both binaries also run on the machines.
-      - name: Build goat and goatbuilder
-        working-directory: crates
-        run: cargo build --release --locked -p goat-cli -p goatbuilder
+          name: vm-types-bin-amd64
+          path: crates/target/release
+      - name: Make them executable (an artifact keeps no file mode)
+        run: chmod +x crates/target/release/goat crates/target/release/goatbuilder
       - name: Two machines and the peering over them
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -182,14 +271,21 @@ jobs:
           if-no-files-found: warn
 
   arm64:
-    # No hosted arm64 runner has /dev/kvm, so arm64 is emulated, from an image whose
-    # packages are already upgraded (ops/e2e/vm/prepare-image.sh), kept by the published
-    # image's digest. Not on a pull request: it takes most of an hour, and making the
-    # image another.
-    name: network-tap (arm64, emulated)
+    # On the hosted arm64 runner, so the VM's architecture is the runner's:
+    # ops/e2e/vm/vm.sh runs it under KVM where the runner has /dev/kvm, else
+    # emulated (the record's accel says which). From an image whose packages are
+    # already upgraded (ops/e2e/vm/prepare-image.sh), kept by the published image's
+    # digest. Not on a pull request. The types run on arm64 are those whose design
+    # names a small computer: the network tap and scapegoat.
+    name: ${{ matrix.type }} (arm64)
     if: github.event_name != 'pull_request'
-    runs-on: ubuntu-24.04
+    needs: build-arm64
+    runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        type: [network-tap, scapegoat]
     env:
       VM_IMAGES: ${{ github.workspace }}/../vm-images
     steps:
@@ -200,6 +296,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
+      - name: KVM on this runner, as it is
+        run: ls -l /dev/kvm || echo "no /dev/kvm on this runner"
       - name: QEMU and the controller's tools
         timeout-minutes: 8
         run: |
@@ -208,11 +306,14 @@ jobs:
           sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 install -y -qq --no-install-recommends qemu-system-arm qemu-efi-aarch64 ipxe-qemu qemu-utils cloud-image-utils ubuntu-cloudimage-keyring gpgv openssh-client
           python3 -m pip install --quiet --retries 5 --timeout 30 pyyaml jsonschema jmespath 'ansible-core>=2.16,<2.21'
           ops/ci/ansible-collections.sh install
-      - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
-      - name: Build goatbuilder
-        working-directory: crates
-        run: cargo build -p goatbuilder
+          if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
+      - name: goatbuilder, from the arm64 build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vm-types-bin-arm64
+          path: crates/target/release
+      - name: Make it executable (an artifact keeps no file mode)
+        run: chmod +x crates/target/release/goatbuilder
       - name: The published image's digest
         id: base
         run: |
@@ -227,11 +328,11 @@ jobs:
       - name: Prepare the image, where it is not kept
         run: compgen -G "$VM_IMAGES/24.04/prepared-arm64-*.qcow2" >/dev/null || ops/e2e/vm/prepare-image.sh --arch arm64
       - name: The machine, from the prepared image to doctor --target
-        run: VM_CPUS=4 ops/e2e/vm/run.sh network-tap --arch arm64 --prepared --goatbuilder crates/target/debug/goatbuilder --work "$RUNNER_TEMP/vm" --record "$RUNNER_TEMP/vm-record"
+        run: VM_CPUS=4 ops/e2e/vm/run.sh "${{ matrix.type }}" --arch arm64 --prepared --goatbuilder crates/target/release/goatbuilder --work "$RUNNER_TEMP/vm" --record "$RUNNER_TEMP/vm-record"
       - name: Upload the run record
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: vm-types-network-tap-arm64
+          name: vm-types-${{ matrix.type }}-arm64
           path: ${{ runner.temp }}/vm-record
           if-no-files-found: warn

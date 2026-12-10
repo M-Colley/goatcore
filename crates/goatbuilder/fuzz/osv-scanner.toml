@@ -1,0 +1,19 @@
+# Advisories that do not apply to the lock file in this directory.
+# Read by osv-scanner and by the OpenSSF Scorecard Vulnerabilities check.
+# One entry per advisory: the ID and the reason it does not apply.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+reason = "Unmaintained-crate notice for basic-toml: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "Unmaintained-crate notice for chrono: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+reason = "curve25519-dalek 4.1.3 compiles its AVX-512 backend on the nightly compiler cargo-fuzz needs, but this lock file builds only fuzz harnesses, run by hand with cargo-fuzz; no release, image or CI job builds from it, and the shipped workspace builds on the pinned stable toolchain, where the backend is not compiled."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0449"
+reason = "Unmaintained-crate notice for unsafe-libyaml: the advisory reports no vulnerability and names no fixed version."

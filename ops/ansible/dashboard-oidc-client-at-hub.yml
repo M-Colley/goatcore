@@ -23,7 +23,8 @@
 #
 #   cd ops/ansible
 #   ansible-playbook -i <inventory> dashboard-oidc-client-at-hub.yml \
-#     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts
+#     -e target=<hub site>_hosts -e joining_site_group=<joining site>_hosts \
+#     -e expected_goatnet_hub=<the goatnet's hub, as join-node reads it>
 #
 # The client is written at the hub's admin writer, the one host of the hub's
 # group that runs Hydra and whose writes Spock replicates: the host whose
@@ -42,6 +43,11 @@
 # derived as spock-mesh-peering derives it, must equal goatnet_hub_site), when
 # the joining site is the hub's own site, and when Hydra holds a client of
 # that id another site owns.
+#
+# With -e dashboard_oidc_client_check_only=true the play runs those checks,
+# except the last (which reads Hydra), checks that the hub answers, and ends
+# before any call to Hydra: join-node runs it so in phase 3, before the node
+# changes.
 
 - name: Check the hub and the joining site before any write
   hosts: localhost
@@ -58,6 +64,35 @@
           site's group>, each a group with a host in this inventory. target is
           {{ target | default('unset') }}, joining_site_group is
           {{ joining_site_group | default('unset') }}.
+        quiet: true
+
+    # join-node reads the hub from the checkout's group_vars and passes it as
+    # expected_goatnet_hub. Ansible resolves goatnet_hub_site from every
+    # source it loads (group_vars and host_vars beside the playbook and beside
+    # each inventory, inventory variables): each host of the hub's group
+    # resolves it to that hub, and each host of the joining group that
+    # resolves it at all resolves it to that hub.
+    - name: Every host of both groups names the hub join-node expects
+      vars:
+        _expected: "{{ expected_goatnet_hub | default('') | string }}"
+        _hub_off: >-
+          {%- set off = [] -%}
+          {%- for h in (groups[target] + groups[joining_site_group]) | unique -%}
+          {%- set v = hostvars[h].goatnet_hub_site | default(none) -%}
+          {%- if v is none or (v | string) == '' -%}
+          {%- if h in groups[target] -%}{%- set _ = off.append(h ~ ' resolves goatnet_hub_site to nothing') -%}{%- endif -%}
+          {%- elif (v | string) != _expected -%}{%- set _ = off.append(h ~ ' resolves goatnet_hub_site to ' ~ v) -%}{%- endif -%}
+          {%- endfor -%}
+          {{ off }}
+      ansible.builtin.assert:
+        that:
+          - _expected | length > 0
+          - _hub_off | length == 0
+        fail_msg: >-
+          {{ ('Pass -e expected_goatnet_hub=<the goatnet hub join-node read>.' if _expected | length == 0
+              else (_hub_off | join('; ') ~ '; join-node expects ' ~ _expected ~ '.')) }}
+          Every site group names the same hub; correct goatnet_hub_site where
+          these hosts take it from. Nothing was written.
         quiet: true
 
     - name: Find the hub's admin writer
@@ -111,7 +146,7 @@
       {{ hostvars | dict2items | rejectattr('key', 'in', groups[joining_site_group])
          | selectattr('value.auth_audience', 'defined') | map(attribute='value.auth_audience') | unique | list }}
     _joining_url: "https://dashboard.{{ _joining_site }}.{{ _joining.site_dns_zone | default('') }}"
-    _this_node: "{{ (site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else '') }}"
+    _this_node: "{{ spock_node_name | default((site_id | default('') | replace('-', '_')) ~ ('_a' if (intra_site_pair | default(false) | bool) else ''), true) }}"
 
     # Read by roles/netbird-dashboard/tasks/oidc-client.yml.
     netbird_dashboard_hydra_admin_url: "http://127.0.0.1:{{ hydra_admin_host_port | default(4445) }}"
@@ -180,7 +215,10 @@
           {{ joining_site_group }}'s site_id {{ _joining_site }} or auth_audience
           {{ _joining.auth_audience }} is declared by another site in this
           inventory ({{ _same_site_elsewhere | join(', ') or 'audience' }}). Each
-          site's client and its management audience are its own.
+          site's client and its management audience are its own. A vars.yml
+          copied from the founder's builds auth_audience from
+          netbird_dashboard_oidc_client_id: set it to
+          netbird-dashboard-{{ _joining_site }} in the site's group_vars.
         quiet: true
 
     - name: This is the goatnet's hub
@@ -203,6 +241,24 @@
           {{ joining_site_group }} is the hub's own site: its dashboard client is
           written by dashboard-deploy.yml at its own Hydra.
         quiet: true
+
+    # Check only (-e dashboard_oidc_client_check_only=true, set by join-node's
+    # phase 3 alone; its phase 13 passes false): the hub answers, and the play
+    # ends here, after the checks above and before any call to Hydra.
+    - name: Check only — the hub answers
+      ansible.builtin.ping:
+      when: dashboard_oidc_client_check_only | default(false) | bool
+
+    - name: Check only — say that nothing was written
+      ansible.builtin.debug:
+        msg: >-
+          Check only: the checks passed and no client was written for
+          {{ joining_site_group }} (dashboard_oidc_client_check_only is true).
+      when: dashboard_oidc_client_check_only | default(false) | bool
+
+    - name: Check only — end before any call to Hydra
+      ansible.builtin.meta: end_play
+      when: dashboard_oidc_client_check_only | default(false) | bool
 
     - name: Wait for the Hydra admin API
       ansible.builtin.uri:

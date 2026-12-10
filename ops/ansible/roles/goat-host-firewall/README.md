@@ -9,8 +9,10 @@ Design, rule table and override contract: [docs/design/peering-host-firewall.md]
 
 ## Where it runs
 
-Opt-in: `goat_host_firewall_baseline: true` in the host's group_vars. Off by default, and with it
-off nothing here runs.
+`goat_host_firewall_baseline: true` in the host's group_vars. Off by default. The peering plays
+require it on an edge: every edge play runs `tasks/require.yml` first and refuses (GB-279) while
+it is not true, before anything on the host changes. On a core it is opt-in, and with it off
+nothing here runs.
 
 | Play | Profile | Phase |
 |---|---|---|
@@ -23,8 +25,9 @@ from (a `/0` is refused; one broader than `goat_host_firewall_management_prefix_
 /64 by default, needs `ssh-management: {reason: ...}` in the override). Everything else has a
 default that belongs to no deployment (see `defaults/main.yml`).
 
-With the switch false, the plays run `tasks/off.yml`: one read-only check that refuses while the
-host still carries a baseline, because turning the switch off does not unload it.
+With the switch false, the core play runs `tasks/off.yml`: a read-only check that refuses while the
+host still carries a core baseline, because turning the switch off does not unload it. An edge
+baseline on the same host is the edge play's (GB-279), so the check leaves it alone.
 
 ## What it does, in order
 
@@ -58,6 +61,8 @@ bash ops/ci/test-host-firewall-role.sh                                 # needs d
 ## Taking it off a host
 
 `systemctl disable --now goat-host-firewall` (stopping it deletes the table),
-`rm -rf /etc/goat-host-firewall`, then set `goat_host_firewall_baseline: false`.
+`rm -rf /etc/goat-host-firewall`, then set `goat_host_firewall_baseline: false`. On an edge, the
+peering plays then refuse (GB-279) until it is switched on again.
 Backing out an edge's last peering (`peering-backout.yml`, which includes `tasks/absent.yml`)
-does the first two; backing out one of several removes only that peering's entry and reloads.
+does the first two, and the host is then no longer a peering edge; backing out one of several
+removes only that peering's entry and reloads.

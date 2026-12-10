@@ -172,7 +172,8 @@ class ApplySelectionTest(unittest.TestCase):
             return copy.deepcopy(state[name]), {}
 
         output = io.StringIO()
-        with patch.object(backfill, "_req", side_effect=request), contextlib.redirect_stdout(output):
+        with patch.object(backfill, "_req", side_effect=request), \
+                patch.object(backfill, "refuse_unless_hub", return_value=None), contextlib.redirect_stdout(output):
             result = backfill.main(["--admin", "https://fixture.invalid"] + args)
         self.assertEqual(result, 0)
         self.assertNotIn("private-hash", output.getvalue())
@@ -202,6 +203,25 @@ class ApplySelectionTest(unittest.TestCase):
     def test_all_is_explicit_and_still_honors_skip(self):
         writes, _ = self.run_script(["--apply", "--all", "--skip", "fresh@example.invalid"])
         self.assertEqual(writes, ["id-absent@example.invalid", "id-password@example.invalid", "id-passkey@example.invalid"])
+
+
+class HubOnlyTest(unittest.TestCase):
+    """--apply asks ory_hub.refuse_unless_hub first; a refusal stops it before
+    Kratos is read. The real refusal at a site that is not the hub is measured
+    by the partition harness (kratos-c5-tools-off-hub-refused)."""
+
+    def test_a_refusal_stops_apply_before_kratos_is_called(self):
+        with patch.object(backfill, "_req") as req, \
+                patch.object(backfill, "refuse_unless_hub", return_value=3) as gate:
+            self.assertEqual(backfill.main(["--admin", "https://fixture.invalid", "--apply"]), 3)
+        gate.assert_called_once_with("backfill-verified-addresses")
+        req.assert_not_called()
+
+    def test_a_dry_run_does_not_ask(self):
+        with patch.object(backfill, "_req", return_value=([], {})), \
+                patch.object(backfill, "refuse_unless_hub") as gate, contextlib.redirect_stdout(io.StringIO()):
+            backfill.main(["--admin", "https://fixture.invalid"])
+        gate.assert_not_called()
 
 
 class VerifyTest(unittest.TestCase):

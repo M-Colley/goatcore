@@ -20,6 +20,8 @@
 //!   30
 //! ```
 //! The last arg is how many seconds to keep reading the stream (default 30).
+//! A member that has a suite v2 slot also needs its hybrid key: set
+//! `GRANT_KEYD_HYBRID_SEED` to its seed file (written by `grant-keyd keypackage`, mode 0600).
 
 use std::path::Path;
 use std::sync::mpsc;
@@ -92,6 +94,11 @@ fn main() -> Result<(), BoxErr> {
         .unwrap_or_else(|| format!("data/{rs}/**"));
 
     let member_secret = load_secret(member_key_pem)?;
+    let member_hybrid = load_hybrid_seed()?;
+    let member_keys = grant_crypto::MemberKeys {
+        p256: &member_secret,
+        hybrid: member_hybrid.as_ref(),
+    };
     let validator = SvidValidator::new(
         trust_domain.clone(),
         TrustBundle::load(Path::new(spire_root))?,
@@ -117,7 +124,7 @@ fn main() -> Result<(), BoxErr> {
             );
             continue;
         }
-        match store.admit(&bundle, member_id, &member_secret) {
+        match store.admit_with(&bundle, member_id, member_keys) {
             Ok(true) => {
                 admitted += 1;
                 eprintln!("  admitted {} gen={} (have a slot)", bundle.rs, bundle.gen);
@@ -203,4 +210,25 @@ fn main() -> Result<(), BoxErr> {
 
     let _ = session.close().wait();
     Ok(())
+}
+
+/// The member's suite v2 hybrid key, from the seed file named by
+/// `GRANT_KEYD_HYBRID_SEED` (32 bytes, written by `grant-keyd keypackage --seed-out`,
+/// mode 0600). Unset: no hybrid key, and a suite v2 slot does not open.
+fn load_hybrid_seed() -> Result<Option<grant_crypto::pqc::HybridSecret>, BoxErr> {
+    let Ok(path) = std::env::var("GRANT_KEYD_HYBRID_SEED") else {
+        return Ok(None);
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path)?.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(format!("hybrid key seed {path} has mode {mode:03o}; chmod 600 it").into());
+        }
+    }
+    let seed = std::fs::read(&path)?;
+    grant_crypto::pqc::HybridSecret::from_seed(&seed)
+        .map(Some)
+        .map_err(|e| format!("hybrid key seed {path}: {e:?}").into())
 }

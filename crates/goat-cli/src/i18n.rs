@@ -265,36 +265,80 @@ pub fn localize_command(cmd: clap::Command) -> clap::Command {
     // and `long_about` are the same prose, so set both from one key (keeps
     // `goat <sub> --help` and the `goat --help` list in the same language).
     // `doctor` is the exception: a short list-line + a longer `--help` body.
-    cmd.mut_subcommand("profile", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-profile")))
-        .mut_subcommand("context", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-context")))
-        .mut_subcommand("init", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-init")))
-        .mut_subcommand("tutor", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-tutor")))
-        .mut_subcommand("docs", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-docs")))
-        .mut_subcommand("hello", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-hello")))
-        .mut_subcommand("doctor", |c| {
-            c.about(fl!(LANGUAGE_LOADER, "help-cmd-doctor"))
-                .long_about(fl!(LANGUAGE_LOADER, "help-cmd-doctor-long"))
-        })
-        .mut_subcommand("org", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-vendor")))
-        .mut_subcommand("topic", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-topic")))
-        .mut_subcommand("pub", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-pub")))
-        .mut_subcommand("sub", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-sub")))
-        .mut_subcommand("inspect", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-inspect")))
-        .mut_subcommand("ui", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-ui")))
-        .mut_subcommand("compose", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-compose")))
-        .mut_subcommand("narrate", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-narrate")))
-        .mut_subcommand("completion", |c| {
-            about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-completion"))
-        })
-        .mut_subcommand("explain", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-explain")))
-        .mut_subcommand("mock", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-mock")))
-        .mut_subcommand("admin", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-admin")))
-        .mut_subcommand("status", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-status")))
-        .mut_subcommand("services", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-services")))
-        .mut_subcommand("client", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-client")))
-        .mut_subcommand("plugin", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-plugin")))
-        .mut_subcommand("carriage", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-carriage")))
-        .mut_subcommand("pod", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-pod")))
+    cmd.mut_subcommand("profile", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-profile"))
+    })
+    .mut_subcommand("context", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-context"))
+    })
+    .mut_subcommand("init", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-init"))
+    })
+    .mut_subcommand("tutor", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-tutor"))
+    })
+    .mut_subcommand("docs", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-docs"))
+    })
+    .mut_subcommand("hello", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-hello"))
+    })
+    .mut_subcommand("doctor", |c| {
+        c.about(fl!(LANGUAGE_LOADER, "help-cmd-doctor"))
+            .long_about(fl!(LANGUAGE_LOADER, "help-cmd-doctor-long"))
+    })
+    .mut_subcommand("org", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-vendor"))
+    })
+    .mut_subcommand("topic", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-topic"))
+    })
+    .mut_subcommand("pub", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-pub"))
+    })
+    .mut_subcommand("sub", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-sub"))
+    })
+    .mut_subcommand("inspect", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-inspect"))
+    })
+    .mut_subcommand("ui", |c| about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-ui")))
+    .mut_subcommand("compose", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-compose"))
+    })
+    .mut_subcommand("narrate", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-narrate"))
+    })
+    .mut_subcommand("completion", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-completion"))
+    })
+    .mut_subcommand("explain", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-explain"))
+    })
+    .mut_subcommand("mock", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-mock"))
+    })
+    .mut_subcommand("admin", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-admin"))
+    })
+    .mut_subcommand("status", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-status"))
+    })
+    .mut_subcommand("services", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-services"))
+    })
+    .mut_subcommand("client", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-client"))
+    })
+    .mut_subcommand("plugin", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-plugin"))
+    })
+    .mut_subcommand("carriage", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-carriage"))
+    })
+    .mut_subcommand("pod", |c| {
+        about_both(c, fl!(LANGUAGE_LOADER, "help-cmd-pod"))
+    })
     // `_complete` is hidden + machine-consumed — intentionally not localized.
 }
 
@@ -503,7 +547,13 @@ mod tests {
         // English fallback) while every contract token survives verbatim.
         let fr = loader_for(&["fr"]);
         // A status summary localizes away from the English literal…
-        let ztol = fl!(fr, "status-ztol-unreachable", host = "h", port = "7447", ms = "9");
+        let ztol = fl!(
+            fr,
+            "status-ztol-unreachable",
+            host = "h",
+            port = "7447",
+            ms = "9"
+        );
         assert_ne!(ztol, "off-mesh (router h:7447 unreachable in 9ms)");
         // …but the interpolated contract tokens are reproduced verbatim.
         assert!(ztol.contains("h:7447"), "host:port token dropped: {ztol}");
@@ -576,7 +626,11 @@ mod tests {
     }
 
     fn argv(parts: &[&str]) -> impl Iterator<Item = String> {
-        parts.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter()
+        parts
+            .iter()
+            .map(|s| s.to_string())
+            .collect::<Vec<_>>()
+            .into_iter()
     }
 
     #[test]
@@ -604,7 +658,10 @@ mod tests {
         // Neither set → None (select_language then negotiates OS → English).
         assert_eq!(preparse_lang_from(argv(&["doctor"]), None), None);
         // Empty GOAT_LANG is treated as unset.
-        assert_eq!(preparse_lang_from(argv(&["doctor"]), Some(String::new())), None);
+        assert_eq!(
+            preparse_lang_from(argv(&["doctor"]), Some(String::new())),
+            None
+        );
         // A bare `--` ends option scanning: a later `--lang` is positional,
         // so the env value (if any) wins instead.
         assert_eq!(

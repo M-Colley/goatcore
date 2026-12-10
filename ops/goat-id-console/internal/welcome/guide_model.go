@@ -316,7 +316,7 @@ var Roles = []Role{
 		// so in its own first step rather than pretending to be a sixth tier.
 		Key:     "partner",
 		Title:   "Partner",
-		OneLine: "Your organisation is a foreign government or military organisation on this goatnet. Your access level still decides what you may do — this page is what is different where data crosses organisation lines.",
+		OneLine: "Your organisation is a foreign government or military organisation taking part in this exercise goatnet. Your access level still decides what you may do — this page is what is different where data crosses organisation lines.",
 		Path: []PathStep{
 			{Title: "Get onboarded like anyone else", Body: "A sponsor invites you, you submit your own details at the intake page, and an admin approves before anything is minted. Nobody else fills in your record for you — that is the design, not bureaucracy.", Mins: 10,
 				Clock: &Deadline{Window: "24 hours — the login link and code come from one request and share the deadline",
@@ -476,7 +476,7 @@ var Catalogue = []RepoRef{ //nolint:misspell // keep "Catalogue" as the exported
 		Roles:    []string{"platform-admin", "network-admin"},
 		Category: "Standing up a pod", ReadMin: 10, DoMin: 60},
 	{Slug: "zagros-moon-pod", Title: "The moon-pod itself",
-		What:     "The partner-custodial appliance for two-way data exchange with the fabric — run on your own hardware, in your facility, under your custody. This is the open co-development surface: self-contained, no internal credentials, safe to build against.",
+		What:     "A learning tool: an appliance you run on your own hardware to practice two-way data exchange with an exercise goatnet. It is not the path for sharing data between nations; that is federation between the nations' own environments. Self-contained, no internal credentials, safe to build against.",
 		Roles:    []string{"platform-admin", "network-admin", "iam-admin"},
 		Category: "Partner sharing", ReadMin: 10},
 }

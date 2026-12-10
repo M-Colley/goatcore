@@ -19,6 +19,8 @@
     GOOS: linux
     GOARCH: "{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
     CGO_ENABLED: "0"
+    # The Go Cryptographic Module v1.0.0 (docs/design/validated-encryption-every-hop.md row 8).
+    GOFIPS140: v1.0.0-c2097c7c
   delegate_to: localhost
   become: false
   changed_when: true

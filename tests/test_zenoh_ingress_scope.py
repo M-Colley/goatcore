@@ -239,7 +239,7 @@ class RolePreflight(unittest.TestCase):
         # Could not run is not a pass: the edge would admit the scopes unverified.
         result = self.run_play('', unreadable=True)
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn('could not read /etc/zenoh/config.json5 from sample-zenoh-router on localhost',
+        self.assertIn('could not read /etc/zenoh/config.json5 inside sample-zenoh-router on localhost',
                       result.stdout)
         self.assertNotIn('PASS: a matching receive store', result.stdout)
 
@@ -447,7 +447,7 @@ class CoreOnAnotherHost(unittest.TestCase):
     def test_unreadable_core_configuration_on_the_core_host_fails(self):
         result = self.run_play(config(*REQUIRED), unreadable=True)
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn('could not read /etc/goat-core/config.json5 from goat-zenoh-router on core-1',
+        self.assertIn('could not read /etc/goat-core/config.json5 inside goat-zenoh-router on core-1',
                       result.stdout)
         self.assertNotIn('PASS: a matching receive store', result.stdout)
 
@@ -621,9 +621,9 @@ class CoreOverSsh(unittest.TestCase):
         result = self.run_play(config(*REQUIRED), ['-c', '/etc/missing/config.json5'],
                                '/etc/goat-core/config.json5')
         self.assertNotEqual(result.returncode, 0, result.stdout)
-        self.assertIn('could not read /etc/missing/config.json5 from xaa-zenoh-router on xaa-core-xab',
+        self.assertIn('could not read /etc/missing/config.json5 inside xaa-zenoh-router on xaa-core-xab',
                       result.stdout)
-        self.assertIn('cat exited 1', result.stdout)
+        self.assertIn('the read exited 1', result.stdout)
         self.assertIn("No such file or directory", result.stdout)
         self.assertNotIn('storage_manager', result.stdout)
 

@@ -26,6 +26,23 @@
 #   * Enrollment-time NTP health check.
 #   * Auto-demote on sustained NTP degradation.
 
+# Ubuntu's chrony package starts chronyd as soon as it is installed, on the sources it
+# ships (/etc/chrony/sources.d/ubuntu-ntp-pools.sources: ntp.ubuntu.com and
+# ubuntu.pool.ntp.org). A first install is masked until the site's chrony.conf below is
+# written, so chronyd never asks those names: a site keeps its own time sources, and one
+# with no route out asks no outside name at all. A host already running chrony is left
+# running.
+- name: Is chrony installed yet
+  ansible.builtin.stat:
+    path: /usr/sbin/chronyd
+  register: ntp_hygiene_chronyd
+
+- name: A first install does not start chrony on the package's own sources
+  ansible.builtin.systemd:
+    name: chrony
+    masked: true
+  when: not ntp_hygiene_chronyd.stat.exists
+
 - name: Install chrony (Ubuntu 22.04 ships 4.2 — NTS-capable)
   ansible.builtin.apt:
     name: "{{ ntp_hygiene_packages }}"
@@ -230,6 +247,7 @@
 - name: Enable + start chrony
   ansible.builtin.systemd:
     name: chrony
+    masked: false
     state: started
     enabled: true
 
@@ -238,26 +256,10 @@
 - name: Apply chrony restart before preflight
   ansible.builtin.meta: flush_handlers
 
-# Give chrony a moment to complete its first NTS-KE handshake(s). The
-# preflight below will fail fast if the settle doesn't produce a source.
-#
-# This waits for an actual SELECTED source (^* or ^+) — not just for
-# chronyd to be alive. Without that, a freshly-restarted chrony returns
-# rc=0 from `chronyc tracking` immediately but no source is selected
-# yet (NTS-KE + clock measurement take 5-30s) and the preflight that
-# follows fails. become required so the chrony cmdsocket is reachable.
-- name: Wait for chrony to settle with at least one selected source (up to 60s)
-  become: true
-  ansible.builtin.shell: |
-    set -o pipefail
-    chronyc -c sources | awk -F, '$2 ~ /^[*+]$/ { n++ } END { print (n+0) }'
-  args:
-    executable: /bin/bash
-  register: chrony_settle
-  retries: 30
-  delay: 2
-  until: (chrony_settle.stdout | default('0') | int) >= 1
-  changed_when: false
+# Wait until chrony selects a time source; none selected stops the run with
+# GB-514 naming what to declare (tasks/settle.yml).
+- name: Wait for a selected time source
+  ansible.builtin.include_tasks: settle.yml
 
 # A fresh box can boot a few hundred milliseconds out. `makestep 1.0 3` steps
 # only a full second or more, so anything under that is slewed at chrony's
@@ -328,7 +330,7 @@
   ansible.builtin.set_fact:
     chrony_exporter_url: >-
       https://github.com/SuperQ/chrony_exporter/releases/download/v{{ chrony_exporter_version }}/chrony_exporter-{{ chrony_exporter_version }}.linux-{{ chrony_exporter_arch }}.tar.gz
-    chrony_exporter_tar: "/tmp/chrony_exporter-{{ chrony_exporter_version }}.linux-{{ chrony_exporter_arch }}.tar.gz"
+    chrony_exporter_tar: "{{ chrony_exporter_download_dir }}/chrony_exporter-{{ chrony_exporter_version }}.linux-{{ chrony_exporter_arch }}.tar.gz"
 
 - name: Check whether chrony_exporter binary already present at pinned version
   ansible.builtin.command:
@@ -337,10 +339,19 @@
   failed_when: false
   changed_when: false
 
+- name: Create the chrony_exporter download directory
+  ansible.builtin.file:
+    path: "{{ chrony_exporter_download_dir }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "0755"
+
 - name: Download chrony_exporter tarball
   ansible.builtin.get_url:
     url: "{{ chrony_exporter_url }}"
     dest: "{{ chrony_exporter_tar }}"
+    checksum: "sha256:{{ chrony_exporter_sha256[chrony_exporter_arch] }}"
     mode: "0644"
   when: >-
     chrony_exporter_installed.rc != 0

@@ -219,7 +219,11 @@ fn build_plan(
         anyhow::bail!("unsafe signal container name `{signal_container}`");
     }
     // The compose dir is a path, not a token; allow `/`, reject shell-breakers.
-    if compose_dir.is_empty() || compose_dir.bytes().any(|c| matches!(c, b'\'' | b'"' | b'`' | b'$' | b';' | b'\n')) {
+    if compose_dir.is_empty()
+        || compose_dir
+            .bytes()
+            .any(|c| matches!(c, b'\'' | b'"' | b'`' | b'$' | b';' | b'\n'))
+    {
         anyhow::bail!("unsafe compose dir `{compose_dir}`");
     }
 
@@ -369,12 +373,7 @@ fn pick_mgmt_target(
         .or_else(|| clean(host_env))
         .or_else(|| clean(host_ctx_env))
         .or_else(|| clean(host_profile))
-        .ok_or_else(|| {
-            anyhow::anyhow!(fl!(
-                LANGUAGE_LOADER,
-                "storm-brake-mgmt-unresolved"
-            ))
-        })?;
+        .ok_or_else(|| anyhow::anyhow!(fl!(LANGUAGE_LOADER, "storm-brake-mgmt-unresolved")))?;
     let user = clean(user_flag)
         .or_else(|| clean(user_env))
         .or_else(|| clean(user_profile))
@@ -502,9 +501,9 @@ impl BrakeReport {
     /// its own localized message and mesh recovery is not expected.
     /// `non_flush_failures` covers the other steps.
     fn flush_failed(&self) -> bool {
-        self.outcomes.iter().any(|o| {
-            o.kind == StepKind::Flush && matches!(o.status, StepStatus::Failed(_))
-        })
+        self.outcomes
+            .iter()
+            .any(|o| o.kind == StepKind::Flush && matches!(o.status, StepStatus::Failed(_)))
     }
 
     /// Every non-FLUSH step that FAILED (not Skipped — a Skipped step is an
@@ -562,7 +561,11 @@ fn classify(out: &RemoteOutput) -> StepStatus {
 }
 
 fn first_line(s: &str) -> String {
-    s.lines().find(|l| !l.trim().is_empty()).unwrap_or("").trim().to_string()
+    s.lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .to_string()
 }
 
 /// Run every step in order through the executor, printing each outcome as it
@@ -604,7 +607,9 @@ async fn run_brake(ctx: &super::Ctx, args: BrakeArgs) -> anyhow::Result<()> {
     )?;
 
     let shed_units = merge_shed_units(
-        ctx.profile.profile_field("storm_brake_shed_units").as_deref(),
+        ctx.profile
+            .profile_field("storm_brake_shed_units")
+            .as_deref(),
         &args.shed_unit,
     );
 
@@ -792,7 +797,10 @@ fn print_plan(ctx: &super::Ctx, plan: &BrakePlan, tighten_window_min: u32) {
 
 fn print_step_result(kind: StepKind, target: &str, status: &StepStatus) {
     let (word, detail) = match status {
-        StepStatus::Ok => (fl!(LANGUAGE_LOADER, "storm-brake-outcome-ok"), String::new()),
+        StepStatus::Ok => (
+            fl!(LANGUAGE_LOADER, "storm-brake-outcome-ok"),
+            String::new(),
+        ),
         StepStatus::Failed(r) => (
             fl!(LANGUAGE_LOADER, "storm-brake-outcome-failed"),
             format!(" — {r}"),
@@ -866,7 +874,10 @@ mod tests {
             ]
         );
         assert_eq!(plan.steps[0].remote_cmd, "docker restart signal-a");
-        assert_eq!(plan.steps[2].remote_cmd, "sudo systemctl stop pub-a.service");
+        assert_eq!(
+            plan.steps[2].remote_cmd,
+            "sudo systemctl stop pub-a.service"
+        );
         assert_eq!(plan.steps[3].target, "pub-b.service");
     }
 
@@ -881,7 +892,14 @@ mod tests {
     #[test]
     fn plan_rejects_unsafe_container_and_unit() {
         assert!(build_plan("h", "u", "signal-a; reboot", &[], "/opt/mgmt-host").is_err());
-        assert!(build_plan("h", "u", "signal-a", &["a; rm b".to_string()], "/opt/mgmt-host").is_err());
+        assert!(build_plan(
+            "h",
+            "u",
+            "signal-a",
+            &["a; rm b".to_string()],
+            "/opt/mgmt-host"
+        )
+        .is_err());
         assert!(build_plan("h", "u", "signal-a", &[], "/opt/$(x)").is_err());
     }
 
@@ -907,9 +925,18 @@ mod tests {
         // (higher=more shedding). An off knob enables at the L2 baseline.
         let cmd = tighten_remote_cmd("signal-a", "/opt/mgmt-host");
         assert!(cmd.contains("nrl=$((rl/2))"), "rate limit is halved");
-        assert!(cmd.contains("ntt=$((tt*2))"), "neg-cache TTL is doubled, not halved");
-        assert!(cmd.contains("nrl=30"), "rate enables at baseline 30 when off");
-        assert!(cmd.contains("ntt=20"), "ttl enables at baseline 20 when off");
+        assert!(
+            cmd.contains("ntt=$((tt*2))"),
+            "neg-cache TTL is doubled, not halved"
+        );
+        assert!(
+            cmd.contains("nrl=30"),
+            "rate enables at baseline 30 when off"
+        );
+        assert!(
+            cmd.contains("ntt=20"),
+            "ttl enables at baseline 20 when off"
+        );
     }
 
     // -- shed-unit merge -----------------------------------------------------
@@ -991,7 +1018,11 @@ mod tests {
     #[test]
     fn classify_maps_exit_codes() {
         assert_eq!(
-            classify(&RemoteOutput { code: 0, stdout: "".into(), stderr: "".into() }),
+            classify(&RemoteOutput {
+                code: 0,
+                stdout: "".into(),
+                stderr: "".into()
+            }),
             StepStatus::Ok
         );
         assert_eq!(
@@ -1015,11 +1046,19 @@ mod tests {
     #[test]
     fn classify_failure_falls_back_to_stdout_then_code() {
         assert_eq!(
-            classify(&RemoteOutput { code: 7, stdout: "boom".into(), stderr: "".into() }),
+            classify(&RemoteOutput {
+                code: 7,
+                stdout: "boom".into(),
+                stderr: "".into()
+            }),
             StepStatus::Failed("boom".into())
         );
         assert_eq!(
-            classify(&RemoteOutput { code: 255, stdout: "".into(), stderr: "".into() }),
+            classify(&RemoteOutput {
+                code: 255,
+                stdout: "".into(),
+                stderr: "".into()
+            }),
             StepStatus::Failed("remote command exited 255".into())
         );
     }
@@ -1046,12 +1085,23 @@ mod tests {
     }
 
     fn out(code: i32, stdout: &str, stderr: &str) -> RemoteOutput {
-        RemoteOutput { code, stdout: stdout.into(), stderr: stderr.into() }
+        RemoteOutput {
+            code,
+            stdout: stdout.into(),
+            stderr: stderr.into(),
+        }
     }
 
     #[tokio::test]
     async fn execute_all_ok_reports_ok() {
-        let plan = build_plan("h", "u", "signal-a", &["p.service".to_string()], "/opt/mgmt-host").unwrap();
+        let plan = build_plan(
+            "h",
+            "u",
+            "signal-a",
+            &["p.service".to_string()],
+            "/opt/mgmt-host",
+        )
+        .unwrap();
         let exec = MockExec {
             flush: out(0, "", ""),
             tighten: out(0, "tightened", ""),
@@ -1096,7 +1146,14 @@ mod tests {
 
     #[tokio::test]
     async fn execute_tighten_failure_is_a_non_flush_failure() {
-        let plan = build_plan("h", "u", "signal-a", &["p.service".to_string()], "/opt/mgmt-host").unwrap();
+        let plan = build_plan(
+            "h",
+            "u",
+            "signal-a",
+            &["p.service".to_string()],
+            "/opt/mgmt-host",
+        )
+        .unwrap();
         let exec = MockExec {
             flush: out(0, "", ""),
             tighten: out(1, "", "iptables: permission denied"),
@@ -1106,7 +1163,10 @@ mod tests {
         assert!(!report.flush_failed());
         assert_eq!(
             report.non_flush_failures(),
-            vec![format!("TIGHTEN[{}]=iptables: permission denied", report.outcomes[1].target)]
+            vec![format!(
+                "TIGHTEN[{}]=iptables: permission denied",
+                report.outcomes[1].target
+            )]
         );
     }
 

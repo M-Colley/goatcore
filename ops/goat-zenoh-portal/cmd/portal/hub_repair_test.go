@@ -4,6 +4,8 @@ import (
 	"strings"
 	"testing"
 
+	_ "github.com/jackc/pgx/v5/stdlib"
+
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
@@ -12,11 +14,14 @@ import (
 // in: at the hub they remove the row, and a second run finds none.
 func TestHubRepairVerbs(t *testing.T) {
 	dsn := registrytest.DSN(t)
+	// The hub is the one the installer records (installer/hub.sql).
+	registrytest.InstallHub(t, dsn, "site_a", "", "")
 	r, err := registry.Open(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = r.Close() })
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	ctx := t.Context()
 	ranges, err := registry.ParseSlotRanges("site_a:0-1,site_b:2-3")
 	if err != nil {
@@ -25,6 +30,7 @@ func TestHubRepairVerbs(t *testing.T) {
 	if err := r.EnsureSlotRanges(ctx, ranges); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}

@@ -1,0 +1,26 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Each spire_federates_with entry names one source for its bundle: bundle_b64 (a
+# partner, set once by partner-bundle-bootstrap.yml) or bootstrap_from (a
+# sibling site, read on its own server by federation-bootstrap.yml with that
+# file's checks). Both on one entry is refused. main.yml imports this first, so
+# the refusal comes before server.conf is rendered, the server is started or any
+# bundle is read or set, whether federation is on or off.
+
+- name: spire | each federation entry names one source for its bundle
+  ansible.builtin.assert:
+    that:
+      - >-
+        (spire_federates_with | default([]))
+        | selectattr('bundle_b64', 'defined') | selectattr('bootstrap_from', 'defined')
+        | list | length == 0
+    fail_msg: >-
+      spire: spire_federates_with entries for
+      {{ (spire_federates_with | default([]))
+         | selectattr('bundle_b64', 'defined') | selectattr('bootstrap_from', 'defined')
+         | map(attribute='trust_domain') | join(', ') }}
+      carry both bundle_b64 and bootstrap_from. A partner's entry carries
+      bundle_b64; a sibling site's names bootstrap_from, whose bundle is read on
+      its own server. Remove one.
+    quiet: true

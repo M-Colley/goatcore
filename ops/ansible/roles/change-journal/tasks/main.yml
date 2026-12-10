@@ -1,0 +1,66 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# change-journal (ADR 1290). change-journal-deploy.yml runs this only where
+# change_journal_enabled is true, or for change_journal_state=absent.
+
+- name: change-journal | the settings are ones this role acts on
+  ansible.builtin.assert:
+    that:
+      - change_journal_state in ['present', 'absent']
+      - change_journal_source in ['tree', 'release']
+      - change_journal_ref is match('^change-journal@sha256:[0-9a-f]{64}$')
+      - change_journal_databases | length > 0
+      - change_journal_databases | select('match', '^[a-z_][a-z0-9_]*$') | list | length == change_journal_databases | length
+      - change_journal_databases | intersect(change_journal_refused_databases) | length == 0
+      - change_journal_reader_role is match('^[a-z_][a-z0-9_]*$')
+      - change_journal_settle_interval is match('^[0-9]+(s|min)$')
+      - change_journal_prune_after is match('^[0-9]+ (days|hours)$')
+    fail_msg: >-
+      change-journal: change_journal_state is present or absent; change_journal_source is
+      tree or release; change_journal_ref is change-journal@sha256:<64 hex> (the fleet pin);
+      change_journal_databases is a non-empty list of database names and names none of
+      {{ change_journal_refused_databases | join(', ') }}, which hold identities, credentials
+      or tokens (ADR 1290); the reader role is a plain role name; the settle interval looks
+      like 30s or 1min and the prune age like '30 days'.
+    quiet: true
+
+- name: change-journal | this Postgres is a primary
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, -d, postgres,
+            -c, "SELECT pg_is_in_recovery()" ]
+  register: change_journal_recovery
+  changed_when: false
+  failed_when: >-
+    change_journal_recovery.rc != 0 or (change_journal_recovery.stdout | trim) != 'f'
+
+- name: change-journal | the SQL to install, checked against the pin
+  ansible.builtin.include_tasks: source.yml
+  when: change_journal_state == 'present'
+  args:
+    apply:
+      run_once: true
+      delegate_to: localhost
+      become: false
+
+- name: change-journal | each database
+  ansible.builtin.include_tasks:
+    file: "{{ 'database.yml' if change_journal_state == 'present' else 'absent.yml' }}"
+  loop: "{{ change_journal_databases }}"
+  loop_control:
+    loop_var: change_journal_db
+
+# Replication origins are the cluster's, not a database's: cj.apply creates one
+# per peer it applied from (cj_<node>). Dropped once every database here is done.
+- name: change-journal | remove the replication origins the journal's apply created
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, -d, postgres,
+            -c, "SELECT count(pg_replication_origin_drop(roname)) FROM pg_replication_origin WHERE roname LIKE 'cj\\_%'" ]
+  register: change_journal_origins
+  changed_when: (change_journal_origins.stdout | trim) != '0'
+  when: change_journal_state == 'absent'
+
+- name: change-journal | settle and prune timers
+  ansible.builtin.include_tasks: timers.yml

@@ -30,11 +30,6 @@
 //! `declare`; an input read from the environment that is not set now carries
 //! `unset`, where to set it.
 
-// Each verb hands its list to the run record (`record`) and prints it in its
-// dry run (`rows`, and `section` on a plan page); `why` and the rest wait for
-// `goatbuilder inputs`, which no change wires yet.
-#![allow(dead_code)]
-
 use std::path::Path;
 
 use serde::Serialize;
@@ -252,8 +247,13 @@ fn url_spans(value: &str) -> Vec<(usize, usize)> {
 /// the last `@` before the next URL's scheme (or the value's end), whatever
 /// characters the password holds (`postgres://u:p,ss@h/db` becomes
 /// `postgres://<redacted>@h/db`); a DSN word's (`u:p@ss@tcp(h:3306)/db`) to its
-/// last `@`. A value with a `@` after its host loses more than it needs to;
-/// that is the safe direction.
+/// last `@`. A scheme-less word that is not a path (it does not start with
+/// `/`, `./`, `../` or `~`) loses everything before its last `@` when it holds
+/// a `:` on either side of an `@`, unless a content digest follows the `@`
+/// (an image reference, `ghcr.io/o/i:v1@sha256:…`): a DSN (`u:ab/cd@tcp(h)/db`) or an scp
+/// address (`token@host:o/r.git`, `u:s@host:/a@b`). A value with a `@` after
+/// its host loses more than it needs to; that is the safe direction. A bare
+/// `user@host` names no secret and is left as it is.
 pub fn redact_userinfo(value: &str) -> String {
     let mut out = String::new();
     let mut at = 0;
@@ -269,15 +269,18 @@ pub fn redact_userinfo(value: &str) -> String {
         at = end;
     }
     out.push_str(&value[at..]);
-    // A scheme-less DSN: a word whose part before its last `@` has a `:`.
+    // A scheme-less DSN or scp address: a word, not a path, with a `:` on
+    // either side of an `@`.
     out.split_inclusive(char::is_whitespace)
         .map(|w| {
             let body = w.trim_end();
+            let path = ["/", "./", "../", "~"].iter().any(|p| body.starts_with(p));
             match body.rfind('@') {
                 Some(k)
                     if !body.contains("://")
-                        && body[..k].contains(':')
-                        && !body[..k].contains('/') =>
+                        && !path
+                        && body.contains(':')
+                        && !pins_a_digest(&body[k + 1..]) =>
                 {
                     format!("<redacted>{}", &w[k..])
                 }
@@ -285,6 +288,16 @@ pub fn redact_userinfo(value: &str) -> String {
             }
         })
         .collect()
+}
+
+/// What follows an image reference's `@`: a content digest
+/// (`sha256:<hex>`), which is no userinfo.
+fn pins_a_digest(after: &str) -> bool {
+    after.split_once(':').is_some_and(|(alg, hex)| {
+        alg.strip_prefix("sha")
+            .is_some_and(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_digit()))
+            && hex.starts_with(|c: char| c.is_ascii_hexdigit())
+    })
 }
 
 /// A URL's password dropped, its user kept: `ssh://u:p@h` becomes `ssh://u@h`.
@@ -513,7 +526,11 @@ pub fn rows(inputs: &[Input]) -> Vec<crate::Check> {
 pub fn record(inputs: &[Input]) {
     // At debug, each input's name and source (goatbuilder-output-levels.md).
     for i in inputs {
-        let source = if i.sourced() { i.source.render() } else { "nothing: not set".to_string() };
+        let source = if i.sourced() {
+            i.source.render()
+        } else {
+            "nothing: not set".to_string()
+        };
         crate::progress::setting(&i.name, &source);
     }
     crate::runner::set_inputs(serde_json::to_value(inputs).unwrap_or_default());
@@ -543,6 +560,8 @@ pub fn section(lines: &[String], bold: &dyn Fn(&str) -> String) -> String {
 /// or `"<a> and <b> (above)"` for one derived from two), each one's answer,
 /// indented, down to a source that names a file, the environment, a default, an
 /// allocation, an argument or nothing.
+// Built for `goatbuilder why`, which no command reaches yet; its tests are below.
+#[allow(dead_code)]
 pub fn why(inputs: &[Input], query: &str) -> Vec<String> {
     let by_name: Vec<&Input> = inputs.iter().filter(|i| i.name == query).collect();
     let hits = if by_name.is_empty() {
@@ -932,6 +951,16 @@ mod tests {
             ("postgres://u:p'ss@h/db", "p'ss"),
             ("postgres://u:p ss@h/db", " ss@"),
             ("user:p@ss@h:22", "p@ss"),
+            // Scheme-less: a `/` in the password, a `@` in the path, a DSN
+            // with a `/`, and a token as the scp user.
+            ("u:ab/cd@host:path", "ab/cd"),
+            ("u:s@host:/a@b", "u:s"),
+            ("u:ab/cd@tcp(h)/db", "ab/cd"),
+            ("token@host:path", "token"),
+            ("u:ab/cd@host:o/r.git", "ab/cd"),
+            ("u:secret@host:/srv/a@b", "secret"),
+            ("u:ab/cd@tcp(h:3306)/db", "ab/cd"),
+            ("ghp_tok@github.com:o/r.git", "ghp_tok"),
         ] {
             let r = redact_userinfo(value);
             assert!(!r.contains(gone), "{value} -> {r}");
@@ -942,6 +971,15 @@ mod tests {
             redact_userinfo("https://a:x@one.example.org/ https://b:y@two.example.org/"),
             "https://<redacted>@one.example.org/ https://<redacted>@two.example.org/"
         );
+        // A scheme-less word loses everything before its last `@`.
+        for (value, want) in [
+            ("u:ab/cd@host:path", "<redacted>@host:path"),
+            ("u:s@host:/a@b", "<redacted>@b"),
+            ("u:ab/cd@tcp(h)/db", "<redacted>@tcp(h)/db"),
+            ("token@host:path", "<redacted>@host:path"),
+        ] {
+            assert_eq!(redact_userinfo(value), want, "{value}");
+        }
     }
 
     /// A deploy setting is sourced to its line only when the line holds a
@@ -1214,6 +1252,11 @@ mod tests {
             "no-url",
             "/srv/fed/ca.pem",
             "a:b",
+            "/srv/a@b:c",
+            "./a@b:c",
+            "~/a@b:c",
+            "ghcr.io/zagros/portal:v1.3.2@sha256:9f8e00aa01",
+            "portal:v1@sha512:ab",
         ] {
             assert_eq!(redact_userinfo(plain), plain);
         }

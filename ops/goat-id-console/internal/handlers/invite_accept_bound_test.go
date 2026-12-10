@@ -21,6 +21,7 @@ import (
 
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/kratos"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/permissions"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/store"
 )
 
 // fakeKratosMint answers the two admin calls the accept path makes and keeps
@@ -246,5 +247,63 @@ func TestInviteCreate_RefusesAMalformedAddress(t *testing.T) {
 	all, _ := s.Invites.List()
 	if len(all) != 0 {
 		t.Errorf("store holds %d invites after a refused mint", len(all))
+	}
+}
+
+// The list page names an invite by its id and revokes it by its id: the
+// console's store keeps only the token's hash (inventory C38), so the page
+// never holds a token, and one shown there would be a working accept link.
+func TestInviteList_NamesAndRevokesByIDNeverToken(t *testing.T) {
+	s, _ := newInviteTestServer(t)
+	inv, err := s.Invites.Create("tenant", "admin@example.org", "", []string{"OBSERVERS"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/invites?idp=tenant", nil)
+	w := httptest.NewRecorder()
+	s.Routes().ServeHTTP(w, req)
+	if w.Code != http.StatusOK {
+		t.Fatalf("list = %d: %s", w.Code, w.Body.String())
+	}
+	body := w.Body.String()
+	if !strings.Contains(body, "/invites/"+inv.ID+"/revoke") {
+		t.Errorf("the list page's revoke form does not post the invite id %s", inv.ID)
+	}
+	if strings.Contains(body, inv.Token[:8]) {
+		t.Errorf("the list page shows the invite's token")
+	}
+	w = postForm(t, s, "/invites/"+inv.ID+"/revoke?idp=tenant", url.Values{"csrf": {s.csrfNonce}})
+	if w.Code != http.StatusSeeOther {
+		t.Fatalf("revoke = %d: %s", w.Code, w.Body.String())
+	}
+	if got, _ := s.Invites.Get(inv.Token); got == nil || got.Status() != "revoked" {
+		t.Fatalf("after revoke: %+v, want revoked", got)
+	}
+}
+
+// takenElsewhere is an invite store whose read still offers the invite but
+// whose take refuses it: a second accept of one token that read before the
+// first one took it, at this site or, before heal, at another.
+type takenElsewhere struct{ store.InviteStore }
+
+func (takenElsewhere) MarkUsed(string, string) (*store.Invite, error) {
+	return nil, store.ErrInviteUsed
+}
+
+// C39 (class 4): accept takes the invite before it creates the identity, so
+// a token that another accept has taken creates no second identity.
+func TestInviteAccept_TakesTheInviteBeforeCreatingTheIdentity(t *testing.T) {
+	s, fake := newInviteTestServer(t)
+	inv, err := s.Invites.Create("tenant", "admin@example.org", "alice@example.org", []string{"OBSERVERS"}, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.Invites = takenElsewhere{s.Invites}
+	w := postForm(t, s, "/invites/"+inv.Token+"/accept", url.Values{"name": {"Alice"}})
+	if w.Code != http.StatusBadRequest {
+		t.Fatalf("accept of a taken invite = %d, want 400: %s", w.Code, w.Body.String())
+	}
+	if len(fake.creates) != 0 {
+		t.Fatalf("Kratos saw %d identity creates for a taken invite, want 0", len(fake.creates))
 	}
 }

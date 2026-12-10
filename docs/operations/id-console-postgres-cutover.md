@@ -9,6 +9,15 @@ files on the console host. The Postgres-era image reads them from two Postgres d
 the copy table by table, keeps the SQLite files read-only for 28 days, and starts the new image.
 A rollback inside those 28 days copies Postgres back to SQLite and re-pins the old image.
 
+**Which databases.** This cutover fills the stores' own databases, `id_console_onboard` and
+`id_console_orgs`, the layout while `admin_stores_shared_database` is false. With the flag true
+the two stores are schemas of the same names in the database `goat_admin`, shared with the portal
+registry ([ADR 1296](../adr/1296-admin-stores-share-one-database-one-schema-each.md)), and the
+cutover and rollback plays refuse at their first gate. A goatnet still on SQLite cuts over with
+the flag false, then moves each site to `goat_admin` with
+`ops/postgres/admin-stores-merge/drive.sh` (`RUNBOOK.md` there). A new goatnet is born on
+Postgres and never runs this cutover.
+
 Design: [`island-mode-multi-writer.md`](../design/island-mode-multi-writer.md) §5.
 Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md).
 Program step: `island-mode-program.md` step 3.
@@ -33,7 +42,7 @@ sits between the pin landing and `rc.sh` being resumed.
 | Image label `org.usareur-af.goat-id-console.store=postgres` on every image built from the Postgres server; an image without it is SQLite-era | `ops/goat-id-console/Dockerfile` |
 | Declared store `id_admin_console_store: sqlite \| postgres` (default `sqlite`) | `ops/ansible/roles/id-admin-console-store/defaults/main.yml` |
 | Store gate: image label, declared store and host marker `/var/lib/goat-id-console/STORE` must agree, or the console role refuses before rendering anything | `ops/ansible/roles/id-admin-console-store/tasks/gate.yml` |
-| Databases `id_console_onboard`, `id_console_orgs`, login role `id_console` owning both, pg_hba line for that role and those two databases only | `ops/ansible/roles/id-admin-console-store/tasks/postgres-db.yml`, `ops/postgres/spock/init/01-databases.sql`, `ops/postgres/spock/conf/pg_hba.conf` |
+| Databases `id_console_onboard`, `id_console_orgs` (flag false; with it true, schemas of `goat_admin`), login role `id_console` owning both, pg_hba line for that role and those two databases only | `ops/ansible/roles/id-admin-console-store/tasks/postgres-db.yml`, `ops/postgres/spock/init/01-databases.sql`, `ops/postgres/spock/conf/pg_hba.conf` |
 | Server env: `ONBOARD_DB_DSN` / `ORG_DB_DSN` when the store is postgres, `ONBOARD_DB_PATH` / `ORG_DB_PATH` otherwise (sqlite render byte-identical to before) | `ops/ansible/roles/id-admin-console/templates/id-admin-console.env.j2` |
 | Cutover driver, phases 0–7 | `ops/ansible/id-console-postgres-cutover.yml` |
 | Rollback driver, phases 0–5 | `ops/ansible/id-console-postgres-rollback.yml` |

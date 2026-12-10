@@ -13,7 +13,7 @@
     # Listen only on loopback + mesh interface(s). Public-internet exposure
     # of the mgmt-internal DNS resolver would violate the silent-control-plane
     # invariant (ADR 0313/0314).
-    bind 127.0.0.1{% if mesh_coredns_bind_ip | length > 0 %} {{ mesh_coredns_bind_ip }}{% endif %}{% if mesh_coredns_wg_cp0_bind_ip | length > 0 %} {{ mesh_coredns_wg_cp0_bind_ip }}{% endif %}
+    bind{% if (mesh_coredns_bind_loopback | default(true) | string | lower) in ['true', 'yes', '1'] %} 127.0.0.1{% endif %}{% if mesh_coredns_bind_ip | length > 0 %} {{ mesh_coredns_bind_ip }}{% endif %}{% if mesh_coredns_wg_cp0_bind_ip | length > 0 %} {{ mesh_coredns_wg_cp0_bind_ip }}{% endif %}
 
 
 {% if mesh_coredns_decoy_zone | default('') | length > 0 %}

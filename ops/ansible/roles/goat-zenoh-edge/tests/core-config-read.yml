@@ -1,0 +1,17 @@
+---
+# Runs tasks/ingress-storage-check.yml and tasks/key-storage-check.yml on localhost
+# against a core configuration test-core-config-read.sh writes, with a stand-in docker
+# on PATH that prints the core router's arguments and mounts, and the configuration
+# the running container still holds. The core is found already (find-core.yml's facts
+# come as extra vars), so each check goes straight to the core's configuration.
+- name: goat-zenoh-edge checks read the configuration the restarted core will read
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+  tasks:
+    - name: Ingress storage inspection
+      ansible.builtin.include_tasks: ../tasks/ingress-storage-check.yml
+    - name: Key storage comparison
+      ansible.builtin.include_tasks: ../tasks/key-storage-check.yml

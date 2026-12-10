@@ -223,6 +223,18 @@ class ProducedByThisRun(unittest.TestCase):
         founder = [p for p in plan if "joiner" not in p["label"]]
         self.assertIn("UK_PG_PASS", sri.LaterSteps(founder, "uk", "env-file").secrets)
 
+    def test_a_joiners_phase_3_produces_its_secrets(self):
+        # A joining site's phase 3 runs join-site-secrets.py, which writes each of the
+        # site's names (the shared ones resolving to its founder's): the gate counts
+        # them as produced by phase 3, not as gaps the posture must already supply.
+        plan = [{"phase": "3", "kind": "T", "label": "[joiner] the site's secrets, shared ones from its founder",
+                 "cmd": "python3 '/r/ops/scripts/join-site-secrets.py' uk --founder alpha"},
+                {"phase": "6", "kind": "A", "label": "[joiner] seed-from-peer", "cmd": "true"}]
+        later = sri.LaterSteps(plan, "uk", "env-file")
+        self.assertIn("UK_PG_PASS", later.secrets)
+        self.assertEqual(later.secrets["UK_PG_PASS"][1]["phase"], "3")
+        self.assertEqual(sri.LaterSteps(plan, "uk", "env").secrets, {}, "a store that persists nothing promises nothing")
+
     def test_the_bootstrap_pair_is_not_promised(self):
         names = sri.phase3_names("zagros")
         self.assertIn("ZAGROS_PG_PASS", names)
@@ -437,6 +449,86 @@ class StorageTlsBeforePhaseOne(unittest.TestCase):
         plan.write_text("=== Phase 1 [GATE] inputs ===\n    python3 x.py zagros\n")
         none = run()
         self.assertIsNone(json.loads(none.stdout)["storage_tls"])
+
+
+class RequiredEnvVarsGate(unittest.TestCase):
+    """site-bootstrap.yml asserts every name in the group's required_env_vars (or
+    its profile's default) before any task. Phase 1's scan names the same ones,
+    so a gate it passed does not stop phase 5."""
+
+    PLAN = "=== Phase 5 [A] mgmt stack ===\n    cd ops/ansible && ../scripts/ansible-preflight.sh -i inventory/hosts.ini site-bootstrap.yml -e site_id=zagros\n"
+
+    def run_gate(self, group_vars, env, required_vars=None):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        (d / "inventory").mkdir()
+        (d / "inventory" / "hosts.ini").write_text("[zagros_hosts]\ncore-a ansible_host=192.0.2.10\n")
+        (d / "group_vars" / "zagros_hosts").mkdir(parents=True)
+        (d / "group_vars" / "zagros_hosts" / "vars.yml").write_text(group_vars)
+        (d / "vars").mkdir()
+        (d / "vars" / "site-required-env-vars.yml").write_text(required_vars or
+            (HERE.parent / "ansible" / "vars" / "site-required-env-vars.yml").read_text())
+        (d / "site-bootstrap.yml").write_text("- hosts: zagros_hosts\n  tasks: []\n")
+        plan = d / "plan.txt"
+        plan.write_text(self.PLAN)
+        r = subprocess.run([sys.executable, str(SCRIPT), "zagros", "--ansible-dir", str(d), "--plan-file", str(plan), "--json"],
+                           capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", **env})
+        return json.loads(r.stdout)
+
+    def test_a_declared_name_that_is_unset_is_named(self):
+        out = self.run_gate("mgmt_stack_profile: full\nrequired_env_vars:\n  - ZAGROS_PG_PASS\n  - ZAGROS_NB_ENCKEY\n", {"ZAGROS_PG_PASS": "x"})
+        envs = {r["env"] for r in out["secrets"]}
+        self.assertIn("ZAGROS_NB_ENCKEY", envs)
+        self.assertNotIn("ZAGROS_PG_PASS", envs)
+
+    def test_the_profile_default_is_read_and_names_no_host_login(self):
+        out = self.run_gate("mgmt_stack_profile: full\n", {})
+        envs = {r["env"] for r in out["secrets"]}
+        self.assertIn("ZAGROS_PG_PASS", envs)
+        self.assertIn("ZAGROS_A_LUKS_PASS", envs)
+        # No play reads a host's address, user or password from the environment.
+        for gone in ("ZAGROS_A_HOST", "ZAGROS_A_USER", "ZAGROS_A_PASS", "ZAGROS_B_HOST", "ZAGROS_B_USER", "ZAGROS_B_PASS"):
+            self.assertNotIn(gone, envs)
+
+    def test_the_profile_is_looked_up_in_profile_required_env_vars(self):
+        # The gate reads profile_required_env_vars[mgmt_stack_profile]; a profile
+        # added there is named by the scan with no change to the script.
+        lists = ("edge_only:\n  - \"{{ site_id_upper }}_EDGE_PASS\"\n"
+                 "profile_required_env_vars:\n  edge: \"{{ edge_only }}\"\n  inline:\n    - \"{{ site_id_upper }}_INLINE_PASS\"\n")
+        envs = {r["env"] for r in self.run_gate("mgmt_stack_profile: edge\n", {}, lists)["secrets"]}
+        self.assertIn("ZAGROS_EDGE_PASS", envs)
+        envs = {r["env"] for r in self.run_gate("mgmt_stack_profile: inline\n", {}, lists)["secrets"]}
+        self.assertIn("ZAGROS_INLINE_PASS", envs)
+
+
+    def env_gate(self, group_vars, env):
+        import tempfile
+        d = Path(tempfile.mkdtemp())
+        (d / "inventory").mkdir()
+        (d / "inventory" / "hosts.ini").write_text("[zagros_hosts]\ncore-a ansible_host=192.0.2.10\n")
+        (d / "group_vars" / "zagros_hosts").mkdir(parents=True)
+        (d / "group_vars" / "zagros_hosts" / "vars.yml").write_text(group_vars)
+        (d / "vars").mkdir()
+        (d / "vars" / "site-required-env-vars.yml").write_text(
+            (HERE.parent / "ansible" / "vars" / "site-required-env-vars.yml").read_text())
+        return subprocess.run([sys.executable, str(SCRIPT), "zagros", "--ansible-dir", str(d), "--env-gate"],
+                              capture_output=True, text=True, env={"PATH": "/usr/bin:/bin", **env})
+
+    def test_the_env_gate_alone_names_each_unset_name_of_the_same_list(self):
+        # join-node reads no standup plan: --env-gate checks the gate's effective
+        # list by itself, the group's override first, else the profile's default.
+        r = self.env_gate("mgmt_stack_profile: full\nrequired_env_vars:\n  - ZAGROS_PG_PASS\n  - ZAGROS_SIGNAL_TOKEN\n", {"ZAGROS_PG_PASS": "x"})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("ZAGROS_SIGNAL_TOKEN is not set", r.stderr)
+        self.assertNotIn("ZAGROS_PG_PASS is not set", r.stderr)
+        r = self.env_gate("mgmt_stack_profile: full\n", {})
+        self.assertEqual(r.returncode, 1, r.stderr)
+        self.assertIn("ZAGROS_A_LUKS_PASS is not set", r.stderr)
+        self.assertNotIn("ZAGROS_A_HOST", r.stderr)
+        names = sri.required_env_names({"mgmt_stack_profile": "full", "site_id": "zagros"})
+        r = self.env_gate("mgmt_stack_profile: full\n", {n: "x" for n in names})
+        self.assertEqual(r.returncode, 0, r.stderr)
+        self.assertIn(f"{len(names)} required env var(s) available", r.stdout)
 
 
 if __name__ == "__main__":

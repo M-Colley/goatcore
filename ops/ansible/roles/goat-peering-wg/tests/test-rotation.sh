@@ -151,6 +151,45 @@ else
   fail "forwarder: wrong refusal for a rotation naming no entry"; grep -E 'fatal' -A3 "$LOG" | head -6 || true
 fi
 
+# The forwarder's config directory check (its tasks/config-dir.yml), after the
+# rotation above set wg-carry0's key aside in .previous-r2/: a later run admits
+# that set-aside key, and nothing else that is not the role's own.
+fwdcheck() {
+  ANSIBLE_NOCOLOR=1 ANSIBLE_RETRY_FILES_ENABLED=0 ANSIBLE_LOCALHOST_WARNING=0 ANSIBLE_INVENTORY_UNPARSED_WARNING=0 \
+    ansible-playbook -i localhost, "$FWD/config-dir.yml" \
+    -e "peering_forwarder_config_dir=$T/fwd" \
+    -e '{"_pf_peerings": [{"name": "xab", "interface": "wg-carry0"}, {"name": "xac", "interface": "wg-carry1"}]}' \
+    > "$LOG" 2>&1
+}
+refused() { # $1 what is refused, $2 the path the refusal must name
+  if fwdcheck; then
+    fail "forwarder: the config directory check admitted $1"
+  elif grep -qF "$2" "$LOG" && grep -qF "goat-peering-forwarder refuses (GB-557)" "$LOG"; then
+    pass "forwarder: the config directory check refuses $1"
+  else
+    fail "forwarder: wrong refusal for $1"; grep -E 'fatal' -A3 "$LOG" | head -6 || true
+  fi
+}
+if fwdcheck; then
+  pass "forwarder: after a carrier rotation, the config directory check admits the set-aside key"
+else
+  fail "forwarder: after a carrier rotation, the config directory check refuses the set-aside key"; grep -E 'fatal' -A3 "$LOG" | head -6 || true
+fi
+A="$T/fwd/.previous-r2"
+echo x > "$A/ca.pem"; refused "another file in the set-aside directory" "$A/ca.pem"; rm -f "$A/ca.pem"
+(umask 077; echo x > "$A/wg-other.key"); refused "a key of no declared carrier set aside" "$A/wg-other.key"; rm -f "$A/wg-other.key"
+mkdir "$A/sub"; refused "a directory inside the set-aside directory" "$A/sub"; rmdir "$A/sub"
+chmod 644 "$A/wg-carry0.key"; refused "a set-aside key readable by others" "$A/wg-carry0.key"; chmod 600 "$A/wg-carry0.key"
+chmod 755 "$A"; refused "a set-aside directory open to others" "$A"; chmod 700 "$A"
+mkdir -m 700 "$T/fwd/.old"; (umask 077; echo x > "$T/fwd/.old/wg-carry0.key"); refused "a key set aside under another name" "$T/fwd/.old"
+rm -f "$T/fwd/.old/wg-carry0.key"; rmdir "$T/fwd/.old"
+mkdir -m 700 "$T/fwd/.previous-"; refused "a set-aside directory with no rotation id" "$T/fwd/.previous-"; rmdir "$T/fwd/.previous-"
+if fwdcheck; then
+  pass "forwarder: with the refused files gone, the check admits the directory again"
+else
+  fail "forwarder: the check still refuses after the refused files are gone"; grep -E 'fatal' -A3 "$LOG" | head -6 || true
+fi
+
 P="$T/edge/wg-fed0.key"
 if peering && [ -s "$P" ] && [ ! -e "$T/restarted" ] && peering && [ "$(changed)" = 0 ]; then
   pass "peering: the key is made once, a rerun keeps it, and nothing restarts without a rotation"

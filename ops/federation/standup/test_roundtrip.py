@@ -26,6 +26,7 @@ import unittest
 HERE = Path(__file__).resolve().parent
 FEDCHECK = HERE.parent / "roundtrip" / "fedcheck.sh"
 RESPONDER = HERE.parent / "roundtrip" / "responder.py"
+RESPONDER_START = HERE.parent / "roundtrip" / "responder-start.sh"
 
 _spec = importlib.util.spec_from_file_location("acceptance_fakefabric", HERE / "acceptance_fakefabric.py")
 fakefabric = importlib.util.module_from_spec(_spec)
@@ -226,6 +227,99 @@ class Responder(unittest.TestCase):
         self.assertTrue(alive, err)
         self.assertEqual(puts[:2], ["/release/all/fedcheck-ack/rt1"] * 2, err)
         self.assertIn("rt1", err)
+
+
+
+def pids_of(pattern):
+    p = subprocess.run(["pgrep", "-f", pattern], capture_output=True, text=True)
+    return sorted(int(x) for x in p.stdout.split())
+
+
+@unittest.skipUnless(shutil.which("pgrep") and shutil.which("bash"), "needs pgrep and bash")
+class ResponderStart(unittest.TestCase):
+    """responder-start.sh, as phase 14 streams it with responder.py to our core: it
+    starts the responder detached, keeps one already running for the same partner,
+    and replaces one started from another responder.py."""
+
+    def setUp(self):
+        # A partner name of this test's own, so no other responder is touched.
+        self.them = "t%d" % os.getpid()
+        self.wire = "from/" + self.them
+        self.name = "^goat-fed-responder.py:%s:" % self.wire
+        self.addCleanup(lambda: subprocess.run(["pkill", "-f", self.name]))
+        self.puts = []
+        probe = {"key": self.wire + "/all/fedcheck/rs1", "value": "ZmVkY2hlY2stcnMx", "encoding": "zenoh/bytes"}
+        puts = self.puts
+
+        class H(http.server.BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_GET(self):
+                body = json.dumps([probe] if "/fedcheck/" in self.path else []).encode()
+                self.send_response(200)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def do_PUT(self):
+                self.rfile.read(int(self.headers.get("Content-Length") or 0))
+                puts.append(self.path)
+                self.send_response(200)
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+        srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=srv.serve_forever, daemon=True).start()
+        self.addCleanup(srv.server_close)
+        self.addCleanup(srv.shutdown)
+        self.base = "http://127.0.0.1:%d" % srv.server_address[1]
+
+    def start(self, source=None, args=None):
+        stdin = RESPONDER_START.read_text() + (source if source is not None else RESPONDER.read_text())
+        p = subprocess.run(["bash", "-s", "--"] + (args or [self.wire, "release/all"]), input=stdin,
+                           env=dict(os.environ, BASE=self.base), capture_output=True, text=True, timeout=30)
+        return p.returncode, p.stdout + p.stderr
+
+    def test_it_starts_the_responder_detached_and_the_responder_acknowledges(self):
+        rc, out = self.start()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("responder: started for %s, acknowledging under release/all/fedcheck-ack" % self.wire, out)
+        self.assertEqual(len(pids_of(self.name)), 1, out)
+        deadline = time.monotonic() + 10
+        while not self.puts and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertEqual(self.puts[:1], ["/release/all/fedcheck-ack/rs1"])
+
+    def test_a_second_start_keeps_the_running_responder(self):
+        self.assertEqual(self.start()[0], 0)
+        first = pids_of(self.name)
+        rc, out = self.start()
+        self.assertEqual(rc, 0, out)
+        self.assertIn("responder: running for %s (pid %d" % (self.wire, first[0]), out)
+        self.assertEqual(pids_of(self.name), first)
+
+    def test_another_responder_py_replaces_the_running_one(self):
+        self.assertEqual(self.start()[0], 0)
+        first = pids_of(self.name)
+        rc, out = self.start(source=RESPONDER.read_text() + "\n# another revision\n")
+        self.assertEqual(rc, 0, out)
+        self.assertIn("responder: started for", out)
+        time.sleep(0.3)
+        now = pids_of(self.name)
+        self.assertEqual(len(now), 1, out)
+        self.assertNotEqual(now, first)
+
+    def test_no_responder_on_stdin_starts_nothing(self):
+        rc, out = self.start(source="")
+        self.assertEqual(rc, 1, out)
+        self.assertIn("responder.py did not follow on stdin", out)
+        self.assertEqual(pids_of(self.name), [])
+
+    def test_a_wire_prefix_that_is_not_one_is_refused(self):
+        rc, out = self.start(args=["release/all", "release/all"])
+        self.assertEqual(rc, 2, out)
+        self.assertEqual(pids_of(self.name), [])
 
 
 if __name__ == "__main__":

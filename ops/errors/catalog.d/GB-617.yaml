@@ -1,0 +1,13 @@
+code: GB-617
+tool: goatbuilder
+title: a founder site's goat_ca_id names a different CA from its cert manifest
+what: "A founder site's CA id is one value. mint-site-certs.sh makes the CA that the site's cert manifest names (ca.ca_id in ops/enrollment/manifests/<site>-certs.yaml), and phase 12 signs the portal's certificate under goat_ca_id in the site's group_vars (portal_cert_sign_ca_id). The two name different CAs, so standup refused before its first phase, a dry run included, naming both files and both values."
+causes:
+  - "the manifest's ca.ca_id was set for this goatnet, and goat_ca_id in vars.yml was left as the example's"
+  - "the CA was minted again under a new ca.ca_id, and vars.yml still names the old one"
+fixes:
+  - "set goat_ca_id in ops/ansible/group_vars/<site>_hosts/vars.yml to the manifest's ca.ca_id, the CA mint-site-certs.sh made"
+read: docs/tutorials/01-new-goatnet.md
+exit: 1
+matches:
+  - "^GB-617: "

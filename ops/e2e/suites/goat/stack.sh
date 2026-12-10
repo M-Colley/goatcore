@@ -109,6 +109,19 @@ JSON
   say "router up (mTLS 127.0.0.1:17447, REST 127.0.0.1:18000)"
 }
 
+# The portal registry as goat-zenoh-portal-store installs it at a site: its schema
+# belongs to a role that cannot log in, and is installed before the portal
+# starts, since the portal applies no migration (ADR 1288). The script is safe
+# to run again.
+portal_schema() {
+  { printf '%s\n' "DO \$\$ BEGIN IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'e2e_portal_owner') THEN CREATE ROLE e2e_portal_owner NOLOGIN; END IF; END \$\$;"
+    "$ST/bin/portal" install-sql --owner e2e_portal_owner --login postgres; } > "$ST/portal-install.sql" || return 1
+  { PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' psql "$GOAT_STACK_PG/e2e_portal" -qX -v ON_ERROR_STOP=1 -f "$ST/portal-install.sql" >/dev/null 2>&1 \
+    || docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' goat-e2e-pg psql -U postgres -d e2e_portal -qX -v ON_ERROR_STOP=1 -f - < "$ST/portal-install.sql" >/dev/null; } \
+    || { say "the portal registry's schema did not install"; return 1; }
+  say "portal registry at schema version $("$ST/bin/portal" install-sql --schema-version)"
+}
+
 up() {
   down; mkdir -p "$ST/bin" "$ST/p/ca" "$ST/p/bundles" "$ST/p/recipient-keys" "$ST/p/schemas" "$ST/p/rocksdb"
   rm -f "$ST"/*.db "$ST/router"
@@ -117,6 +130,7 @@ up() {
   (cd "$REPO/ops/goat-id-console" && go build -o "$ST/bin/console" ./cmd/console)
   certs
   pg_up
+  portal_schema || exit 1
   local zenoh_rest="--zenoh-rest-fake"
   if router_up; then zenoh_rest="--zenoh-rest=http://127.0.0.1:18000"; echo real > "$ST/router"; fi
   cp "$REPO/ops/ansible/roles/goat-zenoh/tests/acl-assemble/fixture-live.json5" "$ST/p/acl.json5"

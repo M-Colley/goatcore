@@ -1,0 +1,12 @@
+goatnets:
+  zagros:
+    members: [zagros_hosts]
+    opt_in: [extra]
+  other:
+    members: [other_hosts]
+components:
+  core:
+    image: example.org/core@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  extra:
+    opt_in: true
+    image: example.org/extra@sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb

@@ -4,7 +4,8 @@
 # grants; zenoh refuses it SILENTLY, so the partner's fetch returns an empty
 # result that reads as "nothing was published". The core is read where it runs
 # (find-core.yml: this host, else the one host of <partner>_core), at the path
-# its router reads (core-config-path.yml). A comparison that cannot run fails
+# its router reads (core-config-path.yml), as the router will read it once
+# restarted (core-config-read.yml: the host file a bind mount covers). A comparison that cannot run fails
 # the play; it is never reported as a pass. Only
 # goat_zenoh_edge_key_scope_check: false turns it off, and that is reported.
 - name: edge | report a disabled key-storage comparison
@@ -59,22 +60,22 @@
     - _edge_core_config_problem | length > 0
 
 - name: edge | read the core's key storages, to compare against what we grant
-  ansible.builtin.command:
-    argv:
-      - docker
-      - exec
-      - "{{ _edge_core_container }}"
-      - cat
-      - "{{ _edge_core_config_path }}"
-  register: _edge_core_key_config
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  no_log: true
-  delegate_to: "{{ _edge_core_host | default('', true) or inventory_hostname }}"
+  ansible.builtin.include_tasks: core-config-read.yml
+  vars:
+    _edge_core_on: "{{ _edge_core_host | default('') }}"
   when:
     - goat_zenoh_edge_key_scope_check | default(true) | bool
     - _edge_core_container | default('') | length > 0
+    - _edge_core_config_problem | default('') | length == 0
+
+- name: edge | the core configuration, as read
+  ansible.builtin.set_fact:
+    _edge_core_key_config: "{{ _edge_core_config_read }}"
+  no_log: true
+  when:
+    - goat_zenoh_edge_key_scope_check | default(true) | bool
+    - _edge_core_container | default('') | length > 0
+    - _edge_core_config_problem | default('') | length == 0
 
 # The configuration stays hidden (it can hold credentials); the read's exit
 # status and error text do not.
@@ -84,10 +85,9 @@
     _why: "{{ (_read.stderr | default('') | trim) or (_read.msg | default('no error text')) }}"
   ansible.builtin.fail:
     msg: >-
-      could not run: could not read {{ _edge_core_config_path }} from
-      {{ _edge_core_container }} on
+      could not run: could not read {{ _edge_core_config_source }} on
       {{ _edge_core_host | default('', true) or inventory_hostname }}:
-      docker exec ... cat exited {{ _read.rc | default('without a status') }}
+      the read exited {{ _read.rc | default('without a status') }}
       ({{ _why | truncate(400) }}). The key-bundle grant was not compared with
       the core's key storages. For a core router whose start arguments name no
       configuration, set goat_zenoh_edge_core_config_path to where it reads one;

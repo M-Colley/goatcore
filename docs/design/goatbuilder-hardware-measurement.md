@@ -191,7 +191,7 @@ output differs is a fix to the tool or to the text, and the tutorial is
 followed again from that step.
 
 A real machine is one the reader reaches over the network: a physical
-board or a cloud host, not a fixture or a CI VM (the operator, 29 Nov 2026).
+board or a cloud host, not a fixture or a CI VM (decided 29 Nov 2026).
 The pass conditions below are the same on either.
 
 ### Tutorial 2, a first federated node
@@ -211,10 +211,16 @@ across both sites.
   `ops/scripts/signal-federation-check.py <joiner-site> --resolve`;
 - reach to both sites.
 
-The machine that runs the assay holds a goat context named after each site:
-`<joiner-site>` and `<founder-site>`. The cross-site round trip runs `goat`
-under those two names; other names are passed with
-`--var goat_context=<name> --var goat_context_peer=<name>`. You also need a
+The machine that runs the assay holds a goat context named after each site,
+`<joiner-site>` and `<founder-site>`, and each site's operator context,
+`<joiner-site>-operator` and `<founder-site>-operator`
+(`ops/scripts/create-founder-identity.sh <site> --operator`). The cross-site
+round trip puts on `ops/xsite/**` as each site's operator and listens through
+the other's, both ways: two routers of one goatnet carry each other's samples
+only under `ops/**` and `attest/schema/**` (ADR 1020), so `goat hello` stays a
+same-site check. Other names are passed with
+`--var goat_context=<name> --var goat_context_peer=<name>`, and the operator
+contexts are then `<name>-operator`. You also need a
 release binary and the goatnet's checkout at the commit it deploys from.
 
 **The run.** From the root of the checkout:
@@ -222,8 +228,8 @@ release binary and the goatnet's checkout at the commit it deploys from.
 ```text
 goatbuilder --version
 goatbuilder doctor --env <env> --credentials
-goatbuilder standup <env> --site <joiner-site> --dry-run
-ops/scripts/with-secrets goatbuilder standup <env> --site <joiner-site> --ack "<your name>" --yes
+goatbuilder join-node <env> --site <joiner-site> --node <first core> --class core --dry-run
+goatbuilder join-node <env> --site <joiner-site> --node <first core> --class core --address <LAN address> --yes
 goatbuilder assay <joiner-site>
 goatbuilder assay <founder-site>
 goatbuilder status --env <env>
@@ -493,33 +499,52 @@ phase 2's time and "one run, no resume".
 ### The seven days (H8)
 
 H8 starts when H7's run ends, with the phone on power, the screen off and the
-launcher installed (`ops/phone/vm-launcher/README.md`). Once a day, from the
-operator's computer:
+launcher installed (`ops/phone/vm-launcher/README.md`). Each step of the
+week is one run of `ops/scripts/phone-node-h8.py` from the operator's
+computer. Each run adds a line to `<record>/h8.jsonl` and keeps what it read
+in a directory beside that file. `<record>` is a directory in the operator's
+private record. Built, tested in `tests/test_phone_node_h8.py`, the slot query
+run on a postgres-spock container; not run on a phone.
 
 ```bash
-# 1. the H4 checks, in the VM, over the mesh (no USB cable needed after enrolment)
-ssh <deploy user>@<node mesh address> 'bash -s' < ops/scripts/phone-node-integrity.sh
-# 2. the node as goatbuilder reads it
-goatbuilder status --env <environment> -o json > status-day<N>.json
+H8="--record <record> --env <environment> --node <node> --node-ssh <deploy user>@<node mesh address>"
+SITES="--site-ssh <management host of a replicating site> --site-ssh <...>"   # one per site
+ops/scripts/phone-node-h8.py day $H8 $SITES              # once a day
+ops/scripts/phone-node-h8.py slots --record <record> $SITES  # the day's second slot reading
+ops/scripts/phone-node-h8.py reboot $H8 $SITES --adb-reboot  # once in the week
+ops/scripts/phone-node-h8.py summary --record <record> --person-acted no
 ```
 
-Check 1 writes 512 MiB and drops the page cache, a few seconds of load on a
+`day` runs the H4 checks in the VM over the mesh
+(`ops/scripts/phone-node-integrity.sh` through `ssh ... bash -s`; no USB cable
+is needed after enrolment). It reads the node's rows in
+`goatbuilder status --env <environment> -o json` and takes each site's slot
+readings ("How long a phone may be off", below). The integrity check writes 512 MiB and drops the page cache, a few seconds of load on a
 running node. Each day keeps the check's exit code (0, or its one
-`integrity: <what>` line), the node's `status` rows, and the time.
+`integrity: <what>` line), the node's `status` rows, and the time. A day
+passes when the check exits 0 and every `status` row whose host is the node
+reads `converged`. A site that cannot be read is kept as an error and does
+not fail the day.
 
-**The reboot.** Once during the week, reboot the phone and record three
-times: the reboot, the VM running again (`adb shell` finds the VM's address,
-or the node answers on the mesh), and the node's rows converged in `status`
-again. "Without a person" is met only when nobody touches the phone. The
+**The reboot.** Once during the week, reboot the phone and record its
+times: the reboot, the node going away, the node answering on the mesh again,
+and its `status` rows converged again. `reboot` records them; it starts the
+reboot with `adb reboot` when given `--adb-reboot`, and is otherwise started
+as the phone is rebooted. While the node is away it takes each site's slot
+readings, and the slots read inactive then are the phone's. A node that
+never stops answering fails the step. "Without a person" is met only when nobody touches the phone. The
 launcher starts the VM at the first unlock, and Android delivers its start
 signal at boot only on a phone with no lock screen. A node phone with no lock
-screen is a decision about the phone's own security. Operator decision,
+screen is a decision about the phone's own security. Decided
 2026-11-15: the phone of the seven-day record may run with no lock screen, and
 only a dedicated test phone may. With a lock screen, the run records the one
 unlock, and H8 is not met as written.
 
 **It passes** when every day's integrity check exits 0, the node's `status`
 rows are converged on every day, and the node came back after the reboot.
+`summary` lists the days and the reboot, computes each site's WAL rate and the
+phone's off-time budget, and ends with `h8: met as written` (exit 0) or
+`h8: not met:` and the reasons.
 
 ### How long a phone may be off
 
@@ -556,6 +581,10 @@ containers, a slot past the cap reads `unreserved` and is invalidated at the
 next checkpoint, so the budget is the cap over the rate, with no allowance
 (below). The H8 record
 keeps the readings, each site's rate, and the budget computed from them.
+`phone-node-h8.py` runs both queries in `day`, `slots` and `reboot`, and its
+`summary` computes the rate from each site's first and last readings and the
+budget as the cap over the rate, the smallest over the sites that hold one of
+the phone's slots.
 
 #### Measured on lab containers
 
@@ -564,7 +593,7 @@ postgres-spock containers (`ops/postgres/spock/tests/slot-offline-window/run.sh`
 four runs on 2026-11-15); the re-seed procedure is measured on the same
 containers; the re-seed in `goatbuilder` is built, and its helper is measured
 on the same containers (below). Nothing in
-this part is measured on a phone or a live goatnet. Operator decision,
+this part is measured on a phone or a live goatnet. Decided
 2026-11-15 (gate group D, D2): a phone stays a full `core` joiner for
 goatbuilder 1.0, and these are the guards asked for before H8.
 
@@ -717,12 +746,12 @@ exit 1 when its condition does not hold:
 
 | Step | What it checks or does | Refuses when |
 |---|---|---|
-| 1 `lost` | Reads, in every database with a Spock node, the slot at its provider of each of the node's subscriptions, and the node's slot for each subscription the founder and the peers hold from it, and names any copy role a reseed left (step 5) | no slot the node needs reads `lost` (GB-345): nothing to rebuild; the node subscribes to a site not given, or has no subscription from the founder (GB-390) |
+| 1 `lost` | Reads, in every database with a Spock node, the slot at its provider of each of the node's subscriptions, and the node's slot for each subscription the founder and the peers hold from it, names any copy role a reseed left (step 5), and deletes and names any copy marker one left (below) | no slot the node needs reads `lost` (GB-345): nothing to rebuild; the node subscribes to a site not given, or has no subscription from the founder (GB-390) |
 | 2 `caught-up` | Reads the founder's subscription from the node, and that subscription's slot on the node against the node's WAL position. Passes with a note when that slot is lost: the founder can never take the node's writes, and step 3 carries them | the founder has not taken the node's own writes within the wait (GB-346) |
 | 3 `export` | With no other client connected, compares each table of the founder's replication sets with the founder, by primary key and row digest, and writes the rows only the node holds, or holds changed, to `<journal>.export.json` (mode 0600). A row written at the node after the founder's last applied commit from it (`spock.progress.remote_commit_ts`; each row's own commit timestamp and origin from `pg_xact_commit_timestamp_origin`) is to be replayed; any other is for review. It also writes the copy's plan: the tables that differ and the replicated tables whose foreign keys reach them, which are copied; the tables already the same, which are left alone; and each table that is not replicated, holds rows and whose foreign keys reach a copied table, which the truncate empties | the export holds rows, or a table to empty, and `--accept` is not its digest (GB-388); a client is connected (GB-389); a table has no primary key (GB-390) |
 | 4 `size` | Sums the replicated tables' sizes on the founder, and reads the node's live cap | the data is more than a quarter of the node's cap (GB-347; `--size-fraction`): the copy would cost the founder its slot on the node |
 | 5 `reseed` | Checks the export again, disables the node's other healthy subscriptions, drops each lost subscription and creates it again with the same provider, replication sets and forwarded origins and no initial copy (on the founder too, for its lost subscription from the node). Then, with the subscription from the founder disabled, it reads the plan again, makes the copy roles (below), truncates the tables to copy in one statement with `CASCADE` in repair mode, runs `sub_resync_table` without truncate for each, and enables the subscription. Run again after its truncate, it keeps the accepted export, whose rows the node no longer holds, and so does step 3 | the rows only the node holds changed since the export, or the truncate would empty a table the export did not name (GB-388, and step 3 is opened again); a client is connected (GB-389); a copied table has a trigger that fires in replica mode (`ENABLE ALWAYS` or `ENABLE REPLICA`) and the copy's role on the node is not a superuser, or row-level security that applies to the copy's role on either side (GB-485); after a truncate, a table the truncate would now also empty is accepted on this step with the digest GB-388 names |
-| 6 `synced` | Waits for `spock.local_sync_status` to read `r` for every table and the subscription to read `replicating`, drops the copy roles, then enables the subscriptions step 5 disabled and waits for them, and the founder's re-created one, to read `replicating` | a table is not copied within the wait, or a slot on the node reads `lost` (GB-348; a disabled subscription from the founder is named) |
+| 6 `synced` | Waits for `spock.local_sync_status` to read `r` for every table and the subscription to read `replicating`, deletes the copy marker (below), drops the copy roles, then, once every database's copy is over, compares the identities holding `PLATFORM-ADMIN` on the node with the hub's when the founder is the hub, then enables the subscriptions step 5 disabled and waits for them, and the founder's re-created one, to read `replicating` | a table is not copied within the wait, or a slot on the node reads `lost` (GB-348; a disabled subscription from the founder is named); an identity holds `PLATFORM-ADMIN` on the node and not at the hub, named (GB-349) |
 | 7 `replay` | Writes each row to replay back on the node, parents before children, one statement per row, so it replicates to the founder. Rows not written, with Postgres's reason, and the rows for review go to `<journal>.handback.json` (mode 0600) | a row was not written and `--accept` is not the hand-back's digest (GB-391) |
 | 8 `converged` | Compares each copied table on the node and the founder, by row count and digest, and names each peer whose subscription from the node is lost too, to be rebuilt next | a table still differs after the wait (GB-349) |
 
@@ -800,6 +829,31 @@ the founder, and takes a table the truncate would now also empty on its own
 lost: they are not replicated), since the export cannot be taken again. A
 trigger on a partition of a copied partitioned table is checked with the
 table's own.
+
+In a database with the platform-admin guard (Kratos;
+`ops/postgres/spock/hub-authority/kratos.sql`, [island-mode-multi-writer.md](island-mode-multi-writer.md)),
+the copied rows pass through the guard. Step 5 writes a copy marker, a row in
+the guard's `goat_reseed_copy` naming the founder's subscription and the
+node's role for it, before the copy and only when the founder is the hub; the
+guard then takes the copy's rows to come from the hub, so the hub's platform
+admins are copied as they are. From a founder that is not the hub, no marker
+is written, and the guard takes `PLATFORM-ADMIN` out of each copied row and
+logs it, as for any replicated grant not from the hub. The guard tells the
+copy by its session name, `<subscription>_copy`, of which Postgres keeps 63
+bytes: when the founder is the hub and that name is longer, step 5 refuses
+before it changes anything (GB-489). A marker stays only while its copy can
+run: a run that stops after step 5 leaves it, and the next run's step 1
+deletes and names every marker in every database, in one statement per
+database, keeping only the marker of the subscription from the founder that
+run copies through, in a database it rebuilds, while that copy is under way
+(enabled, a table not yet copied); that run's step 6 deletes it. Step 5 does
+the same before it writes its own. Step 6 deletes the marker once
+every table is copied, drops the copy roles, then, when the founder is the
+hub, compares the identities holding
+`PLATFORM-ADMIN` on the node with the hub's and refuses (GB-349, naming each)
+while the node holds one the hub does not. As step 5 says, such a database is
+copied only when the node's role for the founder's subscription is a
+superuser.
 
 When a side cannot be reached or a statement fails, the helper exits 2 with
 no code, and the verb stops at that step as for a refusal. The helper journals each step in
@@ -950,7 +1004,7 @@ triggers).
 | Field | Content |
 |---|---|
 | Days | each day's integrity exit code or line, and the node's `status` rows |
-| Reboot | the three times, and whether a person touched the phone |
+| Reboot | the times (the reboot, the node away, answering, converged), and whether a person touched the phone |
 | Slots | each reading of the two queries, per site |
 | Budget | each site's WAL rate and live cap, and the phone's off-time budget |
 | Unmeasured | anything not watched: battery, Doze, heat, a mobile-data uplink (phone-node.md, "Staying up") |

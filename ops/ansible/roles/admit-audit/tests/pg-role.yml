@@ -10,6 +10,8 @@
     admit_audit_password: fake-audit-password
     pg_admit_audit_role: admit_audit
     pg_admit_audit_db: netbird
+    # the tasks file is included outside its role here, so role_path is given
+    role_path: "{{ playbook_dir }}/.."
   tasks:
     - name: Run the role's PG role tasks
       ansible.builtin.include_tasks: ../tasks/pg-role.yml

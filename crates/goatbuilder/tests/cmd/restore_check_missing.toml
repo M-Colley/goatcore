@@ -1,0 +1,9 @@
+# restore-check on a path that does not exist is a usage error (GB-242).
+bin.name = "goatbuilder"
+args = ["restore-check", "tests/fixtures/restore-check/absent", "--kind", "files"]
+status.code = 2
+stdout = ""
+stderr = """
+goatbuilder: restore-check: tests/fixtures/restore-check/absent does not exist
+  (GB-242 — goatbuilder explain GB-242)
+"""

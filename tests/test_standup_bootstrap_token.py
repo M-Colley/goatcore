@@ -468,12 +468,21 @@ class OldImage(unittest.TestCase):
         finally:
             d.tearDown()
 
+    def test_the_internet_step_names_the_four_dashboard_hosts(self):
+        a = mock.Mock(site="zagros", group=None, profile="internet", resume="RESUME", owner="$OWNER_EMAIL")
+        text = drv.manual_steps(a, zone="zagros.example.org")
+        self.assertIn("'<mesh_ip_a> dashboard.zagros.zagros.example.org mgmt.zagros.zagros.example.org "
+                      "oauth2.zagros.zagros.example.org auth.zagros.zagros.example.org'", text)
+        self.assertIn("mesh_ip_a in group_vars/zagros_hosts/vars.yml", text)
+        self.assertIn("dashboard.zagros.<site_dns_zone>", drv.manual_steps(a, zone=""))
+
     def test_the_manual_steps_are_the_ones_goat_standup_prints(self):
         text = (ROOT / "ops/scripts/goat-standup.sh").read_text()
         rows = re.findall(r'step 11 MANUAL "\[(lan|internet)\][^"]*" \\\n  "([^"]*)"', text)
         self.assertEqual({p for p, _ in rows}, {"lan", "internet"})
         for profile, row in rows:
             a = mock.Mock(site="zagros", group=None, profile=profile, resume="ops/scripts/goat-standup.sh zagros --from 12", owner="$OWNER_EMAIL_STANDUP")
-            want = (row.replace("$GROUP", "zagros_hosts").replace("${SITE_UPPER}", "ZAGROS").replace("${SITE}", "zagros")
+            want = (row.replace("$DASHBOARD_HOSTS_STEP", drv.dashboard_hosts_step("zagros", "zagros_hosts", "zagros.example.org"))
+                    .replace("$GROUP", "zagros_hosts").replace("${SITE_UPPER}", "ZAGROS").replace("${SITE}", "zagros")
                     .replace("$SITE", "zagros"))
-            self.assertEqual(drv.manual_steps(a), want, profile)
+            self.assertEqual(drv.manual_steps(a, zone="zagros.example.org"), want, profile)

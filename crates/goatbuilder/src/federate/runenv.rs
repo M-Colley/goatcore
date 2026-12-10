@@ -56,7 +56,12 @@ pub fn var_os(name: &str) -> Option<std::ffi::OsString> {
 
 /// Every value this run recorded, for a child's environment.
 pub fn pairs() -> Vec<(String, String)> {
-    RUN.with(|r| r.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect())
+    RUN.with(|r| {
+        r.borrow()
+            .iter()
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect()
+    })
 }
 
 /// A child of this run, started through the runner (one door for every child
@@ -77,9 +82,14 @@ mod tests {
         set("FED_GB_RUNENV_TEST", "here");
         assert_eq!(var("FED_GB_RUNENV_TEST").as_deref(), Ok("here"));
         assert!(std::env::var_os("FED_GB_RUNENV_TEST").is_none());
-        let out = command("sh").args(["-c", "printf %s \"$FED_GB_RUNENV_TEST\""]).output().unwrap();
+        let out = command("sh")
+            .args(["-c", "printf %s \"$FED_GB_RUNENV_TEST\""])
+            .output()
+            .unwrap();
         assert_eq!(String::from_utf8_lossy(&out.stdout), "here");
-        let other = std::thread::spawn(|| var("FED_GB_RUNENV_TEST").is_err()).join().unwrap();
+        let other = std::thread::spawn(|| var("FED_GB_RUNENV_TEST").is_err())
+            .join()
+            .unwrap();
         assert!(other, "another thread does not see it");
     }
 }

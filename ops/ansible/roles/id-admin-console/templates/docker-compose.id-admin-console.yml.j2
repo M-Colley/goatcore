@@ -75,6 +75,12 @@ services:
       # file, so a missing file does not create a directory on the host.
       - {{ mesh_health_peer_summary_dir | default('/var/lib/mesh-peer-summary') }}:/var/lib/mesh-peer-summary:ro
 {% endif %}
+{% if (machine_provenance_guard_enabled | default(true) | bool) and (machine_provenance_guard_census_enabled | default(true) | bool) %}
+      # machine-provenance-guard's report directory, read-only: its census.json
+      # (is every live machine declared on main?) backs the band on /holds.
+      # The directory is mounted, never the file.
+      - {{ machine_provenance_guard_report_dir | default('/var/lib/goat/machine-provenance-guard') }}:/var/lib/goat/machine-provenance-guard:ro
+{% endif %}
 {% if id_admin_console_operator_key_dir | default('') %}
       # The PORTAL's operator-key directory, read-write. Approving a key writes
       # a file here and the portal re-reads it within its reload interval, so an
@@ -88,10 +94,12 @@ services:
       # SQLite store (onboard.db, ADR 1062/1071 — the console owns onboarding
       # now). Both live under /var/lib/goat-id-console.
       - /var/lib/goat-id-console:/var/lib/goat-id-console
-{% if id_admin_console_mtls_onboard_enabled | default(false) %}
+{% if id_admin_console_svid_enabled | default(false) | bool %}
       # SVID cert+key+bundle written by the spiffe-helper sidecar below (SPIRE
       # Phase A). The console's :9443 mTLS onboarding listener reads these to
-      # authenticate the onboard-runner by SPIFFE ID (docs/design/runner-console-mtls.md).
+      # authenticate the onboard-runner by SPIFFE ID (docs/design/runner-console-mtls.md);
+      # with id_admin_console_db_tls, its database connections present the
+      # certificate and verify postgres-a against the bundle.
       - {{ id_admin_console_svid_dir }}:/svid:ro
 {% endif %}
     # Loopback-only diagnostic port. Production traffic comes via Traefik
@@ -116,7 +124,7 @@ services:
     labels:
       - "site_id=${SITE_ID:-unknown}"
       - "adr=0860"
-{% if id_admin_console_mtls_onboard_enabled | default(false) %}
+{% if id_admin_console_svid_enabled | default(false) | bool %}
 
   # SPIRE Phase A: fetch + rotate the console's X509-SVID from the SPIRE agent
   # Workload API and write cert+key+bundle into the shared svid volume the

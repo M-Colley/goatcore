@@ -8,36 +8,15 @@ name: goat-zenoh-portal-test
 # (portal-web-e2e.yml), so backend regressions in ACL decoding, schema
 # rendering, cert minting, and pubsub-state reconciliation shipped uncaught.
 # This gate closes that hole. Mirrors work-cli-test.yml / the per-component
-# go-test workflows (time-hygiene, gatewatch, signal-server). Path-filtered so
-# it only fires on portal-backend changes.
+# go-test workflows (time-hygiene, gatewatch, signal-server).
 
+# ci.yml calls this workflow as its goat-zenoh-portal-test job, on a pull
+# request that changes the portal or this file, and on every merge-queue
+# commit and push to main; ci-result needs that job, so a red portal test
+# blocks the merge. The caller's concurrency group covers the run.
 on:
-  workflow_dispatch:  # the weekly path-filtered run starts it on main
-  # push: on main REMOVED — this workflow is a guard, not a publisher. It
-  # already gates the pull request, and a squash merge puts the reviewed diff
-  # on main unchanged, so re-running it there re-verifies a commit whose answer
-  # is known. 98 of 119 workflows did that; measured at 4,787 runs in
-  # one day, roughly half of them this shape.
-  #
-  # An earlier draft of this comment also said "main is protected from
-  # force-push". IT IS NOT — this plan cannot have branch protection at all
-  # (the API answers "Upgrade to GitHub Pro"). A force-push to main therefore
-  # bypasses this guard entirely. That is a real gap and it is 's, not
-  # something a paths filter or a trigger change can close.
-  # Publishers keep push: on purpose — the merge commit is the artifact.
-  pull_request:
-    paths:
-      - 'ops/goat-zenoh-portal/**'
-      - '.github/workflows/goat-zenoh-portal-test.yml'
-
-# Supersede in-flight runs for the same ref. A push during review used to
-# leave the previous run going to completion, so a branch pushed three
-# times paid three times for an answer only the last one needed. Keyed on
-# the workflow plus the ref, and NEVER cancels on main — a merge-commit run
-# is the one whose result is recorded.
-concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+  workflow_call:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -65,7 +44,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           # 'stable' (latest patched Go) for the current stdlib +
           # govulncheck scan. Pattern parity with ci.yml / work-cli-test.
@@ -76,19 +55,23 @@ jobs:
         working-directory: ops/goat-zenoh-portal
         run: go vet ./...
 
-      - name: Raise the test Postgres connection limit
+      - name: Configure the test Postgres (connection limit, commit timestamps)
         # Every test opens its own registry pool on a fresh schema, and the
         # slot-allocation race tests run concurrent callers; the image default
-        # of 100 connections runs out. A service container cannot take server
-        # flags, so set it and restart.
+        # of 100 connections runs out. The hub-rewrite tests read commit
+        # timestamps (pg_xact_commit_timestamp), which need
+        # track_commit_timestamp = on, as the Spock image sets it. A service
+        # container cannot take server flags, so set both and restart.
         run: |
           docker exec "${{ job.services.postgres.id }}" psql -U postgres -c "ALTER SYSTEM SET max_connections = 500"
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -c "ALTER SYSTEM SET track_commit_timestamp = on"
           docker restart "${{ job.services.postgres.id }}"
           for _ in $(seq 1 30); do
             docker exec "${{ job.services.postgres.id }}" pg_isready -U postgres && break
             sleep 2
           done
           docker exec "${{ job.services.postgres.id }}" psql -U postgres -tAc "SHOW max_connections" | grep -qx 500
+          docker exec "${{ job.services.postgres.id }}" psql -U postgres -tAc "SHOW track_commit_timestamp" | grep -qx on
 
       # Explicit timeout: internal/api takes ~11 minutes under -race on
       # ubuntu-24.04 (5.5 min on an M-series laptop), which is Go's default

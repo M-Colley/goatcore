@@ -1,0 +1,47 @@
+---
+# lan-coredns-deploy.yml: the site's LAN DNS (authoritative for its LAN zone),
+# on the hosts of -e target. site-services.yml imports it as the first play of
+# the LAN service surface, and join-node runs it at a joining site's core node
+# when the site declares lan_coredns_enabled (gate row I3).
+#
+# Usage: ansible-playbook lan-coredns-deploy.yml -e target=<site>_hosts
+
+- name: "lan-coredns: target is one inventory group"
+  hosts: localhost
+  gather_facts: false
+  connection: local
+  tasks:
+    - name: Refuse to run against anything but a named group
+      ansible.builtin.assert:
+        that:
+          - target is defined and target | length > 0
+          - target != "all"
+          - target in groups
+        fail_msg: >-
+          Pass -e target=<the site's inventory group>, never "all": the LAN DNS
+          belongs to one site, and an unguarded run would reach every host.
+      tags: [always]
+
+- name: "lan-coredns: the site's LAN DNS"
+  hosts: "{{ target | mandatory }}"
+  gather_facts: true
+  roles:
+    # Authoritative DNS for the site's LAN zone. Every service name the site
+    # serves resolves through it, so it precedes the things that publish names.
+    - role: lan-coredns
+      tags: [lan-dns]
+      vars:
+        # Set here rather than in each goatnet's group_vars because the role
+        # needs them and NO goatnet defines them — they were set inline in each
+        # site's own bootstrap playbook, which is precisely the per-site copy
+        # site-services.yml replaces. Derived from facts + site_id so they are correct
+        # for any goatnet without being restated per goatnet.
+        #
+        # bind_ip must be the LAN address, NOT the mesh or wg-cp0 one: this
+        # server answers for hosts on the local segment.
+        # The role's own default is a hardcoded single-site directory. Point it at this site's.
+        lan_coredns_zone_dir: "{{ playbook_dir }}/../dns/{{ site_id }}"
+        lan_coredns_bind_ip: "{{ lan_bind_ip | default(ansible_default_ipv4.address) }}"
+        lan_coredns_zone_name: "{{ lan_dns_zone | default(site_id ~ '.lan') }}"
+        lan_coredns_smoke_test_name: "{{ 'mgmt-' ~ site_id ~ '-01.' ~ (lan_dns_zone | default(site_id ~ '.lan')) }}"
+        lan_coredns_smoke_test_expect: "{{ lan_bind_ip | default(ansible_default_ipv4.address) }}"

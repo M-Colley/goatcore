@@ -12,7 +12,9 @@
 //!   edge values name that host as `peering_spire_server_host`;
 //! - `goat_fed_republisher_image`: the pin as a play reads it (group_vars, else
 //!   the role default, else the `fleet:` value of the `ops/pins/fleet-pins.yaml`
-//!   component whose `var:` it is, through the environment's deviations);
+//!   component whose `var:` it is, through the environment's deviations; an
+//!   `absent` that the goatlite's render wrote in `ops/pins/lite-pins.yaml`
+//!   gives the `fleet:` value, since phase 12 deploys it for the peering);
 //! - `goat_zenoh_edge_image`: the same for its own variable, else the fabric
 //!   image the core router runs (`zenoh_router_image`), resolved the same way;
 //! - `peering_wg_extra_ports`: `[peering_spire_bundle_port]` (group_vars, else
@@ -155,9 +157,10 @@ fn pin(s: &Scope, var: &str, looked: &mut Vec<String>) -> Option<(Value, String,
     ));
     // The merged table (with the lite sidecar's deviations) when a goatnet is
     // listed; a checkout that lists none still carries every component's fleet pin.
-    let components = match crate::pins::load_table(&table) {
-        Ok(t) => t.components,
-        Err(_) => crate::pins::read_yaml(&table)
+    let merged = crate::pins::load_table(&table).ok();
+    let components = match &merged {
+        Some(t) => t.components.clone(),
+        None => crate::pins::read_yaml(&table)
             .ok()?
             .get("components")?
             .as_object()?
@@ -174,18 +177,49 @@ fn pin(s: &Scope, var: &str, looked: &mut Vec<String>) -> Option<(Value, String,
         .map(String::as_str)
         .unwrap_or("");
     let (v, dev) = crate::pins::resolve(spec, member, env);
+    let absent = dev
+        .as_ref()
+        .and_then(|d| d.get("absent"))
+        .and_then(|a| a.as_bool())
+        == Some(true);
+    // A goatlite's render (ops/pins/lite-pins.yaml) declares the components no
+    // standup phase deploys absent, the republisher among them, so its ledger
+    // check passes on a goatlite that federates with nothing. A peering's phase
+    // 12 is what deploys it: the fleet pin is the image it runs. An absent
+    // declared anywhere else is the deployment's own and stays refused.
+    let from_lite = absent
+        && merged.as_ref().is_some_and(|t| {
+            crate::pins::deviation_scope(spec, member, env)
+                .is_some_and(|scope| crate::pins::lite_scope(t, &scope))
+        });
+    let fleet = spec.get("fleet").and_then(|f| f.as_str()).map(String::from);
+    if let (true, Some(image)) = (from_lite, fleet) {
+        use crate::inputs::Seg::Key;
+        let table_rel = table
+            .strip_prefix(s.repo)
+            .unwrap_or(&table)
+            .display()
+            .to_string();
+        let src = file_source(
+            s.repo,
+            &table_rel,
+            &[Key("components"), Key(name), Key("fleet")],
+            &format!("components.{name}.fleet"),
+        );
+        return Some((
+            Value::String(image),
+            format!(
+                "ops/pins/fleet-pins.yaml components.{name}.fleet (ops/pins/lite-pins.yaml declares it absent for the goatlite's standup; phase 12 deploys it for the peering)"
+            ),
+            src,
+        ));
+    }
     if v.is_none() {
-        // A goatlite's render declares every component above its tier absent
-        // (ops/pins/lite-pins.yaml), the republisher among them: say so, since
-        // the component is there and its pin alone would look derivable.
-        let absent = dev
-            .as_ref()
-            .and_then(|d| d.get("absent"))
-            .and_then(|a| a.as_bool())
-            == Some(true);
+        // The deployment declares the component absent here: say so, since the
+        // component is there and its pin alone would look derivable.
         looked.push(if absent {
             format!(
-                "components.{name} is declared absent for environment {env} by a deviation in ops/pins/ (a goatlite's render declares every component above its tier absent), so its pin gives no value here: set {var} in the group_vars of {} to run it for this peering",
+                "components.{name} is declared absent for environment {env} by a deviation in ops/pins/, so its pin gives no value here: set {var} in the group_vars of {} to run it for this peering",
                 groups_text(&s.groups)
             )
         } else {

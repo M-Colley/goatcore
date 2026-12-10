@@ -1,0 +1,218 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# postgres-a-tls.yml: postgres-a's server certificate from this site's SPIRE
+# (docs/design/validated-encryption-every-hop.md row 5).
+#
+# On a host whose postgres_tls is on or required: renders
+# postgres-a-spiffe-helper's configuration, starts the profile-gated helper,
+# waits until it has written server.crt, server.key and ca.crt into
+# /opt/docker-data/postgres-a-svid, copies postgres-a's OpenSSL configuration
+# (files/postgres-a-openssl-pq-groups.cnf, ADR 1325: SecP256r1MLKEM768 first)
+# into the same directory, and installs postgres-a-tls-reload.path,
+# which has Postgres reload the files at each rotation. postgres-a then starts
+# with GOAT_PG_TLS from .env and reads the files from /svid.
+#
+# Off (or unset) on a host that had it on: stops and removes the helper (it was
+# started outside its profile, with restart: unless-stopped), disables and
+# removes the reload units, and removes the helper's configuration and the three
+# files, so off is the state of a host that never had it and turning it on again
+# waits for files the helper has just written. postgres-a then comes up with the
+# stack with GOAT_PG_TLS empty. On a host that never had it on, nothing.
+#
+# The helper is served by the SPIRE agent on this host, and its registration
+# entry (roles/spire/tasks/postgres-entry.yml) exists once the spire role has
+# run with postgres_tls_name set, so a host turns postgres_tls on after that.
+#
+# Requires: compose_dir, with docker-compose.yml and .env in place.
+# Include BEFORE the task that brings postgres-a up.
+
+- name: postgres-a TLS | refuse a postgres_tls that is not 'off', 'on' or 'required'
+  ansible.builtin.import_tasks: postgres-tls-assert.yml
+
+- name: postgres-a TLS | read the switch
+  ansible.builtin.set_fact:
+    _postgres_tls_on: "{{ (postgres_tls | default('', true) | string) in ['on', 'required'] }}"
+    # The host directory docker-compose.yml mounts as postgres-a's /svid.
+    postgres_tls_svid_dir: "{{ postgres_tls_svid_dir | default('/opt/docker-data/postgres-a-svid') }}"
+    postgres_tls_svid_wait_s: "{{ postgres_tls_svid_wait_s | default(120) }}"
+    postgres_tls_reload_settle_s: "{{ postgres_tls_reload_settle_s | default(5) }}"
+    postgres_tls_systemd_dir: "{{ postgres_tls_systemd_dir | default('/etc/systemd/system') }}"
+
+# --- off: undo what on installed, where it is installed ----------------------
+- name: postgres-a TLS | look for the helper's configuration and the reload unit (off)
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop:
+    - "{{ compose_dir }}/postgres-a-spiffe-helper.conf"
+    - "{{ postgres_tls_systemd_dir }}/postgres-a-tls-reload.path"
+  register: _postgres_tls_installed
+  when: not (_postgres_tls_on | bool)
+
+- name: postgres-a TLS | disable the reload unit (off)
+  ansible.builtin.command:
+    cmd: systemctl disable --now postgres-a-tls-reload.path
+  changed_when: true
+  when:
+    - not (_postgres_tls_on | bool)
+    - _postgres_tls_installed.results[1].stat.exists
+
+- name: postgres-a TLS | remove the reload units (off)
+  ansible.builtin.file:
+    path: "{{ postgres_tls_systemd_dir }}/postgres-a-tls-reload.{{ item }}"
+    state: absent
+  loop: [path, service]
+  when:
+    - not (_postgres_tls_on | bool)
+    - _postgres_tls_installed.results[1].stat.exists
+
+- name: postgres-a TLS | reload systemd after removing the units (off)
+  ansible.builtin.command:
+    cmd: systemctl daemon-reload
+  changed_when: true
+  when:
+    - not (_postgres_tls_on | bool)
+    - _postgres_tls_installed.results[1].stat.exists
+
+- name: postgres-a TLS | stop and remove the helper (off)
+  ansible.builtin.command:
+    cmd: docker compose rm --stop --force postgres-a-spiffe-helper
+    chdir: "{{ compose_dir }}"
+  changed_when: true
+  when:
+    - not (_postgres_tls_on | bool)
+    - _postgres_tls_installed.results[0].stat.exists
+
+- name: postgres-a TLS | remove the helper's configuration and postgres-a's SVID files (off)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ postgres_tls_svid_dir }}/server.crt"
+    - "{{ postgres_tls_svid_dir }}/server.key"
+    - "{{ postgres_tls_svid_dir }}/ca.crt"
+    - "{{ postgres_tls_svid_dir }}/openssl-pq-groups.cnf"
+    - "{{ compose_dir }}/postgres-a-spiffe-helper.conf"
+  when:
+    - not (_postgres_tls_on | bool)
+    - _postgres_tls_installed.results[0].stat.exists
+
+# --- on ------------------------------------------------------------------------
+
+- name: postgres-a TLS | the SVID directory, owned by postgres (26:1000)
+  ansible.builtin.file:
+    path: "{{ postgres_tls_svid_dir }}"
+    state: directory
+    owner: "26"
+    group: "1000"
+    mode: "0700"
+  when: _postgres_tls_on | bool
+
+# postgres-a's entrypoint (ops/postgres/spock/build/goat-pg-local-ident) makes
+# it OPENSSL_CONF when GOAT_PG_TLS is on or required, and refuses to start
+# without it (ADR 1325). The server reads it only at start, so a changed file
+# restarts a running postgres-a.
+- name: postgres-a TLS | postgres-a's OpenSSL configuration, SecP256r1MLKEM768 first
+  ansible.builtin.copy:
+    src: postgres-a-openssl-pq-groups.cnf
+    dest: "{{ postgres_tls_svid_dir }}/openssl-pq-groups.cnf"
+    owner: "26"
+    group: "1000"
+    mode: "0644"
+  register: _postgres_tls_openssl_conf
+  when: _postgres_tls_on | bool
+
+- name: postgres-a TLS | read back postgres-a's OpenSSL configuration
+  ansible.builtin.stat:
+    path: "{{ postgres_tls_svid_dir }}/openssl-pq-groups.cnf"
+    checksum_algorithm: sha256
+  register: _postgres_tls_openssl_conf_stat
+  when: _postgres_tls_on | bool
+
+- name: postgres-a TLS | the OpenSSL configuration on the host is goatcore's, readable by postgres
+  ansible.builtin.assert:
+    that:
+      - _postgres_tls_openssl_conf_stat.stat.exists
+      - _postgres_tls_openssl_conf_stat.stat.checksum == (lookup('ansible.builtin.file', 'postgres-a-openssl-pq-groups.cnf') ~ '\n') | hash('sha256')
+      - _postgres_tls_openssl_conf_stat.stat.uid == 26
+      - _postgres_tls_openssl_conf_stat.stat.mode == '0644'
+    fail_msg: >-
+      {{ postgres_tls_svid_dir }}/openssl-pq-groups.cnf is missing or differs
+      from ops/ansible/files/postgres-a-openssl-pq-groups.cnf, and postgres-a
+      does not start with GOAT_PG_TLS={{ postgres_tls }} without it.
+    quiet: true
+  when: _postgres_tls_on | bool
+
+- name: postgres-a TLS | is postgres-a running (to restart it on a changed OpenSSL configuration)
+  ansible.builtin.command:
+    cmd: docker inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' postgres-a
+  register: _postgres_tls_pg_running
+  changed_when: false
+  failed_when: false
+  when:
+    - _postgres_tls_on | bool
+    - _postgres_tls_openssl_conf is changed
+
+- name: postgres-a TLS | restart postgres-a so its server reads the changed OpenSSL configuration
+  ansible.builtin.command:
+    cmd: docker restart postgres-a
+  changed_when: true
+  when:
+    - _postgres_tls_on | bool
+    - _postgres_tls_openssl_conf is changed
+    - (_postgres_tls_pg_running.stdout | default('') | trim) == 'true'
+
+- name: postgres-a TLS | render postgres-a-spiffe-helper.conf
+  ansible.builtin.template:
+    src: postgres-a-spiffe-helper.conf.j2
+    dest: "{{ compose_dir }}/postgres-a-spiffe-helper.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  register: _postgres_tls_helper_conf
+  when: _postgres_tls_on | bool
+
+# Naming the service starts it although its profile is not active. A bare
+# `docker compose up -d` leaves it as it is.
+- name: postgres-a TLS | start postgres-a-spiffe-helper
+  ansible.builtin.command:
+    cmd: >-
+      docker compose up -d
+      {{ '--force-recreate' if (_postgres_tls_helper_conf is changed) else '' }}
+      postgres-a-spiffe-helper
+    chdir: "{{ compose_dir }}"
+  changed_when: true
+  when: _postgres_tls_on | bool
+
+- name: postgres-a TLS | wait for the helper to write the certificate, key and bundle
+  ansible.builtin.wait_for:
+    path: "{{ postgres_tls_svid_dir }}/{{ item }}"
+    timeout: "{{ postgres_tls_svid_wait_s }}"
+    msg: >-
+      postgres-a-spiffe-helper wrote no {{ postgres_tls_svid_dir }}/{{ item }}
+      in {{ postgres_tls_svid_wait_s }} s, and postgres-a does not start with
+      GOAT_PG_TLS={{ postgres_tls }} without it. Check that the SPIRE agent
+      answers on /run/spire/sockets/agent.sock, that the spire role has created
+      the postgres-a entry (postgres_tls_name set on this host), and
+      `docker logs postgres-a-spiffe-helper`.
+  loop: [server.crt, server.key, ca.crt]
+  when: _postgres_tls_on | bool
+
+- name: postgres-a TLS | install the reload units
+  ansible.builtin.template:
+    src: "postgres-a-tls-reload.{{ item }}.j2"
+    dest: "{{ postgres_tls_systemd_dir }}/postgres-a-tls-reload.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, path]
+  register: _postgres_tls_units
+  when: _postgres_tls_on | bool
+
+- name: postgres-a TLS | enable and start postgres-a-tls-reload.path
+  ansible.builtin.systemd:
+    name: postgres-a-tls-reload.path
+    enabled: true
+    state: "{{ 'restarted' if (_postgres_tls_units is changed) else 'started' }}"
+    daemon_reload: "{{ _postgres_tls_units is changed }}"
+  when: _postgres_tls_on | bool

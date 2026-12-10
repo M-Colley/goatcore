@@ -94,6 +94,8 @@ def _bind() -> None:
 
     lib.gc_identity_new.argtypes = [c_char_p, c_char_p, u64p]
     lib.gc_identity_new.restype = c_int32
+    lib.gc_identity_set_hybrid.argtypes = [c_uint64, c_char_p]
+    lib.gc_identity_set_hybrid.restype = c_int32
     lib.gc_identity_dispose.argtypes = [c_uint64]
     lib.gc_identity_dispose.restype = c_int32
 

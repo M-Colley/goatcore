@@ -115,3 +115,20 @@ http:
         servers:
           - url: "http://relay-metrics-ingest:8090"
 {% endif %}
+
+# Every router above takes the `default` option set (none names another), and so
+# does the consistency aggregator's router, which roles/consistency-console renders
+# into the same directory (traefik-consistency-aggregator.yml.j2): TLS 1.3
+# with AES-GCM only (ADR 1302 decision 1; validated-encryption-every-hop.md row 7).
+# Without it Traefik serves TLS 1.2 and Go's TLS 1.2 list, ChaCha20-Poly1305
+# included. Go takes no TLS 1.3 suite list, so TLS 1.3 ChaCha20-Poly1305 is
+# refused only by the validated Traefik build (row 8). Every client of these
+# routers speaks TLS 1.3: browsers, the publishers' curl, relay-probe and Python,
+# and the ntfy apps on Android 10 or later and iOS 12.2 or later.
+tls:
+  options:
+    default:
+      minVersion: VersionTLS13
+      cipherSuites:
+        - TLS_AES_256_GCM_SHA384
+        - TLS_AES_128_GCM_SHA256

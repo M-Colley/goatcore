@@ -102,6 +102,11 @@ check(q8.count("data_low: 8,") == 1 and "control: 8," in q8,
 empty = re.findall(r"^\s*([a-z_]+):\s*(?:,|\}|$)", pv, re.M)
 check(not empty, f"no config key rendered empty (would be an undefined var): {empty[:5]}")
 
+print("== one link per session ==")
+# docs/design/zenoh-data-fabric.md, "One link per session".
+links = re.findall(r"^\s*max_links:\s*(\d+)\s*,", pv, re.M)
+check(links == ["1"], f"transport/unicast/max_links renders once, as 1 (got {links})")
+
 print("== per-uuid-slot-pool mode (ZAGROS) ==")
 SALT, N = "zagros-test", 4
 sp = render(zenoh_identity_model="per-uuid-slot-pool", zenoh_slot_pool_salt=SALT, zenoh_slot_pool_size=N)
@@ -460,6 +465,20 @@ for identity in ["per-vendor", "per-uuid-slot-pool"]:
         check(cfg.count('"sovereign_from_') == count,
               f"{identity}/{count}: creates only the declared peer stores")
         check(brace_balanced(cfg), f"{identity}/{count}: balanced config")
+
+print("== keys/** write only at the key service's writer site (grant-keyd standby) ==")
+for identity in ("per-vendor", "per-uuid-slot-pool"):
+    extra = {"zenoh_slot_pool_salt": "s"} if identity == "per-uuid-slot-pool" else {}
+    for standby, writes in ((None, True), (False, True), (True, False), ("true", False)):
+        kw = dict(zenoh_identity_model=identity, **extra)
+        if standby is not None:
+            kw["grant_keyd_standby"] = standby
+        cfg = render(**kw)
+        grant = re.search(r'\{ rules: \[([^\]]*)\], subjects: \["infra-keyd"\] \}', cfg)
+        check(grant is not None, f"{identity}/standby={standby}: infra-keyd keeps its read grant")
+        has_w = grant is not None and '"infra-w-keys"' in grant.group(1)
+        check(has_w == writes, f"{identity}/standby={standby}: infra-keyd may write keys/** = {writes}")
+        check(brace_balanced(cfg), f"{identity}/standby={standby}: balanced config")
 
 print()
 print("ALL RENDER CHECKS PASSED" if fails == 0 else f"{fails} CHECK(S) FAILED")

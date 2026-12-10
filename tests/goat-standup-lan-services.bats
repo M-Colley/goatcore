@@ -29,6 +29,9 @@ setup() {
   # $(printenv NAME) or lookup("env", "NAME"); it is real here, not stubbed, so
   # that refusal is tested too.
   cp "$REPO_ROOT/ops/scripts/standup-phase-run" "$FIXTURE/ops/scripts/standup-phase-run"
+  # A run from --from N > 1 checks the goatnet lock before its first step (ADR 1294);
+  # this fixture declares no environment, so the check passes.
+  cp "$REPO_ROOT/ops/scripts/goatnet-lock.py" "$FIXTURE/ops/scripts/goatnet-lock.py"
   chmod +x "$FIXTURE/ops/scripts/standup-phase-run"
   # goat-standup.sh reads deploy.state_dir and deploy.aws_profile through
   # project-setting.sh and stops the run when that read fails, so it is real here.
@@ -121,6 +124,21 @@ run_standup() {
   [ ! -s "$CALLS" ]                     # the play never ran
   [ "$status" -ne 0 ]
   [[ "$output" == *"GB-355: "* ]]
+}
+
+@test "phase 10 (lan): a founder named by ADR 1282 is found by its router_role and the play is limited to it" {
+  stub_ansible_playbook_fails
+  # GBI-44: the core pair is named core-<slot>-<env>-<site>-<hw>; no host is
+  # named mgmt-<site>-01, and the A side declares router_role=A.
+  printf '[%s]\ncore-b-lab-%s-pi ansible_host=192.0.2.11 router_role=B\ncore-a-lab-%s-karbon ansible_host=192.0.2.10 router_role=A\n' \
+    "$GROUP" "$SITE" "$SITE" > "$FIXTURE/ops/ansible/inventory/mgmt-hosts.ini"
+  run_standup
+
+  printf '%s\n' "$output" >&2
+  [ -s "$CALLS" ]                       # the play ran: the check found the founder
+  [[ "$output" != *"GB-355: "* ]]
+  grep -q -- "-l core-a-lab-$SITE-karbon " "$CALLS"
+  ! grep -q -- "core-b-lab-$SITE-pi" "$CALLS"
 }
 
 @test "phase 10 (lan): an empty secret refuses the phase, names it, and never calls ansible" {

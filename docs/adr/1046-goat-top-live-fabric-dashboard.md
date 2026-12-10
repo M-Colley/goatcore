@@ -20,7 +20,7 @@ scope for an aggregation-only consumer; v1 uses msgs/s + B/s as the resource pro
 
 - The environment-health surface (ADR 1036) defines three rendering altitudes: `goat health`
   (single-domain CLI glance), panoscope (web COP band), stethoscope (why-is-it-red). None answers the
-  operator's actual ask — *"one screen, all domains, refreshing, ranking who's driving the net"* — in
+  need for one screen that shows all domains, keeps refreshing, and ranks who is driving the net, in
   a terminal over a constrained / SSH link.
 - Every input already exists on the bus and is already decoded by `goat health`
   (`crates/goat-cli/src/cmd/health.rs`): `ops/fabric/health/**`, `ops/fabric/footprint/**`,

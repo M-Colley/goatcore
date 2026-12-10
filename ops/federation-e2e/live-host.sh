@@ -32,16 +32,36 @@ VERB="${1:?verb}"; shift
 D=/opt/fed-live
 K=$D/keys
 PY=/opt/goat-ansible/bin/python
+# SPIRE's datastore: Postgres, as on a goatnet (the same image lib/engine.sh runs).
+SPIRE_DB_IMAGE="postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412"
+SPIRE_DB_ADDR=127.0.0.1:15432
 die() { echo "live-host: $*" >&2; exit 1; }
 need_images() {
   case "${FED_ZENOH_IMAGE:-}${FED_SPIRE_IMAGE:-}" in *@sha256:*@sha256:*) ;; *) die "FED_ZENOH_IMAGE and FED_SPIRE_IMAGE must both be digest-pinned" ;; esac
 }
 td() { echo "$1.fed.test"; }
 # A host that already runs Docker with its compose plugin (Docker's own packages, as
-# the docker-engine role installs them) keeps them: Ubuntu's docker.io conflicts.
+# the docker-engine role installs them) keeps them. Where there is none, Docker's own
+# packages are installed as that role installs them: its package list, from Docker's
+# repository, under its pinned key. Never Ubuntu's docker.io: it conflicts with them
+# when the host later joins a goatnet, whose baseline installs docker-ce.
+DOCKER_PACKAGES="docker-ce docker-ce-cli containerd.io docker-buildx-plugin docker-compose-plugin"
+DOCKER_KEY_SHA256=1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570 # the role's docker_engine_apt_key_sha256
 packages() {
   local p="wireguard-tools nftables python3-venv git openssl curl jq iproute2 ca-certificates"
-  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then echo "$p"; else echo "docker.io docker-compose-v2 $p"; fi
+  if command -v docker >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; then echo "$p"; else echo "$DOCKER_PACKAGES $p"; fi
+}
+# Docker's repository, as the docker-engine role writes it: the key kept as downloaded
+# and checked against the role's digest, and one source line signed by it.
+docker_source() {
+  local codename
+  install -d -m 0755 /etc/apt/keyrings
+  curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+  echo "$DOCKER_KEY_SHA256  /etc/apt/keyrings/docker.asc" | sha256sum -c --quiet - >/dev/null \
+    || die "Docker's apt key is not the one the docker-engine role pins ($DOCKER_KEY_SHA256)"
+  codename="$(. /etc/os-release && echo "$VERSION_CODENAME")"
+  echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $codename stable" \
+    > /etc/apt/sources.list.d/docker.list
 }
 
 case "$VERB" in
@@ -49,7 +69,14 @@ prereqs)
   need_images
   [ "$(uname -m)" = x86_64 ] || die "this host is $(uname -m); the goat binaries are x86_64"
   export DEBIAN_FRONTEND=noninteractive
+  # Ubuntu's docker.io, from an earlier run, makes way for Docker's own packages.
+  if dpkg -s docker.io >/dev/null 2>&1; then
+    systemctl stop docker.socket docker containerd >/dev/null 2>&1 || true
+    apt-get purge -y -qq docker.io docker-compose-v2 >/dev/null
+    apt-get autoremove -y -qq >/dev/null
+  fi
   apt-get update -qq
+  case " $(packages) " in *" docker-ce "*) docker_source; apt-get update -qq ;; esac
   # shellcheck disable=SC2046 # one package name per word
   apt-get install -y -qq --no-install-recommends $(packages) >/dev/null
   systemctl enable --now docker >/dev/null
@@ -85,7 +112,7 @@ images)
   need_images
   case "${FED_REPUBLISHER_IMAGE:-}" in *@sha256:*) ;; *) die "FED_REPUBLISHER_IMAGE must be digest-pinned" ;; esac
   # A reference by digest names one content: docker finds it here only at that digest.
-  for img in "$FED_ZENOH_IMAGE" "$FED_SPIRE_IMAGE" "$FED_REPUBLISHER_IMAGE"; do
+  for img in "$FED_ZENOH_IMAGE" "$FED_SPIRE_IMAGE" "$FED_REPUBLISHER_IMAGE" "$SPIRE_DB_IMAGE"; do
     if docker image inspect "$img" >/dev/null 2>&1; then echo "present: $img"; else docker pull -q "$img" >/dev/null; echo "pulled: $img"; fi
   done
   echo "images ok: $FED_ZENOH_IMAGE, $FED_SPIRE_IMAGE, $FED_REPUBLISHER_IMAGE"
@@ -136,6 +163,28 @@ clone)
   git -C "$D/src" config user.name "$us operator"; git -C "$D/src" config user.email "ops@$us.test"
   "$PY" "$D/src/ops/federation-e2e/overlay.py" "$D/src" "$us" "$them" 0 "$FED_ZENOH_IMAGE" \
     --core-addr "$core" --spire-listen "$core" --local --republisher-image "${FED_REPUBLISHER_IMAGE:-}"
+  # The edge peering plays require the host firewall baseline (GB-279). This machine holds
+  # the sovereign's edge and its core together (the README's departure), so one edge rule
+  # set covers the host: the plays run here (ansible_connection=local, 127.0.0.1), the run
+  # is driven over SSH from FED_DRIVER_SOURCE (live.sh passes the session's source, so the
+  # rule set keeps the driver in), and the core's sockets on the host-local core address
+  # are closed on purpose: the edge reaches them over lo. The core play leaves the edge's
+  # baseline alone (roles/goat-host-firewall/tasks/off.yml).
+  [ -n "${FED_DRIVER_SOURCE:-}" ] || die "FED_DRIVER_SOURCE is empty: the host firewall baseline would shut out the session driving this run"
+  case "$FED_DRIVER_SOURCE" in *:*) drv="$FED_DRIVER_SOURCE/128" ;; *) drv="$FED_DRIVER_SOURCE/32" ;; esac
+  install -d "$D/src/ops/ansible/group_vars/peering_edges"
+  cat > "$D/src/ops/ansible/group_vars/peering_edges/host-firewall.yml" <<FW
+# The host firewall baseline on $us's peering edge, which also holds its core (live-host.sh).
+goat_host_firewall_baseline: true
+goat_host_firewall_management_sources:
+  - "127.0.0.1/32"   # the plays run on this machine
+  - "$drv"   # the session driving this run (live.sh)
+goat_host_firewall_closed_listeners:
+  - "tcp/7447"   # the core router, on the host-local core address $core
+  - "udp/7446"   # its zenoh scouting socket
+  - "tcp/8081"   # the SPIRE server's agent API: no agent joins in this run
+  - "tcp/8444"   # the SPIRE bundle endpoint on $core, which the edge's forward reaches over lo
+FW
   git -C "$D/src" add -A; git -C "$D/src" commit -q -m "$us: this sovereign's tree and its declarations for the peering"
   git clone -q --bare "$D/src" /srv/goat.git
   git clone -q /srv/goat.git /opt/goat
@@ -172,12 +221,24 @@ UNIT
     -e RUST_LOG=zenoh=info,zenoh::net::routing::interceptor::access_control=trace \
     -v /etc/goat-core:/etc/goat-core:ro "$FED_ZENOH_IMAGE" -c /etc/goat-core/config.json5 >/dev/null
   install -d -m 0755 /opt/spire/config; install -d -o 1000 -g 1000 -m 0750 /opt/spire/data /opt/spire/data/server
-  "$PY" /opt/goat/ops/federation-e2e/render-spire.py /opt/goat/ops/ansible/roles/spire/templates/server.conf.j2 \
-    "$(td "$us")" /opt/spire/config/server.conf "$core"
+  # The datastore: Postgres on host loopback ($SPIRE_DB_ADDR), its data and password kept
+  # under /opt/spire across runs, as the server's own data is.
+  install -d -m 0700 /opt/spire/db
+  [ -s /opt/spire/db.pw ] || (umask 077; "$PY" -c 'import secrets; print(secrets.token_hex(16))' > /opt/spire/db.pw)
+  SPIRE_DB_PASSWORD="$(cat /opt/spire/db.pw)"; export SPIRE_DB_PASSWORD
+  docker rm -f spire-db >/dev/null 2>&1 || true
+  docker run -d --name spire-db --restart unless-stopped --network host -e "POSTGRES_PASSWORD=$SPIRE_DB_PASSWORD" -e POSTGRES_DB=spire \
+    -v /opt/spire/db:/var/lib/postgresql/data "$SPIRE_DB_IMAGE" -c listen_addresses=127.0.0.1 -c "port=${SPIRE_DB_ADDR##*:}" >/dev/null
+  for _ in $(seq 1 60); do docker exec spire-db pg_isready -U postgres -d spire -h 127.0.0.1 -p "${SPIRE_DB_ADDR##*:}" >/dev/null 2>&1 && break; sleep 1; done
+  # On the host network the server listens on the host port roles/spire publishes the
+  # bundle endpoint on (spire_federation_bundle_host_port, 8444), which the edge's
+  # inbound forward reaches.
+  SPIRE_DB_ADDR="$SPIRE_DB_ADDR" "$PY" /opt/goat/ops/federation-e2e/render-spire.py /opt/goat/ops/ansible/roles/spire/templates/server.conf.j2 \
+    "$(td "$us")" /opt/spire/config/server.conf "$core" 8444
   docker rm -f spire-server >/dev/null 2>&1 || true
-  docker run -d --name spire-server --restart unless-stopped --network host \
+  docker run -d --name spire-server --restart unless-stopped --network host -e SPIRE_DB_PASSWORD \
     -v /opt/spire/config:/opt/spire/config:ro -v /opt/spire/data:/opt/spire/data \
-    "$FED_SPIRE_IMAGE" -config /opt/spire/config/server.conf >/dev/null
+    "$FED_SPIRE_IMAGE" -config /opt/spire/config/server.conf -expandEnv >/dev/null
   for _ in $(seq 1 30); do
     if docker exec spire-server /opt/spire/bin/spire-server healthcheck >/dev/null 2>&1; then echo "core ok: zenohd on $core:7447, REST on 127.0.0.1:8000, spire-server healthy"; exit 0; fi
     sleep 2
@@ -288,18 +349,26 @@ collect)
   ;;
 
 reset)
-  systemctl stop fed-live-responder goat-peering-bundle-in.socket goat-peering-bundle-out.socket \
-    goat-peering-bundle-in.service goat-peering-bundle-out.service 'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
-  systemctl disable goat-peering-bundle-in.socket goat-peering-bundle-out.socket 'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
-  ids="$( { docker ps -aq --filter name=goat-zenoh --filter name=spire-server --filter name=fed-probe-; docker ps -aq --filter label=org.goat.component=zenoh-core; } 2>/dev/null | sort -u || true)"
+  # The bundle units carry the partner's name (goat-peering-bundle-in-<partner>.socket):
+  # every one is matched, loaded or with its unit file already gone.
+  systemctl stop fed-live-responder fed-live-core-addr.service 'goat-peering-bundle-*' \
+    'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
+  # disable takes no glob: the bundle units are disabled by the names systemd lists,
+  # and the .wants links of any whose unit file is already gone are removed below.
+  # list-unit-files exits 1 when nothing matches (a clean host): that is no units, not a failure.
+  bundles="$(systemctl list-unit-files --no-legend 'goat-peering-bundle-*' 2>/dev/null | awk '{print $1}' || true)"
+  systemctl disable fed-live-core-addr.service $bundles 'goat-peering-wg@wg-fed0.service' >/dev/null 2>&1 || true # oss-allow: systemd unit instance, not a mailbox
+  ids="$( { docker ps -aq --filter name=goat-zenoh --filter name=spire-server --filter name=spire-db --filter name=fed-probe- --filter name=goat-fed-republisher; docker ps -aq --filter label=org.goat.component=zenoh-core; } 2>/dev/null | sort -u || true)"
   [ -z "$ids" ] || docker rm -f $ids >/dev/null
   for c in /opt/goat-zenoh-edge-*; do [ -d "$c" ] && (cd "$c" && docker compose down -v >/dev/null 2>&1 || true); done
   ip link del wg-fed0 >/dev/null 2>&1 || true
+  ip link del fed-core0 >/dev/null 2>&1 || true
   for t in $(nft list tables 2>/dev/null | awk '/goat_peering/{print $3}'); do nft delete table inet "$t"; done
   rm -rf /var/lib/goat-federation /etc/goat-core /opt/spire /etc/goat-zenoh-edge-* /opt/goat-zenoh-edge-* \
     /etc/goat-peering-wg /etc/fed-probe-* /root/.goat /opt/goat /srv/goat.git "$K" \
-    /etc/systemd/system/goat-peering-bundle-* /var/log/goat-peering-wg-*
-  systemctl daemon-reload
+    /etc/systemd/system/goat-peering-bundle-* /etc/systemd/system/*.wants/goat-peering-bundle-* \
+    /var/log/goat-peering-wg-* /etc/systemd/system/fed-live-core-addr.service
+  systemctl daemon-reload; systemctl reset-failed >/dev/null 2>&1 || true
   echo "reset ok"
   ;;
 

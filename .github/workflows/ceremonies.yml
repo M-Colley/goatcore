@@ -1,0 +1,110 @@
+name: ceremonies
+
+# The documented ceremonies, run as scripts against software tokens (ADR 1320).
+# runbooks: each ops/ceremonies/*.sh is shown verbatim in its runbook
+#   (ops/ci/check-ceremony-runbooks.py).
+# run: builds the ceremony image (ops/ceremonies/image/Dockerfile: SoftHSM2,
+#   swtpm, tpm2-tools, Go; its build proves both tokens work), builds ca-init,
+#   cert-sign and age-keygen from this tree inside it, and runs each ceremony.
+#   A pull request that renames or removes a flag a ceremony uses fails here.
+# Every night on main, and on a pull request that changes what a ceremony runs.
+# Not a required check. A red night opens one issue, or comments on the one
+# already open; a green night closes it.
+
+on:
+  schedule:
+    - cron: '23 2 * * *'
+  pull_request:
+    paths:
+      - 'ops/ceremonies/**'
+      - 'ops/enrollment/**'
+      - 'docs/design/internal-tls-ca.md'
+      - 'ops/ci/check-ceremony-runbooks.py'
+      - 'ops/ci/test_check_ceremony_runbooks.py'
+      - '.github/workflows/ceremonies.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  runbooks:
+    name: each ceremony is shown verbatim in its runbook
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: tests of the check
+        run: python3 ops/ci/test_check_ceremony_runbooks.py
+      - name: check
+        run: python3 ops/ci/check-ceremony-runbooks.py
+
+  run:
+    name: run each ceremony against software tokens
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: build the ceremony image (its build runs the token smoke test)
+        run: docker build --progress=plain -t goat-ceremony-tokens:ci ops/ceremonies/image
+      - name: run the ceremonies
+        run: |
+          docker run --rm -v "$GITHUB_WORKSPACE:/src:ro" -e GOFLAGS=-buildvcs=false \
+            goat-ceremony-tokens:ci bash -euo pipefail -c '
+              cd /src/ops/enrollment
+              GOFIPS140=v1.0.0-c2097c7c go build -o /opt/ceremony-bin/ ./cmd/ca-init ./cmd/cert-sign filippo.io/age/cmd/age-keygen
+              export PATH="/opt/ceremony-bin:$PATH"
+              for ceremony in /src/ops/ceremonies/*.sh; do
+                echo "::group::$ceremony"
+                bash "$ceremony" "$(mktemp -d)"
+                echo "::endgroup::"
+              done'
+
+  report:
+    needs: [runbooks, run]
+    if: always() && github.event_name == 'schedule'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RUNBOOKS: ${{ needs.runbooks.result }}
+      RUN: ${{ needs.run.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TITLE: 'Nightly ceremony run is red on main'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: CODEOWNERS
+      - name: open, update or close the issue
+        run: |
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ "$RUNBOOKS" = success ] && [ "$RUN" = success ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "Green again: $RUN_URL"
+            exit 0
+          fi
+          # The last CODEOWNERS line whose pattern is * or a leading directory of the CA commands.
+          owners=$(awk -v f=ops/enrollment/cmd/ca-init/main.go '
+            !/^#/ && NF > 1 { p = $1; sub(/^\//, "", p)
+              if (p == "*" || index(f, p) == 1) { $1 = ""; o = $0 } }
+            END { sub(/^ +/, "", o); print o }' CODEOWNERS)
+          body="The nightly ceremony run on main: runbooks $RUNBOOKS, run $RUN: $RUN_URL
+          The ceremonies are ops/ceremonies/*.sh; ADR 1320 and docs/design/internal-tls-ca.md section 7.6 say what each checks.
+          Owners: ${owners:-none in CODEOWNERS}"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi

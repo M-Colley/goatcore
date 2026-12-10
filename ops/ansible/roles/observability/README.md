@@ -24,6 +24,15 @@ Required at play invocation time (from env / 1Password):
 | `postgres_superuser_password` | needed to bootstrap the `monitoring` PG role |
 | `postgres_exporter_password` | password granted to the `monitoring` role |
 
+Defaults (overridable):
+
+| Var | Default | Meaning |
+|---|---|---|
+| `postgres_exporter_db_tls` | `false` | true: postgres-exporter connects to postgres-a with `sslmode=verify-full` and the `monitoring` SPIFFE certificate (`POSTGRES_EXPORTER_DB_SSL` in `.env`), which `postgres-exporter-spiffe-helper` (profile `postgres-exporter-tls`) writes into `/opt/docker-data/postgres-exporter-svid`; false removes the helper, its config and the files. Must be a boolean. `ops/ansible/obs.yml` reads the same switch for the goat-obs exporter (design row 5 of `docs/design/validated-encryption-every-hop.md`) |
+| `postgres_exporter_uid` | `65534` | the exporter image's user, which owns the SVID directory and runs the helper |
+| `postgres_exporter_spire_socket_dir` | `/run/spire/sockets` | the SPIRE agent's socket directory; the switch is refused when `agent.sock` is not there |
+| `mgmt_postgres_exporter_spiffe_helper_memory`, `mgmt_postgres_exporter_spiffe_helper_memory_reservation` | unset (`64M`, `16M`) | the helper's memory limit and reservation, written to `.env` by `mgmt-host.yml` |
+
 ## Idempotency
 
 - PG role creation uses `CREATE ROLE IF NOT EXISTS`.

@@ -40,6 +40,7 @@ ALLOW=(
   ops/wave3/soak-gen/main.go                       # Spock soak load generator, scratch store
   ops/postgres/spock/tests/partition-harness/scenarios/netbird-c5-policy-regenerate-no-duplicates.sh  # ADR 1165 partition harness: scratch two-node store in CI
   ops/wave-33/tier-4b/inchworm.sh                  # Block 33B throwaway load-test env, torn down after its verdict
+  ops/netbird-loadtest/stack/seed-policy.sh        # NetBird load test: scratch store of stack/compose.yml, deleted at the end of each run
 )
 
 run() {

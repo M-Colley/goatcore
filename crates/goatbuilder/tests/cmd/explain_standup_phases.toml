@@ -2,7 +2,7 @@
 bin.name = "goatbuilder"
 args = ["explain", "standup"]
 stdout = """
-standup: 20 phases. goatbuilder explain standup <phase> answers for one, by number or id.
+standup: 22 phases. goatbuilder explain standup <phase> answers for one, by number or id.
 
   1  preflight                                       GATE               gates: config, inputs, declared ACL, env-door, hosts
   2  baseline                                        A                  host baseline + LUKS
@@ -22,6 +22,8 @@ standup: 20 phases. goatbuilder explain standup <phase> answers for one, by numb
      join-observability-leg-host-before-phase-12     A ∥                join observability leg `host` before phase 12
      join-observability-leg-stack-before-phase-13    A ∥                join observability leg `stack` before phase 13
      join-the-image-pull-before-phase-5              A ∥                join the image pull before phase 5
+     join-the-relay-renewal-proof-before-phase-13    A ∥                join the relay's renewal proof before phase 13
      observability-leg-host                          A ∥                observability leg `host`: the obs host's baseline, LUKS and Forgejo
      observability-leg-stack                         A ∥                observability leg `stack`: Prometheus, Alertmanager, Grafana
+     relay-renewal-proof                             A ∥                the relay's renewal proof, in the background from phase 7 to phase 13
 """

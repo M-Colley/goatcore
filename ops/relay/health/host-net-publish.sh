@@ -344,8 +344,9 @@ if [ "$rxbps" != null ]; then
   echo "$now $rxbps $txbps ${loss:-0} ${rtt_avg:-0} ${tun_errs:-0} ${peers_conn:-0} ${sig_msgs:-0} ${sig_notfound:-0}" >> "$hfile"
   tail -n "$HIST_KEEP" "$hfile" > "${hfile}.tmp" 2>/dev/null && mv "${hfile}.tmp" "$hfile"
 fi
-hist=$(awk 'BEGIN{printf "["} {printf "%s[%s,%s,%s,%s,%s,%s,%s,%s,%s]",(NR>1?",":""),$1,$2,$3,$4,$5,$6,$7,$8,$9} END{printf "]"}' "$hfile" 2>/dev/null)
-[ -z "$hist" ] && hist="[]"
+# No ring yet (first run, or no rate): awk would print only its BEGIN "[".
+hist="[]"
+[ -s "$hfile" ] && hist=$(awk 'BEGIN{printf "["} {printf "%s[%s,%s,%s,%s,%s,%s,%s,%s,%s]",(NR>1?",":""),$1,$2,$3,$4,$5,$6,$7,$8,$9} END{printf "]"}' "$hfile")
 
 # Last measured CAPACITY (capacity-probe.sh writes this hourly + on-demand). It
 # is a speed-test result — what the link CAN do — distinct from the iface rate

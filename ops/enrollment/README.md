@@ -29,9 +29,12 @@ No mesh dependencies. Tests use in-memory keypairs and `t.TempDir()` scratch.
 ## Dev CA quickstart
 
 ```
-# Pick (or create) an age X25519 identity to encrypt the CA private key,
-# plus a second recipient (the break-glass key). ca-init refuses fewer than
-# two recipients: a CA key encrypted to one identity is lost with it.
+# Pick (or create) an age identity to encrypt the CA private key, plus a
+# second recipient (the break-glass key). ca-init refuses fewer than two
+# recipients: a CA key encrypted to one identity is lost with it.
+# age-keygen 1.4 makes a post-quantum key (age1pq1...), and -pq=false a
+# classic X25519 one (age1...). ca-init takes either kind, but every
+# recipient of one CA key must be the same kind.
 age-keygen -o ~/.config/age/dev-ca.key
 RECIPIENT=$(grep '# public key:' ~/.config/age/dev-ca.key | cut -d: -f2 | tr -d ' ')
 BREAK_GLASS=<break-glass-age-public-key>

@@ -32,8 +32,8 @@
       "enum": ["measured", "built", "designed", "not built", "not supported", "unknown"]
     },
     "unlock": {
-      "description": "How the encrypted disk opens at boot. tpm2: Clevis bound to the TPM in the initramfs. tang: Clevis bound to a Tang server on the network. yubikey-hmac: a YubiKey challenge-response. usb-key: a key file on removable media. console-passphrase: typed at the console. ssh-passphrase: typed over SSH into the initramfs (dropbear). cloud-kms: the cloud provider's key service opens the volume. phone-unlock: the phone's own lock screen.",
-      "enum": ["tpm2", "tang", "yubikey-hmac", "usb-key", "console-passphrase", "ssh-passphrase", "cloud-kms", "phone-unlock", "unknown"]
+      "description": "How the encrypted disk opens at boot. tpm2: Clevis bound to the TPM in the initramfs. tang: Clevis bound to a Tang server on the network. yubikey-hmac: a YubiKey challenge-response. fido2: a FIDO2 key (a YubiKey 5) enrolled by systemd-cryptenroll, opened by systemd-cryptsetup in a dracut initramfs. usb-key: a key file on removable media. console-passphrase: typed at the console. ssh-passphrase: typed over SSH into the initramfs (dropbear). cloud-kms: the cloud provider's key service opens the volume. phone-unlock: the phone's own lock screen.",
+      "enum": ["tpm2", "tang", "yubikey-hmac", "fido2", "usb-key", "console-passphrase", "ssh-passphrase", "cloud-kms", "phone-unlock", "unknown"]
     },
     "model": {
       "type": "object",
@@ -58,14 +58,18 @@
               "additionalProperties": {"$ref": "#/definitions/state"}
             },
             "golden_image": {
-              "description": "The image the model's builder writes, pinned: goatbuilder image <model> holds the file to this SHA-256, taken from the distribution's signed checksums for the release.",
+              "description": "The image the model's builder writes, pinned for each Ubuntu release it builds: goatbuilder image <model> --ubuntu <release> holds the file to this SHA-256, taken from the distribution's signed checksums for the release.",
               "type": "object",
-              "additionalProperties": false,
-              "required": ["file", "sha256", "url"],
-              "properties": {
-                "file": {"type": "string", "pattern": "^[A-Za-z0-9._+-]+$"},
-                "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
-                "url": {"type": "string", "pattern": "^https://[^\\s]+/$"}
+              "propertyNames": {"pattern": "^[0-9]{2}\\.[0-9]{2}$"},
+              "additionalProperties": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["file", "sha256", "url"],
+                "properties": {
+                  "file": {"type": "string", "pattern": "^[A-Za-z0-9._+-]+$"},
+                  "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+                  "url": {"type": "string", "pattern": "^https://[^\\s]+/$"}
+                }
               }
             }
           }

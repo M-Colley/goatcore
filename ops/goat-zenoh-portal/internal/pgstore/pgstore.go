@@ -64,20 +64,36 @@ type Migration struct {
 	SQL     string
 }
 
-// migrationLockKey serializes concurrent Migrate calls (two portal processes
+// MigrationLockKey serializes concurrent Migrate calls (two portal processes
 // starting at once) on one database. Arbitrary but fixed.
-const migrationLockKey int64 = 0x676f61745f6d6967 // "goat_mig"
+const MigrationLockKey int64 = 0x676f61745f6d6967 // "goat_mig"
 
 // Migrate applies every migration whose version is not yet recorded in
 // schema_migrations, in ascending order, each in its own transaction under a
 // transaction-scoped advisory lock. Idempotent: a second call applies nothing.
+//
+// A database whose schema_migrations table already exists is not asked to
+// create it, so a role without CREATE can run Migrate on a schema the
+// installer has brought up to date: it then reads the versions and changes
+// nothing.
 func Migrate(ctx context.Context, db *sqlx.DB, migrations []Migration) error {
+	var have bool
+	if err := db.GetContext(ctx, &have, `SELECT to_regclass('schema_migrations') IS NOT NULL`); err != nil {
+		return fmt.Errorf("look for schema_migrations: %w", err)
+	}
+	if have {
+		return applyAll(ctx, db, migrations)
+	}
 	if _, err := db.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_migrations (
 		version    INTEGER PRIMARY KEY,
 		applied_at BIGINT NOT NULL
 	)`); err != nil {
 		return fmt.Errorf("create schema_migrations: %w", err)
 	}
+	return applyAll(ctx, db, migrations)
+}
+
+func applyAll(ctx context.Context, db *sqlx.DB, migrations []Migration) error {
 	last := 0
 	for _, m := range migrations {
 		if m.Version <= last {
@@ -97,7 +113,7 @@ func applyOne(ctx context.Context, db *sqlx.DB, m Migration) error {
 		return err
 	}
 	defer func() { _ = tx.Rollback() }() //nolint:errcheck // no-op after Commit
-	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, migrationLockKey); err != nil {
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1)`, MigrationLockKey); err != nil {
 		return fmt.Errorf("lock: %w", err)
 	}
 	var applied bool

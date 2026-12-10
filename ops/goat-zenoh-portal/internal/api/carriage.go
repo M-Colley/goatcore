@@ -108,9 +108,14 @@ func (s *Server) carriageOrgResolver() (carriageOrgs, error) {
 // writeCarriageError maps registry carriage refusals to stable codes. The goat
 // CLI's error catalog keys on these codes.
 func writeCarriageError(w http.ResponseWriter, err error) {
+	if writeNotOwnerSite(w, err) {
+		return
+	}
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
 		writeError(w, http.StatusNotFound, "not_found", err.Error())
+	case errors.Is(err, registry.ErrNotOwnerSite):
+		writeError(w, http.StatusConflict, "not_owner_site", err.Error())
 	case errors.Is(err, registry.ErrCarriageNoUntil):
 		writeError(w, http.StatusBadRequest, "carriage_until_required", err.Error())
 	case errors.Is(err, registry.ErrCarriageTooLong):
@@ -129,6 +134,8 @@ func writeCarriageError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "carriage_already_reactivated", err.Error())
 	case errors.Is(err, registry.ErrCarriageNotActive):
 		writeError(w, http.StatusConflict, "carriage_rule_archived", err.Error())
+	case errors.Is(err, registry.ErrNotOwnerSite):
+		writeError(w, http.StatusConflict, "not_owner_site", err.Error())
 	case errors.Is(err, registry.ErrCarriageNotProposed):
 		writeError(w, http.StatusConflict, "carriage_not_proposed", err.Error())
 	case errors.Is(err, registry.ErrCarriagePodExists):
@@ -1128,6 +1135,10 @@ func (s *Server) loadLocalForDecision(w http.ResponseWriter, r *http.Request) (*
 	}
 	if !s.mayGovernOrg(r, pod.Org) {
 		carriageForbidden(w, "only an org lead of the pod's org ("+pod.Org+") may ratify or lapse its local rules")
+		return nil, nil, false
+	}
+	if err := s.reg.RequireLocalRuleOwner(r.Context(), lr.ID); err != nil {
+		writeCarriageError(w, err)
 		return nil, nil, false
 	}
 	if lr.State != registry.LocalPending {

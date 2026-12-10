@@ -1,0 +1,27 @@
+---
+# mesh-post-quantum.example.yml — NetBird's hybrid ML-KEM pre-shared key on a
+# goatnet's mesh (ADR 1303, docs/design/netbird-upgrade-and-mlkem.md).
+#
+# COPY these settings into the group_vars every host of the goatnet reads: every
+# node that enrolls peers must carry the same values. Both default to false in
+# group_vars/all.yml, and both need NetBird clients of v0.85.0 or later.
+#
+# Every enrollment surface reads them: `netbird up` in mesh-enroll-host.yml, the
+# operator onboarding bundle, the onboard-runner's goat profile and goat-get's
+# goatnet facts (`netbird_pq_mlkem`), and the enrollment bundle's
+# `--inner-mesh-enable-pq-mlkem` / `--inner-mesh-pq-mlkem-strict`.
+
+# Permissive: new peers run `netbird up --enable-pq-mlkem`. A pair whose other
+# end lacks the key stays on X25519 with no error, so permissive claims nothing;
+# it is the transition state while clients are upgraded.
+pq_mlkem_enabled: true
+
+# Strict: new peers also get `--pq-mlkem-strict`, and a peer passes traffic to
+# another only once their derived key is in place. Implies pq_mlkem_enabled. A
+# goatnet claims post-quantum protection only in strict mode with the per-peer
+# probe passing (ADR 1303 decisions 4 and 5). Rollback lowers this first.
+pq_mlkem_strict: false
+
+# ML-KEM replaces Rosenpass: the two are never on together, and
+# mesh-enroll-host.yml refuses a goatnet that sets both.
+rosenpass_enabled: false

@@ -24,10 +24,23 @@ const READ: &str = concat!(
 /// The facts one machine printed, or why there are none.
 fn read(repo: &Path, inv: &[String], node: &str) -> Result<String, String> {
     let mut args = inv.to_vec();
-    args.extend([node.to_string(), "-m".into(), "shell".into(), "-a".into(), READ.into()]);
-    let out = push::ansible_cmd(repo, "ansible", &args).output().map_err(|e| format!("could not start ansible: {e}"))?;
+    args.extend([
+        node.to_string(),
+        "-m".into(),
+        "shell".into(),
+        "-a".into(),
+        READ.into(),
+    ]);
+    let out = push::ansible_cmd(repo, "ansible", &args)
+        .output()
+        .map_err(|e| format!("could not start ansible: {e}"))?;
     let text = String::from_utf8_lossy(&out.stdout).to_string();
-    let first = text.lines().find(|l| !l.trim().is_empty()).unwrap_or("ansible answered nothing").trim().to_string();
+    let first = text
+        .lines()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("ansible answered nothing")
+        .trim()
+        .to_string();
     if !first.contains("| CHANGED") && !first.contains("| SUCCESS") {
         return Err(first.chars().take(160).collect());
     }
@@ -44,7 +57,13 @@ fn periodic(dump: &str, key: &str) -> Option<String> {
 /// Judge a machine's facts: what is off, or None when every one holds.
 /// `Err` when a fact was not read.
 pub(crate) fn judge(facts: &str) -> Result<Vec<String>, String> {
-    let line = |what: &str| facts.lines().map(str::trim).find_map(|l| l.strip_prefix(&format!("GBAU {what}")).map(str::trim).map(String::from));
+    let line = |what: &str| {
+        facts.lines().map(str::trim).find_map(|l| {
+            l.strip_prefix(&format!("GBAU {what}"))
+                .map(str::trim)
+                .map(String::from)
+        })
+    };
     let mut off = Vec::new();
     match line("pkg") {
         None => return Err("the unattended-upgrades package's state was not read".into()),
@@ -59,15 +78,33 @@ pub(crate) fn judge(facts: &str) -> Result<Vec<String>, String> {
             None => off.push(format!("APT::Periodic::{key} is not set")),
         }
     }
-    for (unit, want_active) in [("unattended-upgrades.service", false), ("apt-daily.timer", true), ("apt-daily-upgrade.timer", true)] {
+    for (unit, want_active) in [
+        ("unattended-upgrades.service", false),
+        ("apt-daily.timer", true),
+        ("apt-daily-upgrade.timer", true),
+    ] {
         let got = line(&format!("unit {unit}")).ok_or_else(|| format!("{unit} was not read"))?;
         let mut w = got.split_whitespace();
         let enabled = w.next().unwrap_or("");
         let active = w.next().unwrap_or("");
         if enabled != "enabled" {
-            off.push(format!("{unit} is {}", if enabled.is_empty() { "not found" } else { enabled }));
+            off.push(format!(
+                "{unit} is {}",
+                if enabled.is_empty() {
+                    "not found"
+                } else {
+                    enabled
+                }
+            ));
         } else if want_active && active != "active" {
-            off.push(format!("{unit} is enabled but {}", if active.is_empty() { "not running" } else { active }));
+            off.push(format!(
+                "{unit} is enabled but {}",
+                if active.is_empty() {
+                    "not running"
+                } else {
+                    active
+                }
+            ));
         }
     }
     Ok(off)
@@ -98,23 +135,58 @@ mod tests {
     #[test]
     fn each_part_turned_off_on_its_own_is_named() {
         for (from, to, says) in [
-            ("install ok installed", "deinstall ok config-files", "package is not installed"),
-            ("Unattended-Upgrade \"1\"", "Unattended-Upgrade \"0\"", "APT::Periodic::Unattended-Upgrade is \"0\""),
-            ("APT::Periodic::Update-Package-Lists \"1\"; ", "", "APT::Periodic::Update-Package-Lists is not set"),
-            ("unattended-upgrades.service enabled active", "unattended-upgrades.service masked inactive", "unattended-upgrades.service is masked"),
-            ("apt-daily.timer enabled active", "apt-daily.timer disabled inactive", "apt-daily.timer is disabled"),
-            ("apt-daily-upgrade.timer enabled active", "apt-daily-upgrade.timer enabled inactive", "apt-daily-upgrade.timer is enabled but inactive"),
-            ("apt-daily.timer enabled active", "apt-daily.timer  ", "apt-daily.timer is not found"),
+            (
+                "install ok installed",
+                "deinstall ok config-files",
+                "package is not installed",
+            ),
+            (
+                "Unattended-Upgrade \"1\"",
+                "Unattended-Upgrade \"0\"",
+                "APT::Periodic::Unattended-Upgrade is \"0\"",
+            ),
+            (
+                "APT::Periodic::Update-Package-Lists \"1\"; ",
+                "",
+                "APT::Periodic::Update-Package-Lists is not set",
+            ),
+            (
+                "unattended-upgrades.service enabled active",
+                "unattended-upgrades.service masked inactive",
+                "unattended-upgrades.service is masked",
+            ),
+            (
+                "apt-daily.timer enabled active",
+                "apt-daily.timer disabled inactive",
+                "apt-daily.timer is disabled",
+            ),
+            (
+                "apt-daily-upgrade.timer enabled active",
+                "apt-daily-upgrade.timer enabled inactive",
+                "apt-daily-upgrade.timer is enabled but inactive",
+            ),
+            (
+                "apt-daily.timer enabled active",
+                "apt-daily.timer  ",
+                "apt-daily.timer is not found",
+            ),
         ] {
             let off = judge(&GOOD.replace(from, to)).unwrap();
-            assert!(off.len() == 1 && off[0].contains(says), "{from} -> {to}: {off:?}");
+            assert!(
+                off.len() == 1 && off[0].contains(says),
+                "{from} -> {to}: {off:?}"
+            );
         }
     }
 
     #[test]
     fn a_fact_that_was_not_read_is_unknown_and_never_a_pass() {
         for gone in ["GBAU pkg", "GBAU periodic", "GBAU unit apt-daily.timer"] {
-            let facts: String = GOOD.lines().filter(|l| !l.starts_with(gone)).map(|l| format!("{l}\n")).collect();
+            let facts: String = GOOD
+                .lines()
+                .filter(|l| !l.starts_with(gone))
+                .map(|l| format!("{l}\n"))
+                .collect();
             assert!(judge(&facts).is_err(), "{gone}");
         }
     }

@@ -1,0 +1,75 @@
+name: rpi-dracut-tang-nightly
+
+# The Pi 26.04 Tang initramfs check (ops/ci/test-rpi-dracut-tang-linux.sh) on main,
+# every night. ci.yml runs it on a pull request that changes the Pi steps, and the
+# merge queue does not run it (ci.yml, job rpi-dracut-tang), so this run finds a
+# break that reached main through the queue's combination of entries, or from the
+# Ubuntu archive moving under an unchanged tree. A red run opens one issue for the
+# code owners of ops/rpi-base-image/dracut/, or comments on the one already open;
+# a green run closes it.
+
+on:
+  schedule:
+    - cron: '41 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  initramfs:
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/apt-failover
+      - name: Pi 26.04 Tang step builds a dracut initramfs that holds the unlock
+        timeout-minutes: 20
+        run: bash ops/ci/test-rpi-dracut-tang-linux.sh
+
+  report:
+    needs: initramfs
+    if: always() && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      issues: write
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      RESULT: ${{ needs.initramfs.result }}
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+      TITLE: 'Nightly Pi 26.04 Tang initramfs check is red on main'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: CODEOWNERS
+      - name: open, update or close the issue
+        run: |
+          open=$(gh issue list --state open --search "\"$TITLE\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$TITLE\")][0].number // empty")
+          if [ "$RESULT" = success ]; then
+            [ -z "$open" ] || gh issue close "$open" --comment "Green again: $RUN_URL"
+            exit 0
+          fi
+          # The last CODEOWNERS line whose pattern is * or a leading directory of the step.
+          owners=$(awk -v f=ops/rpi-base-image/dracut/04-bind-tang.sh '
+            !/^#/ && NF > 1 { p = $1; sub(/^\//, "", p)
+              if (p == "*" || index(f, p) == 1) { $1 = ""; o = $0 } }
+            END { sub(/^ +/, "", o); print o }' CODEOWNERS)
+          body="ops/ci/test-rpi-dracut-tang-linux.sh ended $RESULT on main: $RUN_URL
+          The merge queue does not run this check (ci.yml, job rpi-dracut-tang); a pull request that changes ops/rpi-base-image/ runs it.
+          Owners: ${owners:-none in CODEOWNERS}"
+          if [ -n "$open" ]; then
+            gh issue comment "$open" --body "$body"
+          else
+            gh issue create --title "$TITLE" --body "$body"
+          fi

@@ -403,6 +403,16 @@
         - external_service_state == 'present'
         - ext.client is defined
 
+    # Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+    # only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+    # before any write to Hydra.
+    - name: "external-service | only at the hub (GB-562, GB-563, GB-564)"
+      ansible.builtin.include_tasks: roles/ory/tasks/hub-only.yml
+      vars:
+        ory_hub_only_tool: external-service
+      when:
+        - ext.client is defined or external_service_state == 'absent'
+
     - name: Hydra admin is reachable on loopback
       ansible.builtin.uri:
         url: "{{ hydra_admin }}/health/ready"
@@ -685,9 +695,24 @@
         oauth2_proxy_surface_name: "ext-{{ ext.name }}"
         oauth2_proxy_surface_hostname: "{{ admit_door_hostname }}"
         oauth2_proxy_surface_upstream_host: "door-admit-{{ ext.name }}"
-        oauth2_proxy_surface_upstream_port: "8080"
+        # door_admit_mtls (goatnet, default off) moves both ends together: the
+        # check's mutual-TLS listener on 8443 admits only this door's SPIFFE ID,
+        # spiffe://<trust domain>/oauth2-proxy-ext-<name>, and this door accepts
+        # only spiffe://<trust domain>/door-admit-<name>.
+        oauth2_proxy_surface_upstream_port: "{{ '8443' if door_admit_mtls | default(false) | bool else '8080' }}"
+        oauth2_proxy_surface_upstream_mtls: "{{ door_admit_mtls | default(false) | bool }}"
+        oauth2_proxy_surface_upstream_spiffe_id: "door-admit-{{ ext.name }}"
+        # admit_door_listener_mtls (goatnet, default off): the door also serves
+        # 4443 to Traefik over mutual TLS, admitting only spiffe://<trust
+        # domain>/traefik; Traefik's route moves there with the same switch
+        # (traefik-acme/mgmt-dynamic.yml.j2, _backend_mtls_rows).
+        oauth2_proxy_surface_listener_mtls: "{{ admit_door_listener_mtls | default(false) | bool }}"
+        # door-admit decides from the claims of the ID token this door passes,
+        # so the session keeps the token: oauth2-proxy refuses to start with a
+        # minimal session cookie and the Authorization header together
+        # (tests/admit-door-signin starts the image on the rendered env file).
         oauth2_proxy_surface_pass_id_token: true
-        oauth2_proxy_surface_session_cookie_minimal: true
+        oauth2_proxy_surface_session_cookie_minimal: false
         oauth2_proxy_surface_client_secret: "{{ lookup('env', ext.door_secrets.client_secret_env) }}"
         oauth2_proxy_surface_cookie_secret: "{{ lookup('env', ext.door_secrets.cookie_secret_env) }}"
       when: admit_door_on and external_service_state == 'present'
@@ -697,6 +722,24 @@
         project_src: "/opt/mgmt-host/oauth2-proxy-ext-{{ ext.name }}"
         state: absent
       failed_when: false
+      when: admit_door_on and external_service_state == 'absent'
+
+    - name: Remove the sign-in's SPIRE entry (absent)
+      ansible.builtin.include_tasks: "{{ playbook_dir }}/roles/spire/tasks/entry.yml"
+      vars:
+        spire_entry_spiffe_id: "oauth2-proxy-ext-{{ ext.name }}"
+        spire_entry_state: absent
+      when: >-
+        admit_door_on and external_service_state == 'absent'
+        and ((door_admit_mtls | default(false) | bool) or (admit_door_listener_mtls | default(false) | bool))
+
+    # Class 5 (island-mode-write-inventory.md K15): the door's OAuth2 client is
+    # deleted only at the hub, as the site's own record says
+    # (roles/ory/tasks/hub-only.yml), before the write to Hydra.
+    - name: "external-service admit door | only at the hub (GB-562, GB-563, GB-564)"
+      ansible.builtin.include_tasks: roles/ory/tasks/hub-only.yml
+      vars:
+        ory_hub_only_tool: external-service admit door
       when: admit_door_on and external_service_state == 'absent'
 
     - name: Delete the door's Hydra client (absent)

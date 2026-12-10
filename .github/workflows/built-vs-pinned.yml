@@ -1,0 +1,51 @@
+name: built-vs-pinned
+
+# Each image goatcore builds on main is pinned in ops/pins/fleet-pins.yaml soon
+# after (ops/ci/check-built-vs-pinned.py, docs/design/sbom-and-provenance.md).
+# Every hour it compares each pin with the newest attested build of its image on
+# main, writes the table to the job summary, and keeps one issue: open while a
+# newer build has gone unpinned for 24 hours (2 hours when a commit it carries
+# marks a security property), closed when none has. Report-only: it runs on no
+# pull request and fails only when it cannot read its inputs. Its tests run in
+# ci.yml's pytest over tests/ (tests/test_built_vs_pinned.py).
+
+on:
+  schedule:
+    - cron: '41 * * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}
+  cancel-in-progress: false
+
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # the image workflows' runs on main
+      actions: read
+      # whether a build's index digest is attested
+      attestations: read
+      # each image's sha-<short> tag and its digest
+      packages: read
+      # the one tracking issue
+      issues: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      # Full history: the commits between a pin and the newest build, and ancestry.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: PyYAML
+        run: python3 -c 'import yaml' 2>/dev/null || python3 -m pip install -q pyyaml
+
+      - name: Each pin against the newest attested build of its image
+        run: python3 ops/ci/check-built-vs-pinned.py --summary "$GITHUB_STEP_SUMMARY" --issue

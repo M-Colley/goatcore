@@ -57,7 +57,7 @@ PINS="$REPO/ops/pins/fleet-pins.yaml"
 die() { echo "deploy-component: $*" >&2; exit 1; }
 note() { printf '    %s\n' "$*"; }
 COMP=""; GOATNET=""; ONLY_GROUP=""; DRY=0; VERIFY_ONLY=0; OFFLINE=0; PREFLIGHT_ONLY=0
-SKIP_RUNG=0; SKIP_REASON=""; SKIP_ACK=""; RELEASE_MODE=""; NODE=""
+SKIP_RUNG=0; SKIP_REASON=""; SKIP_ACK=""; RELEASE_MODE=""; PLAY_MODE=""; NODE=""
 while [ $# -gt 0 ]; do
   case "$1" in
     --goatnet) GOATNET="$2"; shift 2 ;;
@@ -68,6 +68,7 @@ while [ $# -gt 0 ]; do
     --preflight) PREFLIGHT_ONLY=1; shift ;;
     --offline) OFFLINE=1; shift ;;
     --release-rollback|--release-list|--release-status) RELEASE_MODE="${1#--release-}"; shift ;;
+    --play-rollback|--play-list|--play-status) PLAY_MODE="${1#--play-}"; shift ;;
     --skip-rung) SKIP_RUNG=1; shift ;;
     --reason)  SKIP_REASON="$2"; shift 2 ;;
     --ack)     SKIP_ACK="$2"; shift 2 ;;
@@ -155,7 +156,7 @@ fi
 # avenue of `goatbuilder preflight`'s prep phase (ADR 1201; the CLI is the richer,
 # supported path that also measures readiness and validates the rollback fact).
 # Informational here: it never fails the deploy. `--preflight` prints it and stops.
-if [ -z "$RELEASE_MODE" ]; then
+if [ -z "$RELEASE_MODE" ] && [ -z "$PLAY_MODE" ]; then
   echo "prep — rollout preflight ($COMP):"
   "$PY" "$HERE/rollout-preflight.py" "$COMP" --repo "$REPO" 2>&1 | sed 's/^/    /' || true
 fi
@@ -166,24 +167,29 @@ fi
 # --- resolve component + goatnet facts from fleet-pins -------------------------
 J="$("$PY" - "$PINS" "$COMP" "$GOATNET" "$ONLY_GROUP" <<'PY'
 import sys, yaml, json
+# A refusal goes to stdout, which die() in the shell prints after "deploy-component: "
+# (sys.exit(<text>) would print it on stderr, unprefixed, and leave die() empty).
+def refuse(text):
+    print(text)
+    sys.exit(1)
 pins = yaml.safe_load(open(sys.argv[1])); comp = (pins.get("components") or {}).get(sys.argv[2])
-if not comp: sys.exit(f"unknown component {sys.argv[2]!r}")
+if not comp: refuse(f"unknown component {sys.argv[2]!r}")
 g = (pins.get("goatnets") or {}).get(sys.argv[3])
-if not g: sys.exit(f"unknown goatnet {sys.argv[3]!r}; known: {sorted(pins.get('goatnets') or {})}")
+if not g: refuse(f"unknown goatnet {sys.argv[3]!r}; known: {sorted(pins.get('goatnets') or {})}")
 deviations = comp.get("deviations") or {}
 absent = {k for k, v in deviations.items() if isinstance(v, dict) and v.get("absent")}
 declared = list(g.get("members") or [])
 # An opt-in component runs only on a goatnet whose row lists it under opt_in:
 # (resolve.py opted_out; push.rs declared).
 if comp.get("opt_in") is True and sys.argv[2] not in (g.get("opt_in") or []):
-    sys.exit(f"goatnet {sys.argv[3]!r} does not run component {sys.argv[2]!r}: it is opt-in, and the goatnet does not list it under opt_in:")
+    refuse(f"goatnet {json.dumps(sys.argv[3])} does not run component {json.dumps(sys.argv[2])}: it is opt-in, and the goatnet does not list it under opt_in:")  # push.rs words it so (GB-003)
 requested = sys.argv[4]
 if requested:
     if requested not in declared:
-        sys.exit(f"--group {requested!r} is not a member of goatnet {sys.argv[3]!r}")
+        refuse(f"--group {requested!r} is not a member of goatnet {sys.argv[3]!r}")
     effective = next((deviations[scope] for scope in (requested, sys.argv[3]) if scope in deviations), {})
     if isinstance(effective, dict) and effective.get("absent"):
-        sys.exit(f"--group {requested!r} does not run component {sys.argv[2]!r} (absent: true)")
+        refuse(f"--group {requested!r} does not run component {sys.argv[2]!r} (absent: true)")
     members, skipped = [requested], []
 else:
     members = [m for m in declared if m not in absent]
@@ -232,11 +238,18 @@ RELEASE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(1 if json.load(
 if [ -n "$RELEASE_MODE" ] && [ "$RELEASE" = 0 ]; then die "$COMP is not a release component; use rollback.sh"; fi
 # A rollback or a read of a release component deploys nothing: no ladder, no secrets.
 if [ -n "$RELEASE_MODE" ]; then VERIFY_ONLY=1; fi
+# A play-rolled component (fleet-pins rollback_via: play): its rollback runs its own play.
+if [ -n "$PLAY_MODE" ]; then
+  [ "$("$PY" -c 'import sys, yaml; c = ((yaml.safe_load(open(sys.argv[1])) or {}).get("components") or {}).get(sys.argv[2]) or {}; print(c.get("rollback_via") or "")' "$REPO/ops/pins/fleet-pins.yaml" "$COMP")" = play ] \
+    || die "$COMP does not declare rollback_via: play in ops/pins/fleet-pins.yaml; use rollback.sh"
+  VERIFY_ONLY=1
+fi
 # A component whose playbook is named after neither its ledger nor itself
 # declares it: zenoh-router is deployed by zenoh-deploy.yml, while its ledger is
 # <site>-zenoh and its key is zenoh-router, so neither convention finds it.
 SOURCE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(1 if json.load(sys.stdin)["source"] else 0)')"
 PLAY_WORD=""
+NO_PLAY=""; HOSTS_PLAY=""; TARGET_FLAG=""; GROUP_LIMIT=""; ROUTER_VARS=()
 # Ansible reads group_vars and host_vars beside the play or an inventory file: a play
 # kept elsewhere is run with one that names no host and is beside this checkout's own.
 PLAY_INV=""
@@ -267,8 +280,13 @@ else
   PLAY="$REPO/ops/ansible/${LEDGER}-deploy.yml"; [ -f "$PLAY" ] || PLAY="$REPO/ops/ansible/${COMP}-deploy.yml"
   # A release component with no play of its own runs the one that installs a release file.
   if [ "$RELEASE" = 1 ] && [ ! -f "$PLAY" ]; then PLAY="$REPO/ops/ansible/release-file-deploy.yml"; fi
-  [ -f "$PLAY" ] || die "no deploy playbook for $COMP (looked for ${LEDGER}-deploy.yml, ${COMP}-deploy.yml; declare deploy_playbook in fleet-pins.yaml if it is named otherwise)"
+  _no_play="no deploy playbook for $COMP (looked for ${LEDGER}-deploy.yml, ${COMP}-deploy.yml; declare deploy_playbook in fleet-pins.yaml if it is named otherwise)"
+  # A verify-only run reads the ledgers on the members and runs no play, so a
+  # component with no deploy play of its own (one a stand-up deploys, such as
+  # admit-audit) is read like any other, as goatbuilder verify reads it (#1793).
+  if [ ! -f "$PLAY" ] && [ "$VERIFY_ONLY" = 1 ]; then NO_PLAY="$_no_play"; else [ -f "$PLAY" ] || die "$_no_play"; fi
 fi
+if [ -z "$NO_PLAY" ]; then
 [ -n "$PLAY_WORD" ] || PLAY_WORD="$(basename "$PLAY")"
 # The target mode is decided by the play that actually declares `hosts:`. A
 # fleet-standard <component>-deploy.yml may be an alias that only imports the
@@ -293,6 +311,16 @@ grep -qE '^[[:space:]]*hosts:' "$HOSTS_PLAY" || die "$(basename "$PLAY") resolve
 # under set -e the assignment would end the run silently with exit 1.
 HOSTS_VAR="$(grep -m1 -E '^[[:space:]]*hosts:[[:space:]]*"?\{\{[[:space:]]*[a-z_]+' "$HOSTS_PLAY" | sed -E 's/.*\{\{[[:space:]]*([a-z_]+).*/\1/' || true)"
 if [ -n "$HOSTS_VAR" ]; then TARGET_FLAG="-e ${HOSTS_VAR}="; else TARGET_FLAG="-l "; fi
+# A play targeted by -e also gets -l <group>: the same hosts, and the limit the
+# rehearsal gate in ansible-preflight.sh resolves the run's hosts with
+# (ops/release/rehearsal_gate.py), so it judges this group and not the inventory.
+if [ -n "$HOSTS_VAR" ]; then GROUP_LIMIT=1; fi
+# The data router's play asks for its first-render check, as goatbuilder deploy,
+# standup phase 9 and join-node do: the bootstrap goes on only where a render
+# without the portal's fragment takes access from no one
+# (tasks/zenoh-slot-fragment-first-render.yml).
+if [ "$(basename "$PLAY")" = zenoh-deploy.yml ]; then ROUTER_VARS=(-e zenoh_slot_fragment_bootstrap_if_unassigned=true); fi
+fi
 NAME="${GOATNET//_/-}"
 [ -n "$SKIPPED" ] && note "skipping (absent: true, topology not skew): $SKIPPED"
 
@@ -356,7 +384,7 @@ fi
 # run runs it too: it reads the checkout and the trunk, never a host.
 # A release rollback (VERIFY_ONLY=1, RELEASE_MODE=rollback) runs it too, before
 # its door and play; it is never a dry run here.
-if [ "$VERIFY_ONLY" = 0 ] || { [ "$RELEASE_MODE" = rollback ] && [ "$DRY" = 0 ]; }; then
+if [ "$VERIFY_ONLY" = 0 ] || { { [ "$RELEASE_MODE" = rollback ] || [ "$PLAY_MODE" = rollback ]; } && [ "$DRY" = 0 ]; }; then
   if [ "$OFFLINE" = 1 ]; then export GOAT_DEPLOY_OFFLINE=1; fi
   if [ "$DRY" = 1 ]; then
     if ! "$HERE/fresh-source.sh" --repo "$REPO" >/dev/null; then
@@ -452,13 +480,73 @@ if [ "$RELEASE" = 1 ] && [ -z "$RELEASE_MODE" ] && ! { [ "$DRY" = 1 ] && [ "$VER
   [ "$_release_refused" = 0 ] || dry_refuse release
 fi
 
+# --- the play after the component's own -----------------------------------------
+# id-admin-console's Traefik router is rendered only by the group's Traefik
+# play, from id_admin_console_enabled, so the console's play is followed by it on
+# the same group and hosts (id-admin-console-deploy.yml, step 4 of its
+# pre-flight): traefik-acme.yml where the group takes its certificate by ACME
+# (dashboard_cert_delivery_mode: acme), lan-traefik-routes.yml, the internal-CA
+# routes, elsewhere. goatbuilder names the same plays (push::then_play).
+THEN_ACME_PLAY="traefik-acme.yml"; THEN_LAN_PLAY="lan-traefik-routes.yml"
+THEN_ACME=""; THEN_LAN=""
+if [ "$COMP" = id-admin-console ] && [ "$VERIFY_ONLY" = 0 ]; then
+  # shellcheck disable=SC2086 # one argument per member group
+  _then="$("$PY" - "$REPO" $MEMBERS <<'PY'
+import glob, os, sys, yaml
+repo, members = sys.argv[1], sys.argv[2:]
+gv = os.path.join(repo, "ops/ansible/group_vars")
+on, off = [], []
+for g in members:
+    files = [os.path.join(gv, g + ".yml"), os.path.join(gv, g + ".yaml")]
+    files += sorted(f for f in glob.glob(os.path.join(gv, g, "*")) if f.endswith((".yml", ".yaml")))
+    found = None
+    for f in files:
+        try:
+            with open(f) as fh:
+                doc = yaml.safe_load(fh)
+        except (OSError, yaml.YAMLError):
+            continue
+        v = doc.get("dashboard_cert_delivery_mode") if isinstance(doc, dict) else None
+        if isinstance(v, str) and "{{" not in v:
+            found = v
+    (on if found == "acme" else off).append(g)
+print(" ".join(on))
+print(" ".join(off))
+PY
+)" || die "the member groups' dashboard_cert_delivery_mode could not be read from ops/ansible/group_vars"
+  THEN_ACME="$(printf '%s\n' "$_then" | sed -n 1p)"; THEN_LAN="$(printf '%s\n' "$_then" | sed -n 2p)"
+  if [ -n "$THEN_ACME" ] && [ ! -f "$REPO/ops/ansible/$THEN_ACME_PLAY" ]; then
+    die "$COMP's router is rendered by ops/ansible/$THEN_ACME_PLAY, which is not here"
+  fi
+  if [ -n "$THEN_LAN" ] && [ ! -f "$REPO/ops/ansible/$THEN_LAN_PLAY" ]; then
+    die "$COMP's router is rendered by ops/ansible/$THEN_LAN_PLAY, which is not here"
+  fi
+fi
+
 # --- secrets --------------------------------------------------------------------
 # The play templates this component's secrets out of the deployer's environment
 # (group_vars binds `<component>_…: lookup('env', NAME)`). A fresh clone has none,
 # and previously the first anyone heard of it was an assert on the host,
 # one variable per run. Derive the whole set now and refuse before any host is
 # touched, naming every variable and the one command that resolves them.
-SECRETS_REPORT="$(python3 "$HERE/deploy-secrets-needed.py" --repo "$REPO" --component "$COMP" --ledger "$LEDGER" --play "$HOSTS_PLAY" $MEMBERS 2>&1)" && SECRETS_RC=0 || SECRETS_RC=$?
+# A component read with no play templates nothing, so it needs no secret.
+if [ -n "$NO_PLAY" ]; then SECRETS_REPORT=""; SECRETS_RC=0
+else SECRETS_REPORT="$(python3 "$HERE/deploy-secrets-needed.py" --repo "$REPO" --component "$COMP" --ledger "$LEDGER" --play "$HOSTS_PLAY" $MEMBERS 2>&1)" && SECRETS_RC=0 || SECRETS_RC=$?
+fi
+# The play after the component's own templates its own secrets, named here with
+# the component's, before any host.
+for _then_pair in "$THEN_ACME_PLAY:$THEN_ACME" "$THEN_LAN_PLAY:$THEN_LAN"; do
+  _then_play="${_then_pair%%:*}"; _then_groups="${_then_pair#*:}"
+  if [ -n "$_then_groups" ] && [ "$SECRETS_RC" != 2 ]; then
+    # shellcheck disable=SC2086 # one argument per group
+    _then_report="$(python3 "$HERE/deploy-secrets-needed.py" --repo "$REPO" --component traefik --ledger traefik --play "$REPO/ops/ansible/$_then_play" $_then_groups 2>&1)" && _then_rc=0 || _then_rc=$?
+    if [ "$_then_rc" = 2 ]; then SECRETS_REPORT="$_then_report"; SECRETS_RC=2
+    else
+      SECRETS_REPORT="$(printf '%s\n%s\n' "$SECRETS_REPORT" "$_then_report" | awk 'NF && !seen[$0]++')"
+      [ "$_then_rc" = 0 ] || SECRETS_RC=1
+    fi
+  fi
+done
 if [ "$SECRETS_RC" = 1 ]; then
   MISSING="$(printf '%s\n' "$SECRETS_REPORT" | awk '$3=="MISSING"{print $2}' | tr '\n' ' ')"
   note "secrets: $COMP on $NAME templates $(printf '%s\n' "$SECRETS_REPORT" | grep -c .) variable(s) from your environment; NOT SET: $MISSING"
@@ -513,6 +601,50 @@ elif "$HERE/env-door.sh" "$NAME" --print >/dev/null 2>&1; then
   INV="-i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini"; TRANSPORT="door ($HERE/door-open.sh $NAME)"; TRANSPORT_KIND="door"
   if [ "$DRY" = 0 ]; then open_door || die "door to $NAME did not open (tried twice)"; fi
 fi
+# A typed group's machines are listed only in the inventory its target type's
+# `inventory:` names (network-jump: inventory/{site}-network-jump.ini), so every
+# transport also loads that file for each member group, when the checkout has it.
+# goatbuilder's transport does the same (crates/goatbuilder/src/push.rs).
+# shellcheck disable=SC2086 # one argument per member group
+TYPED_INV="$(python3 - "$REPO" $MEMBERS <<'PY'
+import glob, os, sys, yaml
+repo, members = sys.argv[1], sys.argv[2:]
+types = []
+for d in ("ops/goatbuilder/targets", "ops/goatbuilder/overlay/targets"):
+    for f in sorted(glob.glob(os.path.join(repo, d, "*.yaml"))):
+        with open(f) as fh:
+            t = yaml.safe_load(fh) or {}
+        if t.get("inventory"):
+            name = str(t.get("type") or os.path.basename(f)[:-5])
+            types.append((t.get("group") or "{site_us}_" + name.replace("-", "_") + "_hosts", t["inventory"]))
+def render(template, site):
+    return template.replace("{site_us}", site.replace("-", "_")).replace("{site}", site)
+def site_of(template, group):
+    for key in ("{site_us}", "{site}"):
+        at = template.find(key)
+        if at < 0:
+            continue
+        pre, post = template[:at], template[at + len(key):]
+        if group.startswith(pre) and group.endswith(post) and len(group) > len(pre) + len(post):
+            mid = group[len(pre):len(group) - len(post)]
+            return mid.replace("_", "-") if key == "{site_us}" else mid
+        return None
+    return None
+out = []
+for g in members:
+    for template, inventory in types:
+        site = site_of(template, g)
+        if site is None or render(template, site) != g:
+            continue
+        i = render(inventory, site)
+        if os.path.isfile(os.path.join(repo, "ops/ansible", i)) and i not in out:
+            out.append(i)
+print(" ".join(out))
+PY
+)" || die "the member groups' typed inventories could not be read from ops/goatbuilder/targets"
+for _ti in $TYPED_INV; do
+  case " $INV " in *" -i $_ti "*) ;; *) INV="$INV -i $_ti" ;; esac
+done
 # direct and mesh reach this goatnet over plain SSH; no AWS account is needed to
 # list its inventory or tail its deploy ledger (GOAT_AWS_MODE=none, ADR 1204).
 # Forcing those two read-only calls through with-aws anyway made a read-only
@@ -529,7 +661,14 @@ GOAT_DEPLOY_SOURCE_TREE="$(python3 "$HERE/lib/source_of_record.py" describe --re
 export GOAT_DEPLOY_SOURCE_TREE
 note "source tree $(python3 "$HERE/lib/source_of_record.py" kind --repo "$REPO" 2>/dev/null || echo unknown) $GOAT_DEPLOY_SOURCE_TREE"
 note "goatnet $GOATNET ($NAME): groups [$MEMBERS] via $TRANSPORT"
-note "playbook $(basename "$PLAY") ${TARGET_FLAG}<group>; ledger component $LEDGER"
+if [ -n "$NO_PLAY" ]; then note "playbook none: $NO_PLAY; reading the ledgers runs no play; ledger component $LEDGER"
+else note "playbook $(basename "$PLAY") ${TARGET_FLAG}<group>; ledger component $LEDGER"
+fi
+# The plan's line for the play after the component's own (push::then_line).
+if [ -n "$THEN_ACME" ] && [ -n "$THEN_LAN" ]; then note "then playbook $THEN_ACME_PLAY -e target=<group> after it on [$THEN_ACME], $THEN_LAN_PLAY on [$THEN_LAN]: they render $COMP's router"
+elif [ -n "$THEN_ACME" ]; then note "then playbook $THEN_ACME_PLAY -e target=<group> after it on [$THEN_ACME]: it renders $COMP's router"
+elif [ -n "$THEN_LAN" ]; then note "then playbook $THEN_LAN_PLAY -e target=<group> after it on [$THEN_LAN]: it renders $COMP's router"
+fi
 
 # --- a release component: rollback.sh's three modes ------------------------------------
 ansible_read() { # <group> <shell words> [ansible flag ...]
@@ -570,6 +709,131 @@ fi
 
 # --- run + verify per group ------------------------------------------------------
 LOGDIR="${GOAT_DEPLOY_LOG_DIR:-${TMPDIR:-/tmp}}"; TS="$(date -u +%Y%m%dT%H%M%SZ)"; RC=0; VERIFIED=0
+# --- a component whose rollback is its deploy play (fleet-pins rollback_via: play)
+# rollback.sh hands it here: each host's previous image (its newest ledger row's
+# prior_ref) is deployed through the component's own play, with
+# rollback_row_action=rollback, so it moves in the play's order and is verified
+# as a deploy is. goatbuilder rollback says the same words (src/play_rollback.rs).
+PLAY_NAME="$(basename "$PLAY")"
+play_short_py='
+def short(r):
+    r = str(r or "")
+    n = r.split("@")[0].rsplit("/", 1)[-1]
+    d = r.split("@", 1)[1] if "@" in r else ""
+    return n + "@" + d[:19] if d.startswith("sha256:") and len(d) > 19 else n
+def rows(text):
+    out = []
+    for l in text.splitlines():
+        if not l.strip(): continue
+        host = l.split()[0]
+        try: r = json.loads(l[l.index("{"):l.rindex("}") + 1])
+        except ValueError: r = None
+        out.append((host, l, r))
+    return out
+'
+if [ "$PLAY_MODE" = list ] || [ "$PLAY_MODE" = status ]; then
+  note "$COMP on $NAME: each host's newest ledger row (/var/lib/goat/$LEDGER/deploy-history.jsonl); a rollback deploys its prior_ref through $PLAY_NAME"
+  RC=0
+  for G in $MEMBERS; do
+    _rows="$(ansible_read "$G" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null)" && _rc=0 || _rc=$?
+    pl_rows="$_rows" pl_mode="$PLAY_MODE" pl_comp="$COMP" "$PY" -c "import json, os
+$play_short_py
+for host, l, r in rows(os.environ['pl_rows']):
+    if 'NO_LEDGER' in l or not isinstance(r, dict):
+        print('%s: no %s ledger' % (host, os.environ['pl_comp'])); continue
+    if os.environ['pl_mode'] == 'status':
+        print('%s: runs %s (%s %s)' % (host, short(r.get('ref')), r.get('action') or '', r.get('ts') or ''))
+    else:
+        print('%s: %s %s %s (prior %s)' % (host, r.get('ts') or '', r.get('action') or '', short(r.get('ref')), short(r.get('prior_ref'))))
+" | while IFS= read -r l; do note "$l"; done
+    if [ "$_rc" != 0 ]; then note "$G: ledger read FAILED (exit $_rc)"; RC=1; fi
+  done
+  exit $RC
+fi
+if [ "$PLAY_MODE" = rollback ]; then
+  note "rolling $COMP on $NAME back to each host's previous image, through $PLAY_NAME (its order and its verification)"
+  MOVED=0
+  # The ladder judges what is deployed; this goes back to what ran before.
+  export GOAT_LADDER_CHECKED=1
+  for G in $MEMBERS; do
+    _want="$(grep -E "^${VAR}:" "$REPO/ops/ansible/group_vars/$G/pins.yml" 2>/dev/null | sed -E 's/^[^:]+:[[:space:]]*"?//; s/"?[[:space:]]*$//' || true)"
+    if [ -z "$_want" ]; then
+      note "$G: no $VAR in its pins.yml — $COMP was never deployed here, nothing rolled back, skipping"; continue
+    fi
+    if [ "$DRY" = 1 ]; then
+      _vars="$("$PY" -c 'import json,sys; print(json.dumps({sys.argv[1]: "<prior_ref>", "rollback_row_action": "rollback"}))' "$VAR")"
+      note "$G: DRY: would read /var/lib/goat/$LEDGER/deploy-history.jsonl on $G, take the one prior_ref its hosts name, and run"
+      note "$G: DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${GROUP_LIMIT:+ -l $G}${ROUTER_VARS[*]:+ ${ROUTER_VARS[*]}} -e '$_vars')"
+      continue
+    fi
+    [ "$TRANSPORT_KIND" != door ] || open_door || true
+    BEFORE="$(ansible_read "$G" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null)" \
+      || die "GB-554 $G: the ledgers could not be read, so the earlier image is not known; nothing moved"
+    # The one earlier image: every host's newest row a deploy (or a pending one),
+    # all naming the same prior_ref. Anything else is refused by name.
+    TARGET="$(pl_rows="$BEFORE" pl_comp="$COMP" pl_grp="$G" "$PY" -c "import json, os, sys
+$play_short_py
+comp, grp = os.environ['pl_comp'], os.environ['pl_grp']
+rs = [x for x in rows(os.environ['pl_rows'])]
+if not rs: sys.exit('%s: no host answered with a ledger row, so there is no earlier %s image to go back to' % (grp, comp))
+priors = set()
+for host, l, r in rs:
+    r = r if isinstance(r, dict) else {}
+    a, p = r.get('action') or '', r.get('prior_ref') or ''
+    if a == 'rollback': sys.exit('%s: its newest %s row is already a rollback (to %s); a second would go back to the image it left. Deploy the pin to go forward, or deploy the earlier pin you want' % (host, comp, short(r.get('ref'))))
+    if a not in ('deploy', 'pending'): sys.exit('%s: its newest %s ledger row is not a deploy (%s)' % (host, comp, l[:140]))
+    if not p or p == 'null': sys.exit('%s: its newest %s row names no prior_ref, so there is no earlier image recorded' % (host, comp))
+    priors.add(p)
+if len(priors) != 1:
+    sys.exit('%s: the hosts go back to different images (%s); a rollback moves a site to one. Deploy the earlier pin instead' % (grp, ', '.join('%s -> %s' % (h, short((r or {}).get('prior_ref'))) for h, l, r in rs)))
+print(priors.pop())
+" 2>&1)" || die "GB-554 $TARGET; nothing moved"
+    note "$G: back to $("$PY" -c "import json,sys
+$play_short_py
+print(short(sys.argv[1]))" "$TARGET")"
+    _vars="$("$PY" -c 'import json,sys; print(json.dumps({sys.argv[1]: sys.argv[2], "rollback_row_action": "rollback"}))' "$VAR" "$TARGET")"
+    LOG="$LOGDIR/goat-rollback-$COMP-$G-$TS.log"
+    # shellcheck disable=SC2086 # INV is words; the names in it hold no space
+    ( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
+        ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${GROUP_LIMIT:+-l "$G"} ${ROUTER_VARS[@]+"${ROUTER_VARS[@]}"} -e "$_vars" ) > "$LOG" 2>&1 && PLAY_RC=0 || PLAY_RC=$?
+    RECAP="$(grep -A8 'PLAY RECAP' "$LOG" | grep -E 'ok=' || true)"
+    if [ -n "$RECAP" ]; then printf '%s\n' "$RECAP" | while IFS= read -r l; do note "$G: $l"; done; fi
+    if [ "$PLAY_RC" != 0 ] || [ -z "$RECAP" ]; then
+      note "$G: rollback FAILED: $(grep -E 'fatal:|REFUSE' "$LOG" | head -3 | cut -c1-300 | paste -sd'|' - | sed 's/|/ | /g') — log $LOG"; RC=1
+    fi
+    ROWS="$(ansible_read "$G" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null)" && LEDGER_RC=0 || LEDGER_RC=$?
+    INVENTORY="$( cd "$REPO/ops/ansible" && GOAT_AWS_MODE="$READONLY_AWS_MODE" ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- ansible-inventory $INV --list 2>/dev/null || echo '{}')"
+    _said="$(pl_rows="$ROWS" pl_before="$BEFORE" pl_want="$TARGET" pl_inv="$INVENTORY" pl_grp="$G" "$PY" -c "import json, os
+$play_short_py
+before, want, seen = set(os.environ['pl_before'].splitlines()), os.environ['pl_want'], set()
+for host, l, r in rows(os.environ['pl_rows']):
+    seen.add(host); r = r if isinstance(r, dict) else {}
+    if r.get('action') == 'rollback' and r.get('ref') == want and l not in before:
+        print('OK %s: rolled back: %s -> %s' % (host, short(r.get('prior_ref')), short(r.get('ref'))))
+    else:
+        print('NO %s: NOT rolled back — ledger tail: %s' % (host, (l.split('>>', 1)[1] if '>>' in l else l).strip()[:140]))
+try: inv = json.loads(os.environ['pl_inv'])
+except ValueError: inv = {}
+todo, done = [os.environ['pl_grp']], set()
+while todo:
+    g = todo.pop()
+    if g in done: continue
+    done.add(g); e = inv.get(g) or {}
+    todo += e.get('children') or []
+    for h in e.get('hosts') or []:
+        if h not in seen: seen.add(h); print('NO %s: NOT rolled back — no ledger row came back from this host' % h)
+")"
+    if [ -n "$_said" ]; then printf '%s\n' "$_said" | while IFS= read -r l; do note "${l#?? }"; done; fi
+    if printf '%s\n' "$_said" | grep -q '^NO '; then RC=1; fi
+    if [ "$LEDGER_RC" != 0 ]; then note "$G: ledger read FAILED (exit $LEDGER_RC)"; RC=1; fi
+    MOVED=$((MOVED + $(printf '%s\n' "$_said" | grep -c '^OK ' || true)))
+  done
+  if [ "$DRY" = 1 ]; then note "$COMP on $GOATNET: DRY: nothing was read or changed"; exit 0; fi
+  if [ "$MOVED" = 0 ] && [ "$RC" = 0 ]; then note "$COMP on $GOATNET: nothing was rolled back — no group had a host"; RC=1; fi
+  if [ "$RC" = 0 ]; then note "$COMP on $GOATNET: every host is on the image before, verified by $PLAY_NAME; the pin still names the one it left"
+  else note "$COMP on $GOATNET: NOT rolled back everywhere (see above)"; fi
+  exit $RC
+fi
 if [ "$RELEASE_MODE" = rollback ]; then
   note "rolling $COMP (artifact_type=release) to the previous file on every host of $NAME"
   MOVED=0
@@ -592,7 +856,7 @@ if [ "$RELEASE_MODE" = rollback ]; then
       RB_PLAY=(-e "$(release_field "$_got" play | "$PY" -c 'import json,sys; print(json.dumps({"release_play": sys.stdin.read().rstrip("\n")}))')")
     fi
     if [ "$DRY" = 1 ]; then
-      note "$G: DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G $RB_VARS${RB_PLAY[*]:+ ${RB_PLAY[*]}})"
+      note "$G: DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${GROUP_LIMIT:+ -l $G}${ROUTER_VARS[*]:+ ${ROUTER_VARS[*]}} $RB_VARS${RB_PLAY[*]:+ ${RB_PLAY[*]}})"
       note "$G: DRY: would read /var/lib/goat/$LEDGER/deploy-history.jsonl on $G and require a rollback row"
       continue
     fi
@@ -602,7 +866,7 @@ if [ "$RELEASE_MODE" = rollback ]; then
     BEFORE="$(ansible_read "$G" "tail -n 1 /var/lib/goat/$LEDGER/deploy-history.jsonl 2>/dev/null || echo NO_LEDGER" -o 2>/dev/null || true)"
     # shellcheck disable=SC2086 # INV and RB_VARS are words; the names in them hold no space
     ( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
-        ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" $RB_VARS ${RB_PLAY[@]+"${RB_PLAY[@]}"} ) > "$LOG" 2>&1 && PLAY_RC=0 || PLAY_RC=$?
+        ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${GROUP_LIMIT:+-l "$G"} ${ROUTER_VARS[@]+"${ROUTER_VARS[@]}"} $RB_VARS ${RB_PLAY[@]+"${RB_PLAY[@]}"} ) > "$LOG" 2>&1 && PLAY_RC=0 || PLAY_RC=$?
     RECAP="$(grep -A8 'PLAY RECAP' "$LOG" | grep -E 'ok=' || true)"
     if [ -z "$RECAP" ] && grep -q 'skipping: no hosts matched' "$LOG"; then
       note "$G: no host of this group in the loaded inventories (declared, not built?) — nothing rolled back, skipping"; continue
@@ -678,13 +942,13 @@ for G in $MEMBERS; do
     [ -z "$IMAGE_ORG" ] || SHOWN="$(printf '%s' "$WANT" | sed "s#{{ ghcr_org }}#${IMAGE_ORG}#g")"
     note "$G: deploying $SHOWN"
     if [ "$DRY" = 1 ]; then
-      note "DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${EXTRA_VARS[*]:+ ${EXTRA_VARS[*]}}${LIMIT[*]:+ ${LIMIT[*]}}) > $LOG"
+      note "DRY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV$PLAY_INV $PLAY_WORD ${TARGET_FLAG}$G${GROUP_LIMIT:+ -l $G}${ROUTER_VARS[*]:+ ${ROUTER_VARS[*]}}${EXTRA_VARS[*]:+ ${EXTRA_VARS[*]}}${LIMIT[*]:+ ${LIMIT[*]}}) > $LOG"
     else
       [ "$TRANSPORT_KIND" != door ] || open_door || note "$G: door to $NAME did not re-open; trying the play anyway"
       run_play() {
         # shellcheck disable=SC2086 # INV and PLAY_INV are words; the names in them hold no space
         ( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
-            ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${EXTRA_VARS[@]+"${EXTRA_VARS[@]}"} ${LIMIT[@]+"${LIMIT[@]}"} ) > "$1" 2>&1 \
+            ../scripts/ansible-preflight.sh $INV$PLAY_INV "$PLAY_WORD" ${TARGET_FLAG}"$G" ${GROUP_LIMIT:+-l "$G"} ${ROUTER_VARS[@]+"${ROUTER_VARS[@]}"} ${EXTRA_VARS[@]+"${EXTRA_VARS[@]}"} ${LIMIT[@]+"${LIMIT[@]}"} ) > "$1" 2>&1 \
           && DEPLOY_RC=0 || DEPLOY_RC=$?
       }
       run_play "$LOG"
@@ -714,6 +978,32 @@ for G in $MEMBERS; do
         note "$G: deploy FAILED — log $LOG"; grep -n -E 'fatal:|REFUSE' "$LOG" | head -3 | sed 's/^/      /'; RC=1; continue
       fi
     fi
+    # The play after the component's own, on the same group and hosts, once
+    # that play has landed.
+    THEN_PLAY=""
+    case " $THEN_ACME " in *" $G "*) THEN_PLAY="$THEN_ACME_PLAY" ;; esac
+    case " $THEN_LAN " in *" $G "*) THEN_PLAY="$THEN_LAN_PLAY" ;; esac
+    case "$THEN_PLAY" in
+      ?*)
+        THEN_LOG="$LOGDIR/goat-deploy-$COMP-$G-$TS-then.log"
+        # The then-play targets the group by -e: limit it to the group too, or
+        # to the --node machine when one is named.
+        THEN_LIMIT=(-l "$G"); [ "${#LIMIT[@]}" -eq 0 ] || THEN_LIMIT=("${LIMIT[@]}")
+        if [ "$DRY" = 1 ]; then
+          note "DRY: then $THEN_PLAY: (cd ops/ansible && ../scripts/with-aws $AWS_PROFILE_DEPLOY -- ../scripts/ansible-preflight.sh $INV $THEN_PLAY -e target=$G ${LIMIT[*]:--l $G}) > $THEN_LOG"
+        else
+          note "$G: then $THEN_PLAY, for $COMP's router"
+          # shellcheck disable=SC2086 # INV is words; the names in it hold no space
+          ( cd "$REPO/ops/ansible" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws "$AWS_PROFILE_DEPLOY" -- \
+              ../scripts/ansible-preflight.sh $INV "$THEN_PLAY" -e "target=$G" "${THEN_LIMIT[@]}" ) > "$THEN_LOG" 2>&1 && THEN_RC=0 || THEN_RC=$?
+          THEN_RECAP="$(grep -A8 'PLAY RECAP' "$THEN_LOG" | grep -E 'ok=' || true)"
+          printf '%s\n' "$THEN_RECAP" | sed 's/^/      /'
+          if [ "$THEN_RC" != 0 ] || [ -z "$THEN_RECAP" ] || printf '%s' "$THEN_RECAP" | grep -qE 'unreachable=[1-9]|failed=[1-9]'; then
+            # The component's ledger is still read below; the run is not converged.
+            note "$G: $THEN_PLAY FAILED — log $THEN_LOG"; grep -n -E 'fatal:|REFUSE' "$THEN_LOG" | head -3 | sed 's/^/      /'; RC=1
+          fi
+        fi ;;
+    esac
   fi
   # verify: the newest ledger row on every host of the group names the digest the pin carries
   # served-payloads.py imports PyYAML: the interpreter chosen once above (#2120).

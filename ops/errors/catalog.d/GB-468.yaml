@@ -1,0 +1,13 @@
+code: GB-468
+tool: goatbuilder
+title: a site declares SPIRE federation and a trust domain cannot be read
+what: "A joining site declares SPIRE federation (in its own group_vars, else group_vars/all), or its founder declares it toward the joining site (an entry whose bootstrap_from is the joining node or one of the joining site's hosts) (ADR 1164 D2), and join-node cannot read one site's trust domain from group_vars: spire_trust_domain is templated, or there is no site_id and site_dns_zone to derive it as the spire role does. Without both names join-node cannot check the two sites' declarations, the founder's server or the bundles each holds, so it refuses when it makes the plan, before any phase changes a machine. A run where neither site declares federation is not refused: its plan says in a SKIP line that the two servers are not federated."
+causes:
+  - "spire_trust_domain is set with a template in the site's group_vars"
+  - "the site's group_vars declare neither spire_trust_domain nor site_id and site_dns_zone"
+fixes:
+  - "set spire_trust_domain plainly in that site's group_vars, or its site_id and site_dns_zone, then run join-node again"
+read: docs/design/federated-trust-model.md
+exit: 1
+matches:
+  - "GB-468: "

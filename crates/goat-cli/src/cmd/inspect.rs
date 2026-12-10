@@ -16,8 +16,8 @@
 // one-shot.
 
 use clap::Args;
-use i18n_embed_fl::fl;
 use futures::StreamExt;
+use i18n_embed_fl::fl;
 use serde::Deserialize;
 
 const SSE_TIMEOUT_SECS: u64 = 120;
@@ -111,7 +111,10 @@ pub async fn run(ctx: &super::Ctx, args: InspectArgs) -> anyhow::Result<()> {
                 }
                 "done" => {
                     if !got_any && !args.json {
-                        eprintln!("{}", fl!(crate::i18n::LANGUAGE_LOADER, "inspect-no-outcomes"));
+                        eprintln!(
+                            "{}",
+                            fl!(crate::i18n::LANGUAGE_LOADER, "inspect-no-outcomes")
+                        );
                     }
                     return Ok(());
                 }
@@ -257,9 +260,7 @@ pub(crate) fn build_url(endpoint: &str, target: &str) -> anyhow::Result<String> 
     })?;
     match key {
         "vendor" | "topic" | "system" => {}
-        other => anyhow::bail!(
-            "target key must be `vendor`/`topic`/`system`; got `{other}`"
-        ),
+        other => anyhow::bail!("target key must be `vendor`/`topic`/`system`; got `{other}`"),
     }
     Ok(format!(
         "{}/api/diagnose?{}={}",
@@ -331,7 +332,11 @@ mod tests {
     #[test]
     fn host_substitution_preserves_scheme_and_path() {
         assert_eq!(
-            substitute_host("https://portal.netbird.legacy.example", "portal", "stethoscope"),
+            substitute_host(
+                "https://portal.netbird.legacy.example",
+                "portal",
+                "stethoscope"
+            ),
             Some("https://stethoscope.netbird.legacy.example".into())
         );
         assert_eq!(

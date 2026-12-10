@@ -1,0 +1,136 @@
+---
+# relay-dns01-azure.yml — first issuance of a relay's Let's Encrypt certificate
+# by DNS-01 through Azure DNS. Included by goat-relay-deploy.yml and
+# relay-server.yml when relay_dns01_provider == 'azure'; the Cloudflare path in
+# those plays is unchanged. docs/design/acme-dns-providers.md, "Relays".
+#
+# Same tool as the Cloudflare path: certbot. certbot has no first-party Azure
+# DNS plugin and Ubuntu does not package one, so this uses certbot's manual
+# mode with a hook (templates/certbot-azure-dns01-hook.py, Python standard
+# library only). certbot records the hooks in the renewal conf, so the timer
+# renews unattended, and the calling play's `certbot renew --dry-run` proves it.
+#
+# Auth: an Entra ID service principal (client id and secret), as the
+# management host's Azure DNS-01 uses, so the relay needs no managed identity
+# and may run on any cloud or on premises.
+# ADMIN STEP (once per zone): an Entra app registration with a client secret,
+# and DNS Zone Contributor for it scoped to the zone. Without it the `check`
+# task below fails and names the zone.
+#
+# Variables, in the relay group's vars:
+#   relay_dns01_azure_tenant_id            REQUIRED  Entra tenant of the service principal
+#   relay_dns01_azure_client_id            REQUIRED  application (client) ID of the service principal
+#   relay_dns01_azure_client_secret        REQUIRED  SECRET: declare it as an env lookup, e.g.
+#                                                    "{{ lookup('env', 'AZURE_DNS_CLIENT_SECRET_<SITE>') }}"
+#   relay_dns01_azure_subscription_id      REQUIRED  subscription holding the DNS zone
+#   relay_dns01_azure_resource_group       REQUIRED  resource group holding the DNS zone
+#   relay_dns01_azure_zone_name            REQUIRED  the zone holding relay_dns_name, e.g. zagros.example.org
+#   relay_dns01_azure_environment          public    public, usgovernment or china
+#   relay_dns01_azure_propagation_seconds  30        wait after writing the TXT record
+#   relay_dns01_azure_ttl                  60        TTL of the challenge record
+
+- name: Azure DNS-01 — the service principal, zone and environment are set
+  ansible.builtin.assert:
+    that:
+      - relay_dns_name is defined and (relay_dns_name | length > 0)
+      - _azure_missing | length == 0
+      - (relay_dns_name | lower) == (relay_dns01_azure_zone_name | lower)
+        or (relay_dns_name | lower).endswith('.' ~ (relay_dns01_azure_zone_name | lower))
+      - relay_dns01_azure_environment | default('public', true) in ['public', 'usgovernment', 'china']
+    fail_msg: >-
+      relay_dns01_provider=azure needs relay_dns_name inside
+      relay_dns01_azure_zone_name, relay_dns01_azure_environment of public,
+      usgovernment or china, and these set: {{ _azure_missing | join(', ') or 'all set' }}.
+      Declare relay_dns01_azure_client_secret as
+      "{{ '{{' }} lookup('env', 'AZURE_DNS_CLIENT_SECRET_<SITE>') {{ '}}' }}".
+      See ops/ansible/tasks/relay-dns01-azure.yml.
+    quiet: true
+  vars:
+    _azure_missing: >-
+      {{ ([] if (relay_dns01_azure_tenant_id | default('') | string | trim) else ['relay_dns01_azure_tenant_id'])
+       + ([] if (relay_dns01_azure_client_id | default('') | string | trim) else ['relay_dns01_azure_client_id'])
+       + ([] if (relay_dns01_azure_client_secret | default('') | string | trim) else ['relay_dns01_azure_client_secret'])
+       + ([] if (relay_dns01_azure_subscription_id | default('') | string | trim) else ['relay_dns01_azure_subscription_id'])
+       + ([] if (relay_dns01_azure_resource_group | default('') | string | trim) else ['relay_dns01_azure_resource_group'])
+       + ([] if (relay_dns01_azure_zone_name | default('') | string | trim) else ['relay_dns01_azure_zone_name']) }}
+
+# Written every run, like cloudflare.ini: a rotated secret or a moved zone must
+# reach renewals, not only first issuance. It holds the client secret: 0600.
+- name: Azure DNS-01 — write hook config (0600)
+  ansible.builtin.copy:
+    dest: /etc/letsencrypt/azure-dns01.json
+    owner: root
+    group: root
+    mode: "0600"
+    content: "{{ {
+      'tenant_id': relay_dns01_azure_tenant_id | string | trim,
+      'client_id': relay_dns01_azure_client_id | string | trim,
+      'client_secret': relay_dns01_azure_client_secret | string | trim,
+      'subscription_id': relay_dns01_azure_subscription_id | string | trim,
+      'resource_group': relay_dns01_azure_resource_group | string | trim,
+      'zone_name': relay_dns01_azure_zone_name | string | trim,
+      'environment': relay_dns01_azure_environment | default('public', true),
+      'ttl': relay_dns01_azure_ttl | default(60) | int,
+      'propagation_seconds': relay_dns01_azure_propagation_seconds | default(30) | int
+      } | to_nice_json }}\n"
+  no_log: true
+
+- name: Azure DNS-01 — install certbot hook
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/templates/certbot-azure-dns01-hook.py"
+    dest: /usr/local/sbin/goat-certbot-azure-dns01
+    owner: root
+    group: root
+    mode: "0755"
+
+# Fails here, with the admin step named, rather than inside certbot.
+- name: Azure DNS-01 — prove the service principal can reach the zone
+  ansible.builtin.command: /usr/local/sbin/goat-certbot-azure-dns01 check
+  changed_when: false
+
+- name: Azure DNS-01 — check for an existing cert
+  ansible.builtin.stat:
+    path: "/etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem"
+  register: relay_dns01_azure_cert
+
+# A relay switched from Cloudflare keeps a certificate whose renewal conf names
+# the dns-cloudflare plugin, so the timer would renew through Cloudflare. When
+# the conf does not name this hook, the certificate is issued again here, once,
+# which rewrites the conf onto the hook.
+- name: Azure DNS-01 — does the renewal conf name this hook?
+  ansible.builtin.command:
+    argv:
+      - grep
+      - -qxF
+      - manual_auth_hook = /usr/local/sbin/goat-certbot-azure-dns01 auth
+      - "/etc/letsencrypt/renewal/{{ relay_dns_name }}.conf"
+  register: relay_dns01_azure_renewal
+  changed_when: false
+  failed_when: relay_dns01_azure_renewal.rc > 1
+  when: relay_dns01_azure_cert.stat.exists
+
+- name: Azure DNS-01 — obtain cert via certbot (manual mode, Azure DNS hook)
+  ansible.builtin.command:
+    argv: "{{ _certbot_argv + (['--force-renewal'] if relay_dns01_azure_cert.stat.exists else []) }}"
+  when: >-
+    not relay_dns01_azure_cert.stat.exists
+    or relay_dns01_azure_renewal.rc != 0
+  vars:
+    _certbot_argv:
+      - certbot
+      - certonly
+      - --cert-name
+      - "{{ relay_dns_name }}"
+      - --manual
+      - --preferred-challenges
+      - dns
+      - --manual-auth-hook
+      - /usr/local/sbin/goat-certbot-azure-dns01 auth
+      - --manual-cleanup-hook
+      - /usr/local/sbin/goat-certbot-azure-dns01 cleanup
+      - -d
+      - "{{ relay_dns_name }}"
+      - --email
+      - "{{ relay_certbot_email | mandatory('set relay_certbot_email: the contact address certbot registers with the certificate authority') }}"
+      - --agree-tos
+      - --non-interactive

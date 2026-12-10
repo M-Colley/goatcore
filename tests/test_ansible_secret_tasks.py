@@ -72,7 +72,11 @@ if [ "$interactive" = 1 ]; then
 fi
 all="$* $input"
 case "$all" in
+  # The store role's hub record (tasks/hub-record.yml); its stdin also holds
+  # pg_get_userbyid and pg_roles, so it is answered first.
+  *'not_installer_owned='*) printf 'state=absent\nstate=site_a|\nmark=1\napply=true\nnot_installer_owned=0\n' ;;
   *'token generate'*) echo 'Token: Ud4Ye-joinTokSynthetic' ;;
+  *server_version_num*) echo '160004|16.4' ;;
   *pg_is_in_recovery*) echo f ;;
   *"grep -q 'host all admit_audit'"*|*'grep -q host all admit_audit'*) exit 1 ;;
   *pg_get_userbyid*) echo '' ;;
@@ -215,12 +219,27 @@ CASES = [
     ('portal registry database', 'roles/goat-zenoh-portal-store/tasks/postgres-db.yml', None,
      {'portal_db_container': 'postgres-a', 'portal_db_user': 'goat_portal',
       'portal_db_name': 'goat_portal', 'portal_db_host': 'postgres-a',
-      'portal_db_password_env': 'ZAGROS_PORTAL_DB_PASS', 'portal_traefik_network': 'mgmt'},
+      'portal_db_password_env': 'ZAGROS_PORTAL_DB_PASS', 'portal_traefik_network': 'mgmt',
+      # Role defaults; the case includes the task file without the role.
+      'portal_db_owner': 'portal_registry_owner', 'portal_store_install_sql': False,
+      'admin_stores_database': 'goat_admin', 'admin_stores_replicated': False,
+      'portal_hub_installer_sql': str(ROOT / 'ops/goat-zenoh-portal/installer/hub.sql')},
+     ['postgres_superuser_password', 'portal_db_password']),
+    ('portal registry database, the installer path', 'roles/goat-zenoh-portal-store/tasks/postgres-db.yml', None,
+     {'portal_db_container': 'postgres-a', 'portal_db_user': 'goat_portal',
+      'portal_db_name': 'goat_portal', 'portal_db_host': 'postgres-a',
+      'portal_db_password_env': 'ZAGROS_PORTAL_DB_PASS', 'portal_traefik_network': 'mgmt',
+      # Role defaults; the case includes the task file without the role.
+      'portal_db_owner': 'portal_registry_owner', 'portal_store_install_sql': True,
+      'admin_stores_database': 'goat_admin', 'admin_stores_replicated': False,
+      'portal_hub_installer_sql': str(ROOT / 'ops/goat-zenoh-portal/installer/hub.sql')},
      ['postgres_superuser_password', 'portal_db_password']),
     ('id console databases', 'roles/id-admin-console-store/tasks/postgres-db.yml', None,
      {'id_admin_console_db_container': 'postgres-a', 'id_admin_console_db_user': 'id_console',
       'id_admin_console_onboard_db_name': 'id_onboard', 'id_admin_console_org_db_name': 'id_org',
-      'id_admin_console_db_password_env': 'ZAGROS_ID_CONSOLE_DB_PASS'},
+      'id_admin_console_db_password_env': 'ZAGROS_ID_CONSOLE_DB_PASS',
+      # Role defaults; the case includes the task file without the role.
+      'admin_stores_database': 'goat_admin', 'admin_stores_replicated': False},
      ['postgres_superuser_password', 'id_admin_console_db_password']),
     ('cgnat setup-key hash and seed SQL', 'cgnat-validation.yml',
      ['Hash the setup key (base64 of its sha256, as NetBird stores it)',
@@ -251,11 +270,7 @@ CASES = [
     ('admit-audit pg_hba reload and env', 'roles/admit-audit/tasks/deploy.yml',
      ['Ensure pg_hba.conf admits admit_audit from the docker compose network',
       'Append admit-audit env vars to /opt/mgmt-host/.env'],
-     {'admit_audit_image': 'goat-admit-audit:test'}, []),
-    ('operator-idp app user smoke', 'roles/operator-idp-postgres/tasks/main.yml',
-     ['Smoke — verify operator_idp app user can connect'],
-     {'operator_idp_pg_container_name': 'operator-idp-postgres',
-      'operator_idp_pg_app_user': 'operator_idp'}, ['operator_idp_pg_app_password']),
+     {'admit_audit_image': 'goat-admit-audit:test', 'admit_audit_db_tls': False}, []),
     ('streaming replicator role and base backup',
      'roles/postgres-streaming-replication/tasks/main.yml',
      ['Primary | ensure replicator role exists with provided password',
@@ -276,10 +291,10 @@ CASES = [
      {'vps_public_ip': '192.0.2.10', 'rathole_public_key': 'ratholePublicKeyNotSecret',
       'relay_dns_name': 'relay.zagros.example.org'}, []),
     ('spire join token', 'roles/spire/tasks/main.yml',
-     ['spire | generate one-time join token (only when agent not yet attested)',
+     ['spire | generate one-time join token (only when the agent holds no usable SVID)',
       'spire | parse token'],
      {'spire_bin_dir': '/opt/spire/bin', 'spire_trust_domain': 'zagros.example.org',
-      'spire_agent_node_path': 'node/a', 'spire_agent_svid': {'stat': {'exists': False}}},
+      'spire_agent_node_path': 'node/a', 'spire_agent_svid_usable': False},
      []),
     ('site bootstrap env and password round trip', 'site-bootstrap.yml',
      ['render minimal .env for postgres-spock-only',

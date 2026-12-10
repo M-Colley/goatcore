@@ -12,10 +12,8 @@
 
 use std::path::Path;
 
-use anyhow::Result;
-
 use super::{rel, yaml_key_line, yaml_line, Input, Seg, Source};
-use crate::push::{self, Options, Plan};
+use crate::push::{Options, Plan};
 
 /// Reads the operator's environment.
 pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -25,12 +23,6 @@ fn set(env: Env, name: &str) -> Option<String> {
 }
 
 const PINS: &str = "ops/pins/fleet-pins.yaml";
-
-/// The inputs of a deploy.
-pub fn inputs(repo: &Path, o: &Options, env: Env) -> Result<Vec<Input>> {
-    let p = push::plan(repo, o)?;
-    Ok(plan_inputs(repo, o, &p, env))
-}
 
 /// The inputs of a deploy whose plan is `p`.
 pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
@@ -182,18 +174,27 @@ pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
     // A release component's verified files, kept on the operator's machine.
     if let Some(rc) = crate::release_deploy::component(repo, c) {
         for (g, w) in &p.wants {
-            let Some(vars) = crate::release_deploy::vars_path(repo, &rc, w) else { continue };
+            let Some(vars) = crate::release_deploy::vars_path(repo, &rc, w) else {
+                continue;
+            };
             v.push(Input::new(
                 format!("release vars ({g})"),
                 format!("@{}", vars.display()),
-                Source::derived(format!("{} ({g}) (above)", r.var), "<deploy.state_dir>/releases/<component>/<the pin's digest>/deploy-vars.json"),
+                Source::derived(
+                    format!("{} ({g}) (above)", r.var),
+                    "<deploy.state_dir>/releases/<component>/<the pin's digest>/deploy-vars.json",
+                ),
             ));
         }
         v.push(Input::new(
             "release source",
-            set(env, crate::release_deploy::MIRROR_ENV).unwrap_or_else(|| "https://github.com".into()),
+            set(env, crate::release_deploy::MIRROR_ENV)
+                .unwrap_or_else(|| "https://github.com".into()),
             Source::derived(
-                format!("${} when set, else GitHub's release downloads", crate::release_deploy::MIRROR_ENV),
+                format!(
+                    "${} when set, else GitHub's release downloads",
+                    crate::release_deploy::MIRROR_ENV
+                ),
                 "read only for files not already kept",
             ),
         ));
@@ -256,6 +257,7 @@ pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::push;
 
     const REF: &str = "ghcr.io/example-org/portal@sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
@@ -277,7 +279,10 @@ mod tests {
         );
         // The release-ladder gate deploy runs first (a tree without it is refused,
         // fail-closed); with no ladder.yaml the goatnet is not a live rung.
-        w("ops/release/ladder_gate.py", include_str!("../../../../ops/release/ladder_gate.py"));
+        w(
+            "ops/release/ladder_gate.py",
+            include_str!("../../../../ops/release/ladder_gate.py"),
+        );
         w(
             "ops/ansible/group_vars/dev_hosts/pins.yml",
             &format!("# the declared ref\nportal_image: \"{REF}\"\n"),
@@ -353,8 +358,12 @@ mod tests {
             // `-e target=<group>` is one word in the play's arguments; the line
             // is quoted as a shell reads it (runner::line_of), so it is read back
             // as one.
-            let words = shlex::split(c).unwrap_or_else(|| c.split_whitespace().map(String::from).collect());
-            for w in words.iter().filter_map(|w| w.strip_prefix("-e target=").or_else(|| w.strip_prefix("target="))) {
+            let words =
+                shlex::split(c).unwrap_or_else(|| c.split_whitespace().map(String::from).collect());
+            for w in words.iter().filter_map(|w| {
+                w.strip_prefix("-e target=")
+                    .or_else(|| w.strip_prefix("target="))
+            }) {
                 assert!(
                     inputs.iter().any(|i| i.value() == Some(w) && i.sourced()),
                     "{w}"
@@ -383,7 +392,7 @@ mod tests {
             ladder: Default::default(),
         };
         let env = |_: &str| None;
-        let inputs = inputs(&repo, &o, &env).unwrap();
+        let inputs = plan_inputs(&repo, &o, &push::plan(&repo, &o).unwrap(), &env);
         let render = |n: &str| {
             inputs
                 .iter()

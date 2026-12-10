@@ -1,0 +1,126 @@
+---
+# The checks that must hold on a host after its postgres-a moved, before the
+# next host:
+#   - replication: every Spock subscription and table copy, no invalidated slot,
+#     a primary's standby streaming, a standby streaming with its replay neither
+#     paused nor behind;
+#   - the limits: none set in postgresql.auto.conf (an override there would
+#     leave the rollout a silent no-op), each read from the image's file equal
+#     to the image's value, and a standby's at or above its primary's.
+# On a host already on the pin they are checked too.
+
+- name: postgres-spock-image | let Spock reconnect
+  ansible.builtin.pause:
+    seconds: "{{ postgres_spock_settle_seconds }}"
+  when: _pgs_old_image != postgres_spock_image
+
+- name: postgres-spock-image | read the state after the move, until the checks hold
+  ansible.builtin.include_tasks: state.yml
+  vars:
+    _pgs_wait: true
+
+- name: postgres-spock-image | report
+  ansible.builtin.debug:
+    var: _pgs_state
+
+- name: postgres-spock-image | replication holds
+  ansible.builtin.assert:
+    that:
+      - _pgs_state.image == postgres_spock_image
+      - "'standby_receiver' not in _pgs_state or _pgs_state.standby_receiver == 'streaming'"
+      - "'standby_receiver' not in _pgs_state or _pgs_state.replay_paused == 'f'"
+      - "'standby_receiver' not in _pgs_state or (_pgs_state.replay_lag_bytes | int) <= (postgres_spock_max_replay_lag_bytes | int)"
+      - "'standby_receiver' in _pgs_state or (_pgs_state.lost_slots | int) <= (_pgs_base.lost_slots | default(0) | int)"
+      - "'standby_receiver' in _pgs_state or (_pgs_state.subs_not_replicating | int) <= (_pgs_base.subs_not_replicating | default(0) | int)"
+      - "'standby_receiver' in _pgs_state or (_pgs_state.copies_unfinished | int) == 0"
+      - "'standby_receiver' in _pgs_state or (_pgs_site_standbys | default([]) | length) == 0 or (_pgs_state.streaming_standbys | int) > 0"
+    fail_msg: >-
+      {{ inventory_hostname }} failed verification on {{ postgres_spock_image }}
+      after {{ postgres_spock_verify_timeout }} s:
+      {% set st = _pgs_state %}
+      {%- if st.image != postgres_spock_image %} postgres-a runs {{ st.image }};{% endif %}
+      {%- if 'standby_receiver' in st %}
+      {%- if st.standby_receiver != 'streaming' %} the standby is not streaming (WAL receiver: {{ st.standby_receiver }});{% endif %}
+      {%- if st.replay_paused != 'f' %} the standby's replay is paused (pg_is_wal_replay_paused() is true: find out why, then SELECT pg_wal_replay_resume());{% endif %}
+      {%- if (st.replay_lag_bytes | int) > (postgres_spock_max_replay_lag_bytes | int) %} the standby has {{ st.replay_lag_bytes }} bytes received and not replayed (the bound is {{ postgres_spock_max_replay_lag_bytes }});{% endif %}
+      {%- else %}
+      {%- if (st.lost_slots | int) > (_pgs_base.lost_slots | default(0) | int) %} {{ st.lost_slots }} lost replication slots, {{ _pgs_base.lost_slots | default(0) }} before the move;{% endif %}
+      {%- if (st.subs_not_replicating | int) > (_pgs_base.subs_not_replicating | default(0) | int) %} {{ st.subs_not_replicating }} Spock subscriptions not replicating, {{ _pgs_base.subs_not_replicating | default(0) }} before;{% endif %}
+      {%- if (st.copies_unfinished | int) > 0 %} {{ st.copies_unfinished }} Spock table copies not at 'r';{% endif %}
+      {%- if (_pgs_site_standbys | default([]) | length) > 0 and (st.streaming_standbys | int) == 0 %} no standby is streaming from it ({{ _pgs_site_standbys | join(', ') }} should be);{% endif %}
+      {%- endif %}
+      Stop the rollout here. Roll back with
+      `goatbuilder rollback postgres-spock --site <goatnet>` (or `ops/scripts/rollback.sh postgres-spock 1 --site <goatnet>`),
+      which deploys each host's previous image ({{ _pgs_old_image }} here) through this playbook, in order;
+      this host's ledger row stays `pending`.
+
+- name: postgres-spock-image | start the limit comparisons empty
+  ansible.builtin.set_fact:
+    _pgs_auto: >-
+      {{ _pgs_state.settings | dict2items
+         | selectattr('value.sourcefile', 'search', 'postgresql\.auto\.conf$')
+         | map(attribute='key') | reject('in', postgres_spock_site_set_params) | list }}
+    _pgs_differ: []
+    _pgs_below: []
+
+- name: postgres-spock-image | a limit read from the image's file that is not the image's
+  ansible.builtin.set_fact:
+    _pgs_differ: "{{ _pgs_differ + [item.key ~ '=' ~ item.value.setting ~ ' (the image: ' ~ _pgs_image_limits[item.key] ~ ')'] }}"
+  loop: "{{ _pgs_state.settings | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
+  when:
+    - item.key not in postgres_spock_site_set_params
+    - item.value.sourcefile == postgres_spock_conf_path
+    - item.key in (_pgs_image_limits | default({}))
+    - (item.value.setting | int) != (_pgs_image_limits[item.key] | int)
+
+# A standby holds the standby-sensitive limits at or above its primary's, read
+# live from the other side now, after this host moved.
+- name: postgres-spock-image | read the other side of this host's pair
+  ansible.builtin.shell: |
+    set -euo pipefail
+    docker exec -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ (hostvars[item].postgres_spock_container | default(postgres_spock_container)) | quote }} psql -X -q -At -U postgres -c "select coalesce(json_object_agg(name, setting::bigint), '{}') from pg_settings where name in ({% for p in postgres_spock_standby_params %}'{{ p }}'{{ ', ' if not loop.last else '' }}{% endfor %})"
+  args:
+    executable: /bin/bash
+  delegate_to: "{{ item }}"
+  loop: "{{ (_pgs_site_primaries if (_pgs_is_standby | bool) else _pgs_site_standbys) | default([]) }}"
+  register: _pgs_other_side
+  changed_when: false
+  become: "{{ postgres_spock_become }}"
+
+- name: postgres-spock-image | a standby limit below its primary's
+  ansible.builtin.set_fact:
+    _pgs_below: >-
+      {{ _pgs_below + [(item.1 ~ ': standby ' ~ standby ~ '=' ~ s_val ~ ' < primary ' ~ primary ~ '=' ~ p_val)] }}
+  vars:
+    other: "{{ {'settings': item.0.stdout | from_json} }}"
+    standby: "{{ inventory_hostname if (_pgs_is_standby | bool) else item.0.item }}"
+    primary: "{{ item.0.item if (_pgs_is_standby | bool) else inventory_hostname }}"
+    s_val: "{{ (_pgs_state.settings[item.1].setting if (_pgs_is_standby | bool) else other.settings[item.1]) | int }}"
+    p_val: "{{ (other.settings[item.1] if (_pgs_is_standby | bool) else _pgs_state.settings[item.1].setting) | int }}"
+  loop: "{{ (_pgs_other_side.results | default([])) | product(postgres_spock_standby_params) | list }}"
+  loop_control:
+    label: "{{ item.0.item }} {{ item.1 }}"
+  when:
+    - item.1 in (item.0.stdout | from_json)
+    - item.1 in _pgs_state.settings
+    - (s_val | int) < (p_val | int)
+
+- name: postgres-spock-image | the limits are the image's, and a standby's are not below its primary's
+  ansible.builtin.assert:
+    that:
+      - _pgs_auto | length == 0
+      - _pgs_differ | length == 0
+      - _pgs_below | length == 0
+    fail_msg: >-
+      {{ inventory_hostname }} runs {{ postgres_spock_image }}, but
+      {% if _pgs_auto | length > 0 %}{{ _pgs_auto | join(', ') }} {{ 'is' if _pgs_auto | length == 1 else 'are' }}
+      set in postgresql.auto.conf, which wins over the image's {{ postgres_spock_conf_path }}, so the image's
+      limits do not apply. Remove the override (`ALTER SYSTEM RESET <name>` on a primary; on a standby, its
+      line in the data directory's postgresql.auto.conf), restart postgres-a, and deploy again.
+      {% endif %}{% if _pgs_differ | length > 0 %}its limits read from {{ postgres_spock_conf_path }} are not
+      the image's: {{ _pgs_differ | join('; ') }}.
+      {% endif %}{% if _pgs_below | length > 0 %}a standby would hold less than its primary, and its replay
+      pauses: {{ _pgs_below | join('; ') }}.{% endif %}
+      Its ledger row stays `pending`.

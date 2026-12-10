@@ -4,7 +4,9 @@
 # on this host first, then on the one host of the inventory group
 # goat_zenoh_edge_core_group (<partner>_core, the group the driver deploys the
 # republisher to): the deployed shape has the edge and the core on separate
-# hosts. A check that cannot run fails; it is never reported as a pass. Only
+# hosts. The configuration is read as the core will read it once restarted
+# (core-config-read.yml: the host file a bind mount covers), since a run can owe
+# the core its restart to phase 12's joint restart. A check that cannot run fails; it is never reported as a pass. Only
 # goat_zenoh_edge_ingress_scope_check: false turns it off, and that is reported.
 - name: edge | report disabled ingress storage inspection
   ansible.builtin.debug:
@@ -58,22 +60,22 @@
     - _edge_core_config_problem | length > 0
 
 - name: edge | read the core storage configuration
-  ansible.builtin.command:
-    argv:
-      - docker
-      - exec
-      - "{{ _edge_core_container }}"
-      - cat
-      - "{{ _edge_core_config_path }}"
-  register: _edge_ingress_core_config
-  changed_when: false
-  failed_when: false
-  check_mode: false
-  no_log: true
-  delegate_to: "{{ _edge_core_host | default('', true) or inventory_hostname }}"
+  ansible.builtin.include_tasks: core-config-read.yml
+  vars:
+    _edge_core_on: "{{ _edge_core_host | default('') }}"
   when:
     - goat_zenoh_edge_ingress_scope_check | default(true) | bool
     - _edge_core_container | default('') | length > 0
+    - _edge_core_config_problem | default('') | length == 0
+
+- name: edge | the core configuration, as read
+  ansible.builtin.set_fact:
+    _edge_ingress_core_config: "{{ _edge_core_config_read }}"
+  no_log: true
+  when:
+    - goat_zenoh_edge_ingress_scope_check | default(true) | bool
+    - _edge_core_container | default('') | length > 0
+    - _edge_core_config_problem | default('') | length == 0
 
 # The configuration stays hidden (it can hold credentials); the read's exit
 # status and error text do not, so a refusal says why it could not read.
@@ -83,10 +85,9 @@
     _why: "{{ (_read.stderr | default('') | trim) or (_read.msg | default('no error text')) }}"
   ansible.builtin.fail:
     msg: >-
-      could not run: could not read {{ _edge_core_config_path }} from
-      {{ _edge_core_container }} on
+      could not run: could not read {{ _edge_core_config_source }} on
       {{ _edge_core_host | default('', true) or inventory_hostname }}:
-      docker exec ... cat exited {{ _read.rc | default('without a status') }}
+      the read exited {{ _read.rc | default('without a status') }}
       ({{ _why | truncate(400) }}).
       Receive scopes were not verified. For a core router whose start arguments
       name no configuration, set goat_zenoh_edge_core_config_path to where it

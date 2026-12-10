@@ -373,7 +373,11 @@ fn fetch_tries_a_failed_download_again_and_still_checks_the_pin() {
         std::fs::create_dir_all(p).unwrap();
     }
     std::fs::write(here.join("fetch.sh"), include_str!("upgrade/fetch.sh")).unwrap();
-    std::fs::set_permissions(here.join("fetch.sh"), std::fs::Permissions::from_mode(0o755)).unwrap();
+    std::fs::set_permissions(
+        here.join("fetch.sh"),
+        std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
     // The stand-in serves each file's own name as its body, or WRONG's value.
     let body = |name: &str| goat_selfupdate::sha256_hex(format!("{name}\n").as_bytes());
     let mut pins = String::new();
@@ -384,7 +388,11 @@ fn fetch_tries_a_failed_download_again_and_still_checks_the_pin() {
         }
     }
     std::fs::write(here.join("releases.sha256"), pins).unwrap();
-    std::fs::write(here.join("signatures.sha256"), format!("{}  v9.9.9/SHA256SUMS\n", body("SHA256SUMS"))).unwrap();
+    std::fs::write(
+        here.join("signatures.sha256"),
+        format!("{}  v9.9.9/SHA256SUMS\n", body("SHA256SUMS")),
+    )
+    .unwrap();
     std::fs::write(
         bin.join("curl"),
         "#!/bin/sh\n\
@@ -397,7 +405,11 @@ fn fetch_tries_a_failed_download_again_and_still_checks_the_pin() {
     )
     .unwrap();
     std::fs::set_permissions(bin.join("curl"), std::fs::Permissions::from_mode(0o755)).unwrap();
-    let path = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
     let run = |out: &str, env: &[(&str, &str)]| {
         for e in std::fs::read_dir(&state).unwrap() {
             std::fs::remove_file(e.unwrap().path()).unwrap();
@@ -408,19 +420,32 @@ fn fetch_tries_a_failed_download_again_and_still_checks_the_pin() {
             .env("PATH", &path)
             .env("STATE", &state)
             .env("FETCH_RETRY_WAIT", "0")
-            .env("GOATBUILDER_RELEASES_URL", "https://releases.example.org/download");
+            .env(
+                "GOATBUILDER_RELEASES_URL",
+                "https://releases.example.org/download",
+            );
         for (k, v) in env {
             c.env(k, v);
         }
         let o = c.output().unwrap();
-        let calls = std::fs::read_to_string(state.join("calls")).unwrap_or_default().lines().count();
-        (o.status.code(), String::from_utf8_lossy(&o.stderr).into_owned(), calls)
+        let calls = std::fs::read_to_string(state.join("calls"))
+            .unwrap_or_default()
+            .lines()
+            .count();
+        (
+            o.status.code(),
+            String::from_utf8_lossy(&o.stderr).into_owned(),
+            calls,
+        )
     };
 
     // Each of the two files fails once and arrives on its second try.
     let (rc, err, calls) = run("ok", &[]);
     assert_eq!(rc, Some(0), "{err}");
-    assert!(err.contains("failed (try 1 of 4); trying again in 0s"), "{err}");
+    assert!(
+        err.contains("failed (try 1 of 4); trying again in 0s"),
+        "{err}"
+    );
     assert_eq!(calls, 4, "{err}");
     assert!(d.path().join("ok/v9.9.9/SHA256SUMS").is_file());
 
@@ -559,7 +584,10 @@ fn candidate_dir(version: &str, listed: Option<&str>) -> tempfile::TempDir {
     let listed = listed.unwrap_or(&sum);
     std::fs::write(
         d.path().join("SHA256SUMS"),
-        format!("{listed}  {asset}\n{}  goatbuilder-docs.tar.gz\n", "0".repeat(64)),
+        format!(
+            "{listed}  {asset}\n{}  goatbuilder-docs.tar.gz\n",
+            "0".repeat(64)
+        ),
     )
     .unwrap();
     std::fs::write(d.path().join("SHA256SUMS.cosign-bundle"), "{}").unwrap();
@@ -574,7 +602,9 @@ fn a_candidate_is_its_published_binary_and_its_version() {
     let u = released::candidate(d.path(), &released::asset()).unwrap();
     assert_eq!(u.version, "1.0.0-rc.1");
     assert_eq!(u.bin, d.path().join(released::asset()));
-    let (sums, bundle) = u.published.expect("a candidate carries its published files");
+    let (sums, bundle) = u
+        .published
+        .expect("a candidate carries its published files");
     assert!(String::from_utf8_lossy(&sums).contains(&released::asset()));
     assert_eq!(bundle, b"{}");
 }
@@ -591,10 +621,18 @@ fn a_candidate_its_sha256sums_does_not_list_is_refused() {
     let sums = std::fs::read_to_string(d.path().join("SHA256SUMS")).unwrap();
     let first = sums.lines().next().unwrap().to_string();
     std::fs::write(d.path().join("SHA256SUMS"), format!("{sums}{first}\n")).unwrap();
-    let e = released::candidate(d.path(), &released::asset()).err().expect("a duplicate line is refused");
+    let e = released::candidate(d.path(), &released::asset())
+        .err()
+        .expect("a duplicate line is refused");
     assert!(e.contains("2 times"), "{e}");
-    std::fs::write(d.path().join("SHA256SUMS"), first.replacen("  ", " *", 1) + "\n").unwrap();
-    let e = released::candidate(d.path(), &released::asset()).err().expect("a binary-mode line is refused");
+    std::fs::write(
+        d.path().join("SHA256SUMS"),
+        first.replacen("  ", " *", 1) + "\n",
+    )
+    .unwrap();
+    let e = released::candidate(d.path(), &released::asset())
+        .err()
+        .expect("a binary-mode line is refused");
     assert!(e.contains("is not"), "{e}");
     let d = candidate_dir("1.0.0-rc.1", None);
     std::fs::remove_file(d.path().join("SHA256SUMS.cosign-bundle")).unwrap();
@@ -615,9 +653,15 @@ fn a_candidate_its_sha256sums_does_not_list_is_refused() {
 fn the_tests_run_from_the_pinned_releases_older_than_a_candidate() {
     let all = released::pinned_0x((0, 4, 3));
     assert_eq!(released::pinned_0x_before((0, 4, 3), None), all);
-    assert_eq!(released::pinned_0x_before((0, 4, 3), Some("1.0.0-rc.1")), all);
+    assert_eq!(
+        released::pinned_0x_before((0, 4, 3), Some("1.0.0-rc.1")),
+        all
+    );
     let before_090 = released::pinned_0x_before((0, 4, 3), Some("0.9.0"));
     assert!(before_090.contains(&"v0.8.0".to_string()), "{before_090:?}");
-    assert!(!before_090.contains(&"v0.9.0".to_string()), "{before_090:?}");
+    assert!(
+        !before_090.contains(&"v0.9.0".to_string()),
+        "{before_090:?}"
+    );
     assert_eq!(before_090.first().map(String::as_str), Some("v0.4.3"));
 }

@@ -13,6 +13,9 @@ DROP TRIGGER IF EXISTS goat_guard_subject ON public.peers;
 -- Peers read this to learn which kinds this site accepts: without it they
 -- count this site as accepting no staged kind, and stop recording them.
 DROP FUNCTION IF EXISTS goat_revocation_kinds_report();
+-- The portal's machine recording step stands on the kind.
+DROP FUNCTION IF EXISTS goat_revoke_netbird_machine(text, text);
+DROP FUNCTION IF EXISTS goat_netbird_machine_revoked(text);
 DO $$
 BEGIN
   IF to_regclass('public.goat_revocation_kinds_live') IS NOT NULL THEN

@@ -1,0 +1,40 @@
+# Every action pinned by commit across the organization's public repositories, grouped by
+# action (pin safety P3, ops/ci/action-pins-report.py). Flags one version comment pinned
+# to different commits, and a commit on no tag outside its action's default branch. A
+# report, not a gate: each repository's pin-reachability job is the gate. The summary is
+# the job summary; the full report is the run's artifact.
+name: action-pins-report
+on:
+  schedule:
+    - cron: '41 5 * * 1'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: action-pins-report
+  cancel-in-progress: false
+jobs:
+  report:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the report's own tests
+        run: |
+          python3 -m pip install -q pytest
+          python3 -m pytest -q ops/ci/test_action_pins_report.py
+      - name: every pin in the organization's public repositories
+        env:
+          # One call lists the repositories; the rest is git. Also used for a commit git cannot settle.
+          GITHUB_TOKEN: ${{ github.token }}
+          ORG: ${{ github.repository_owner }}
+        run: |
+          python3 ops/ci/action-pins-report.py --org "$ORG" --out "$RUNNER_TEMP/action-pins" --cache "$RUNNER_TEMP/action-pins-cache.json"
+          cat "$RUNNER_TEMP/action-pins/action-pins.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: action-pins-report
+          path: ${{ runner.temp }}/action-pins/action-pins.*
+          retention-days: 30

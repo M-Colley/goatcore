@@ -381,6 +381,26 @@ func (s *Store) RequestOperatorKey(ctx context.Context, k *OperatorKey) (*Operat
 		return nil, fmt.Errorf("begin operator key request: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	// One live key per person and goatnet is a check under a lock on the
+	// pair, not a unique index: a store opened with a site has no index
+	// (migration version 4), so two sites cut off from each other each take
+	// a request, both rows replicate, and value_collisions lists the pair for
+	// the operator. At one site the lock makes the check and the insert one
+	// step, as the index did.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('operator_keys live' || chr(10) || $1 || chr(10) || $2, 0))`,
+		row.Handle, row.Env); err != nil {
+		return nil, fmt.Errorf("lock operator key request: %w", err)
+	}
+	var liveID string
+	err = tx.GetContext(ctx, &liveID, `SELECT id FROM `+s.operatorKeysFrom()+` WHERE handle = $1 AND env = $2 AND status IN ($3, $4)
+		ORDER BY created_at DESC, id LIMIT 1`, row.Handle, row.Env, OperatorKeyRequested, OperatorKeyActive)
+	switch {
+	case err == nil:
+		_ = tx.Rollback()
+		return s.OperatorKey(ctx, liveID)
+	case !errors.Is(err, sqlErrNoRows()):
+		return nil, fmt.Errorf("read live operator key: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, `INSERT INTO operator_key_requesters (id, requested_by) VALUES ($1, $2)`,
 		row.ID, row.RequestedBy); err != nil {
 		return nil, fmt.Errorf("record operator key requester: %w", err)
@@ -443,6 +463,15 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	if err := s.requireOwner(ctx, "operator_keys", id); err != nil {
 		return nil, err
 	}
+	// Two requests for one person and goatnet can both exist after two sites
+	// each took one while cut off (value_collisions lists the pair). Only one
+	// of them may become a key; the UPDATE below checks again.
+	if other, err := s.activeOperatorKeyBeside(ctx, row); err != nil {
+		return nil, err
+	} else if other != "" {
+		return nil, fmt.Errorf("%w: %s already holds active key %s on %q; revoke it or reject this request",
+			ErrOperatorKeyWrongState, row.Handle, other, row.Env)
+	}
 	secret, err := mintOperatorSecret()
 	if err != nil {
 		return nil, err
@@ -454,11 +483,32 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	// Only while the key is still requested, and with a site configured only
 	// at its owner site: a revoke or another decision made since the read
 	// above is kept, and reported as the state found.
-	owned, args := s.ownerFilter("owner_site", []any{OperatorKeyActive, secret, OperatorKeyFingerprint(secret), decidedBy, now, id, OperatorKeyRequested})
-	res, err := s.db.ExecContext(ctx, `
+	// With a ledger (ledger.go) a key revoked there is not approved, and
+	// another key counts as active only if the ledger has not revoked it.
+	// With operator_key_secrets (version 9) the replicated row's secret stays
+	// empty and the secret waits at this site, written in the same
+	// transaction as the decision (operatorkey_secret.go).
+	rowSecret := secret
+	if s.localSecrets {
+		rowSecret = ""
+	}
+	owned, args := s.ownerFilter("owner_site", []any{OperatorKeyActive, rowSecret, OperatorKeyFingerprint(secret), decidedBy, now, id, OperatorKeyRequested})
+	notRevoked := ""
+	if s.hasLedger() {
+		notRevoked = ` AND NOT goat_revoked('console.operator_key', operator_keys.id)`
+	}
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("approve operator key: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `
 		UPDATE operator_keys
 		   SET status = $1, secret = $2, fingerprint = $3, decided_by = $4, decided_at = $5
-		 WHERE id = $6 AND status = $7`+owned,
+		 WHERE id = $6 AND status = $7
+		   AND NOT EXISTS (SELECT 1 FROM `+s.operatorKeysView()+` o
+		                    WHERE o.handle = operator_keys.handle AND o.env = operator_keys.env
+		                      AND o.status = $1 AND o.id <> operator_keys.id)`+notRevoked+owned,
 		args...)
 	if err != nil {
 		return nil, fmt.Errorf("approve operator key: %w", err)
@@ -468,6 +518,14 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	}
 	if err := s.operatorKeyDecisionLanded(ctx, id, res); err != nil {
 		return nil, err
+	}
+	if s.localSecrets {
+		if err := holdOperatorKeySecret(ctx, tx, id, secret); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("approve operator key: commit: %w", err)
 	}
 	return s.OperatorKey(ctx, id)
 }
@@ -524,6 +582,12 @@ func (s *Store) CollectOperatorKey(ctx context.Context, id, handle string) (stri
 
 // RevokeOperatorKey ends a key's life. The caller removes the key file; the
 // portal stops accepting it within one reload interval.
+//
+// With a site configured the revocation is also a row of the ledger
+// goat_revocations (ledger.go), written in the same transaction and once per
+// key however often it is revoked, here or at another site. Every read takes
+// the key's revocation from the ledger, so another site's later write to the
+// row does not make the key active again.
 func (s *Store) RevokeOperatorKey(ctx context.Context, id, revokedBy, note string) (*OperatorKey, error) {
 	// One transaction with the row locked from the read to the write: a
 	// decision racing the revoke waits, then finds the key revoked and reports
@@ -541,8 +605,20 @@ func (s *Store) RevokeOperatorKey(ctx context.Context, id, revokedBy, note strin
 	if err != nil {
 		return nil, fmt.Errorf("revoke operator key: %w", err)
 	}
+	if s.hasLedger() {
+		if err := s.writeRevocation(ctx, tx, LedgerOperatorKey, id, revokedBy); err != nil {
+			return nil, err
+		}
+	}
+	if s.localSecrets {
+		if err := dropOperatorKeySecret(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
 	if status == OperatorKeyRevoked {
-		_ = tx.Rollback()
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("revoke operator key: commit: %w", err)
+		}
 		return s.OperatorKey(ctx, id) // idempotent: revoking twice is not an error worth raising
 	}
 	if operatorKeyRevokeAfterRead != nil {
@@ -577,6 +653,21 @@ func (s *Store) OperatorKey(ctx context.Context, id string) (*OperatorKey, error
 		return nil, ErrNotFound
 	}
 	return rows[0], nil
+}
+
+// activeOperatorKeyBeside returns the id of another active key for row's
+// handle and env, or "".
+func (s *Store) activeOperatorKeyBeside(ctx context.Context, row *OperatorKey) (string, error) {
+	var id string
+	err := s.db.GetContext(ctx, &id, `SELECT id FROM `+s.operatorKeysFrom()+` WHERE handle = $1 AND env = $2 AND status = $3 AND id <> $4
+		ORDER BY id LIMIT 1`, row.Handle, row.Env, OperatorKeyActive, row.ID)
+	if errors.Is(err, sqlErrNoRows()) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read active operator keys: %w", err)
+	}
+	return id, nil
 }
 
 // LiveOperatorKeyFor returns the requested-or-active row for a handle in an
@@ -618,7 +709,7 @@ func (s *Store) queryOperatorKeys(ctx context.Context, where string, args ...any
 	q := `SELECT id, created_at, handle, email, env, reason, status, fingerprint,
 	             secret, decided_by, decided_at, delivered_at, revoked_by, revoked_at, note,
 	             COALESCE((SELECT r.requested_by FROM operator_key_requesters r WHERE r.id = operator_keys.id), '')
-	        FROM operator_keys ` + where
+	        FROM ` + s.operatorKeysFrom() + ` ` + where
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query operator keys: %w", err)
@@ -692,7 +783,7 @@ func (s *Store) UncollectedOperatorKeys(ctx context.Context, olderThan int64) ([
 	err := s.db.SelectContext(ctx, &out,
 		`SELECT id, created_at, handle, email, env, reason, status, fingerprint,
 		        secret, decided_by, decided_at, delivered_at, revoked_by, revoked_at, note
-		   FROM operator_keys
+		   FROM `+s.operatorKeysFrom()+`
 		   WHERE status = $1 AND delivered_at = 0 AND secret <> '' AND decided_at < $2
 		   ORDER BY decided_at ASC`,
 		OperatorKeyActive, olderThan)

@@ -118,8 +118,10 @@ discover_compose_files() {
     docker-compose.dashboard.yml \
     docker-compose.isitup.yml \
     docker-compose.oauth2-proxy-dashboard.yml \
+    docker-compose.oauth2-proxy-dashboard.provider-ca.yml \
     docker-compose.id-admin-console.yml \
     docker-compose.oauth2-proxy-id-console.yml \
+    docker-compose.oauth2-proxy-id-console.provider-ca.yml \
   ; do
     [ -f "$f" ] && COMPOSE_FILES+=(-f "$f")
   done

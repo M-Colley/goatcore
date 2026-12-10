@@ -64,9 +64,26 @@ phases:
     label: "the node's own node_exporter (node-exporter-deploy.yml), limited to the node and bound to its mesh address only: what an observability machine of the site scrapes"
     plays:
       - {play: node-exporter-deploy.yml, args: "-e target={site_group} -e node_exporter_listen_on_mesh=true"}
+  # The site's key service in standby (ADR 1164): its SVID from the site's own
+  # SPIRE server, admitted by the site's router, publishing nothing while the
+  # founder's key service answers. Only with a pinned image that knows standby
+  # (ops/goatbuilder/image-features.yaml); otherwise a SKIP line names it.
+  - builtin: key-service
+    when: joiner
   - builtin: mesh-dns
     when: joiner
   - builtin: single-host-obs
     when: joiner
+  # A site that sets netbird_dashboard_read_only: the read-only NetBird
+  # dashboard, its client written at the goatnet's hub (gate rows I3, I1).
+  - builtin: read-only-dashboard
+    when: joiner
   - builtin: founder-bootstrap
     when: founder
+  # A joining site's second core, its streaming standby (router_role B beside
+  # the site's A host): none of the joiner steps above, which build the site's
+  # primary, but a SPIRE agent attesting to the A host's server, the primary
+  # side of the pair on the A host, and site-bootstrap on the node, whose
+  # phase 6A makes it a streaming copy of the A host.
+  - builtin: joiner-standby
+    when: standby

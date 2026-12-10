@@ -1,0 +1,25 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# Fixed by ADR 1290, not settings: the journal never holds identities,
+# credentials or tokens.
+
+# Databases that hold identities, sessions or the admin stores (the portal's
+# registry and the console's stores, in their old databases or, after ADR
+# 1296, in goat_admin).
+change_journal_refused_databases:
+  - kratos
+  - hydra
+  - portal_registry
+  - id_console_onboard
+  - id_console_orgs
+  - goat_admin
+  - netbird_idp
+
+# NetBird tables Spock replicates that hold a credential or a token: personal
+# access tokens and setup keys (named by the ADR), and invites, which hold a
+# hashed invite token.
+change_journal_never_track:
+  - public.personal_access_tokens
+  - public.setup_keys
+  - public.user_invites
+

@@ -1,0 +1,20 @@
+pattern	lines
+rosenpass	0
+WARN.*pqkem	31
+rekey failed	0
+sending offer	14959
+sending answer	6199
+received offer	12980
+received answer	9773
+OnRemoteOffer	13174
+context deadline exceeded	22
+ICE	77382
+connection timeout	0
+failed to send	60
+ResourceExhausted	136
+peer outbound channel full	136
+message larger than max	0
+rekey attempt timed out	31
+panic:	0
+Main process exited	0
+all	255450

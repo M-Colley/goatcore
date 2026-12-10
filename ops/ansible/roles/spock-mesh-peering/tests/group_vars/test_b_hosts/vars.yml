@@ -1,6 +1,9 @@
 ---
 # test-b site shape — single-Orin, full_mesh topology.
 site_id: test-b
+# test-b joined test-a: the role reads the replicator password as
+# TEST_A_REPLICATOR_PASS first (run-test.sh exports only that name).
+join_founder_site: test-a
 participates_in_spock: true
 intra_site_pair: false
 inter_site_spock_topology: full_mesh
@@ -12,7 +15,31 @@ spock_mesh_databases:
     repset:
       name: test_mgmt
       tables: [spock_repset_smoke]
+  # An admin-store database (ADR 1296): one database, goat_admin, with each
+  # store's tables in its own schema and the registry in a replication set of
+  # its own (design island-mode-multi-writer.md 9.1 P3). run-test.sh creates
+  # the database and the tables, and no spock extension: the role installs it.
+  - name: goat_admin
+    replication_sets: [portal_registry, id_console]
+    repsets:
+      - name: portal_registry
+        tables: [portal_registry.vendors]
+      - name: id_console
+        tables: [id_console_onboard.onboard_proposals, id_console_orgs.orgs]
 
 # The fixture has no NetBird tables for the revocation guard to attach to;
 # the guard is covered by ops/postgres/spock/tests/partition-revoke.
 spock_mesh_revocation_guard: false
+# Nor accounts and setup_keys for the network serial floor; covered by the
+# partition harness (netbird-x15-enrol-both-sides-serial).
+spock_mesh_network_serial: false
+# Nor the NetBird tables the apply notification attaches to; covered by the
+# partition harness (netbird-x15-apply-notifies-receiving-site).
+spock_mesh_apply_notify: false
+
+# Both test sites keep the admin stores in goat_admin (ADR 1296): the role
+# refuses an entry for goat_admin while any site does not (GB-622).
+admin_stores_shared_database: true
+# The stand-in store schemas in goat_admin have no schema_migrations, so no
+# floor here; tests/schema-floor/run.sh tests the floor in goat_admin.
+spock_mesh_schema_floor: {}

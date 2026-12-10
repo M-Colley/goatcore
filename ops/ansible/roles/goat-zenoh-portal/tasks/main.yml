@@ -206,6 +206,12 @@
     name: goat-zenoh-portal-store
     public: true
 
+# portal_store_only (defaults): the store step alone, nothing published,
+# rendered or started.
+- name: goat-zenoh-portal | the store step alone (portal_store_only)
+  ansible.builtin.meta: end_host
+  when: portal_store_only | bool
+
 # ---------------------------------------------------------------------------
 # Cloudflare DNS publish — mirrors the airdefenders + panoscope pattern.
 # Runs only when portal_publish_cloudflare_dns is true; delegate_to:
@@ -471,7 +477,7 @@
           The portal bind-mounts it, so every real cert mint would 500. A missing
           binary is built and installed by the tasks above; a directory is removed
           by hand. By hand, build and install it for this host's arch, then re-run:
-            cd ops/enrollment && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 \
+            cd ops/enrollment && GOOS=linux GOARCH=arm64 CGO_ENABLED=0 GOFIPS140=v1.0.0-c2097c7c \
               go build -tags nopiv -o /tmp/cert-sign ./cmd/cert-sign
             scp /tmp/cert-sign <host>:  &&  ssh <host> 'sudo rmdir /usr/local/bin/cert-sign 2>/dev/null;
               sudo install -m 0755 ~/cert-sign /usr/local/bin/cert-sign'
@@ -479,6 +485,50 @@
           dependency, which is not needed for age-encrypted dev-CA signing.)
         quiet: true
   when: not (portal_cert_sign_fake | bool)
+
+# The same holds for bundle-create when portal_bundle_create_bin is set: the
+# compose file bind-mounts it from the host, and a missing source becomes an
+# empty directory, so every machine enrolment answers 500 {"code": "mint"}
+# ("fork/exec .../bundle-create: permission denied"). The binary is built on the
+# controller for the host's architecture, from this checkout's ops/enrollment, on
+# every run, and installed where it differs, so an upgrade replaces a stale one;
+# a DIRECTORY is refused, as for cert-sign. A newly installed binary recreates the
+# portal container (Bring up portal): a restart keeps the mount the container was
+# created with, and one created over the directory fails "not a directory".
+- name: Assert the host bundle-create binary exists and is a FILE
+  block:
+    - name: Stat the host bundle-create binary
+      ansible.builtin.stat:
+        path: "{{ portal_bundle_create_bin }}"
+      register: portal_bundle_create_stat
+
+    - name: Build and install bundle-create (where it is not a directory)
+      ansible.builtin.include_tasks: bundle-create-install.yml
+      when: not (portal_bundle_create_stat.stat.isdir | default(false))
+
+    - name: Stat the host bundle-create binary again
+      ansible.builtin.stat:
+        path: "{{ portal_bundle_create_bin }}"
+      register: portal_bundle_create_stat_after
+
+    - name: Refuse to deploy a portal whose bundle-create mount is a directory
+      ansible.builtin.assert:
+        that:
+          - portal_bundle_create_stat_after.stat.exists
+          - portal_bundle_create_stat_after.stat.isreg | default(false)
+        fail_msg: >-
+          {{ portal_bundle_create_bin }} on this host is
+          {{ 'a DIRECTORY (docker created it from a missing bind-mount source)'
+             if portal_bundle_create_stat_after.stat.isdir | default(false)
+             else 'missing' }}.
+          The portal bind-mounts it, so every machine enrolment would 500. A
+          missing binary is built and installed by the tasks above; a directory
+          is removed by hand (sudo rmdir {{ portal_bundle_create_bin }}), then
+          re-run this play, which installs the binary and recreates the portal.
+        quiet: true
+  when:
+    - portal_bundle_create_bin | length > 0
+    - not (portal_cert_sign_fake | bool)
 
 - name: Copy zenoh-trial onboarding packet from controller
   ansible.builtin.copy:
@@ -751,8 +801,11 @@
   notify: restart goat-zenoh-portal
 
 - name: Pull portal image
-  community.docker.docker_compose_v2_pull:
-    project_src: "{{ portal_data_dir }}"
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose"
+    chdir: "{{ portal_data_dir }}"
+    executable: python3
   changed_when: false
 
 # The image's CLI against the rendered command line, BEFORE anything restarts.
@@ -914,10 +967,17 @@
     - portal_traefik_dynamic_filename_legacy | default('') | length > 0
     - portal_traefik_dynamic_filename_legacy != portal_traefik_dynamic_filename
 
+# portal_db_tls: the helper and its three files before the portal starts; off,
+# whatever an earlier run left is removed.
+- name: Database TLS client certificate
+  ansible.builtin.include_tasks: db-tls.yml
+
 - name: Bring up portal
   community.docker.docker_compose_v2:
     project_src: "{{ portal_data_dir }}"
     state: present
+    # A newly installed bundle-create needs a new container: see its block above.
+    recreate: "{{ 'always' if (portal_bundle_create_installed.changed | default(false)) else 'auto' }}"
 
 # Portal image is glibc-dynamic distroless — no curl / wget / sh inside.
 # Verify the container is Running here; full /api/health end-to-end check
@@ -1016,6 +1076,11 @@
   when:
     - portal_problem_pages_enabled | default(false)
     - portal_problem_pages_state_pre.stdout != portal_problem_pages_state_post.stdout
+
+# The portal's start rewrites the router's slot fragment, and the router is
+# recreated to load it: wait until it answers again (tasks/router-wait.yml).
+- name: Wait for the router the portal's start recreates
+  ansible.builtin.include_tasks: router-wait.yml
 
 # Deploy ledger (/var/lib/goat/goat-zenoh-portal/deploy-history.jsonl) is now
 # written by the shared `rollback-ledger` meta-dependency (meta/main.yml) per

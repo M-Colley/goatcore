@@ -141,7 +141,7 @@ absent rather than inferred.
 ## Who answers for a peer
 
 Both pages carry an **Owner** column, and every owner is one click from the
-identity it resolves to. The operator ask this closes: a row on a dashboard is
+identity it resolves to. The requirement this closes: a row on a dashboard is
 only actionable if you can get from it to whoever is answerable — whether the
 peer is a person's laptop, a machine, or a piece of substrate.
 

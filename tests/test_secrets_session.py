@@ -6,6 +6,7 @@ first on PATH; the stub keychain is a directory under a temp dir.
 
 Run: python3 -m unittest tests/test_secrets_session.py -v
 """
+import pathlib
 import json
 import os
 import shutil
@@ -403,7 +404,7 @@ class LinuxKeyring(Base):
             return None
         for f in os.listdir(self.kr):
             if f.endswith(".key"):
-                k = json.load(open(os.path.join(self.kr, f)))
+                k = json.loads(pathlib.Path(os.path.join(self.kr, f)).read_text())
                 if k["desc"] == f"goat-secrets-session-{store}":
                     return k
         return None
@@ -449,7 +450,7 @@ class LinuxKeyring(Base):
         for f in os.listdir(self.kr):
             if f.endswith(".key"):
                 k["expiry"] = time.time() - 1
-                json.dump(k, open(os.path.join(self.kr, f), "w"))
+                pathlib.Path(os.path.join(self.kr, f)).write_text(json.dumps(k))
         self.assertEqual(self.session("token", "1password").returncode, 1)
         r = self.with_secrets(GOAT_SECRET_STORE="1password", OP_ACCOUNT="example.1password.com",
                               DB_PASS="op://<vault>/item/password")

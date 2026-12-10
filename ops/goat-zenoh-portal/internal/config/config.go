@@ -63,6 +63,13 @@ type Config struct {
 	// limiter, so without it any key could open N streams for N polls a
 	// second. Operators are exempt. 0 disables the cap.
 	MaxStreamsPerPrincipal int
+
+	// Peer probation policy (ADR 1232 stages 4 and 5). Zero takes the
+	// registry default: close period 10 minutes, cure window 7 days, reminder
+	// interval 48 hours.
+	PeerProbationClosePeriod      time.Duration
+	PeerProbationCureWindow       time.Duration
+	PeerProbationReminderInterval time.Duration
 	// BundleTTL is how long a bundle download link works after it is minted.
 	// After it the link answers 410 and the bundle is re-issued by a rotate.
 	// Must be positive.
@@ -95,8 +102,11 @@ type Config struct {
 
 	// SlotRanges is each site's share of the slot pool (env
 	// PORTAL_SLOT_RANGES, flag --slot-ranges): comma-separated site:lo-hi, the
-	// same list at every site of the goatnet. With GOAT_SITE set, a portal claims
-	// slots only inside its own ranges. Empty declares none.
+	// same list at every site of the goatnet. The hub writes it; a portal at
+	// any other site writes none and refuses to start unless the list is the
+	// one the hub wrote (design island-mode-multi-writer.md §5.2). With
+	// GOAT_SITE set, a portal claims slots only inside its own ranges. Empty
+	// declares none, and is refused with GOAT_SITE set.
 	SlotRanges string
 
 	// RosterPath is the committed declared-half registry artifact
@@ -378,6 +388,13 @@ type Config struct {
 	MeshSitePrefix     string
 	MeshKeyMintEnabled bool
 	MeshKeyTTL         string // e.g. "24h" — the window to join, not the peer's life
+	// NetbirdLedgerDSN is a Postgres DSN for NetBird's database, as a role whose
+	// only rights there are EXECUTE on goat_revoke_netbird_machine and
+	// goat_netbird_machine_revoked (revocation-guard/netbird.sql). Set, a machine
+	// revoke records the machine in NetBird's revocation ledger (rule X5) and a
+	// machine mint refuses a machine revoked there. Empty: neither happens, and
+	// the revoke response says netbird_subject: not_configured.
+	NetbirdLedgerDSN string
 	// MeshExercisePrefixes maps exercise names to their EX-* group prefixes
 	// ("drill1=EX-DRILL1,drill2=EX-DRILL2"). Rendered by ansible from the
 	// taxonomy's netbird_exercises — one fact, one home; the portal never
@@ -464,6 +481,7 @@ type Config struct {
 func LoadFromFlags(args []string) (*Config, error) {
 	fs := flag.NewFlagSet("serve", flag.ContinueOnError)
 	cfg := &Config{}
+	var envErrs []error
 
 	fs.StringVar(&cfg.Listen, "listen", envOr("PORTAL_LISTEN", "127.0.0.1:8090"), "HTTP listener address")
 	fs.StringVar(&cfg.IdentityModel, "identity-model", envOr("PORTAL_IDENTITY_MODEL", IdentityModelPerVendor), "Onboarding identity model: per-vendor or per-uuid-slot-pool (ADR 1025)")
@@ -474,7 +492,7 @@ func LoadFromFlags(args []string) (*Config, error) {
 	fs.BoolVar(&cfg.LazySlotStorage, "lazy-slot-storage", envBool("PORTAL_LAZY_SLOT_STORAGE", false), "Per-uuid mode: the router does not pre-cut a store per pool slot; live-add the slot's <anchor>/** store via admin-REST at mint (must match the router's zenoh_lazy_slot_storage)")
 	fs.IntVar(&cfg.TopicBudgetSelfBlock, "topic-budget-self-block", envInt("PORTAL_TOPIC_BUDGET_SELF_BLOCK", 0), "Automatic self-service topic-budget allowance every onboarded slot holds (must equal zenoh_topic_budget_self_block); 0 disables the budget-projection endpoint")
 	fs.StringVar(&cfg.DBDSN, "db-dsn", envOr("PORTAL_DB_DSN", ""), "Postgres DSN of the registry database (required)")
-	fs.StringVar(&cfg.SlotRanges, "slot-ranges", envOr("PORTAL_SLOT_RANGES", ""), "Each site's share of the slot pool, site:lo-hi[,site:lo-hi...], the same at every site; empty declares none")
+	fs.StringVar(&cfg.SlotRanges, "slot-ranges", envOr("PORTAL_SLOT_RANGES", ""), "Each site's share of the slot pool, site:lo-hi[,site:lo-hi...], the same at every site; written at the hub only; empty declares none")
 	fs.StringVar(&cfg.DBPath, "db", envOr("PORTAL_DB", ""), "SQLite registry path of the pre-Postgres build; not opened, only refused with the import instruction")
 	fs.StringVar(&cfg.RosterPath, "roster-path", envOr("PORTAL_ROSTER_PATH", ""), "Path to the committed declared-half registry docs/operators/roster.json (Data-Access COP reconciliation); empty disables")
 	fs.StringVar(&cfg.ReleaseSetsPath, "release-sets-path", envOr("PORTAL_RELEASE_SETS_PATH", ""), "Path to the committed release-set registry ops/permissions/release-sets.yaml (ADR 1027 B2 governance reveal); empty disables")
@@ -547,6 +565,7 @@ func LoadFromFlags(args []string) (*Config, error) {
 
 	// ADR 1116 §9 — the machine mint derives auto_groups from the node-class.
 	fs.StringVar(&cfg.MeshSitePrefix, "mesh-site-prefix", envOr("PORTAL_MESH_SITE_PREFIX", ""), "This goatnet's NetBird group-name prefix (e.g. GALAXY-PROD), matching netbird_acl_taxonomy.yml. Required to mint machine setup keys")
+	fs.StringVar(&cfg.NetbirdLedgerDSN, "netbird-ledger-dsn", envOr("PORTAL_NETBIRD_LEDGER_DSN", ""), "Postgres DSN of NetBird's database for its revocation ledger (rule X5): machine revoke records the machine there, machine mint refuses a machine revoked there (empty = off)")
 	fs.BoolVar(&cfg.MeshKeyMintEnabled, "mesh-key-mint-enabled", envBool("PORTAL_MESH_KEY_MINT_ENABLED", false), "ADR 1116 §9: let the machine mint create the NetBird setup key with auto_groups DERIVED from the node-class, instead of a human choosing them. Off = the derived groups are reported and a human still assigns them")
 	fs.StringVar(&cfg.MeshKeyTTL, "mesh-key-ttl", envOr("PORTAL_MESH_KEY_TTL", "24h"), "How long a minted machine setup key stays usable — the window to join, not the peer's lifetime")
 	fs.StringVar(&cfg.MeshExercisePrefixes, "mesh-exercise-prefixes", envOr("PORTAL_MESH_EXERCISE_PREFIXES", ""), "Exercise name → EX-* group-prefix map (name=EX-PREFIX, comma-separated), rendered from netbird_acl_taxonomy.yml's netbird_exercises. Lets the machine mint scope a key to an exercise's synthetic-site groups")
@@ -570,6 +589,24 @@ func LoadFromFlags(args []string) (*Config, error) {
 	// Display-only lexicon (docs/design/portal-lexicon.md). Empty = legacy
 	// default wording; a goatnet overrides ProductName/ProductTitle/Org via the
 	// ansible role's portal.env. Org alone derives plural + title-case forms.
+	durationFlag := func(dst *time.Duration, name, env, usage string) {
+		dflt := time.Duration(0)
+		if v := os.Getenv(env); v != "" {
+			d, err := time.ParseDuration(v)
+			if err != nil || d < 0 {
+				envErrs = append(envErrs, fmt.Errorf("%s=%q: want a non-negative Go duration such as 10m or 168h", env, v))
+			} else {
+				dflt = d
+			}
+		}
+		fs.DurationVar(dst, name, dflt, usage)
+	}
+	durationFlag(&cfg.PeerProbationClosePeriod, "peer-probation-close-period", "PORTAL_PEER_PROBATION_CLOSE_PERIOD",
+		"How long a peer must read clean before its probation entry closes (0 = 10m)")
+	durationFlag(&cfg.PeerProbationCureWindow, "peer-probation-cure-window", "PORTAL_PEER_PROBATION_CURE_WINDOW",
+		"Deadline set on a peer probation entry when it opens; past it the entry is flagged escalated (0 = 168h)")
+	durationFlag(&cfg.PeerProbationReminderInterval, "peer-probation-reminder-interval", "PORTAL_PEER_PROBATION_REMINDER_INTERVAL",
+		"Least time between two notices to a peer's owner (0 = 48h)")
 	fs.StringVar(&cfg.Lexicon.ProductName, "lex-product-name", envOr("PORTAL_LEX_PRODUCT_NAME", ""), "Display lexicon: product name title-prefix (default 'Zenoh Trial')")
 	fs.StringVar(&cfg.Lexicon.ProductTitle, "lex-product-title", envOr("PORTAL_LEX_PRODUCT_TITLE", ""), "Display lexicon: masthead <h1> (default '<ProductName> — <OrgTitle> Portal')")
 	fs.StringVar(&cfg.Lexicon.Org, "lex-org", envOr("PORTAL_LEX_ORG", ""), "Display lexicon: top-level-entity noun, singular lowercase (default 'vendor')")
@@ -586,6 +623,9 @@ func LoadFromFlags(args []string) (*Config, error) {
 
 	if err := fs.Parse(args); err != nil {
 		return nil, err
+	}
+	if len(envErrs) > 0 {
+		return nil, errors.Join(envErrs...)
 	}
 	if cfg.CARootCert == "" {
 		cfg.CARootCert = caRootCertAlias
@@ -648,6 +688,10 @@ func parseOperatorAPIKeys(raw string) (map[string]string, error) {
 
 // Validate returns a non-nil error when the configuration is structurally
 // incomplete. Called once at startup; fail fast.
+// MinAuditS3SecretKeyLen is the shortest audit storage secret key whose request
+// signing key ("AWS4" plus the secret) FIPS mode accepts for HMAC.
+const MinAuditS3SecretKeyLen = 10
+
 func (c *Config) Validate() error {
 	if c.Listen == "" {
 		return errors.New("listen address is required (--listen)")
@@ -702,6 +746,12 @@ func (c *Config) Validate() error {
 		if strings.TrimSpace(c.CertSignCAID) == "" {
 			return errors.New("cert-sign requires --ca-id, the id of this goatnet's signing CA (or --cert-sign-fake)")
 		}
+	}
+	// Request signing keys HMAC-SHA256 with "AWS4" plus the secret, and the Go
+	// Cryptographic Module in FIPS mode refuses an HMAC key shorter than 112 bits
+	// (14 bytes): a shorter secret would fail every signed request.
+	if n := len(c.AuditS3SecretKey); n > 0 && n < MinAuditS3SecretKeyLen {
+		return fmt.Errorf("audit storage secret key (PORTAL_AUDIT_S3_SECRET_KEY) has %d characters; at least %d are required: request signing keys HMAC-SHA256 with \"AWS4\" plus the secret, and FIPS mode refuses an HMAC key shorter than 14 bytes", n, MinAuditS3SecretKeyLen)
 	}
 	return nil
 }

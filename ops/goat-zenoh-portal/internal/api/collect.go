@@ -271,7 +271,7 @@ func (s *Server) collectFabricCredential(w http.ResponseWriter, r *http.Request)
 		writeError(w, http.StatusInternalServerError, "mark_bundle", err.Error())
 		return
 	}
-	if err := s.reg.StampSlotCertAt(r.Context(), anchor, res.BundleToken, res.TarballPath, gen, identityID); err != nil {
+	if err := s.reg.StampSlotCertAt(r.Context(), anchor, res.TarballPath, gen, identityID); err != nil {
 		writeError(w, http.StatusConflict, "slot_changed_hands", err.Error()+"; nothing was handed out, collect again")
 		return
 	}

@@ -159,6 +159,11 @@ rendering or restarting anything. A subscriber image labelled
 `io.goat.audit-subscriber.cutover=v2` requires `audit_subscriber_v2_enabled: true`,
 and `audit_subscriber_v2_enabled: true` requires that label: an older image
 would ignore the V2 settings and keep storing bodies.
+The audit-subscriber row in `ops/pins/fleet-pins.yaml` records the pinned
+image's label as `cutover: v2` or `cutover: none`; a deviation that pins another
+image records that image's label beside its value. goatbuilder's config preflight
+compares it with the site's `audit_subscriber_v2_enabled` before a node changes
+(GB-612).
 A portal image labelled `io.goat.zenoh-portal.storage-tls=required` with a
 provisioned audit reader requires `minio_tls_enabled: true` and an `https://`
 `minio_s3_endpoint`. The portal Postgres cutover and rollback playbooks ask the

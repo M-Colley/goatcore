@@ -1,0 +1,14 @@
+code: GB-585
+tool: goatbuilder
+title: an existing Spock site lacks the disk for the WAL its slots may hold
+what: 'Each slot the new site takes on an existing site may hold WAL there up to that site''s max_slot_wal_keep_size. The site named has less free space under its PGDATA than 8 GiB or twice its cap, whichever is larger, or the free space or the cap could not be read, or it has no cap at all. Nothing was changed.'
+causes:
+- the site's Postgres data sits on a small volume, or other data fills it
+- the site runs an image or a setting with max_slot_wal_keep_size = -1 (no cap)
+fixes:
+- free space on the volume holding that site's PGDATA, or move the data to a larger volume, then run join-node again
+- 'for no cap: move the goatnet''s postgres_spock_image pin to the shipped image, which sets one, and deploy it with ops/ansible/postgres-spock-deploy.yml'
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+- 'GB-585: '

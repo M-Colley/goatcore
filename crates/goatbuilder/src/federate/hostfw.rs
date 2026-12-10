@@ -31,6 +31,11 @@ use super::hostalloc::agreement_of;
 pub const RENDERER: &str =
     "ops/ansible/roles/goat-host-firewall/files/goat-host-firewall-render.py";
 
+/// The task every edge play runs first (GB-279): the peering plays require the
+/// baseline on an edge. The plan holds an edge to it only when the checkout
+/// carries it, as it reads the role's default from the checkout.
+pub const REQUIRE: &str = "ops/ansible/roles/goat-host-firewall/tasks/require.yml";
+
 /// The fields of `_hf_input.host` read from the live host. They never change
 /// the ruleset or its hash, and the plan cannot read them, so it leaves them out.
 #[cfg_attr(not(test), allow(dead_code))]
@@ -48,10 +53,12 @@ pub struct HostFirewall {
     /// `ansible_host`, else the inventory name: a host that moves is a changed input.
     pub address: String,
     pub group: String,
-    /// NOT APPLICABLE (baseline off), PASS (rendered), or BLOCKED.
+    /// NOT APPLICABLE (baseline off on a core), PASS (rendered), or BLOCKED
+    /// (an edge with the baseline off is BLOCKED with GB-279).
     pub outcome: String,
     pub detail: String,
-    /// The renderer's refusal code (GB-210..215), when it refused.
+    /// The renderer's refusal code (GB-210..215) when it refused, or GB-279 for
+    /// an edge with the baseline off.
     #[serde(default)]
     pub code: Option<String>,
     /// The ruleset's sha256, as the renderer and the role print it.
@@ -581,7 +588,10 @@ fn host_input(s: &Scope, profile: &str) -> Result<Value, String> {
         _ => Value::Null,
     };
     // The core play sets these itself (peering-republisher.yml): the SPIRE
-    // bundle port only on the SPIRE server's host, and never any sources.
+    // bundle port only on the SPIRE server's host, and never any sources. The
+    // port is the host port the edge's inbound forward targets
+    // (peering_spire_server_bundle_port: roles/spire's
+    // spire_federation_bundle_host_port), not the link's bundle port.
     let (spire_port, spire_sources) = if profile == "core" {
         let on = truthy(&s.get("peering_spire_enabled", None, Y::Bool(false))?)
             && scalar(&s.get("peering_spire_server_host", None, Y::String(String::new()))?)
@@ -589,8 +599,13 @@ fn host_input(s: &Scope, profile: &str) -> Result<Value, String> {
                 == Some(s.host.as_str());
         let port = if on {
             Value::from(
-                int_of(&s.get("peering_spire_bundle_port", None, Y::Number(8443.into()))?)
-                    .ok_or("peering_spire_bundle_port is not a number")?,
+                int_of(&s.get(
+                    "peering_spire_server_bundle_port",
+                    Some("goat-peering-spire"),
+                    // The core play's own fallback (peering-republisher.yml).
+                    Y::String("{{ spire_federation_bundle_host_port | default('8444') }}".into()),
+                )?)
+                .ok_or("peering_spire_server_bundle_port is not a number")?,
             )
         } else {
             json!("")
@@ -902,6 +917,85 @@ pub fn input(c: &HostContext, host: &str, profile: &str) -> Result<Value, String
     }))
 }
 
+/// GB-493: each host named as `peering_spire_server_host` (read, with
+/// `peering_spire_enabled`, at every host of the edge and core groups as their
+/// plays read it) whose own values put it at a joining site: `goatnet_founder`
+/// false, or `join_founder_site` set, whichever the other says. A partner
+/// federates with the founder's SPIRE server (ADR 1164). A value of the server
+/// host's that cannot be read is refused too, and so is a server host that is
+/// not in the peering inventory, whose values cannot be read as the play reads
+/// them. A host whose SPIRE values cannot be read names no server here; its
+/// host-firewall entry reports that.
+pub fn spire_server_at_joining_site(c: &HostContext, core_group: &str) -> Vec<String> {
+    let applied = c.our_work.join(format!(
+        "applied/ops/ansible/group_vars/{}",
+        c.our_edge_group
+    ));
+    let applied = applied.is_dir().then_some(applied);
+    let mut servers: Vec<(String, String)> = Vec::new();
+    for g in [c.our_edge_group, core_group] {
+        for (host, _) in super::plan::inventory_hosts(c.repo, g) {
+            let s = scope(c.repo, &host, applied.clone(), vec!["goat-peering-spire"]);
+            let on = s.get(
+                "peering_spire_enabled",
+                Some("goat-peering-spire"),
+                Y::Bool(false),
+            );
+            let server = s.get(
+                "peering_spire_server_host",
+                Some("goat-peering-spire"),
+                Y::String(String::new()),
+            );
+            let (Ok(on), Ok(server)) = (on, server) else {
+                continue;
+            };
+            let server = scalar(&server).unwrap_or_default().trim().to_string();
+            if truthy(&on) && !server.is_empty() && !servers.iter().any(|(x, _)| *x == server) {
+                servers.push((server, host));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for (server, at) in servers {
+        if !super::plan::inventory_has_host(c.repo, &server) {
+            out.push(format!(
+                "{server}, named as peering_spire_server_host at {at}, is not in this inventory, \
+                 so whether it is at the founder's site cannot be read. Add it to the inventory, \
+                 or name the host of the founder's site that runs its SPIRE server"
+            ));
+            continue;
+        }
+        let s = scope(c.repo, &server, None, vec![]);
+        let read = |key: &str| match s.raw(key) {
+            None | Some(Y::Null) => Ok(None),
+            Some(v) => s.eval(&v, key, 0, None).map(Some),
+        };
+        let named = format!("{server}, named as peering_spire_server_host at {at},");
+        match (read("goatnet_founder"), read("join_founder_site")) {
+            (Err(e), _) | (_, Err(e)) => out.push(format!(
+                "{named} has a goatnet_founder or join_founder_site that cannot be read ({e}); \
+                 a partner federates with the founder's SPIRE server, so its site must be plain"
+            )),
+            (Ok(founder), Ok(join)) => {
+                let join = join.and_then(|v| scalar(&v)).unwrap_or_default();
+                if founder.as_ref().is_some_and(|v| !truthy(v)) {
+                    out.push(format!(
+                        "{named} is at a joining site: its goatnet_founder is false. \
+                         A partner federates with the founder's SPIRE server: name a host of the founder's site"
+                    ));
+                } else if !join.trim().is_empty() {
+                    out.push(format!(
+                        "{named} is at a joining site: its join_founder_site is {:?}. \
+                         A partner federates with the founder's SPIRE server: name a host of the founder's site",
+                        join.trim()
+                    ));
+                }
+            }
+        }
+    }
+    out
+}
+
 /// What the renderer said.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Render {
@@ -1022,6 +1116,17 @@ pub fn entry(
         ruleset: None,
     };
     match baseline_on(c.repo, host) {
+        // The peering plays require the baseline on an edge: each edge play
+        // refuses first (roles/goat-host-firewall/tasks/require.yml, GB-279).
+        Ok(false) if profile == "edge" && c.repo.join(REQUIRE).is_file() => {
+            return HostFirewall {
+                code: Some("GB-279".into()),
+                ..base(
+                    "BLOCKED",
+                    "host firewall baseline: off (goat_host_firewall_baseline is not true), and the peering plays require it on an edge (GB-279): set goat_host_firewall_baseline: true and goat_host_firewall_management_sources in the edge's group_vars".into(),
+                )
+            }
+        }
         Ok(false) => {
             return base(
                 "NOT APPLICABLE",
@@ -1108,6 +1213,7 @@ mod tests {
         for f in [
             RENDERER,
             "ops/ansible/roles/goat-host-firewall/defaults/main.yml",
+            REQUIRE,
             "ops/ansible/roles/goat-peering-wg/defaults/main.yml",
             "ops/ansible/roles/goat-peering-edge/defaults/main.yml",
             "ops/ansible/roles/goat-fed-republisher/defaults/main.yml",
@@ -1140,6 +1246,73 @@ mod tests {
     /// the plays' own expressions on the same fixture and checks the renderer
     /// gives the same hash for its input as for this one: together, the plan's
     /// hash equals the deploy's for this declaration.
+    /// GB-493: the host named as peering_spire_server_host is refused when its
+    /// own values put it at a joining site, read with Ansible's precedence.
+    #[test]
+    fn a_spire_server_host_at_a_joining_site_is_refused() {
+        let f = fixture();
+        let c = ctx(&f);
+        assert!(spire_server_at_joining_site(&c, "velmara_core").is_empty());
+        let hv = f.repo.path().join("ops/ansible/host_vars/core-a.yml");
+        let gv = f
+            .repo
+            .path()
+            .join("ops/ansible/inventory/group_vars/velmara_core.yml");
+        for (path, text, setting) in [
+            (&hv, "goatnet_founder: false\n", "goatnet_founder"),
+            (&hv, "goatnet_founder: \"no\"\n", "goatnet_founder"),
+            (
+                &hv,
+                "goatnet_founder: true\njoin_founder_site: zagros\n",
+                "join_founder_site",
+            ),
+            (&gv, "join_founder_site: zagros\n", "join_founder_site"),
+        ] {
+            write(path.to_path_buf(), text);
+            let got = spire_server_at_joining_site(&c, "velmara_core");
+            assert_eq!(got.len(), 1, "{text}: {got:?}");
+            assert!(
+                got[0].contains("core-a") && got[0].contains(setting),
+                "{text}: {got:?}"
+            );
+            std::fs::remove_file(path).unwrap();
+        }
+        for text in [
+            "goatnet_founder: true\n",
+            "goatnet_founder: yes\njoin_founder_site: \"\"\n",
+            "join_founder_site:\n",
+        ] {
+            write(hv.clone(), text);
+            assert!(
+                spire_server_at_joining_site(&c, "velmara_core").is_empty(),
+                "{text}"
+            );
+        }
+        // A server host not in this inventory: whether it is at the founder's
+        // site cannot be read.
+        let spire = f
+            .repo
+            .path()
+            .join("ops/ansible/group_vars/velmara_core/spire.yml");
+        write(
+            spire.clone(),
+            "peering_spire_enabled: true\npeering_spire_server_host: core-z\n",
+        );
+        let got = spire_server_at_joining_site(&c, "velmara_core");
+        assert_eq!(got.len(), 1, "{got:?}");
+        assert!(
+            got[0].contains("core-z") && got[0].contains("is not in this inventory"),
+            "{got:?}"
+        );
+        // SPIRE off at the peering: no server host is used, so none is judged.
+        write(hv.clone(), "goatnet_founder: false\n");
+        write(
+            spire,
+            "peering_spire_enabled: false\npeering_spire_server_host: core-a\n",
+        );
+        assert!(spire_server_at_joining_site(&c, "velmara_core").is_empty());
+    }
+
     #[test]
     fn the_plan_builds_the_recorded_input() {
         for v in VARIANTS {
@@ -1201,14 +1374,49 @@ mod tests {
         );
         assert_eq!(ours["peer_addr"], "203.0.113.7");
         let core = input(&c, "core-a", "core").unwrap();
-        assert_eq!(core["host"]["spire_bundle_port"], 8443);
+        assert_eq!(core["host"]["spire_bundle_port"], 8444);
         assert_eq!(core["host"]["spire_bundle_sources"], json!([]));
         assert_eq!(core["peerings"], json!([]));
     }
 
-    /// Baseline off: NOT APPLICABLE, and the renderer is not called.
+    /// The core admits the edge's inbound SPIRE forward on the host port the
+    /// forward targets: roles/spire's spire_federation_bundle_host_port when
+    /// the site sets it, not the link's bundle port.
     #[test]
-    fn off_is_not_applicable() {
+    fn the_spire_bundle_rule_follows_the_bundle_host_port() {
+        let f = fixture();
+        write(
+            f.repo.path().join("ops/ansible/host_vars/core-a.yml"),
+            "spire_federation_bundle_host_port: \"9444\"\npeering_spire_bundle_port: 7443\n",
+        );
+        let core = input(&ctx(&f), "core-a", "core").unwrap();
+        assert_eq!(core["host"]["spire_bundle_port"], 9444);
+    }
+
+    /// Baseline off on a core host: NOT APPLICABLE, and the renderer is not
+    /// called. The baseline stays opt-in on a core.
+    #[test]
+    fn off_is_not_applicable_on_a_core() {
+        let f = fixture();
+        write(
+            f.repo
+                .path()
+                .join("ops/ansible/group_vars/all/host-firewall.yml"),
+            "goat_host_firewall_baseline: false\n",
+        );
+        let e = entry(&ctx(&f), "core-a", "192.0.2.20", "velmara_core", "core");
+        assert_eq!(e.outcome, "NOT APPLICABLE");
+        assert!(e.detail.starts_with("host firewall baseline: off"));
+        assert!(e.sha256.is_none() && e.ruleset.is_none());
+    }
+
+    /// Baseline off on an edge: BLOCKED with GB-279, as the edge plays refuse
+    /// it (roles/goat-host-firewall/tasks/require.yml), naming the setting.
+    /// The renderer is not called. A checkout whose edge plays do not carry
+    /// the requirement (an older tree, a stand-in repository) is NOT
+    /// APPLICABLE, as before.
+    #[test]
+    fn off_on_an_edge_is_blocked_with_gb_279() {
         let f = fixture();
         write(
             f.repo
@@ -1217,9 +1425,23 @@ mod tests {
             "goat_host_firewall_baseline: false\n",
         );
         let e = entry(&ctx(&f), "edge-a", "192.0.2.10", "velmara_edge", "edge");
-        assert_eq!(e.outcome, "NOT APPLICABLE");
-        assert!(e.detail.starts_with("host firewall baseline: off"));
+        assert_eq!(e.outcome, "BLOCKED");
+        assert_eq!(e.code.as_deref(), Some("GB-279"));
+        assert!(
+            e.detail.starts_with("host firewall baseline: off"),
+            "{}",
+            e.detail
+        );
+        assert!(
+            e.detail.contains("goat_host_firewall_baseline: true"),
+            "{}",
+            e.detail
+        );
         assert!(e.sha256.is_none() && e.ruleset.is_none());
+        std::fs::remove_file(f.repo.path().join(REQUIRE)).unwrap();
+        let e = entry(&ctx(&f), "edge-a", "192.0.2.10", "velmara_edge", "edge");
+        assert_eq!(e.outcome, "NOT APPLICABLE");
+        assert!(e.code.is_none());
     }
 
     /// Baseline on: the plan records the ruleset and the hash the renderer

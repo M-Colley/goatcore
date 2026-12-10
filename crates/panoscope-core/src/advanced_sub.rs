@@ -222,7 +222,10 @@ mod tests {
     #[test]
     fn recovery_only_heals_without_history() {
         let c = CatchupConfig::recovery_only(Duration::from_secs(3));
-        assert!(!c.pulls_history(), "recovery-only must not pull on-connect history");
+        assert!(
+            !c.pulls_history(),
+            "recovery-only must not pull on-connect history"
+        );
         assert!(!c.detect_late_publishers);
         assert_eq!(c.recovery_period, Some(Duration::from_secs(3)));
     }

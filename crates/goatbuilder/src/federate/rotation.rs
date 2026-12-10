@@ -50,14 +50,28 @@
 //! which removes the set-aside key. A peering whose agreement chose another
 //! transport has no IPsec leaf (GB-189).
 //!
-//! Refused: `signing` with GB-189, naming what is not built yet. `ca` with
-//! GB-282: our CA's rotation is decided (ADR 1242: the next CA announced in
-//! package v2, §4) and not built yet.
+//! Built: `signing`, our package signing key (K1, ADR 1289 decisions 4 and 5).
+//! `--new-seed <file>` names the operator's new seed (GB-496 when it is
+//! missing, not a seed, or the current one), and a seed another peering also
+//! resolves is refused (GB-495, naming it). The stage copies the current seed
+//! beside itself as `<seed>.previous-<id>` (0600), writes `<work>/rotation.json`
+//! once and the new seed over the file (a temporary file renamed, 0600). The
+//! run is phases 3 to 5: phase 3 signs our package with the new seed, and
+//! phase 5's directory step hands the key over with the previous seed
+//! (`FED_PREVIOUS_SIGNING_KEY`) and stops at confirmation 1 with our new key
+//! to read aloud. A resumed run keeps the id and takes no second seed. On a
+//! peering with no directory the copy is removed at once; removing it once the
+//! directory binds the new key is not built.
+//!
+//! `ca` runs in stages (ADR 1242; `ca_stages.rs`): `rotate <partner> ca`
+//! prints where the rotation stands, an unknown stage word is GB-282, and a
+//! stage's preconditions are checked (GB-318, GB-319) before its run.
 
 use std::path::Path;
 
 use anyhow::Result;
 
+pub use super::ca_stages::CaArgs;
 use super::run::Surface;
 
 /// The stage word: `goatbuilder federate rotate <partner> <key>`. A peering
@@ -70,7 +84,7 @@ use super::{Options, Phase};
 pub struct RotateArgs {
     /// The partner whose peering's key is replaced (the peering name, as declared).
     pub partner: String,
-    /// The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca and transport.
+    /// The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca, transport and signing, and our CA in stages (ca with a stage word; ca alone prints where its rotation stands).
     pub key: String,
     /// ipsec-ca only: the partner's attestation that it placed our new IPsec CA
     /// beside its current one: the sha256 fingerprint it read back from the file
@@ -84,6 +98,38 @@ pub struct RotateArgs {
     /// rotation is under way.
     #[arg(long, value_name = "ID")]
     pub retire: Option<String>,
+    /// For `signing` only: the file of our new Ed25519 seed, made by hand like
+    /// the first (64 hex characters or 32 bytes base64). It is written over
+    /// the seed this peering signs with, and the current one is kept beside it
+    /// for the directory hand-over (ADR 1289).
+    #[arg(long, value_name = "FILE")]
+    pub new_seed: Option<std::path::PathBuf>,
+    /// For `ca` only, the stage: announce, switch, retire, gap or distrust.
+    /// Without it, `rotate <partner> ca` prints where the rotation stands.
+    pub stage: Option<String>,
+    /// `ca announce` and `ca gap`: our next CA's certificate (PEM, the certificate alone).
+    #[arg(long, value_name = "PEM")]
+    pub next_ca: Option<std::path::PathBuf>,
+    /// `ca gap`: the CA may be compromised; never overlapped, retired at once.
+    #[arg(long)]
+    pub compromised: bool,
+    /// `ca switch --back`: before phase 14 passes, put back the leaves the switch replaced.
+    #[arg(long)]
+    pub back: bool,
+    /// `ca switch --and-retire`: switch and retire in one run, so each of our
+    /// nodes restarts once: our package and the agreement name our next CA
+    /// alone, and phase 8 re-issues our leaves under it.
+    #[arg(long)]
+    pub and_retire: bool,
+    /// `ca distrust`: the fingerprint of the partner's CA this peering stops
+    /// trusting now and never trusts again (sha256:<hex>, as read aloud).
+    #[arg(long, value_name = "SHA256")]
+    pub fingerprint: Option<String>,
+    /// `ca distrust` of the partner's last trusted CA: data from the partner
+    /// stops until a package naming another CA is confirmed. Without it, that
+    /// distrust is refused.
+    #[arg(long)]
+    pub data_from_partner_stops: bool,
     /// The environment the peering is declared on.
     #[arg(long)]
     pub env: Option<String>,
@@ -106,6 +152,19 @@ pub struct RotateArgs {
 }
 
 impl RotateArgs {
+    /// What `ca` takes after it.
+    pub fn ca_args(&self) -> CaArgs {
+        CaArgs {
+            stage: self.stage.clone(),
+            next_ca: self.next_ca.clone(),
+            compromised: self.compromised,
+            back: self.back,
+            and_retire: self.and_retire,
+            fingerprint: self.fingerprint.clone(),
+            data_from_partner_stops: self.data_from_partner_stops,
+        }
+    }
+
     pub fn options<'a>(&'a self, mock: Option<&'a Path>, table: bool) -> Options<'a> {
         Options {
             with: &self.partner,
@@ -126,10 +185,12 @@ impl RotateArgs {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Gate {
     Built,
-    /// Refused with GB-189, with the reason.
+    /// Refused with GB-189, with the reason. Every key is built today; a key
+    /// added to `rotate` before its rotation is starts here.
+    #[allow(dead_code)]
     NotBuilt(&'static str),
-    /// Refused with GB-282: decided (ADR 1242), not built yet.
-    NeedsAdr,
+    /// Rotated in stages, each its own run (`ca_stages.rs`).
+    Stages,
 }
 
 /// The keys `rotate` names, and whether this build rotates each. A key moves
@@ -142,13 +203,8 @@ pub const KEYS: &[(&str, Gate)] = &[
     ("ipsec-leaf", Gate::Built),
     ("ipsec-ca", Gate::Built),
     ("transport", Gate::Built),
-    (
-        "signing",
-        Gate::NotBuilt(
-            "the stage that keeps the previous seed for the directory hand-over, records the rotation and runs from phase 3 is not built, and the partner has to bind our new key on the call (confirmation 1)",
-        ),
-    ),
-    ("ca", Gate::NeedsAdr),
+    ("signing", Gate::Built),
+    ("ca", Gate::Stages),
 ];
 
 /// A rotation of keys phase 2 makes, under way: its id, and the file that
@@ -180,11 +236,6 @@ pub fn carrier_rotation(work: &Path) -> Result<Pending> {
 /// `<work>/rotation.json` names it, so phase 3 measures a new package. The
 /// record is written only when it does not already name this rotation, so a
 /// resumed rotation leaves its bytes, and phase 3's digest, as they were.
-#[cfg_attr(not(test), allow(dead_code))]
-pub fn transport_rotation(work: &Path) -> Result<Pending> {
-    transport_rotation_with_write(work, true)
-}
-
 fn transport_rotation_with_write(work: &Path, persist: bool) -> Result<Pending> {
     let t = pending_with_write(work, TRANSPORT_FILE, "transport", persist)?;
     if persist {
@@ -205,8 +256,27 @@ fn write_transport_record(work: &Path, id: &str) -> Result<()> {
     Ok(())
 }
 
-/// The id kept in `<work>/<name>`, or a new `<prefix>-<UTC time>` (written
-/// there when `persist` is true).
+/// A new rotation id: `<prefix>-<UTC time to the nanosecond>`, such as
+/// `carrier-20261208T234343123456789Z`. The roles set a key aside once per id
+/// (`.previous-<id>/`), so an id names one rotation: a second rotation that
+/// took the id of the one before it would find that directory, move nothing
+/// and make no new key. `taken` says whether an id is in use already.
+pub(super) fn new_rotation_id(prefix: &str, taken: &dyn Fn(&str) -> bool) -> String {
+    let base = format!(
+        "{prefix}-{}",
+        chrono::Utc::now().format("%Y%m%dT%H%M%S%9fZ")
+    );
+    let mut id = base.clone();
+    let mut k = 1;
+    while taken(&id) {
+        k += 1;
+        id = format!("{base}-{k}");
+    }
+    id
+}
+
+/// The id kept in `<work>/<name>`, or a new one (written there when
+/// `persist` is true).
 fn pending(work: &Path, name: &str, prefix: &str) -> Result<Pending> {
     pending_with_write(work, name, prefix, true)
 }
@@ -219,7 +289,7 @@ fn pending_with_write(work: &Path, name: &str, prefix: &str, persist: bool) -> R
     let id = match kept.filter(|s| !s.is_empty()) {
         Some(id) => id,
         None => {
-            let id = format!("{prefix}-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+            let id = new_rotation_id(prefix, &|_| false);
             if persist {
                 std::fs::create_dir_all(work).map_err(|e| {
                     goat_errors::coded("GB-254", format!("{}: {e}", work.display()))
@@ -638,7 +708,9 @@ fn ipsec_rotation_with_write(
         )
         .into());
     }
-    let id = format!("ipsec-{}", chrono::Utc::now().format("%Y%m%dT%H%M%SZ"));
+    let id = new_rotation_id("ipsec", &|id| {
+        ledger.iter().any(|r| r["id"].as_str() == Some(id))
+    });
     // A run that leaves phase 11 out rotates nothing, so it records nothing.
     if !phase_11_in_run {
         return Ok(Ipsec {
@@ -841,6 +913,255 @@ pub(super) fn leaves(phases: &mut [Phase]) {
     }
 }
 
+/// A rotation of our signing key (K1, ADR 1289): its id, the seed file the
+/// peering resolves (FED_SIGNING_KEY), and the copy of the previous seed kept
+/// beside it for the directory hand-over.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Signing {
+    pub id: String,
+    pub seed: std::path::PathBuf,
+    pub previous: std::path::PathBuf,
+}
+
+/// An Ed25519 seed, 64 hex characters or 32 bytes base64, as FED_SIGNING_KEY
+/// holds it.
+pub fn seed_bytes(path: &Path) -> std::result::Result<[u8; 32], String> {
+    use base64::Engine as _;
+    let text = std::fs::read_to_string(path)
+        .map_err(|e| format!("{} cannot be read: {e}", path.display()))?;
+    let t = text.trim();
+    let bytes: Option<Vec<u8>> = if t.len() == 64 && t.bytes().all(|c| c.is_ascii_hexdigit()) {
+        (0..32)
+            .map(|i| u8::from_str_radix(&t[2 * i..2 * i + 2], 16).ok())
+            .collect()
+    } else {
+        base64::engine::general_purpose::STANDARD.decode(t).ok()
+    };
+    bytes
+        .and_then(|b| <[u8; 32]>::try_from(b.as_slice()).ok())
+        .ok_or_else(|| {
+            format!(
+                "{} is not an Ed25519 seed (64 hex characters or 32 bytes base64)",
+                path.display()
+            )
+        })
+}
+
+/// The copy of the previous seed, beside the seed itself.
+fn previous_of(seed: &Path, id: &str) -> std::path::PathBuf {
+    let name = seed
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    seed.with_file_name(format!("{name}.previous-{id}"))
+}
+
+/// `bytes` written to a new file at `to`, 0600, synced: never over an existing one.
+fn write_new_0600(to: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    use std::io::Write as _;
+    use std::os::unix::fs::OpenOptionsExt as _;
+    let mut f = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(to)?;
+    f.write_all(bytes)?;
+    f.sync_all()
+}
+
+/// The new seed's file written over the seed: a temporary file beside it
+/// (0600) renamed into place, so the seed holds the old bytes or the new ones.
+fn replace_seed(seed: &Path, new_seed: &Path, id: &str) -> Result<()> {
+    let g254 = |e: std::io::Error, p: &Path| -> anyhow::Error {
+        goat_errors::coded("GB-254", format!("{}: {e}", p.display())).into()
+    };
+    let text = std::fs::read_to_string(new_seed).map_err(|e| g254(e, new_seed))?;
+    let tmp = seed.with_file_name(format!(
+        "{}.new-{id}",
+        seed.file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_default()
+    ));
+    let _ = std::fs::remove_file(&tmp);
+    write_new_0600(&tmp, format!("{}\n", text.trim()).as_bytes()).map_err(|e| g254(e, &tmp))?;
+    std::fs::rename(&tmp, seed).map_err(|e| g254(e, seed))?;
+    Ok(())
+}
+
+/// The signing key rotation under way in `work`, or a new one. A new one
+/// needs `--new-seed` (GB-496 when it is missing, not a seed, or the current
+/// one): the current seed is copied beside itself as `<seed>.previous-<id>`
+/// (0600), `<work>/rotation.json` records the rotation once, and the new
+/// seed is written over the seed. A rotation is under way when
+/// `rotation.json` names `signing` and its copy is beside the seed: with the
+/// new seed in place the run goes on with the same id and takes no second
+/// seed; stopped before the new seed was written, it takes `--new-seed` under
+/// the same id.
+pub fn signing_rotation(work: &Path, seed: &Path, new_seed: Option<&Path>) -> Result<Signing> {
+    signing_stage(work, seed, new_seed, true)
+}
+
+/// The rotation [`signing_rotation`] would make, for `--dry-run` and
+/// `--mock`: the same checks and refusals, and no file written.
+pub fn signing_plan(work: &Path, seed: &Path, new_seed: Option<&Path>) -> Result<Signing> {
+    signing_stage(work, seed, new_seed, false)
+}
+
+fn signing_stage(
+    work: &Path,
+    seed: &Path,
+    new_seed: Option<&Path>,
+    write: bool,
+) -> Result<Signing> {
+    let g496 = |m: String| -> anyhow::Error {
+        goat_errors::coded("GB-496", format!("`rotate signing`: {m}; nothing changed")).into()
+    };
+    let current = seed_bytes(seed).map_err(|e| g496(format!("the current seed {e}")))?;
+    let new = match new_seed {
+        Some(p) => Some(seed_bytes(p).map_err(|e| g496(format!("--new-seed {e}")))?),
+        None => None,
+    };
+    let record = work.join(RECORD_FILE);
+    let under_way = std::fs::read_to_string(&record)
+        .ok()
+        .and_then(|t| serde_json::from_str::<serde_json::Value>(&t).ok())
+        .filter(|v| v["key"] == "signing")
+        .and_then(|v| v["nonce"].as_str().map(String::from))
+        .filter(|id| rotation_id_ok(id) && previous_of(seed, id).is_file());
+    if let Some(id) = under_way {
+        let previous = previous_of(seed, &id);
+        let prev = seed_bytes(&previous)
+            .map_err(|e| g496(format!("the previous seed kept for rotation {id}: {e}")))?;
+        if current != prev {
+            if new.is_some_and(|n| n != current) {
+                return Err(g496(format!(
+                    "rotation {id} is under way, and its new seed is already at {}; --new-seed names another seed. Carry on with `rotate <partner> signing` alone",
+                    seed.display()
+                )));
+            }
+            return Ok(Signing {
+                id,
+                seed: seed.to_path_buf(),
+                previous,
+            });
+        }
+        let (Some(n), Some(p)) = (new, new_seed) else {
+            return Err(g496(format!(
+                "rotation {id} stopped before its new seed was written: give the new seed with --new-seed <file>"
+            )));
+        };
+        if n == current {
+            return Err(g496(format!(
+                "--new-seed {} is the current seed",
+                p.display()
+            )));
+        }
+        if write {
+            replace_seed(seed, p, &id)?;
+        }
+        return Ok(Signing {
+            id,
+            seed: seed.to_path_buf(),
+            previous,
+        });
+    }
+    let (Some(n), Some(p)) = (new, new_seed) else {
+        return Err(g496(
+            "give the new seed with --new-seed <file>: an Ed25519 seed made by hand, like the first (64 hex characters or 32 bytes base64); goatbuilder never makes one".into(),
+        ));
+    };
+    if n == current {
+        return Err(g496(format!(
+            "--new-seed {} is the current seed",
+            p.display()
+        )));
+    }
+    let id = new_rotation_id("signing", &|id| previous_of(seed, id).exists());
+    let previous = previous_of(seed, &id);
+    if !write {
+        return Ok(Signing {
+            id,
+            seed: seed.to_path_buf(),
+            previous,
+        });
+    }
+    let g254 = |e: std::io::Error, p: &Path| -> anyhow::Error {
+        goat_errors::coded("GB-254", format!("{}: {e}", p.display())).into()
+    };
+    let old = std::fs::read(seed).map_err(|e| g254(e, seed))?;
+    write_new_0600(&previous, &old).map_err(|e| g254(e, &previous))?;
+    std::fs::create_dir_all(work).map_err(|e| g254(e, work))?;
+    std::fs::write(
+        &record,
+        format!("{{\"key\":\"signing\",\"nonce\":\"{id}\"}}\n"),
+    )
+    .map_err(|e| g254(e, &record))?;
+    replace_seed(seed, p, &id)?;
+    Ok(Signing {
+        id,
+        seed: seed.to_path_buf(),
+        previous,
+    })
+}
+
+/// Another peering's seed, read to compare with ours. One that cannot be
+/// read or is not a seed refuses the rotation (GB-495, naming the peering and
+/// the file): whether it is the same seed cannot be told.
+fn other_seed(partner: &str, name: &str, path: &Path) -> Result<(String, [u8; 32])> {
+    let k = seed_bytes(path).map_err(|e| {
+        goat_errors::coded(
+            "GB-495",
+            format!("`rotate {partner} signing`: the peering(s) {name} may sign with the same seed: its seed {e}; nothing changed (ADR 1289 decision 4). Make that seed readable, or correct the goat_federation_signing_key its edge group names"),
+        )
+    })?;
+    Ok((name.to_string(), k))
+}
+
+/// One rotation, one peering's seed (ADR 1289 decision 4): refused with
+/// GB-495, naming them, when another peering signs with the same seed.
+pub fn shared_seed(partner: &str, ours: [u8; 32], others: &[(String, [u8; 32])]) -> Result<()> {
+    let same: Vec<&str> = others
+        .iter()
+        .filter(|(_, k)| *k == ours)
+        .map(|(n, _)| n.as_str())
+        .collect();
+    if same.is_empty() {
+        return Ok(());
+    }
+    Err(goat_errors::coded(
+        "GB-495",
+        format!(
+            "`rotate {partner} signing`: the peering(s) {} sign with the same seed, so rotating it would change the key they present too; nothing changed (ADR 1289 decision 4). On a directory, which binds one key per party, every peering of ours signs with one seed, so a party with two or more peerings cannot rotate its signing key yet: rotating a shared seed for every peering together waits on a later decision. Without a directory, give this peering a seed of its own first",
+            same.join(", ")
+        ),
+    )
+    .into())
+}
+
+/// The run that rotates our signing key: phases 3 to 5, recorded as a
+/// `rotate` run. Phase 3 signs our package with the new seed; phase 5's
+/// directory step hands the key over with the previous seed and stops at
+/// confirmation 1, where the partner reads our new key. A later start is the
+/// ordinary run from there and hands nothing over.
+pub fn signing_run<'a>(o: &Options<'a>, r: &Signing) -> (Options<'a>, Surface) {
+    let from = o.from.max(3);
+    let s = Surface {
+        stage: "rotate",
+        again: (from <= 5).then(|| format!("goatbuilder federate {VERB} {} signing", o.with)),
+        previous_signing_key: (from <= 5).then(|| r.previous.clone()),
+        resume: false,
+        ..Default::default()
+    };
+    (
+        Options {
+            from,
+            to: if from <= 5 { 5 } else { 14 },
+            ..*o
+        },
+        s,
+    )
+}
+
 /// The run that rotates the leaves: phases 8 to 14, nothing skipped, recorded
 /// as a `rotate` run. A start after phase 8 (`--from 9` or later) is kept and
 /// mints nothing: phase 8 is not in that run.
@@ -857,23 +1178,64 @@ pub fn leaves_run<'a>(o: &Options<'a>) -> (Options<'a>, Surface) {
 }
 
 /// `goatbuilder federate rotate <partner> <key>`. `readback` and `retire` are
-/// `--partner-holds-ipsec-ca` and `--retire`, which only the IPsec keys take.
+/// `--partner-holds-ipsec-ca` and `--retire`, which only the IPsec keys take;
+/// `ca` holds the CA rotation's stage and its flags, which only `ca` takes.
 pub fn rotate(
     repo: &Path,
     o: &Options,
     key: &str,
     readback: Option<&str>,
     retire: Option<&str>,
+    new_seed: Option<&Path>,
+    ca: &CaArgs,
 ) -> Result<crate::Report> {
     refused(o.with, key)?;
+    refused_stage(o.with, key, ca.stage.as_deref())?;
     if readback.is_some() && key != "ipsec-ca" {
         return Err(goat_errors::coded("GB-189", format!("--partner-holds-ipsec-ca belongs to `goatbuilder federate rotate {} ipsec-ca`, not to `rotate {} {key}`", o.with, o.with)).into());
     }
     if retire.is_some() && !key.starts_with("ipsec-") {
         return Err(goat_errors::coded("GB-189", format!("--retire belongs to `goatbuilder federate rotate {} ipsec-leaf|ipsec-ca`, not to `rotate {} {key}`", o.with, o.with)).into());
     }
+    if new_seed.is_some() && key != "signing" {
+        return Err(goat_errors::coded("GB-189", format!("--new-seed belongs to `goatbuilder federate rotate {} signing`, not to `rotate {} {key}`", o.with, o.with)).into());
+    }
     match key {
+        "ca" => super::ca_stages::run(repo, o, ca),
+        "signing" => {
+            let work = super::work_dir(o);
+            let SigningSeeds {
+                seed,
+                no_directory,
+                others,
+            } = signing_seeds(repo, o, &work)?;
+            let ours = seed_bytes(&seed).map_err(|e| {
+                goat_errors::coded(
+                    "GB-496",
+                    format!("`rotate signing`: the current seed {e}; nothing changed"),
+                )
+            })?;
+            shared_seed(o.with, ours, &others)?;
+            // --dry-run and --mock run nothing on a host: they change no file.
+            let write = !o.dry_run && o.mock.is_none();
+            let r = if write {
+                signing_rotation(Path::new(&work), &seed, new_seed)?
+            } else {
+                signing_plan(Path::new(&work), &seed, new_seed)?
+            };
+            let (o, mut s) = signing_run(o, &r);
+            if no_directory && write {
+                // No directory to hand over to: the copy is not kept.
+                let _ = std::fs::remove_file(&r.previous);
+                s.previous_signing_key = None;
+            }
+            super::federate_with(repo, &o, &mut s)
+        }
         "ipsec-leaf" | "ipsec-ca" => {
+            // Two drivers: refused before the rotation's record is written.
+            if super::declares_two_drivers(repo, o) {
+                return Err(super::rotation_not_built(o.with));
+            }
             let work = super::work_dir(o);
             let i = ipsec_rotation_with_write(
                 Path::new(&work),
@@ -916,6 +1278,71 @@ pub fn rotate(
         )
         .into()),
     }
+}
+
+/// What [`signing_seeds`] resolves for a signing key rotation.
+struct SigningSeeds {
+    /// The seed file this peering signs with.
+    seed: std::path::PathBuf,
+    /// The peering has no directory (FED_NO_DIRECTORY).
+    no_directory: bool,
+    /// Every other peering's seed that can be read, with its name.
+    others: Vec<(String, [u8; 32])>,
+}
+
+/// The seed this peering signs with, as the run resolves FED_SIGNING_KEY for
+/// it (preflight::derive_inputs: its edge group's goat_federation_signing_key,
+/// or secrets.federation.signing_key; else the environment), whether it has no
+/// directory, and the seed of every other peering in goatbuilder.yaml that can
+/// be read (ADR 1289 decision 4).
+fn signing_seeds(repo: &Path, o: &Options, work: &str) -> Result<SigningSeeds> {
+    let cfg = super::config::load(&super::config_path(repo, o))?;
+    let resolved = |p: &super::config::Peering, edge_group: &str, name: &str| -> Option<String> {
+        super::preflight::derive_inputs(repo, &cfg, p, work, edge_group, None)
+            .into_iter()
+            .find(|i| i.name == name)
+            .and_then(|i| i.value)
+            .filter(|v| !v.is_empty())
+    };
+    let ours = super::declaration::peering(&cfg, o.with, o.env)?;
+    let edge = super::run_edge_group(o);
+    let seed = ours
+        .and_then(|p| resolved(p, &edge, "FED_SIGNING_KEY"))
+        .or_else(|| super::runenv::var("FED_SIGNING_KEY").ok().filter(|v| !v.is_empty()))
+        .ok_or_else(|| goat_errors::coded("GB-496", format!("`rotate {} signing`: no seed is set for this peering: set goat_federation_signing_key in its edge group, or secrets.federation.signing_key; nothing changed", o.with)))?;
+    let no_directory = ours
+        .and_then(|p| resolved(p, &edge, "FED_NO_DIRECTORY"))
+        .as_deref()
+        == Some("1")
+        || super::runenv::var("FED_NO_DIRECTORY").is_ok_and(|v| v == "1");
+    let mut others = Vec::new();
+    for p in cfg
+        .peerings
+        .iter()
+        .filter(|p| ours.is_none_or(|q| !std::ptr::eq(*p, q)))
+    {
+        let name = if p.environment.is_empty() {
+            p.with.clone()
+        } else {
+            format!("{} ({})", p.with, p.environment)
+        };
+        let theirs = resolved(p, &format!("{}_edge", p.with), "FED_SIGNING_KEY")
+            .unwrap_or_else(|| seed.clone());
+        if theirs == seed {
+            // The same file is the same seed; ours is read, and refused when
+            // unreadable, before the comparison.
+            if let Ok(k) = seed_bytes(Path::new(&seed)) {
+                others.push((name, k));
+            }
+        } else {
+            others.push(other_seed(o.with, &name, Path::new(&theirs))?);
+        }
+    }
+    Ok(SigningSeeds {
+        seed: std::path::PathBuf::from(seed),
+        no_directory,
+        others,
+    })
 }
 
 /// The carrier is the forwarder's (docs/design/peering-forwarder.md §2): a
@@ -984,14 +1411,7 @@ pub fn refused(partner: &str, key: &str) -> Result<()> {
             ),
         )
         .into()),
-        Some((k, Gate::NeedsAdr)) => Err(goat_errors::coded(
-            "GB-282",
-            format!(
-                "`rotate {partner} {k}` is decided, not built: rotating our CA needs both CAs trusted for an overlap, and ADR 1242 decides it (our next CA announced in package v2, where every check of v1 accepts the one CA fingerprint federation-package-spec.md §5.1 binds), but this goatbuilder does not build that overlap yet (docs/design/federation-key-rotation.md §4). This goatbuilder rotates {}",
-                built()
-            ),
-        )
-        .into()),
+        Some((_, Gate::Stages)) => Ok(()),
         None => Err(goat_errors::coded(
             "GB-189",
             format!(
@@ -1000,6 +1420,19 @@ pub fn refused(partner: &str, key: &str) -> Result<()> {
             ),
         )
         .into()),
+    }
+}
+
+/// A stage word is for `ca` alone; any other key given one is refused
+/// before anything runs.
+pub fn refused_stage(partner: &str, key: &str, stage: Option<&str>) -> Result<()> {
+    match stage {
+        Some(w) if key != "ca" => Err(goat_errors::coded(
+            "GB-189",
+            format!("`rotate {partner} {key}` takes no stage word ('{w}' given); only `rotate {partner} ca` runs in stages"),
+        )
+        .into()),
+        _ => Ok(()),
     }
 }
 
@@ -1070,41 +1503,289 @@ mod tests {
         assert!(refused("xab", "transport").is_ok());
     }
 
-    /// `signing` stays refused until its stage and the partner's re-binding
-    /// are both in place.
+    const OLD_HEX: &str = "1111111111111111111111111111111111111111111111111111111111111111";
+    const NEW_HEX: &str = "2222222222222222222222222222222222222222222222222222222222222222";
+
+    /// A peering's working folder and its seed file (0600), holding `seed`.
+    fn signing_work(seed: &str) -> (tempfile::TempDir, std::path::PathBuf, std::path::PathBuf) {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let work = d.path().join("work");
+        std::fs::create_dir_all(&work).unwrap();
+        let f = d.path().join("signing.key");
+        std::fs::write(&f, format!("{seed}\n")).unwrap();
+        std::fs::set_permissions(&f, std::fs::Permissions::from_mode(0o600)).unwrap();
+        (d, work, f)
+    }
+
+    fn mode(p: &Path) -> u32 {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::metadata(p).unwrap().permissions().mode() & 0o777
+    }
+
+    /// `signing` rotates now: its stage keeps the previous seed for the
+    /// directory hand-over, and the partner's phase 5 re-binds our new key
+    /// (ADR 1289).
     #[test]
-    fn signing_is_refused_and_says_what_is_missing() {
-        let e = refused("xab", "signing").unwrap_err();
+    fn signing_is_rotated_now_that_the_partner_can_re_bind_our_new_key() {
+        assert!(refused("xab", "signing").is_ok());
+    }
+
+    /// The new seed is the operator's: missing, not a seed, or the current
+    /// one is refused with GB-496 before anything changes.
+    #[test]
+    fn a_missing_or_wrong_new_seed_is_refused_gb_496_and_nothing_changes() {
+        let (d, work, seed) = signing_work(OLD_HEX);
+        let e = signing_rotation(&work, &seed, None).unwrap_err();
+        assert_eq!(code(&e), "GB-496", "{e}");
+        assert!(e.to_string().contains("--new-seed"), "{e}");
+        let bad = d.path().join("bad");
+        std::fs::write(&bad, "not a seed\n").unwrap();
+        for f in [bad.clone(), d.path().join("absent"), seed.clone()] {
+            let e = signing_rotation(&work, &seed, Some(&f)).unwrap_err();
+            assert_eq!(code(&e), "GB-496", "{}: {e}", f.display());
+        }
+        let same = d.path().join("same");
+        std::fs::write(&same, format!("{OLD_HEX}\n")).unwrap();
+        let e = signing_rotation(&work, &seed, Some(&same)).unwrap_err();
+        assert_eq!(code(&e), "GB-496", "{e}");
+        assert!(e.to_string().contains("the current"), "{e}");
+        assert_eq!(std::fs::read_to_string(&seed).unwrap().trim(), OLD_HEX);
+        assert_eq!(
+            std::fs::read_dir(&work).unwrap().count(),
+            0,
+            "nothing written in the working folder"
+        );
+        assert_eq!(
+            std::fs::read_dir(d.path()).unwrap().count(),
+            4,
+            "no copy beside the seed"
+        );
+    }
+
+    /// The stage keeps the current seed beside itself (0600), writes the new
+    /// one over the file (0600), and records the rotation once.
+    #[test]
+    fn the_stage_keeps_the_previous_seed_writes_the_new_one_and_records_the_rotation() {
+        let (d, work, seed) = signing_work(OLD_HEX);
+        let new = d.path().join("new.seed");
+        std::fs::write(&new, format!("{NEW_HEX}\n")).unwrap();
+        let r = signing_rotation(&work, &seed, Some(&new)).unwrap();
+        assert!(r.id.starts_with("signing-"), "{}", r.id);
+        assert_eq!(
+            r.previous,
+            d.path().join(format!("signing.key.previous-{}", r.id))
+        );
+        assert_eq!(
+            std::fs::read_to_string(&r.previous).unwrap().trim(),
+            OLD_HEX
+        );
+        assert_eq!(mode(&r.previous), 0o600);
+        assert_eq!(std::fs::read_to_string(&seed).unwrap().trim(), NEW_HEX);
+        assert_eq!(mode(&seed), 0o600);
+        assert_eq!(
+            std::fs::read_to_string(work.join(RECORD_FILE)).unwrap(),
+            format!("{{\"key\":\"signing\",\"nonce\":\"{}\"}}\n", r.id)
+        );
+        // A resumed run goes on with the same id and takes no second seed.
+        let again = signing_rotation(&work, &seed, None).unwrap();
+        assert_eq!(again, r);
+        assert_eq!(std::fs::read_to_string(&seed).unwrap().trim(), NEW_HEX);
+        let other = d.path().join("other.seed");
+        std::fs::write(&other, format!("{}\n", "3".repeat(64))).unwrap();
+        let e = signing_rotation(&work, &seed, Some(&other)).unwrap_err();
+        assert_eq!(code(&e), "GB-496", "{e}");
+        assert!(e.to_string().contains(&r.id), "{e}");
+        assert_eq!(
+            signing_rotation(&work, &seed, Some(&new)).unwrap(),
+            r,
+            "the same new seed again is the resume"
+        );
+    }
+
+    /// `--dry-run` and `--mock` run nothing on a host, so they change no file:
+    /// the plan checks the new seed as the stage does and writes nothing, not
+    /// the copy aside, not rotation.json, not the seed.
+    #[test]
+    fn a_dry_run_or_mock_checks_the_new_seed_and_changes_no_file() {
+        let (d, work, seed) = signing_work(OLD_HEX);
+        let new = d.path().join("new.seed");
+        std::fs::write(&new, format!("{NEW_HEX}\n")).unwrap();
+        let before: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        let r = signing_plan(&work, &seed, Some(&new)).unwrap();
+        assert!(r.id.starts_with("signing-"), "{}", r.id);
+        assert_eq!(std::fs::read_to_string(&seed).unwrap().trim(), OLD_HEX);
+        assert!(!r.previous.exists(), "the copy aside was written");
+        assert!(
+            !work.join(RECORD_FILE).exists(),
+            "rotation.json was written"
+        );
+        let after: Vec<_> = std::fs::read_dir(d.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        assert_eq!(before, after);
+        assert_eq!(
+            code(&signing_plan(&work, &seed, None).unwrap_err()),
+            "GB-496"
+        );
+        assert_eq!(
+            code(&signing_plan(&work, &seed, Some(&seed)).unwrap_err()),
+            "GB-496"
+        );
+        // A rotation under way is planned under its id, still writing nothing.
+        let started = signing_rotation(&work, &seed, Some(&new)).unwrap();
+        assert_eq!(signing_plan(&work, &seed, None).unwrap(), started);
+    }
+
+    /// Another peering's seed that cannot be read or is not a seed refuses
+    /// the rotation (GB-495, naming the peering and the file): whether it is
+    /// the same seed cannot be told.
+    #[test]
+    fn another_peerings_seed_that_cannot_be_read_refuses_the_rotation() {
+        let (d, _work, _seed) = signing_work(OLD_HEX);
+        let missing = d.path().join("xac.key");
+        let e = other_seed("xab", "xac", &missing).unwrap_err();
+        assert_eq!(code(&e), "GB-495", "{e}");
+        let m = e.to_string();
+        assert!(
+            m.contains("xac") && m.contains(&missing.display().to_string()),
+            "{m}"
+        );
+        std::fs::write(&missing, "not a seed\n").unwrap();
+        assert_eq!(
+            code(&other_seed("xab", "xac", &missing).unwrap_err()),
+            "GB-495"
+        );
+        std::fs::write(&missing, format!("{NEW_HEX}\n")).unwrap();
+        let (n, k) = other_seed("xab", "xac", &missing).unwrap();
+        assert_eq!((n.as_str(), k), ("xac", seed_bytes(&missing).unwrap()));
+    }
+
+    /// A run stopped after the copy aside but before the new seed was written
+    /// takes the new seed under the same id.
+    #[test]
+    fn a_rotation_stopped_before_the_new_seed_was_written_takes_it_under_the_same_id() {
+        let (d, work, seed) = signing_work(OLD_HEX);
+        let id = "signing-20261204T170000Z";
+        std::fs::write(
+            work.join(RECORD_FILE),
+            format!("{{\"key\":\"signing\",\"nonce\":\"{id}\"}}\n"),
+        )
+        .unwrap();
+        std::fs::write(
+            d.path().join(format!("signing.key.previous-{id}")),
+            format!("{OLD_HEX}\n"),
+        )
+        .unwrap();
+        assert_eq!(
+            code(&signing_rotation(&work, &seed, None).unwrap_err()),
+            "GB-496"
+        );
+        let new = d.path().join("new.seed");
+        std::fs::write(&new, format!("{NEW_HEX}\n")).unwrap();
+        let r = signing_rotation(&work, &seed, Some(&new)).unwrap();
+        assert_eq!(r.id, id);
+        assert_eq!(std::fs::read_to_string(&seed).unwrap().trim(), NEW_HEX);
+    }
+
+    /// One rotation, one peering's seed (ADR 1289 decision 4): another
+    /// peering on the same seed refuses it with GB-495, naming them.
+    #[test]
+    fn a_seed_another_peering_signs_with_is_refused_gb_495_naming_it() {
+        let ours = [1u8; 32];
+        assert!(shared_seed("xab", ours, &[("xac".into(), [2u8; 32])]).is_ok());
+        let e = shared_seed(
+            "xab",
+            ours,
+            &[
+                ("xac".into(), [2u8; 32]),
+                ("xad".into(), ours),
+                ("xae".into(), ours),
+            ],
+        )
+        .unwrap_err();
+        assert_eq!(code(&e), "GB-495", "{e}");
+        let m = e.to_string();
+        assert!(
+            m.contains("xad") && m.contains("xae") && !m.contains("xac"),
+            "{m}"
+        );
+        assert!(m.contains("directory"), "{m}");
+    }
+
+    /// The run is phases 3 to 5: phase 3 signs our package with the new seed,
+    /// and phase 5 hands the key over to the directory with the previous seed
+    /// and stops for confirmation 1.
+    #[test]
+    fn the_signing_run_is_phases_3_to_5_with_the_previous_seed_for_the_hand_over() {
+        let r = Signing {
+            id: "signing-x".into(),
+            seed: "/s/k".into(),
+            previous: "/s/k.previous-signing-x".into(),
+        };
+        let (o, s) = signing_run(&opts(1), &r);
+        assert_eq!((o.from, o.to), (3, 5));
+        assert_eq!(s.stage, "rotate");
+        assert_eq!(
+            s.previous_signing_key.as_deref(),
+            Some(Path::new("/s/k.previous-signing-x"))
+        );
+        assert_eq!(
+            s.again.as_deref(),
+            Some("goatbuilder federate rotate xab signing")
+        );
+        let (o, _) = signing_run(&opts(6), &r);
+        assert!(o.from >= 6, "a later start is kept");
+    }
+
+    /// --new-seed belongs to `signing` alone.
+    #[test]
+    fn a_new_seed_given_to_another_key_is_refused() {
+        let e = rotate(
+            Path::new("/nonexistent"),
+            &opts(1),
+            "leaves",
+            None,
+            None,
+            Some(Path::new("/s")),
+            &CaArgs::default(),
+        )
+        .unwrap_err();
         assert_eq!(code(&e), "GB-189");
-        let m = e.to_string();
-        assert!(
-            m.contains("previous seed") && m.contains("confirmation 1"),
-            "{m}"
-        );
+        assert!(e.to_string().contains("--new-seed"), "{e}");
     }
 
-    /// `ca` is decided (ADR 1242) and not built: GB-282 says so, and never
-    /// that the decision is still to be made.
+    /// `ca` runs in stages (ADR 1242): the key is taken, and its stage word
+    /// is read by ca_stages. Another key takes no stage word.
     #[test]
-    fn our_ca_is_refused_as_decided_and_not_built() {
-        let e = refused("xab", "ca").unwrap_err();
-        assert_eq!(code(&e), "GB-282");
-        let m = e.to_string();
-        assert!(
-            m.contains("is decided, not built") && m.contains("ADR 1242") && m.contains("§4"),
-            "{m}"
-        );
-        assert!(!m.contains("needs a decision") && !m.contains("comes before any code"), "{m}");
+    fn our_ca_is_rotated_in_stages_and_no_other_key_takes_a_stage_word() {
+        assert!(refused("xab", "ca").is_ok());
+        assert!(refused_stage("xab", "ca", Some("announce")).is_ok());
+        assert!(refused_stage("xab", "leaves", None).is_ok());
+        let e = refused_stage("xab", "leaves", Some("announce")).unwrap_err();
+        assert_eq!(code(&e), "GB-189");
+        assert!(e.to_string().contains("takes no stage word"), "{e}");
     }
 
     #[test]
-    fn only_the_leaves_carrier_transport_and_ipsec_keys_are_built_and_nothing_runs_for_a_refused_key() {
+    fn every_key_but_ca_is_built_and_ca_runs_in_stages() {
         assert_eq!(
             KEYS.iter()
                 .filter(|(_, g)| *g == Gate::Built)
                 .map(|(k, _)| *k)
                 .collect::<Vec<_>>(),
-            ["leaves", "carrier", "ipsec-leaf", "ipsec-ca", "transport"]
+            [
+                "leaves",
+                "carrier",
+                "ipsec-leaf",
+                "ipsec-ca",
+                "transport",
+                "signing"
+            ]
         );
         assert!(refused("xab", "leaves").is_ok());
         assert!(refused("xab", "carrier").is_ok());
@@ -1426,6 +2107,74 @@ mod tests {
         }
     }
 
+    /// A rotation started in the same second as the one before it gets an id
+    /// of its own: the roles set a key aside once per id, so a repeated id
+    /// would rotate nothing.
+    #[test]
+    fn a_rotation_started_in_the_same_second_as_the_last_gets_a_new_id() {
+        let d = tempfile::tempdir().unwrap();
+        let w = Path::new("/nonexistent/w");
+        for name in ["carrier", "transport"] {
+            let first = if name == "carrier" {
+                carrier_rotation(d.path())
+            } else {
+                transport_rotation_with_write(d.path(), true)
+            }
+            .unwrap();
+            let mut s = Surface::default();
+            if name == "carrier" {
+                s.rotate_carrier = Some(first.clone());
+            } else {
+                s.rotate_transport = Some(first.clone());
+            }
+            after_phase(&mut s, 2, w);
+            let second = if name == "carrier" {
+                carrier_rotation(d.path())
+            } else {
+                transport_rotation_with_write(d.path(), true)
+            }
+            .unwrap();
+            assert_ne!(first.id, second.id, "{name}");
+        }
+        // IPsec: a whole rotation, retired, then the next one.
+        let d = ipsec_work("ipsec-fips");
+        let a = ipsec_rotation(d.path(), "xab", "ipsec-leaf", None, None, true).unwrap();
+        let (_, mut s) = ipsec_run(&opts(11), a.clone(), "again".into());
+        after_phase(&mut s, 11, d.path());
+        after_phase(&mut s, 14, d.path());
+        let r = ipsec_rotation(d.path(), "xab", "ipsec-leaf", None, Some(&a.id), true).unwrap();
+        let (_, mut s) = ipsec_run(&opts(11), r, "again".into());
+        after_phase(&mut s, 11, d.path());
+        let b = ipsec_rotation(d.path(), "xab", "ipsec-leaf", None, None, true).unwrap();
+        assert_ne!(a.id, b.id);
+        let (_, mut s) = ipsec_run(&opts(11), b.clone(), "again".into());
+        after_phase(&mut s, 11, d.path());
+        after_phase(&mut s, 14, d.path());
+        // The new rotation can itself be retired: the ledger finds its own row.
+        ipsec_rotation(d.path(), "xab", "ipsec-leaf", None, Some(&b.id), true).unwrap();
+    }
+
+    /// An id already in use takes the next free suffix, and the id stays a
+    /// word the roles accept.
+    #[test]
+    fn a_taken_rotation_id_takes_the_next_suffix() {
+        let id = new_rotation_id("ipsec", &|id| !id.ends_with("-3"));
+        assert!(id.ends_with("-3"), "{id}");
+        let plain = new_rotation_id("carrier", &|_| false);
+        let stamp = plain.strip_prefix("carrier-").unwrap();
+        assert!(
+            stamp.len() == 25 && stamp.ends_with('Z') && stamp.as_bytes()[8] == b'T',
+            "{plain}"
+        );
+        assert!(
+            stamp[..8]
+                .bytes()
+                .chain(stamp[9..24].bytes())
+                .all(|b| b.is_ascii_digit()),
+            "{plain}"
+        );
+    }
+
     /// Phase 2's every play gets the rotation's id and the peering's name,
     /// before its `-e fed_work=`; no other phase changes.
     #[test]
@@ -1586,21 +2335,26 @@ mod tests {
     }
 
     #[test]
-    fn only_signing_and_ca_are_not_built_and_every_other_key_rotates() {
+    fn every_key_rotates_and_an_unknown_one_is_refused() {
         let o = opts(1);
-        let e = rotate(Path::new("/nonexistent"), &o, "signing", None, None).unwrap_err();
-        assert_eq!(code(&e), "GB-189");
-        assert!(e.to_string().contains("designed, not built"), "{e}");
-        assert!(
-            e.to_string()
-                .contains("This goatbuilder rotates leaves, carrier, ipsec-leaf, ipsec-ca, transport"),
-            "{e}"
-        );
+        let ca = CaArgs {
+            stage: Some("annouce".into()),
+            ..Default::default()
+        };
         assert_eq!(
-            code(&rotate(Path::new("/nonexistent"), &o, "ca", None, None).unwrap_err()),
+            code(&rotate(Path::new("/nonexistent"), &o, "ca", None, None, None, &ca).unwrap_err()),
             "GB-282"
         );
-        let e = rotate(Path::new("/nonexistent"), &o, "everything", None, None).unwrap_err();
+        let e = rotate(
+            Path::new("/nonexistent"),
+            &o,
+            "everything",
+            None,
+            None,
+            None,
+            &CaArgs::default(),
+        )
+        .unwrap_err();
         assert_eq!(code(&e), "GB-189");
         assert!(
             e.to_string()
@@ -1654,7 +2408,16 @@ mod tests {
             dry_run: true,
             table: false,
         };
-        let r = rotate(&repo, &o_carrier, "carrier", None, None).unwrap();
+        let r = rotate(
+            &repo,
+            &o_carrier,
+            "carrier",
+            None,
+            None,
+            None,
+            &CaArgs::default(),
+        )
+        .unwrap();
         assert_eq!(r.exit, crate::EXIT_OK);
         assert!(
             !missing_work.exists(),
@@ -1675,7 +2438,16 @@ mod tests {
             dry_run: true,
             table: false,
         };
-        let r_transport = rotate(&repo, &o_transport, "transport", None, None).unwrap();
+        let r_transport = rotate(
+            &repo,
+            &o_transport,
+            "transport",
+            None,
+            None,
+            None,
+            &CaArgs::default(),
+        )
+        .unwrap();
         assert_eq!(r_transport.exit, crate::EXIT_OK);
         assert!(
             !missing_transport.exists(),
@@ -1698,7 +2470,16 @@ mod tests {
             dry_run: true,
             table: false,
         };
-        let r_leaf = rotate(&repo, &o_ipsec, "ipsec-leaf", None, None).unwrap();
+        let r_leaf = rotate(
+            &repo,
+            &o_ipsec,
+            "ipsec-leaf",
+            None,
+            None,
+            None,
+            &CaArgs::default(),
+        )
+        .unwrap();
         assert_eq!(r_leaf.exit, crate::EXIT_OK);
         assert!(
             !ipsec_dir.path().join(IPSEC_FILE).exists(),
@@ -1708,8 +2489,16 @@ mod tests {
             !ipsec_dir.path().join(IPSEC_LEDGER).exists(),
             "ipsec-leaf --dry-run must not create ipsec-rotations.json"
         );
-        let r_ca = rotate(&repo, &o_ipsec, "ipsec-ca", Some(FP), None)
-            .expect("follow-up ipsec-ca --dry-run must not be wedged by prior dry-run");
+        let r_ca = rotate(
+            &repo,
+            &o_ipsec,
+            "ipsec-ca",
+            Some(FP),
+            None,
+            None,
+            &CaArgs::default(),
+        )
+        .expect("follow-up ipsec-ca --dry-run must not be wedged by prior dry-run");
         assert_eq!(r_ca.exit, crate::EXIT_OK);
 
         // 3. Undeclared peering (GB-149) without --dry-run must not write rotation files before C1 refuses.
@@ -1732,7 +2521,16 @@ mod tests {
             table: false,
         };
         for key in ["carrier", "transport"] {
-            let e = rotate(fake_repo.path(), &o_undeclared, key, None, None).unwrap_err();
+            let e = rotate(
+                fake_repo.path(),
+                &o_undeclared,
+                key,
+                None,
+                None,
+                None,
+                &CaArgs::default(),
+            )
+            .unwrap_err();
             assert_eq!(code(&e), "GB-149", "{key}: {e}");
             assert!(
                 !undeclared_work.exists(),
@@ -1742,8 +2540,7 @@ mod tests {
 
         // 4. Held PeeringLock on real execution must refuse with GB-180 before writing .rotation-ipsec / ledger.
         let locked_dir = ipsec_work("ipsec-fips");
-        let held =
-            super::super::lock::PeeringLock::take(locked_dir.path(), "hello-ally").unwrap();
+        let held = super::super::lock::PeeringLock::take(locked_dir.path(), "hello-ally").unwrap();
         let locked_s = locked_dir.path().display().to_string();
         let o_locked = Options {
             with: "hello-ally",
@@ -1757,8 +2554,16 @@ mod tests {
             dry_run: false,
             table: false,
         };
-        let locked_err =
-            rotate(fake_repo.path(), &o_locked, "ipsec-leaf", None, None).unwrap_err();
+        let locked_err = rotate(
+            fake_repo.path(),
+            &o_locked,
+            "ipsec-leaf",
+            None,
+            None,
+            None,
+            &CaArgs::default(),
+        )
+        .unwrap_err();
         assert_eq!(code(&locked_err), "GB-180", "{locked_err}");
         assert!(
             !locked_dir.path().join(IPSEC_FILE).exists(),
@@ -1800,5 +2605,341 @@ mod tests {
         let persisted_ledger =
             std::fs::read_to_string(locked_dir.path().join(IPSEC_LEDGER)).unwrap();
         assert!(persisted_ledger.contains(&i_plan.id), "{persisted_ledger}");
+    }
+}
+
+/// Model-based property test of the key rotations' records (ADR 1314
+/// decision 7, docs/design/fuzzing-and-property-tests.md). Random sequences
+/// of rotation starts, retire steps, phases 2, 11 and 14 passing, and runs
+/// stopped before they finish, run against the real code and a small
+/// reference model. After every step the files in the working folder must
+/// agree with the model:
+///
+/// - `ipsec-rotations.json` holds one row per IPsec rotation started with
+///   phase 11 in its run, with its kind, read-back and the steps it reached;
+///   a row is accepted only after it switched, and retired only after it was
+///   accepted;
+/// - at most one IPsec rotation has switched and is not retired, and a new
+///   one is refused until it is;
+/// - `.rotation-ipsec` is present exactly while a started rotation's phase 11
+///   has not passed, and a start of another kind or read-back is refused;
+/// - every rotation id is new: no IPsec id repeats in the ledger, and a carrier
+///   or transport rotation never takes the id of the one before it;
+/// - `.rotation-carrier` and `.rotation-transport` keep one id from the start
+///   until phase 2 passes, and `rotation.json` names the transport id;
+/// - the ledger is never written in place: a second name for the old ledger
+///   keeps its bytes when a step changes it.
+#[cfg(test)]
+mod model {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn fp(c: char) -> String {
+        format!("sha256:{}", c.to_string().repeat(64))
+    }
+
+    #[derive(Debug, Clone)]
+    enum Op {
+        /// `rotate <partner> ipsec-leaf|ipsec-ca`; `readback` picks the
+        /// `--partner-holds-ipsec-ca` value, `phase_11` whether the run
+        /// starts at or before phase 11.
+        Start {
+            ca: bool,
+            readback: u8,
+            phase_11: bool,
+        },
+        /// `--retire <id>`: an id from the ledger, or one it does not hold.
+        Retire {
+            pick: usize,
+            ca: bool,
+        },
+        Carrier,
+        Transport,
+        /// A phase passes in the run under way (a plain run when none is).
+        Passes(u32),
+        /// The run under way stops or fails; its files stay.
+        Stops,
+    }
+
+    fn op() -> impl Strategy<Value = Op> {
+        prop_oneof![
+            4 => (any::<bool>(), 0u8..5, prop::bool::weighted(0.85))
+                .prop_map(|(ca, readback, phase_11)| Op::Start { ca, readback, phase_11 }),
+            3 => (any::<usize>(), any::<bool>()).prop_map(|(pick, ca)| Op::Retire { pick, ca }),
+            1 => Just(Op::Carrier),
+            1 => Just(Op::Transport),
+            2 => Just(Op::Passes(2)),
+            5 => Just(Op::Passes(11)),
+            4 => Just(Op::Passes(14)),
+            2 => Just(Op::Stops),
+        ]
+    }
+
+    #[derive(Debug, Clone, PartialEq)]
+    struct Row {
+        id: String,
+        kind: String,
+        readback: Option<String>,
+        switched: bool,
+        accepted: bool,
+        retired: bool,
+    }
+
+    #[derive(Debug, Default)]
+    struct Model {
+        rows: Vec<Row>,
+        /// `.rotation-ipsec`: kind, id, read-back.
+        record: Option<(String, String, Option<String>)>,
+        carrier: Option<String>,
+        transport: Option<String>,
+        last_carrier: Option<String>,
+        last_transport: Option<String>,
+    }
+
+    fn opts(from: u32) -> Options<'static> {
+        Options {
+            with: "xab",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: Some("/nonexistent/w"),
+            mock: None,
+            from,
+            to: 99,
+            dry_run: true,
+            table: false,
+        }
+    }
+
+    fn code(e: &anyhow::Error) -> String {
+        e.downcast_ref::<goat_errors::Coded>()
+            .map(|c| c.code.to_string())
+            .unwrap_or_default()
+    }
+
+    fn on_disk(work: &Path) -> Vec<Row> {
+        ledger_read(work)
+            .unwrap()
+            .iter()
+            .map(|r| Row {
+                id: r["id"].as_str().unwrap_or("").into(),
+                kind: r["kind"].as_str().unwrap_or("").into(),
+                readback: r["readback"].as_str().map(String::from),
+                switched: has(r, "switched"),
+                accepted: has(r, "accepted"),
+                retired: has(r, "retired"),
+            })
+            .collect()
+    }
+
+    fn kept(work: &Path, name: &str) -> Option<String> {
+        std::fs::read_to_string(work.join(name))
+            .ok()
+            .map(|s| s.trim().to_string())
+    }
+
+    fn agree(work: &Path, m: &Model) -> Result<(), TestCaseError> {
+        let rows = on_disk(work);
+        prop_assert_eq!(&rows, &m.rows);
+        let ids: std::collections::BTreeSet<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        prop_assert_eq!(
+            ids.len(),
+            rows.len(),
+            "an IPsec rotation id repeats in the ledger"
+        );
+        for r in &rows {
+            prop_assert!(
+                !r.accepted || r.switched,
+                "{} accepted before it switched",
+                r.id
+            );
+            prop_assert!(
+                !r.retired || r.accepted,
+                "{} retired before it was accepted",
+                r.id
+            );
+        }
+        prop_assert!(rows.iter().filter(|r| r.switched && !r.retired).count() <= 1);
+        let record = std::fs::read_to_string(work.join(IPSEC_FILE))
+            .ok()
+            .map(|t| {
+                let v: serde_json::Value = serde_json::from_str(&t).unwrap();
+                (
+                    v["kind"].as_str().unwrap_or("").to_string(),
+                    v["id"].as_str().unwrap_or("").to_string(),
+                    v["readback"].as_str().map(String::from),
+                )
+            });
+        prop_assert_eq!(&record, &m.record);
+        prop_assert_eq!(kept(work, CARRIER_FILE), m.carrier.clone());
+        prop_assert_eq!(kept(work, TRANSPORT_FILE), m.transport.clone());
+        if let Some(t) = &m.transport {
+            let rec: serde_json::Value =
+                serde_json::from_str(&std::fs::read_to_string(work.join(RECORD_FILE)).unwrap())
+                    .unwrap();
+            prop_assert_eq!(rec["nonce"].as_str(), Some(t.as_str()));
+        }
+        Ok(())
+    }
+
+    proptest! {
+        #[test]
+        fn the_rotation_records_agree_with_their_model_after_every_step(ops in prop::collection::vec(op(), 1..40)) {
+            let d = tempfile::tempdir().unwrap();
+            let work = d.path();
+            std::fs::write(work.join("agreement.json"), r#"{"transport":{"kind":"ipsec-fips"}}"#).unwrap();
+            let mut m = Model::default();
+            // The run under way, and which rotation it carries.
+            let mut s: Option<Surface> = None;
+            let (ledger, held) = (work.join(IPSEC_LEDGER), work.join(".held-ledger"));
+            for op in ops {
+                // A second name for the ledger on disk: a step that renames a
+                // new ledger over it leaves these bytes; one that writes the
+                // ledger in place changes them.
+                let _ = std::fs::remove_file(&held);
+                let before = std::fs::read(&ledger).ok();
+                if before.is_some() {
+                    std::fs::hard_link(&ledger, &held).unwrap();
+                }
+                match op {
+                    Op::Start { ca, readback, phase_11 } => {
+                        let key = if ca { "ipsec-ca" } else { "ipsec-leaf" };
+                        let kind = if ca { "ca" } else { "leaf" };
+                        let given = match readback {
+                            0 => None,
+                            1 => Some(fp('a')),
+                            // The same fingerprint as 1, read aloud in capitals without the prefix.
+                            2 => Some("A".repeat(64)),
+                            3 => Some(fp('b')),
+                            _ => Some("sha256:abc".to_string()),
+                        };
+                        let want_rb = if ca { given.as_deref().and_then(fingerprint) } else { None };
+                        let got = ipsec_rotation(work, "xab", key, given.as_deref(), None, phase_11);
+                        let from = if phase_11 { 11 } else { 12 };
+                        if ca && want_rb.is_none() {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-303");
+                        } else if let Some((rk, rid, rrb)) = m.record.clone() {
+                            if rk == kind && rrb == want_rb {
+                                let i = got.unwrap();
+                                prop_assert_eq!(&i.id, &rid, "a resume passes the recorded id");
+                                prop_assert!(i.file.is_some());
+                                s = Some(ipsec_run(&opts(from), i, "again".into()).1);
+                            } else {
+                                prop_assert_eq!(code(&got.unwrap_err()), "GB-298");
+                            }
+                        } else if m.rows.iter().any(|r| r.switched && !r.retired) {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-298");
+                        } else {
+                            let i = got.unwrap();
+                            if phase_11 {
+                                m.record = Some((kind.into(), i.id.clone(), want_rb.clone()));
+                                m.rows.push(Row {
+                                    id: i.id.clone(),
+                                    kind: kind.into(),
+                                    readback: want_rb,
+                                    switched: false,
+                                    accepted: false,
+                                    retired: false,
+                                });
+                            } else {
+                                prop_assert!(i.file.is_none(), "a run without phase 11 records nothing");
+                            }
+                            s = Some(ipsec_run(&opts(from), i, "again".into()).1);
+                        }
+                    }
+                    Op::Retire { pick, ca } => {
+                        let key = if ca { "ipsec-ca" } else { "ipsec-leaf" };
+                        let kind = if ca { "ca" } else { "leaf" };
+                        let n = m.rows.len();
+                        let id = if pick % (n + 1) == n { "ipsec-unknown".to_string() } else { m.rows[pick % (n + 1)].id.clone() };
+                        let got = ipsec_rotation(work, "xab", key, None, Some(&id), true);
+                        let row = m.rows.iter().find(|r| r.id == id);
+                        if m.record.is_some() {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-298");
+                        } else if !row.is_some_and(|r| r.switched && r.accepted && !r.retired) {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-309");
+                        } else if row.is_some_and(|r| r.kind != kind) {
+                            prop_assert_eq!(code(&got.unwrap_err()), "GB-298");
+                        } else {
+                            let i = got.unwrap();
+                            prop_assert!(i.retire && i.file.is_none() && i.id == id);
+                            s = Some(ipsec_run(&opts(11), i, "again".into()).1);
+                        }
+                    }
+                    Op::Carrier => {
+                        let (_, run) = carrier_run(&opts(1), work).unwrap();
+                        let id = run.rotate_carrier.as_ref().unwrap().id.clone();
+                        match &m.carrier {
+                            Some(k) => prop_assert_eq!(&id, k, "a resumed carrier rotation keeps its id"),
+                            None => {
+                                prop_assert_ne!(Some(&id), m.last_carrier.as_ref(), "a new carrier rotation took the last one's id");
+                                m.carrier = Some(id.clone());
+                                m.last_carrier = Some(id);
+                            }
+                        }
+                        s = Some(run);
+                    }
+                    Op::Transport => {
+                        let (_, run) = transport_run(&opts(1), work).unwrap();
+                        let id = run.rotate_transport.as_ref().unwrap().id.clone();
+                        match &m.transport {
+                            Some(k) => prop_assert_eq!(&id, k, "a resumed transport rotation keeps its id"),
+                            None => {
+                                prop_assert_ne!(Some(&id), m.last_transport.as_ref(), "a new transport rotation took the last one's id");
+                                m.transport = Some(id.clone());
+                                m.last_transport = Some(id);
+                            }
+                        }
+                        s = Some(run);
+                    }
+                    Op::Passes(n) => {
+                        let mut run = s.take().unwrap_or_default();
+                        let ipsec = run.rotate_ipsec.clone();
+                        let (carrier_on, transport_on) = (run.rotate_carrier.is_some(), run.rotate_transport.is_some());
+                        let warnings = after_phase(&mut run, n, work);
+                        prop_assert!(warnings.is_empty(), "{:?}", warnings);
+                        if n == 14 {
+                            for r in m.rows.iter_mut().filter(|r| r.switched && !r.accepted) {
+                                r.accepted = true;
+                            }
+                        }
+                        if n == 11 {
+                            prop_assert!(run.rotate_ipsec.is_none());
+                            if let Some(i) = ipsec {
+                                for r in m.rows.iter_mut().filter(|r| r.id == i.id) {
+                                    if i.retire {
+                                        r.retired = true;
+                                    } else {
+                                        r.switched = true;
+                                    }
+                                }
+                                if i.file.is_some() {
+                                    m.record = None;
+                                }
+                            }
+                        }
+                        if n == 2 {
+                            if carrier_on {
+                                m.carrier = None;
+                            }
+                            if transport_on {
+                                m.transport = None;
+                            }
+                        }
+                        s = Some(run);
+                    }
+                    Op::Stops => {
+                        s = None;
+                    }
+                }
+                if let Some(before) = before {
+                    if std::fs::read(&ledger).ok().as_ref() != Some(&before) {
+                        prop_assert_eq!(std::fs::read(&held).unwrap(), before, "the ledger was written in place, not by rename");
+                    }
+                }
+                let _ = std::fs::remove_file(&held);
+                agree(work, &m)?;
+            }
+        }
     }
 }

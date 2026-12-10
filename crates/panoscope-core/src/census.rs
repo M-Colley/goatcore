@@ -148,7 +148,9 @@ impl Census {
     pub fn zid_anchors(&self) -> HashMap<PeerId, String> {
         let mut m: HashMap<PeerId, String> = HashMap::new();
         for (ke, zids) in &self.publications {
-            let Some(anchor) = ke.split('/').next() else { continue };
+            let Some(anchor) = ke.split('/').next() else {
+                continue;
+            };
             if crate::alias::is_anchor_shaped(anchor) {
                 for z in zids {
                     m.entry(z.clone()).or_insert_with(|| anchor.to_string());
@@ -256,7 +258,12 @@ pub fn census_sources(json: &serde_json::Value) -> Vec<PeerId> {
 /// Fold one adminspace reply (key + JSON payload) into the census, filtering
 /// the reply owner (storage-manager self-subs) and `own_zid` (our own reader
 /// session). Returns the number of (role, keyexpr, zid) facts recorded.
-pub fn apply_reply(census: &mut Census, key: &str, payload: &serde_json::Value, own_zid: &str) -> usize {
+pub fn apply_reply(
+    census: &mut Census,
+    key: &str,
+    payload: &serde_json::Value,
+    own_zid: &str,
+) -> usize {
     let Some((role, owner_zid, keyexpr)) = parse_resource_key(key) else {
         return 0;
     };
@@ -275,10 +282,7 @@ pub fn apply_reply(census: &mut Census, key: &str, payload: &serde_json::Value, 
 /// whatami only (the deployed ACL grants `@/*/router/{subscriber,publisher}/**`
 /// — least-privilege, config never exposed). Under peer-mode P2P this widens
 /// to the `peer` whatami; the parser already accepts it.
-pub const CENSUS_SELECTORS: [&str; 2] = [
-    "@/*/router/subscriber/**",
-    "@/*/router/publisher/**",
-];
+pub const CENSUS_SELECTORS: [&str; 2] = ["@/*/router/subscriber/**", "@/*/router/publisher/**"];
 
 /// The single lazy crawler's census MIRROR (ADR 1035 §2;
 /// zenoh-cardinality-budget-and-lazy-crawler.md §"Layer-4 implementation"):
@@ -292,11 +296,15 @@ pub const CENSUS_MIRROR_SELECTOR: &str = "ops/fabric/census/*";
 /// and the document's `sampled_at_ms`. Entries reuse the exact adminspace
 /// parse (`apply_reply`) — the mirror is byte-faithful by contract.
 fn apply_mirror_doc(census: &mut Census, doc: &serde_json::Value, own_zid: &str) -> (usize, i64) {
-    let sampled_at_ms = doc.get("sampled_at_ms").and_then(|v| v.as_i64()).unwrap_or(0);
+    let sampled_at_ms = doc
+        .get("sampled_at_ms")
+        .and_then(|v| v.as_i64())
+        .unwrap_or(0);
     let mut n = 0;
     if let Some(entries) = doc.get("entries").and_then(|v| v.as_array()) {
         for e in entries {
-            let (Some(key), Some(payload)) = (e.get("key").and_then(|k| k.as_str()), e.get("payload"))
+            let (Some(key), Some(payload)) =
+                (e.get("key").and_then(|k| k.as_str()), e.get("payload"))
             else {
                 continue;
             };
@@ -328,7 +336,11 @@ pub async fn query_census_mirror(
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_millis() as i64)
         .unwrap_or(0);
-    let replies = session.get(CENSUS_MIRROR_SELECTOR).timeout(timeout).await.ok()?;
+    let replies = session
+        .get(CENSUS_MIRROR_SELECTOR)
+        .timeout(timeout)
+        .await
+        .ok()?;
     while let Ok(reply) = replies.recv_async().await {
         let Ok(sample) = reply.result() else { continue };
         let bytes = sample.payload().to_bytes();
@@ -464,8 +476,12 @@ mod tests {
         let (n, ts) = apply_mirror_doc(&mut c, &doc, "deadbeefdeadbeef");
         assert_eq!(n, 3);
         assert_eq!(ts, 1_700_000_000_000i64);
-        assert!(c.subscribers_of("notional/foo/v1").contains("1122334455667788"));
-        assert!(c.publications_of("99aabbccddeeff00").contains(&"ops/fabric/health/x".to_string()));
+        assert!(c
+            .subscribers_of("notional/foo/v1")
+            .contains("1122334455667788"));
+        assert!(c
+            .publications_of("99aabbccddeeff00")
+            .contains(&"ops/fabric/health/x".to_string()));
         // own_zid filtered out.
         assert!(c.subscribers_of("self/thing").is_empty());
     }
@@ -482,22 +498,21 @@ mod tests {
         );
         assert_eq!(n, 0);
         // Malformed entries are skipped fail-soft.
-        let (n2, _) = apply_mirror_doc(
-            &mut c,
-            &json!({"entries": [{"nokey": true}, 42]}),
-            "z",
-        );
+        let (n2, _) = apply_mirror_doc(&mut c, &json!({"entries": [{"nokey": true}, 42]}), "z");
         assert_eq!(n2, 0);
         assert!(c.is_empty());
     }
 
     #[test]
     fn parse_rejects_non_census_shapes() {
-        assert!(parse_resource_key("@/aabbccddeeff0011/router/config/access_control/rules/x").is_none());
+        assert!(
+            parse_resource_key("@/aabbccddeeff0011/router/config/access_control/rules/x").is_none()
+        );
         assert!(parse_resource_key("@/aabbccddeeff0011/router/queryable/some/key").is_none());
         assert!(parse_resource_key("@/aabbccddeeff0011/router/subscriber").is_none()); // no keyexpr
         assert!(parse_resource_key("notional/router/subscriber/foo").is_none()); // data topic
-        assert!(parse_resource_key("@/notazid/router/subscriber/foo").is_none()); // bad zid
+        assert!(parse_resource_key("@/notazid/router/subscriber/foo").is_none());
+        // bad zid
     }
 
     #[test]
@@ -554,9 +569,21 @@ mod tests {
         // unrelated prefix, and a MID-wildcard `**/alpha-fob/**` (which a prefix
         // heuristic would miss — the whole reason we use real intersection).
         c.insert(ResourceRole::Subscriber, "**".into(), "sub_all".into());
-        c.insert(ResourceRole::Subscriber, "notional/foo/**".into(), "sub_foo".into());
-        c.insert(ResourceRole::Subscriber, "other/**".into(), "sub_other".into());
-        c.insert(ResourceRole::Subscriber, "**/alpha-fob/**".into(), "sub_site".into());
+        c.insert(
+            ResourceRole::Subscriber,
+            "notional/foo/**".into(),
+            "sub_foo".into(),
+        );
+        c.insert(
+            ResourceRole::Subscriber,
+            "other/**".into(),
+            "sub_other".into(),
+        );
+        c.insert(
+            ResourceRole::Subscriber,
+            "**/alpha-fob/**".into(),
+            "sub_site".into(),
+        );
         // A producer publishing a concrete alpha-fob key reaches the universal
         // subscriber, the notional/foo prefix subscriber, AND the site
         // mid-wildcard subscriber — but not the unrelated `other/**` one.
@@ -577,11 +604,23 @@ mod tests {
         let pub_zid = "e3998a3d8a10e1943ba585c6b2eae979"; // its (unrelated) ZID
         let mut c = Census::default();
         // Producer publishes under its anchor; its ZID is unrelated to it.
-        c.insert(ResourceRole::Publisher, format!("{anchor}/tracks/v1"), pub_zid.into());
+        c.insert(
+            ResourceRole::Publisher,
+            format!("{anchor}/tracks/v1"),
+            pub_zid.into(),
+        );
         // A universal subscriber + an anchor-scoped subscriber consume it.
         c.insert(ResourceRole::Subscriber, "**".into(), "sub_all".into());
-        c.insert(ResourceRole::Subscriber, format!("{anchor}/**"), "sub_scoped".into());
-        c.insert(ResourceRole::Subscriber, "other/**".into(), "sub_other".into());
+        c.insert(
+            ResourceRole::Subscriber,
+            format!("{anchor}/**"),
+            "sub_scoped".into(),
+        );
+        c.insert(
+            ResourceRole::Subscriber,
+            "other/**".into(),
+            "sub_other".into(),
+        );
 
         // ZID -> anchor derived from the publish side (the only bridge).
         assert_eq!(c.zid_anchors().get(pub_zid), Some(&anchor.to_string()));

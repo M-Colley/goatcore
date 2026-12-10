@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadDefaultsTenantOnly(t *testing.T) {
@@ -297,5 +298,61 @@ func TestLoadWriteClasses(t *testing.T) {
 	t.Setenv("GOAT_ISLAND_WRITE_CLASSES", "")
 	if c, err = Load(); err != nil || c.WriteClassOpen(2) {
 		t.Fatalf("site_b with no list: want no class open; got %q, %v", c.WriteClasses.String(), err)
+	}
+}
+
+// The stale-claim sweep runs every ONBOARD_CLAIM_SWEEP_EVERY: a minute unless
+// set, and a blank or unusable value keeps the minute.
+func TestLoadClaimSweepEvery(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want time.Duration
+	}{
+		{"", time.Minute},
+		{"2s", 2 * time.Second},
+		{"5m", 5 * time.Minute},
+		{"0s", time.Minute},
+		{"-3s", time.Minute},
+		{"soon", time.Minute},
+	} {
+		t.Setenv("IDP_TENANT_KRATOS_ADMIN_URL", "")
+		t.Setenv("IDP_OPERATOR_KRATOS_ADMIN_URL", "")
+		t.Setenv("ONBOARD_CLAIM_SWEEP_EVERY", tc.env)
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.ClaimSweepEvery != tc.want {
+			t.Errorf("ONBOARD_CLAIM_SWEEP_EVERY=%q: ClaimSweepEvery = %v, want %v", tc.env, c.ClaimSweepEvery, tc.want)
+		}
+	}
+}
+
+// NOTIFY_PQ_MLKEM (ADR 1303) takes off, permissive or strict; anything else, or
+// ML-KEM on with NOTIFY_ROSENPASS, stops Load rather than rendering a command
+// that a client refuses or that runs both mechanisms.
+func TestLoadNotifyPqMlkem(t *testing.T) {
+	for _, tc := range []struct {
+		mlkem, rosenpass string
+		wantErr          bool
+	}{
+		{"", "", false},
+		{"off", "true", false},
+		{"permissive", "", false},
+		{"strict", "false", false},
+		{"on", "", true},
+		{"strict", "true", true},
+	} {
+		t.Setenv("IDP_TENANT_KRATOS_ADMIN_URL", "")
+		t.Setenv("IDP_OPERATOR_KRATOS_ADMIN_URL", "")
+		t.Setenv("NOTIFY_PQ_MLKEM", tc.mlkem)
+		t.Setenv("NOTIFY_ROSENPASS", tc.rosenpass)
+		c, err := Load()
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("NOTIFY_PQ_MLKEM=%q NOTIFY_ROSENPASS=%q: err=%v, wantErr %t", tc.mlkem, tc.rosenpass, err, tc.wantErr)
+		}
+		if err == nil && c.NotifyPqMlkem != tc.mlkem {
+			t.Errorf("NotifyPqMlkem = %q, want %q", c.NotifyPqMlkem, tc.mlkem)
+		}
 	}
 }

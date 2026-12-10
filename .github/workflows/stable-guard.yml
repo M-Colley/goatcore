@@ -13,7 +13,7 @@
 name: stable-guard
 
 on:
-  pull_request_target:
+  pull_request_target:  # zizmor: ignore[dangerous-triggers] runs this file and its scripts from the base branch; never checks out or runs pull-request code (W4)
     branches: [stable]
     types: [opened, reopened]
   push:
@@ -58,6 +58,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
           fetch-tags: true
           persist-credentials: false
       - name: the head of stable carries a goatcore/v tag

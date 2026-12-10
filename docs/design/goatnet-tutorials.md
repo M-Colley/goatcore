@@ -20,14 +20,14 @@ deployment e2e harness reads: the hosts' own records, never a play's report.
 | 0 | goatlite: a first goatnet on one LAN box, from one file (the learner's rung before the founder site) | `docs/tutorials/00-goatlite.md` | **written** 2026-11-02; rehearsal on the fixture `goatnet-from-scratch/00-goatlite`; hardware drill not run; WIP ([goatlite.md](goatlite.md), ADR 1213) |
 | 1 | A new goatnet, from nothing: its founder site | `docs/tutorials/01-new-goatnet.md` | **built**; rehearsal **measured** on the fixture |
 | 2 | The first federated node: a joiner site attached to the founder | `docs/tutorials/02-first-federated-node.md` | **built**; rehearsal **measured** on the fixture |
-| 3 | A boundary node for ally and partner data sharing across environments | `docs/tutorials/03-boundary-node.md` | **built**; rehearsal **measured** on the fixture |
+| 3 | A federation boundary node for ally and partner data sharing across environments | `docs/tutorials/03-boundary-node.md` | **built**; rehearsal **measured** on the fixture |
 | 4 | Two sovereigns, end to end: run both sides of a peering yourself | `docs/tutorials/04-two-sovereigns.md` | **written** 2026-11-02; **measured** in CI and on two real hosts |
 
 ## Where each part lives
 
-The operator's direction: "the core of this should live in this monorepo (and
-the forthcoming open source repo) but the particular example implementation
-that is proven e2e will live in a hello galaxy repo".
+The core lives in this repository, and so in the open-source repository; the
+worked example, proven end to end, lives in a hello-galaxy repository
+([ADR 1202](../adr/1202-goatnet-tutorial-program.md)).
 
 | Part | Home | Why there |
 |---|---|---|
@@ -68,7 +68,7 @@ the replication so writes flow both ways.
 |---|---|
 | Audience | A platform admin who has finished tutorial 1 |
 | Prerequisites | A founder whose gate is green; the joiner's configuration with `goatnet_founder: false` and `join_founder_site`; the founder's configuration naming the joiner as a replication peer; the pins row's member group; signal federation declared on both sides, the founder's relay pin and the federation DNS records ([signal-federation-pair.md](signal-federation-pair.md)) |
-| Commands | `standup <env> --site <joiner-site> --dry-run` then `--yes`; `join-node <env> --site <site> --node <n> --class <c>` for each further machine. Scripts: `goat-standup.sh <joiner-site>`; the node-addition runbook |
+| Commands | `join-node <env> --site <joiner-site> --node <n> --class core --dry-run` then `--yes` for the joining site's first machine, and `join-node` for each further machine; `standup` refuses a joining site (GB-611). Scripts: the `join-node --dry-run` plan; the node-addition runbook |
 | Checkpoints | (1) the rehearsal matches `checkpoints/02-first-federated-node.txt`, including the founder-side mirror recorded on the founder's machines; (2) the joiner's gate green from the joiner's network; (3) every subscription `replicating` both ways, a founder write visible on the joiner, a deletion replicated back; `signal-federation-verify.yml` passing; (4) `status` across both sites |
 | Done | Checkpoints 2–4 on hardware |
 | Undo | Re-run from the failed phase; removing a joiner reverses the founder-side mirror in the same change |
@@ -91,7 +91,7 @@ F-424).
 |---|---|
 | Audience | A platform admin who has finished tutorial 2, with a counterparty ready to peer |
 | Prerequisites | A goatnet whose gate is green; an edge host in a `--edge-group`; the peering declared when `goatbuilder.yaml` keeps peerings; a peering directory both sides reach (`FED_DIRECTORY_URL`); a FIPS-mode fabric image on both edge routers |
-| Commands | `federate <peering> --env <env> --as <ours> --dry-run` then without `--dry-run`; at a terminal it asks at phases 5, 6 and 10 (the exchange through the peering directory with the key read-back, the agreement digest, and the review of what was rendered); without a terminal, or with `--no-confirm`, it stops at 5 and 10 and resumes with `--from 6` and `--from 11`. Scripts: `peering-standup.sh <peering> --plan`, then without `--plan` |
+| Commands | `federate <peering> --env <env> --as <ours> --dry-run` then without `--dry-run`; at a terminal it asks at phases 5, 6 and 10 (the exchange through the peering directory with the key read-back, the agreement digest, and the review of what was rendered); without a terminal it stops at 5 until it is run again with `--partner-key` and `--partner-ca-fingerprint`, and at 10, resuming with `--from 11`; with `--no-confirm` it stops at 5 and 10 and resumes with `--from 6` and `--from 11`, except after a hand exchange, where phase 5 is run again with those two flags. Scripts: `peering-standup.sh <peering> --plan`, then without `--plan` |
 | Checkpoints | (1) the rehearsal matches `checkpoints/03-boundary-node.txt` — the plan of all fourteen phases; (2) phase 14 acceptance green: a sample **carries** in the agreed direction, a write outside the agreed prefix is **refused** (live fire, not by reading config — F-177), and a nonce **round-trips** through the counterparty's own router |
 | Done | Checkpoint 2 on a live peering |
 | Undo | Cut the peering on your own edge host; the partner's certificate-authority file is the revocation instrument (`cross-sovereign-federation.md` §7) |
@@ -129,11 +129,15 @@ the whole exchange.
 
 ## How a tutorial is kept true
 
-1. **On every pull request.** `ops/tutorials/check.sh <goatbuilder>` runs each
+1. **On every pull request** that changes code or a tutorial, and on the merge
+   queue's commit (`ci.yml`'s `rust` job, under `ci-result`). `ops/tutorials/check.sh <goatbuilder>` runs each
    tutorial's "Rehearse it on the fixture" section exactly as written, from the
    repository root, and diffs the output against the worked example's
    checkpoint, after normalising milliseconds and scratch paths. A page that
-   drifted from the tool, or a tool that drifted from the page, fails. The
+   drifted from the tool, or a tool that drifted from the page, fails. Each
+   rehearsal runs with a home directory of the check's own that holds an age
+   identity, as a reader's laptop may, so a rehearsal whose output depends on
+   the reader's home also fails (built). The
    Rust tests `goatnet_from_scratch_*` hold the standup rehearsals (1 and 2) inside the
    crate, and the `federate` `--mock` test holds tutorial 3's against the same
    fixture.
@@ -144,7 +148,13 @@ the whole exchange.
    (`ops/e2e/doc-as-test.py`). When it lands, the tutorials' "Run it on your
    hardware" sections join it with `--only-dry-run` and the harness's own
    goatnet substitutions, so the hardware commands are checked as well as the
-   rehearsal. Until then, for tutorials 1, 2 and 3,
+   rehearsal. `doc-as-test.py` reads the tutorials' ```text blocks with
+   `--fence text`, refuses a placeholder no `--map` fills, and with
+   `--record` and `--stop-at-first-failure` runs a hardware section in text
+   order, keeping each command's output and exit (built; its self-test
+   `ops/e2e/test_doc_as_test.py` reads tutorial 2's section). Row C2's run of
+   tutorial 2 on machines calls it so (designed, not built). For tutorials 1,
+   2 and 3,
    `ops/tutorials/check-hardware-commands.py <goatbuilder>` runs on every pull
    request in `goatbuilder-pr.yml` (built): it reads the "Before the real run"
    and "Run it on your hardware" sections and their subsections, runs every

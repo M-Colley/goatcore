@@ -71,6 +71,16 @@
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9.-]*(:[0-9]{1,5})?(/[a-z0-9][a-z0-9._-]*)+$"
         },
+        "time_sources": {
+          "description": "Time servers on the box's LAN (addresses or hostnames) that chrony reads as plain NTP. A site with no route out declares one here. Read by the renderer; default none.",
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9.:-]+$"}
+        },
+        "nts_sources": {
+          "description": "NTS servers chrony reads. Absent: three public NTS servers. []: none, which needs a lite.time_sources entry (a site with no route out). Read by the renderer.",
+          "type": "array",
+          "items": {"type": "string", "pattern": "^[A-Za-z0-9.:-]+$"}
+        },
         "internet": {
           "description": "Growing out of lite (goatlite.md §6): the public zone and the cloud accounts an internet-enrollable goatnet needs. ops/scripts/goatlite-render.py renders the internet surface from it; the standup's profile becomes internet.",
           "type": "object",
@@ -125,6 +135,11 @@
           "description": "How a published declaration is signed at the source (contract C2): intent-sign for the git-published intents, cosign for a registry-published index.",
           "enum": ["intent-sign", "cosign"],
           "default": "intent-sign"
+        },
+        "forge": {
+          "description": "The code-hosting service the release path lands its pull requests on and reads its runs from (ADR 1308). github is the only value goatbuilder has; any other is refused (GB-650) before a release or fastlane changes anything. Omitted: github.",
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]*$"
         }
       }
     },
@@ -433,11 +448,11 @@
           }
         },
         "deployment": {
-          "description": "Who writes this peering's deployment halves (the edge's goat-zenoh-edge values and the core's republisher values that are not the agreement's and not allocated). rendered: goatbuilder federate allocate renders them into peering-deployment.yml from the declaration and the site values, each from the declaration that owns it, and refuses one it cannot derive (GB-232). hand: written by hand. Absent: rendered, unless the peering already runs from hand-written files (hand group_vars of its edge group, or the hand inventory naming it); allocate then leaves it on them and says so, and declaring rendered opts it in.",
+          "description": "Who writes this peering's deployment halves (the edge's goat-zenoh-edge values and the core's republisher values that are not the agreement's and not allocated). rendered: goatbuilder federate allocate renders them into peering-deployment.yml from the declaration and the site values, each from the declaration that owns it, and refuses one it cannot derive (GB-232). hand: written by hand. Absent: rendered, unless the peering already runs from hand-written files (hand group_vars of its edge group that set the peering's own values, not only switches such as goat_zenoh_edge_install_certs, or the hand inventory naming it); allocate then leaves it on them and says so, and declaring rendered opts it in.",
           "enum": ["hand", "rendered"]
         },
         "federation_toml": {
-          "description": "Who writes this peering's federation.toml. Absent: rendered, unless the peering already runs from hand-written files (hand group_vars of its edge group, or the hand inventory naming it) or a hand-written file sits at the generated path; allocate then leaves it on them and says so, and declaring rendered opts it in. hand: written by hand. rendered: goatbuilder federate allocate writes ops/federation/<environment>/peerings/<with>/federation.toml from the environment's own ops/federation/<environment>/federation.toml (sovereign_id, term_days, cut_contact, [data], measured_mtu; [data] release narrowed by offer:) and the allocated values ([transport]). The environment's file stays the one owner of those values; a missing one is refused (GB-233).",
+          "description": "Who writes this peering's federation.toml. Absent: rendered, unless the peering already runs from hand-written files (hand group_vars of its edge group that set the peering's own values, not only switches such as goat_zenoh_edge_install_certs, or the hand inventory naming it) or a hand-written file sits at the generated path; allocate then leaves it on them and says so, and declaring rendered opts it in. hand: written by hand. rendered: goatbuilder federate allocate writes ops/federation/<environment>/peerings/<with>/federation.toml from the environment's own ops/federation/<environment>/federation.toml (sovereign_id, term_days, cut_contact, [data], measured_mtu; [data] release narrowed by offer:) and the allocated values ([transport]). The environment's file stays the one owner of those values; a missing one is refused (GB-233).",
           "enum": ["hand", "rendered"]
         },
         "drivers": {

@@ -44,6 +44,19 @@
 # `<surface>_oauth2_proxy_enabled: false` in the site's group_vars and re-run
 # the surface's own deploy playbook. The Traefik route falls back to addressing
 # the container directly and the surface is mesh-only again.
+#
+# TRAEFIK TO THE DOOR OVER MUTUAL TLS (ADR 1302 decision 2; design doc
+# validated-encryption-every-hop.md section 1 row 7). `<surface>_oauth2_proxy_listener_mtls`
+# (goatnet, default off, one per door) turns on the door's second listener,
+# 4443: TLS 1.3 with the door's SPIFFE certificate,
+# spiffe://<trust domain>/oauth2-proxy-<surface>, admitting only
+# spiffe://<trust domain>/traefik. The plain listener on 4180 stays up beside
+# it. The surface's route file moves to https://oauth2-proxy-<surface>:4443 with
+# the same switch and defines its own serversTransport naming that ID, so a
+# route and the transport it names always render together.
+#   On, per door: this playbook first (4443 up), then authenticated-doors-routes.yml.
+#   Off, per door: switch false, authenticated-doors-routes.yml first (back to
+#   4180, which never went down), then this playbook (4443 off).
 
 - name: Authenticated doors for the previously ungated surfaces
   # `hosts: all` scoped by `-l <host>`, matching id-admin-console-deploy.yml.
@@ -114,6 +127,7 @@
         oauth2_proxy_surface_cookie_secret: "{{ brief_oauth2_proxy_cookie_secret }}"
         oauth2_proxy_surface_traefik_network: "{{ authenticated_doors_traefik_network }}"
         oauth2_proxy_surface_request_log_file: "/var/log/oauth2-proxy/request.log"
+        oauth2_proxy_surface_listener_mtls: "{{ brief_oauth2_proxy_listener_mtls | default(false) | bool }}"
       when: brief_oauth2_proxy_enabled | default(false) | bool
 
     # ---- dataflows: sibling of brief, same shape.
@@ -130,6 +144,7 @@
         oauth2_proxy_surface_cookie_secret: "{{ dataflows_oauth2_proxy_cookie_secret }}"
         oauth2_proxy_surface_traefik_network: "{{ authenticated_doors_traefik_network }}"
         oauth2_proxy_surface_request_log_file: "/var/log/oauth2-proxy/request.log"
+        oauth2_proxy_surface_listener_mtls: "{{ dataflows_oauth2_proxy_listener_mtls | default(false) | bool }}"
       when: dataflows_oauth2_proxy_enabled | default(false) | bool
 
     # ---- a goatnet's own surfaces (authenticated_doors_site_surfaces). One
@@ -165,6 +180,7 @@
         oauth2_proxy_surface_cookie_secret: "{{ lookup('vars', door.name ~ '_oauth2_proxy_cookie_secret') }}"
         oauth2_proxy_surface_traefik_network: "{{ authenticated_doors_traefik_network }}"
         oauth2_proxy_surface_request_log_file: "/var/log/oauth2-proxy/request.log"
+        oauth2_proxy_surface_listener_mtls: "{{ lookup('vars', door.name ~ '_oauth2_proxy_listener_mtls', default=false) | bool }}"
         oauth2_proxy_surface_api_routes: "{{ door.api_routes | default('') }}"
         oauth2_proxy_surface_skip_auth_routes: "{{ door.skip_auth_routes | default('') }}"
       loop: "{{ authenticated_doors_site_surfaces | default([]) }}"
@@ -195,6 +211,7 @@
         oauth2_proxy_surface_cookie_secret: "{{ help_oauth2_proxy_cookie_secret }}"
         oauth2_proxy_surface_traefik_network: "{{ authenticated_doors_traefik_network }}"
         oauth2_proxy_surface_request_log_file: "/var/log/oauth2-proxy/request.log"
+        oauth2_proxy_surface_listener_mtls: "{{ help_oauth2_proxy_listener_mtls | default(false) | bool }}"
         oauth2_proxy_surface_skip_auth_routes: "^/ping$"
       when: help_oauth2_proxy_enabled | default(false) | bool
 

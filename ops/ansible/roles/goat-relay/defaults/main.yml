@@ -13,7 +13,7 @@
 # `goat_relay_stats_addr` is set by default, and an image without it rejects
 # `--stats-addr` and crash-loops printing usage. Pin = multi-arch index digest.
 # Override via `-e goat_relay_image=ghcr.io/{{ ghcr_org }}/goat-relay:<tag>`.
-goat_relay_image: ghcr.io/{{ ghcr_org }}/goat-relay:sha-d5f492e@sha256:08602535f642153b43466d0be07de476e468ea16d6c15f6e14c044dd7d984f42
+goat_relay_image: ghcr.io/{{ ghcr_org }}/goat-relay:sha-76b6b0f@sha256:e30b1d8fc6593b43b0e0caf655d633425454bc80dbd1b33bf44e1cde3ef1adc5
 
 # Listener bind address. The relay runs in the host network namespace,
 # so this is the host-facing bind. Production: 0.0.0.0:33073.
@@ -82,8 +82,14 @@ goat_relay_key_host_path: /etc/goat-relay/key.pem
 #   for environments that need it). Mutually exclusive with self-signed in practice — when
 #     LE is on, the LE cert is staged before the self-signed step's `creates:`
 #     guard, and generate-relays.sh also sets self_signed=false.
+#   goat_relay_le_http01: obtain the Let's Encrypt cert by HTTP-01 (certbot
+#     standalone on port 80) where DNS-01 is not declared; DNS-01 wins when
+#     both are set. Stand-up phase 7 sets it, as relay-server.yml issued by
+#     HTTP-01 whenever DNS-01 was not declared. Either LE mode skips the
+#     self-signed step.
 goat_relay_self_signed_cert: true
 goat_relay_le_dns01: false
+goat_relay_le_http01: false
 
 # kTLS hand-off attempt threshold env var override (ADR 0709 D8).
 # Mirrors upstream's NB_RELAY_HC_ATTEMPT_THRESHOLD (default 1).

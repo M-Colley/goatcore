@@ -21,16 +21,19 @@ ARG BASE_RUNTIME_CC=cgr.dev/chainguard/glibc-dynamic:latest@sha256:671a621016fb3
 
 FROM ${BASE_RUST_BUILD} AS rust-builder
 USER root
-WORKDIR /build
+# The crate sits at its repository path so the [patch.crates-io] path
+# (../../../vendor/zenoh-link-tls) means the same thing here as in the tree.
+WORKDIR /build/ops/federation/republisher
 COPY Cargo.toml Cargo.lock* ./
-# Patched zenoh-link-tls ([patch.crates-io] in Cargo.toml; finding F-614).
-COPY vendor ./vendor
+# Patched zenoh-link-tls (finding F-614): the repository's one copy, passed in
+# as the named build context `vendor` (--build-context vendor=vendor).
+COPY --from=vendor zenoh-link-tls /build/vendor/zenoh-link-tls
 RUN mkdir -p src && echo "fn main() {}" > src/main.rs && cargo fetch && rm -rf src
 COPY src/ ./src/
 RUN cargo build --release --locked
 
 FROM ${BASE_RUNTIME_CC}
 WORKDIR /
-COPY --from=rust-builder /build/target/release/goat-fed-republisher /usr/local/bin/goat-fed-republisher
+COPY --from=rust-builder /build/ops/federation/republisher/target/release/goat-fed-republisher /usr/local/bin/goat-fed-republisher
 EXPOSE 9310
 ENTRYPOINT ["/usr/local/bin/goat-fed-republisher"]

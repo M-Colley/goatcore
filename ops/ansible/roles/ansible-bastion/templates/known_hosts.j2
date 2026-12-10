@@ -1,4 +1,0 @@
-{# Per-operator ~/.ssh/known_hosts; one block per ansible_bastion_known_hosts entry. #}
-{# item is a (operator, known_host) tuple via the with_nested loop. #}
-{% set kh = item.1 %}
-{{ kh.host }}{% if kh.port is defined and kh.port != 22 %}:{{ kh.port }}{% endif %} {{ kh.pubkey }}

@@ -13,6 +13,12 @@ REPO_ROOT="$(cd "$BATS_TEST_DIRNAME/.." && pwd)"
 SCRIPT="$REPO_ROOT/ops/goat-id-console/scripts/retro-backfill.py"
 
 setup() {
+  # Every mode but --self-test asks the site's hub record first (GB-567,
+  # ops/identity/ory_hub.py -> ory-site-is-hub.sh); this stand-in docker
+  # answers as the hub.
+  mkdir -p "$BATS_TEST_TMPDIR/bin"
+  cp "$BATS_TEST_DIRNAME/../ops/ansible/tests/hub-record/docker" "$BATS_TEST_TMPDIR/bin/docker"
+  export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
   DB="$BATS_TEST_TMPDIR/onboard.db"
   ROSTER="$BATS_TEST_TMPDIR/roster.txt"
   MAP="$BATS_TEST_TMPDIR/map.csv"

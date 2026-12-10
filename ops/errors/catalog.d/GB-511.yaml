@@ -1,0 +1,13 @@
+code: GB-511
+tool: goatbuilder
+title: a store database carries a role setting
+what: "A role or script that reads a store database's tables as postgres checks first, in the catalog, that the database carries no role or session_authorization setting. The database named in the message carries one, so the run stopped before reading its tables. The message names the database and the setting."
+causes:
+  - "<db> carries a role setting (pg_db_role_setting); goatcore never sets one"
+  - "a dump restored with --create carried the setting with it"
+fixes:
+  - "check who set it, then, as the bootstrap role, ALTER DATABASE <db> RESET the setting it names (role or session_authorization), and run again"
+read: docs/design/island-mode-multi-writer.md
+exit: 1
+matches:
+  - "GB-511: "

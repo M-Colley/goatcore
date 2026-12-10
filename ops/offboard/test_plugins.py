@@ -6,7 +6,6 @@ aws command. No real service or account is reached."""
 
 import json
 import os
-import subprocess
 import sys
 import tempfile
 import threading
@@ -40,7 +39,8 @@ class Paging(BaseHTTPRequestHandler):
         cls = type(self)
         cls.seen_auth.append(self.headers.get("Authorization"))
         if self.headers.get("Authorization") != "Token token=synthetic-key":
-            return self.answer(401, {"error": {"message": "Unauthorized"}})
+            self.answer(401, {"error": {"message": "Unauthorized"}})
+            return
         query = parse_qs(urlparse(self.path).query)
         needle, offset = query["query"][0].casefold(), int(query.get("offset", ["0"])[0])
         # Like the real filter: a substring match, more than the exact login.
@@ -52,8 +52,9 @@ class Paging(BaseHTTPRequestHandler):
     def do_DELETE(self):
         cls = type(self)
         if cls.refuse_delete:
-            return self.answer(400, {"error": {"message": "The user cannot be deleted",
-                                               "errors": ["user is on 1 schedule"]}})
+            self.answer(400, {"error": {"message": "The user cannot be deleted",
+                                        "errors": ["user is on 1 schedule"]}})
+            return
         cls.users.pop(self.path.rsplit("/", 1)[1], None)
         self.answer(204)
 

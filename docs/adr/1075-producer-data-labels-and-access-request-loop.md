@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted-direction (identity-owner decision 2026-07-09); **built-in-code (2026-07-09)** — the portal grant store + label lanes + request→approve loop + preemptive grants + resolver evaluation + drift telemetry are built and unit/integration-tested in `ops/goat-zenoh-portal`; **deploy still pending** (the portal image redeploy is the rollbackable unit). SoT rows remain the law; nothing claims *live-fired* enforcement until the ZAGROS redeploy lands (follow-ons §1). |
+| Status | Accepted-direction (decided 2026-07-09); **built-in-code (2026-07-09)** — the portal grant store + label lanes + request→approve loop + preemptive grants + resolver evaluation + drift telemetry are built and unit/integration-tested in `ops/goat-zenoh-portal`; **deploy still pending** (the portal image redeploy is the rollbackable unit). SoT rows remain the law; nothing claims *live-fired* enforcement until the ZAGROS redeploy lands (follow-ons §1). |
 | Date | 2026-07-09 |
 | Repo scope | goat core |
 | Supersedes | — (extends ADR 1074; subsumes the `synthetic: true` flag into the fidelity lane, additively) |

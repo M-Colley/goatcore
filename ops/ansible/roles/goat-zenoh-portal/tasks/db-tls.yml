@@ -1,0 +1,94 @@
+---
+# The portal's database client certificate (portal_db_tls,
+# goat-zenoh-portal-store; docs/design/validated-encryption-every-hop.md row 5).
+# Included just before the portal comes up, after the compose file and .env are
+# rendered.
+#
+# On: the SVID directory owned by the portal's user, the helper's config, the
+# helper started on its own, and a wait for its three files, so the portal's
+# first connection already has them. Off: the helper container, its config and
+# the SVID directory are removed, so turning the switch off leaves nothing
+# behind (the compose file no longer names the helper, so `docker compose up`
+# alone would leave it running).
+
+- name: Database TLS | SVID directory owned by the portal's user
+  ansible.builtin.file:
+    path: "{{ portal_svid_dir }}"
+    state: directory
+    owner: "{{ portal_spire_uid }}"
+    group: "{{ portal_spire_uid }}"
+    mode: "0700"
+  become: true
+  when: portal_db_tls | bool
+
+- name: Database TLS | the SPIRE agent's Workload API socket is on this host
+  ansible.builtin.stat:
+    path: "{{ portal_spire_socket_dir }}/agent.sock"
+  register: portal_agent_sock
+  become: true
+  when: portal_db_tls | bool
+
+- name: Database TLS | refuse without the agent socket
+  ansible.builtin.assert:
+    that:
+      - portal_agent_sock.stat.exists | default(false)
+    fail_msg: >-
+      portal_db_tls is true but {{ portal_spire_socket_dir }}/agent.sock does
+      not exist on {{ inventory_hostname }}: the spiffe-helper needs this
+      host's SPIRE agent. Run the spire role on this host first.
+    quiet: true
+  when: portal_db_tls | bool
+
+- name: Database TLS | spiffe-helper config
+  ansible.builtin.template:
+    src: goat-zenoh-portal-spiffe-helper.conf.j2
+    dest: "{{ portal_data_dir }}/goat-zenoh-portal-spiffe-helper.conf"
+    owner: root
+    mode: "0644"
+  register: portal_helper_conf
+  become: true
+  when: portal_db_tls | bool
+
+- name: Database TLS | start the spiffe-helper
+  community.docker.docker_compose_v2:
+    project_src: "{{ portal_data_dir }}"
+    services:
+      - goat-zenoh-portal-spiffe-helper
+    state: present
+    # The helper reads its config once, at start.
+    recreate: "{{ 'always' if (portal_helper_conf.changed | default(false)) else 'auto' }}"
+  become: true
+  when: portal_db_tls | bool
+
+- name: Database TLS | wait for the certificate, key and bundle
+  ansible.builtin.stat:
+    path: "{{ portal_svid_dir }}/{{ item }}"
+  loop:
+    - goat-zenoh-portal-cert.pem
+    - goat-zenoh-portal-key.pem
+    - spire-bundle.pem
+  register: portal_svid_files
+  until: portal_svid_files.stat.exists
+  retries: 30
+  delay: 2
+  become: true
+  when: portal_db_tls | bool
+
+- name: Database TLS | off — remove the spiffe-helper container
+  ansible.builtin.command:
+    argv: [docker, rm, --force, goat-zenoh-portal-spiffe-helper]
+  register: portal_helper_rm
+  changed_when: portal_helper_rm.stdout | trim | length > 0
+  failed_when: portal_helper_rm.rc != 0 and 'No such container' not in portal_helper_rm.stderr
+  become: true
+  when: not (portal_db_tls | bool)
+
+- name: Database TLS | off — remove the helper config and the SVID directory
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ portal_data_dir }}/goat-zenoh-portal-spiffe-helper.conf"
+    - "{{ portal_svid_dir }}"
+  become: true
+  when: not (portal_db_tls | bool)

@@ -16,6 +16,9 @@
 #   - rathole_secret_name  — Secrets Manager key for credentials
 #
 # Optional extra-vars:
+#   - relay_renewal_proof_later — leave the unattended-renewal proof
+#                             (certbot renew --dry-run) to relay-renewal-proof.yml,
+#                             which a stand-up runs beside its later phases.
 #   - shared_turn_secret    — all Coturn instances use the same secret.
 #                             If not set, reads from existing config or generates new.
 #   - nb_relay_auth_secret  — enables Netbird relay container (TCP 33073).
@@ -149,17 +152,24 @@
                 name: [ca-certificates, curl, gnupg]
                 state: present
 
+            - name: Ensure /etc/apt/keyrings exists
+              ansible.builtin.file:
+                path: /etc/apt/keyrings
+                state: directory
+                mode: "0755"
+
+            # Docker's apt signing key, kept as downloaded (ASCII-armoured, read by apt as .asc).
+            # A changed key fails the download, by design.
             - name: Add Docker GPG key
-              ansible.builtin.shell: |
-                install -m 0755 -d /etc/apt/keyrings
-                curl -fsSL https://download.docker.com/linux/ubuntu/gpg | gpg --dearmor -o /etc/apt/keyrings/docker.gpg
-                chmod a+r /etc/apt/keyrings/docker.gpg
-              args:
-                creates: /etc/apt/keyrings/docker.gpg
+              ansible.builtin.get_url:
+                url: https://download.docker.com/linux/ubuntu/gpg
+                dest: /etc/apt/keyrings/docker.asc
+                checksum: "sha256:1500c1f56fa9e26b9b8f42452a553675796ade0807cdce11975eb98170b3a570"
+                mode: "0644"
 
             - name: Add Docker repository
               ansible.builtin.shell: |
-                echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.gpg] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" \
+                echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu $(lsb_release -cs) stable" \
                   > /etc/apt/sources.list.d/docker.list
               args:
                 creates: /etc/apt/sources.list.d/docker.list
@@ -215,7 +225,8 @@
         #     80 CLOSED and renews without it. REQUIRED for the closed-port
         #     posture (http_port_open=false, DNS-01-only). Auto-set by
         #     generate-relays.sh for environments with that posture. Needs
-        #     cloudflare_api_token.
+        #     cloudflare_api_token. With relay_dns01_provider=azure, Azure DNS
+        #     answers instead (tasks/relay-dns01-azure.yml).
         #
         #   HTTP-01 standalone (default) — legacy path; needs
         #     inbound port 80 + a brief relay-container stop to free it.
@@ -225,11 +236,49 @@
         # schedule and FAIL on schedule when its credentials are wrong, so the
         # `--dry-run` task below checks this rather than believing it.
 
+        - name: Require a known relay_dns01_provider
+          ansible.builtin.assert:
+            that:
+              - relay_dns01_provider | default('cloudflare') in ['cloudflare', 'azure']
+            fail_msg: "relay_dns01_provider must be cloudflare or azure, got {{ relay_dns01_provider }}"
+            quiet: true
+          when: relay_cert_dns01 | default(false) | bool
+
         - name: Install certbot (+ Cloudflare DNS-01 plugin when relay_cert_dns01)
           ansible.builtin.apt:
-            name: "{{ ['certbot'] + (['python3-certbot-dns-cloudflare'] if (relay_cert_dns01 | default(false) | bool) else []) }}"
+            name: "{{ ['certbot'] + (['python3-certbot-dns-cloudflare'] if (relay_cert_dns01 | default(false) | bool and relay_dns01_provider | default('cloudflare') == 'cloudflare') else []) }}"
             state: present
             update_cache: true
+
+        # RELOAD ON RENEWAL. netbird-relay reads its certificate once, when it
+        # starts. certbot renews the files 30 days before they expire, but a
+        # relay that is never restarted keeps serving the old certificate from
+        # memory until it expires, and then every client refuses the relay.
+        # certbot runs each file in renewal-hooks/deploy after it renews a
+        # certificate, so this hook moves the relay onto the renewed files.
+        # It does not end in `|| true`: a restart that fails fails the hook,
+        # and certbot records the failure instead of hiding it.
+        - name: Ensure certbot's deploy-hook directory exists
+          ansible.builtin.file:
+            path: /etc/letsencrypt/renewal-hooks/deploy
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: Restart the relay after every certificate renewal (certbot deploy hook)
+          ansible.builtin.copy:
+            dest: /etc/letsencrypt/renewal-hooks/deploy/netbird-relay-restart.sh
+            owner: root
+            group: root
+            mode: "0755"
+            content: |
+              #!/bin/sh
+              # Installed by relay-server.yml. netbird-relay reads its TLS
+              # certificate only when it starts, so certbot restarts it onto
+              # each renewed certificate.
+              set -eu
+              docker restart netbird-relay
 
         - name: Check if relay TLS cert exists
           ansible.builtin.stat:
@@ -248,7 +297,9 @@
               {{ (cloudflare_api_token | default('') | trim | length) }} characters —
               a Cloudflare API token is 40+. A short or empty value does not fail
               this deploy, it fails every renewal 60 days later.
-          when: relay_cert_dns01 | default(false) | bool
+          when:
+            - relay_cert_dns01 | default(false) | bool
+            - relay_dns01_provider | default('cloudflare') == 'cloudflare'
 
         # WRITTEN EVERY RUN, not only on first issuance. Once a cert exists, a
         # first-issuance-only condition would never reconcile this file again: a token
@@ -262,7 +313,9 @@
             owner: root
             group: root
             mode: "0600"
-          when: relay_cert_dns01 | default(false) | bool
+          when:
+            - relay_cert_dns01 | default(false) | bool
+            - relay_dns01_provider | default('cloudflare') == 'cloudflare'
           no_log: true
 
         # relay_certbot_email: the contact address certbot registers with the
@@ -278,8 +331,16 @@
               --agree-tos --non-interactive
           when:
             - relay_cert_dns01 | default(false) | bool
+            - relay_dns01_provider | default('cloudflare') == 'cloudflare'
             - not relay_cert.stat.exists
           register: certbot_dns01_result
+
+        # ---- DNS-01 (Azure DNS) — relay_dns01_provider=azure ----
+        - name: Obtain TLS cert via certbot DNS-01 (Azure DNS)
+          ansible.builtin.include_tasks: tasks/relay-dns01-azure.yml
+          when:
+            - relay_cert_dns01 | default(false) | bool
+            - relay_dns01_provider | default('cloudflare') == 'azure'
 
         # PROVE RENEWAL WORKS, rather than proving the pieces exist.
         #
@@ -306,7 +367,12 @@
           # play stops BEFORE the tasks that start the relay container — which
           # is worse than no check, because it half-deploys: certificates issued,
           # relay never started, nothing listening on 33073.
-          when: relay_cert_dns01 | default(false) | bool
+          # relay_renewal_proof_later: a stand-up that reaches acceptance runs
+          # this same proof as relay-renewal-proof.yml beside phases 8 to 12
+          # and joins it before acceptance, so it still holds the run.
+          when:
+            - relay_cert_dns01 | default(false) | bool
+            - not (relay_renewal_proof_later | default(false) | bool)
 
         # ---- HTTP-01 standalone — legacy path (port 80 open) ----
         - name: Stop relay container before certbot HTTP-01 (frees port 80)
@@ -393,6 +459,62 @@
           register: relay_tls_check
           changed_when: false
           failed_when: relay_tls_check.rc != 0
+
+        # PROVE THE RENEWAL HOOK RESTARTS THE RELAY. The container task above
+        # recreates netbird-relay, so on its own the certificate check below
+        # would pass whether or not a renewal can ever reach the relay. This
+        # runs the installed hook the way certbot does after a renewal and
+        # fails the deploy unless the container's start time moved: a missing
+        # hook, a hook that is not executable and a hook that exits 0 without
+        # restarting the relay all fail here. The check below then proves the
+        # restarted relay serves the certificate on disk. The cost is one
+        # extra relay restart per deploy.
+        - name: Prove the renewal hook restarts the relay
+          ansible.builtin.shell: |
+            set -euo pipefail
+            hook=/etc/letsencrypt/renewal-hooks/deploy/netbird-relay-restart.sh
+            if [ ! -x "$hook" ]; then
+              echo "no executable deploy hook at $hook: a renewed certificate never reaches the relay" >&2
+              exit 1
+            fi
+            before=$(docker inspect -f '{% raw %}{{.State.StartedAt}}{% endraw %}' netbird-relay)
+            "$hook"
+            after=$(docker inspect -f '{% raw %}{{.State.StartedAt}}{% endraw %}' netbird-relay)
+            if [ "$before" = "$after" ]; then
+              echo "$hook exited 0 but did not restart netbird-relay (started $before)" >&2
+              exit 1
+            fi
+          args:
+            executable: /bin/bash
+          register: relay_hook_proof
+          changed_when: true
+
+        # PROVE THE RELAY SERVES THE CERTIFICATE ON DISK. The renewal dry-run
+        # proves certbot can renew; it says nothing about the certificate the
+        # running relay holds in memory. A relay with a renewed certificate on
+        # disk and an expired one in memory passes every other check here and
+        # still refuses every client. This compares the two by fingerprint and
+        # fails the deploy when they differ, or when nothing answers on 33073.
+        - name: Prove the relay serves the certificate on disk
+          ansible.builtin.shell: |
+            set -euo pipefail
+            disk=$(openssl x509 -noout -fingerprint -sha256 \
+              -in "/etc/letsencrypt/live/{{ relay_dns_name }}/fullchain.pem")
+            served=$(timeout 10 openssl s_client -connect 127.0.0.1:33073 \
+              -servername "{{ relay_dns_name }}" </dev/null 2>/dev/null \
+              | openssl x509 -noout -fingerprint -sha256) || served='no certificate'
+            if [ "$disk" != "$served" ]; then
+              echo "the relay on 33073 serves: $served" >&2
+              echo "the certificate on disk is: $disk" >&2
+              exit 1
+            fi
+          args:
+            executable: /bin/bash
+          register: relay_served_cert
+          changed_when: false
+          retries: 5
+          delay: 3
+          until: relay_served_cert.rc == 0
 
     # ==================================================================
     # dnsmasq — redundant mesh DNS (see deploy_dnsmasq)

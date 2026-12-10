@@ -158,6 +158,8 @@
       ansible.builtin.command:
         cmd: "go build -o {{ op_build_tmp.path }}/cert-sign ./cmd/cert-sign"
         chdir: "{{ repo_root }}/enrollment"
+      environment:
+        GOFIPS140: v1.0.0-c2097c7c
       changed_when: true
       when: manifest.operator.zenoh_operator_cert | default(true)
 

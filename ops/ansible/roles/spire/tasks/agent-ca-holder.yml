@@ -1,0 +1,36 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# The CA holder this agent attests to. Every site runs its own SPIRE server
+# (ADR 1164), so it is a server of THIS agent's site: named by
+# spire_agent_ca_holder (join-node names the site's server for a network-jump
+# machine), which must be another host of the inventory with this host's
+# site_id; else, as before, the one host of the play with spire_enabled.
+# join-node names the node's site as spire_agent_site_id, an extra var: it
+# sets no host's site_id, so the holder's own site_id is what is compared, and
+# a node with a site_id of its own must agree with it too.
+- name: spire agent-only | a named CA holder is a server of this agent's own site
+  ansible.builtin.assert:
+    that:
+      - spire_agent_ca_holder in groups['all']
+      - spire_agent_ca_holder != inventory_hostname
+      - (hostvars[spire_agent_ca_holder].site_id | default('')) | length > 0
+      - (hostvars[spire_agent_ca_holder].site_id | default('')) == (spire_agent_site_id | default(site_id | default(''), true))
+      - (site_id | default('')) | length == 0 or (site_id == (hostvars[spire_agent_ca_holder].site_id | default('')))
+    fail_msg: >-
+      spire agent-only: spire_agent_ca_holder is "{{ spire_agent_ca_holder }}".
+      An agent attests to its own site's SPIRE server (ADR 1164): name another
+      inventory host whose site_id is this host's
+      ({{ spire_agent_site_id | default(site_id | default('unset'), true) }}; that host's is
+      {{ hostvars[spire_agent_ca_holder].site_id | default('unset') if spire_agent_ca_holder in groups['all'] else 'not in the inventory' }}).
+  when: (spire_agent_ca_holder | default('')) | length > 0
+
+- name: spire agent-only | identify the CA holder for this site
+  ansible.builtin.set_fact:
+    spire_ca_holder: >-
+      {{ spire_agent_ca_holder if (spire_agent_ca_holder | default('')) | length > 0 else
+         ((ansible_play_hosts_all
+          | map('extract', hostvars)
+          | selectattr('spire_enabled', 'defined')
+          | selectattr('spire_enabled')
+          | map(attribute='inventory_hostname') | list | first) | default('', true)) }}

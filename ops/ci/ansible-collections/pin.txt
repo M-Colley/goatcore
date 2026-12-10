@@ -5,6 +5,6 @@
 # those inputs merges and main publishes the image, point this file at it:
 #   ops/ci/ansible-collections.sh pin ghcr.io/usareur-af/ansible-collections@sha256:<digest>
 # While no image is recorded, or the inputs differ, jobs install from Galaxy.
-image=ghcr.io/usareur-af/ansible-collections@sha256:0ca26634d0cea8778f1871031c1f09aa35bbbcf2b2bd8b0ce2a6d09a3078b9c9
-revision=1768079c65bc4f370b5bad55ce809be8b7c29240
-inputs=b01b4bb5c43475308c2f3997712c7aee8f491e1caadd8e4cfe98890aace852af
+image=ghcr.io/usareur-af/ansible-collections@sha256:c3b56e17493dd110c85ba65c2a60cd2d6d70286d1c78fbc3dfe3fc0a2b8cffdc
+revision=508cf89f868f2383fce159bca6e529d94b773e8e
+inputs=be864270bdf9b294e5dfd3cad97a27a7b9a9c739cfa9249d950b35b0468eca0b

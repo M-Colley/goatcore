@@ -19,6 +19,9 @@ ExecStart=/usr/bin/python3 {{ budget_notify_dir }}/budget-notify.py \
   --registry-store postgres \
   --pg-container {{ budget_notify_pg_container }} \
   --pg-db {{ budget_notify_pg_db }} \
+{% if budget_notify_pg_schema != 'public' %}
+  --pg-schema {{ budget_notify_pg_schema }} \
+{% endif %}
   --pg-user {{ budget_notify_pg_user }} \
 {% else %}
   --registry {{ budget_notify_registry_db }} \

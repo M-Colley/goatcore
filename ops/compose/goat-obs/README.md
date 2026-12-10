@@ -9,7 +9,7 @@
 | `prometheus` | prom/prometheus:v2.54.1 | `127.0.0.1:9192` | TSDB + rule eval |
 | `alertmanager` | prom/alertmanager:v0.27.0 | `127.0.0.1:9193` | critical → PagerDuty (ADR 1059); config rendered per-site by `obs.yml` (empty PD key → webhook-noop) |
 | `node-exporter` | prom/node-exporter:v1.8.2 | `127.0.0.1:9100` | Thor host metrics |
-| `postgres-exporter` | postgres-exporter:v0.15.0 | `127.0.0.1:9187` | PG metrics via `monitoring` role |
+| `postgres-exporter` | postgres-exporter:v0.15.0 | `127.0.0.1:9187` | PG metrics via `monitoring` role, in every database; `postgres-exporter/queries.yml` adds the rows of each `spock.exception_log` (alert `SpockApplyExceptionLogged`, `prometheus/rules/spock-exceptions.yml`) |
 | `grafana` | grafana/grafana:11.3.0 | (Traefik-routed) | UI behind Ory at `grafana.<site_id>.<zone>` |
 
 Joins the existing `mgmt` docker network as external so Traefik (in the mgmt-host compose project) can route directly to `grafana:3000`. The relay-health prober (a host process) reaches Alertmanager via the loopback-published `127.0.0.1:9193`.

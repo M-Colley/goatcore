@@ -1,0 +1,282 @@
+---
+# site-seed-admin-stores-from-peer.yml — the initial seed of a JOINER's
+# goat_admin from the founder's, for a goatnet whose spock_mesh_databases names
+# goat_admin (ADR 1296: the admin stores are schemas of one database).
+#
+# The goat_admin counterpart of site-seed-from-peer.yml, which seeds netbird,
+# kratos and hydra only (the public schema of each). Spock subscriptions copy
+# no data (synchronize_data false), so the rows the founder already holds (the
+# registry's slot ranges, the console's orgs and onboarding records) reach a
+# joiner only through this seed; later writes arrive through the subscriptions.
+#
+# WHERE THIS RUNS: `goatbuilder join-node`, among the joiner's admin surfaces,
+# after the id console (which makes its tables when it starts) and the portal's
+# store (which installs the registry's schema), and before goat_admin is wired
+# to Spock. Seed-and-replicate leaves goat_admin out of its wiring
+# (spock_mesh_skip_databases) because its tables do not exist yet then.
+#
+# The seed copies, DATA-ONLY, exactly the tables goat_admin replicates: the
+# repsets of spock_mesh_goat_admin_database (roles/spock-mesh-peering/defaults),
+# each table named with its store's schema. It refuses:
+#   - a node whose goat_admin is already a Spock node: rows loaded into a
+#     subscribed table replicate back to the goatnet;
+#   - a table missing at the node: the store or the console has not made it;
+#   - a table at the node that holds rows: the seed never replaces rows.
+# After the load, every table holds as many rows as the founder's; a founder
+# write between the dump and that check makes it fail: empty the tables named
+# and run the seed again.
+#
+# Inputs:
+#   site_id             (-e, required) the joiner's site id. The play targets
+#                       <site_id>_hosts ('-' as '_'); seed_target names another
+#                       group.
+#   join_founder_site   (the joiner's group_vars) the founder's site id; the
+#                       source is the first host of <join_founder_site>_hosts,
+#                       or seed_peer_host.
+#
+#   cd ops/ansible
+#   ../scripts/ansible-preflight.sh \
+#     -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini \
+#     site-seed-admin-stores-from-peer.yml -e site_id=<joiner-site>
+
+- name: "seed goat_admin from the founder — data-only, the tables goat_admin replicates"
+  hosts: "{{ seed_target | default((site_id | mandatory) | replace('-', '_') ~ '_hosts') }}"
+  gather_facts: false
+  become: true
+  vars_files:
+    # The tables goat_admin replicates (spock_mesh_goat_admin_database). The
+    # schemas they name come from the store roles' defaults, below.
+    - roles/spock-mesh-peering/defaults/main.yml
+  vars:
+    _founder_group: "{{ (join_founder_site | default('')) | replace('-', '_') ~ '_hosts' }}"
+    peer_host: "{{ seed_peer_host | default((groups[_founder_group] | default([])) | first | default('')) }}"
+    postgres_container: postgres-a
+    seed_database: "{{ admin_stores_database }}"
+    seed_stage_name: "{{ site_id | default('site') }}-seed-admin-stores"
+    local_stage_dir: "/tmp/{{ seed_stage_name }}-stage"
+    # schema.table, every table of every goat_admin repset.
+    seed_tables: "{{ spock_mesh_goat_admin_database.repsets | map(attribute='tables') | flatten | list }}"
+    # Each as a quoted identifier, "schema"."table".
+    seed_idents: >-
+      {%- set out = [] -%}
+      {%- for t in seed_tables -%}
+      {%- set p = t.split('.', 1) -%}
+      {%- set _ = out.append('"' ~ (p[0] | replace('"', '""')) ~ '"."' ~ (p[1] | replace('"', '""')) ~ '"') -%}
+      {%- endfor -%}
+      {{ out }}
+    # One row per table the node lacks: its name.
+    seed_missing_sql: >-
+      {%- for t in seed_tables -%}
+      SELECT '{{ t | replace("'", "''") }}' WHERE pg_catalog.to_regclass('{{ seed_idents[loop.index0] | replace("'", "''") }}') IS NULL{{ ' UNION ALL ' if not loop.last else '' }}
+      {%- endfor -%}
+    # One row per table: its name and its row count.
+    seed_count_sql: >-
+      {%- for t in seed_tables -%}
+      SELECT '{{ t | replace("'", "''") }}', count(*) FROM {{ seed_idents[loop.index0] }}{{ ' UNION ALL ' if not loop.last else '' }}
+      {%- endfor -%}
+
+  tasks:
+    - name: "seed goat_admin | run on the first targeted node only"
+      ansible.builtin.meta: end_host
+      when: inventory_hostname != (ansible_play_hosts_all | first)
+
+    # Each store's schema, as its role's defaults name it (a site's group_vars
+    # win over them): public, so the variables above read them.
+    - name: "seed goat_admin | where the registry is (goat-zenoh-portal-store's defaults)"
+      ansible.builtin.include_role:
+        name: goat-zenoh-portal-store
+        tasks_from: location.yml
+        public: true
+
+    - name: "seed goat_admin | where the console's stores are (id-admin-console-store's defaults)"
+      ansible.builtin.include_role:
+        name: id-admin-console-store
+        tasks_from: location.yml
+        public: true
+
+    - name: "seed goat_admin | require a founder to seed from, and tables to seed"
+      ansible.builtin.assert:
+        that:
+          - peer_host | length > 0
+          - peer_host != inventory_hostname
+          - seed_tables | length > 0
+          - seed_tables | reject('search', '^[^.]+\.[^.]+$') | list | length == 0
+        fail_msg: >-
+          No seed source or no tables for {{ inventory_hostname }}'s {{ seed_database }}. Set
+          join_founder_site in this joiner's group_vars (its first host in {{ _founder_group }}
+          is the source), or pass -e seed_peer_host=<host>; the source must be a founder node,
+          not this one. The tables are spock_mesh_goat_admin_database's repsets, each named
+          schema.table: {{ seed_tables }}.
+
+    - name: "seed goat_admin | the node's {{ seed_database }} is not a Spock node yet"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_container }}", psql, -X, -U, postgres, -d, "{{ seed_database }}",
+               -v, ON_ERROR_STOP=1, -tAc,
+               "SELECT CASE WHEN pg_catalog.to_regclass('spock.local_node') IS NULL THEN 0 ELSE 1 END"]
+      register: seed_spock_ext
+      changed_when: false
+
+    - name: "seed goat_admin | the node's {{ seed_database }} holds no Spock node"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_container }}", psql, -X, -U, postgres, -d, "{{ seed_database }}",
+               -v, ON_ERROR_STOP=1, -tAc, "SELECT count(*) FROM spock.local_node"]
+      register: seed_spock_node
+      changed_when: false
+      when: seed_spock_ext.stdout | trim == '1'
+
+    - name: "seed goat_admin | refuse a node already wired to Spock"
+      ansible.builtin.assert:
+        that:
+          - seed_spock_node is skipped or (seed_spock_node.stdout | trim) == '0'
+        fail_msg: >-
+          {{ inventory_hostname }}'s {{ seed_database }} is already a Spock node: rows loaded
+          into a subscribed table replicate to the goatnet. The seed runs before goat_admin is
+          wired (goatbuilder join-node orders it so); this node's goat_admin is seeded already
+          or was wired early.
+
+    - name: "seed goat_admin | each table exists at the node"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_container }}", psql, -X, -U, postgres, -d, "{{ seed_database }}",
+               -v, ON_ERROR_STOP=1, -tAc,
+               "{{ seed_missing_sql }}"]
+      register: seed_missing
+      changed_when: false
+
+    - name: "seed goat_admin | refuse a table the node lacks"
+      ansible.builtin.assert:
+        that:
+          - seed_missing.stdout_lines | select | list | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }}'s {{ seed_database }} lacks {{ seed_missing.stdout_lines | select | join(', ') }}.
+          The seed is data-only: the id console makes its tables when it starts, and the
+          portal's store installs the registry's schema. Deploy them at this node first.
+
+    - name: "seed goat_admin | row counts at the node"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_container }}", psql, -X, -U, postgres, -d, "{{ seed_database }}",
+               -v, ON_ERROR_STOP=1, -tA, -F, " ", -c, "{{ seed_count_sql }}"]
+      register: seed_before
+      changed_when: false
+
+    - name: "seed goat_admin | refuse a table that holds rows"
+      ansible.builtin.assert:
+        that:
+          - seed_before.stdout_lines | reject('search', ' 0$') | list | length == 0
+        fail_msg: >-
+          {{ inventory_hostname }}'s {{ seed_database }} already holds rows in
+          {{ seed_before.stdout_lines | reject('search', ' 0$') | map('regex_replace', ' .*$', '') | join(', ') }}.
+          The seed never replaces rows: a joiner's goat_admin is seeded once, into empty tables.
+
+    - name: "seed goat_admin | dump, stage, load"
+      block:
+        - name: "seed goat_admin | dump the tables data-only on the founder ({{ peer_host }})"
+          ansible.builtin.shell:
+            cmd: >-
+              umask 077 &&
+              docker exec -u postgres {{ postgres_container | quote }}
+              pg_dump --data-only
+              {% for t in seed_idents %}-t {{ t | quote }} {% endfor %}
+              -U postgres -d {{ seed_database | quote }}
+              > /tmp/{{ seed_stage_name }}.sql
+          args:
+            executable: /bin/bash
+          delegate_to: "{{ peer_host }}"
+          changed_when: true
+
+        - name: "seed goat_admin | controller staging dir"
+          ansible.builtin.file:
+            path: "{{ local_stage_dir }}"
+            state: directory
+            mode: "0700"
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        - name: "seed goat_admin | fetch the dump from the founder"
+          ansible.builtin.fetch:
+            src: "/tmp/{{ seed_stage_name }}.sql"
+            dest: "{{ local_stage_dir }}/goat_admin.sql"
+            flat: true
+          delegate_to: "{{ peer_host }}"
+
+        - name: "seed goat_admin | copy the dump onto {{ inventory_hostname }}"
+          ansible.builtin.copy:
+            src: "{{ local_stage_dir }}/goat_admin.sql"
+            dest: "/tmp/{{ seed_stage_name }}.sql"
+            mode: "0600"
+
+        # One transaction: lock the seed tables, save their trigger modes,
+        # disable their triggers (ALWAYS triggers ignore replica mode), load,
+        # restore the modes. A failed load leaves every table as it was.
+        - name: "seed goat_admin | load the dump into the node's {{ seed_database }} (data-only)"
+          ansible.builtin.shell:
+            cmd: |
+              set -euo pipefail
+              {
+                cat <<'GOAT_SEED_BEGIN'
+              BEGIN;
+              SET LOCAL lock_timeout = '5s';
+              {% for t in seed_idents %}
+              LOCK TABLE {{ t }} IN ACCESS EXCLUSIVE MODE;
+              {% endfor %}
+              CREATE TEMP TABLE goat_seed_trigger_modes ON COMMIT DROP AS
+              SELECT tgrelid, tgname, tgenabled FROM pg_catalog.pg_trigger
+              WHERE NOT tgisinternal AND tgrelid IN ({% for t in seed_idents %}'{{ t | replace("'", "''") }}'::pg_catalog.regclass{{ ', ' if not loop.last else '' }}{% endfor %});
+              {% for t in seed_idents %}
+              ALTER TABLE {{ t }} DISABLE TRIGGER ALL;
+              {% endfor %}
+              GOAT_SEED_BEGIN
+                cat /tmp/{{ seed_stage_name | quote }}.sql
+                cat <<'GOAT_SEED_END'
+              {{ lookup('ansible.builtin.file', playbook_dir ~ '/templates/seed-from-peer-end.sql') }}
+              GOAT_SEED_END
+              } | docker exec -i -u postgres -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' {{ postgres_container | quote }} \
+                psql -X -U postgres -d {{ seed_database | quote }} -v ON_ERROR_STOP=1 -q
+          args:
+            executable: /bin/bash
+          changed_when: true
+
+      always:
+        - name: "seed goat_admin | remove the controller staging dir"
+          ansible.builtin.file:
+            path: "{{ local_stage_dir }}"
+            state: absent
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        - name: "seed goat_admin | remove the dump from the founder and this node"
+          ansible.builtin.file:
+            path: "/tmp/{{ seed_stage_name }}.sql"
+            state: absent
+          delegate_to: "{{ item }}"
+          loop: ["{{ peer_host }}", "{{ inventory_hostname }}"]
+          ignore_unreachable: true
+
+    - name: "seed goat_admin | row counts at the founder"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_container }}", psql, -X, -U, postgres, -d, "{{ seed_database }}",
+               -v, ON_ERROR_STOP=1, -tA, -F, " ", -c, "{{ seed_count_sql }}"]
+      register: seed_peer_counts
+      delegate_to: "{{ peer_host }}"
+      changed_when: false
+
+    - name: "seed goat_admin | row counts at the node, after the load"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_container }}", psql, -X, -U, postgres, -d, "{{ seed_database }}",
+               -v, ON_ERROR_STOP=1, -tA, -F, " ", -c, "{{ seed_count_sql }}"]
+      register: seed_after
+      changed_when: false
+
+    - name: "seed goat_admin | every table holds the founder's row count"
+      ansible.builtin.assert:
+        that:
+          - (seed_after.stdout_lines | sort) == (seed_peer_counts.stdout_lines | sort)
+        fail_msg: >-
+          After the seed, {{ inventory_hostname }}'s {{ seed_database }} and {{ peer_host }}'s
+          differ: {{ (seed_after.stdout_lines | difference(seed_peer_counts.stdout_lines)) | join(', ') }}
+          at the node, {{ (seed_peer_counts.stdout_lines | difference(seed_after.stdout_lines)) | join(', ') }}
+          at the founder (table and row count). A founder write landed between the dump and
+          this check: empty those tables at the node and run the seed again, before goat_admin
+          is wired.
+        success_msg: "{{ seed_tables | length }} tables of {{ seed_database }} seeded from {{ peer_host }}"

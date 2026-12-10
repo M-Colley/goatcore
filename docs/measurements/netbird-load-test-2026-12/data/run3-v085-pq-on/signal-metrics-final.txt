@@ -1,0 +1,233 @@
+# HELP go_gc_duration_seconds A summary of the wall-time pause (stop-the-world) duration in garbage collection cycles.
+# TYPE go_gc_duration_seconds summary
+go_gc_duration_seconds{quantile="0"} 1.8964e-05
+go_gc_duration_seconds{quantile="0.25"} 3.0492e-05
+go_gc_duration_seconds{quantile="0.5"} 5.3937e-05
+go_gc_duration_seconds{quantile="0.75"} 9.623e-05
+go_gc_duration_seconds{quantile="1"} 0.000269041
+go_gc_duration_seconds_sum 0.017994623
+go_gc_duration_seconds_count 265
+# HELP go_gc_gogc_percent Heap size target percentage configured by the user, otherwise 100. This value is set by the GOGC environment variable, and the runtime/debug.SetGCPercent function. Sourced from /gc/gogc:percent.
+# TYPE go_gc_gogc_percent gauge
+go_gc_gogc_percent 100
+# HELP go_gc_gomemlimit_bytes Go runtime memory limit configured by the user, otherwise math.MaxInt64. This value is set by the GOMEMLIMIT environment variable, and the runtime/debug.SetMemoryLimit function. Sourced from /gc/gomemlimit:bytes.
+# TYPE go_gc_gomemlimit_bytes gauge
+go_gc_gomemlimit_bytes 9.223372036854776e+18
+# HELP go_goroutines Number of goroutines that currently exist.
+# TYPE go_goroutines gauge
+go_goroutines 243
+# HELP go_info Information about the Go environment.
+# TYPE go_info gauge
+go_info{version="go1.26.10"} 1
+# HELP go_memstats_alloc_bytes Number of bytes allocated in heap and currently in use. Equals to /memory/classes/heap/objects:bytes.
+# TYPE go_memstats_alloc_bytes gauge
+go_memstats_alloc_bytes 1.914376e+06
+# HELP go_memstats_alloc_bytes_total Total number of bytes allocated in heap until now, even if released already. Equals to /gc/heap/allocs:bytes.
+# TYPE go_memstats_alloc_bytes_total counter
+go_memstats_alloc_bytes_total 4.61999976e+08
+# HELP go_memstats_buck_hash_sys_bytes Number of bytes used by the profiling bucket hash table. Equals to /memory/classes/profiling/buckets:bytes.
+# TYPE go_memstats_buck_hash_sys_bytes gauge
+go_memstats_buck_hash_sys_bytes 1.444575e+06
+# HELP go_memstats_frees_total Total number of heap objects frees. Equals to /gc/heap/frees:objects + /gc/heap/tiny/allocs:objects.
+# TYPE go_memstats_frees_total counter
+go_memstats_frees_total 5.725725e+06
+# HELP go_memstats_gc_sys_bytes Number of bytes used for garbage collection system metadata. Equals to /memory/classes/metadata/other:bytes.
+# TYPE go_memstats_gc_sys_bytes gauge
+go_memstats_gc_sys_bytes 3.191536e+06
+# HELP go_memstats_heap_alloc_bytes Number of heap bytes allocated and currently in use, same as go_memstats_alloc_bytes. Equals to /memory/classes/heap/objects:bytes.
+# TYPE go_memstats_heap_alloc_bytes gauge
+go_memstats_heap_alloc_bytes 1.914376e+06
+# HELP go_memstats_heap_idle_bytes Number of heap bytes waiting to be used. Equals to /memory/classes/heap/released:bytes + /memory/classes/heap/free:bytes.
+# TYPE go_memstats_heap_idle_bytes gauge
+go_memstats_heap_idle_bytes 9.99424e+06
+# HELP go_memstats_heap_inuse_bytes Number of heap bytes that are in use. Equals to /memory/classes/heap/objects:bytes + /memory/classes/heap/unused:bytes
+# TYPE go_memstats_heap_inuse_bytes gauge
+go_memstats_heap_inuse_bytes 4.653056e+06
+# HELP go_memstats_heap_objects Number of currently allocated objects. Equals to /gc/heap/objects:objects.
+# TYPE go_memstats_heap_objects gauge
+go_memstats_heap_objects 14379
+# HELP go_memstats_heap_released_bytes Number of heap bytes released to OS. Equals to /memory/classes/heap/released:bytes.
+# TYPE go_memstats_heap_released_bytes gauge
+go_memstats_heap_released_bytes 9.314304e+06
+# HELP go_memstats_heap_sys_bytes Number of heap bytes obtained from system. Equals to /memory/classes/heap/objects:bytes + /memory/classes/heap/unused:bytes + /memory/classes/heap/released:bytes + /memory/classes/heap/free:bytes.
+# TYPE go_memstats_heap_sys_bytes gauge
+go_memstats_heap_sys_bytes 1.4647296e+07
+# HELP go_memstats_last_gc_time_seconds Number of seconds since 1970 of last garbage collection.
+# TYPE go_memstats_last_gc_time_seconds gauge
+go_memstats_last_gc_time_seconds 1.7966916102933888e+09
+# HELP go_memstats_mallocs_total Total number of heap objects allocated, both live and gc-ed. Semantically a counter version for go_memstats_heap_objects gauge. Equals to /gc/heap/allocs:objects + /gc/heap/tiny/allocs:objects.
+# TYPE go_memstats_mallocs_total counter
+go_memstats_mallocs_total 5.740104e+06
+# HELP go_memstats_mcache_inuse_bytes Number of bytes in use by mcache structures. Equals to /memory/classes/metadata/mcache/inuse:bytes.
+# TYPE go_memstats_mcache_inuse_bytes gauge
+go_memstats_mcache_inuse_bytes 4592
+# HELP go_memstats_mcache_sys_bytes Number of bytes used for mcache structures obtained from system. Equals to /memory/classes/metadata/mcache/inuse:bytes + /memory/classes/metadata/mcache/free:bytes.
+# TYPE go_memstats_mcache_sys_bytes gauge
+go_memstats_mcache_sys_bytes 16072
+# HELP go_memstats_mspan_inuse_bytes Number of bytes in use by mspan structures. Equals to /memory/classes/metadata/mspan/inuse:bytes.
+# TYPE go_memstats_mspan_inuse_bytes gauge
+go_memstats_mspan_inuse_bytes 123520
+# HELP go_memstats_mspan_sys_bytes Number of bytes used for mspan structures obtained from system. Equals to /memory/classes/metadata/mspan/inuse:bytes + /memory/classes/metadata/mspan/free:bytes.
+# TYPE go_memstats_mspan_sys_bytes gauge
+go_memstats_mspan_sys_bytes 146880
+# HELP go_memstats_next_gc_bytes Number of heap bytes when next garbage collection will take place. Equals to /gc/heap/goal:bytes.
+# TYPE go_memstats_next_gc_bytes gauge
+go_memstats_next_gc_bytes 4.194304e+06
+# HELP go_memstats_other_sys_bytes Number of bytes used for other system allocations. Equals to /memory/classes/other:bytes.
+# TYPE go_memstats_other_sys_bytes gauge
+go_memstats_other_sys_bytes 548529
+# HELP go_memstats_stack_inuse_bytes Number of bytes obtained from system for stack allocator in non-CGO environments. Equals to /memory/classes/heap/stacks:bytes.
+# TYPE go_memstats_stack_inuse_bytes gauge
+go_memstats_stack_inuse_bytes 2.12992e+06
+# HELP go_memstats_stack_sys_bytes Number of bytes obtained from system for stack allocator. Equals to /memory/classes/heap/stacks:bytes + /memory/classes/os-stacks:bytes.
+# TYPE go_memstats_stack_sys_bytes gauge
+go_memstats_stack_sys_bytes 2.12992e+06
+# HELP go_memstats_sys_bytes Number of bytes obtained from system. Equals to /memory/classes/total:byte.
+# TYPE go_memstats_sys_bytes gauge
+go_memstats_sys_bytes 2.2124808e+07
+# HELP go_sched_gomaxprocs_threads The current runtime.GOMAXPROCS setting, or the number of operating system threads that can execute user-level Go code simultaneously. Sourced from /sched/gomaxprocs:threads.
+# TYPE go_sched_gomaxprocs_threads gauge
+go_sched_gomaxprocs_threads 2
+# HELP go_threads Number of OS threads created.
+# TYPE go_threads gauge
+go_threads 8
+# HELP process_cpu_seconds_total Total user and system CPU time spent in seconds.
+# TYPE process_cpu_seconds_total counter
+process_cpu_seconds_total 13.44
+# HELP process_max_fds Maximum number of open file descriptors.
+# TYPE process_max_fds gauge
+process_max_fds 524287
+# HELP process_network_receive_bytes_total Number of bytes received by the process over the network.
+# TYPE process_network_receive_bytes_total counter
+process_network_receive_bytes_total 8.7659668e+07
+# HELP process_network_transmit_bytes_total Number of bytes sent by the process over the network.
+# TYPE process_network_transmit_bytes_total counter
+process_network_transmit_bytes_total 6.4396319e+07
+# HELP process_open_fds Number of open file descriptors.
+# TYPE process_open_fds gauge
+process_open_fds 56
+# HELP process_resident_memory_bytes Resident memory size in bytes.
+# TYPE process_resident_memory_bytes gauge
+process_resident_memory_bytes 2.0832256e+07
+# HELP process_start_time_seconds Start time of the process since unix epoch in seconds.
+# TYPE process_start_time_seconds gauge
+process_start_time_seconds 1.79668977353e+09
+# HELP process_virtual_memory_bytes Virtual memory size in bytes.
+# TYPE process_virtual_memory_bytes gauge
+process_virtual_memory_bytes 1.30359296e+09
+# HELP process_virtual_memory_max_bytes Maximum amount of virtual memory available in bytes.
+# TYPE process_virtual_memory_max_bytes gauge
+process_virtual_memory_max_bytes 1.8446744073709552e+19
+# HELP promhttp_metric_handler_errors_total Total number of internal errors encountered by the promhttp metric handler.
+# TYPE promhttp_metric_handler_errors_total counter
+promhttp_metric_handler_errors_total{cause="encoding"} 0
+promhttp_metric_handler_errors_total{cause="gathering"} 0
+# HELP signal_server_connected_peers Number of peers currently registered at this signal server.
+# TYPE signal_server_connected_peers gauge
+signal_server_connected_peers{node="pqcload-a"} 46
+# HELP signal_server_deliver_duration_seconds Wall time of a local deliver attempt (registry lookup + channel enqueue).
+# TYPE signal_server_deliver_duration_seconds histogram
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0001"} 42011
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0002"} 42011
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0004"} 42011
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0008"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0016"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0032"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0064"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0128"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0256"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.0512"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.1024"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="0.2048"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="+Inf"} 42012
+signal_server_deliver_duration_seconds_sum{node="pqcload-a",outcome="delivered",path="unary_send"} 0.04308659600000002
+signal_server_deliver_duration_seconds_count{node="pqcload-a",outcome="delivered",path="unary_send"} 42012
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0001"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0002"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0004"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0008"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0016"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0032"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0064"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0128"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0256"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.0512"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.1024"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="0.2048"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="+Inf"} 12688
+signal_server_deliver_duration_seconds_sum{node="pqcload-a",outcome="notfound",path="unary_send"} 0.006243372000000044
+signal_server_deliver_duration_seconds_count{node="pqcload-a",outcome="notfound",path="unary_send"} 12688
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0001"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0002"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0004"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0008"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0016"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0032"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0064"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0128"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0256"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.0512"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.1024"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="0.2048"} 5887
+signal_server_deliver_duration_seconds_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="+Inf"} 5887
+signal_server_deliver_duration_seconds_sum{node="pqcload-a",outcome="outbound_full",path="unary_send"} 0.0023902159999999928
+signal_server_deliver_duration_seconds_count{node="pqcload-a",outcome="outbound_full",path="unary_send"} 5887
+# HELP signal_server_handler_rejected_total Total handler invocations rejected at admission, labeled by reason.
+# TYPE signal_server_handler_rejected_total counter
+signal_server_handler_rejected_total{node="pqcload-a",reason="saturation"} 0
+# HELP signal_server_inflight_handlers Number of gRPC handlers currently in flight, labeled by kind (unary or stream).
+# TYPE signal_server_inflight_handlers gauge
+signal_server_inflight_handlers{kind="stream",node="pqcload-a"} 46
+signal_server_inflight_handlers{kind="unary",node="pqcload-a"} 0
+# HELP signal_server_message_bytes Wire size of an inbound signal message, by outcome and path. Bimodal by nature -- read the buckets, never the mean.
+# TYPE signal_server_message_bytes histogram
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="128"} 0
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="256"} 1415
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="512"} 19749
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="1024"} 19749
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="4096"} 42012
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="65536"} 42012
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="262144"} 42012
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="524288"} 42012
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="1.048576e+06"} 42012
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="delivered",path="unary_send",le="+Inf"} 42012
+signal_server_message_bytes_sum{node="pqcload-a",outcome="delivered",path="unary_send"} 4.792631e+07
+signal_server_message_bytes_count{node="pqcload-a",outcome="delivered",path="unary_send"} 42012
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="128"} 0
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="256"} 14
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="512"} 5918
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="1024"} 5918
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="4096"} 12688
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="65536"} 12688
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="262144"} 12688
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="524288"} 12688
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="1.048576e+06"} 12688
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="notfound",path="unary_send",le="+Inf"} 12688
+signal_server_message_bytes_sum{node="pqcload-a",outcome="notfound",path="unary_send"} 1.4600753e+07
+signal_server_message_bytes_count{node="pqcload-a",outcome="notfound",path="unary_send"} 12688
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="128"} 0
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="256"} 0
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="512"} 1432
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="1024"} 1432
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="4096"} 5887
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="65536"} 5887
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="262144"} 5887
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="524288"} 5887
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="1.048576e+06"} 5887
+signal_server_message_bytes_bucket{node="pqcload-a",outcome="outbound_full",path="unary_send",le="+Inf"} 5887
+signal_server_message_bytes_sum{node="pqcload-a",outcome="outbound_full",path="unary_send"} 8.917813e+06
+signal_server_message_bytes_count{node="pqcload-a",outcome="outbound_full",path="unary_send"} 5887
+# HELP signal_server_presence_keys Remote peer keys currently known to be owned by a federation peer (via presence-sync).
+# TYPE signal_server_presence_keys gauge
+signal_server_presence_keys{node="pqcload-a"} 0
+# HELP signal_server_presence_route_total Cross-shard forward attempts by route: direct (presence-known owner) vs broadcast (fallback).
+# TYPE signal_server_presence_route_total counter
+signal_server_presence_route_total{node="pqcload-a",route="broadcast"} 18575
+# HELP signal_server_relay_total Total delivery attempts (Send RPC + ConnectStream inbound), labeled by outcome and code path.
+# TYPE signal_server_relay_total counter
+signal_server_relay_total{node="pqcload-a",outcome="delivered",path="unary_send"} 42012
+signal_server_relay_total{node="pqcload-a",outcome="notfound",path="unary_send"} 12688
+signal_server_relay_total{node="pqcload-a",outcome="outbound_full",path="unary_send"} 5887
+# HELP signal_server_send_rate_limited_total Total unary Send RPCs rejected by the per-sender token bucket (ADR 1081 L2).
+# TYPE signal_server_send_rate_limited_total counter
+signal_server_send_rate_limited_total{node="pqcload-a"} 0

@@ -7,8 +7,9 @@
 // helpers (`fmt_age`, `short_name`) live here as a single `pub(crate)`
 // source of truth rather than a second hand-copy. Tags MUST stay in
 // lock-step with:
-//   ops/zenoh-trial-peers/fabric-health/proto/fabric_health_v1.proto
-//   ops/zenoh-trial-peers/time-health/proto/env_health_v1.proto
+//   proto/events/fabric_health_v1.proto
+//   proto/events/env_health_v1.proto
+// crates/goat-cli/tests/event_protos.rs refuses a difference (ADR 1315).
 //
 // Line-oriented color rendering (`colorize`, `pad_state`) stays in
 // `cmd/health.rs` — it emits ANSI escapes for stdout, the wrong layer
@@ -30,7 +31,7 @@ pub(crate) const CONSISTENCY_KEY: &str = "ops/consistency/health/**";
 pub(crate) const PEER_KEY: &str = "ops/peer/health/**";
 pub(crate) const PEER_VERDICT_PREFIX: &str = "ops/peer/verdict/";
 /// Crypto posture — evidence-based (ADR 1079); see
-/// ops/zenoh-trial-peers/crypto-posture/proto/crypto_posture_v1.proto.
+/// proto/events/crypto_posture_v1.proto.
 pub(crate) const CRYPTO_KEY: &str = "ops/fabric/crypto/**";
 
 // --- crypto domain (ADR 1079) — every field is observed evidence ---

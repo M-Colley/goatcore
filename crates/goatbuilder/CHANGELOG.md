@@ -10,6 +10,3031 @@ Each release is the tag `goatbuilder/v<semver>` on `main`, built and signed by
 Changes since the last release are one file each in `crates/goatbuilder/changelog.d/`; `python3 ops/release/changelog.py show` prints them as the next release will.
 <!-- END generated: changelog unreleased -->
 
+## 0.18.10 — 2026-12-09
+
+### For someone deploying
+
+#### Added: goatnet_name, so the admin-write guard groups hosts by goatnet
+
+A goatnet can declare `goatnet_name` in its group_vars, beside `goatnet_hub_site`. The admin-write guard (`ops/ansible/tasks/assert-admin-write-host.yml`) then compares `island_write_classes`, site names and the hub among the hosts that carry that name. Two named goatnets in one inventory can both open island write classes; a host of a named goatnet that names a different hub is refused whether or not it carries a class; and a hub named by hosts of two goatnets is refused once a class is open there. Hosts with no `goatnet_name` are grouped by the hub they name, as before. `host-net-publish` reports under `goatnet_name` unless `host_net_goatnet` is set. (#3054)
+
+#### Fixed: one goatnet opening island write classes no longer refuses other goatnets' plays
+
+The admin-write guard (`ops/ansible/tasks/assert-admin-write-host.yml`) compares `island_write_classes` and site names among the hosts that name the same hub (`goatnet_hub_site`), not across the whole inventory. An inventory that holds several goatnets can open classes at one of them while the others stay single-homed. A host that carries the classes and names a different hub is still refused. (#2915)
+
+#### Fixed: retire never retires our next CA, and switch --back undoes a switch --and-retire whole
+
+`goatbuilder federate rotate <partner> ca retire` now retires the CA it replaces and never the next CA, whichever CA our package names, so our current CA is never one the CA rotation record lists as retired. `rotate <partner> ca switch --back` now clears the record's `retire`: the next switch is a plain one unless it is given `--and-retire`, its retire runs phases 3 to 14, and preflight names our next CA again while the rotation is switched back. retire after a `switch --and-retire` runs no phase, and is now refused (GB-318) until that switch's phase 6 has passed since its record, as well as its phase 14; its report says that this run ran no phase and that those phases passed (#2974).
+
+#### Changed: the console intake form's default handset limit is 0
+
+The console's onboarding intake form asks "Phones or tablets" with 0 as the default and fills in 0 when the question is not answered, so a person onboarded through the console gets no handset key unless one is asked for, as with `goat admin onboard`. Both copies of the operator manifest schema state that default. (#2851)
+
+#### Added: doctor and image read a Raspberry Pi set up by the Ubuntu 26.04 steps
+
+`goatbuilder doctor --target --live` and `goatbuilder image` read a Pi whose initramfs dracut built, whose boot files are piboot-try's two copies, whose root is named by `rd.luks.name`, and whose YubiKey is enrolled as a FIDO2 token. On a dracut initramfs a keyscript on the root's crypttab line is a fault, and a FIDO2 token needs a recovery keyslot beside it. The 24.04 path with initramfs-tools reads as before (#2985).
+
+#### Added: the FIPS data router can take SecP256r1MLKEM768 as its only key exchange, off by default
+
+`goat_zenoh_kx_pq_only` (role goat-zenoh) and `goat_zenoh_edge_kx_pq_only` (role goat-zenoh-edge), both `false`, set `GOAT_ZENOH_KX_PQ_ONLY` for the FIPS router image. With the defaults a deploy renders the same files as before and restarts no router. When true, the core role requires `goat_zenoh_fips_variant`, and both roles fail the play unless the running router reports SecP256r1MLKEM768-only key exchange, so an older image pin is refused. A switched-on router refuses a client or partner router that does not offer SecP256r1MLKEM768: turn it on only after every one that reaches it does (ADR 1305 decision 5, step 3) (#2890).
+
+#### Changed: a site other than the hub's first peer joins only after the hub admits it
+
+The hub's operator runs `goatbuilder admit-site <env> --site <node> --reason '<why>' --expires <time with its offset> --ack <name>`, which writes an `admit_site` directive at the hub through `ops/ansible/admit-site.yml`. Before either side of a join creates a Spock subscription, the join check reads the hub's authorization for the joining site; a site not admitted is refused with GB-646, which prints the hub's command, and `join-node` phase 0 makes the same check before anything changes. A severed site rejoins only after a `restore_site`. The hub's first join passes unchecked, and `join-node` phase 13 installs the hub-directive applier at the founder after its mirror (ADR 1205 D9, ADR 1309) (#2894).
+
+#### Fixed: join-node --help lists every machine class
+
+`goatbuilder join-node --help` named five machine classes under `--class`. It now names every
+type this build carries, read from the same type files join-node reads, and says that a
+checkout's own type files and a private overlay's are read too.
+
+#### Added: `join-node --class phone-peer` plans a phone that is a mesh peer, not a replication member
+
+A new machine type, `phone-peer` (`ops/goatbuilder/targets/phone-peer.yaml`),
+is the Linux VM on an Android phone as a node at a site with its own Zenoh
+router and node exporter, and no Postgres, Spock slot, NetBird management or
+signal, Kratos, Hydra or admission audit. `goatbuilder join-node <env> --site
+<site> --node <node> --class phone-peer --via usb --dry-run` plans it: phase 1
+reaches the phone over USB and phase 2 prepares and checks its VM, as for
+`--class phone`; phase 13 runs only the node's router and exporter, in the
+group `<site>_phone_peer_hosts`. The type declares no NetBird group yet, so a
+run is refused at its first phase (GB-430) until it does. `--class phone` is
+unchanged and is still the full core joiner. Design:
+`docs/design/phone-peer-profile.md` (#2873).
+
+#### Fixed: phase 12 refuses a router host whose reload script predates --check, with GB-640
+
+A portal deploy on a site whose router role is older than the portal role used
+to wait out the whole load budget and stop with GB-576, because the installed
+slot-fragment reload script has no `--check`. The portal role now checks the
+script first and refuses with GB-640, which names the fix: deploy the router,
+phase 9 (`goatbuilder standup <goatnet> --site <site> --from 9 --to 9`), then
+resume with `--from 12`.
+
+#### Fixed: a key rotation started in the same second as the last one gets its own id
+
+`goatbuilder federate rotate <partner> carrier`, `transport`, `ipsec-leaf`, `ipsec-ca` and `signing` named each rotation by the UTC time to the second. A second rotation of the same key started in that second took the first one's id. The roles set a key aside once per id, so it set nothing aside, made no new key and still reported the rotation done; for IPsec, the repeated id also blocked every later rotation with GB-298. Rotation ids now carry the time to the nanosecond, such as `carrier-20261208T234343123456789Z`, and an IPsec or signing id already in use takes a `-2` suffix. The stages of `rotate <partner> ca` (announce, switch, switch --and-retire, retire, gap, switch --back) get new ids the same way, so a stage started in the same second as the last one still gives phase 3 a new `rotation.json`. Rotations already under way keep the id they recorded (#2955).
+
+#### Fixed: a pin move on a data router that is not the portal's host deploys again
+
+In per-uuid-slot-pool mode, `goatbuilder deploy --component zenoh-router` on a router with no portal beside it (an A/B pair's router B, or a site router) stopped at the "fragment is missing" guard even when no slot named a certificate. Such a router whose slots are all unassigned now renders them unassigned again; `goatbuilder deploy`, its play rollback, the release deploy and `ops/scripts/deploy-component.sh` ask for that on every run of `zenoh-deploy.yml`. A slot that names a certificate is still refused there (#2995).
+
+### For someone contributing
+
+#### Added: a model-based property test of the CA rotation record
+
+`federate/ca_stages.rs` gains a proptest that runs random sequences of `rotate <partner> ca` stages (announce, switch, switch --and-retire, switch --back, retire, gap, distrust) with random inputs, phase 14 passing and record writes killed part way, through the stages' real preconditions, the read-back check, `ca_rotation::write` and `read`, and checks the record against a reference model after every step: the stage moves only along the designed edges, a retired CA of ours never becomes current or next again, `compromised` and the partner's distrusted CAs only grow, a resumed stage keeps its id, and a killed write leaves the previous record. Each stage's record change moves, unchanged, into one pure function, `next_record`, which the stages call. A failing case's seed is committed in `proptest-regressions/federate/ca_stages.txt` (#2977).
+
+#### Added: a model-based property test of the federation run journal
+
+`federate/state.rs` gains a proptest that runs random sequences of the run journal's operations against a reference model and checks after every step that a resumed run skips a phase only when its last record passed with the same digests, that a killed write leaves the previous journal readable, and the journal's other invariants. A failing case's seed is committed to the test's `proptest-regressions` file when one is found. The resume rule moves into `State::passed_unchanged`, which `federate/run.rs` calls. proptest is a new dev-dependency (#2950).
+
+#### Added: a model-based property test of the federation key rotation records
+
+`federate/rotation.rs` gains a proptest that runs random sequences of IPsec, carrier and transport rotation starts, retire steps and phases passing against a reference model, and checks the rotation records in the working folder after every step: the IPsec ledger, the record of the rotation under way, the kept carrier and transport ids, and that every new rotation id is unused. A failing case's seed is committed in `proptest-regressions/federate/rotation.txt` (#2956).
+
+#### Added: fuzz targets for goatbuilder's readers, through a library target
+
+goatbuilder has a library target, and `crates/goatbuilder/fuzz` fuzzes the release file pin reader (#2997), the fleet pin table reader (#3012) and the Ansible INI inventory readers (#3022) through it (ADR 1314, `docs/design/fuzzing-and-property-tests.md`). A teardown layer's test proves its stops ran side by side by having them meet, not by timing them (#3005).
+
+#### Changed: the partition drill runs on a standing goatnet without the lab administrator
+
+`ops/e2e/partition-drill.py run` and `teardown` take the six seed arguments together or not at all. Given none, as on a goatnet the VM harness did not build, teardown runs no tool and records `not needed`, so a drill whose steps all pass exits 0. Given only some, both commands refuse before writing a record. (#2911)
+
+#### Fixed: rc.sh's dry run on an assembled tree prints the commands goatbuilder release prints
+
+On goatcore plus an overlay, `rc.sh --dry-run` and `goatbuilder release --dry-run` now print the same steps, so `ops/goatbuilder/parity-release.sh` passes there; it takes quotes out of `DRY:` lines on both sides (#2893).
+
+#### Changed: release, fastlane and doctor reach the forge through one interface
+
+`goatbuilder release`, `goatbuilder fastlane` and `goatbuilder doctor` now reach
+the code-hosting service through `forge::Forge` (`crates/goatbuilder/src/forge.rs`,
+ADR 1308). `github` is its only value and makes the same `gh` and
+`ops/scripts/pr-land.sh` calls as before, so nothing changes for a checkout
+that declares no forge. `repo.forge` in `goatbuilder.yaml` chooses the value;
+any value other than `github` is refused with GB-650 before anything is read
+or changed, and `doctor` shows it as its `forge` row (#2913).
+
+### To be removed
+
+Nothing.
+
+## 0.18.9 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: a service a site's pins declare absent reads absent, not present with a gap
+
+A pin's `absent: true` for a site means the site never runs that service. The
+end-state model read such a service as present with a gap, so `goat status`,
+the grade and acceptance reported a gap the site had declared on purpose. It
+now reads absent, with the pin's reason, and its acceptance rows are N/A. A
+service that is coming later is not pinned absent: the catalog's `gap` stays
+its pending marker. (#2848)
+
+#### Changed: the federate plan says to run phase 5 again after the packages are exchanged
+
+`goatbuilder federate <partner> --dry-run` ended by saying to resume with
+`--from 6` after phase 5. After a hand exchange, `--from 6` cannot record
+phase 5 as done, because the files you placed change what phase 5 read. The
+plan now says to run the same command again once the partner's package is in
+place, at a terminal or with `--partner-key` and `--partner-ca-fingerprint`,
+and the run carries on from phase 5. At that stop `goatbuilder federate status`
+names the same step, `--from 5` with those two flags, where it named `--from 6`.
+The federation procedure
+(`docs/operations/federation-between-two-standing-goatnets.md`) says the same
+for the hand exchange, and says that `federate status` still shows phase 14
+failed after an acceptance session that `combine` passed. (#2836)
+
+#### Added: join-node builds a joining site's second core as its streaming standby
+
+A core whose `router_role` is B beside the joining site's A host is now built
+as the site's streaming standby instead of being refused with GB-483. The site
+declares `intra_site_pair: true` (GB-645 otherwise) and `spock_node_name`, the
+name of the Spock node its A host already runs (GB-644 otherwise): `<site>`
+for a site built with one core. Every place that derives a site's Spock node
+name reads `spock_node_name` first, so declaring the pair renames no live node.
+Phase 13 checks the A host's live node name, adds a SPIRE agent on the standby
+attesting to the A host's server, runs the primary side of the pair on the A
+host (`joiner-standby-pair.yml`), runs site-bootstrap on the standby (phase 6A
+makes it a streaming copy) and checks that the A host sees it streaming
+(#2829).
+
+#### Fixed: join-node stops in phase 0, not phase 10, when the founder's first host does not answer
+
+A node of any class joining a joiner site has its setup key minted in phase
+10 on the first host of the founder's core group. When this machine could not
+reach that host, an obs, break-glass or network-jump node's run went through
+nine phases and stopped at phase 10. Phase 0 now pings that host over the
+run's own inventories and transport (`ops/ansible/join-mint-host-answers.yml`)
+for every class, whenever the run reaches phase 10, and stops with GB-518
+before the node changes. `--via door` reaches it through the door, as phase
+10 does. (#2828)
+
+#### Fixed: join-node --class obs passes from phase 10 to phase 12 in one run
+
+Phase 10 recorded only an obs node's mesh inventory line, so phase 12 refused
+the group's scaffolded `mesh_ip_a: TBD_<SITE>_OBS_MESH_IP_A`. Phase 10 now also
+sets `mesh_ip_a` (the group's first host) or `mesh_ip_b` (its second) in
+`group_vars/<group>/vars.yml` where that file declares the key, and the run's
+summary names the file to commit. Phase 12's refusal of a `TBD_` value now
+prints each file, line and value it refuses. (#2826)
+
+#### Fixed: a joining site's acceptance run leaves the founder's enrolment rows N/A
+
+At a joining site, `enrollment-entrypoint-cert-identity` and the Safe Browsing
+row for the enrolment apex checked surfaces that belong to the founder, which
+the joiner's machines cannot reach, so both read UNKNOWN. The entrypoint row
+now applies only at a founder, the same scope as the other NetBird management
+rows. At a joiner, `generate-values.py` leaves the founder's apex out of
+`public_auth_fqdns`. A joiner that serves public names of its own still has
+them checked. A founder's rows behave as before. (#2818)
+
+#### Changed: the netbird-mgmt image builds from upstream NetBird v0.85.0
+
+The `netbird-mgmt` image now builds from upstream NetBird v0.85.0 (`1cbd780b`), up from
+v0.71.4, with three goat patches: `skip-migrations`, `auto-peer-name` and
+`service-user-token-bootstrap`. The `peer-id-bound-relay-tokens` and `setupkey-user-id-stamp`
+patches are dropped. No goatnet moves with this change: the fleet pin, the stock management and
+relay images and every client stay where they are until a goatnet is upgraded on the release
+ladder.
+
+What a goatnet upgraded to this image sees:
+
+- The tables NetBird 0.83 to 0.85 add stay out of the `netbird_mgmt` repset, so peer liveness
+  is per site, and a joiner adds the five new nullable columns before its seed
+  ([ADR 1306](../../../docs/adr/1306-netbird-0-85-tables-stay-out-of-the-management-repset.md)).
+- goatcore's SQL readers read `peer_connections` and `management_instances` where those tables
+  exist, and `mgmt-host-bootstrap create-account` and the account-init play set `public_id` on
+  the rows they write where the column exists.
+- Clients keep authenticating to `goat-relay` with the version 1 `Auth` message, because no goat
+  configuration sets management's `PeerAuth.SigningKeyFile`.
+- Rollback is a pgBackRest restore
+  ([upstream-upgrade-process.md](../../../docs/design/upstream-upgrade-process.md)).
+
+(#2721)
+
+#### Fixed: an obs machine may be a small computer
+
+The obs type refused a machine that declares `platform_family:
+small-computer` (a Raspberry Pi 5) with GB-376 before any phase, though
+nothing in the obs build needs a host-class board. It is now accepted.
+Obs on a small computer is obs on arm64. (#2832)
+
+#### Fixed: a site can be added while a peer site other than the founder is down
+
+`join-node` and a joiner's `standup` no longer stop when a peer site other than the founder does not answer over SSH. In phase 0 such a peer is named on a `goatbuilder-owed:` line instead of being refused with GB-506. The Spock wiring (`site-bootstrap.yml` Phase 7B, `spock-mesh-wire.yml`) wires the peers that answer and names each one that did not, with the three runs that wire it once it is back. The peer-side mirror and drift-watch steps on that peer end as owed. If the founder does not answer, the run is still refused, and so is a joiner none of whose peers answers. (#2831)
+
+#### Fixed: a founder whose core pair is named by ADR 1282 no longer stops at its first-host plays
+
+The plays that run on a founder's first host alone (SPIRE, the LAN service
+surface and TLS routes, the dashboard and its fences, the NetBird admin
+reconcile and account baseline, the portal, grant-keyd) were limited to hosts
+named `mgmt-<site>-01*`. A founder whose first core is named by ADR 1282
+(`core-a-<env>-<site>-<hw>`) matched no host, and `goatbuilder standup` and
+`goat-standup.sh` refused the play (GB-355; the phase-1 preflight with GB-063).
+Both now find the first host by its declared role: the host of the site's
+group whose inventory line declares `router_role=A`, else, where no host
+declares it, the host named `mgmt-<site>-01*` as before. A founder that kept
+the `mgmt-<site>-01` inventory name and declares its ADR 1282 name as
+`machine_canonical_name` needs no change. (#2833)
+
+### For someone contributing
+
+#### Added: phone-node-h8.py keeps the record of a phone node's seven days
+
+`ops/scripts/phone-node-h8.py` runs the steps of gate row H8's week from the operator's computer: `day` (the VM's integrity checks over the mesh, the node's `status` rows and each site's slot readings), `slots`, `reboot` and `summary`. `summary` gives each site's WAL rate, the phone's off-time budget, and whether the row is met as written. (#2858)
+
+### To be removed
+
+Nothing.
+
+## 0.18.8 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: a release checkout on main with the site's own commits runs past the playbook preflight
+
+A checkout cloned from `main` while `main` was the release tag's commit, with
+the site's own commit on top (the federation page's SPIRE lines), passed
+goatbuilder's fresh-source check against the tag, and then every play stopped
+in `ansible-preflight.sh` with "local main has diverged" (X-ANSIBLE-005), whose
+fix, `git pull --ff-only`, does nothing for a checkout that is ahead. When the
+trunk commit a play is judged against is an annotated `goatbuilder/v*` tag's
+commit, the preflight now asks fresh-source whether the checkout is at or on
+top of that tag (`fresh-source.sh --release-tag <tag> --release-only`): such a
+checkout runs, on `main` as on a detached HEAD, and an edited role on it is
+refused with GB-064. Any other checkout on `main` ahead of the trunk is still
+refused, and the refusal and X-ANSIBLE-005 now give the fix for that case:
+move the commits to a branch of their own and put `main` back on the trunk.
+(#2824)
+
+#### Fixed: the config preflight reads a joiner's ACL assertions at its founder's scope
+
+A joining site with `assay_probe_enabled: true` was refused whenever
+`netbird_acl_tests` had no entry under its own site id, though the assertions
+are declared per goatnet and the acceptance row `goat-acl-declaration-holds`
+already reads a joiner at its founder's scope. The preflight now reads the same
+scope: `join_founder_site` for a joiner, the site's own `site_id` for a
+founder; when the founder has no assertions, the message names the founder and
+`join_founder_site`. (#2819)
+
+#### Fixed: join-node phase 0 names a node's LUKS passphrase variable from its own groups
+
+`join-node` phase 0 built a node's LUKS passphrase variable from the site
+group's `luks_passphrase_envvar` template whatever the node's class, so at a
+joining site with LUKS on it refused an obs machine (`GB-501`) whose own
+variable was set. It now reads the node's variables in Ansible's order (its
+groups and their parents, its inventory line, its host_vars) and takes the
+passphrase names as `mgmt-host-luks.yml` does. (#2821)
+
+#### Fixed: join-node ends a read-only joiner's run with the dashboard sign-in
+
+At a joining site that runs the read-only NetBird dashboard
+(`netbird_dashboard_read_only`), the run's summary and its dry run end with a
+`sign-in` row: the dashboard's address, that the login is the one used at the
+founder (accounts replicate, so there is no bootstrap password), and the
+`/etc/hosts` line for the four names a sign-in uses where the machine does not
+resolve them. (#2822)
+
+#### Fixed: join-node checks site-bootstrap's required environment variables in phase 3
+
+`site-bootstrap.yml` asserts every name in a site's `required_env_vars` (or its
+`mgmt_stack_profile`'s list in `vars/site-required-env-vars.yml`) before any
+task, and a name nothing set stopped `join-node` in phase 13. Phase 3 now
+checks the same names, before phase 4 changes the node, as standup's phase 1
+already does. (#2823)
+
+#### Changed: GB-610 prints the line that activates the Python environment it found
+
+When `join-node` refuses a run because the `python3` on PATH cannot import
+yaml (GB-610), and the interpreter it found that can (Ansible's own) has an
+`activate` script beside it, the refusal now prints that line, for example
+`. ~/.venvs/<name>/bin/activate` written out in full. Run it in the terminal
+and re-run with the same `--from`. (#2820)
+
+### For someone contributing
+
+#### Changed: the gate records A4, A5, E1 to E3 and E5 on 0.18.7, and rows I5 and I3 from drill-7
+
+`docs/design/goatbuilder-v1-gate.md` records A4, A5, E1 to E3 and E5 measured
+on `goatbuilder/v0.18.7` (#2817), row I5 from the VM harness run drill-7 at
+`goatbuilder/v0.18.7` (#2825), and row I3's class-open half from the same run
+(#2827).
+
+#### Changed: the gate names 0.18.8 as the 0.x release that closes it
+
+With 0.18.8 the release that closes the gate, rows E1 to E3 and E5, whose
+criteria name that release, read not measured on it, with the 0.18.7 runs kept
+as earlier evidence; A4 and A5 keep their 0.18.7 measurements. Row I1 says a
+goatnet replicates the stores: drill-7 at `goatbuilder/v0.18.7` seeded
+`goat_admin` at the joining site beta and wired it into Spock. (#2830)
+
+### To be removed
+
+Nothing.
+
+## 0.18.7 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: a LAN joiner whose site places the identity console on another node no longer stops at its front door with GB-641
+
+At a LAN site with the identity console on and lan-coredns deployed in the
+same `join-node` run, a core node that does not carry the console ran a
+strict front door (`lan-traefik-routes.yml`) before lan-coredns was up, and
+stopped with GB-641. The front door now leaves the console's DNS check to a
+later strict run whenever this run deploys lan-coredns after it. Where the
+run plans no console's Traefik run, a step right after lan-coredns runs the
+play's DNS tasks alone (`--tags console-dns`, with
+`-e lan_routes_check_console_dns=true`), so no run ends without the check.
+The play's guard looks for `ansible-inventory` beside the Python running it,
+then on `PATH` (a pip `--user` install), and stops with GB-643 when neither
+has it. (#2806)
+
+#### Fixed: a LAN joiner's front door no longer stops with GB-641 before its LAN DNS is deployed
+
+At a LAN site whose signal federation is off, `join-node` runs the site's
+front door (`lan-traefik-routes.yml`) in phase 13 before the site services
+deploy lan-coredns, and the play's check that the site's LAN DNS answers the
+identity console's name (`admin.auth.<site>.<zone>`) met nothing listening
+there and stopped with GB-641. When the same run also plans the console's own
+Traefik run, which comes after lan-coredns, the front door now passes
+`-e lan_routes_check_console_dns=false` and prints a `goatbuilder-warning:`
+line saying the name is checked later in the run; the console's Traefik run
+passes `-e lan_routes_check_console_dns=true` and stops with GB-641 when the
+name has no answer. Where the run plans no console Traefik run, the check
+follows lan-coredns as its own step (see the entry above); every other caller
+of the play checks the name itself. The switch is the play's own
+variable: a site's group_vars or host_vars that set it are refused with
+GB-642. The play's line for a site without lan-coredns now carries the
+`goatbuilder-owed:` marker. (#2801)
+
+#### Fixed: without a terminal, an agreement digest not yet compared is named with the command that compares it
+
+A run of phases 6 to 9 without a terminal and without `--agreement-digest`
+compares nothing with the partner, and `deploy` used to refuse later with
+GB-194 without naming the command. Phase 6 now names the digest and the
+command that compares it (`goatbuilder federate <partner> --from 6 --to 6
+--agreement-digest <digest> --yes`), and `deploy` without a terminal refuses
+with GB-194 naming both, before it asks for the admission digest (GB-630).
+GB-188's list of changed inputs no longer prints a URL's userinfo: a value
+such as `DOCKER_HOST=ssh://user:password@host` is shown as
+`ssh://<redacted>@host`. The same holds for `federate --dry-run`'s list of
+inputs and phase commands (`-o json` and the tutor's log), and for
+scheme-less forms: `user:pass@host:path`, `token@host:path`, and a DSN such
+as `user:pass@tcp(host)/db` lose everything before the last `@`. An image
+reference pinned by digest (`ghcr.io/o/i:v1@sha256:…`) is left whole (#2789).
+(#2769)
+
+#### Fixed: a commit of your own on the release checkout no longer makes every run refuse as behind main
+
+On a checkout of the release tag `goatbuilder/v<version>`, committing a
+site's own change (the SPIRE bundle endpoint in
+`ops/ansible/group_vars/<name>_hosts/spire.yml`, as the federation page's
+step 3 says) moved HEAD off the tag, and the release binary then refused
+every real run with GB-064, behind `origin/main`, with the fix of rebasing
+onto main. A checkout whose HEAD is the release tag's commit with only its
+own commits on top is now judged against the tag: `standup`, `join-node`,
+`deploy`, `rollback` and `federate` run, warn naming the commits on top, and
+pin the tag's commit for every play; doctor's checkout row passes the same
+checkout, on a detached HEAD or a branch of your own. At or on top of the
+tag, only the site's own config may differ from it (group_vars, the goatlite,
+door, mesh and peering inventories, the NetBird ACL files, `lite-pins.yaml`,
+and the `goatnets:` rows and `deviations:` of `fleet-pins.yaml`), committed
+or not; any other file under `ops/ansible` or `ops/pins`, such as an edited
+role, is refused with GB-064 naming it, with the fix
+`git checkout goatbuilder/v<version> -- <files>`. A checkout whose commits
+past the tag are on `origin/main`, or whose history does not hold the tag,
+is judged against `origin/main` as before.
+(#2800)
+
+#### Fixed: the identity console starts where `goat_admin` replicates over Spock
+
+With `admin_stores_shared_database: true` and `goat_admin` among the Spock mesh databases, goat-id-console failed every start with `permission denied for schema spock`. The store's roles get least privilege on the `spock` schema, and the console's login gets what it reads. (#2774)
+
+#### Fixed: the portal installs `bundle-create`, so machine enrolment mints
+
+Nothing installed the `bundle-create` binary the portal mounts, so Docker left a directory at that path and every enrolment answered `500 {"code": "mint"}`. The portal role now builds it for the host's architecture, installs it, recreates the portal when it changes, and refuses a directory at the path, naming the `rmdir`. A goatnet that ran the portal before this fix reruns the portal play. (#2782, #2787)
+
+#### Fixed: `bundle-create` reads a goatlite's taxonomy as Ansible does
+
+A goatlite declares its site a second time in `netbird_acl_taxonomy.yml`, in its own marker block; `bundle-create` refused the repeated key, so enrolment still failed. It keeps the last value of a repeated key, as Ansible does. (#2788)
+
+#### Fixed: a joining site's onboard runner mints into the goatnet's groups
+
+The onboard runner at a joining site minted with its own site prefix, and every admission there failed with `group(s) not found`. Its NetBird site prefix now follows the founder's (`join_founder_site`). The partition drill's cut also holds for containers. (#2786)
+
+#### Fixed: a machine enrolled at one site reaches the other
+
+Spock runs the portal registry's apply triggers as the table's owner, which could not call the installer functions those triggers read. The owner may now call them, so a replicated registry record applies at the other site. (#2792)
+
+#### Fixed: the configuration reference gives `ingress_prefix` as `from/<partner>/`
+
+The `peerings:` example and prose in `docs/reference/goatbuilder/03-configuration.md` gave `from/<partner>`, which `validate` and `federate allocate` refuse with GB-025: the prefix ends in `/`. Both now give `from/<partner>/`. (#2813)
+
+### For someone contributing
+
+#### Changed: grant-crypto readers and grant-keyd
+
+Each grant-crypto reader in goat-cli loads its own member's hybrid key seed (#2766). The grant-keyd image with portal-CA packages is listed under both suite v2 config options (#2781).
+
+#### Fixed: one `aws-lc-fips-sys` pin
+
+The pin is recorded once and checked, and fips-probe links the router's module. (#2794)
+
+#### Changed: goat-cli's default handset limit is 0
+
+`goat admin onboard` mints no handset key for a manifest that omits `netbird.handset_limit`. (#2795)
+
+#### Fixed: main's goatbuilder tests pass again
+
+The binary test of phase 14's probe launcher reads the checkout's `all.yml`. (#2789)
+
+#### Changed: gate records and an ADR
+
+Row I4 records the VM harness run `a-i4-all-4` (#2779); row B9 is passed by fallback at 0.18.5 (#2783); row C2 records tutorial 2 on real machines at 0.18.5 (#2770). Gate G3 records main's partition-harness run 48023593075 (#2808). ADR 1307: any cloud provider may serve any service, adopted one at a time after goatbuilder 1.0 (#2798).
+
+### To be removed
+
+Nothing.
+
+## 0.18.6 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: allocate honours the edge switches written before it, and no longer takes them for a running peering
+
+The federation page has you write `goat_federation_no_directory`,
+`goat_federation_ca_key_from_age` and `goat_zenoh_edge_install_certs` in a hand-written
+file under `ops/ansible/group_vars/<edge_group>/` before `goatbuilder federate allocate`.
+`allocate` took any such file for a peering that already runs by hand and refused it
+(GB-230, `wg_listen_port 51820 -> 51823`). A hand-written file in the edge group now marks
+the peering as running only when it sets one of the peering's own values (a variable
+`allocate` renders into `peering-values.yml` or `peering-deployment.yml`, or the partner's
+CN or the ingress or egress key expressions) or was written by
+`goat federate apply`; switches alone do not. GB-230 names the files that made it count.
+
+With `goat_zenoh_edge_install_certs` seen by `allocate`, the generated files name the paths
+the edge role installs to, so phase 12 no longer stops on the role's assertions about
+`<work>/pki` paths. When the switch is set after `allocate`, phase 12 is refused first with
+GB-628, whose fix is to run `allocate` again rather than edit the generated files. (#2757)
+
+#### Fixed: the identity console's sign-in name gets its router and certificate, at internet and LAN sites
+
+`goatbuilder deploy --component id-admin-console` and `join-node` now run the
+site's Traefik play after the console's: `traefik-acme.yml` at a site that takes
+its certificate by ACME, `lan-traefik-routes.yml` at a LAN site. The LAN Traefik
+template declares the console's router at `admin.auth.<site>.<zone>`, and the
+LAN `mgmt-identity` leaf and the zone files a goatlite render writes name it.
+Before, Traefik served its default certificate for that name.
+`lan-traefik-routes.yml` now checks that the certificate served for the name
+names it and, where the site runs its LAN DNS, that the DNS answers it; it stops
+with GB-641 otherwise. At a site without lan-coredns it prints that the name was
+not checked in DNS, and that the site's own DNS must answer it.
+
+A site set up before this change keeps its old leaf and zone files: nothing
+rewrites them. Add the name to the manifest, move the old pair aside and mint
+`--only mgmt-identity`; add the name to `ops/dns/<site>/<zone>.hosts` and re-run
+`lan-coredns-deploy.yml` (at an internet site, `mesh-hosts` and
+`goat-coredns.yml`); then re-run `lan-traefik-routes.yml`. The steps are in
+[host-site-node-credentialing.md](../../../docs/operations/host-site-node-credentialing.md#adding-the-identity-consoles-name-to-an-existing-sites-leaf-and-zone).
+(#2772)
+
+#### Fixed: the onboard runner trusts the goatnet's own root
+
+On a goatnet whose NetBird API serves the goatnet's CA (a LAN goatlite), the onboard runner's preflight failed with `x509: certificate signed by unknown authority` and claimed no approved proposal. The role now sets `SSL_CERT_DIR=/etc/ssl/certs:/etc/goat` when it gives the runner a root, so the runner trusts it beside the public roots; the image and its pin are unchanged. (#2773)
+
+#### Fixed: phase 14's own probes run the image the edge runs, and a probe that does not start says why
+
+In a bilateral session, phase 14 starts three probes of its own on your edge host
+(`FED_PROBE_LAUNCHER_OURS`). goatbuilder filled the `{{ ghcr_org }}` in the edge's
+`goat_zenoh_edge_image` from `GHCR_ORG`, else goatbuilder.yaml's `repo.image_namespace`,
+while the edge play fills it from `ghcr_org` in `ops/ansible/group_vars/all.yml`
+(`GHCR_ORG`, else `usareur-af`). Where `repo.image_namespace` names another namespace, as
+tutorial 3's `ghcr.io/example-org` does, the probes named an image that does not exist, the
+registry refused `docker run`, and `refusal/acl-trace` stayed BLOCKED on both sides. The
+probes' image (`FED_PL_IMAGE`) now takes `ghcr_org` as the edge play does: the edge group's
+own `ghcr_org`, else group_vars/all.yml's. When it cannot be read that way, phase 14 stops
+first with GB-623 naming it.
+
+`acceptance.sh` printed the last line of a launcher's output for a probe that did not
+start, which is its cleanup report (`KEY_DELETED_DRIVER=verified`). It now prints the line
+that names the error, such as the docker or registry error, and the launcher's exit code. (#2776)
+
+### For someone contributing
+
+#### Added: SecP256r1MLKEM768 for SPIRE, and hybrid key packages for portal-CA members
+
+SPIRE server and agent built on the Go FIPS module accept SecP256r1MLKEM768 and prefer it (ADR 1305) (#2763); members identified by the portal CA publish suite v2 hybrid key packages signed by their leaf, so grant-keyd can wrap a v2 generation for an audience that includes them; no goatnet changes (#2765).
+
+#### Fixed: the VM harness founder runs its onboard runner
+
+`ops/e2e/vm/founder.sh` takes the operator's go-live step for the onboard runner at the founder, after its console; the product default stays off. (#2773)
+
+#### Changed: gate records
+
+Row C7 records deploy, status and verify through `converger::Push` on a real host at 0.18.5. (#2771)
+
+### To be removed
+
+Nothing.
+
+## 0.18.5 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: deploy without a terminal names the admission digest it needs (GB-630)
+
+`goatbuilder federate deploy <partner> --yes --approve-plan <hash>` without
+`--approve-admission` used to stop phase 10 as a step by hand and exit 0,
+printing no summary and no digest. It now prints what our core would admit,
+writes the same summary to `<work>/admission/review.md`, and refuses with
+GB-630 (exit 1), naming the digest and the command that carries on:
+`deploy <partner> --approve-plan <hash> --approve-admission <digest> --yes`.
+Nothing on the core changes. `--no-confirm` keeps the admission by hand. The
+runbook's commands without a terminal now carry `--yes` on `deploy` and `test`.
+(#2755)
+
+#### Fixed: federate on a grown goatlite: no aws-vault, and an age-encrypted ca_key is read as one
+
+On a goatnet that declares `deploy.cloud: none` (or a goatlite on its LAN),
+`goatbuilder federate` now runs every phase's plays and probes, and
+`federate backout` its plays, with `GOAT_AWS_MODE=none`, as the other verbs
+already did, so phase 1 no longer stops on aws-vault keyring errors. A
+`GOAT_AWS_MODE` set in the shell still wins. The dry run lists it among the
+inputs.
+
+`secrets.federation.ca_key` naming an age-encrypted key (a `.age` name or an
+age header, such as a goatlite's `<state_dir>/<goatnet>-ca/ca.key.age`) is now
+read as the age-encrypted key, which phase 8 opens with
+`goat_federation_ca_key_from_age: true`, instead of a plain key that phase 1
+refused (GB-141). An age-encrypted key named through `FED_CA_KEY` or
+`goat_federation_ca_key` is refused with the names to use instead.
+(#2744)
+
+#### Fixed: phase 12 waits for a core router that is still starting before it judges the edge's link
+
+Phase 12 restarts our core router together with the edge, and a core router
+listens only after it has loaded its storages: about a minute on a goatlite
+core with a thousand of them. The edge role's check that the edge reached our
+core read once, 8 s after the restart, and refused with F-474, which sent the
+reader to the edge's trust configuration. The check now waits, up to
+`goat_zenoh_edge_inward_wait_seconds` (300 s), for our core to answer a TLS
+handshake on its port, then gives the edge 8 s to dial it. It counts only a
+connection the edge opened, and a core that never answered is refused as such,
+apart from the F-474 refusal. `goatbuilder federate allocate` renders the core
+endpoint with no `#root_ca_certificate_file=` override when the group_vars set
+`goat_zenoh_edge_trust_mode: bundle`. (#2740)
+
+#### Fixed: federating a goatlite stops at phase 1 when its SPIRE server publishes no bundle endpoint (GB-638)
+
+A goatlite deploys its SPIRE server with `spire_federation_enabled: false`, so it
+serves no bundle endpoint. Phase 13 still wired a forward to it and reported ok,
+and phase 14's `spire/refresh` then failed on both sides. Federation phase 1 now
+reads the SPIRE server host's published ports (check `spire-bundle`) and refuses
+with GB-638, naming the four lines of `group_vars/<site>_hosts/spire.yml` and
+`goatbuilder standup <env> --site <env> --from 9 --to 9`; phase 13 checks the
+same before it declares the relationship. The federation page's goatlite section
+gives the step. (#2749)
+
+#### Fixed: GB-188 names the inputs that changed, and a stop's carry-on command takes --yes without a terminal
+
+When `goatbuilder federate deploy` refuses with GB-188 because the plan's
+inputs changed, it now names each input, with what the plan read and what it
+reads now (for example a variable such as `DOCKER_HOST` set in one shell and
+not the other). Before, it said only "inputs changed since the plan", and the
+way out was a new plan. The command that carries on after a stop for a step by
+hand (such as `deploy --no-confirm` at phase 10, then `--from 11`) now carries
+`--yes` when the run had no terminal.
+(#2767)
+
+#### Fixed: SpockCeilingRefused reaches a site's obs machine
+
+The `SpockCeilingRefused` alert rule moves to `ops/compose/goat-obs/prometheus/rules/spock-ceiling.yml`, which a site's obs machine (`obs-host`) installs as well as the mgmt-host stack, so a refused grant alerts at that site's Alertmanager. (#2764)
+
+### For someone contributing
+
+#### Added: SecP256r1MLKEM768 on more hops (ADR 1305)
+
+Kratos and Hydra in the Ory FIPS images accept SecP256r1MLKEM768 on all four TLS ports and prefer it (#2746); the data fabric routers accept it beside today's groups and goat's own clients offer it first, and ADR 1305 is Accepted (#2751); a probe measures that the pinned Traefik negotiates it with a client in FIPS mode, with no Traefik configuration change (#2745).
+
+#### Added: the grant-keyd role can pass the suite v2 writer options
+
+The `grant-keyd` role passes `member_hybrid_keys`, `member_hybrid_key_state` and `grant_crypto_suite` only to an image `ops/goatbuilder/image-features.yaml` lists for them, and refuses otherwise (GB-626); defaults leave every goatnet's config as before (#2759). The list names the grant-keyd image built from #2723's merge (`sha-cb00c71`); no pin or goatnet changes (#2762).
+
+#### Fixed: the partition drill's heal waits for the link to come back, and each admission is vouched for
+
+`ops/e2e/partition-drill.py` waits up to `timeout_s` for every address at the heal, and the cut first requires each host to reach the other site's addresses (#2758). Each admission is sponsor-approved before it is approved, as the console requires (#2764).
+
+### To be removed
+
+Nothing.
+
+## 0.18.4 — 2026-12-08
+
+### For someone deploying
+
+#### Fixed: goat-get serves goat-cli v0.5.21, whose status reads a declared-absent portal as N/A
+
+goat-get serves `goat-cli-v0.5.21` in place of `goat-cli-v0.5.20`, so the goat that tutorial 01
+installs (the release `goat_get_release_tag` names) prints the portal row of a site that runs no
+portal as N/A with its reason (`portal_absent`), instead of failing `goat status` at a joining
+site. (#2741)
+
+#### Fixed: federate phase 12's receive-store check reads the configuration the restarted core will run with
+
+The edge's ingress storage inspection and key storage comparison read the core configuration the
+restarted core router will run with: on a core whose router reads `config.json5` through a
+single-file bind mount, the host file at the mount's source, not the running container's copy. Before,
+phase 12 refused "require a matching receive store for each admitted ingress scope" on two goatlites,
+because phase 10 had rewritten the host file and the router's restart was still owed. (#2727)
+
+#### Changed: a core pair declared before its standby is refused with GB-625
+
+A site that sets `intra_site_pair: true` with no `mesh_ip_b` or no `router_role=B` host in its
+inventory is refused by phase 1's config preflight with GB-625; `goatbuilder explain GB-625` names the
+two ways out: set `intra_site_pair: false` until the standby joins, or join the standby first. (#2625)
+
+#### Fixed: the admin-stores merge preflight passes at a goatnet whose databases have a Spock node
+
+`ops/postgres/admin-stores-merge/drive.sh preflight` stopped with exit 5 and changed nothing on Spock 5.0.11 (`operator is not unique: text || "char"`). It casts `sync_status` to text. (#2722)
+
+#### Fixed: doctor --site at a joining site scans its join-node plan
+
+Since standup refuses a joining site (GB-611), `goatbuilder doctor --site <joiner>` exited 1 whatever the site's configuration, with "the input scan for <site> produced no result". At a joining site (`goatnet_founder: false`) doctor now scans the plan of join-node, the verb that builds its machines. (#2715)
+
+#### Fixed: phase 12 skips the admin surfaces fleet-pins.yaml declares absent
+
+Phase 12 plans the portal, its public intake, onboard-runner and grant-keyd through the pins, as
+phase 14 plans a type's services. A component `ops/pins/fleet-pins.yaml` declares `absent: true`
+for the site's group or its goatnet is a SKIPPED line naming the deviation and runs no play;
+`doctor --site` no longer asks such a site for `portal_cert_sign_ca_id`, and the config preflight
+no longer counts it as a site the portal renders into. `goat-standup.sh` changes alike. First
+shipped in 0.18.3. (#2469)
+
+#### Added: the Pi base image enforces the OpenSSL FIPS Provider 3.1.2
+
+`ops/rpi-base-image` enables and enforces the OpenSSL FIPS Provider 3.1.2 (CMVP certificate 4985) and records it on the image; the small-computer VM type's new step `fips-enforced` runs `goat-fips-check` on the rebooted machine. (#2708)
+
+#### Fixed: spock drift-watch reads each site and its Spock peers
+
+`spock_drift_watch_peers` was empty on every goatnet, so drift-watch stayed dormant and `SpockCeilingRefused` (ADR 1205 D10) could not fire. Left empty, drift-watch now reads the site itself and every peer site its Spock node wires, from the source `spock_mesh_target_peers` uses, as the replicator login. (#2696)
+
+#### Fixed: the Spock replicator may connect to goat_admin at every site the mesh wires
+
+`goat_admin` is closed to PUBLIC from its creation, and the replicator login had no grant on it, so the first subscription to `goat_admin` on a new goatnet failed with `permission denied for database "goat_admin"`. The replicator is granted CONNECT on `goat_admin` at this site and each peer. (#2725)
+
+#### Fixed: standup phase 7 deploys the relay through goat-relay, whose relay reloads a renewed certificate
+
+`goatbuilder standup` phase 7 on an internet goatnet ran `relay-server.yml`,
+which installs no certbot deploy hook: certbot renewed the relay certificate
+on disk, the NetBird relay container kept serving the one it started with, and
+every relay failed when that certificate expired. Phase 7 now runs
+`goat-relay-colocated.yml` on the same relay hosts: goat-relay with the hook
+that re-stages a renewed certificate and restarts it, coturn STUN and rathole.
+The certificate stays Let's Encrypt: by DNS-01 where the relay inventory
+declares it, else by HTTP-01, as `relay-server.yml` issued it. Under either,
+the deploy runs the renewal hook and fails unless goat-relay restarted and
+serves the certificate on disk, and the renewal dry run proves the challenge
+works; the hook fails when the restart fails.
+A step before it writes `inventory/<site>-goat-relay-alias.ini` when the
+overlay keeps none. On a goatnet whose relays run the NetBird relay container,
+`goatbuilder standup <env> --site <site> --from 7 --to 7` replaces it on the
+same certificate. `goat-standup.sh` runs the same rows. First shipped in 0.18.3. (#2692)
+
+#### Fixed: a refused SSH key during standup's first phases points at your own key, not goat admin ssh-key
+
+When a standup phase from 1 to 12, or one of its background steps, stopped on `Permission denied (publickey)`, the interpreted row (X-SSH-001) offered `goat admin ssh-key`, which registers a key through a goatnet that does not exist yet. At those steps it now offers the key on your laptop instead: `ssh-add` it into the agent, name it with `IdentityFile` in `~/.ssh/config`, or put its `.pub` line on the box's user with `ssh-copy-id`. These are the steps tutorial 0 section 1 uses. From phase 13 on, and in join-node, federate and the other verbs, the row still offers `goat admin ssh-key`. `goatbuilder explain X-SSH-001` prints both lists. First shipped in 0.18.3. (#2706)
+
+### For someone contributing
+
+#### Added: ADR 1304 and ADR 1305 (Proposed)
+
+ADR 1304 puts the partner IPsec edge on OpenSSL FIPS 3.1.2 (`fips-updates` is not validated) (#2710); ADR 1305 has every mutual-TLS hop negotiate SecP256r1MLKEM768 inside its validated module (#2719).
+
+#### Added: a 50-peer NetBird load test
+
+`ops/netbird-loadtest` runs 50 peers against goat's NetBird management, signal and relay. (#2711)
+
+#### Added: grant-keyd resolves each member's hybrid key from a package its SVID signs
+
+grant-keyd resolves each member's hybrid (suite v2) key from a key package signed by the member's
+SVID. (#2718)
+
+#### Added: grant-crypto writers wrap suite v2, v1 the rollback
+
+grant-keyd wraps new generations with the suite `grant_crypto_suite` names. Unset, it writes
+`v2-x25519-mlkem768` (an X-Wing slot for every member) when `member_hybrid_keys` is on, and
+otherwise `v1-ecdh-p256` with a startup warning; the `grant_keyd_write_suite{suite}` metric reports
+the suite in use. `v1-ecdh-p256` set explicitly is the rollback; an explicit v2 without
+`member_hybrid_keys` is refused at startup. The `grant-keyd` role does not pass either setting yet.
+(#2723)
+
+#### Added: the simple boundary host on the OpenSSL FIPS provider
+
+Two simple-bn role switches, both off by default: `simple_bn_monitor_tls` (the monitors serve TLS
+1.3 only, with client certificates) and `simple_bn_fips` (the role and the monitors require the
+host's OpenSSL FIPS provider), with a probe that proves the module in the running processes. (#2703)
+
+#### Changed: goat 0.5.21 released
+
+goat-cli 0.5.21 is tagged; its `goat status` reads a portal the site declares absent as N/A. (#2728)
+
+#### Changed: gate records
+
+Row A6 measured on main: CI run 47931153303 at `c264907a` (#2724); the G3 record from main's
+partition-harness run 47938788236 (#2730).
+
+#### Changed: CI and repository housekeeping
+
+`peering-role-tests` gets a 35-minute limit (#2717); deploy-e2e does not start for Markdown under the drivers' paths (#2561); eleven operator scripts no file references are deleted (#2565); the goat CLI book's 29 translation files drop obsolete `#~` entries (#2548); the relay comparison's raw iperf data stays in history, not the tree (#2551).
+
+#### Changed: 15 CodeQL quality findings cleared in Python scripts and tests
+
+Four file handles are closed, six intentional exception fallbacks are documented, three imports
+and one unused assignment are cleaned up, and the federation directory helper returns `None`
+explicitly. First shipped in 0.18.3. (#2653)
+
+#### Changed: the G3 record attests island-write classes 1 to 5
+
+The island-write class G3 record attests classes 1 to 5 from main's partition-harness run 47916686862. (#2720)
+
+#### Changed: gate row B3, signing measured on main
+
+Gate row B3, key `signing`, is measured on main in the federation test environment: key-rotation
+run `2c68c2e0d2ca-20261207T191008-2509808` at `2c68c2e0`. First shipped in 0.18.3. (#2709)
+
+#### Added: grant-crypto readers open suite v2 (X-Wing hybrid)
+
+Every reader opens suite `v2-x25519-mlkem768`: the Go reference and the Rust core (#2713), then the C ABI and the Go, Python and TypeScript bindings (#2716).
+
+### To be removed
+
+Nothing.
+
+## 0.18.3 — 2026-12-07
+
+### For someone deploying
+
+#### Fixed: a new goatnet's portal installs its registry into goat_admin at phase 12
+
+A new goatnet keeps its admin stores in one database, `goat_admin`. The portal image it pinned
+could not install the registry into a schema of that database, so phase 12 stopped at the portal
+on every new goatnet that deploys it; this is the case for a goatnet built from 0.18.2. The portal
+and identity console pins move to images that install into `goat_admin`: the portal at registry
+schema version 27, the console at onboarding schema version 10. A CI check now refuses a portal pin
+that cannot. (#2700)
+
+#### Fixed: a scaffold does not copy federate's peering values
+
+A scaffold built from a reference site skips any file whose first six lines say `GENERATED`, so the
+`peering-values.yml` that `goatbuilder federate allocate` writes is no longer copied into the new
+site. (#2568)
+
+#### Fixed: GB-551 names a missing C compiler, pkg-config or PC/SC headers, not the go version
+
+`mint-site-certs.sh` builds cert-sign and ca-init when they are not on PATH; both link piv-go, which
+is C code. On a machine with go and no C compiler, the build failed and GB-551 said it needed a newer
+go. It now checks for a C compiler and, on Linux, pkg-config and the PC/SC headers before building,
+names each one missing, and gives the packages: `sudo apt install -y build-essential pkg-config
+libpcsclite-dev`. First shipped in the 0.18.2 build, whose changelog does not name it. (#2687)
+
+### For someone contributing
+
+#### Added: Kratos and Hydra images built on the Go FIPS 140-3 module
+
+`ops/ory-fips/Dockerfile` builds Kratos v1.3.1 and Hydra v2.3.0 from their upstream release commits
+with the Go Cryptographic Module (`GOFIPS140`), without cgo, and `ory-fips-image.yml` builds them with
+a runtime probe (`ops/ory-fips/tests/probe.sh`). No pin changes. (#2691)
+
+#### Fixed: the federation harness stages a role core's whole peering entry
+
+`admit_by_role` (`ops/federation-e2e/lib/engine.sh`) renders each partner's whole
+`zenoh_sovereign_peerings` entry from its reviewed fragment, as goatbuilder's phase 10 stages it.
+(#2694)
+
+#### Changed: design documents read as main does
+
+The grant-crypto wire format says suite `v2-x25519-mlkem768` hashes the X-Wing label first, so it
+is not byte-identical to X-Wing (#2695); island mode, row I1, the spock mesh limits and the rejoin
+runbook match main (#2697); ADR 1303 (Proposed) and its design doc plan the NetBird upgrade and a
+hybrid ML-KEM key in place of Rosenpass (#2705).
+
+#### Changed: gate row J31 measured on main, Ubuntu 24.04
+
+Row J31's cells are measured on main on Ubuntu 24.04; the core and obs cells on the cloud family
+follow 1.0. (#2693)
+
+### To be removed
+
+Nothing.
+
+## 0.18.2 — 2026-12-07
+
+### For someone deploying
+
+#### Changed: a new goatlite's admin stores share one database, goat_admin
+
+`goatlite-render.py` writes `admin_stores_shared_database: true` in a new goatnet's `vars.yml`: the
+host's first boot makes `goat_admin` and none of the stores' own databases, and each store role makes
+its schema there (ADR 1296). (#2664)
+
+#### Fixed: phase 10 on a goat-zenoh role core writes the partner's whole peering entry, so data crosses
+
+On a core deployed by the goat-zenoh role (every goatlite core), phase 10's
+admission wrote only `sovereign` and `cn` into the partner's
+`zenoh_sovereign_peerings` entry. The role then rendered only the partner's
+two write rules: the partner could not read our wire names, our outbound
+republisher had no subject, and phase 14's round trip got no reply. Admission now
+also writes `release_key_exprs`, `release_interest_key_exprs`,
+`republisher_cn` and `republisher_release_key_exprs`, read from the
+agreement's access-control fragment. The review shows the read rules and the
+republisher's subject it binds, and a field the fragment no longer grants
+is taken out of the entry (#2677).
+
+#### Fixed: phase 10 reads goat_zenoh_edge_install_certs from peering_edges and all, as allocate does
+
+`goat_zenoh_edge_install_certs: true` set in `group_vars/peering_edges/` or `group_vars/all/` was
+honoured by `allocate` and phase 12 but not by phase 10, which read only the edge group's own
+group_vars and refused with GB-194 ("nothing says where their CA goes for the edge router"). Phase 10
+now reads the switch through the same function as the others: the edge group, else `peering_edges`,
+else `all`. GB-275, phase 12's refusal when the edge is another machine, now names where to set
+the switch: a hand-written file under `ops/ansible/group_vars/<edge_group>/`, or under
+`peering_edges/` or `all/`; goatbuilder does not read it from a site group's group_vars. (#2667)
+
+#### Fixed: allocate on a grown goatlite takes the republisher's fleet pin instead of refusing with GB-232
+
+`goatbuilder federate allocate` on a grown goatlite with a rendered peering
+no longer refuses with GB-232 for `goat_fed_republisher_image`. The
+goatlite's render declares `goat-fed-republisher` absent in
+`ops/pins/lite-pins.yaml`, because its standup deploys no republisher; a
+peering's phase 12 does, so the rendered core half now takes the component's
+`fleet:` pin. An `absent` the deployment declares in
+`ops/pins/fleet-pins.yaml` is still refused (#2670).
+
+#### Fixed: assay and diff on a LAN goatlite no longer ask aws-vault, and a failing assay row says what failed
+
+`goatbuilder assay` and `goatbuilder diff` on a goatlite without `lite.internet`, or on a
+project that declares `deploy.cloud: none`, failed `deploy-ledgers-match-main` whenever
+`aws-vault` was installed on the laptop: their Ansible calls went through
+`ops/scripts/with-aws`, which picks aws-vault when `GOAT_AWS_MODE` is unset. Every Ansible
+call goatbuilder makes for such a checkout now sets `GOAT_AWS_MODE=none`, as the standup's
+plays already did; a `GOAT_AWS_MODE` you set yourself is kept. A failing `goat-cli`
+acceptance row now shows the verb's first `FAIL` line, and the assay prints a FAIL or WARN
+row's text whole instead of cutting it at 90 characters (#2668).
+
+#### Fixed: a CA stage's admission leaves our core router running until phase 12's joint restart
+
+When `goatbuilder federate deploy` runs phase 10 on through phase 12 as one driver, admission places
+the core's new leaf and configuration and owes the router's restart (`goat_zenoh_restart_owed`, the
+mark in `/var/lib/goat/restart-owed`) instead of recreating it; phase 12's joint restart restarts the
+core with the edge and the republisher, and the check that the router runs again moves after it
+(GB-196). A run that stops at phase 12 keeps "placed, restart owed to phase 12" in its journal, and
+the next run's phase 12 finishes it. (#2558)
+
+#### Fixed: phase 12 restarts the edge only for a mounted file whose bytes the running edge does not hold
+
+`goat-zenoh-edge` restarted the edge whenever a mounted file was newer than the container's start. It
+now compares each newer file's bytes with the file the running container holds at the same path, and
+restarts only for one that differs, naming it; a file written again with the same bytes restarts
+nothing. (#2684)
+
+#### Fixed: a relay serves its renewed certificate
+
+`relay-server.yml` installs a certbot deploy hook, `/etc/letsencrypt/renewal-hooks/deploy/netbird-relay-restart.sh`,
+that restarts `netbird-relay` after each renewal, so the relay no longer serves its old certificate until
+it expires. The deploy runs the installed hook and fails unless the container restarted, and fails
+when the certificate served on `127.0.0.1:33073` is not `fullchain.pem`. (#2675)
+
+#### Added: spock-mesh-peering wires an admin-store database
+
+An entry of `spock_mesh_databases` may carry `repsets`, a list of `{name, tables}` (the `repset` key is
+the one-item form), with each table named `schema.table`, or `table` for one in `public`. The pass
+installs the spock extension in the database at this site and at each peer before its grants, and
+creates each named repset with its tables by their qualified names. `spock_mesh_goat_admin_database`
+is the admin stores' entry in `goat_admin`: one replication set for the portal's registry and one for
+the id console's two stores (ADR 1296). (#2659)
+
+#### Changed: goat_admin may carry spock when spock_mesh_databases names it
+
+The admin-store paths (the shared-database step, `registry-schema.sh shared-install`, and the
+provisioning checks of `goat-zenoh-portal-store` and `id-admin-console-store`) no longer refuse a
+`goat_admin` that carries the spock extension where `spock_mesh_databases` names it; one that carries
+it where nothing names it is still refused (GB-538). (#2660)
+
+#### Added: GB-622, goat_admin replicated while a site keeps the admin stores in their own databases
+
+`spock-mesh-peering` refuses, with GB-622, a goatnet whose `spock_mesh_databases` names `goat_admin`
+while this site or a peer it wires keeps the admin stores in their own databases
+(`admin_stores_shared_database` false or unset), naming the site. (#2671)
+
+#### Fixed: the relay TLS alerts fire when they should and name the right hook
+
+`RelayTlsExpiryUnobserved` uses `absent(...)`, so it fires when no relay certificate is observed; the
+expiry alerts fire at 25, 14 and 7 days, one tier per fault; and the critical alert's text names the
+hook each relay play installs instead of one a relay built by `relay-server.yml` did not have. Every
+relay rule has a promtool test. (#2688)
+
+#### Fixed: in a bilateral session, federate test gives phase 14 our own probe launcher
+
+In an acceptance session (`goatbuilder federate test --bilateral`, or
+`FED_ACCEPTANCE_SESSION`), phase 14 now starts with our own probe launcher,
+`FED_PROBE_LAUNCHER_OURS=ops/federation/standup/probe-identities.sh`, and the
+values it and `probe-launcher.sh` read, derived from the deployment: the
+agreement, our outward leaf and the partner's CA certificate in the working
+directory, our edge host (`hosts.edge`, else the edge group's inventory host)
+and its address, the partner's link address phase 9 rendered, our edge's
+`goat_zenoh_edge_image`, and our CA's issued-certificates record beside its
+state. Before, nothing set the launcher, so the partner's refusal rows stayed
+BLOCKED and the combined verdict stayed open. The partner's core's name is
+declared as `goat_federation_partner_core_cn` in the edge group's group_vars.
+A value that cannot be derived stops phase 14 before it starts, with GB-623
+naming it. `probe-launcher.sh` takes the image as `FED_PL_IMAGE`, so a pins
+file whose image carries `{{ ghcr_org }}` is no longer needed. A launcher or
+probe the operator gives is left as it is (#2673).
+
+#### Fixed: goat status at a joining site reads its portal row as N/A, not a failure
+
+A joining site runs no portal until the goatnet opens a write class, yet
+`goat --context <joiner-site> status` probed the portal its context names
+and exited 1 on `portal /api/health 404`. `ops/scripts/create-founder-identity.sh`
+now records in the context why the site runs no portal (`portal_absent`, the
+end-state model's gap, from the new `endstate.py not-running <site> portal`),
+and `goat status` reads that portal row as N/A with the reason. Run the
+script again for an existing joining-site context to add the line (#2682).
+
+#### Fixed: a tutorial joiner gets its NetBird client, resolves its founder's enrolment name, and passes phase 12's TBD_ gate
+
+A goatlite's render now declares `netbird_version` (0.75.1, the VM harness's pin) in the site's
+`vars.yml`, so a joiner that copies the founder's `vars.yml`, as tutorial 2 does, installs a NetBird
+client at phase 5. `join-node` refuses a core machine whose site declares no `netbird_version` at the
+run's first phase (GB-624), where phase 9 found no client (GB-332).
+
+On a LAN founder, `join-node`'s phase 9 writes the founder's enrolment name (`netbird.<zone>`), at the
+address the founder's zone file `ops/dns/<founder>/<zone>.hosts` gives it, into the joiner machine's
+`/etc/hosts` before the enrolment preflight, which found the name unreachable.
+
+Phase 12's `TBD_` gate reads values, not comments: the header of a scaffolded file ("Every TBD_ below
+is a decision this scaffold refused to guess"), which tutorial 2's joiner copies, no longer fails it. (#2679)
+
+#### Added: a joiner whose vars.yml replicates goat_admin seeds and wires it after its admin surfaces
+
+Where a joining site's `vars.yml` replicates `goat_admin` (`spock_mesh_databases` names it, ADR 1296),
+`join-node` leaves `goat_admin` out of the early Spock wiring (pass 3, the founder's and each peer's
+mirror, the joiner's own wiring), then, among the admin surfaces, runs the id console, the portal's
+store alone (`portal-deploy.yml -e portal_store_only=true`), `site-seed-admin-stores-from-peer.yml`
+(the founder's rows copied, data-only, into the node's empty tables) and the founder-side mirror. A
+checkout without the seed play is refused before any phase (GB-463). (#2665)
+
+#### Added: teardown --mode and --graph, on the stand-up's graph reversed
+
+`goatbuilder teardown` now walks the stand-up's graph with every edge
+reversed: a step comes down only after every step that needed it. It draws
+that graph before its first stop and in `--dry-run` (`--graph main|detailed`).
+`--mode sequential`, the default, keeps the reverse of the stand-up's order;
+`--mode max-speed` takes down side by side every stop that nothing still
+needs, such as phase 12's independent services, each with its own log. A stop
+that fails lets the others beside it finish, and no later stop starts (#2657).
+
+#### Changed: tutorials 0 and 2 and the federation page follow what a reader met
+
+Tutorial 0 names the Playwright install for a laptop Linux other than Ubuntu 24.04, and the
+federation page asks for a WireGuard peering's FIPS statement before the call (#2663). Tutorial 2 says
+how to take a newer release, lists the founder's site, and uses `sudo netbird status` (#2676), and
+makes the site contexts before `join-node`'s phase 15 (#2680).
+
+#### Fixed: tutorial 2 passes doctor and phase 0: sites: is not drift, a pins row without ca_id_var signs, a joiner does not take the founder's SPIRE identity
+
+Tutorial 2 has you declare the founder and the joiner under the environment's `sites:` in
+`ops/goatbuilder/goatbuilder.yaml`. `gen-config.py` never wrote that section, so `doctor` and
+`validate` refused the file as edited by hand (GB-613), and regenerating it dropped the sites.
+`gen-config.py` and goatbuilder's own comparison now carry each environment's `sites:` from the
+committed file as written; every section the sources generate is still compared value for value.
+
+A goatnet's row in `ops/pins/fleet-pins.yaml` written as tutorial 1 shows it names no `ca_id_var`,
+so its intent had no `ca_id` and `intent-sign` refused it. `goatbuilder pins` and
+`generate-pins.py` now read the CA id from `goat_ca_id` when the row names no key; a row that
+names one is read as before.
+
+A goatlite's rendered `spire.yml` set `fabric_health_identity_source: "spire"`. Tutorial 2 copies
+that file to a joiner, and because `spire.yml` is read after `fabric-health.yml` its value overrode
+the joiner's "static", so `join-node` phase 0 refused with GB-509 and named `fabric-health.yml`,
+which does not fix it. The renderer and the example site now set it in a `fabric-health.yml` of its
+own, and GB-509 names the file whose value wins. (#2672)
+
+### For someone contributing
+
+#### Changed: gate rows measured on main
+
+I1: the portal registry v27 and the id console's stores at onboarding v10 (#2681). J22: the vm-types
+run at 3ee1d8e6 (#2686). J29 and J31: goatrope measured at the CI tier, and J31's cells on Ubuntu
+24.04 (#2666, #2674). J30: scapegoat's VM runs at the CI tier (#2555). G3: classes 1 to 5 attested from
+main's partition-harness run 47869696945 (#2689).
+
+#### Added: the VM harness runs goatrope, takes scapegoat's family from VM_FAMILY, and can be born on goat_admin
+
+`ops/e2e/vm/types/goatrope.sh` is the goatrope target type's VM run (J29) (#2669);
+`ops/e2e/vm/types/scapegoat.sh` takes its family from `VM_FAMILY`, as the other types do (#2662); and
+with `--write-classes`, `ops/e2e/vm/founder.sh` stands up a goatnet born on `goat_admin` that
+replicates it (#2661).
+
+#### Changed: gate row A6 reads built
+
+Gate row A6 and the table of its section in
+`docs/design/goatbuilder-v1-gate.md`, "Command-line changes before step 6",
+read built, each change with the pull requests that built it: the running
+lines of steps that run at the same time (#2655), `teardown` on the run graph
+(#2657), and the site bundle's package mirror, binaries, item-by-item checks
+and optional signature (#2654, and the earlier pull requests the table names).
+The status lines of ADR 1277, ADR 1279 and `docs/design/site-bundle.md` say the
+same (#2658).
+
+### To be removed
+
+Nothing.
+
+## 0.18.1 — 2026-12-07
+
+### For someone deploying
+
+#### Added: a scapegoat machine joins SCAPEGOAT alone, a class never delegable (ADR 1300)
+
+`join-node --class scapegoat` now mints the machine's setup key with its account's
+`SCAPEGOAT` group alone, where before the run was refused at its first phase (GB-430).
+The class has the vendor gateway's shape (ADR 1300): its rules, which each deployment's
+intents carry, let it reach the core router's fabric port and the mesh nameserver, and
+let only `PLATFORM-ADMIN` reach it, on tcp 22. Only the scapegoat
+type may declare it. A site whose taxonomy lacks the group, or whose rule intents give
+`PLATFORM-ADMIN` no one-way SSH rule to it, refuses the run before the machine changes
+(GB-431). The public `zagros` taxonomy lists the class with no rules. (#2485)
+
+#### Fixed: the partner's SPIRE bundle refresh reaches our bundle endpoint
+
+The edge's inbound SPIRE forward (phase 13) sent the partner's bundle fetch to
+port 8443 on our core, the link's bundle port, where nothing listens: roles/spire
+publishes the bundle endpoint on `spire_federation_bundle_host_port` (8444). The
+fetch ended in EOF and phase 14's SPIRE rows failed. The forward now targets
+`peering_spire_server_bundle_port`, which defaults to
+`spire_federation_bundle_host_port`, and the core's host firewall rule
+`spire-bundle` admits that port (#2634).
+
+#### Fixed: join-node mirrors on every peer an island-mode joiner names, not only its founder
+
+In island mode (`inter_site_spock_topology: explicit`), a joining site's Spock wiring checks the
+reverse subscription on every peer its `inter_site_spock_peers` names. `goatbuilder join-node`
+phase 13 now runs the mirror (`spock-mesh-wire.yml` limited to the peer, with
+`inter_site_spock_peers` set to the joiner) on each of those peers after the founder's, before
+the joiner's second Spock wiring; it ran on the founder only, so that wiring stopped at the
+first other peer. A joiner with no explicit topology runs what it did before (#2547).
+
+#### Fixed: phase 14 starts our round-trip responder on our core
+
+Nothing on a goatnet stood up with goatbuilder acknowledged the partner's
+round-trip nonce, so phase 14's round trip failed with no acknowledgement.
+Phase 14 now starts `responder.py` on our core for the partner, over the same
+ssh it runs the round trip over, and leaves it running for the partner's own
+phase 14; a later run keeps it, or replaces it when `responder.py` changed. Set
+`FED_ACCEPTANCE_RESPONDER=0` to start your own instead (#2635).
+
+#### Changed: goatbuilder release --dry-run prints each command the real run starts
+
+The dry run of `goatbuilder release` lists, under its table, every command the real
+run starts, whole and in order: the worktree, tag and push, `pr-land.sh`, the intent
+signing, `assemble.sh`, `door-open.sh` and the acceptance run. A step goatbuilder does
+in its own process is printed as the `goatbuilder -C <tree> promote …` or `pins` line
+that does the same step, marked `#`. Worktree, branch and body-file names and the image
+digest are known only when a real run starts, and the page says so (#2629).
+
+#### Added: phase 13 installs scapegoat on a scapegoat machine, where the goatnet opts in
+
+The public pins carry an opt-in row `scapegoat` at scapegoat-v0.1.0, whose SHA256SUMS
+is keyless-signed by scapegoat's release workflow. A goatnet that lists it under
+`opt_in:` gets it on its scapegoat machines' groups, and join-node phase 13 runs
+`ops/ansible/scapegoat-deploy.yml` there: it writes the machine's host_vars
+`scapegoat_toml` to `/etc/scapegoat/scapegoat.toml` and runs the verified archive's own
+`deploy/install.sh`. A second run with nothing changed restarts nothing; a changed
+`scapegoat_toml` restarts the service. A machine with no `scapegoat_toml` is refused
+before anything is installed (GB-604). (#2449)
+
+#### Fixed: a joining site gets its identity admin console; the hub writes its client id-console-<site_id>
+
+`id-admin-console-deploy.yml` wrote the console's Hydra client itself, a write only the
+hub may make, so at a joining site it stopped with GB-562. When the joining site runs
+id-admin-console, `join-node` now checks the hub in phase 3, has the hub write the client
+`id-console-<site_id>` in phase 13 just before the console play, and runs that play with
+`id_admin_console_oidc_client_at_hub=true`. A goatnet with no hub play or no
+`goatnet_hub_site` is refused before any phase with GB-513 (#2643).
+
+#### Fixed: a joining site's obs machine passes phase 15 when Grafana runs on it
+
+At a site with an obs machine of its own, phase 15 of that machine's `join-node` failed the
+acceptance row `fenced-surface-oidc-client-exists`: the end-state model expected Grafana's
+sign-in client of the site's issuer, and Grafana on an obs machine signs in only at the
+operator IdP, when `operator_idp_enabled` is on. The model no longer expects that client there
+(#2648).
+
+#### Fixed: serde_json 1.0.157, past RUSTSEC-2026-0649 and RUSTSEC-2026-0650
+
+goatbuilder and the other Rust components build with serde_json 1.0.157. Before it,
+parsing a JSON value from untrusted input could overflow the stack (RUSTSEC-2026-0650),
+and deserializing a `RawValue` from a map skipped JSON validation (RUSTSEC-2026-0649).
+Every lockfile the cargo-audit workflow scans moves to 1.0.157: the root, `crates`,
+`ops/grant-crypto/sdk`, `ops/grant-crypto/keyd`, `ops/federation/republisher` and
+`ops/provenance`.
+
+#### Fixed: standup refuses a founder whose goat_ca_id names a different CA from its cert manifest
+
+A founder site's CA id is one value: `mint-site-certs.sh` makes the CA the site's cert manifest
+names (`ca.ca_id` in `ops/enrollment/manifests/<site>-certs.yaml`), and phase 12 signs the portal's
+certificate under `goat_ca_id` in the site's group_vars. When the two differ, `goatbuilder standup`,
+its dry run included, now stops before phase 1 and names both files and both values (GB-617), where
+before the run went on to fail at phase 12. Tutorial 1 item 6 says to set both to the same id. (#2650)
+
+#### Added: goatbuilder bundle --sign, and a run names who signed its bundle
+
+`goatbuilder bundle --sign` signs the bundle's `manifest.json` keylessly with
+cosign, as you, and writes `manifest.json.sigstore.json` beside it, so whoever
+receives the bundle can see who built it. The signature is optional: a run
+checks each item against its own checkout and does not need it. `standup
+--bundle` and `join-node --bundle` name the signer of a signature that
+verifies, refuse a bundle whose signature does not verify before phase 1
+(GB-621), and say a bundle with no signature is unsigned. A signing that fails
+leaves the bundle complete and unsigned (GB-620) (#2654).
+
+#### Fixed: an inline network tap's deploy no longer fails on a correct machine
+
+Network taps now run goatrope 0.4.2. On 0.4.1, an inline tap's `goatrope deploy` could check the
+machine before the recorder had brought the bridge up, read the bridge down and its ports not
+forwarding, and fail phase 13. 0.4.2 waits, up to 30 seconds, for the bridge to be up and every
+port to forward before it checks (#2646).
+
+#### Added: a running line for each step that runs at the same time as others
+
+The observability legs, the image pull, phase 12's waves and the relay renewal
+proof each print their own running line while they run, named by the step and
+showing the task its log last named. On a terminal the running steps are one
+block, one line each in the order they started, redrawn in place; in a pipe or
+a log each prints its own `running` line every 30 seconds; with `--progress
+json` each is a `step-running` event whose `node` names the step (#2655).
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
+## 0.18.0 — 2026-12-07
+
+0.18.0 carries 0.17.0, which was withdrawn before its tag: this section is everything merged since 0.16.0.
+
+### For someone deploying
+
+#### Changed: a checkout script that fails during bundle is GB-587, which names the Python packages it needs
+
+`goatbuilder bundle` and the offline check of `standup --bundle` read what the site
+needs from the checkout's own scripts. When one of them fails or prints no list, the
+refusal is now GB-587, with the script's own error. `goatbuilder explain GB-587` names
+the Python packages the scripts import: pyyaml, and jinja2, which ansible-core brings.
+These failures used to carry GB-244, which is about a configuration file that cannot be
+read.
+
+#### Fixed: a joining site of a goatnet whose founder serves its zone with LAN DNS runs join-node without GB-280
+
+A goatlite on one LAN serves its zone with LAN DNS and has no mesh zone, so a joining
+site's mesh DNS step stopped `join-node` with GB-280. Every machine on such a goatnet,
+your laptop included, resolves the zone through the founder's LAN DNS, so the joining
+site's names now go into the founder's `ops/dns/<founder site_id>/<zone>.hosts` too:
+`join-node` refuses a founder's file that lacks a name the joining site serves, listing
+each line to add (GB-615), and phase 13 runs the founder's LAN DNS again so it serves
+them. Tutorial 2 says so where it writes the joining site's names.
+
+#### Changed: a joining site's pass 3 runs only the after-ory plays
+
+`goatbuilder standup` phase 6 and `goatbuilder join-node` phase 13 run a joiner's pass 3
+with `--skip-tags stack`, as a founder's phase 6 does. The `stack` plays only repeated
+pass 1, so each joiner run is about ten minutes shorter. `ops/scripts/goat-standup.sh`
+makes the same change (#2492).
+
+#### Fixed: a joining site's standup uses its founder's relays and names what it changes
+
+At a joining site, `goatbuilder standup` phase 5 generates and connects through the
+founder's relay inventory, phase 7 takes the certificate token from the site's own
+group_vars and plans no relay tier, and phase 14 skips the goatnet's relay-health box.
+In island mode phase 6 mirrors each peer in `inter_site_spock_peers`. A founder's phase 11
+prints the `/etc/hosts` line for its dashboard hosts (#2474).
+
+#### Fixed: the mesh DNS nameserver group the hub writes for a joining site names the joining site in its description
+
+The hub writes a joining site's `<site>-mesh-dns` group (`join-node` phase 13, `standup` phase 12) and passes the joining site as `mesh_dns_group_site`, so the group's description names the site whose CoreDNS replicas it lists.
+
+#### Added: the scapegoat target type (join-node --class scapegoat)
+
+`ops/goatbuilder/targets/scapegoat.yaml` is a new target type: a small computer or
+host-class machine that plays the C2 side of a sensor's link, for a sensor that sends
+nothing until it is spoken to first. Its root is encrypted. Phase 13 names the release
+component `scapegoat`; where the pins have no pin of it, phase 13 is a declared skip
+that names the missing pin, and the machine speaks to no sensor. The type declares no
+NetBird group yet, so `join-node --class scapegoat` refuses a run that reaches
+enrolment at its first phase (GB-430). (#2464)
+
+#### Changed: an intent hashes only its own goatnet's pin rows; sign each goatnet's intent once
+
+Each goatnet's intent recorded the hash of the whole of
+`ops/pins/fleet-pins.yaml` (and of `ops/pins/lite-pins.yaml` for a lite
+goatnet), so changing one goatnet's row, such as adding a joining site to its
+`members:`, made every goatnet's intent stale and needed every CA holder to
+sign again. An intent now records the hash of its own goatnet's part of each
+table: its `goatnets:` row, every component definition, and the deviations for
+the goatnet or its members. Another goatnet's rows no longer move it; a change
+to a component definition still moves every intent.
+
+Once, after taking this release, every committed intent's `sources` changes,
+so regenerate and sign each goatnet's intent:
+
+1. Regenerate the pins and intents: `goatbuilder pins` (or
+   `python3 ops/pins/generate-pins.py`).
+2. For each goatnet, its CA holder signs its intent:
+   `go run ./ops/enrollment/cmd/intent-sign --intent ops/consistency/intent/<goatnet>/intent.json --root-key <ca-state-dir>/ca.key.age --age-identity ~/.config/age/keys.txt`
+3. Commit the intents and their `.sig` files; `goatbuilder pins --check` passes.
+
+Also new: `goatbuilder validate` and `goatbuilder doctor` refuse an
+`ops/goatbuilder/goatbuilder.yaml` that differs from what
+`ops/goatbuilder/gen-config.py` generates from its sources (GB-613), one row
+per difference. Put the change in its source (a site goes into the goatnet's
+`members:` in the pins), then run `python3 ops/goatbuilder/gen-config.py` (#2500).
+
+#### Added: goatbuilder bundle --ubuntu 26.04 and --ubuntu 22.04
+
+`goatbuilder bundle --ubuntu` resolves a site's packages in the release's official
+container. The containers are pinned by the digest of their multi-arch index in
+`ops/goatbuilder/bundle-ubuntu.yaml`. That file named only 24.04, so a bundle for
+the 26.04 or 22.04 machines the platform families declare was refused with GB-539.
+It now names 26.04 (resolute) and 22.04 (jammy) as well. A test holds the file to
+every release a family's model runs, except a release a model marks not supported.
+
+#### Fixed: a CA gap rotation resumes with its own --next-ca file
+
+`goatbuilder federate rotate <partner> ca gap --next-ca <pem>` (with or without
+`--compromised`) run again with the same file, to carry on after the partner
+confirms, refused with GB-318 "--next-ca is our current CA": its first run had
+already made that CA our current one. The same gap now resumes, keeping its
+record; a gap that is not under way is still refused our current CA, and the CA
+it replaced stays retired.
+
+#### Added: goatbuilder federate rotate <partner> ca switch --and-retire switches and retires our CA in one run
+
+On a package v2 peering whose CA rotation is announced,
+`goatbuilder federate rotate <partner> ca switch --and-retire` re-issues our leaves
+under the next CA and drops the old CA in the same run, so each of our nodes
+restarts once instead of twice. Our package and the agreement name the next CA
+alone; the partner confirms them as for retire, and applies the new agreement
+after our phase 14 passes. Once phase 14 has passed,
+`goatbuilder federate rotate <partner> ca retire` reads the leaves back from the
+running containers and, when each is issued by the next CA, records the rotation
+retired without running any phase. `switch` then `retire` still work as before.
+
+#### Added: doctor checks ansible's collections and what an AWS SSM connection needs
+
+`goatbuilder doctor` has an `ansible:collections` row: it compares the collections the
+`ansible-galaxy` beside `ansible-playbook` lists with `ops/ansible/requirements.yml` and
+prints the install line with that path. New rows check boto3, botocore (named in
+`ops/ansible/requirements.txt`) and `session-manager-plugin`. An unset environment
+variable's fix now says to export it or run under `ops/scripts/with-secrets` (#2470).
+
+#### Changed: doctor's AWS Systems Manager refusals are GB-616, which names what to install
+
+When a run connects through AWS Systems Manager and `goatbuilder doctor` refuses
+`python:aws-ssm` (boto3 or botocore missing from the Python ansible-playbook runs on) or
+`tool:session-manager-plugin`, the row now carries GB-616. `goatbuilder explain GB-616`
+names both installs: `<that Python> -m pip install -r ops/ansible/requirements.txt`, and
+the AWS Session Manager plugin (#2626).
+
+#### Fixed: doctor --credentials names phase 3 for a joining site's own secrets
+
+At a site whose group_vars say `goatnet_founder: false`, `goatbuilder doctor --credentials`
+skips the `<SITE>_*` secrets that phase 3 (`join-site-secrets.py`) writes and names that
+phase, until this machine's record shows phase 3 done for the site. After that a missing
+value fails the row. A founder's secrets fail as before (#2505).
+
+#### Fixed: doctor --site judges the secrets rows on that site's own group
+
+With `--site`, `goatbuilder doctor` judges the environment that holds the site on that
+site's group only. A component the site declares absent in the pins, or turns off in its
+group_vars, reads "not checked, as declared" even when another site of the goatnet runs
+it. Without `--site`, every group still counts (#2468).
+
+#### Fixed: doctor's AWS SSM rows cover an internet site before its relay inventory exists
+
+`goatbuilder doctor` checks boto3, botocore and the Session Manager plugin for a site
+standup treats as an internet site, before phase 5 writes its relay inventory. An
+environment or site whose transport is `ssm` needs only `tool:session-manager-plugin`;
+`python:aws-ssm` appears only when ansible connects over `aws_ssm`. `--env` and `--site`
+limit which environments and sites these rows judge (#2534).
+
+#### Fixed: federation phase 10 admits a goatlite founder that has a joining site
+
+Federation phase 10's admission runs the core router's `zenoh-admit` dry run. When the
+core's inventory is `inventory/doors-groupvars.ini`, every ansible call the admission
+makes now reads `-i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini`, as
+join-node's door plays do. A founder whose group_vars name the joining site's router by
+`hostvars` no longer stops with GB-195. Any other inventory is read alone (#2540).
+
+#### Added: the goatrope target type, a network tap that decodes and sends
+
+`ops/goatbuilder/targets/goatrope.yaml` adds a network tap that also runs goatrope's
+decode-and-send role, sending over the machine's management interface, never a tap port.
+The type `declares: [tap, decode-and-send]`. `join-node`, `reseed`, `standup` and
+`doctor --target` print the machine's roles from `goatrope_extra_toml` and refuse a bad
+declaration before any phase with GB-605. Phase 13 runs `network-tap-machine.yml`, then
+goatrope at its pin (#2453, #2473).
+
+#### Fixed: grow takes repo and components from a goatlite checkout's sources
+
+`goatbuilder grow` accepts a four-fact `goatlite.yaml`. When the checkout has no
+`ops/goatbuilder/goatbuilder.yaml`, `repo` comes from `ops/goatbuilder/project.yml` and
+`components` from `ops/pins/fleet-pins.yaml`, as `gen-config.py` builds them. GB-306 names
+a checkout that has neither file (#2498).
+
+#### Fixed: join-node logs in as the node's ansible_user and checks PyYAML before phase 1
+
+The steps of `goatbuilder join-node` that reach a node over SSH directly now use the
+node's `ansible_user`, read as the plays read it, falling back to `deploy.ssh_user`.
+GB-251 refuses only when neither is declared, and the run record names the source. A run
+whose `python3` cannot import yaml is refused before any phase with GB-610, naming an
+interpreter that can. The probe runs `python3 -I` (#2495, #2512).
+
+#### Fixed: join-node asks for --address only when a phase in range reaches the LAN address
+
+`goatbuilder join-node` refused every real run without `--address` with GB-242. It now
+refuses only when a phase in the run's range reaches the node at its LAN address: phases
+1 to 11, and phase 14 with `--via door`. The refusal names that phase. A resume over the
+mesh such as `--from 12` or `--from 13` needs no `--address` (#2591).
+
+#### Fixed: join-node phase 0 runs at a goatlite founder before phase 3 and phase 13 have made what it read
+
+`join-node`'s phase 0 no longer refuses a joining site of a goatlite founder for two
+things the run itself makes later. A database with no Spock extension, or with no Spock
+node yet, at the founder of a first join, one that lists no other Spock peer, is no longer
+an unread one (GB-506): a goatlite founder has no Spock node until phase 13 makes it. At
+any other peer, a database with no Spock node is refused. A joining site's own `<SITE>_REPLICATOR_PASS`
+is shared with the founder, and phase 3 (`join-site-secrets.py`) writes it, so phase 0
+takes the founder's in its place (GB-501). Tutorial 2 runs `join-node` under
+`ops/scripts/with-secrets` and lists the joining site's `spire.yml`, its SPIRE federation
+with the founder and `grant_keyd_standby: true`. `goatbuilder doctor` says which checkout
+a goatbuilder built from source runs from (F-586), and GB-582 and GB-584 name tutorial 2's
+items by title (#2595).
+
+#### Added: join-node phase 0 warns which Spock peers of a joining core do not answer
+
+For a joining core, `goatbuilder join-node` phase 0 runs `ops/ansible/spock-peers-answer.yml`
+after the readiness gate. It pings each peer the forward-origins check will read and
+prints `warning: <text>` for each one that does not answer; the run goes on. A step's
+`goatbuilder-warning:` line now shows at the normal output level, and an owed line from a
+step started in the background reaches the run record (#2553).
+
+#### Fixed: join-node refuses a placeholder line in mgmt-hosts-mesh.ini before any play reaches the node
+
+A `join-node --via mesh` run that includes a phase from 5 to 10 now stops at its first
+phase with GB-606 when `inventory/mgmt-hosts-mesh.ini` declares the node with its
+placeholder (`TBD_<SITE>_MESH_IP_A`). That line would make the node unreachable in phase 5.
+GB-606 names the line to delete; phase 10 writes it with the enrolled address (#2467).
+
+#### Fixed: join-node refuses a read-only joining site that would take the founder's dashboard audience (GB-476)
+
+A joining site's `vars.yml` copied from the founder's builds `auth_audience` from
+`netbird_dashboard_oidc_client_id`. Without a client id of the site's own, the audience
+is the founder's, and the hub refuses to write the site's read-only dashboard client.
+`join-node` now refuses that plan before any phase with GB-476 and names the line to add
+to the site's group_vars: `netbird_dashboard_oidc_client_id: "netbird-dashboard-<site_id>"`.
+Tutorial 2 adds the line when it copies the founder's `vars.yml`, and the hub play's own
+refusal names it too (#2434).
+
+#### Fixed: the onboard runner's env file names the NetBird token when onboard_runner_netbird_token_env is empty
+
+The onboard runner reads its NetBird API token from the variable its env file names
+with `onboard_runner_netbird_token_env`. When that was empty, the line had no name and
+set no variable, so the runner had no token. An empty value now names the token by the
+founder-first rule: `<FOUNDER>_NB_API_TOKEN` at a joining site, the site's own
+`<SITE>_NB_API_TOKEN` elsewhere (#2417).
+
+#### Changed: phase 12 restarts the edge router and the republisher together
+
+When a federation stage changes the files of both the edge router and the republisher, phase 12
+used to restart the edge at the end of its play and the republisher about 15 s later, at the end
+of its own: two gaps in the flow. With one driver, both plays now record the restart they owe,
+and the republisher's run ends by restarting both in one task, on the edge and core hosts at
+once. A run that fails before that keeps the restart owed for the next run. With two drivers,
+each half restarts its own stack as before.
+
+#### Fixed: phase 13 judges the site it stood up
+
+`goatbuilder diff` takes `--group <member>` to compare one member group. Phase 13's
+`deploy-ledgers-match-main` row runs `diff --env <goatnet> --group <site group>`; the
+goatnet-wide comparison is the new `deploy-ledgers-match-main-goatnet` row, at warn.
+`breakglass-node-is-on-the-mesh` reads SKIPPED for a break-glass node declared and not
+yet built (#2455).
+
+#### Fixed: the vendor gateway's picogrid-ecn pin is 0.1.1, which installs on Ubuntu 24.04 and 26.04
+
+The picogrid-ecn pin moves to `picogrid-ecn-v0.1.1`. Its archive carries `lib/<X.Y>` for
+Python 3.12 and 3.14, and its install.sh picks the one the machine runs. Phase 13 of
+`join-node --class vendor-gateway` now installs it on Ubuntu 26.04 (#2529).
+
+#### Fixed: phase 3 refuses an audit-subscriber V2 pin a site has not cut over to (GB-612)
+
+The audit-subscriber row in `ops/pins/fleet-pins.yaml` declares `cutover: v2` or
+`cutover: none`; a deviation may declare its own. Phase 3 of `join-node` and `standup`
+now stops with GB-612, before the node changes, when the site's pin says `v2` and its
+group_vars do not set `audit_subscriber_v2_enabled: true`, or the reverse. GB-612 names
+the lines to add (#2482).
+
+#### Fixed: a Spock peer that does not answer is named as owed, not a failed run
+
+The forward-origins check (`spock-forward-origins-check`) reads the peers that answer
+and prints a `goatbuilder-owed:` line for each that does not, naming
+`spock-mesh-wire.yml --limit <this host>` to read it later. The run goes on. The run's end
+prints each line as `owed (phase <id>): <text>`, `run.json` keeps them as `owed[]`, and
+`goatbuilder show` lists them (#2501).
+
+#### Changed: standup refuses a joining site (GB-611); join-node builds its first machine and every later one
+
+A site whose group_vars say `goatnet_founder: false` joins a goatnet that already has
+a founder. `goatbuilder join-node <env> --site <site> --node <first core> --class core`
+builds its first machine, phases 1 to 15, and every later one. `goatbuilder standup`
+and `ops/scripts/goat-standup.sh` now stop before phase 1 for such a site with GB-611
+and print that command. Tutorial 2 runs `join-node` on hardware.
+
+#### Added: goatbuilder bundle reads a host-wide image cache before any registry (GOATBUILDER_IMAGE_CACHE)
+
+Set `GOATBUILDER_IMAGE_CACHE` to a directory, an OCI image layout, and `goatbuilder bundle`
+copies each pinned image whose digest the cache already holds from it, with no request
+to the registry. A request by digest still counts against a registry's pull limit, such
+as Docker Hub's. Only the images the cache lacks are pulled, and they are added to it
+for the next bundle on the host. A cached file is used only when its bytes have the
+digest that names it. Unset, every image is pulled as before (#2377).
+
+#### Fixed: join-node writes a joining site's mesh DNS nameserver group at the goatnet's hub
+
+On a goatnet that names its hub (`goatnet_hub_site`), only the hub creates a NetBird
+nameserver group (GB-560), and `join-node` phase 13 stopped there for every joining site.
+The node's run now deploys the zone's replica and writes no NetBird object; the site's
+group `<site>-mesh-dns`, its replica first and the founder's second, is then written by
+`goat-coredns.yml`'s NetBird part run on the hub's group, through the hub's management.
+A goatnet that names no hub keeps the single step at the node (#2372).
+
+#### Fixed: `join-node` leaves a joining site's portal as a gap until its registry replicates
+
+A portal away from the hub starts only once the hub's slot ranges reach its registry, and the registry replicates only at ADR 1165 step 6. The end-state model now keeps a joining site's portal as a gap that waits on replication of the portal registry (gate row I4), so `join-node` no longer deploys a portal that could not start, even with a write class open (#2370).
+
+#### Fixed: `join-node` refuses a joining site whose data router dials no router
+
+A joining site starts from a copy of its founder's group_vars, which declare no `goat_zenoh_connect_endpoints`, so its router only listened and samples never crossed between the sites. `goatbuilder join-node` phase 0 now refuses a joining site with an empty `goat_zenoh_connect_endpoints` (GB-602), naming both routers' mesh addresses by reference (`tls/{{ hostvars['<host>'].mesh_ip_a }}:7447`) and the founder's router redeploy. Tutorial 2 declares the link at both sites the same way (#2376), and its founder router redeploy runs under `ops/scripts/with-secrets`, which the play needs to read `zenoh_slot_pool_salt` (#2381).
+
+#### Fixed: the config preflight refuses a site with no `netbird_acl_taxonomy:` stanza, and the example site keeps its secret bindings
+
+`standup`'s config preflight refuses a site whose NetBird ACL taxonomy is not under `netbird_acl_taxonomy:`, checking the founder's stanza for a joining site, as phase 1's gate does; before, a stanza under the wrong key passed the preflight and failed phase 1 (GB-331). A site scaffolded from the example keeps each secret that is a binding to an environment variable under the new site's prefix, instead of marking it `TBD_`, and the example's `mgmt-hosts.ini` and ACL taxonomy files carry the section and key the preflight asks for (#2308).
+
+#### Fixed: `join-node` installs the acceptance probe identity and goat before phase 15
+
+When a joining site declares `assay_probe_enabled`, phase 15's goat rows run `goat` on the site's first management machine. `join-node` now runs `ops/scripts/create-assay-probe-identity.sh <site> --from-config` in phase 14, the same command `standup` runs in phase 12, so that machine has the probe identity and `goat` before the acceptance gate. A site that does not declare the probe skips the step (#2375).
+
+#### Fixed: `diff`, `deploy` and the other transport verbs reach a typed group's machines
+
+A network-jump machine is listed only in its target type's inventory (`inventory/<site>-network-jump.ini`), which the transport did not load, so `goatbuilder diff` reported the group unreachable. The transport now also loads each member group's typed inventory when the checkout has it, the breakglass type's included. Every caller gains it: `diff`, `status`, `deploy`, `rollback`, `play-rollback`, `release deploy` and doctor's reach (#2314).
+
+#### Fixed: a joining site's NetBird token readers use its founder's token
+
+A joining site has no NetBird API token of its own. The onboard runner, the service-identity gate, `goat-zenoh-portal`'s token variable and `mesh-health`'s registry token now name `<FOUNDER>_NB_API_TOKEN` at a joining site and the site's own token elsewhere, so `join-node` phase 3 no longer requires a `<SITE>_NB_API_TOKEN` that no joining site has (GB-480). The secrets scan that `join-node` and `goatbuilder doctor` run resolves the founder-first name (#2393).
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
+## 0.16.0 — 2026-12-05
+
+### For someone deploying
+
+#### Added: bundle --ubuntu carries Docker's packages from Docker's apt source, and a run installs them offline
+
+`goatbuilder bundle --ubuntu` now mirrors the packages a site's roles install from apt
+sources other than Ubuntu's archive, such as docker-ce and containerd.io from Docker's.
+Each source is declared in `ops/goatbuilder/apt-sources.yaml`. Its signing key is checked
+against the sha256 its role pins, and the bundle's manifest names it under `apt_sources`.
+A run with `--bundle` lists such a source only with that key, and refuses any other
+(GB-583) before the host is changed. Offline, `docker-engine` installs Docker from the
+bundle.
+
+The package set is now the site's: a role's packages that the site switches off are
+not in it. Tailscale is carried only for a site that sets `breakglass_tailscale_installed`.
+
+#### Fixed: a goatlite's bundle built before its first run carries only the downloads that run declares
+
+`goatbuilder bundle` lists a goatlite's downloads from the values the goatlite render
+writes in standup's phase 1, even when the render has not run yet. A bundle built first,
+as the zero-SaaS lab and an offline install do, no longer carries the goat-docs and
+goat-get downloads a goatlite turns off. A run with `--bundle` refused those with GB-570.
+Each dest is rendered with the site's values, such as `site_id`.
+
+#### Fixed: a joining site's leaves are signed by its founder's CA, and no CA is minted for it
+
+A joining site's certificate manifest must name its founder's CA, whose root the plays
+read at `ops/enrollment/ca/<founder>/root-cert.pem`. `mint-site-certs.sh` refuses one that
+names another (GB-588), and never mints a CA for a joiner, even with `--mint-ca-if-missing`:
+a CA of the joiner's own would sign leaves the founder does not trust. A goatlite joiner's
+phase 4 does not pass that flag. Tutorial 2 has a step that writes the joiner's manifest.
+
+#### Fixed: a joining site's standup takes the founder's NetBird token
+
+A joining site's standup no longer asks for a first login on its own dashboard and a
+new NetBird token at phase 11. NetBird's users and tokens replicate from the founder,
+so a joining site takes the founder's bootstrap token, `<FOUNDER>_NB_API_TOKEN`. When
+that token is available, phase 11 has nothing to do. When it is not, the run stops at
+phase 11 and names it. Each phase of the joining site's run reads the founder's value
+under the site's own name, `<SITE>_NB_API_TOKEN`, in that phase's environment only;
+nothing is stored under the joining site's name. `goatbuilder standup` and
+`goat-standup.sh` plan it the same way, on either profile.
+
+#### Added: standup --bundle puts the bundle's downloads where the roles look for them
+
+A run with `--bundle` copies each download the bundle holds (`bin/<hex>`, an item of
+kind `binary` in its manifest) to the path the role that needs it downloads to, before the first
+package. It copies only the downloads this checkout declares, with the same path,
+checksum and file name; a bundle naming any other file is refused before anything is copied (GB-570,
+GB-571). The roles check the same checksum and fetch nothing that is already in place.
+The goat-get and goat-docs downloads no longer force a fresh download when the file
+in place has the declared checksum.
+
+#### Fixed: a bundle entry whose destination is a directory takes only the declared download's file name
+
+A bundle entry whose destination ends in `/` now places the file under the last segment of the declared download's URL. A different name, or a name holding `/` or `..`, is refused with GB-571 before anything is placed. First shipped in 0.15.0.
+
+#### Fixed: `rotate <partner> ca announce` and `gap` read term_days from the declaration phase 3 reads
+
+On a peering whose `federation.toml` goatbuilder renders (`federation_toml: rendered`),
+`goatbuilder federate rotate <partner> ca announce` and `gap` measure `--next-ca` against the
+`term_days` of `ops/federation/<environment>/peerings/<partner>/federation.toml`, the
+declaration phase 3 offers the package from. They no longer look for a `federation.toml` in
+the goat context, which such a peering does not have. `FED_DECLARATION`, when set for the
+run, names the declaration for both. When the declaration cannot be read, the refusal names
+the path it read.
+
+#### Fixed: doctor skips the secrets of components the pins declare absent, and names phase 11's NetBird token
+
+`goatbuilder doctor --env <env> --credentials` skips the secrets of a component whose row in `ops/pins/fleet-pins.yaml` is `absent: true` for the site, or an opt-in not taken. A missing `<SITE>_NB_API_TOKEN` is named as created at standup phase 11, the first login, not as a failure before the first standup. A switch that aliases another variable is decided through it.
+
+#### Fixed: join-node compares the joiner's goatnet with its founder's, and refuses a pin table that does not parse
+
+A joining site listed in a different goatnet from its founder's is refused (GB-582), and so is a pin table that is in the checkout but is not valid YAML; before, both passed the membership check.
+
+#### Changed: a network-jump machine needs its SPIRE trust domain before any phase, and its group carries only its own pins
+
+A network-jump machine's phase 13 mints its SPIRE join token for `spire_trust_domain`, which the spire role derives from `site_id` and `site_dns_zone` read for the machine itself. Its group is not the site's group, so it takes neither from there. `join-node --class network-jump` now refuses a run that reaches phase 13 before any phase (GB-589), naming each one the machine does not resolve, unless it resolves `spire_trust_domain`. Before, phase 13 stopped at a task whose output is hidden. Declare them in `group_vars/<site>_network_jump_hosts/vars.yml`.
+
+A target type may list `carries:`, components whose pins its own phases read. network-jump carries `spire`, `spire-agent` and `herd-connector`, so `goatbuilder pins` writes only those three into its group's `pins.yml`, where before it wrote every image of the goatnet. Run `goatbuilder pins` and sign the goatnet's intent again.
+
+#### Fixed: join-node's portal and id console steps take the site's Postgres password
+
+At a joining site, `goatbuilder join-node` phase 13 runs the portal and id console plays with the site's `postgres_superuser_password`, so their stores provision their databases instead of stopping in the store's input check.
+
+#### Fixed: join-node refuses a joining site that is not a member of the goatnet, and each site publishes its own mesh health
+
+`goatbuilder join-node` refuses, before any phase, a joining site whose group is in no goatnet's `members` while its founder's is (GB-582); the message names the row to add to the pin table. Each site now publishes its mesh health under its own name, not one shared default.
+
+#### Changed: join-node refuses a network-jump machine whose group lacks the goatnet's SPIRE images
+
+A network-jump machine's SPIRE agent, installed in phase 13, reads the goatnet's `spire_server_image` and `spire_agent_image`. They reach the machine only through its group's `pins.yml`, which `goatbuilder pins` writes for a member group of the goatnet. `join-node --class network-jump` now refuses a machine without them before any phase (GB-414), naming the membership and the pins step. Before, phase 13 stopped with "'spire_server_image' is undefined".
+
+#### Added: `join-node` refuses a joining site's LAN zone that lacks the site's own sign-in name
+
+A joining site serves its own sign-in under `oauth2.<site_id>.<zone>`, and its
+dashboard and every fenced surface send logins there. When the site runs its LAN
+DNS, `join-node` now checks before any phase that
+`ops/dns/<site_id>/<zone>.hosts` resolves that name to the node's address, and
+otherwise stops with GB-584, naming the line to add. Tutorial 2 lists the site's
+own names as a step before the real run.
+
+The acceptance row `fenced-surface-oidc-client-exists` now reads the site's end
+state. A site where no running container names a client reads N/A only when the
+end state expects no client there; a client it expects and that is missing fails,
+naming it. MinIO's console client is expected only where the site turns MinIO's
+operator sign-in on (`minio_operator_idp_enabled`).
+
+#### Fixed: join-node refuses a pin table it cannot read
+
+Only a pin table that is not in the checkout is skipped. Any other read error, such as a file that is not UTF-8, is refused before any phase with GB-582, naming the table and the error.
+
+#### New: `rotate <partner> ca distrust` stops trusting a CA of the partner's at once
+
+When a CA of the partner's may be compromised, `goatbuilder federate rotate <partner> ca distrust
+--fingerprint <sha256>` stops trusting it now and never again, without waiting for the partner.
+The fingerprint must be one the agreement names for the partner; one of ours is refused. The run
+records the CA in the peering's CA rotation record, writes `theirs-ca.pem` without it, and the
+partner CA file an edge mounts when its group names `goat_zenoh_edge_partner_ca_path` (each old
+file kept beside it), and runs phases 11 to 14: the edge's partner CA file leaves it out, and
+the edge role refuses it there whether it installs its certificates or mounts them, so the edge
+accepts no certificate it issued. Phase 5 then refuses a package of
+theirs that still names it. A distrust that leaves no CA of the partner's trusted stops the data
+from the partner, and is refused unless the run passes `--data-from-partner-stops`.
+`rotate <partner> ca` lists the distrusted CAs and what the partner does next.
+
+#### Fixed: on macOS, `image rpi5 --step flash` leaves the card attached for `--step verify-image`
+
+On macOS the flash now ends by unmounting the card instead of ejecting it.
+`/dev/diskN` stays, so `goatbuilder image rpi5 --step verify-image --device
+/dev/diskN` reads the card straight after the flash, without it being taken out
+and put back. The card can still be removed safely. The read writes nothing to
+the card.
+
+#### Fixed: standup at a joining site takes the shared secrets from the founder
+
+`goatbuilder standup` at a site that declares `goatnet_founder: false` ran
+`newsite-secrets.sh` in phase 3, which mints new values for the names every site
+of a goatnet must share: NetBird's datastore key, the replicator's password, the
+Kratos cipher and Ory's network id among them. Phase 3 at a joining site now runs
+the step `join-node` runs there, `join-site-secrets.py <site> --founder <founder>`:
+the shared values are taken from the founder's and compared with them by digest,
+only the site's own are minted, and a value the joiner already holds is never
+overwritten (GB-353). A joining site that names no `join_founder_site` is refused
+before anything is planned (GB-250).
+
+#### Changed: network taps run goatrope 0.4.1, whose recorder takes each frame as it is captured
+
+The goatrope pin in `ops/pins/fleet-pins.yaml` moves to 0.4.1, verified against its signed `SHA256SUMS`. Its recorder takes each frame as it is captured, so a power cut on an inline tap no longer loses the frames of the last half second.
+
+### For someone contributing
+
+#### Added: standup has one place that names a joining site's founder
+
+`Site::joiner_founder()` returns the founder's site id on a joiner that names one, and `Site::founder_var(suffix)` the founder's name for a per-site variable (`ZAGROS_A_NB_API_TOKEN` on a joiner of `zagros-a`). Phase 3 and phase 11 of a joining site use them.
+
+### To be removed
+
+Nothing.
+
+## 0.15.0 — 2026-12-05
+
+### For someone deploying
+
+#### Fixed: a goatnet's CA can be created with the post-quantum key current age makes
+
+`age-keygen` 1.4 makes a post-quantum key (`age1pq1...`) by default. `ca-init` took
+only classic keys (`age1...`), so creating a goatnet's CA failed with that key, in
+`mint-site-certs.sh --mint-ca-if-missing`, `--mint-ca-only`, a goatlite's render and
+a goatlite's phase 4. `ca-init` now takes either kind. The CA key's recipients must
+all be the same kind: age cannot encrypt to a mix, and `ca-init` says so and names
+the `age-keygen` flag that makes the other kind.
+
+#### Fixed: `doctor --env` checks only what one environment's stand-up reads
+
+`goatbuilder doctor --env <env> --credentials` now skips the rows only a release
+reads (gh, a candidate's image digest, crane, the goat contexts), under every preset,
+with the reason in the row. A component whose flag in
+`ops/goatbuilder/endstate/catalog.yaml` is set false in the environment's group_vars
+has its secrets row skipped as declared. A plain `goatbuilder doctor`, the run before
+a release, still requires the release rows.
+
+#### Fixed: phase 1 asks for the portal's release-set decision
+
+A goatnet whose portal renders a release-set registry either declares its own sets
+(`portal_release_sets`) or takes the example registry on purpose
+(`portal_release_sets_use_example: true`). Phase 1 now refuses a site that does
+neither with GB-573 and names the three ways out, instead of the deploy stopping at
+phase 12. The phase-12 refusal now also reads as GB-573, no longer as X-ANSIBLE-003.
+
+#### Changed: rotate <partner> ca announce checks the CA key signs under our next CA
+
+Before anything is written, `goatbuilder federate rotate <partner> ca announce`
+checks that the CA key phase 8 reaches (`FED_CA_KEY`, or the opt-in age key) is
+the key of `--next-ca` and signs: `mint-peering-leaves.sh --check-signing-key`
+signs a throwaway request with it, verifies it, and keeps nothing. Otherwise
+announce is refused (GB-318) with what the check said. The switch reads the key
+by the same path, so while the rotation is announced that path reaches the next
+CA's key.
+
+#### Added: rotate <partner> ca announce announces our next CA without a gap
+
+On a package v2 peering, `goatbuilder federate rotate <partner> ca announce
+--next-ca <pem>` starts a planned rotation of our CA (ADR 1242). It records the
+rotation first, beside our CA state, with a copy of the next CA's certificate,
+then runs phases 3 to 14: our package announces the next CA
+(`identity.ca_fingerprint_next`), the directory step uploads both certificates,
+and phase 8 places both in `our-ca.pem`. Our leaves do not change, so data keeps
+flowing. Every later run of the peering keeps announcing until the rotation
+moves on. No CA key is written. Running the same announce again resumes
+it; another next CA while one is under way is refused (GB-318).
+
+#### Changed: of our CA rotation's stages, only distrust is still refused
+
+`goatbuilder federate rotate <partner> ca announce`, `switch` (with `--back`),
+`retire` and `gap` now run once their preconditions hold. `rotate <partner> ca
+distrust` is refused with GB-189: its run is not built, and nothing is written
+or run.
+
+#### Added: rotate <partner> ca <stage> --dry-run prints the stage's plan
+
+`goatbuilder federate rotate <partner> ca <stage> --dry-run`, and the same
+command under `--mock`, checks the stage's preconditions and prints what the
+stage would do: the record it would write, the files it would place and the
+phases it would run. It reads nothing from a host, checks no CA key and writes
+nothing; the CA rotation record and the working folder are unchanged.
+
+#### Changed: rotate <partner> ca announce and gap need a next CA that outlives the agreement
+
+`--next-ca` must stay valid for the longer of the rest of the agreement's term
+(to the end of the day its `expires` names) and the term the next agreement is
+offered for (`term_days` in the declaration, `federation.toml`), plus a leaf's
+lifetime (`FED_LEAF_DAYS`). A shorter one, an agreement on disk whose term
+cannot be read, or a declaration whose `term_days` cannot be read, is refused
+(GB-318) before anything is written.
+
+#### Changed: rotate <partner> ca retire and gap wait until the goat profile derives the new CA
+
+Our package carries the CA the goat profile derives, so `goatbuilder federate
+rotate <partner> ca retire` and `rotate <partner> ca gap` are refused (GB-318)
+until the profile's root bundle and certificate derive the CA the stage moves
+to: rotate the site's CA first. The refusal names the CA the profile derives
+now, or why none could be derived.
+
+#### Added: rotate <partner> ca retire and gap run
+
+`goatbuilder federate rotate <partner> ca retire`, once every leaf our hosts
+present is read back under our next CA, records the rotation as retired (the
+next CA now current, the old CA retired for good) and runs phases 3 to 14: our
+package names one CA, and the agreement composed after the partner confirms it
+drops the old one. `rotate <partner> ca gap --next-ca <pem>`, for a package v1
+peering or with `--compromised`, says first that data stops from whichever side
+moves first until the other has moved, records the old CA as retired at once,
+and runs from phase 3; our leaves are re-issued only after the partner has
+confirmed the new agreement, by the same command again (it resumes). Phase 14
+passing completes the gap rotation. `--compromised` marks the record, and
+announce is refused for that peering from then on.
+
+#### Added: rotate <partner> ca retire reads our leaves back from the running containers
+
+Once our CA's rotation is switched and the goat profile derives our next CA,
+`goatbuilder federate rotate <partner> ca retire` runs
+`peering-leaf-readback.yml`, which reads the edge's two leaves and the
+republisher's leaf from inside the running containers. Retire is refused
+(GB-318) when a read fails, when what a container reads differs from the file
+on its host, or when a leaf was not read at all; it never decides on the host's
+file or the controller's copy. A leaf counts as issued by our next CA only when
+that CA's key signed it.
+
+#### Changed: ca retire requires each container started after its leaf was written
+
+`goatbuilder federate rotate <partner> ca retire` requires each container
+started after its leaf was written, no pending restart, and phase 14 passed
+since the switch. The read-back play now records, for each leaf, the
+container's start time (`docker inspect`, `State.StartedAt`), the host leaf
+file's mtime and, on the edge, whether `.restart-pending` is in its
+certificate directory. retire is refused, naming the leaf, when a restart is
+pending, when a container started before its leaf file was written, or when
+either time was not read.
+
+#### Added: rotate <partner> ca switch --back puts the old leaves back until phase 14 passes
+
+A switch keeps the leaves it replaced, owner-only, at
+`<work>/pki/.switch-previous` until phase 14 passes; a resumed switch that
+mints again keeps the leaves the first mint replaced, and a fresh switch removes
+any leaves still kept before it starts. Before then, `goatbuilder
+federate rotate <partner> ca switch --back` puts them back by rename, records
+the rotation as switched back, and runs phases 8 to 14 with our leaves checked
+under the current CA again; the partner still trusts both CAs. Once phase 14 has
+passed after a switch, the kept leaves are removed and there is no way back.
+
+#### Changed: rotate <partner> ca switch resumes until its phase 8 passes
+
+`goatbuilder federate rotate <partner> ca switch` run again after a switch
+whose phase 8 has not passed since it was recorded resumes that switch: the
+CA rotation record keeps its id and time, and phase 8 re-issues our leaves
+under our next CA. Until phase 8 passes, the command a stopped or failed run
+names to carry on is the same `rotate <partner> ca switch`. Once phase 8 has
+passed, switch is refused and the plain run carries on.
+
+#### Added: rotate <partner> ca switch re-issues our leaves under our next CA
+
+After an announce, once the agreement both sides confirmed names our next CA
+and the announce run's phase 14 has passed, `goatbuilder federate rotate
+<partner> ca switch` records the switch, then runs phases 8 to 14: phase 8
+re-issues our peering leaves under the next CA, and phases 10 and 12 install
+them (ADR 1242). The partner already trusts both CAs, so the only interruption
+is the edge and republisher restart. Phase 8 reads the CA key the usual way
+(`FED_CA_KEY`, or the age-encrypted key when opted in), and it must be the next
+CA's. Every later run checks our leaves against the next CA.
+
+#### Fixed: secrets init no longer blanks the OWNER_EMAIL you export
+
+Since 0.14.0, `goatbuilder secrets init` wrote `OWNER_EMAIL=` and, without a single SSH
+public key, `PLATFORM_ADMIN_SSH_PUBKEYS=` into the env file. Every run loads that file over
+your environment, so a value you had exported was replaced by an empty one and standup
+stopped in phase 1 with GB-060. Init now writes a value it does not have as a commented
+line (`# OWNER_EMAIL=`), and writes no `OWNER_EMAIL` line when `deploy.owner` is declared.
+A file written by 0.14.0 needs no change: an empty value in it no longer replaces one your
+environment sets.
+
+#### Fixed: standup phase 1 stopped on a goatlite grown to a full goatnet
+
+A goatlite grown to a full goatnet keeps its lite pin table. Standup's phase 1 config
+preflight read that table's list of goatnet names as if it held pins, and stopped with
+`TypeError: 'frozenset' object is not a mapping` before any host was touched. It now
+reads the pins from the merged table, which already holds the goatlite's.
+
+#### Changed: network taps run goatrope 0.4.0, whose recording survives a power cut
+
+The goatrope pin in `ops/pins/fleet-pins.yaml` moves to 0.4.0, verified against its
+signed `SHA256SUMS`. A tap restarted by a power cut keeps its earlier recording, frames
+are synced to disk as they arrive, and an inline tap's bridge forwards only while it
+records.
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
+## 0.14.0 — 2026-12-05
+
+### For someone deploying
+
+#### Fixed: a failing severity: warn acceptance row is recorded as WARN and no longer stops the run
+
+The acceptance manifest marks a row `severity: gate` or `severity: warn`, but the
+runner read every failing row as FAIL, so a `warn` row stopped standup's phase 13
+and failed `goatbuilder assay`. A failing `warn` row is now recorded as WARN: it is
+listed with its evidence, counted in its own column and on the GATE line, and does
+not fail phase 13 or `goatbuilder assay`. A failing `gate` row still fails both.
+
+#### Fixed: a goatnet that declares the assay probe names a missing goat before phase 12
+
+Standup's phase 12 installs on the management machine the goat-cli release of
+the goat on your machine. With no goat on either, its probe script ended with no
+message, and phase 12 reported no known error. The script now says `goat is not
+on PATH` and how to build it, and `goatbuilder doctor` checks for goat on your
+machine for every site whose group declares `assay_probe_enabled`.
+
+#### Added: goatbuilder bundle carries the binaries the roles download
+
+`goatbuilder bundle <env> --site <site>` now adds to the site bundle each file
+the roles download for the bundle's architecture, as
+`ops/scripts/bundle-binaries.py --group <site>_hosts` lists them with the
+site's variables. Every download with a declared sha256 is fetched once per
+digest, checked against it and stored as `bin/<sha256>`. A release asset whose
+URL the role learns only at run time (goat-get, goat-docs) is fetched from the
+goatnet's release mirror (`goat_release_mirror_base`) when it is set, else from
+the release on GitHub. `manifest.json` names each file with its digest, URL and
+destination, and lists as not in the bundle each download with no declared
+address or no declared digest. A download that cannot be fetched stops the
+build with GB-541, and bytes with another digest with GB-542; no
+`manifest.json` is left in the output directory. (#2155)
+
+#### New: one holder changes a goatnet at a time, and every tool that changes one checks
+
+`goatbuilder lock take <environment> --purpose TEXT --for 4h` takes a goatnet's mutation lock; `lock release`, `lock status` and `lock break <environment> --reason TEXT` release it, show it and break it with a recorded reason (ADR 1294). The lock is a record per environment on the `goatnet-locks` branch of the overlay's origin, written so that of two people taking it at once exactly one succeeds, and it expires on its own after at most seven days. `join-node` phase 0, the first gate of `standup`, `deploy`'s preflight and `ansible-preflight.sh` refuse to change a goatnet another holder has locked (GB-510), and refuse when the lock cannot be read (GB-517). Taking, releasing and breaking post on the session bus when it is there.
+
+#### Fixed: a new goatnet can supply what standup's phase 1 asks for
+
+Phase 1 refuses a run without `OWNER_EMAIL` and `PLATFORM_ADMIN_SSH_PUBKEYS`, and a
+site's leaf certificates need the goatnet's CA. A new goatnet had no way to learn
+either variable from `goatbuilder secrets init`, and GB-071's printed fix failed
+when no CA existed yet.
+
+- `goatbuilder secrets init` writes both variables into the env file and lists them
+  as `OPERATOR` values. `PLATFORM_ADMIN_SSH_PUBKEYS` is filled from your own
+  `~/.ssh/*.pub` when there is one.
+- `.envrc.example` lists `OWNER_EMAIL` and says where each value comes from.
+- GB-071's printed fix ends `--mint-ca-if-missing` when the site's CA root
+  certificate does not exist, so the command creates the CA and then the leaf.
+- Tutorial 1 section 3 creates the goatnet's CA (`mint-site-certs.sh <site> --mint-ca-only`)
+  and names the two values.
+
+#### Added: a new goatnet starts its first site from an example at the release
+
+`ops/ansible/group_vars/_examples/zagros_hosts/` is one core host on a LAN for the synthetic
+goatnet zagros, written from this release. `standup-config-preflight.py <site>_hosts
+--scaffold <site> --scaffold-from _examples/zagros_hosts` starts a site from it: the name is
+re-threaded, every decision is marked `TBD_`, and the absent block for
+`ops/pins/fleet-pins.yaml` is printed. Phase 1 now refuses a site whose assay probe has no
+`zenoh_universal_read_cns` entry or no `netbird_acl_tests`, and a component the management
+compose file requires that is declared absent. `goatbuilder pins` names every `fleet: null`
+component a goatnet lacks a deviation for in one refusal.
+
+#### Fixed: goatbuilder rollback postgres-spock goes back through its deploy play
+
+A component whose fleet-pins row says `rollback_via: play` (postgres-spock) is rolled
+back by its own deploy play, never by a container flip. Each host's previous image is
+deployed through the play, so the standbys and the primary go back in the play's order
+and each host's replication and limits are checked as a deploy checks them.
+`goatbuilder rollback postgres-spock --site <goatnet>` does this. A saved rollback plan
+is refused for such a component, as is more than one step back (GB-554).
+
+#### Fixed: `image rpi5`'s clone check names the boot order the way the Pi reads it
+
+Step 02's check said the boot order 0xf416 tries the SD card first. The Pi reads
+it right to left and tries NVMe first, then the SD card, then USB; the check now
+says so. The Pi README gives the encryption time as a measured rate and shows how
+to resume an interrupted encryption so a dropped session cannot stop it.
+
+#### Fixed: `image rpi5 --step flash --yes` erases the named card without a terminal, and a read of an ejected card says why
+
+`--yes` now confirms erasing the card `--device` names, so a flash from a script
+or an agent with no terminal no longer stops at `01-flash.sh`'s Enter prompt
+(GB-413) before writing. With no terminal and no `--yes`, the script refuses
+before it writes. On macOS the flash ejects the card after its own read-back;
+`--step verify-image` on a card that is not in the reader now says that, and
+asks for the card in the reader again.
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
+## 0.13.0 — 2026-12-04
+
+### For someone deploying
+
+#### Added: standup --bundle and join-node --bundle install packages from the bundle
+
+With a site bundle that carries packages (`goatbuilder bundle --ubuntu`),
+`standup --bundle` and `join-node --bundle` copy the bundle's `apt/` to each
+host and list it as the first apt source before the first package is
+installed, so the hosts install from the bundle what it holds. The hosts' own
+apt still checks the archive's signature and each package's digest. In an
+offline run (`--offline`) the bundle is the only apt source. After the run's
+last step the source and the copy are removed and the hosts' own sources are
+as they were.
+
+#### Added: goatbuilder bundle --ubuntu <release> carries the site's packages
+
+`goatbuilder bundle <env> --site <site> --ubuntu 24.04` now adds a partial
+Ubuntu mirror to the site bundle: every package a stand-up or a join of that
+site can install, with all of its dependencies, resolved in the release's
+official container pinned by digest in `ops/goatbuilder/bundle-ubuntu.yaml`.
+The mirror keeps the archive's signed `InRelease` and its `Packages.xz`, so the
+hosts check each package against the archive's own key. `manifest.json` names
+each package with its sha256, and lists as not in the bundle each package the
+release does not carry, such as those from a third-party apt source. A release
+with no declared container stops with GB-539, and a run without docker with
+GB-540, before anything is written. Without `--ubuntu` the bundle carries no
+packages and its manifest says so.
+
+#### Fixed: an offline goatlite run with a bundle no longer asks for downloads a goatlite never makes
+
+`goatbuilder standup --offline --bundle` on a goatlite no longer refuses
+(GB-548) for the goatbuilder payload goat-get serves only when
+`goat_get_goatbuilder_enabled` is true, or for the relay image archive
+`goat-relay-deploy.yml` fetches: a goatlite runs neither. On a goatlite
+`ops/scripts/bundle-binaries.py` is run with `--preset lite`, which marks a
+playbook no goatlite runs as unselected. On every site, a role's task file
+included only under a condition the site's variables make false is unselected.
+
+#### Fixed: a goatlite's first standup gives phase 12 the management name phase 1 renders
+
+A goatlite's standup plans every phase before phase 1 renders its group_vars, so
+phase 12's ACL play was given `netbird_mgmt_url=https://` with no host when phases
+11 and 12 ran in one invocation, and failed with GB-331 until it was resumed with
+`--from 12`. The plan now uses the name the render writes, `netbird.<zone>`.
+
+#### Fixed: join-node counts a health rollup as built when its publisher's play ran
+
+`goatbuilder join-node` listed a joining site's `node-net-health-rollup` and
+`consistency-health-rollup` as declared with no join-node step to build them, even
+when phase 13 ran the play that builds them. A rollup is built by its publisher's
+play where the site turns it on (`node_net_health_rollup_enabled`,
+`consistency_health_rollup_enabled`), and join-node now reports it that way.
+
+#### Added: `goatbuilder federate rotate <partner> signing --new-seed <file>` rotates our signing key
+
+The command takes a new Ed25519 seed that the operator made by hand. It
+copies the current seed beside itself as `<seed>.previous-<id>` (0600),
+writes the new seed over it, and records the rotation in
+`<work>/rotation.json`. It then runs phases 3 to 5: phase 3 signs our package
+with the new seed, and phase 5 hands the key over to the directory with the
+previous seed. The run stops at confirmation 1 with our new key to read aloud.
+
+The command refuses, before anything changes:
+
+- a missing new seed, a file that is not a seed, or the current seed (GB-496);
+- a seed another peering also signs with, naming that peering (GB-495).
+
+A resumed run keeps the rotation's id. The partner takes our new key in their
+phase 5 with `--partner-key` and `--accept-partner-package` (ADR 1289).
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
+## 0.12.0 — 2026-12-04
+
+### For someone deploying
+
+#### Fixed: phase 10 admits and backs out on a slot-pool core without an org fragment
+
+On a core router the goat-zenoh role runs with `zenoh_identity_model:
+per-uuid-slot-pool` (every goatlite core), phase 10 of `goatbuilder
+federate <partner>` stopped with GB-194: it fetched the org fragment at
+`goat_zenoh_acl_org_path`, which the role creates only for per-vendor cores.
+On such a core, with `FED_CORE_ACL_ORG` unset, admission now fetches, merges
+and places no org fragment: the role renders the whole access control from
+its declarations, and the partner's `zenoh_sovereign_peerings` entry carries
+the admission. Every ansible call it makes runs through `with-aws` with
+colour off and Ansible's output format pinned. Its dry runs and its
+restart run only the role's `zenoh-admit` tasks (`--tags zenoh-admit`: the
+read-only pre-flight checks, the router leaf and the render, with the
+restart they notify), so an admission never delivers trust roots, the
+compose file or an image. The router leaf must go where the role reads it
+on the core machine, host_vars included (GB-236). The mode and the configuration path are read as the core
+machine resolves them (`ansible-inventory --host`); when its variables
+cannot be read, the run says so. The core group must hold one machine as
+`ansible-inventory --list` counts them, and when that command fails,
+admission stops (GB-236). Sovereign ids must be 2 to 16 of a-z, 0-9 and
+'-', CNs only A-Z, a-z, 0-9, '.' and '-', and key expressions printable
+ASCII without space, quote or backslash (GB-194).
+Before approval it runs the role's play in check mode with that entry, with
+Ansible's diff size limit raised, applies the diff of the configuration to
+the live file, and compares the two sides as parsed entries. Refused
+(GB-195): output with an escape sequence, a diff line with any other
+control character but tab, a task reported changed other than the render,
+the router leaf and the restart, each matched with its role; a
+configuration holding a character the router could read otherwise (a
+carriage return, U+2028, U+2029, other control or whitespace characters,
+anything but printable ASCII in a string, also by an escape), a duplicate
+key or rule, subject or policy id, a number outside JSON5's grammar, a rule or subject without an id, an unquoted
+word that is not a JSON5 value, or nesting deeper than 64 levels.
+The summary shows the whole diff, every entry the partner can reach (its
+own rules, subjects, policies and stores, the rules its policies name,
+subjects that name one of its CNs or no CN and what they link, and the
+access-control settings) as the core will hold them, and every other
+changed entry, counted, as applied by this restart; the agreement's
+fragment follows, labelled as the agreed rules. The approval digest covers
+the entries the partner can reach and the digest of the other changes:
+other changes than the ones shown need another approval. A dry run whose
+diff Ansible skipped, that names another file, that changes none of the
+partner's entries while its entry changes, that changes lines but no parsed
+value, that changes another sovereign's entries, that adds a subject
+with no CN (it matches every certificate), or that changes a policy or rule
+reached through one already live is refused (GB-195), as are
+`FED_CORE_ACL_SEED` or `FED_CORE_ACL_OUT` (GB-194). The dry run after
+placing must give the same approval digest, and the live configuration must
+not change before the restart, or nothing restarts and the placed files are
+put back (GB-195). The CA bundle the router loads at the restart is read
+from the core and each certificate shown by fingerprint and subject; the
+approval digest binds the fingerprints. A trust root that
+`goat_zenoh_extra_ca_paths` names but the bundle does not hold yet is
+refused until the core is deployed with its play (GB-195), and the bundle
+must be the same just before the restart (GB-195, placed files put back)
+and after it (GB-196). The render must name that bundle only (an
+endpoint carrying its own root is refused), keep mTLS on, and listen on
+and dial `tls/` and `quic/` endpoints only. The configuration, the TLS
+folder and everything in it must not be symbolic links on the core host,
+before approval and just before the restart (GB-195). Its module calls on the core pass their arguments as JSON, and an
+inventory path it reads that is not in clean absolute form, or a value
+holding a Jinja statement or comment, is refused (GB-236). The compose
+file the restart uses is shown in the summary; it must be the role
+template's tree: the same keys at every depth and list items, the values
+the template writes, and each value it fills in its variable's form with
+no quote or line break (so no entrypoint, configs, secrets, device
+request, other healthcheck command, port on every interface or extra
+label; no `$` even written as a YAML escape, YAML tags such as
+`!!binary`, YAML anchors, aliases, merge keys or explicit keys, YAML
+directives or NUL; no volume mode other than `ro` and no read-write
+configuration or TLS mount, mount paths Compose would clean, two volumes
+with one target, or a volume inside another's target), mount the
+configuration and TLS folder admission reads, and its digest is bound and
+checked like the bundle. An inventory that sets `goat_zenoh_admit_restart`,
+or fleet pins that deploy the router with another play than
+`zenoh-deploy.yml`, are refused (GB-236). A change to
+`access_control.enabled` or `default_permission` is refused. The restart
+always recreates the router, and the run checks the container is new and
+running and the role's wait ended ok after its retries, and that nothing
+outside the render, the leaf and the restart changed in that run (GB-196). An admission writes no
+rollback-ledger row. After the restart the live configuration is read
+again; when any entry is not the one the dry run after placing rendered
+(the portal's slot and carry subjects that reach no sovereign aside), the
+run says so (GB-196).
+`goatbuilder federate backout <partner>` on such a core reads no
+org fragment either: it takes the partner out of `zenoh_sovereign_peerings`,
+runs the role's play with the paths the core machine resolves, and
+converges only when the live configuration, read after the run, no longer
+holds the partner's rules; a value in any entry the role would render raw
+stops it, naming the file, the entry and the field. Per-vendor cores and
+`FED_CORE_ACL_ORG` work as before. (#1921)
+
+#### Changed: federate's refusal of an unagreed transport carries GB-553
+
+When the signed agreement selects a transport this checkout has no play for,
+`goatbuilder federate` phase 11 refuses and opens neither transport, as
+before. Its phase label, and so the failed row a run prints, now carries
+GB-553, which names the transports there are plays for and how to resume.
+
+#### Fixed: the goatlite image list holds the images its plays' roles run with no pin
+
+`ops/scripts/standup-images.py --preset lite`, which a prepared VM image, a
+site bundle and the local-registry recipe read, listed only the pin table.
+It now also lists every digest-pinned image a goatlite play's roles name with
+no pin governing it (a role default, `group_vars/all.yml`, or a template's
+default): the NetBird dashboard, grant-keyd, spiffe-helper, CoreDNS, Ory Hydra,
+Ory Kratos and Traefik, which a goatlite on a site with no route out otherwise
+fetched on its first run. With `--image-registry`, a goat image that only a
+role names is left out of the list and named on stderr (#2063).
+
+#### Changed: goatbuilder image writes the SSH keys from a key list, and refuses without one (GB-515)
+
+`goatbuilder image rpi5` now takes the SSH public keys the image lets in from
+a key list, and refuses its `prerequisites`, `flash`, `verify-image` and
+`boot` steps with GB-515 when there is none. Name the list once for the shell:
+
+```bash
+export GOATBUILDER_AUTHORIZED_KEYS=~/zagros-overlay/authorized_keys
+```
+
+The file holds OpenSSH public key lines, one key a line; blank lines and `#`
+comments are skipped. Or give it with `--authorized-key FILE`, repeated to
+merge several files (the flags win over the variable; a key in two files is
+written once). The workstation's own `~/.ssh/id_ed25519.pub` is no longer put
+in the image: add it to the list if it is to log in. A line that is not exactly
+one public key (options before the key, an unknown type, a key that does not
+decode, a quote or other unsafe character in its comment) is GB-516, naming
+the file and line.
+
+`01-flash.sh` writes every listed key into the card's `user-data` and leaves
+the checkout's `user-data`, placeholder and all, as it is.
+`01b-verify-image.sh` fails a card whose `user-data` authorizes a key missing
+from the list or misses a listed one, and the first-boot proof adds a keys row
+that fails naming any listed key the Pi's login user does not authorize. A
+read of every proof and `--dry-run` need no list. The scripts run by hand
+without `AUTHORIZED_KEYS_FILE` work as before.
+
+#### Fixed: a coded refusal under -o json or -o yaml names its code on stderr too
+
+With `-o json` or `-o yaml`, a refusal printed only its message on stderr; its code
+was in the document on stdout alone. stderr now carries the same
+`(GB-NNN — goatbuilder explain GB-NNN)` line as in table mode, so a log of stderr
+names the code.
+
+#### Changed: rotate <partner> ca prints where our CA's rotation stands and checks each stage
+
+`goatbuilder federate rotate <partner> ca` no longer refuses outright (GB-282).
+With no stage word it prints where our CA's rotation stands on that peering and
+the next stage (ADR 1242), and changes nothing. A stage word (announce, switch,
+retire, gap or distrust) has its preconditions checked before anything runs:
+announce needs a package v2 peering and `--next-ca` with our next CA's
+certificate alone; switch needs the agreement both sides confirmed to name it;
+retire needs every leaf our hosts present to be issued by it; gap is for a v1
+peering or, with `--compromised`, a CA that may be compromised. A failed
+precondition is GB-318. The stages' runs are not in this release: a stage
+whose preconditions hold is refused with GB-189. An unknown stage word is
+GB-282, whose title is kept from the release that refused every `ca`.
+
+#### Fixed: a goatlite's SPIRE server binds on its LAN address without spire_server_bind_on_mesh
+
+On a goatlite, `mesh_ip_a` is the machine's own LAN address, and a SPIRE server
+bind on it without `spire_server_bind_on_mesh` was refused, by the role's
+assertion and by join-node's network-jump plan (GB-490). A bind equal to a
+`mesh_ip_a` outside NetBird's 100.64.0.0/10 is now the LAN path and is taken.
+Inside that range the switch is still required, and every other refusal stays.
+A SPIRE server outside that range that `inventory/mgmt-hosts-mesh.ini` names on
+no line is no mesh peer: join-node's plan no longer reads the live policy for it
+and says no mesh rule can reach it, and a check at run time stops the run
+(GB-491) when the mesh inventory does name the server or cannot be read (#2068).
+
+#### Added: standup --offline --bundle checks, before phase 1, that the site bundle holds everything the run needs
+
+An offline stand-up fetches nothing, so the site bundle must hold every image,
+binary and package the run would download. `goatbuilder --offline standup
+--bundle <dir>` now compares the bundle with the checkout before phase 1: each
+image digest the site's pins name in the bundle's image layout, each download
+the roles declare with a digest under `bin/<sha256>` with those bytes, and the
+bundle's packages. When anything is missing it is refused (GB-548), listing
+each missing item by kind and name, and no host is touched. A download with no
+declared digest cannot be carried by a bundle and is listed too.
+
+Until `goatbuilder bundle` copies binaries and packages into a bundle, every
+offline run with a bundle is refused for those two kinds. A run without
+`--offline` is not checked: it fetches what the bundle lacks.
+
+#### Changed: a role's sessions as postgres in a site's databases set role none and read a login's tables with COPY
+
+Every psql session that goatbuilder's roles run as postgres in a site's
+store databases (the portal registry, the id console's stores, the admit
+audit and the Spock tooling) now starts with `role=none`, a search path of
+`pg_catalog, pg_temp`, standard conforming strings, and no reads through
+views or foreign tables. A login's tables are read with COPY. The drift
+watch and the audit forwarder refuse a login that is a member of a superuser
+role (#2060).
+
+#### Added: phase 5 binds a partner's new signing key when both values are given
+
+When a partner changes the key that signs its package, phase 5's directory
+step saves the new package at `<work>/theirs.rekey.json`, with the new key
+beside it, and places nothing. Phase 5 of `goatbuilder federate <partner>` now
+places that package and binds the new key only when both values read aloud on
+the call are given: the new key (`--partner-key`, or typed at a terminal) and
+the package's digest (`--accept-partner-package`, or `yes` at a terminal). The
+package must verify under that key and name the declared partner, and a package
+older than the one held is still refused (GB-308).
+
+The old package is kept aside, the partner's line in the keyring is rewritten
+with the new key, and the run journal records `partner-key-rebound` with the
+old key, the new key, the digest and how each was given. Every later check
+uses the new key. A missing value stops the run and a wrong one fails it
+(GB-191), each named, and nothing is placed. A run without values names a
+waiting re-binding and the two flags that confirm it.
+
+#### Added: a two-driver peering hands phase 12 to the edge driver
+
+On a peering declared `drivers: two`, `goatbuilder federate` now hands phase 12
+off as it does phases 1, 2, 3, 11, 13 and 14. The controller first runs the
+edge router's read-only checks against our core itself
+(`peering-zenoh-core-checks.yml`), then stops carrying the edge group's rendered
+files, the agreement, the edge's two certificates, our CA's certificate, the
+partner's CA and the checks' record, never a key. The edge driver runs
+`peering-zenoh-edge.yml` alone; `goatbuilder federate import` checks that every
+edge host runs the router and presents the outward leaf carried, and
+`--from 12` checks our core again before the republisher runs. A later phase
+12 stop that would hand the edge other certificates is refused with GB-549
+(#2107).
+
+#### Fixed: goatbuilder federate runs from a checkout at its release tag
+
+A federation run from a checkout at the goatbuilder release tag, as the
+federation runbook asks, stopped at phase 2 with GB-064: each play judged the
+tag against the trunk's main, though `goatbuilder standup` accepts the same
+checkout. `goatbuilder federate` now judges the checkout once before its first
+phase, as standup does, and every play is judged against the commit that check
+passed. A checkout behind main is still refused.
+
+#### Fixed: phase 10 places the router leaf under a state directory in the controller's home
+
+Phase 10 admission on a goat-zenoh role core refused every goatlite core with
+GB-236: the controller's state directory is declared as
+`{{ lookup('env', 'HOME') }}/.goat/state`, which admission read as a template.
+Admission now renders that one form as the role's own filter does, so the
+router leaf goes where the play reads it. Every other templated value is still
+refused with GB-236 (#2119).
+
+### For someone contributing
+
+#### Changed: the component_source tests name the Python modules they need instead of failing
+
+The two dry-run tests in `crates/goatbuilder/tests/component_source.rs` need
+python3 with PyYAML and jsonschema. Without them the tests now print the module
+names and `pip install pyyaml jsonschema` and stop, as `flows.rs` does, instead
+of failing with GB-383 (#2093).
+
+#### Fixed: in test builds a runner call from another thread leaves the open run alone
+
+goatbuilder's run state and progress frame sink are process-wide, and tests run
+side by side in one process, so a test's runner calls on its own thread could
+land in another test's open run and leave a step without its `step-finish`. In
+test builds a run now belongs to the thread that began it, and the ticker
+thread it starts; a runner call from any other thread sees no run and writes
+to stderr. Release builds are unchanged (#2089).
+
+### To be removed
+
+Nothing.
+
+## 0.11.1 — 2026-12-04
+
+### For someone deploying
+
+#### Added: the directory step, admission and the peering edge carry a partner's confirmed CA set
+
+When the agreement (v2) names a partner's next CA beside its current one
+(ADR 1242), phase 10 of `goatbuilder federate deploy` admits the edge with
+both: their CA file must hold exactly one certificate per CA fingerprint the
+agreement names for them, in any order, and that file is what it places for the
+edge. A certificate missing, extra or present twice is refused (GB-194), naming
+it. A v1 agreement, or one naming no next CA, is admitted with its one CA as
+before.
+
+The `goat-zenoh-edge` role's certificate check takes the same set: the partner
+CA file it installs holds one CA certificate per fingerprint the agreement names
+for the partner, so the partner-facing listener trusts both CAs during the
+overlap. A certificate the agreement does not name is refused before anything is
+written.
+
+Phase 5's directory step places the same set: one certificate per CA
+fingerprint the partner's package names, current CA first. Phase 5 tells it the
+set it confirmed, and a package that names another set (its next CA changed,
+added or dropped since the fingerprints were read aloud) is a new phase 5
+question: nothing is placed (GB-327).
+
+The admission summary you approve names every certificate their CA file holds,
+in the file's order, each with its role (current or next), subject, fingerprint
+and validity, and the approval binds to that list: a file that holds anything
+else, or the same certificates in another order, is refused (GB-194) and nothing
+is placed.
+
+#### Changed: a CA file holds only CERTIFICATE blocks in the standard form
+
+A CA file holds only CERTIFICATE blocks in the standard form. The edge's CA
+files are written from the certificates the check read, in standard form.
+
+#### Added: the directory step uploads our next CA beside the current one
+
+When our package (v2) announces the CA that will issue our leaves next
+(ADR 1242), phase 5's directory step uploads both CA certificates, current
+first, from `FED_CA_CERT` (a bundle holding both) or with the next one in
+`FED_NEXT_CA_CERT`, and reads both fingerprints aloud. A set it cannot complete
+uploads no CA, naming the missing one. A v1 package uploads its one CA as
+before. Nothing yet makes our package announce a next CA.
+
+#### Added: doctor checks docker compose for an environment that declares a peering
+
+`goatbuilder doctor` runs `docker compose version` for each environment that
+declares a peering in `goatbuilder.yaml` `peerings:`, as row
+`env:<env>:docker-compose`. The row passes with the version, or is refused with
+GB-543, naming the environment and its partners, when docker, its compose plugin
+or the plugin's version is missing. `federate` phase 12 deploys the edge with
+`docker compose` from this machine (#2035).
+
+#### Added: the peering edge checks our leaves against our own CA set
+
+When the agreement (v2) names our next CA beside the current one (ADR 1242),
+the `goat-zenoh-edge` role's certificate check requires our CA file to hold
+both, and accepts our leaves issued under either, naming which. When the role
+installs our CA file, and when it is placed by hand, it must hold exactly the
+CAs the agreement names for us; one missing or extra is refused before anything
+is written. Our CA file never holds the partner's CA, and an agreement naming
+one CA for both parties is refused. A v1 agreement, or one naming no next CA
+for us, is checked against our one CA as before.
+
+#### Added: a two-driver peering's phase 11 over ipsec-fips runs on the edge driver
+
+A peering declared `drivers: two` whose agreement chose ipsec-fips used to
+refuse phase 11 (GB-267). Now the controller stops at phase 11 with a
+hand-off that carries the agreement alone, by sha256: `peering-edge.yml`
+reads its values from the checkout at the hand-off's commit, and nothing
+from `<work>`. The edge driver runs the hand-off's command, which runs
+`peering-edge.yml` with `peering_transport_result` and writes what the edge
+holds: the link interface and whether its service is active, the two peering
+identities, our leaf certificate (its subject, sha256 and the certificate
+itself), the partner CA's sha256 and the interface's addresses. No private
+key is read. On the
+controller, `goatbuilder federate import <peering> 11 <file> --sha256 <code>`
+refuses a result whose identities are not the agreement's, whose leaf
+certificate is not the one whose sha256 the edge read or is not issued to our
+identity, whose link service is not active, or whose interface does not hold
+our link address (GB-277), and prints the partner CA's sha256 to read against
+the fingerprint the partner gave. Give the import our per-peering IPsec CA
+certificate with `--ipsec-ca <file>` and it also checks that CA issued our
+leaf, refusing it otherwise (GB-277); without the flag it prints a row saying
+the leaf's chain was not checked. The controller then goes on with
+`--from 12`.
+
+#### Changed: a peering's SPIRE server host at a joining site is refused (GB-493)
+
+`goatbuilder federate`'s plan is BLOCKED with GB-493, and goat-peering-spire stops before any task reaches the host, when `peering_spire_server_host` names a host whose own values put it at a joining site (`goatnet_founder: false`, or `join_founder_site` set). A partner federates with the founder's SPIRE server; name a host of the founder's site.
+
+#### Changed: a peering's SPIRE server host that is not in the inventory blocks the plan (GB-493)
+
+`goatbuilder federate`'s plan is BLOCKED with GB-493 when `peering_spire_server_host` names a host that is not in the peering's inventory (`inventory/peering-edges.ini` and the per-peering files), as goat-peering-spire already refuses it: whether that host is at the founder's site cannot be read. Add it to the inventory, or name the host of the founder's site that runs its SPIRE server.
+
+#### Fixed: a two-driver import is used only for the stop that waits for it
+
+In a two-driver peering, `federate --from 14` decides from the edge's lines only
+while phase 14 is still the stop they were imported for: the same commit, the
+same carried `acceptance/ids.json`, the imported bytes unchanged and no earlier
+phase ended since. Otherwise it fires its half again and makes a new stop, and a
+row names the reason. Each stop of phases 11 and 13 draws its own value, which
+the hand-off passes to the edge driver with `--stop`; the import refuses a result
+that names another stop's value (GB-277) (#2043).
+
+#### Fixed: an empty first-login password variable is refused with its code, GB-535
+
+When `join-node`'s phase 2 has to seed the SSH key with the node's first-login
+password and the variable that holds it is empty or unset, the refusal now
+starts with `GB-535:` and names the variable, so a drill log or a terminal
+names the error. Nothing is sent to the node, as before, and the exit is still 65.
+
+#### Changed: GB-374 names the release tag checkout as well as the source build
+
+A release binary run from a checkout newer than itself meets GB-374. Its fix, in
+`doctor`'s `targets` row and the catalog entry, now also names the release's own
+tag: `git fetch origin tag goatbuilder/v<version> && git checkout
+goatbuilder/v<version>` (#2017).
+
+#### Changed: goat-get and goat-docs check each release asset against a digest the goatnet declares
+
+goat-get serves the goat CLI, and when enabled the SDK, kmod and octo-pod. goat-docs serves the docs. Each now downloads a release asset only if the sha256 declared for it matches. The digests are declared by release tag (`goat_get_release_sha256`, `goat_get_sdk_release_sha256`, `goat_get_kmod_release_sha256`, `goat_get_octopod_release_sha256`, `goat_docs_release_sha256`, `goat_docs_goatbuilder_release_sha256`). The roles' defaults declare them for their default tags. A goatnet that sets its own release tag declares that tag's digests in its group_vars, from the release's `SHA256SUMS`. Otherwise the role refuses before any download and names each asset that has no digest. kmod and octo-pod declare none by default, so enabling either needs its tag's digests. goat-docs no longer reads the `.sha256` file published beside its tarball.
+
+#### Fixed: a goatlite's first plan shows phase 11 as the run does it, with no author banner
+
+A goatlite's first `standup` is planned before phase 1 renders its group_vars.
+The plan now counts such a goatlite as a founder, as the run does: phase 11 is
+shown as minted, not manual, and the "author the config surface first" banner is
+not printed (#2016).
+
+#### Added: grow's hand-over prints its three steps
+
+A real `goatbuilder grow` prints its hand-over as three steps: write the grown
+configuration, hand the rendered files over, and remove `goatlite.yaml`, each
+with its heading and how it ended, as the long-running verbs print their
+phases. Under `--progress json` each step has its `step-start` and
+`step-finish`. A run again after the configuration was written says that step
+is skipped. A real run now writes a run record; `--dry-run` writes none.
+
+#### Changed: a hand-placed bundle must name exactly the agreement's CAs
+
+The `goat-zenoh-edge` role's certificate check now holds a hand-placed our-CA
+file (`goat_zenoh_edge_our_ca_path`) to the same rule as the file the role
+installs: exactly the CAs the agreement names for us, each once. A bundle that
+also carries a root or another issuer, such as our CA named as an intermediate
+beside its root, was accepted before and is now refused before anything is
+written. The refusal names the file and says to supply our CA set only; replace
+the bundle with our CA certificate (and, during a CA rotation, our next CA's).
+
+#### Fixed: goatbuilder image rpi5 asks for root once per step
+
+`goatbuilder image rpi5 --step flash` asks for root once. On a run with no
+terminal it used to ask for each command, because sudo then keeps nothing
+between calls: the unmount, the write, the read-back reads and the eject each
+asked. `01-flash.sh` now runs the whole step as one root process, through
+`SUDO_ASKPASS` when there is no terminal. That process writes the card, copies
+the boot files, reads the card back with `01b-verify-image.sh` and unmounts or
+ejects it, and the flash's exit is its proof. goatbuilder no longer reads the
+card before a flash or after it. `--step verify-image` on a card you cannot
+read asks once, and a card that is not there is refused before anything asks.
+The Linux path changes the same way.
+
+#### Fixed: goatbuilder image rpi5 asks for root once per card, and reads a card on macOS
+
+`goatbuilder image rpi5` asks for root once per card. After a flash whose
+read-back held, the next step it names is boot, not verify-image, and a run
+reads the card at most once, so `--step verify-image` asks once. When sudo
+asks through `SUDO_ASKPASS`, the dialog opens once: an answer that timed out or
+failed ends the step instead of opening the dialog again.
+
+On macOS, `01-flash.sh` turns Spotlight off on the boot partition as soon as it
+is mounted for the copy, copies without `._` files, and unmounts it before the
+read-back. `01b-verify-image.sh` no longer fails on what a Mac writes on a FAT
+volume it mounts (`.Spotlight-V100`, `.fseventsd`, `.Trashes`,
+`.TemporaryItems`, `.metadata_never_index`, `.DS_Store`, `._` files), and
+still fails on any other extra file. It reads the card from `/dev/rdiskN` in
+4 MiB blocks instead of through the buffered `/dev/diskN`, which moves
+16 KB at a time.
+
+#### Added: image prints its step as the long-running verbs print their phases
+
+A real `goatbuilder image <model> --step <step>` prints the step's heading and
+how it ended, and under `--progress json` its `step-start` and `step-finish`. A
+step whose proof already holds says it is skipped; a person's step (the boot,
+the encryption, the Tang binding) says it is stopped, with what the person does.
+The builder's scripts that ask questions keep the terminal at every level, so
+their prompts show. A real step now writes a run record; `image` without a step,
+with `--check` or with `--dry-run` writes none.
+
+#### Added: goatbuilder image takes the Ubuntu release to build
+
+`goatbuilder image <model> --ubuntu <release>` builds that release, with the
+image its model's entry pins for it: `os.golden_image` in the family file is
+now one pinned image per release, and `00-prerequisites.sh` downloads the one
+goatbuilder names. A release the entry does not mark built or measured is
+refused before anything runs (GB-536), as is a missing `--ubuntu` where more
+than one is. On the `rpi5`, 24.04 is built and needs no `--ubuntu`; 26.04's
+image is pinned and its steps are not built yet.
+
+#### Fixed: join-node refuses a joining site's LAN DNS without its zone file
+
+When a joining site declares its LAN DNS (`lan-coredns`), `goatbuilder join-node`
+now checks, before any phase, that the zone file its play serves,
+`ops/dns/<site_id>/<zone>.hosts`, is in the checkout and carries
+`mgmt-<site_id>-01.<zone>`, the name the play's smoke test asks. Without it the
+run stops with GB-520, which names the file and the name, instead of failing
+partway through phase 13. The VM lab's two-site run now writes the joining
+site's zone file.
+
+#### Changed: the mesh DNS step reads the founder's management name or refuses
+
+`goatbuilder join-node` takes the founder's management API for a joining site's mesh DNS step from the founder's own group_vars only: `public_mgmt_fqdn`, else the founder's `site_dns_zone`, read from any file of the group. When the founder declares neither, join-node refuses the plan (GB-497) and names the setting to add.
+
+#### Added: join-node gives a network-jump machine a SPIRE agent that attests to its own site's server
+
+`goatbuilder join-node --class network-jump` now runs, in phase 13 before the machine's own play, `spire-agent-deploy.yml`: an agent-only SPIRE node that holds no CA and attests to its site's own SPIRE server (ADR 1164), the site's router_role A host. The server's values, read where Ansible reads them (host_vars, inventory line, the site's group_vars, group_vars/all), declare how the agent reaches its attestation port: a LAN IPv4 address the machine shares with the server (`spire_server_bind_address`), or the server's own mesh address with `spire_server_bind_on_mesh: true`. With neither, join-node refuses the plan (GB-490). Before the agent attests, a gate reads the live NetBird policy through the founder's management API, as the founder's group_vars name it (`ops/scripts/spire-mesh-rule-check.py`): on the mesh path it requires the one rule from every network-jump machine of the site alone to the server peer alone, tcp on that port alone, one-way, and no other rule between them; on the LAN path it requires that no such rule is left (`--absent`) (GB-491). The founder's management API token is needed for that gate. standup prints the step as a SKIP for a founder's network-jump machine: its SPIRE agent there is designed, not built.
+
+#### Changed: join-node runs an obs node's baseline plays once per run
+
+`goatbuilder join-node --class obs` no longer runs the host baseline (and, where
+the node declares disk encryption, the site cache client and the encryption plays)
+a second time in phase 13 when phase 5 of the same run has already run them on the
+node with the same values. Phase 13's baseline row runs the rest of its plays
+(`tang-server.yml`) and names what it left out. A run that starts after phase 5
+runs the whole row, as before.
+
+#### Added: join-node builds a joining site's isitup, consistency console, relay-health and compliance proxy
+
+When the end-state model marks `isitup`, `consistency-console`, `relay-health`
+or `compliance-proxy` present on a joining site's core node, `goatbuilder
+join-node` phase 13 now builds it, after the site's services and before its
+admin surfaces, and no longer names it "not built yet (gate row I3)". Each
+surface's OAuth2 client is written first at the goatnet's hub, under
+`<surface>-<site_id>`, by the new `ops/ansible/site-oidc-client-at-hub.yml`;
+the surface's play then runs on the node with its client at the hub
+(`isitup_oidc_client_at_hub`, `consistency_console_oidc_client_at_hub`,
+`relay_health_oidc_client_at_hub`) and writes none. The hub play writes only
+an https redirect URI on the site's own names, and records the site, its zone
+and the surface in the client's metadata. Phase 3 runs the hub play's checks for
+each surface, check only, and requires each credential the plays read (GB-513);
+the run is refused before any phase (GB-513) when the goatnet names no hub
+that a group of the inventory is. Every site group names the same hub;
+join-node refuses an inventory that disagrees (GB-513). Without the switches, the plays, `standup` and
+`site-services.yml` run as before.
+
+#### New: join-node phase 0 checks the goatnet is ready to take the node before anything changes
+
+`join-node` now runs phase 0 before phase 1. It changes nothing on any host, takes seconds, and reads what a run would otherwise stop on partway through phase 13: every secret the Spock and front-door plays look up, each existing peer site's replicator password included (GB-501); a core pair's streaming application names (GB-502); the router leaf's declared mesh addresses (GB-503); free replication slots and origin states on every existing Spock site (GB-504); dead replication state there, lost slots and subscriptions from retired sites (GB-505); whether each of those sites can be read at all (GB-506); free disk on this machine (GB-507); router endpoints declared on every site the new router dials (GB-508); and a joining site that takes fabric-health's identity from SPIRE (GB-509). Each problem is one line with its code and the exact fix. Phases 1 to 15 keep their numbers; `--from 1` skips phase 0.
+
+#### Added: join-node runs a joining site's key service (grant-keyd) in standby
+
+A joining site's core node now gets its own key service in phase 13, after its data router and its own SPIRE server: `grant-keyd-deploy.yml`, when its pinned image knows standby. The site declares the standby: add `grant_keyd_standby: true` to its own group_vars before joining; join-node refuses the plan without it (GB-487), and refuses it set in `group_vars/all`. In standby the daemon has its SVID, its connection to the site's router, and its health and metrics, and publishes nothing, while the founder's key service answers for the goatnet's release-sets (ADR 1164). grant-keyd has one writer of `keys/**` per goatnet (ADR 1287), so the site's router grants a standby no `keys/**` write. It needs no portal. The daemon exports `grant_keyd_standby` (1 in standby, 0 for the writer). The grant-keyd role stops a deploy whose standby disagrees with `goatnet_founder` (GB-492): a joining site's key service runs in standby, the founder's does not. Its config carries `"standby": true` only in standby. A standby taking over as the goatnet's writer is designed, not built. Standby needs a grant-keyd image built with it (config `standby`), which an older image refuses, so join-node deploys it only when the site pins an image that `ops/goatbuilder/image-features.yaml` lists; otherwise it prints "grant-keyd standby: skipped, needs grant_keyd_image >= <the minimum>; pin it to add the standby" and the join continues. A malformed `image-features.yaml` is refused (GB-486). The grant-keyd role, run by any playbook or script, refuses a standby whose pinned image that file does not list, before it changes anything, and fails the deploy when the standby is not running steadily, naming the image (GB-494).
+
+#### Added: join-node builds a joining site's LAN DNS, docs and log shipper
+
+When the end-state model marks `lan-coredns`, `goat-docs` or `goat-logship`
+present on a joining site's core node, `goatbuilder join-node` phase 13 now runs
+its play there, after the site's own MinIO and audit subscriber, and no longer
+names it "not built yet (gate row I3)". Each credential those plays read is
+required in phase 3, before the node changes (GB-512): the release token when the
+site declares a private docs release, the log shipper's S3 ingest pair when its
+sink is `s3`. The LAN DNS play is now `ops/ansible/lan-coredns-deploy.yml`;
+`site-services.yml` imports it where its play used to be, so a founder's
+`standup` runs the same steps as before.
+
+#### Fixed: the management stack's deploy tries an image pull again when the registry does not answer
+
+The management stack's `docker compose pull` (`mgmt-host.yml`) now tries again, up to four more times 15 s apart, when the network or the registry does not answer: a timeout, a reset or refused connection, a name that does not resolve, rate limiting, a 5xx. Any other error, such as an unknown manifest or a refused login, stops at the first try, and the last error still names the image. `mgmt_host_pull_retries` and `mgmt_host_pull_delay` change the count and the wait. (#1927)
+
+#### Added: phase 5 confirms a partner's announced next CA with its own fingerprint
+
+When a partner on package v2 announces the CA that will issue its leaves next
+(ADR 1242), phase 5 of `goatbuilder federate <partner>` reads both CA
+fingerprints aloud and confirms each: `--partner-ca-fingerprint` is given once
+for each, in any order, and each certificate must be in their CA file. A
+fingerprint missing, extra or not in their package is refused (GB-191), naming
+it. The confirmation records the set, and the checks before each later phase
+hold it. A v1 partner, or a v2 partner announcing nothing, is confirmed with its
+one fingerprint as before.
+
+#### Added: phase 5 places a partner's changed CA set when it is confirmed, keeping the old file
+
+When a partner announces a next CA, or retires its old one (ADR 1242), their CA
+file on disk holds another set than their package names. Phase 5's directory
+step still never replaces that file: it holds the new set beside it as
+`theirs-ca.pem.replacement`. Phase 5 places it only when this run's values
+(`--partner-ca-fingerprint` once for each CA, given in this run; a `yes`
+at a terminal alone does not place it)
+confirm the package's set: the replacement is recorded first in the peering's
+CA rotation record (`FED_CA_ROTATION_RECORD`, derived beside the CA state), and
+the old file is kept as `theirs-ca.pem.replaced-<UTC time>` (0600). Without
+those values, with values that differ, or for a CA this peering distrusted,
+nothing moves (GB-319).
+
+#### Added: --progress json carries the run's graph as one graph event
+
+Under `--progress json`, `goatbuilder standup` and `goatbuilder join-node` now
+emit one `graph` event after `run-start` and before the first step. It carries
+`mode`, `nodes` (each with `id`, `phase`, `label`, `leg` and `serial`) and
+`edges` (pairs of node ids, in the order the run keeps). A stand-up's node ids
+are those of `ops/goatbuilder/standup-dag.yaml`. In maximum speed, phase 12's
+waves and the legs show as the run starts and joins them; a sequential run is
+one chain. `join-node` has one node per phase (`phase-<n>`), chained in both
+modes. The drawing for a person is unchanged.
+
+#### Added: doctor, status and preflight show the commands they run at -vv and their output at -v
+
+A verb that runs checks rather than steps (`doctor`, `status`, `preflight`)
+now writes each command it runs to its `output.log` as
+`[probe] $ <command>`, with the command's captured output as `[probe] <line>`.
+With `-v` the captured output also prints on stderr, indented; with `-vv` the
+command prints first, as `  $ <command>`. With `-o json` or `-o yaml` they go
+to the log alone, so stdout and stderr together stay one document. The default
+level prints what it printed before. Every line is redacted, and the verb's own result is
+unchanged.
+
+#### Changed: on an internet site the relay's renewal proof runs beside phases 8 to 12
+
+`goatbuilder standup` and `ops/scripts/goat-standup.sh` no longer wait in phase 7
+for the relay's `certbot renew --dry-run`, a full ACME round trip. When the run
+reaches phase 13, the relay tier is run with `relay_renewal_proof_later=true` and
+the same proof runs as `ops/ansible/relay-renewal-proof.yml` in the background,
+from the end of the relay tier; it is joined before phase 13, and a failed proof
+stops the run there with GB-500, before acceptance. A run that ends before phase
+13 proves renewal inside the relay tier, as before, and a resume from phase 8 to 12
+runs the proof again. A run that stops before the join (a failed phase, the
+person's step, Ctrl-C) stops the proof with it. `--mode sequential` joins the
+proof where it starts.
+
+#### Changed: the mc client, tailscale's key, chrony_exporter and rathole are checked against declared digests
+
+The MinIO backup tier installs the mc client from its last release on GitHub (`RELEASE.2025-08-13T08-35-41Z`). It takes the build for the host's architecture and checks the release's published sha256. dl.min.io no longer serves mc, and the old task fetched the arm64 build on every host. A host whose mc has other bytes gets the pinned one. tailscale's archive key, chrony_exporter's tarball and rathole's archive are each checked against a sha256 declared for the pinned version, per architecture. A version moved without its digests now fails the download. tailscale's apt source line is written by the role rather than downloaded. (#1971)
+
+#### Fixed: goatlite.yaml may declare lite.time_sources and lite.nts_sources
+
+The schema `goatbuilder` checks `goatlite.yaml` against now declares
+`lite.time_sources` and `lite.nts_sources`, the keys the renderer reads for the
+box's time sources. A `goatlite.yaml` that declares a LAN time server no longer
+stops `standup` with GB-025 before phase 1 (#2026).
+
+#### Added: a skipped or stopped step says so, with why
+
+A step the plan holds that does not run now prints its heading and
+`skipped: <why>`: `deploy`'s verify step for a group it skips, and a
+`federate` phase unchanged since it passed. A step that ends the run on purpose,
+the operator step of `standup` and `federate`, prints its heading and
+`stopped: <why>`. Under `--progress json` each ends with a `step-finish` whose
+`result` is `skipped` or `stopped`, with the reason in `why` and no `exit`; a
+`stopped` step is not the step that failed the run.
+
+#### Changed: a run names a partner package that waits unconfirmed
+
+When a package of the partner's waits at `<work>/theirs.incoming.json` and
+no one has confirmed it, a run of `goatbuilder federate <partner>` that
+carries on from the confirmed package (resumed past phase 5, or started after
+it) still places nothing, and now says so once: a warning row names the
+waiting package's digest and the flag that confirms it,
+`--accept-partner-package <digest>`. A run that reaches phase 14 with the
+package still waiting says it again at the end: in phase 14's summary and as
+the run's last row.
+
+### For someone contributing
+
+#### Added: goat-zenoh-edge installs the peering certificates beside keys the edge made
+
+The `goat-zenoh-edge` role takes `goat_zenoh_edge_keys_on_edge` (default
+`false`). With it on, the role installs the two peering certificates beside the
+keys the edge made in its own phase 2, after checking each key on the edge, and
+reads or copies no key on the driver. An installed file whose bytes differ from
+the one checked is refused with GB-267. Nothing in goatbuilder turns the variable
+on yet; a two-driver run that reaches phase 12 is still refused (GB-267) (#2002).
+
+### To be removed
+
+Nothing.
+
+## 0.11.0 — 2026-12-03
+
+### For someone deploying
+
+#### Fixed: doctor refuses a checkout whose machine-type files standup refuses (GB-374)
+
+`goatbuilder doctor` has a `targets` row that reads `ops/goatbuilder/targets/` and
+its platform families with the function `standup` and `join-node` read them with.
+A checkout newer than goatbuilder can name a check this goatbuilder does not know;
+`doctor` then fails the row with the standup's own message and `GB-374`, where it
+passed and the standup refused. The fix names building goatbuilder from the
+checkout (#1891).
+
+#### Added: doctor --target first-bite --live reads each first-bite machine
+
+`goatbuilder doctor --target first-bite --site <site> --live` now reads each
+machine of the type and says whether first-bite is installed and capturing as the
+machine declares: its release is in place, `/etc/first-bite/first-bite.env`
+captures on the declared `first_bite_interface`, that interface is on the machine,
+the settings decode with the installed dictionary when `first_bite_dictionary` is
+set, and the `first-bite` service is active and running. It changes nothing on the
+machine. A fact it cannot read is reported as UNKNOWN, never as a pass. Without
+`--live` the row says what `--live` would read.
+
+#### Added: doctor --target vendor-gateway --live reads each vendor gateway
+
+`goatbuilder doctor --target vendor-gateway --site <site> --live` now reads each
+machine of the type and says, for each bridge its `vendor_bridges` names, whether
+the bridge is installed and running as the play made it: the version current
+under `/opt/vendor-bridges/<bridge>` is the version of its release in place,
+`/etc/vendor-bridges/<bridge>.yml`, `fabric.json5` and `<bridge>.env` are root's
+with group `vendor-bridges` and mode 640, and `vendor-bridges-<bridge>.service` is
+enabled, active and running as the user `vendor-bridges`. A machine whose `vendor_bridges`
+names no bridge fails (GB-469). It changes nothing on the machine. A fact it cannot
+read is reported as UNKNOWN, never as a pass. Without `--live` the row says what
+`--live` would read.
+
+#### Fixed: federate allocate no longer takes a CA-key opt-in file as a running peering
+
+A hand-written file in a partner's edge group that sets only settings for the peering to come, `goat_zenoh_edge_install_certs` and now `goat_federation_ca_key_from_age`, no longer makes `goatbuilder federate allocate` treat the peering as already running and refuse it (GB-230). The CA-key opt-in can be declared before the first allocate. A file with any other key still marks the peering as running. (#1919)
+
+#### Fixed: goatbuilder -o json federate prints one JSON document from every phase
+
+When `goatbuilder -o json federate` ran a federation verb in process (phase 4's
+lint, phase 6's compose, and the other verbs phases 7 and 9 run), the verb's
+report was printed on stdout before the run's JSON document, so the output did
+not parse. The verb's report now goes to stderr, as phase 3's halves' already
+did, and stdout holds the run's report alone. A driver reading a two-driver
+peering's hand-off from `-o json` reads it at every phase.
+
+#### Added: a two-driver peering's phase 11 runs the transport on the edge driver
+
+A peering declared `drivers: two` used to refuse every run that reached
+phase 11, including `goatbuilder federate deploy` (GB-267). Now the
+controller stops at phase 11 with a hand-off that carries, by sha256, every
+file the transport play reads from its working folder: what phase 9 rendered
+for the edge group, the agreement and the partner's package. The edge driver
+runs the hand-off's command, `goatbuilder federate <peering> --side edge
+--from 11 --to 11 --expect-commit <commit> --expect <file>=<sha256> ...`,
+which runs `peering-wg.yml` on the edge alone and writes what the interface
+holds. On the controller, `goatbuilder federate import <peering> 11 <file>
+--sha256 <code>` checks the interface holds exactly one peer, the key the
+partner's package offers, on the link addresses phase 9 rendered, and that
+the result was made at this checkout's commit from exactly what this
+hand-off carries; then it records phase 11 passed. Under a deploy's approved
+plan, the import first refuses (GB-188) anything the plan was made from that
+changed while the run waited. The edge driver refuses a file in the rendered
+folder that the hand-off did not carry. A deploy now admits the edge at
+phase 10 and stops at phase 11's hand-off. A missing file to carry is
+refused with a new code, GB-344. Phase 11 over ipsec-fips, phases 12 to 14,
+and rotating a two-driver peering's keys are still refused as not built
+(GB-267).
+
+#### Added: a two-driver peering's phase 13 runs the SPIRE forwards on the edge driver
+
+A peering declared `drivers: two` used to refuse every run that reached
+phase 13 (GB-267). Now the controller stops at phase 13 with a hand-off
+that carries, by sha256, what phase 9 rendered for the edge group, and no
+SPIRE bundle file. The edge driver runs the hand-off's command, which runs
+`peering-spire.yml` with `peering_spire_half=edge`: the bundle forwards on
+the edge alone, writing, for each edge host, where it listens for our
+SPIRE server, where each forward sends and whether each forward socket is
+active; an edge host the play could not reach is named and no result is
+written. It needs every carried file named
+with `--expect`, reads them under its own `<work>` only, and refuses a
+file in the rendered folder that was not carried (GB-278). On the
+controller, `goatbuilder federate import <peering> 13 <file> --sha256
+<code>` refuses a result for another peering, a forward that is not
+active, a listen address that is not an IPv4 address, a result made at
+another commit or from other carried files than the stop's, an import
+while the checkout is no longer at the stop's commit, or a result whose
+partner, inbound forward, forward targets (our SPIRE server's address,
+the remote link address), outbound port, declared listen address or SPIRE
+setting differs from what this controller's own Ansible reads for the edge
+(GB-277, naming the key). At the stop, the controller runs the same play
+with `peering_spire_half=values` and `ansible_connection=local`, which
+gathers no facts, reaches no host and changes nothing, and records each
+edge host's values as Ansible resolves them; a play that fails gives no
+hand-off, as does a checkout that moved while it ran. Edge hosts that
+read different values on either driver, an edge result naming other edge
+hosts than the controller's answer, a missing value or a port that is not
+a decimal number are refused at the import (GB-277, naming the host and
+the key).
+`goatbuilder federate <peering> --from 13` runs `peering_spire_half=core`,
+the tasks on our SPIRE server host alone, told where the edge listens. It uses an imported result
+only for the stop it was imported for: each new stop needs a new edge run
+and import, and after the rendered files or the commit changed, once
+phase 13 passed or failed, or when the imported file is gone or changed,
+it makes a new hand-off and runs no play. With one driver,
+`peering_spire_half` defaults to `both` and phase 13 runs as before.
+
+#### Added: a two-driver peering's phase 14 decides the edge's checks from the edge driver's lines
+
+A peering declared `drivers: two` used to refuse every run that reached
+phase 14 (GB-267). Now `goatbuilder federate <peering> --from 14` on the
+controller runs its half first: acceptance fires every probe, reads no edge
+log, and leaves the checks that read our edge's ACL trace pending, writing
+the ids it fired to `<work>/acceptance/ids.json`. The run then stops with a
+hand-off that carries that file by sha256. The edge driver runs the
+hand-off's command, `goatbuilder federate <peering> --side edge --from 14
+--to 14 --expect-commit <commit> --expect acceptance/ids.json=<sha256>`,
+which runs `ops/federation/standup/edge-trace.sh`: it reads our edge
+router's log on the edge host and writes only the lines that carry one of
+those ids, inside the window the probes fired in. On the controller,
+`goatbuilder federate import <peering> 14 <file> --sha256 <code>` refuses a
+file for other ids, another window or with a line the filter would not keep
+(GB-277), and `goatbuilder federate <peering> --from 14` decides the pending
+checks from it, firing nothing again. A half that wrote no ids file gives
+no hand-off (GB-344). The edge driver needs `FED_SSH_KNOWN_HOSTS`, a
+known_hosts file holding the edge host's key, to read the log over ssh. Phase 12 of a two-driver peering is still
+refused as not built (GB-267).
+
+#### Fixed: phase 3's edge half runs on an edge driver that holds no declaration
+
+`goatbuilder federate <partner> --side edge --from 3 --to 3` and
+`goatbuilder federate init --over-ssh <partner> --side edge` measure the edge half
+for the federation interface the edge group declares in the checkout:
+`peering_wg_interface` in its group_vars, else the goat-peering-wg role's default.
+They no longer read `federation.toml`, which an edge driver does not hold, so the
+edge half no longer stops with GB-144 there. The controller's core half still
+checks the interface against the declaration's `[transport] interface` when it
+joins the half (GB-114).
+
+#### Fixed: federate plan no longer reads ready on an age-encrypted CA key that phase 8 will not open
+
+`goatbuilder federate plan` and phase 1 now choose our CA signing key by phase 8's own rule: a key file wins, and the deployment's age-encrypted key (`ca.key.age`) counts only with the opt-in, `goat_federation_ca_key_from_age: true` in the edge group's vars or `FED_CA_KEY_FROM_AGE=1`. Without the opt-in, the `signing-ca` check is BLOCKED (GB-130) and names the opt-in, instead of passing and leaving phase 8 to refuse after phases 1 to 7 have run. (#1918)
+
+#### Changed: join-node adds a first-bite machine to FIRST-BITE
+
+`join-node --class first-bite` was refused at phase 10 (GB-430). Its type file
+now declares its own node class (ADR 1284), so phase 10 mints the machine's key
+with `FIRST-BITE` alone. The class is not delegable, and only the first-bite
+type may declare it. The run is refused before the machine changes (GB-431)
+unless the site's taxonomy has the class and a rule of its rule intents lets
+PLATFORM-ADMIN reach it on SSH. The public `zagros` taxonomy lists the class
+with no rules, so a site supplies the rules in its own intents.
+
+#### Changed: join-node joins a goat-processors machine only where INFRA reaches FUSION on SSH
+
+A goat-processors machine sits in its site's FUSION group and is finished and
+tended over the mesh by the site's management hosts (ADR 1275 2d). `join-node
+--class goat-processors` now refuses, at the run's first phase and before the
+machine changes (GB-431), a site whose rule intents carry no accepted rule
+letting INFRA reach FUSION on tcp 22, beside the rule letting PLATFORM-ADMIN
+reach it. Add a one-way rule from INFRA to FUSION with `port_set: shell` to the
+site's rule intents and apply the declared ACL (standup phase 12). Phase 15
+gains the acceptance row `goat-processors-reached-by-infra-on-ssh`, which reads
+the machine's SSH banner at its mesh address from the site's first management
+machine.
+
+#### Added: join-node runs a joining site's portal, id console and onboard-runner once the goatnet opens a write class
+
+When the goatnet opens a write class (`island_write_classes`), the end-state
+model no longer names the portal, the id console and the onboard-runner as
+gaps at a joining site, and phase 13 at the site's core node runs
+`portal-deploy.yml`, `id-admin-console-deploy.yml` and
+`onboard-runner-deploy.yml`, in that order, each limited to the node. Each
+credential their plays read is required in phase 3 (GB-480). The run is
+refused before any phase (GB-479) when the node declares no `goatnet_site` or
+the goatnet no `goatnet_hub_site`. With no class open, nothing changes: the
+three stay named gaps. The NetBird dashboard stays at the admin writer.
+
+#### Fixed: join-node and standup encrypt a node's disk before the baseline installs Docker
+
+`join-node` had no disk-encryption step. A node that declares `luks_installer_partitions` and `luks_encrypted_lvs` reached phase 13 with `/opt/docker-data` unmounted, and the baseline had installed Docker before the encrypted volume existed. Phase 5 now runs `site-cache-client.yml` (so apt reaches the site cache first, as the baseline's own role arranges) and then `mgmt-host-luks.yml`, limited to the node, before the baseline, so Docker's data-root is on the mounted encrypted LV. A node that declares no LUKS entry gets a SKIP line saying so. A node whose `platform_family` encrypts with LUKS in every model, and that declares no entry and no exclusion, is refused at the run's first phase, a resumed run included, before it changes (GB-481). `standup` phase 2, the observability host's baseline leg and `goat-standup.sh` now run the site cache, Tang and LUKS before the baseline too. Every one of these paths runs `mgmt-host-luks.yml` again after the baseline, whose reboot locks a passphrase or FIDO2 volume (a goatlite's docker-data volume among them) that only the LUKS play reopens. A LUKS list set to text that is neither a list nor a template is refused (GB-481). `luks-unlock` refuses, at its first step, to mount an encrypted LV over a directory that holds files, a symlink, or another device's mount.
+
+#### Added: a joining site's SPIRE server and its founder's federate, and the spire role takes a sibling's bundle from its own server (GB-467)
+
+The sites of one goatnet recognise each other's SPIRE trust domains by federation (ADR 1164 D2). After a joining site's own SPIRE server, `join-node` phase 13 checks that the host the joining site names runs the founder's server (`spire-server-check.yml`, read-only), deploys the founder's server again there so each server federates with the other, and checks that each holds the other's bundle. The plan is refused (GB-467) unless both sites' group_vars declare it with each other: `spire_federation_enabled: true`, `spire_federation_publish_bundle_endpoint: true`, `spire_federation_bundle_host_bind: "{{ mesh_ip_a }}"`, and a `spire_federates_with` entry for the other site with its `bootstrap_from` host; the message names each line.
+
+The spire role takes a sibling's bundle from the sibling's own server, an inventory host whose `server.conf` names that trust domain, only while it holds none, and sets only the CA certificates whose URI SANs are exactly that trust domain. A site that publishes its bundle endpoint does so on its own mesh address, port 8444 by default (8443 is Traefik's on loopback); a site that does not publishes nothing and its spire-server is not recreated. The role now restarts spire-server when a deploy changes its `server.conf`, or when the file differs from the one it last loaded (it keeps that file's checksum beside it), so a newly declared sibling is loaded; a deploy that changes nothing restarts nothing. When either site's trust domain cannot be read, join-node refuses (GB-468) if the joining site declares federation (in its own group_vars or `group_vars/all`) or the founder declares it toward the joining site, and otherwise says in a SKIP line that the two servers are not federated. Phase 13 judges the joining node's federation settings again on the values Ansible resolves for it (host_vars, its inventory line, its groups and `group_vars/all`) before the site's SPIRE server is deployed, and the spire role refuses the same at a joining site whichever command runs it. The role reads `spire_federation_enabled` as Ansible's `bool` everywhere, `server.conf` included, so a value such as `enabled` no longer turns federation on. A `spire_federates_with` entry takes its bundle one way, `bundle_b64` or `bootstrap_from`; join-node (GB-467) and the role, as its first task, refuse an entry with both. The join deploys the founder's SPIRE server again: its spire-server is recreated once for the published bundle port and restarted once to load its new `server.conf`, and its agents keep serving their cached SVIDs meanwhile.
+
+#### Fixed: join-node phase 3 reads secret references from GOAT_REFS_DIR
+
+`join-node` phase 3 now reads and writes a joining site's secret references in
+the directory `GOAT_REFS_DIR` names, when it is set, as `with-secrets` does.
+Before, it read only the checkout's `.envrc.local.d`, so a run that resolved
+under `with-secrets` was refused with GB-352 (#1816).
+
+#### Added: a write class opens only once its gate G3 has passed (GB-475)
+
+When `island_write_classes` lists a class that
+`ops/ansible/files/island-write-class-g3.json` does not record as passed,
+join-node refuses before any phase with GB-475, and the admin-write guard
+refuses the admin surfaces, for `island_write_classes` and each surface's own
+class list, in every play that includes it; the portal, id console and
+onboard-runner roles refuse the same in every play that runs them, and
+their env templates never render such a class. `ops/ci/island-g3-record.py` computes the record
+per class from the write inventory and the partition harness; `--explain`
+lists what holds each class back. The guard also refuses a surface's own class
+list set apart from `island_write_classes`. No class passes today.
+
+#### Added: join-node runs a joining site's read-only NetBird dashboard, its client written at the hub
+
+At a joining site whose group_vars set `netbird_dashboard_read_only: true`,
+phase 13 first writes the site's public OAuth2 client,
+`netbird-dashboard-<site_id>`, at the hub's Hydra
+(`dashboard-oidc-client-at-hub.yml`), then runs `dashboard-deploy.yml` on the
+core node, read-only, with the client at the hub and the site's management
+audience. No secret is read. Before any phase the run is refused with GB-476
+when the goatnet names no hub that a group of the inventory is, the site is
+the hub, the site declares no `auth_audience` in its own group_vars, or a
+group_vars file of the site or of `all` cannot be read. In phase 3, before
+the node changes, join-node also runs the hub play check only
+(`dashboard_oidc_client_check_only=true`, no call to Hydra) and stops with
+GB-476 when the hub refuses: the audience or `site_id` is another site's,
+the hub has no single admin writer, or the hub does not answer. The
+end-state model then names no gap for the dashboard at that site; without
+the flag it stays a gap.
+
+join-node now reads `goatnet_founder` as Ansible 2.20's `bool` filter does,
+as site-bootstrap already reads it: `y`, `t` and a value padded with spaces
+are false, so a site that sets one of them is a joining site.
+
+#### Fixed: join-node --reseed copies its tables as the subscription's roles and resumes after a stop
+
+The table copy of `join-node --reseed` runs as the roles of the subscription's connection strings. The reseed step now gives each a role, for the length of the copy, holding exactly what the copy needs, and the synced step drops it. Before it truncates anything, the step refuses a copied table the copy cannot run under, a trigger or row-level security, naming each (GB-485). A run that stops after its truncate resumes the copy, including what the founder changed while it was stopped; a table it recorded that is no longer there is named (GB-488). (#1898)
+
+#### Fixed: join-node --reseed from the hub keeps the hub's platform admins
+
+In a database with the platform-admin guard, the table copy of `join-node --reseed` from the hub now keeps the identities holding `PLATFORM-ADMIN` as the hub has them; from a founder that is not the hub the group is stripped and logged, as before. The synced step refuses while the rebuilt site holds a platform admin the hub does not, naming each (GB-349), and the reseed step refuses a founder subscription name too long for the guard to tell the copy apart (GB-489). (#1899)
+
+#### Changed: join-node --reseed's first step deletes and names copy markers a stopped run left
+
+In a database with the platform-admin guard, the first step of `join-node --reseed` (`lost`) now deletes each copy marker (`goat_reseed_copy`) a stopped run left and prints a line naming it, its role and when it was written. The one marker it keeps is that of the subscription from the founder the rebuild copies through, in a database it rebuilds, while that copy is under way; it prints a line saying so, and the rebuild's synced step deletes it. The reseed step's own sweep keeps the same marker and deletes every other. (#1905)
+
+#### Added: join-node runs a joining site's own SPIRE server and agent, before its data router (GB-465, GB-466, GB-482 to GB-484)
+
+Every site runs its own SPIRE server under its own trust domain (ADR 1164), so a site cut off from the others still issues its workloads' identities. At a joining site's core node, phase 13 now runs `spire-deploy.yml`, limited to the node, after the site's service leaves and before its data router, with the site's own Postgres password and its own SPIRE datastore password, `<SITE>_SPIRE_DB_PASS`, which phase 3 mints. A gate before it refuses that password unset or unresolved (GB-466). The plan is refused (GB-465) unless the site's group_vars wire the server's CA into the site's own router, as goatlite does for a founder: the CA (`/opt/spire/data/server/spire-ca.pem`) among `goat_zenoh_extra_ca_paths`, and the site's own router trust file and container as `spire_trust_sync_router_trust_file` and `spire_trust_sync_restart_containers`. The message gives each line to add. The plan is also refused when the site's group_vars federate its SPIRE server with a trust domain other than its founder's, or name federated edges (GB-482); when another host of the site's group has `router_role` A, or the node's own `router_role` is not A, so a second core node would start a second CA (GB-483); and when `spire_server_host_port` is the NetBird management container's port (GB-484). The end-state model no longer names `spire` and `spire-agent` as a gap at a joining site. A site joined before this change runs no SPIRE, so `goatbuilder diff` and `status` report its `spire` and `spire-agent` as unknown until it gets them: run `goatbuilder join-node` for its core node again with `--from 13`.
+
+#### Added: join-node runs Grafana at a single-host joining site, its OAuth2 client written at the hub
+
+At a joining site with no obs host of its own, once the goatnet names its hub
+(`goatnet_hub_site`) and a site group of the inventory is that hub, phase 13
+first writes the site's Grafana OAuth2 client, `grafana-<site_id>`, at the
+hub's Hydra (`grafana-oidc-client-at-hub.yml`, at the hub group's admin
+writer), then runs `obs.yml` on the core
+node with Grafana on and no client write at the site's Hydra. Grafana's admin
+password (16 characters or more) and client secret (32 or more) are required
+in phase 3 (GB-472). A node joined at the hub's own site keeps the client
+id `grafana`. With no hub a
+group is, Grafana stays off and is named as not built, as before. `obs.yml`
+takes the client id from `obs_grafana_oidc_client_id` (default `grafana`). A rerun of
+the Grafana client role rewrites the client only on a real change and says
+`secret re-minted` when its secret is new. It checks the secret by signing in
+as the client at Hydra's token endpoint, and keeps no copy or hash of it.
+
+#### Fixed: join-node phase 3 explains a missing GOAT_SECRET_VAULT
+
+When `join-node` phase 3 stops because `newsite-secrets.sh` has no 1Password
+vault to write a joining site's own values to, the failed phase now names
+`X-SECRETS-006` and its fix: set `GOAT_SECRET_VAULT` to the vault the
+goatnet's `op://` references use, then resume with `--from 3`. Before, it said
+there was no known error in the output (#1813).
+
+#### Fixed: two machines of one router_role each check their own LUKS passphrase
+
+`mgmt-host-luks.yml` checked one variable built from the site and the machine's `router_role`, so two observability machines of one site, both `router_role: C`, were refused on one shared name while their LUKS entries named per-machine variables. It now checks the passphrase each entry carries: every installer partition, and every data volume that sets `passphrase:`, must resolve to a non-empty value, and a refusal names the machine and each empty entry without printing any value. `join-node --class obs` at a joining site no longer asks for `luks_passphrase_envvar` or a `router_role` (GB-454). An entry that uses `luks_passphrase_envvar` still gets `<SITE>_<ROLE>_LUKS_PASS` when the machine does not declare the name.
+
+#### Fixed: Docker is running at the end of the LUKS run that follows the baseline's reboot
+
+The baseline's reboot leaves a passphrase-unlocked volume locked, so Docker and containerd, which require its mount, fail at boot. The LUKS run that follows the baseline (standup phase 2, the observability host's baseline leg, join-node phase 5) reopened and mounted the volume but started neither. `luks-unlock` now starts each service named in a volume's `systemd_requires` once the volume is mounted, if it is installed and not active. A FIDO2-only volume is not opened by the play: open it with its key before that run.
+
+#### Added: join-node puts tcpdump, ethtool and the watchdog device on a network tap before goatrope
+
+goatrope installs no package and refuses without `tcpdump` and `ethtool`, and its
+`check` fails without a hardware watchdog device. `join-node --class network-tap`
+phase 13 now runs `ops/ansible/network-tap-machine.yml` before goatrope's own play:
+it installs both packages, loads the watchdog module a machine declares in its
+host_vars as `tap_watchdog_module` (now and at every boot; on Ubuntu, with the
+extra modules of every later kernel), and, where goatrope is pinned for the tap,
+fails unless the machine has `/dev/watchdog0`, saying what to declare. A machine
+whose firmware gives it the device declares nothing, and a tap with no goatrope
+pin is not held to the device.
+
+#### Fixed: a checkout at goatbuilder's own release tag passes doctor and runs
+
+A checkout of goatcore exactly at the release tag of the goatbuilder that runs
+it (`goatbuilder/v<its version>`, a shallow clone of the tag or a full clone
+checked out at it) is the release that goatbuilder is. `goatbuilder doctor`
+refused it as a detached HEAD, and a real run's fresh-source check refused it
+as behind origin/main (GB-064), or, from a shallow clone, as having no main to
+judge against (GB-065). Now doctor's checkout row passes on that tag, and the
+fresh-source check of `deploy`, `rollback`, `standup` and `join-node` judges the
+checkout against the tag on the trunk remote in place of main. With `--offline`,
+the local tag must be an annotated tag, on the cached main when one exists, at a
+commit whose goatbuilder version is the tag's; an annotated tag of that name made
+locally on a main commit at that version is trusted offline, while online the
+remote's tag decides. An assembled tree, and a checkout whose fresh-source check
+predates this release (including one at an earlier release tag), are run exactly
+as before. Any other detached HEAD or tag is refused as before, and the GB-064 and
+GB-065 refusals name both checkouts a run may go from: exactly at the release
+tag of this goatbuilder, or current with main.
+
+`goatbuilder join-node` now runs the fresh-source check once before its first
+play and pins the trunk it judged on every play, as `standup` does, so a merge
+that lands while a node joins no longer stops it partway, and a dry run names
+the check.
+
+#### Changed: store roles' postgres queries resolve names only from pg_catalog, the first part of the fix for GHSA-gcm3-xj25-hjmq
+
+Every `psql` the playbooks and roles run as `postgres` in a database a service
+login owns now starts with `search_path=pg_catalog,pg_temp` and names its tables
+with their schema, so the names it uses resolve only from `pg_catalog`. This
+release includes the first part of the fix for advisory GHSA-gcm3-xj25-hjmq.
+`ops/ci/check-postgres-psql-search-path.py` refuses a new `psql` run as
+`postgres` without the option (#1932).
+
+#### Changed: join-node adds a vendor gateway to VENDOR-GATEWAY
+
+`join-node --class vendor-gateway` was refused at phase 10 (GB-430). Its type
+file now declares its own node class (ADR 1275 2f), so phase 10 mints the
+machine's key with `VENDOR-GATEWAY` alone. The class is not delegable, only the
+vendor-gateway type may declare it, and an overlay's type never does. The run is
+refused before the machine changes (GB-431) unless the site's taxonomy has the
+class and a rule of its rule intents lets PLATFORM-ADMIN reach it on SSH. The
+public `zagros` taxonomy lists the class with no rules, so a site supplies the
+rules in its own intents.
+
+### For someone contributing
+
+Nothing.
+
+### To be removed
+
+Nothing.
+
 ## 0.10.0 — 2026-12-02
 
 ### For someone deploying

@@ -1,0 +1,93 @@
+name: netbird-mgmt-fips-image
+
+# Builds the `fips` target of ops/netbird/Dockerfile: NetBird management
+# (upstream v0.85.0 with goat's patches, the tree netbird-mgmt.yml builds) on
+# the Go Cryptographic Module, FIPS 140-3 validated (CMVP certificate 5247).
+# Row 8 of docs/design/validated-encryption-every-hop.md.
+#
+# probe:  builds the target natively on amd64 and arm64 and runs
+#         ops/netbird/tests/fips-probe.sh against it: the module in the
+#         management process, TLS on its listener accepting an approved
+#         handshake and refusing ChaCha20 and X25519 (and the same image with
+#         fips140=off accepting them), and the key-exchange group a FIPS-mode
+#         client ends on (SecP256r1MLKEM768 when it offers it first;
+#         X25519MLKEM768 when it offers X25519MLKEM768 first or alone; P-256
+#         when it offers only P-256).
+# end-to-end: on amd64, the mgmt-host-bootstrap integration test that
+#         netbird-mgmt.yml runs against the fleet image, here against the
+#         fips image: Postgres, signal, management, an account, the bootstrap
+#         service user minted, switched on and checked through the REST API.
+# image:  the shared multi-arch build (_image-build.yml). Pull requests build
+#         only; a push to main, or a manual run, publishes netbird-mgmt-fips,
+#         as spire-fips-image.yml does. The fleet image netbird-mgmt is
+#         unchanged: its build takes the Dockerfile's final stage.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/netbird/**'
+      - '.github/workflows/netbird-mgmt-fips-image.yml'
+  pull_request:
+    paths:
+      - 'ops/netbird/**'
+      - '.github/workflows/netbird-mgmt-fips-image.yml'
+  workflow_dispatch:
+
+# Supersede in-flight runs for the same ref; never cancel on main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs-on: ubuntu-24.04
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    name: probe (${{ matrix.arch }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build the fips target
+        run: docker build --target fips -t netbird-mgmt-fips:probe ops/netbird
+      - name: Probe the module, the TLS listener and the key-exchange group
+        run: bash ops/netbird/tests/fips-probe.sh netbird-mgmt-fips:probe
+      - uses: ./.github/actions/setup-go-main-cache
+        if: matrix.arch == 'amd64'
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: ops/mgmt-host-bootstrap/go.sum
+      - name: Management end to end on the fips image (service user, REST API)
+        if: matrix.arch == 'amd64'
+        working-directory: ops/mgmt-host-bootstrap
+        env:
+          MGMT_BOOTSTRAP_MANAGEMENT_IMAGE: netbird-mgmt-fips:probe
+          MGMT_BOOTSTRAP_REQUIRE_SERVICE_USER: '1'
+          MGMT_BOOTSTRAP_DISABLE_GEOLOCATION: 'true'
+        run: go test -tags integration -count=1 -v -run '^TestEndToEnd_FleetServiceUser' -timeout 20m ./...
+
+  image:
+    needs: probe
+    uses: ./.github/workflows/_image-build.yml
+    permissions:
+      contents: read
+      packages: write
+      # _image-build.yml's attest job signs the image's provenance and SBOMs (ADR 1318).
+      id-token: write
+      attestations: write
+    secrets: inherit
+    with:
+      image_name: netbird-mgmt-fips
+      tag_prefix: netbird-mgmt-fips
+      context: ops/netbird
+      target: fips
+      description: "NetBird management v0.85.0 with goat patches, built on the Go Cryptographic Module (FIPS 140-3, CMVP 5247)"

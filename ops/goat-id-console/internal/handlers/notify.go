@@ -228,9 +228,9 @@ func (s *Server) candidateEmail(req notifyRequest) (subject, body string, ok boo
 			profile := s.emailGoatnet(req.Env)
 			b += "Enroll your machine onto the mesh (NetBird client, one time):\r\n\r\n" +
 				"    macOS / Linux:\r\n" +
-				"    " + welcome.EnrollCommand(s.Cfg.NotifyMgmtURL, strings.TrimSpace(req.SetupKey), s.Cfg.NotifyRosenpass, profile) + "\r\n\r\n" +
+				"    " + welcome.EnrollCommand(s.Cfg.NotifyMgmtURL, strings.TrimSpace(req.SetupKey), welcome.MeshPQ{Rosenpass: s.Cfg.NotifyRosenpass, PqMlkem: s.Cfg.NotifyPqMlkem}, profile) + "\r\n\r\n" +
 				"    Windows (administrator Command Prompt):\r\n" +
-				"    " + welcome.WindowsEnrollCommand(s.Cfg.NotifyMgmtURL, strings.TrimSpace(req.SetupKey), s.Cfg.NotifyRosenpass, profile) + "\r\n\r\n"
+				"    " + welcome.WindowsEnrollCommand(s.Cfg.NotifyMgmtURL, strings.TrimSpace(req.SetupKey), welcome.MeshPQ{Rosenpass: s.Cfg.NotifyRosenpass, PqMlkem: s.Cfg.NotifyPqMlkem}, profile) + "\r\n\r\n"
 		} else if strings.TrimSpace(req.SetupKey) != "" {
 			b += "Your mesh enrollment key: " + strings.TrimSpace(req.SetupKey) + "\r\n\r\n"
 		} else {

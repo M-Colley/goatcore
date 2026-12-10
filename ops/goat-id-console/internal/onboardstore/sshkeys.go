@@ -2,7 +2,6 @@ package onboardstore
 
 import (
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
@@ -142,12 +141,15 @@ func SSHKeyFingerprint(body string) string {
 	return "SHA256:" + strings.TrimRight(base64.StdEncoding.EncodeToString(sum[:]), "=")
 }
 
-func newSSHKeyID() (string, error) {
-	var b [8]byte
-	if _, err := rand.Read(b[:]); err != nil {
-		return "", err
-	}
-	return "sshk-" + hex.EncodeToString(b[:]), nil
+// SSHKeyID is a key row's id, derived from the pair that identifies the row
+// (handle, key body): "sshk-" and the first 16 hex characters of
+// sha256(handle, a newline, key body). Two sites that take the same key for
+// the same person while cut off write one row (inventory C23), and Spock
+// records the second as an insert_exists resolution, which value_collisions
+// lists. A row made before this keeps its random id.
+func SSHKeyID(handle, body string) string {
+	sum := sha256.Sum256([]byte(handle + "\n" + body))
+	return "sshk-" + hex.EncodeToString(sum[:])[:16]
 }
 
 // SubmitSSHKey records a key in the `submitted` state. Grants nothing.
@@ -178,11 +180,7 @@ func (s *Store) SubmitSSHKey(ctx context.Context, k *SSHKey, ttlDays int) (*SSHK
 		return nil, errors.New("ssh key submission needs a handle")
 	}
 	if k.ID == "" {
-		id, ierr := newSSHKeyID()
-		if ierr != nil {
-			return nil, ierr
-		}
-		k.ID = id
+		k.ID = SSHKeyID(k.Handle, k.KeyBody)
 	}
 	if k.CreatedAt == 0 {
 		k.CreatedAt = time.Now().Unix()
@@ -259,7 +257,7 @@ func (s *Store) SubmitSSHKey(ctx context.Context, k *SSHKey, ttlDays int) (*SSHK
 // SSHKeyByID returns one key row, or ErrNotFound.
 func (s *Store) SSHKeyByID(ctx context.Context, id string) (*SSHKey, error) {
 	var k SSHKey
-	err := s.db.GetContext(ctx, &k, `SELECT * FROM ssh_keys WHERE id = $1`, id)
+	err := s.db.GetContext(ctx, &k, `SELECT * FROM `+s.sshKeysRead()+` WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -273,7 +271,7 @@ func (s *Store) SSHKeyByID(ctx context.Context, id string) (*SSHKey, error) {
 func (s *Store) SSHKeyByHandleAndBody(ctx context.Context, handle, body string) (*SSHKey, error) {
 	var k SSHKey
 	err := s.db.GetContext(ctx, &k,
-		`SELECT * FROM ssh_keys WHERE handle = $1 AND key_body = $2`, handle, body)
+		`SELECT * FROM `+s.sshKeysRead()+` WHERE handle = $1 AND key_body = $2`, handle, body)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -288,10 +286,10 @@ func (s *Store) ListSSHKeys(ctx context.Context, status string) ([]SSHKey, error
 	var ks []SSHKey
 	var err error
 	if status == "" {
-		err = s.db.SelectContext(ctx, &ks, `SELECT * FROM ssh_keys ORDER BY created_at DESC`)
+		err = s.db.SelectContext(ctx, &ks, `SELECT * FROM `+s.sshKeysRead()+` ORDER BY created_at DESC`)
 	} else {
 		err = s.db.SelectContext(ctx, &ks,
-			`SELECT * FROM ssh_keys WHERE status = $1 ORDER BY created_at DESC`, status)
+			`SELECT * FROM `+s.sshKeysRead()+` WHERE status = $1 ORDER BY created_at DESC`, status)
 	}
 	if err != nil {
 		return nil, err
@@ -350,6 +348,10 @@ func (s *Store) RejectSSHKey(ctx context.Context, id, actor string) error {
 // difference between "an admin said yes" and "it is on the hosts" — the same
 // sent-vs-used distinction the enrolled stage draws for mesh credentials.
 func (s *Store) MarkSSHKeyInstalled(ctx context.Context, id, actor string) error {
+	// With a site the report is this site's own (local.go, rule X9).
+	if !s.site.SingleSite() {
+		return s.markSSHKeyInstalledHere(ctx, id, actor)
+	}
 	if err := s.setSSHKeyState(ctx, id, SSHKeyApproved, SSHKeyInstalled, actor, false); err != nil {
 		return err
 	}
@@ -389,6 +391,10 @@ func (s *Store) RevokeSSHKey(ctx context.Context, id, actor string) error {
 // install time, without changing its state. It is the display-only skip
 // annotation used by the console queue; only applicable to approved rows.
 func (s *Store) RecordSSHKeySkip(ctx context.Context, id, actor, reason string) error {
+	// With a site the report is this site's own (local.go, rule X9).
+	if !s.site.SingleSite() {
+		return s.recordSSHKeySkipHere(ctx, id, actor, reason)
+	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE ssh_keys SET skip_reason = $1, skip_reported_by = $2, skip_reported_at = $3
 			 WHERE id = $4 AND status = $5`,

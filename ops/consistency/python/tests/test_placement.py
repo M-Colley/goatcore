@@ -11,6 +11,7 @@
 #
 # Runs under pytest (CI) and as a plain script (exit 0 = all pass).
 
+import pathlib
 import os
 import sys
 
@@ -92,7 +93,7 @@ def test_empty_role_is_refused():
 def test_validate_runs_the_rules():
     # validate() needs member group_vars directories on disk, so the wiring is
     # asserted on its source: the rules run on every validate().
-    src = open(resolve.__file__).read()
+    src = pathlib.Path(resolve.__file__).read_text()
     body = src[src.index("def validate(goatnets, components):"):]
     body = body[:body.index("\n    return member_of")]
     assert "check_placement(components)" in body

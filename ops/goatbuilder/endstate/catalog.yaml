@@ -35,6 +35,12 @@
 #                                        # group I) or that decision, never as absent. The site's own flag
 #                                        # turning it on closes the gap; a pin, which only
 #                                        # names a version, does not
+#         closes_with: <group_vars key>  # a site switch that closes the gap when true,
+#                                        # without voting on presence (a founder's
+#                                        # value is never read); the site then runs
+#         containers: [...]              # these containers, surfaces and OIDC
+#         surfaces: [...]                # clients in place of the row's own
+#         oidc_clients: [...]
 #       containers: [<name or glob>]     # every one must be running; {site} and
 #                                        # {zenoh_stack} expand from group_vars.
 #                                        # Empty (and no oneshot): the service has no
@@ -45,6 +51,17 @@
 #       surfaces: [<isitup_services id>] # the served names it owns: each must resolve
 #                                        # in the mesh zone and present a valid cert
 #       oidc_clients: [<hydra client id>]# registered in Hydra, redirect on its surface
+#       oidc_clients_when: <switch>      # the clients only where this group_vars switch
+#                                        # (else its role default) is true; a value the
+#                                        # model cannot decide keeps them
+#       joiner_oidc_clients: [<id>]      # at a joining site that is not the hub, in place
+#                                        # of oidc_clients: the client join-node writes at
+#                                        # the hub for the site (site-oidc-client-at-hub.yml),
+#                                        # `<service>-{site}`
+#       obs_host_oidc_clients: [<id>]    # an obs-class service at a site with an obs host
+#                                        # of its own (has_obs_host), in place of
+#                                        # oidc_clients: the clients of the site's issuer
+#                                        # it has there, where the obs-host role runs it
 #       spiffe: [<path>]                 # a SPIRE registration entry for spiffe://<td><path>
 #       assay: [<token>]                 # acceptance rows whose `requires` names a
 #                                        # token here are this service's functional checks
@@ -109,13 +126,19 @@ services:
     ledger: signal-federation-transport
     guard: [ops/ansible/signal-federation-transport.yml, ops/ansible/mgmt-host.yml]
   # The NetBird dashboard is an admin surface: declared at every site; a joining
-  # site does not run it yet (gate rows I1, I4).
+  # site does not run it yet (gate rows I1, I4), unless it runs the read-only
+  # dashboard (netbird_dashboard_read_only; docs/design/mesh-change-control.md
+  # §2): the dashboard container alone, with its own client, written at the hub.
   netbird-dashboard:
     class: mgmt
     present: {every_site: true}
     gap:
       row: "I1, I4"
       why: an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there
+      closes_with: netbird_dashboard_read_only
+      containers: [dashboard]
+      surfaces: [dashboard]
+      oidc_clients: ["netbird-dashboard-{site}"]
     containers: [dashboard, dashboard-admin, oauth2-proxy-dashboard, oauth2-proxy-dashboard-admin]
     ledger: netbird-dashboard
     surfaces: [dashboard, admin-dashboard]
@@ -156,6 +179,18 @@ services:
     ledger: null
     assay: [pgbackrest]
     guard: [ops/ansible/site-bootstrap.yml]
+  # The WAL retention governor: a timer on each site's Postgres host that sets
+  # archive_timeout from Spock subscriber lag (roles/pgbackrest). It goes with
+  # a site's backups, and has no container of its own: its acceptance row (the
+  # timer is active on the site's Postgres host) grades it active.
+  wal-retention-governor:
+    class: mgmt
+    play: wal-retention-governor-deploy.yml
+    present: {pin: wal-retention-governor, var: has_durable_independent_state, default: true}
+    containers: []
+    ledger: wal-retention-governor
+    assay: [wal-retention-governor]
+    guard: [ops/ansible/wal-retention-governor-deploy.yml]
   # join-node builds the data router at every joining site's core node (phase
   # 13, zenoh-deploy.yml; gate row I3). A pin's `absent: true` still decides.
   zenoh-router:
@@ -181,7 +216,7 @@ services:
     assay_exclude: [declared-service-actually-deployed]
   lan-coredns:
     class: mgmt
-    play: site-services.yml
+    play: lan-coredns-deploy.yml
     present: {var: lan_coredns_enabled}
     containers: [lan-dns]
     ledger: lan-coredns
@@ -205,8 +240,18 @@ services:
       row: "I1, I4"
       why: an admin surface cannot be turned on at a second site before its store is at the multi-writer schema and its write class is switched on there
       # Closes when the goatnet opens a write class (island_write_classes,
-      # design island-mode-multi-writer.md §9.2): join-node then builds it.
+      # design island-mode-multi-writer.md §9.2) and its registry replicates:
+      # a joining site's portal starts only once the hub's slot ranges reach
+      # its registry (design, version 6), and goat-zenoh-portal-store refuses
+      # a replicated registry until ADR 1165 step 6.
       opens: island_write_classes
+      # With admin_stores_shared_database true the registry is a schema of
+      # goat_admin (ADR 1296), so that database is the one that replicates.
+      waits_on_replication:
+        database: portal_registry
+        shared_database: goat_admin
+        row: I4
+        why: the portal at a joining site starts only once the hub's slot ranges reach its registry, and the registry joins a Spock replication set only at ADR 1165 step 6 (goat-zenoh-portal-store refuses one before then)
     containers: [goat-zenoh-portal]
     ledger: goat-zenoh-portal
     surfaces: [zenoh-portal]
@@ -218,6 +263,8 @@ services:
     ledger: isitup
     surfaces: [netview, netview-response, peerview-peers, peerview-demand]
     oidc_clients: [isitup]
+    joiner_oidc_clients: ["isitup-{site}"]
+    assay: [isitup]
 
   # --- identity and onboarding ---------------------------------------------
   id-admin-console:
@@ -349,6 +396,7 @@ services:
     ledger: consistency-console
     surfaces: [consistency]
     oidc_clients: [consistency-console]
+    joiner_oidc_clients: ["consistency-console-{site}"]
   consistency-aggregator:
     class: mgmt
     present: {pin: consistency-aggregator, var: consistency_aggregator_enabled}
@@ -427,12 +475,14 @@ services:
     mesh: {internal: [tcp/9000]}
     surfaces: [minio-console]
     oidc_clients: [minio]
+    oidc_clients_when: minio_operator_idp_enabled
   compliance-proxy:
     class: mgmt
     present: {var: compliance_proxy_enabled}
     containers: [aws-sigv4-proxy-compliance, oauth2-proxy-compliance]
     ledger: compliance-proxy
     surfaces: [compliance]
+    joiner_oidc_clients: ["compliance-proxy-{site}"]
   herd:
     home: goatstuff
     class: mgmt
@@ -454,6 +504,7 @@ services:
     containers: ["relay-health*", oauth2-proxy-relay-health]
     ledger: relay-health
     oidc_clients: [oauth2-proxy-relay-health]
+    joiner_oidc_clients: ["relay-health-{site}"]
 
   # --- downloads, docs, training and demo surfaces --------------------------
   goat-get:
@@ -549,6 +600,10 @@ services:
     ledger: null
     surfaces: [grafana]
     oidc_clients: [grafana]
+    # On an obs host the obs-host role runs Grafana and signs it in only with
+    # operator_idp_enabled, at the operator IdP (oauth2.ops.<site>), never the site's Hydra
+    # (roles/obs-host/templates/docker-compose.yml.j2).
+    obs_host_oidc_clients: []
   obs-exporters:
     class: obs
     play: obs.yml

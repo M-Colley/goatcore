@@ -233,10 +233,14 @@ portal_acl_admin_rest_url: "http://{{ zenoh_stack | default('goat-zenoh') }}-rou
 # read-only into the container.
 portal_ca_bundle_dir: "/etc/{{ site_id }}-ca"   # a shared role must not name a goatnet
 # Controller-side sources for the Path-B CA bundle + age identity, staged onto
-# the host by the role (real-mint mode). Per-goatnet, derived from site_id — the
-# CA key + age identity live on the operator laptop, never in the repo.
-portal_ca_root_src: "{{ playbook_dir }}/../enrollment/ca/{{ site_id }}/root-cert.pem"
-portal_ca_key_src: "{{ goat_controller_state_dir | default(lookup('env', 'HOME') ~ '/.goat/state') }}/{{ site_id }}-ca/ca.key.age"
+# the host by the role (real-mint mode). Per-goatnet: the CA key + age identity
+# live on the operator laptop, never in the repo. The CA is the goatnet's own,
+# named by its founder site: a joining site (join_founder_site in its
+# group_vars) has no CA of its own, its leaves are signed by its founder's
+# (ops/scripts/mint-site-certs.sh, GB-588), as mesh-enroll-host.yml reads it.
+portal_ca_site: "{{ join_founder_site | default(site_id, true) }}"
+portal_ca_root_src: "{{ playbook_dir }}/../enrollment/ca/{{ portal_ca_site }}/root-cert.pem"
+portal_ca_key_src: "{{ goat_controller_state_dir | default(lookup('env', 'HOME') ~ '/.goat/state') }}/{{ portal_ca_site }}-ca/ca.key.age"
 portal_age_identity_src: "{{ lookup('env', 'HOME') }}/.config/age/keys.txt"
 portal_age_identity_path: "/etc/{{ site_id }}-age/keys.txt"   # a shared role must not name a goatnet
 portal_ca_root_cert: "/etc/{{ site_id }}-ca/root-cert.pem"   # a shared role must not name a goatnet
@@ -286,11 +290,10 @@ portal_cert_sign_fake: false
 # separate hand-delivered file.
 #
 # Empty by default = OFF: the .cbor is omitted (graceful) and the bind-
-# mount is skipped, so a routine portal redeploy is safe even before the
-# binary exists. To ENABLE: (1) place a native-arch bundle-create at the
-# path below on the host (same as cert-sign — see role README), then
-# (2) set portal_bundle_create_bin to that path in group_vars and redeploy.
-# Enabling before the binary is placed would fail the container's bind-mount.
+# mount is skipped. To ENABLE, set portal_bundle_create_bin to a host path
+# in group_vars and redeploy: the role builds bundle-create from this
+# checkout for the host's architecture and installs it there on every run
+# (tasks/bundle-create-install.yml), and refuses a directory at the path.
 portal_bundle_create_bin: ""
 
 # The PUBLIC key of the CA that signs the .cbor, staged on the host and shipped
@@ -404,7 +407,7 @@ portal_intake_base_url: ""
 # .envrc.local.d (site-a→SITE_A). replace('-','_') keeps the
 # env-var name shell-legal for hyphenated site_ids.
 portal_netbird_mgmt_url: "https://{{ site_dns_zone }}"
-portal_netbird_api_token_envvar: "{{ site_id | upper | replace('-', '_') }}_NB_API_TOKEN"
+portal_netbird_api_token_envvar: "{{ (join_founder_site | default(site_id, true)) | upper | replace('-', '_') }}_NB_API_TOKEN"
 # The name the token carries INSIDE the container (portal.env). A goatnet whose
 # pinned image predates PORTAL_NETBIRD_API_TOKEN sets the name that image reads,
 # or a list of names: portal.env then carries the token under each, and any of
@@ -696,3 +699,44 @@ portal_slot_ranges: "{{ goatnet_slot_ranges | default('') }}"
 #     the hub it accepts every write; anywhere else it refuses every write
 #     whose class is not in the list. With no site it ignores the setting. ---
 portal_island_write_classes: "{{ island_write_classes | default([]) }}"
+
+# After the portal starts, tasks/router-wait.yml waits for the router its
+# start recreates (the slot-fragment reload, GHSA-rr3p) to answer again, and
+# refuses with GB-576 when it does not. The router's REST port on this host,
+# the reload unit and script the goat-zenoh role installs, and three budgets:
+# the portal's boot render (30 x 2 s); the load (40 x 10 s, longer than the
+# reload's 300 s batch window, zenoh_slot_reload_interval_s); the router's
+# answer (100 x 3 s; a router with a thousand slot storages answers after
+# about 45 s).
+portal_router_rest_url: "http://127.0.0.1:{{ goat_zenoh_rest_port | default(8000) }}"
+portal_slot_reload_unit: "{{ zenoh_stack | default('goat-zenoh') }}-slot-fragment-reload.service"
+portal_slot_reload_script: "/usr/local/sbin/{{ zenoh_stack | default('goat-zenoh') }}-slot-fragment-reload"
+portal_router_render_retries: 30
+portal_router_render_delay: 2
+portal_router_load_retries: 40
+portal_router_load_delay: 10
+portal_router_wait_retries: 100
+portal_router_wait_delay: 3
+
+# With portal_store_only true, a run stops after the store step (the gate, the
+# Postgres database and, with portal_store_install_sql, the registry's schema)
+# and starts nothing: `goatbuilder join-node` installs a joiner's registry
+# schema this way before it seeds goat_admin from the founder and wires it to
+# Spock, and deploys the portal after that (ADR 1296; the seed is data-only).
+portal_store_only: false
+
+# --- Database TLS client certificate (portal_db_tls, goat-zenoh-portal-store) --
+# With portal_db_tls, a spiffe-helper sidecar fetches the portal's X509-SVID
+# from the SPIRE agent's Workload API and writes the certificate, key and trust
+# bundle into portal_svid_dir, which the portal mounts read only as /svid. The
+# helper runs as the portal image's user (portal_spire_uid, the Dockerfile's
+# USER) so the portal can read the 0600 key it writes. The sidecar image is the
+# digest-pinned fabric_health_spiffe_helper_image from the goatnet's SPIRE
+# group_vars unless portal_spiffe_helper_image is set.
+portal_spire_socket_dir: "/run/spire/sockets"
+portal_svid_dir: "/var/lib/goat-zenoh-portal-svid"
+portal_spire_uid: 65532
+# The helper's ceilings, as docker `cpus` and `memory` values. It holds one
+# SVID and polls one Unix socket, so it needs little of either.
+portal_spiffe_helper_cpus_limit: "0.1"
+portal_spiffe_helper_memory_limit: "64m"

@@ -65,13 +65,14 @@ def check_declared(site: str, m: dict, t: dict | None = None) -> int:
     if t is not None and site not in (t.get("netbird_acl_taxonomy") or {}):
         print(f"FAIL: '{site}' has no stanza in {TAXONOMY.relative_to(REPO)}. The ACL play "
               "refuses a site whose groups are not declared there: add the stanza "
-              "(site_prefix and groups) beside its rules.")
+              "(site_prefix and groups) under netbird_acl_taxonomy:, beside its rules.")
         return 1
     entry = (m.get("netbird_acl_matrix") or {}).get(site)
     if entry is None:
         print(f"FAIL: '{site}' has no entry in {MATRIX.relative_to(REPO)}. A goatnet with no "
               "declared ACL has no reach at all once NetBird's Default is off (ADR 1185): "
-              "declare its rules in ops/warrant/rule-intents/ and regenerate.")
+              "declare its rules in ops/warrant/rule-intents/netbird-acl.yaml, then write "
+              "the matrix with: python3 ops/warrant/generate.py")
         return 1
     action = (entry.get("cutover") or {}).get("default_policy_action")
     if action != "delete":

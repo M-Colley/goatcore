@@ -14,7 +14,7 @@ role to build and no scatter to consolidate** (verified 2026-07-29):
 |---|---|---|
 | F-261 | netbird | `network-online` drop-in + probe-driven self-heal watchdog (`netbird-boot-selfheal`) |
 | F-203 | audit-subscriber | retry-forever reconnect |
-| F-200 | SPIRE agent | `agent_ttl=360h` (join token survives downtime) |
+| F-200 | SPIRE agent | `agent_ttl=360h` (join token survives downtime); past it, `spire-trust-sync.timer` mints a new join token for an agent restarting on a used one, except while the server has banned an agent of that node or its agent records cannot be read (`roles/spire/tests/trust-sync-rescue-test.sh`) |
 | F-202 | SPIRE trust bundle | `spire-trust-sync.timer` |
 | F-251 | RTC-less Jetson | `fake-hwclock` (cold boots don't land in 1970 → mTLS survives) |
 

@@ -103,10 +103,13 @@ import tempfile
 
 MARKER = ".goat-assembled"
 # What the overlay's assemble step does not copy (it is not part of the tree).
-NOT_COPIED = {"assemble.sh", "README.md"}
+# .github/dependabot.yml configures the overlay repository's own Dependabot;
+# the tree keeps goatcore's.
+NOT_COPIED = {"assemble.sh", "README.md", ".github/dependabot.yml"}
 # Overlay paths that change no deploy: an overlay commit touching only these does
 # not make an assembled tree stale.
-NOT_DEPLOYED = [":(exclude)docs", ":(exclude)README.md", ":(exclude)assemble.sh"]
+NOT_DEPLOYED = [":(exclude)docs", ":(exclude)README.md", ":(exclude)assemble.sh",
+                ":(exclude).github/dependabot.yml"]
 # Where a goatcore file edited inside the assembled tree changes a deploy.
 CORE_DEPLOYED = ["ops", "goatcore.ref"]
 # Files a stand-up phase writes into the tree it runs from. A resume after that
@@ -131,6 +134,7 @@ def standup_outputs(paths, repo=None):
             import standup_written
             own += [p for p in paths if p not in own and standup_written.is_recorded(repo, p)]
         except ImportError:
+            # No standup_written module beside this file: only the fixed patterns apply.
             pass
     return own, [p for p in paths if p not in own]
 
@@ -540,7 +544,7 @@ def check(repo, offline, quiet):
     name_standup_outputs(own)
     if diff:
         shown = "\n    ".join(diff[:10]) + (f"\n    … and {len(diff) - 10} more" if len(diff) > 10 else "")
-        refuse("GB-064", f"{len(diff)} file(s) this tree deploys from differ from overlay commit {oc[:12]} (edited after assembly)",
+        refuse("GB-607", f"{len(diff)} file(s) this tree deploys from differ from overlay commit {oc[:12]} (edited after assembly)",
                ["changed or missing:\n    " + shown,
                 "Edit the overlay, commit, re-assemble; a deploy renders only what a commit records.", reassemble])
     supplied = overlay_tree(od, ocsha)

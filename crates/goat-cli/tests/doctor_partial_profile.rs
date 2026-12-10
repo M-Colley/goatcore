@@ -4,7 +4,10 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::process::Command;
 
-fn profile_with_daemon(router_endpoint: bool, portal_endpoint: bool) -> (
+fn profile_with_daemon(
+    router_endpoint: bool,
+    portal_endpoint: bool,
+) -> (
     tempfile::TempDir,
     std::path::PathBuf,
     std::thread::JoinHandle<()>,
@@ -116,7 +119,12 @@ fn all_runs_portal_when_router_endpoint_is_missing() {
     let (dir, socket, daemon) = profile_with_daemon(false, true);
     let (records, output) = doctor(dir.path(), &socket, true);
     daemon.join().unwrap();
-    assert_eq!(records.len(), 5, "{}", String::from_utf8_lossy(&output.stdout));
+    assert_eq!(
+        records.len(),
+        5,
+        "{}",
+        String::from_utf8_lossy(&output.stdout)
+    );
     assert_eq!(records[1]["verdict"], "skip");
     assert_eq!(records[2]["verdict"], "ok");
     assert_eq!(records[3]["verdict"], "skip");

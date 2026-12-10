@@ -1,0 +1,15 @@
+code: GB-647
+tool: goatbuilder
+title: the offline verification bundle cannot be read, or holds what its layout version does not name
+what: "`goatbuilder update verify-release --bundle` reads the release's offline verification bundle, an uncompressed tar, and trusts nothing it carries: every member must be one its `layout` version names (the checksums, their two signatures, the release's git tag and commit, and each asset's signature, provenance and SBOM attestation). The bundle could not be read, is not a plain tar of plain files, is missing a member, holds a member its layout does not name (such as a trusted root or a signer list), or names a layout version this goatbuilder does not read. Nothing was verified."
+causes:
+  - "the bundle was changed after the release workflow built it: a member added, renamed or removed"
+  - "the bundle is from a later release whose layout version only a later goatbuilder reads"
+  - "the file named by --bundle is not a release's <binary>-offline-bundle.tar, or it was compressed"
+fixes:
+  - "download the release's <binary>-offline-bundle.tar again, unchanged, beside its binaries"
+  - "for a later layout version: verify with the goatbuilder of that release or a later one, itself verified when it was installed"
+read: docs/design/goatbuilder-distribution.md
+exit: 1
+matches:
+  - "GB-647: "

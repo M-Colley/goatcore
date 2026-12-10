@@ -34,11 +34,15 @@ Examples:
 """
 import argparse
 import json
+import os
 import re
 import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from ory_hub import refuse_unless_hub  # noqa: E402  (ops/identity/ory_hub.py, copied beside it)
 
 DEFAULT_ADMIN = "http://127.0.0.1:4434"
 PAGE_SIZE = 500
@@ -144,6 +148,12 @@ def main():
     ap.add_argument("--reverse", action="store_true", help="move org -> vendor (rollback direction)")
     ap.add_argument("--verify", action="store_true", help="just report identity counts by trait state and exit")
     args = ap.parse_args()
+    # Class 5 (inventory K8): --apply writes only at the hub, as this site's own
+    # record says, checked before anything is read or written.
+    if args.apply:
+        refused = refuse_unless_hub("backfill-vendor-to-org-trait")
+        if refused:
+            return refused
 
     src_key, dst_key = ("org", "vendor") if args.reverse else ("vendor", "org")
 

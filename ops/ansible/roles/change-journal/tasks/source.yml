@@ -1,0 +1,98 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# On the machine running Ansible, once: find the SQL, from the checkout or a
+# release archive, and refuse it unless its sha256 is the pin's.
+
+- name: change-journal | source | the release is named in full
+  ansible.builtin.assert:
+    that:
+      - change_journal_release_archive is match('^/')
+      - change_journal_release_sha256 is match('^[0-9a-f]{64}$')
+      - change_journal_release_version is match('^[0-9]+[.][0-9]+[.][0-9]+$')
+    fail_msg: >-
+      change-journal: change_journal_source=release needs change_journal_release_archive
+      (the release archive's absolute path on this machine), change_journal_release_sha256
+      (its sha256) and change_journal_release_version (the VERSION it holds, e.g. 0.1.0).
+    quiet: true
+  when: change_journal_source == 'release'
+
+- name: change-journal | source | a directory for the release
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: change-journal-
+  register: change_journal_release_dir
+  when: change_journal_source == 'release'
+
+- name: change-journal | source | read the release archive's digest
+  ansible.builtin.stat:
+    path: "{{ change_journal_release_archive }}"
+    checksum_algorithm: sha256
+  register: change_journal_release_stat
+  when: change_journal_source == 'release'
+
+- name: change-journal | source | the release archive is the one named
+  ansible.builtin.assert:
+    that:
+      - change_journal_release_stat.stat.exists
+      - change_journal_release_stat.stat.checksum == change_journal_release_sha256
+    fail_msg: >-
+      change-journal: {{ change_journal_release_archive }}
+      {{ ('has sha256 ' ~ change_journal_release_stat.stat.checksum) if change_journal_release_stat.stat.exists else 'does not exist' }},
+      not {{ change_journal_release_sha256 }}. Nothing was installed.
+    quiet: true
+  when: change_journal_source == 'release'
+
+- name: change-journal | source | unpack it
+  ansible.builtin.unarchive:
+    src: "{{ change_journal_release_archive }}"
+    dest: "{{ change_journal_release_dir.path }}"
+    remote_src: true
+  when: change_journal_source == 'release'
+
+- name: change-journal | source | where the component is
+  ansible.builtin.set_fact:
+    change_journal_component_dir: >-
+      {{ change_journal_release_dir.path if change_journal_source == 'release'
+         else change_journal_tree_dir }}
+
+- name: change-journal | source | read the SQL's digest and the component's VERSION
+  ansible.builtin.stat:
+    path: "{{ change_journal_component_dir }}/sql/change_journal.sql"
+    checksum_algorithm: sha256
+  register: change_journal_sql_stat
+
+- name: change-journal | source | the SQL is there and is the pinned one
+  ansible.builtin.assert:
+    that:
+      - change_journal_sql_stat.stat.exists
+      - ('change-journal@sha256:' ~ change_journal_sql_stat.stat.checksum) == change_journal_ref
+    fail_msg: >-
+      change-journal: {{ change_journal_component_dir }}/sql/change_journal.sql
+      {{ ('has sha256 ' ~ change_journal_sql_stat.stat.checksum) if change_journal_sql_stat.stat.exists else 'does not exist' }};
+      the pin is {{ change_journal_ref }}. Nothing was installed. Install the SQL the pin
+      names, or move the pin (ops/pins/fleet-pins.yaml, component change-journal) to this
+      SQL's digest in its own change.
+    quiet: true
+
+- name: change-journal | source | the release holds the version it was asked for
+  ansible.builtin.assert:
+    that:
+      - lookup('ansible.builtin.file', change_journal_component_dir ~ '/VERSION') | trim == change_journal_release_version
+    fail_msg: >-
+      change-journal: the release archive's VERSION is
+      {{ lookup('ansible.builtin.file', change_journal_component_dir ~ '/VERSION') | trim }},
+      not {{ change_journal_release_version }}. Nothing was installed.
+    quiet: true
+  when: change_journal_source == 'release'
+
+- name: change-journal | source | the SQL every host installs
+  ansible.builtin.set_fact:
+    change_journal_sql: "{{ lookup('ansible.builtin.file', change_journal_component_dir ~ '/sql/change_journal.sql') }}"
+    change_journal_sql_sha256: "{{ change_journal_sql_stat.stat.checksum }}"
+    change_journal_version: "{{ lookup('ansible.builtin.file', change_journal_component_dir ~ '/VERSION') | trim }}"
+
+- name: change-journal | source | remove the release directory
+  ansible.builtin.file:
+    path: "{{ change_journal_release_dir.path }}"
+    state: absent
+  when: change_journal_source == 'release'

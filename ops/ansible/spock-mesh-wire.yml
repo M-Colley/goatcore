@@ -42,6 +42,11 @@
   gather_facts: false
   become: true
   tasks:
+    - name: "spock-mesh-wire | a peer's mirror ends as owed when the peer does not answer (spock_peer_owed_if_down)"
+      ansible.builtin.include_tasks: tasks/spock-peer-owed-if-down.yml
+      vars:
+        spock_peer_owed_if_down_play: spock-mesh-wire.yml
+
     - name: "spock-mesh-wire | show what this will wire"
       ansible.builtin.debug:
         msg: >-
@@ -49,6 +54,15 @@
           participates_in_spock={{ participates_in_spock | default(false) }}
           topology={{ inter_site_spock_topology | default('none') }}
           peers={{ inter_site_spock_peers | default([]) | join(',') or '(none)' }}
+
+    - name: "spock-mesh-wire | the peers this run wires, less each that does not answer (tasks/spock-peers-owed.yml)"
+      # A peer that does not answer over SSH is named as owed and left out of
+      # both roles below for this run.
+      ansible.builtin.include_tasks: tasks/spock-peers-owed.yml
+      when:
+        - participates_in_spock | default(false) | bool
+        - (inter_site_spock_topology | default('none')) != 'none'
+        - (router_role | default('A')) == 'A'
 
     - name: Refuse Spock subscriptions with forward_origins set (GB-351)
       # A subscription with forward_origins set in a mesh replicates in a loop.
@@ -82,6 +96,11 @@
   gather_facts: false
   become: true
   tasks:
+    - name: "spock-mesh-wire | a peer's mirror ends here too when the peer did not answer (spock_peer_owed_if_down)"
+      ansible.builtin.include_tasks: tasks/spock-peer-owed-if-down.yml
+      vars:
+        spock_peer_owed_if_down_play: spock-mesh-wire.yml
+
     - name: Refuse Spock subscriptions with forward_origins set (GB-351)
       # A subscription with forward_origins set in a mesh replicates in a loop.
       ansible.builtin.include_role:

@@ -96,9 +96,11 @@ pub async fn run(ctx: &super::Ctx, args: UiArgs) -> anyhow::Result<()> {
     // Resolve the two read sources up front. Both are allowed to be
     // absent: the picker degrades to whichever facet it can see.
     let portal = ctx.profile.portal_client().ok();
-    let snapshot_endpoint =
-        crate::cmd::inspect::resolve_panoscope_endpoint(args.snapshot_endpoint.as_deref(), &ctx.profile)
-            .ok();
+    let snapshot_endpoint = crate::cmd::inspect::resolve_panoscope_endpoint(
+        args.snapshot_endpoint.as_deref(),
+        &ctx.profile,
+    )
+    .ok();
     let token = ctx.profile.portal_token().unwrap_or_default();
 
     let mut preselect = args.target.clone();
@@ -110,13 +112,19 @@ pub async fn run(ctx: &super::Ctx, args: UiArgs) -> anyhow::Result<()> {
             // carries a `topic=…`/`vendor=…` param (build_url-ready);
             // Tail carries a key expression to subscribe to. Re-select
             // the same target when the lens hands control back.
-            PickerAction::Diagnose { target, preselect: ps } => {
+            PickerAction::Diagnose {
+                target,
+                preselect: ps,
+            } => {
                 let endpoint = crate::cmd::inspect::resolve_endpoint(None, &ctx.profile)?;
                 let url = crate::cmd::inspect::build_url(&endpoint, &target)?;
                 crate::tui::diagnose::run(url, target).await?;
                 preselect = ps;
             }
-            PickerAction::Tail { key_expr, preselect: ps } => {
+            PickerAction::Tail {
+                key_expr,
+                preselect: ps,
+            } => {
                 // `.ok()` used to make "no portal.toml has a portal_endpoint"
                 // (expected, degrades to raw-only decoding) and "portal_client()
                 // errored for some other reason" (e.g. a profile read failure)
@@ -357,9 +365,7 @@ fn aggregate_live(snap: &Snapshot, as_of_ms: u64) -> Vec<LiveTopic> {
             last_event_ms: f.last_event_ms,
             // Aged here, against the SNAPSHOT's clock, so the renderer needs
             // no clock of its own.
-            last_age_ms: f
-                .last_event_ms
-                .map(|ms| as_of_ms.saturating_sub(ms) as i64),
+            last_age_ms: f.last_event_ms.map(|ms| as_of_ms.saturating_sub(ms) as i64),
         })
         .collect()
 }
@@ -504,8 +510,8 @@ mod tests {
                 ema_eps: 12.4,
                 projected_eps: Some(0.0),
                 last_event_ms: 5,
-            folded_singletons_count: None,
-        }],
+                folded_singletons_count: None,
+            }],
             generated_at_ms: 3_600_005,
         };
         let live = aggregate_live(&snap, 3_600_005);

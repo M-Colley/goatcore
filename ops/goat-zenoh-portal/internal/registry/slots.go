@@ -86,12 +86,28 @@ func SlotAnchor(salt string, k int) string {
 // (0 if already initialized). Call at portal boot when the goatnet's identity
 // model is per-uuid-slot-pool; the salt must be non-empty and distinct per
 // goatnet (so anchor spaces are disjoint across a federation).
+//
+// Only the hub (or a portal at one site) bakes the pool; every other site
+// writes nothing and receives the hub's pool by replication (design
+// island-mode-multi-writer.md §5.2, inventory row P36). A second site baking
+// its own copy while cut off would collide with the hub's on heal, one
+// conflict per slot. The hub is the one the installer records (the same at
+// every site), not portal_at_hub(), which also needs this site's hub view:
+// the pool is baked on the goatnet's first start, before another site's view
+// can be read.
 func (r *Registry) InitializeSlotPool(ctx context.Context, salt string, size int) (int, error) {
 	if salt == "" {
 		return 0, errors.New("slot pool salt required (per-goatnet, must be distinct)")
 	}
 	if size <= 0 {
 		return 0, fmt.Errorf("slot pool size must be positive, got %d", size)
+	}
+	var atHub bool
+	if err := r.db.GetContext(ctx, &atHub, `SELECT portal_site() = '' OR portal_site() IS NOT DISTINCT FROM portal_hub_site()`); err != nil {
+		return 0, fmt.Errorf("slot pool: read whether this site is the hub: %w", err)
+	}
+	if !atHub {
+		return 0, nil
 	}
 	var existing int
 	if err := r.db.GetContext(ctx, &existing, `SELECT COUNT(*) FROM slots`); err != nil {
@@ -554,16 +570,17 @@ func (r *Registry) SlotPoolCounts(ctx context.Context) (total, assigned int64, e
 // StampSlotCert records that the CN=<slot> cert + onboarding tarball were
 // minted for an already-allocated slot. A re-mint overwrites the bundle
 // pointer + minted timestamps; the assignment is left untouched. Errors if the
-// slot id is unknown.
-func (r *Registry) StampSlotCert(ctx context.Context, slotID, bundleToken, bundlePath string) error {
+// slot id is unknown. The slot row holds no download token (schema version
+// 27): the link is the org's (MarkBundle).
+func (r *Registry) StampSlotCert(ctx context.Context, slotID, bundlePath string) error {
 	now := time.Now().Unix()
 	// The self-join returns the slot's bundle_path as it was before this UPDATE.
 	var old []sql.NullString
 	err := r.db.SelectContext(ctx, &old,
-		`UPDATE slots AS s SET cert_minted_at = $1, bundle_token = $2, bundle_path = $3, bundle_minted_at = $4
-		   FROM slots AS o WHERE s.slot_id = $5 AND o.slot_id = s.slot_id
+		`UPDATE slots AS s SET cert_minted_at = $1, bundle_token = NULL, bundle_path = $2, bundle_minted_at = $1
+		   FROM slots AS o WHERE s.slot_id = $3 AND o.slot_id = s.slot_id
 		 RETURNING o.bundle_path`,
-		now, bundleToken, bundlePath, now, slotID)
+		now, bundlePath, slotID)
 	if err != nil {
 		return fmt.Errorf("stamp slot cert: %w", err)
 	}

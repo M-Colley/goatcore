@@ -171,8 +171,9 @@ async fn build_encoder(args: &MockArgs) -> anyhow::Result<Encoder> {
     let template = match args.payload_template.as_ref() {
         Some(json) => {
             let mut de = serde_json::Deserializer::from_str(json);
-            DynamicMessage::deserialize(descriptor.clone(), &mut de)
-                .map_err(|e| anyhow::anyhow!("--payload-template not valid JSON for `{name}`: {e}"))?
+            DynamicMessage::deserialize(descriptor.clone(), &mut de).map_err(|e| {
+                anyhow::anyhow!("--payload-template not valid JSON for `{name}`: {e}")
+            })?
         }
         None => DynamicMessage::new(descriptor.clone()),
     };

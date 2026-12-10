@@ -28,8 +28,12 @@ class DoctorLive(unittest.TestCase):
 
     def test_the_passing_read_names_the_installed_bridge_and_no_failed_row(self):
         line = self.step("doctor-live")
-        self.assertIn('"$VG_LIVE_EXIT" "installed and running: picogrid-ecn 0.1.0"', line)
+        self.assertIn('"$VG_LIVE_EXIT" "installed and running: picogrid-ecn $VG_VER"', line)
         self.assertIn('"!FAIL  vendor-bridges $NODE"', line)
+        # The version the run expects is the one the public table pins (vendor-bridge-picogrid-ecn).
+        pins = (ROOT / "ops/pins/fleet-pins.yaml").read_text()
+        pinned = re.search(r'fleet: "USAREUR-AF/vendor-bridges@picogrid-ecn-v([0-9.]+)@', pins).group(1)
+        self.assertIn(f"\nVG_VER={pinned}\n", self.src)
 
     def test_a_stopped_service_is_read_as_not_running(self):
         line = self.step("doctor-live-stopped")
@@ -47,8 +51,8 @@ class DoctorLive(unittest.TestCase):
         self.assertLess(at("phase-13-again"), at("doctor-live-stopped"))
         self.assertLess(at("doctor-live-stopped"), at("router-gone"))
 
-    def test_arm64_expects_the_small_computer_rows_to_fail(self):
-        self.assertIn('VG_LIVE_EXIT=0; [ "$VM_ARCH" != arm64 ] || VG_LIVE_EXIT=1', self.src)
+    def test_a_small_computer_expects_the_small_computer_rows_to_fail(self):
+        self.assertIn('VG_LIVE_EXIT=0; [ "$VM_FAMILY" != small-computer ] || VG_LIVE_EXIT=1', self.src)
 
 
 if __name__ == "__main__":

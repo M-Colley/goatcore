@@ -220,10 +220,13 @@
 # 4. Bring up MinIO server
 
 - name: Pull MinIO + mc images
-  ansible.builtin.command:
-    cmd: docker compose pull
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose"
     chdir: "{{ minio_compose_dir }}"
-  changed_when: true
+    executable: python3
+  register: _minio_pull
+  changed_when: "'pulled: 0' not in _minio_pull.stdout"
 
 - name: Bring up MinIO server (mc-init runs only on demand below)
   ansible.builtin.command:

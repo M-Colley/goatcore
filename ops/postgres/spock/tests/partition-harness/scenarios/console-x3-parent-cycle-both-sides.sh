@@ -10,8 +10,9 @@
 # POST /api/org-registry/orgs, then POST /api/org-registry/orgs/{id}/parent,
 # which runs the org store's SetParent (ops/goat-id-console/internal/orgstore):
 # it walks up from the would-be parent and refuses an edge that closes a loop.
-# The edge's id is a per-site identity today, so the two edges made while cut
-# off take the same id; the design's text id (§3.1) keeps both.
+# With a site the edge's id defaults to a random number (org store schema
+# version 4, parentcycles.go), so the two edges made while cut off keep
+# different ids, and value_collisions lists the loop once by its lowest org id.
 
 X="h-$(xid | cut -c1-10)"
 Y="h-$(xid | cut -c1-10)"

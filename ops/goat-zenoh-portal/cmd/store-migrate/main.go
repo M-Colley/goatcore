@@ -32,11 +32,16 @@ import (
 	"os"
 	"text/tabwriter"
 
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/fipsmode"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgstore"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/storemigrate"
 )
 
 func main() {
+	if err := fipsmode.Check(); err != nil {
+		fmt.Fprintln(os.Stderr, "store-migrate: refusing to start: "+err.Error())
+		os.Exit(2)
+	}
 	os.Exit(run(context.Background(), os.Args[1:], os.Stdout, os.Stderr))
 }
 

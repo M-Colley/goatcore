@@ -4,12 +4,15 @@ name: simple-bn and door-admit unit tests
 # and proxy (ADR 1253, ADR 1254). Standard-library tests; the rule expansion and the simple-bn
 # role's template tests need PyYAML and Jinja2. The ipsec job loads the role's rendered swanctl
 # connection into a real charon on the runner (encryption stage 2).
+# The fips job runs ops/simple-bn/fips-probe/probe.sh: the monitor's TLS hop and charon on an
+# OpenSSL FIPS provider built from OpenSSL's FIPS 140-3 validated release (every-hop design, row 2).
 on:
   pull_request:
     paths:
       - 'ops/simple-bn/**'
       - 'ops/door-admit/**'
       - 'ops/ansible/roles/simple-bn/**'
+      - 'ops/ansible/roles/door-admit/**'
       - '.github/workflows/boundary-and-door.yml'
   schedule:
     - cron: '23 6 * * 1'
@@ -37,6 +40,10 @@ jobs:
         run: |
           python3 -c "import yaml" || pip install --no-cache-dir pyyaml==6.0.2
           python3 -m unittest discover -s ops/door-admit/tests -v
+      - name: door-admit role compose file
+        run: |
+          python3 -c "import yaml, jinja2" || pip install --no-cache-dir pyyaml==6.0.2 jinja2==3.1.6
+          python3 -m unittest discover -s ops/ansible/roles/door-admit/tests -v
 
   ipsec:
     name: simple-bn IPsec connection loads in charon
@@ -79,3 +86,36 @@ jobs:
             if [ "$kind" = responder ] || [ "$kind" = route ]; then echo "$conns" | grep -q "%any" || exit 1; fi
             if [ "$kind" = route ]; then echo "$conns" | grep -q "0.0.0.0/0" || exit 1; fi
           done
+
+  fips:
+    name: boundary host on the OpenSSL FIPS provider (monitor TLS, charon)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: strongSwan (the packages the role installs)
+        timeout-minutes: 5
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 \
+            install -y -qq charon-systemd strongswan-swanctl
+          # The probe runs its own charon; the packaged service would hold the VICI socket.
+          sudo systemctl stop strongswan || true
+      # OpenSSL's FIPS 140-3 validated release, its version and sha256 named in provider.sh only.
+      - name: The provider's release
+        id: release
+        run: echo "key=ossl-fips-$(bash ops/simple-bn/fips-probe/provider.sh version | tr ' ' '-')-ubuntu-24.04-x64" >> "$GITHUB_OUTPUT"
+      - name: Cache the FIPS provider build
+        id: cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ossl-fips
+          key: ${{ steps.release.outputs.key }}
+      - name: Build the FIPS provider (enable-fips, make install_fips)
+        if: steps.cache.outputs.cache-hit != 'true'
+        timeout-minutes: 10
+        run: bash ops/simple-bn/fips-probe/provider.sh build "$GITHUB_WORKSPACE/ossl-fips"
+      - name: Install the provider beside the system OpenSSL
+        run: sudo bash ops/simple-bn/fips-probe/provider.sh install ossl-fips
+      - name: Probe
+        run: sudo FIPS_MODULE_CNF=/usr/lib/ssl/fipsmodule.cnf bash ops/simple-bn/fips-probe/probe.sh

@@ -13,7 +13,7 @@
 #   code     stable; `E_*` = goat's own codes (crates/goat-cli/src/errors.rs),
 #            `GB-NNN` = goatbuilder's, `X-<TOOL>-NNN` = a tool either binary calls
 #   tool     who prints it
-#   title    the claim, in the operator's words
+#   title    the claim, in the words an operator uses
 #   what     what happened, one or two sentences
 #   causes   the likely reasons, most likely first
 #   fixes    what to do, as commands where a command exists
@@ -620,6 +620,7 @@ entries:
       - no AWS credentials in the keychain for aws-vault (the profile in deploy.aws_profile)
       - the SSM agent on the management host is not connected (TargetNotConnected)
       - the door registry row is stale
+      - "the door's port listens but no SSH banner comes through it within 15 s, twice in a row (door-open.sh closed the first session and opened one more): the SSM hop is up and nothing answers behind it"
     fixes:
       - "ops/scripts/door-open.sh <goatnet> --status"
       - "aws-vault exec <profile> --no-session -- aws sts get-caller-identity"
@@ -755,7 +756,7 @@ entries:
   - code: GB-430
     tool: goatbuilder
     title: this machine class declares no NetBird groups of its own, so join-node does not enrol it
-    what: "`join-node` mints a node's setup key with the groups the founder's own peer holds, which are the site's INFRA group: what a management host joins, a core node or a phone node (which converges as core). No other class may take them: a break-glass node reaches only INFRA and NETWORK on port 22, and INFRA on udp 5353 (ADR 1114), a network-jump host is kept out of INFRA (ADR 1131), an observability host takes INFRA alone through its own type file's declaration (ADR 1275), not the founder peer's groups, and a goat-processors machine takes FUSION alone the same way (ADR 1275 2d), a simple-boundary, network-tap or vendor-gateway machine takes its own class, SIMPLE-BOUNDARY, TAP or VENDOR-GATEWAY (ADR 1275 2a, 2b, 2f), a first-bite machine takes its own class, FIRST-BITE (ADR 1284), and a federation-boundary machine is placed in PEERING-EDGE by the membership declaration after enrolling with no group (ADR 1219; ADR 1275 Decision 4). Until its type file declares the groups its node joins (`mesh_groups:`), the run is refused at its first phase, before the node changes, and phase 10 refuses on its own. Nothing was changed."
+    what: "`join-node` mints a node's setup key with the groups the founder's own peer holds, which are the site's INFRA group: what a management host joins, a core node or a phone node (which converges as core). No other class may take them: a break-glass node reaches only INFRA and NETWORK on port 22, and INFRA on udp 5353 (ADR 1114), a network-jump host is kept out of INFRA (ADR 1131), an observability host takes INFRA alone through its own type file's declaration (ADR 1275), not the founder peer's groups, and a goat-processors machine takes FUSION alone the same way (ADR 1275 2d), a simple-boundary, network-tap or vendor-gateway machine takes its own class, SIMPLE-BOUNDARY, TAP or VENDOR-GATEWAY (ADR 1275 2a, 2b, 2f), a first-bite machine takes its own class, FIRST-BITE (ADR 1284), a scapegoat machine takes its own class, SCAPEGOAT (ADR 1300), and a federation-boundary machine is placed in PEERING-EDGE by the membership declaration after enrolling with no group (ADR 1219; ADR 1275 Decision 4). Until its type file declares the groups its node joins (`mesh_groups:`), the run is refused at its first phase, before the node changes, and phase 10 refuses on its own. Nothing was changed."
     causes:
       - "join-node --class <class> for a class other than core or phone, over a range that includes phase 10"
     fixes:
@@ -770,7 +771,7 @@ entries:
   - code: GB-431
     tool: goatbuilder
     title: the NetBird group a machine's type declares cannot be minted at this site
-    what: "The type file declares the NetBird groups its node joins (`mesh_groups:`), and join-node phase 10 mints the node's key with exactly those. One of them is not a group this type may declare (BREAKGLASS, by the breakglass type only, ADR 1114; INFRA, by the obs type only, ADR 1275; FUSION, by the goat-processors type only, ADR 1275 2d; SIMPLE-BOUNDARY by the simple-boundary type only, TAP by the network-tap type only and VENDOR-GATEWAY by the vendor-gateway type only, ADR 1275 2a, 2b and 2f; FIRST-BITE, by the first-bite type only, ADR 1284; PEERING-EDGE, by the federation-boundary type only, ADR 1219; never a person tier; a private overlay's type may declare a group of its site's own taxonomy, never one of those reserved tiers, a tier of people (PLATFORM-ADMIN, MONITOR, DEVELOPER, OBSERVER, CREW, P2P, HANDSET) or a holding lane (PROBATION-*, QUARANTINED), ADR 1275 2e), or the site's taxonomy (ops/ansible/netbird_acl_taxonomy.yml) has no such group, so the declared ACL never made it, or no rule of the site's rule intents (ops/ansible/netbird_acl_matrix.yml) declares PLATFORM-ADMIN reaching it, `action: accept`, and either `protocol: all` with no port list (ADR 1114 §2: any port) or `protocol: tcp` with the port string \"22\" listed (SSH: not the ADR's wording but join-node's own minimum, what its later phases and a person need; a port written as a number is not counted, because the management API takes port strings), `bidirectional: false` stated (a rule that leaves it out is applied as bidirectional, and a bidirectional rule would let the node open connections to admins' devices), PLATFORM-ADMIN a source and the group a destination. A drop rule, a rule that names the group only as a source, a rule whose ports leave out 22, a bidirectional rule and a qualified name such as HOST:BREAKGLASS (another scope's group, not this site's) are not counted. FUSION, the goat-processors type's group, also needs a rule that lets INFRA reach it on tcp 22 (`action: accept`, `protocol: all` with no port list or `protocol: tcp` with \"22\" listed, INFRA a source and FUSION a destination, either direction flag; ADR 1275 2d): the site's management hosts finish and tend the node over the mesh, as the substrate rule infra → all reaches every peer. A core or phone type that declares groups is refused too: it takes the founder peer's groups. The check reads the declaration, not the ACL the management API holds now: run the declared ACL after a change. The run is refused at its first phase, before the node changes. Nothing was changed."
+    what: "The type file declares the NetBird groups its node joins (`mesh_groups:`), and join-node phase 10 mints the node's key with exactly those. One of them is not a group this type may declare (BREAKGLASS, by the breakglass type only, ADR 1114; INFRA, by the obs type only, ADR 1275; FUSION, by the goat-processors type only, ADR 1275 2d; SIMPLE-BOUNDARY by the simple-boundary type only, TAP by the network-tap and goatrope types only (goatrope while it declares no relay, GB-605) and VENDOR-GATEWAY by the vendor-gateway type only, ADR 1275 2a, 2b and 2f; FIRST-BITE, by the first-bite type only, ADR 1284; SCAPEGOAT, by the scapegoat type only, ADR 1300; PEERING-EDGE, by the federation-boundary type only, ADR 1219; never a person tier; a private overlay's type may declare a group of its site's own taxonomy, never one of those reserved tiers, a tier of people (PLATFORM-ADMIN, MONITOR, DEVELOPER, OBSERVER, CREW, P2P, HANDSET) or a holding lane (PROBATION-*, QUARANTINED), ADR 1275 2e), or the site's taxonomy (ops/ansible/netbird_acl_taxonomy.yml) has no such group, so the declared ACL never made it, or no rule of the site's rule intents (ops/ansible/netbird_acl_matrix.yml) declares PLATFORM-ADMIN reaching it, `action: accept`, and either `protocol: all` with no port list (ADR 1114 §2: any port) or `protocol: tcp` with the port string \"22\" listed (SSH: not the ADR's wording but join-node's own minimum, what its later phases and a person need; a port written as a number is not counted, because the management API takes port strings), `bidirectional: false` stated (a rule that leaves it out is applied as bidirectional, and a bidirectional rule would let the node open connections to admins' devices), PLATFORM-ADMIN a source and the group a destination. A drop rule, a rule that names the group only as a source, a rule whose ports leave out 22, a bidirectional rule and a qualified name such as HOST:BREAKGLASS (another scope's group, not this site's) are not counted. FUSION, the goat-processors type's group, also needs a rule that lets INFRA reach it on tcp 22 (`action: accept`, `protocol: all` with no port list or `protocol: tcp` with \"22\" listed, INFRA a source and FUSION a destination, either direction flag; ADR 1275 2d): the site's management hosts finish and tend the node over the mesh, as the substrate rule infra → all reaches every peer. A core or phone type that declares groups is refused too: it takes the founder peer's groups. The check reads the declaration, not the ACL the management API holds now: run the declared ACL after a change. The run is refused at its first phase, before the node changes. Nothing was changed."
     causes:
       - "a goatlite, whose rendered taxonomy and ACL carry only INFRA, PLATFORM-ADMIN and DEVELOPER"
       - "a site whose taxonomy declares the group but whose rules never name it"
@@ -833,20 +834,21 @@ entries:
   - code: GB-267
     tool: goatbuilder
     title: this part of a two-driver peering is not built yet
-    what: "A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3, 11 and 14, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3, 11 or 14; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3, 11 or 14; a two-driver run that would reach phase 12 or 13, whose hand-off is designed and not built; a two-driver phase 11 over a transport other than wireguard (ipsec-fips runs peering-edge.yml); a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off."
+    what: "A peering declared with two drivers (`drivers: two`) is handed off between the edge driver and the controller only at phases 1, 2, 3, 11, 12, 13 and 14, the phases that need the edge, where the hand-off is built. These cases are refused before anything runs: the edge driver's own run (`goatbuilder federate <partner> --side edge`) of a phase other than 1, 2, 3, 11, 12, 13 or 14; the controller's `goatbuilder federate import` of a phase other than 1, 2, 3, 11, 12, 13 or 14; a two-driver phase 11 whose agreement chose a transport no play stands up, or whose command is not its one transport play (peering-wg.yml for wireguard, peering-edge.yml for ipsec-fips); a two-driver phase 12 that is not its two plays, the edge router (peering-zenoh-edge.yml) then the republisher (peering-republisher.yml); a two-driver phase 13 that is not its one play, peering-spire.yml; a rotation of a two-driver peering's keys; and a two-driver run from phase 3 with FED_MEASURE=here, which measures one machine and so has no halves to hand off. A `goatbuilder federate deploy` admits the edge at phase 10 and stops at phase 11's hand-off."
     causes:
-      - "goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3, 11 or 14"
-      - "goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3, 11 or 14"
-      - "a two-driver run that would reach phase 12 or 13 before any earlier hand-off, such as --from 12"
-      - "a two-driver phase 11 whose agreement selects ipsec-fips"
+      - "goatbuilder federate <partner> --side edge was run on the edge driver for a phase other than 1, 2, 3, 11, 12, 13 or 14"
+      - "goatbuilder federate import <partner> <phase> <result> --sha256 <code> was run for a phase other than 1, 2, 3, 11, 12, 13 or 14"
+      - "a two-driver phase 11 whose agreement selects a transport with no play"
       - "goatbuilder federate rotate <partner> <key> on a two-driver peering"
       - "a two-driver run from phase 3 with FED_MEASURE=here"
+      - "goat-zenoh-edge with goat_zenoh_edge_keys_on_edge (a two-driver peering's phase 12) found a certificate or CA already installed on the edge whose bytes differ from the one it checked: each is installed once, and replacing one is a rotation"
     fixes:
       - "run the peering with one driver for now: remove drivers: two from its peerings: entry, from a machine that reaches both the edge host and the core host"
       - "for phase 3: unset FED_MEASURE (or set it to ssh), so phase 3 measures in halves over SSH"
     read: docs/design/federation-two-drivers.md
     matches:
       - "^GB-267: "
+      - "\"msg\": \"GB-267: "
     exit: 1
 
   # Printed by roles/goat-peering-wg (tasks/main.yml), phase 11's read-back of
@@ -926,7 +928,7 @@ entries:
       - "goatbuilder federate runs on an operator's workspace, not on the edge host, and the edge group's install of the peering certificates is off"
       - "the inventory names this machine by an address of its own, not as ansible_connection=local"
     fixes:
-      - "set goat_zenoh_edge_install_certs: true for the edge group (the role then installs the leaves, the partner's CA and our CA's certificate from this machine, never a CA key); run goatbuilder federate allocate again when the deployment is rendered; then goatbuilder federate <peering> --from 12"
+      - "set goat_zenoh_edge_install_certs: true in a hand-written file under ops/ansible/group_vars/<edge_group>/ (for example certs.yml), or under group_vars/peering_edges/ or group_vars/all/ for every edge; goatbuilder does not read it from a site group's group_vars (the role then installs the leaves, the partner's CA and our CA's certificate from this machine, never a CA key); run goatbuilder federate allocate again when the deployment is rendered; then goatbuilder federate <peering> --from 12"
       - "if this machine is the edge host, mark it ansible_connection=local in the inventory"
     read: docs/design/federation-certificate-lifecycle.md
     matches:
@@ -1720,12 +1722,16 @@ entries:
     causes:
       - the checkout was not brought onto the trunk after a merge
       - a feature branch was cut before a change to a role, group_vars or the pins landed
+      - "on a checkout of the release tag goatbuilder/v<its version>, a file a deploy reads from upstream (a role, a play, the fleet pins: ops/ansible or ops/pins outside the site's own config) differs from the tag, committed or not"
     fixes:
       - "on main: git pull --ff-only <trunk remote> main"
       - "on a branch: git fetch <trunk remote> main && git rebase <trunk remote>/main"
+      - "or run from a checkout at or on top of the release tag of this goatbuilder (goatbuilder/v<its version>), with only your own commits on top: goatbuilder judges that checkout against the tag, not main"
+      - "on the release tag, a file that differs from it: git checkout goatbuilder/v<its version> -- <the files the refusal names> (a site changes only its own config: group_vars, its inventory, its pins); never rebase a release checkout onto main"
     read: docs/design/goatbuilder-conformance.md
     matches:
       - "is behind .* in what a deploy reads"
+      - "differ from the release tag"
     exit: 1
 
   - code: GB-065
@@ -1738,6 +1744,7 @@ entries:
     fixes:
       - "restore the connection to the trunk remote and re-run"
       - "on an islanded site: re-run with --offline"
+      - "a shallow clone of a release tag has no main: check out the release tag of this goatbuilder (goatbuilder/v<its version>), which goatbuilder judges against the tag"
     read: docs/design/goatbuilder-conformance.md
     matches:
       - "could not fetch .* so this checkout cannot be shown current"
@@ -1837,6 +1844,7 @@ entries:
       - GOAT_LEAF_DIR is set to a directory that does not hold it
     fixes:
       - "mint it into the out_dir: ops/scripts/mint-site-certs.sh <site> --only <leaf> (idempotent; an existing leaf is skipped)"
+      - "on a new goatnet whose CA root certificate (the manifest's ca.root_cert) does not exist yet, add --mint-ca-if-missing: the same command creates the goatnet's CA first. The printed fix adds it when the root is missing"
       - "copy an existing pair into <deploy.state_dir>/<site>-leaves/ (key mode 0600), never into the repository"
     read: docs/operations/goatnet-standup.md
     matches:
@@ -2343,12 +2351,15 @@ entries:
     causes:
       - the working folder is not writable by this user (the default /var/lib/goat-federation needs root or a folder made for you)
       - the disk is full or the folder is on a read-only mount
+      - on the edge driver, the result an earlier run of the phase left cannot be removed before the phase runs again (it is a folder, or its folder is not writable), so nothing ran on the edge
     fixes:
       - "sudo install -d -o $USER /var/lib/goat-federation   (or pass --work <a folder you own>)"
       - "check free space where the working folder is"
+      - "remove the earlier edge result the message names, then run the same command again"
     read: docs/design/goatbuilder.md
     matches:
       - "cannot (create|open|take|write|read) the (working folder|peering lock|allocation lock|work root|run journal)"
+      - "cannot remove the earlier edge result"
       - "cannot rename .*state\\.json"
     exit: 1
   # ------------------------------------------- federate phase 1, preflight (GB-130..149)
@@ -2523,6 +2534,7 @@ entries:
     what: "the CA private key phase 8 needs is missing, does not decrypt with the age identity, is not a private key, or does not match the CA certificate. The deployment keeps it at <deploy.state_dir>/<site>-ca/ca.key.age; preflight decrypts it in memory to compare and writes no plaintext."
     causes:
       - the ca.key.age file is not on this machine
+      - the age-encrypted key is named as a plain key (FED_CA_KEY or goat_federation_ca_key) rather than as FED_CA_KEY_AGE, goat_federation_ca_key_age or secrets.federation.ca_key
       - the age identity (~/.config/age/keys.txt, or FED_AGE_IDENTITY) is not the one the key was encrypted to
       - the key belongs to another CA than the certificate
     fixes:
@@ -2662,10 +2674,12 @@ entries:
   - code: GB-230
     tool: goatbuilder
     title: allocate would move a peering that already runs
-    what: "A peering the allocation record does not hold already runs from hand-written configuration (its edge group has hand group_vars, or the hand inventory names it), and the values allocation chose differ from the ones it runs on (its hand group_vars, else the role defaults). Rendering them would move its tunnel or ports on the next phase 2. Nothing was written."
+    what: "A peering the allocation record does not hold already runs from hand-written configuration (a hand group_vars file of its edge group holds one of the peering's own values, a variable allocate renders into peering-values.yml or peering-deployment.yml or the partner's CN or key expressions, or was written by goat federate apply; or the hand inventory names its edge group), and the values allocation chose differ from the ones it runs on (its hand group_vars, else the role defaults). Rendering them would move its tunnel or ports on the next phase 2. Nothing was written."
     causes:
       - "goatbuilder federate allocate run for the first time in a deployment with a peering set up by hand"
+      - "a hand-written file under ops/ansible/group_vars/<edge_group>/ sets a peering value (a port, an interface, a certificate path, the core's address or name, the partner's CN or key expressions) for a peering that does not run yet; the refusal names the file. A file holding only switches for the peering to come (goat_federation_no_directory, goat_federation_ca_key_from_age, goat_zenoh_edge_install_certs, goat_federation_partner_core_cn) is not counted"
     fixes:
+      - "if the peering does not run yet, remove the peering values from the file the refusal names (pin them under the peering's values: in goatbuilder.yaml instead) and keep only switches there"
       - "adopt it as it runs: pin the values the refusal names under the peering's values: in goatbuilder.yaml (a pin on 51820 needs that environment's peering_edge_reserved_udp to allow it)"
       - "move it on purpose: FED_ALLOCATE_MOVE=<with> goatbuilder federate allocate --yes"
     read: docs/design/goatbuilder.md
@@ -2724,10 +2738,16 @@ entries:
       - "two inventory groups both configure the goat-zenoh role"
       - "the core router group's group_vars declare no site_id and the group is not named <site>_hosts"
       - "no component in ops/pins/fleet-pins.yaml has the group's image variable as its var with a deploy play"
+      - "on a slot-pool role core: the core router's group holds more than one machine, or ansible-inventory --list could not list it (admission counts its machines only as Ansible lists them)"
+      - "on a slot-pool role core: the router leaf would be placed elsewhere than where the role reads it on the core machine (zenoh_router_leaf_cert_path or zenoh_router_leaf_key_path as ansible-inventory --host resolves them, host_vars included, or FED_CORE_CERT or FED_CORE_KEY set to another path), or goat_zenoh_tls_dir or goat_zenoh_extra_ca_paths is not a plain value or list of plain paths; a path admission reads or binds (goat_zenoh_config_path, goat_zenoh_tls_dir, goat_zenoh_compose_path, an item of goat_zenoh_extra_ca_paths) is not in clean absolute form (a space, '=', a '.' or '..' segment, '//' or a trailing '/'), or a value holds a Jinja statement or comment ({% or {#)"
+      - "on a slot-pool role core: the inventory sets goat_zenoh_admit_restart for the core machine (group_vars or host_vars; only admission's restart run passes it), or the core machine's variables cannot be read, so whether it is set is not known, or the fleet pins deploy the core router with a play other than zenoh-deploy.yml, the play admission's zenoh-admit subset is listed for"
     fixes:
       - "declare site_id in group_vars/<core router group>/"
       - "keep one inventory group per core router, or put the peering's core in the peering inventory with the same address"
       - "set FED_CORE_PLAY or FED_CORE_RESTART to name the route by hand"
+      - "on a slot-pool role core, keep one machine in the core router's group, and make ansible-inventory -i <inventory> --playbook-dir . --list run from ops/ansible"
+      - "on a slot-pool role core, declare the router leaf paths once for the core machine, or set FED_CORE_CERT and FED_CORE_KEY to the paths the message names"
+      - "on a slot-pool role core, remove goat_zenoh_admit_restart from the inventory's group_vars and host_vars"
     read: docs/design/goatbuilder.md
     matches:
       - "\\(GB-236\\)"
@@ -3040,11 +3060,11 @@ entries:
   - code: GB-251
     tool: goatbuilder
     title: no SSH user is declared for a new machine
-    what: "join-node reaches a new machine as the project's declared SSH user before anything is installed on it. The checkout declares none, and no name is right for every project's machines, so a real run refuses (a dry run plans with a placeholder)."
+    what: "join-node reaches a new machine over SSH before anything is installed on it, as the account the checkout declares for it: the node's ansible_user (host_vars, its inventory line, its group's group_vars or [<group>:vars]), else the project's SSH user. The checkout declares none, and no name is right for every project's machines, so a real run refuses (a dry run plans with a placeholder)."
     causes:
-      - "deploy.ssh_user (or lite.ssh_user) is not set in goatbuilder.yaml"
+      - "the node has no ansible_user, and deploy.ssh_user (or lite.ssh_user) is not set in goatbuilder.yaml"
     fixes:
-      - "set deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml"
+      - "set the node's ansible_user on its inventory line, or deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml"
       - "goatbuilder join-node ... --dry-run   (plans without it)"
     read: docs/design/goatbuilder.md
     matches:
@@ -3288,7 +3308,9 @@ entries:
       - apply rendered the files again, or one was edited by hand
       - "the plan recorded a SKIP of a check deploy does not run again (host-allocation): the inventory names no host for this peering, or a value of another peering on a machine this peering shares does not resolve. The message says which, and what clears it"
       - "a SKIP the plan accepted (plan --accept) reads differently now: the message names what it reads now and what was accepted"
+      - "inputs: the command runs with another environment than the plan was made in (a variable such as DOCKER_HOST, FED_ROUTER_CONTAINER or a FED_* value set, unset or different) or a declaration changed; the message names each input, with what the plan read and what is read now (a URL's userinfo shown as <redacted>)"
     fixes:
+      - "for inputs, run deploy in the environment the plan was made in (set or unset the variable the message names), or make a new plan in this one"
       - "goatbuilder federate plan <partner>   (a new plan from what is there now; approve its hash)"
       - "for a host-allocation SKIP, do what its line says first (goatbuilder federate allocate <partner>, or name the hosts in ops/ansible/inventory/peering-edges.ini, or set the named value in group_vars), then make a new plan: a new plan alone records the same SKIP"
       - "goatbuilder federate plan <partner> --accept host-allocation   (when you have judged that SKIP: it is recorded with its exact detail, and deploy goes ahead only while it reads the same)"
@@ -3329,16 +3351,17 @@ entries:
   - code: GB-282
     tool: goatbuilder
     title: rotating our CA needs a decision before it can be built
-    what: "`goatbuilder federate rotate <partner> ca` would replace the CA that signs our peering leaves. In package v1 every check accepts exactly one CA per party, the one fingerprint our package carries (federation-package-spec.md §5.1), so the partner could not trust the new CA beside the old one while our leaves change over, and data would stop. The overlap of both CAs is decided (ADR 1242: our next CA is announced in package v2) and designed in the key-rotation design §4, but this goatbuilder does not build it yet. Nothing ran."
+    what: "`goatbuilder federate rotate <partner> ca <stage>` names one stage of our CA's rotation on this peering (ADR 1242): announce, switch, retire or gap, or distrust for a partner CA. The stage word given is not one of these, so nothing ran. With no stage word, `rotate <partner> ca` prints the rotation record's state and names the next stage, changing nothing. A goatbuilder before this one refused every `rotate <partner> ca` with this code because the CA overlap was not built. The title is kept from that release."
     causes:
-      - "`rotate <partner> ca` was asked for, and this goatbuilder does not yet build the CA overlap ADR 1242 decides"
+      - "`rotate <partner> ca` was given a stage word that does not exist (mistyped, or a stage of another rotation such as `leaves` or `transport`)"
+      - "an older goatbuilder, which did not build the CA rotation, was run"
     fixes:
-      - "rotate the leaves instead, under the same CA: goatbuilder federate rotate <partner> leaves"
-      - "read ADR 1242 and the key-rotation design §4 for the CA overlap a later goatbuilder builds"
+      - "goatbuilder federate rotate <partner> ca   (prints where the rotation stands and the next stage)"
+      - "goatbuilder federate rotate <partner> ca announce --next-ca <pem>   (starts a planned rotation on a package v2 peering; a v1 peering uses gap)"
     read: docs/design/federation-key-rotation.md
     exit: 1
     matches:
-      - "^`rotate [^ ]+ ca` (needs a decision first|is decided, not built)"
+      - "^`rotate [^ ]+ ca[^`]*` (needs a decision first|is decided, not built|names no stage of the CA rotation)"
 
   - code: GB-190
     tool: goatbuilder
@@ -3411,10 +3434,14 @@ entries:
       - the files were rendered again after the summary was read
       - FED_CORE_ACL_ORG, FED_CORE_PLAY or FED_CORE_RESTART, or FED_SLOT_* is not set
       - their CA file holds more than the one certificate the agreement names
+      - FED_CORE_ACL_SEED or FED_CORE_ACL_OUT is set for a goat-zenoh role core in per-uuid-slot-pool mode, which renders its whole configuration from the role
+      - "on a slot-pool role core: a zenoh_sovereign_peerings entry has a sovereign id other than 2 to 16 of a-z, 0-9 and '-', a cn or republisher_cn with a character other than A-Z, a-z, 0-9, '.' and '-', a cn another entry also has, or a release_key_exprs, release_interest_key_exprs or republisher_release_key_exprs that is not a list of key expressions of printable ASCII without space, quote or backslash; or the role's dry run now shows other changes than the ones approved, which the approval digest covers with the partner's entries"
     fixes:
-      - "compare the digest with the partner: goatbuilder federate <partner> --from 6 --to 6 --agreement-digest <digest>"
+      - "compare the digest with the partner, then run the command the refusal names: goatbuilder federate <partner> --from 6 --to 6 --agreement-digest <digest> (with --yes without a terminal); without a terminal, deploy names this before the admission digest (GB-630)"
       - "read the summary again and approve the digest it shows now"
-      - "set the FED_CORE_* settings in the deployment's environment, or run without the admission flags so phase 10 stops, admit by hand, and run --from 11"
+      - "set the FED_CORE_* settings in the deployment's environment, or run deploy with --no-confirm so phase 10 stops, admit by hand, and run --from 11"
+      - "on a slot-pool role core, unset FED_CORE_ACL_SEED and FED_CORE_ACL_OUT"
+      - "on a slot-pool role core, correct the id, CN or key expression the message names in the core router group's peerings.yml, or read the summary again and approve the digest it shows when the other changes moved"
     read: docs/design/goatbuilder.md
     matches:
       - "^GB-194: "
@@ -3427,9 +3454,15 @@ entries:
     causes:
       - the assembled configuration does not pass the core's play in check mode
       - the slot list in the repository is behind the registry
+      - "on a goat-zenoh role core in per-uuid-slot-pool mode: the role's dry run before approval failed or cannot show the partner's rules (Ansible skipped the diff, the render was skipped, the diff names another file, the render changed with no diff, a hunk does not hold the lines its header counts, none of the partner's entries changes while its entry in the list does, another sovereign's entry or an entry whose owner is unclear changes, the render adds a subject with no certificate CN (it matches every certificate, so it changes what every sovereign can reach), or adds, removes or changes a policy linking one already live or a rule such a policy names, or changes access_control.enabled or default_permission, the diff changes lines but no parsed value, or the run reports a change in a task other than the render, the router leaf certificate and key and the restart handlers, each banner matched with its role (admission runs only the role's zenoh-admit tasks); nothing was placed), or the dry run after placing gives another approval digest (the entries the partner can reach, or the other changes), or the live configuration changed between that dry run and the restart; a dry run that fails after placing puts every placed file back"
+      - "on a slot-pool role core: the dry run's output holds an escape sequence (ansible runs with colour off), or a control character other than tab in a diff; the live or rendered configuration holds a character the router's JSON5 reader, Ansible's diff and goatbuilder could read differently (a carriage return, U+2028, U+2029, another control character or whitespace than tab, newline and space, an invisible format character, or anything but printable ASCII inside a string, written or by an escape), a duplicate key, a duplicate rule, subject or policy id, a rule or subject without an id, a word without quotes that is not a JSON5 value, a number outside JSON5's grammar (such as 007), or objects and arrays nested more than 64 levels deep"
+      - "on a slot-pool role core: the CA bundle the router loads (<goat_zenoh_tls_dir>/ca-root-cert.pem) cannot be read or holds no certificate, a trust root that goat_zenoh_extra_ca_paths names on the core is not in it yet (admission never delivers trust roots; nothing was placed), or it holds other certificates just before the restart than when it was approved (the placed files were put back); the render names a trust root besides that bundle (an endpoint's root_ca_certificate_file, _raw or _base64 option, or another key) or a root_ca_certificate elsewhere than goat_zenoh_tls_dir, or turns mTLS off (transport.link.tls.enable_mtls not true, or an endpoint's enable_mtls=false option), or listens on or dials an endpoint that is not tls/ or quic/ (such as tcp/ or ws/); the configuration, the TLS folder or anything in it is a symbolic link on the core host, before approval or just before the restart (the router resolves it inside its container; the placed files were put back if any); or the compose file the restart uses (goat_zenoh_compose_path) cannot be read, is not the role template's tree (a key at any depth the template does not write, such as entrypoint, configs, secrets, env_file, volumes_from, extends, include, a device request under deploy, or another label or ulimit; a value the template writes that differs, such as another command, healthcheck command or environment; a value the template fills that is not its variable's form, such as a port published on every interface, or that holds a quote or line break; one variable given two values; a $, also one written as a YAML escape; a ! (a YAML tag such as !!binary, which Compose decodes and then interpolates, or !reset); a YAML anchor, alias, merge key or explicit key in block or flow style, a YAML directive or a NUL; a volume mode other than ro or a fourth field, a relative volume source, a mount path not in the form Compose cleans it to (a . or .. segment, //, or a trailing /), two volumes with one target, or a volume inside another's target), does not mount the configuration and the TLS folder admission reads, or changed between approval and the restart (the placed files were put back)"
     fixes:
       - "run the dry run by hand to read why (the message prints it)"
       - "regenerate the slot list with ops/scripts/sync-slot-anchors.py, commit it, deploy the core, then run phase 10 again"
+      - "on a slot-pool role core, deploy the change to the trust roots, the compose file or the image through the role first, then run phase 10 again; declare a subject that matches every certificate, and what it reaches, through a deploy of the role, not an admission"
+      - "on a slot-pool role core, deploy the core router with its play (zenoh-deploy.yml) so the role appends the extra trust roots to the CA bundle, then run phase 10 again and approve the bundle it shows"
+      - "on a slot-pool role core, replace a symbolic link in the TLS folder, or a configuration or TLS folder that is one, with the file it points to (the role delivers regular files), then run phase 10 again"
     read: docs/design/goatbuilder.md
     matches:
       - "^GB-195: "
@@ -3438,11 +3471,17 @@ entries:
   - code: GB-196
     tool: goatbuilder
     title: the core restart failed after the admission was placed
-    what: "The new access control is in place on our core, and the restart through the deployment's play or command failed, so it may not be loaded."
+    what: "The new access control is in place on our core, and the restart through the deployment's play or command failed, so it may not be loaded. On a slot-pool role core the restart has also failed when it ran but did not end with the router running what was approved: the live configuration read after it is not, entry by entry, the render the dry run after placing read, the CA bundle or the compose file is not the one approved, the router did not come up, or the restart's own run changed a task the approval does not cover. The restart has happened and nothing was put back."
     causes:
       - the play or restart command failed (its output is above)
+      - "on a slot-pool role core: something else changed the core's configuration or the role's declarations between the dry run after placing and the restart (any entry, the partner's or another's, or the rest of the document; the portal's slot and carry subjects that reach no sovereign are not compared), or the live configuration could not be read after the restart"
+      - "on a slot-pool role core: the CA bundle the router loads, or the compose file it was started from, is not the one approved after the restart, or could not be read"
+      - "on a slot-pool role core: the router did not come up: its container was not recreated by the restart, is not running, or the role's wait for it did not end ok on the core machine (its retries aside)"
+      - "on a slot-pool role core: in the restart's own run, a task other than the render, the router leaf and the restart reported a change (such as the compose file's render): the approval does not cover it"
     fixes:
       - "fix the cause, then run the same stage again with --approve-admission <digest>"
+      - "on a slot-pool role core, compare role-live-after.json5 with the approved dry run in the admission run's folder (the message names both), find what changed the core, then run phase 10 again"
+      - "on a slot-pool role core whose router did not come up, read its state (docker ps, docker logs <zenoh_stack>-router), fix the cause, then run phase 10 again: admission restarts the router on every run"
     read: docs/design/goatbuilder.md
     matches:
       - "^GB-196: "
@@ -3451,7 +3490,7 @@ entries:
   - code: GB-197
     tool: goatbuilder
     title: the admission is waiting for approval
-    what: "Phase 10 was asked to admit the edge (by --confirm, --approve-admission or --review-in-pr) and stopped without changing our core: the summary was written for review in a pull request, the person did not type yes, or there is no terminal and no --approve-admission. Exit 0, as a by-hand stop."
+    what: "Phase 10 was asked to admit the edge and stopped without changing our core: the summary was written for review in a pull request (--review-in-pr, or pr at the terminal), or the person at the terminal did not type yes. Exit 0, as a by-hand stop. Without a terminal and without --approve-admission, deploy refuses with GB-630 instead."
     causes:
       - --review-in-pr, or pr at the terminal
       - no approval was given
@@ -3646,9 +3685,10 @@ entries:
     causes:
       - two peerings were given the same interface, carrier or stack name in their group values
       - the core's live configuration was edited by hand after the last assemble
-      - the core keeps no seed/org split (slot-pool mode), so the admission cannot be located
+      - "on a slot-pool role core, a zenoh_sovereign_peerings entry has a sovereign id other than 2 to 16 of a-z, 0-9 and '-', a cn or republisher_cn with a character other than A-Z, a-z, 0-9, '.' and '-', or a key-expression list that is not a list of key expressions of printable ASCII without space, quote or backslash"
     fixes:
       - "read the REFUSED lines of goatbuilder federate backout <partner> --dry-run; give each peering its own names, or reconcile the core's live file with its seed and org fragment"
+      - "on a slot-pool role core, correct the field the message names (the sovereign's id, CN or key-expression list) in the core router group's peerings.yml file it names, in that sovereign's entry"
     read: docs/design/goatbuilder.md
     exit: 1
     matches:
@@ -3705,6 +3745,7 @@ entries:
     causes:
       - a host became unreachable during the removal
       - a unit or container would not stop
+      - the survey after the back-out could not read a resource (state unknown), such as a slot-pool core's live configuration
     fixes:
       - "goatbuilder federate backout <partner>"
     read: docs/design/goatbuilder.md
@@ -4302,20 +4343,27 @@ entries:
   - code: GB-295
     tool: goatbuilder
     title: a cut-off site's access-rule run would have created a group, or created or deleted a policy
-    what: "ops/ansible/netbird-acl-cutover.yml or ops/ansible/netbird-acl-bootstrap.yml ran with cut_off=true, for a site cut off from the others. The flag is the operator's statement; nothing detects a cut. While cut off, a site may only update the access-rule policies it already has, by their ids, and may create no group: NetBird assigns a created policy's or group's id, so two cut-off sites that each create the same rule or group leave two of them after the heal, and a delete at one site is undone or doubled by the other. This run would have created a group, or created or deleted a policy (the message names each group and policy it would have created and each id it would have deleted), so it stopped before it wrote anything, updates included."
+    what: "ops/ansible/netbird-acl-cutover.yml or ops/ansible/netbird-acl-bootstrap.yml ran where a create or delete is not allowed: with cut_off=true, the operator's statement that the site is cut off; or, on a goatnet of more than one site, at a site whose Spock node is not the hub's (goatnet_hub_site names the hub's node: site_id with '-' as '_', plus '_a' with intra_site_pair), at the hub while one of its Spock subscriptions for the NetBird database is not replicating, or anywhere while the goatnet declares no hub (ops/postgres/spock/cut-off/spock-cut-off.sh, read on the site's primary; a state it cannot read counts as cut off). Only the hub creates or deletes, and only while it replicates: inside the replication delay two sites both read as replicating, and each would create the same rule. While cut off, a site may only update the access-rule policies it already has, by their ids, and may create no group: NetBird assigns a created policy's or group's id, so two cut-off sites that each create the same rule or group leave two of them after the heal, and a delete at one site is undone or doubled by the other. This run would have created a group, or created or deleted a policy (the message names each group and policy it would have created and each id it would have deleted), so it stopped before it wrote anything, updates included."
     causes:
       - the access-rule matrix names a rule the site has no policy for yet
       - the group taxonomy names a group the site does not have yet (netbird-acl-bootstrap.yml, which standup runs before the cutover)
       - reap_orphans=true, and the site holds a generated policy the matrix no longer names
       - enforce with the Default policy action delete
       - the teardown play, which only deletes
+      - "the run was at a site whose Spock node is not goatnet_hub_site, or at the hub while it is cut off (the message names the subscription and its state)"
+      - "the goatnet has more than one site (the site declares a netbird_mgmt replication set, its NetBird database subscribes to another site, or that database has Spock and its subscriptions cannot be read) and declares no goatnet_hub_site"
     fixes:
       - "wait for the heal; the hub then runs ops/ansible/netbird-acl-bootstrap.yml and netbird-acl-cutover.yml without cut_off and makes the creates and deletes"
+      - "declare the hub's Spock node as goatnet_hub_site in the goatnet's group_vars (docs/design/island-mode-multi-writer.md, the hub's authority), then run it at the hub"
       - "when the message names only deletes: drop reap_orphans=true, or set the Default policy action to disable, and run again with cut_off=true"
     read: docs/design/island-mode-write-inventory.md
     exit: 2
     matches:
       - "runs cut off \\(cut_off=true\\)"
+      - "is not the goatnet's hub \\("
+      - "is the hub and is cut off from the other sites"
+      - "is the hub, but this run has no host of "
+      - "the goatnet declares no hub \\(goatnet_hub_site\\)"
 
   - code: GB-302
     tool: goatbuilder
@@ -4668,6 +4716,19 @@ entries:
     read: docs/design/goatbuilder.md
     exit: 2
 
+  - code: GB-366
+    tool: goatbuilder
+    title: goatbuilder could not write its output
+    what: "A verb printed what it has to say (a reference, a report, a confirm code) and the output refused the write: standard output, or the stream the verb prints its report to, is a file on a full disk, a device that takes nothing, or a file that cannot be written. The work before the write is done; what was not written is not on the screen or in the file. A reader that stops early (goatbuilder docs --markdown | head) is not this: the verb ends quietly."
+    causes:
+      - "the disk the output is redirected to is full"
+      - "the output is redirected to a file or device that refuses writes"
+    fixes:
+      - "df -h <the directory the output goes to>   (free space, then run the same command again)"
+      - "run the same command again with the output redirected to a file on another disk"
+    read: docs/design/goatbuilder.md
+    exit: 1
+
   # Printed by ops/scripts/ansible-preflight.sh (goat_unresolved_reference_guard), which every
   # play goatbuilder runs passes through.
   - code: GB-368
@@ -4827,7 +4888,8 @@ entries:
       - "a vars file with a YAML error, or platform_family as a list or mapping"
     fixes:
       - "correct the file the message names; ops/goatbuilder/targets/README.md is the format"
-      - "when the checkout is newer than this release, build goatbuilder from it: cd crates && cargo build --release --locked -p goatbuilder"
+      - "when the checkout is newer than this release, check out this release's own tag, whose files are in its format: git fetch origin tag goatbuilder/v<version> && git checkout goatbuilder/v<version> (goatbuilder --version names the version)"
+      - "or build goatbuilder from the checkout: cd crates && cargo build --release --locked -p goatbuilder"
       - "give an overlay's type a name of its own"
     read: ops/goatbuilder/targets/README.md
     matches:
@@ -5109,7 +5171,7 @@ entries:
   - code: GB-411
     tool: goatbuilder
     title: goatbuilder image cannot build this model, or the builder has no such step
-    what: "`goatbuilder image <model>` runs a model's golden path when that model's builder is one goatbuilder wraps: today `ops/rpi-base-image/` for `rpi5`, read from the model's entry in its family's file under ops/goatbuilder/families/: its `builder` and its `os.golden_image` (file, sha256, url). The model is not there, its builder is another (a Karbon's or a Jetson's script, which goatbuilder does not run yet), its golden image entry is missing or malformed, or `--step` names a step the builder does not have. Nothing ran."
+    what: "`goatbuilder image <model>` runs a model's golden path when that model's builder is one goatbuilder wraps: today `ops/rpi-base-image/` for `rpi5`, read from the model's entry in its family's file under ops/goatbuilder/families/: its `builder` and its `os.golden_image` for the Ubuntu release built (file, sha256, url). The model is not there, its builder is another (a Karbon's or a Jetson's script, which goatbuilder does not run yet), the release's golden image entry is missing or malformed (a release the builder does not build is GB-536), or `--step` names a step the builder does not have. Nothing ran."
     causes:
       - "the model's name is misspelt, or it is a model of another builder"
       - "the model's golden_image entry was removed or changed by hand"
@@ -5233,15 +5295,17 @@ entries:
   - code: GB-344
     tool: goatbuilder
     title: a two-driver hand-off has nothing to carry
-    what: "On a two-driver peering (drivers: two), the controller's stop at phase 11 carries to the edge driver every file the transport play reads from the controller's <work>: what phase 9 rendered for the edge group (<work>/applied/ops/ansible/group_vars/<edge group>/), the agreement (<work>/agreement.json), and the partner's package. Its stop at phase 14 carries the ids the controller's half fired (<work>/acceptance/ids.json). One of them is missing or cannot be read here, so no hand-off was given: nothing of phase 11 ran, or phase 14's half fired and wrote no ids file."
+    what: "On a two-driver peering (drivers: two), the controller's stop at phase 11, 12 or 13 carries to the edge driver every file that phase's play reads from the controller's <work>: what phase 9 rendered for the edge group (<work>/applied/ops/ansible/group_vars/<edge group>/); at phase 11, the agreement (<work>/agreement.json) and the partner's package; at phase 12, the agreement, the two edge certificates phase 8 signed (<work>/pki/peering-outward.pem, peering-inward.pem), our CA's certificate (<work>/pki/our-ca.pem) and the partner's CA (<work>/theirs-ca.pem), never a key: a file there that holds a private key is refused the same way. Its stop at phase 14 carries the ids the controller's half fired (<work>/acceptance/ids.json). One of them is missing or cannot be read here, so no hand-off was given: nothing of phase 11, 12 or 13 ran, or phase 14's half fired and wrote no ids file."
     causes:
       - "phase 9 (apply) has not run in this working directory, or its output folder was removed"
       - "the partner's package (FED_COUNTERPARTY, else <work>/theirs.canonical.json) or the agreement was removed"
       - "phase 14's half (acceptance.sh with FED_ACCEPTANCE_TRACE=deferred) stopped before it wrote <work>/acceptance/ids.json"
+      - "phase 8 has not signed the edge's certificates here, the partner's CA (phase 5) was removed, or a file phase 12 carries as a certificate holds a private key"
     fixes:
       - "goatbuilder federate <peering> --from 9   (apply renders the edge group's files again), then run the same command again"
       - "put the partner's package or the agreement back where the refusal names it, then run the same command again"
       - "for phase 14: read its output above for why acceptance stopped, fix that, then goatbuilder federate <peering> --from 14"
+      - "for phase 12: goatbuilder federate <peering> --from 8 (the edge's certificates), or put theirs-ca.pem back from phase 5; never put a key where a certificate is carried"
     read: docs/design/federation-two-drivers.md
     matches:
       - "^GB-344: "
@@ -5250,7 +5314,7 @@ entries:
   - code: GB-345
     tool: goatbuilder
     title: there is nothing to seed again
-    what: "`goatbuilder join-node ... --reseed` copies a node's replicated tables again from its founder after the founder invalidated the slot it keeps for the node. Its first step (`spock-reseed.py lost`) read every slot the founder keeps for the node's subscriptions, and none reads `wal_status = lost`. A node whose slots are healthy catches up by itself; copying it again only costs the copy. Nothing was changed."
+    what: "`goatbuilder join-node ... --reseed` copies a node's replicated tables again from its founder after the founder invalidated the slot it keeps for the node. Its first step (`spock-reseed.py lost`) read every slot the founder keeps for the node's subscriptions, and none reads `wal_status = lost` or is gone (absent while its subscription is past initializing, as after a lost slot was dropped by hand). A node whose slots are healthy catches up by itself; copying it again only costs the copy. Nothing was changed."
     causes:
       - "the node came back before the founder's slot for it passed `max_slot_wal_keep_size`"
       - "the node or the site named is not the one whose slot was lost"
@@ -5313,13 +5377,17 @@ entries:
   - code: GB-349
     tool: goatbuilder
     title: a table differs after the copy
-    what: "The re-seed's last step compares each copied table on the node and the founder by row count and digest, and one still differs after the wait. The node and the founder do not hold the same rows."
+    what: "The re-seed's last step compares each copied table on the node and the founder by row count and digest, and one still differs after the wait. The node and the founder do not hold the same rows. Where the platform-admin guard runs and the founder is the hub, the synced step also refuses while an identity holds PLATFORM-ADMIN on the node and not at the hub; the message names each."
     causes:
       - "writes still arriving on one side: a busy table converges a little later"
       - "a write the copy did not carry, or a conflict resolved differently on each side"
+      - "an identity granted PLATFORM-ADMIN on the node, not at the hub"
+      - "identities that lost PLATFORM-ADMIN in the copy from the hub, because the node's platform-admin guard has no public.goat_reseed_copy (hub-authority SQL older than the copy marker); the message says so"
     fixes:
       - "run the re-seed again; it starts at this step and compares again"
+      - "for PLATFORM-ADMIN: remove the group from each named identity on the node, or grant it at the hub, then run the re-seed again"
       - "compare the table with drift-watch, as the post-partition convergence runbook's step 4 does"
+      - "where the node has no public.goat_reseed_copy: run the ory-narrow-repset role at the node's site first, which installs it, then repair the identities from the hub; copying again before that removes their PLATFORM-ADMIN again (GB-603 now refuses such a copy)"
     read: docs/design/goatbuilder-hardware-measurement.md
     exit: 1
     matches:
@@ -5339,7 +5407,7 @@ entries:
   - code: GB-387
     tool: goatbuilder
     title: a Spock slot is lost and can never be read again
-    what: "`goatbuilder join-node ... --slots` (the detector, `spock-reseed.py slots`) read every Spock subscription and slot of the node, in every database with a Spock node, and at least one slot reads `wal_status = lost` (or `conflicting`): Postgres removed WAL the slot still needed, after it held more than `max_slot_wal_keep_size`. The subscription it feeds cannot catch up, whatever it reports, and the rows it missed reach the other side only by a rebuild. A slot at a provider is the node's inbound side; a slot on the node is a subscriber's outbound side. The detector changed nothing."
+    what: "`goatbuilder join-node ... --slots` (the detector, `spock-reseed.py slots`) read every Spock subscription and slot of the node, in every database with a Spock node, and at least one slot reads `wal_status = lost` (or `conflicting`), or a subscription's slot at its provider is gone (absent while the subscription is past initializing, as after a lost slot was dropped by hand): Postgres removed WAL the slot still needed, after it held more than `max_slot_wal_keep_size`. The subscription it feeds cannot catch up, whatever it reports, and the rows it missed reach the other side only by a rebuild. A slot at a provider is the node's inbound side; a slot on the node is a subscriber's outbound side. The detector changed nothing."
     causes:
       - "the node, or the site holding the slot, was cut off long enough for the other side to write more than its slot cap"
       - "a subscription was disabled for a long time while its provider kept writing"
@@ -5469,6 +5537,28 @@ entries:
     matches:
       - "GB-393: controller build"
 
+  - code: GB-397
+    tool: goatbuilder
+    title: the goatnet's pins are not the digests the rehearsal tested
+    what: "A run that targets a host of a goatnet governed by a passing rehearsal record (ops/release/rehearsals/<name>.yaml in the deployment's overlay) was refused before any host was touched. For some component the record names, that host's image variable, as ansible-inventory resolves it with the run's own -i, -l and -e, is a digest that is neither the one the newest passing record tested nor one of its rollback digests, or is not defined at all (the play would take a role default). The rule holds whatever play runs. ansible-preflight.sh runs the check for every run, deploy-component.sh and goatbuilder deploy included (ops/release/rehearsal_gate.py); each mismatch is named with the pinned and the rehearsed digest. Records the gate cannot trust, and an ansible-inventory that fails, refuse too."
+    causes:
+      - "the pin moved after the rehearsal, so the goatnet would run a build the rehearsal never deployed"
+      - "the rehearsal ran a newer build than the goatnet's pins name"
+      - "an -e override names a digest the rehearsal did not test"
+      - "a record in ops/release/rehearsals/ is not YAML, lacks a field, has a result other than pass, fail or retired, or names a goatnet or component ops/pins/fleet-pins.yaml does not declare"
+      - "the ladder sets rehearsals: required and ops/release/rehearsals/ is missing or empty"
+      - "the component's image variable is not defined in the inventory for a targeted host, so the play would take a role default"
+      - "ansible-inventory failed on the run's -i, -l and -e"
+    fixes:
+      - "move the goatnet's pin to the rehearsed digest, render and sign the pins, then deploy"
+      - "rehearse the pinned digest and add its passing record, then deploy"
+      - "a record that no longer governs: set its result to retired in a reviewed pull request"
+      - "an undefined image variable: pin the component in the group's pins"
+    read: docs/design/release-graduation.md
+    matches:
+      - "GB-397 rehearsal:"
+    exit: 1
+
   - code: GB-312
     tool: goatbuilder
     title: a carrier rotation was asked for on a peering whose forwarder is declared by hand
@@ -5560,9 +5650,10 @@ entries:
     what: ops/scripts/ansible-preflight.sh refuses to run a play from a tree that differs from origin/main in a safety-critical path, or from a stale trunk; ansible reads role defaults from the working tree, so a stale tree templates stale pins.
     causes:
       - local main behind origin
+      - local main ahead of origin, a commit made on main instead of a branch of its own
       - a feature branch that touches group_vars or roles
     fixes:
-      - "git pull --ff-only origin main   (the message prints the exact command)"
+      - "behind: git pull --ff-only origin main; ahead (has diverged): git switch -c <branch> && git branch -f main origin/main   (the message prints the exact command)"
     read: docs/operations/goatnet-standup.md
     matches:
       - "ansible-preflight: REFUSE"
@@ -5575,10 +5666,12 @@ entries:
     causes:
       - a receiver's secret (the heartbeat token, a paging key, a webhook password) is missing from the deploy environment, so the template rendered the receiver without it
       - the site's settings no longer declare a receiver the host still runs
+      - an ntfy topic URL names a template other than goat-alertmanager; ntfy's built-in alertmanager template overflows its 4096-byte message limit and the 400 is not retried
     fixes:
       - "resolve the missing secret in the deploy environment (the message names the receiver and its kind), then run the play again"
       - "ansible-playbook obs-alertmanager-render.yml -e target=<site>_obs_hosts -e obs_alertmanager_allow_receiver_loss=true   (only to remove a receiver on purpose)"
       - "a watcher that runs with no token: set deadman_webhook_token_optional: true in the obs group's settings"
+      - "an ntfy topic URL: end it ?template=goat-alertmanager (keep any &priority=), and converge relay-health on the ntfy host first so the template is installed"
     read: ops/ansible/roles/obs-host/README.md
     matches:
       - "X-ANSIBLE-006"
@@ -5595,6 +5688,14 @@ entries:
     fixes:
       - "ssh -v <ssh user>@<host> true 2>&1 | grep -i 'offering\\|denied'"
       - "goat admin ssh-key …   (register the key through the goatnet)"
+    # A standup step before the goatnet is made (phases 1 to 12) has no goatnet
+    # to register a key through: the key is the one on this laptop, loaded and
+    # on the box's user, as tutorial 0 section 1 sets it up.
+    fixes_before_goatnet:
+      - "ssh -v <ssh user>@<host> true 2>&1 | grep -i 'offering\\|denied'"
+      - "ssh-add <your key>   (load it into the agent; on macOS: ssh-add --apple-use-keychain <your key>)"
+      - "IdentityFile <your key> under the host's entry in ~/.ssh/config   (a key that is not ssh's default)"
+      - "ssh-copy-id <ssh user>@<host>   (or add the .pub line to that user's .ssh/authorized_keys through the provider's console)"
     read: docs/design/ssh-key-self-service.md
     matches:
       - "Permission denied \\(publickey"
@@ -5707,9 +5808,11 @@ entries:
     causes:
       - a fresh machine
       - a headless session cannot prompt the keychain
+      - "a goatnet with no cloud account (`deploy.cloud: none`, or a goatlite on its LAN) run with `GOAT_AWS_MODE` set to `aws-vault` in the shell: goatbuilder sets `GOAT_AWS_MODE=none` for it only when the shell sets none"
     fixes:
       - "aws-vault add <profile>"
       - "aws-vault list"
+      - "unset GOAT_AWS_MODE   (a goatnet with no cloud account needs no aws-vault credentials)"
     read: docs/design/cloud-infrastructure-discipline.md
     matches:
       - "aws-vault: error"
@@ -6104,7 +6207,7 @@ entries:
   - code: X-SECRETS-004
     tool: with-secrets
     title: "bao:// references need the OpenBao injector"
-    what: "the environment holds bao:// references, and ops/secrets/openbao/run (the OpenBao store's injector, ADR 1203) is not on this checkout."
+    what: "the environment holds bao:// references, and ops/secrets/openbao/run (the OpenBao store's injector, ADR 1212) is not on this checkout."
     causes:
       - a .refs file holds bao:// lines on a checkout that predates the OpenBao store
     fixes:
@@ -6160,7 +6263,7 @@ entries:
     what: "ops/federation/standup/probe-launcher.sh (phase 14's run-owned acceptance probes) refused before it touched the edge host: a setting it needs is not set, a value that goes into a command on the edge host is not of its form, or the call is not one of start, stop and alive with their arguments. The message names the setting."
     causes:
       - "FED_PL_SSH (user@address of the edge host) or FED_PL_LOCAL=1 is not set"
-      - "FED_PL_REST_IP, FED_PL_FAR_IP, FED_PL_DIR, FED_PL_PORT or FED_PL_PINS is not set, or an address is not one IPv4 address"
+      - "FED_PL_REST_IP, FED_PL_FAR_IP, FED_PL_DIR or FED_PL_PORT is not set, neither FED_PL_IMAGE nor FED_PL_PINS is, or an address is not one IPv4 address"
       - "FED_PL_REST_IP is 0.0.0.0: the probe's REST port writes as the probe's identity, so it binds to one address"
       - "FED_PL_DIR lacks <kind>-cert.pem, <kind>-key.pem or far-ca.pem for the kind asked"
       - "a stop or alive handle is not one this launcher gave (goat-probe-<kind>-<run>)"
@@ -6172,13 +6275,14 @@ entries:
   - code: X-PROBE-002
     tool: probe-launcher.sh
     title: "the edge host's pins carry no zenoh image pinned by digest"
-    what: "ops/federation/standup/probe-launcher.sh takes the probe's image from the edge host's group_vars pins.yml (FED_PL_PINS), its zenoh_router_image. The file cannot be read, or that value is not an image pinned by @sha256 digest, so no probe was started."
+    what: "ops/federation/standup/probe-launcher.sh takes the probe's image from FED_PL_IMAGE (goatbuilder gives our edge's goat_zenoh_edge_image), else from the edge host's group_vars pins.yml (FED_PL_PINS), its zenoh_router_image. FED_PL_IMAGE is not an image pinned by @sha256 digest, or the pins file cannot be read or its value is not, so no probe was started."
     causes:
+      - "FED_PL_IMAGE is a tag, or still carries a template expression such as {{ ghcr_org }}"
       - "FED_PL_PINS names another file than the edge host's group_vars/<group>/pins.yml"
       - "the pins are not rendered yet, or zenoh_router_image is a tag or a template expression"
     fixes:
       - "goatbuilder pins   (render every member's pins.yml from ops/pins/fleet-pins.yaml)"
-      - "point FED_PL_PINS at the edge host's group_vars/<group>/pins.yml"
+      - "point FED_PL_PINS at the edge host's group_vars/<group>/pins.yml, or give FED_PL_IMAGE as <image>@sha256:<digest>"
     read: ops/pins/fleet-pins.yaml
     matches:
       - "^probe-launcher: .*\\(X-PROBE-002\\)"
@@ -6780,4 +6884,30 @@ entries:
     matches:
       - "installs no such kid"
       - "GB-471: .* declares sensors whose kid has no release pin"
+    exit: 2
+
+  - code: GB-500
+    tool: goatbuilder
+    title: the relay's unattended renewal could not be proven
+    what: "On an internet site, goatbuilder standup proves the relay's TLS certificate renews unattended (certbot renew --dry-run, a full ACME round trip against the staging endpoint) beside phases 8 to 12, and joins that proof before acceptance. The proof exited non-zero. The row prints its exit code and its log. The phases before acceptance have run; acceptance and the later phases did not."
+    causes:
+      - "the DNS-01 token cannot write or remove the challenge record (its scope, or a token that has expired)"
+      - "the challenge record did not propagate before the certificate authority checked it"
+    fixes:
+      - "fix the cause the log names, then resume from phase 7, which runs the relay tier and the proof again"
+    read: docs/operations/goatnet-standup.md
+    exit: 1
+  - code: GB-610
+    tool: goatbuilder
+    title: the python3 on PATH cannot import yaml
+    what: "join-node's phases run their scripts with the python3 on PATH, and those scripts need PyYAML. That python3 cannot import yaml, so the first phase in range that runs one would stop on 'needs PyYAML' partway through the node. join-node checks before the first phase and refuses, naming that phase and, when it found one, the interpreter that can import yaml (Ansible's own)."
+    causes:
+      - "the terminal has not activated the Python environment that carries PyYAML"
+      - "a fresh machine whose system python3 has no PyYAML"
+    fixes:
+      - "activate the Python environment that carries PyYAML in this terminal (the refusal prints its activate line when the interpreter it found has one beside it), then re-run with the same --from"
+      - "pip install pyyaml   (for the python3 on PATH)"
+    read: docs/design/goatbuilder.md
+    matches:
+      - "cannot import yaml (PyYAML), so the run would stop there"
     exit: 2

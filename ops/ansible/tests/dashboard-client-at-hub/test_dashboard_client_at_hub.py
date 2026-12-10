@@ -20,6 +20,11 @@ import tempfile
 import threading
 import unittest
 
+# The hub-only gate each Hydra client writer runs first (roles/ory/tasks/hub-only.yml)
+# reads the site's hub record through docker, with become; a stand-in answers as
+# the hub, and a pass-through become keeps it on PATH.
+HUB_RECORD_PATH = f"{Path(__file__).resolve().parents[1] / 'hub-record'}{os.pathsep}{os.environ.get('PATH', '')}"
+HUB_RECORD_SUDO = str(Path(__file__).resolve().parents[1] / 'hub-record' / 'sudo')
 PLAY = Path(__file__).resolve().parents[2] / "dashboard-oidc-client-at-hub.yml"
 SITE_URL = "https://dashboard.zagros-b.zagros.example.org"
 
@@ -44,10 +49,12 @@ class Hydra(BaseHTTPRequestHandler):
     def do_GET(self):
         Hydra.seen.append(("GET", self.path, None))
         if self.path == "/health/ready":
-            return self._reply(200)
+            self._reply(200)
+            return
         cid = self.path.rsplit("/", 1)[-1]
         if cid not in Hydra.clients:
-            return self._reply(404)
+            self._reply(404)
+            return
         shown = {k: v for k, v in Hydra.clients[cid].items() if k != "client_secret"}
         self._reply(200, json.dumps(shown).encode())
 
@@ -84,7 +91,7 @@ class DashboardClientAtHub(unittest.TestCase):
         Hydra.clients = {}
 
     def run_play(self, hub=None, joining=None, all_vars=None, target="zagros_hosts",
-                 joining_group="zagros_b_hosts", hub_hosts=None, extra_groups=None):
+                 joining_group="zagros_b_hosts", hub_hosts=None, extra_groups=None, extra=(), joiner_host=None, expected_hub=None, inv_group_vars=None):
         hub_vars = {"site_id": "zagros", "site_dns_zone": "zagros.example.org",
                     "auth_audience": "zagros-mgmt"}
         hub_vars.update(hub or {})
@@ -96,24 +103,51 @@ class DashboardClientAtHub(unittest.TestCase):
                        "children": {
                            "zagros_hosts": {"hosts": {name: dict(local, **hv) for name, hv in (hub_hosts or {"hub-1": {}}).items()},
                                             "vars": hub_vars},
-                           "zagros_b_hosts": {"hosts": {"joiner-1": local}, "vars": joining_vars}}}}
+                           "zagros_b_hosts": {"hosts": {"joiner-1": dict(local, **(joiner_host or {}))}, "vars": joining_vars}}}}
         for name, (host, gvars) in (extra_groups or {}).items():
             inv["all"]["children"][name] = {"hosts": {host: local}, "vars": gvars}
         if (all_vars or {}).get("goatnet_hub_site") == "":
             del inv["all"]["vars"]["goatnet_hub_site"]
-        env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
+        if expected_hub is None:
+            expected_hub = inv["all"]["vars"].get("goatnet_hub_site") or "zagros"
+        env = dict(os.environ, PATH=HUB_RECORD_PATH, ANSIBLE_BECOME_EXE=HUB_RECORD_SUDO, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
                    ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_ENABLED="yaml,ini",
                    ANSIBLE_ROLES_PATH=str(PLAY.parent / "roles"))
         with tempfile.TemporaryDirectory() as tmp:
             yml = Path(tmp) / "inventory.yml"
             yml.write_text(json.dumps(inv))
+            for group, gvars in (inv_group_vars or {}).items():
+                (Path(tmp) / "group_vars").mkdir(exist_ok=True)
+                (Path(tmp) / "group_vars" / f"{group}.yml").write_text(json.dumps(gvars))
             # The play derives Hydra's admin URL from the hub's
             # hydra_admin_host_port, set here to the stand-in's port.
             p = subprocess.run(["ansible-playbook", "-i", str(yml), str(PLAY),
                                 "-e", f"target={target}", "-e", f"joining_site_group={joining_group}",
-                                "-e", f"hydra_admin_host_port={self.server.server_address[1]}"],
+                                *([] if expected_hub == "" else ["-e", f"expected_goatnet_hub={expected_hub}"]),
+                                "-e", f"hydra_admin_host_port={self.server.server_address[1]}", *extra],
                                capture_output=True, text=True, env=env, cwd=PLAY.parent)
         return p.returncode, p.stdout + p.stderr
+
+
+    def test_every_host_of_both_groups_names_the_hub_join_node_expects(self):
+        for kw, words in (({"joiner_host": {"goatnet_hub_site": "zagros_b"}}, ("joiner-1", "zagros_b")),
+                          ({"joining": {"goatnet_hub_site": "zagros_b"}}, ("joiner-1", "zagros_b")),
+                          ({"inv_group_vars": {"zagros_b_hosts": {"goatnet_hub_site": "zagros_b"}}}, ("joiner-1", "zagros_b")),
+                          ({"expected_hub": "zagros_c"}, ("hub-1", "zagros_c")),
+                          ({"expected_hub": ""}, ("expected_goatnet_hub",)),
+                          ({"all_vars": {"goatnet_hub_site": ""}, "expected_hub": "zagros"}, ("hub-1", "nothing"))):
+            with self.subTest(**kw):
+                Hydra.seen = []
+                rc, out = self.run_play(**kw)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("Every host of both groups names the hub join-node expects", out)
+                for w in words:
+                    self.assertIn(w, out)
+                self.assertIn("Nothing was written", out)
+                self.assertEqual(Hydra.seen, [], out)
+        Hydra.seen = []
+        rc, out = self.run_play(joiner_host={"goatnet_hub_site": "zagros"}, expected_hub="zagros")
+        self.assertEqual(rc, 0, out)
 
     def test_the_hub_writes_the_sites_own_client_with_its_audience(self):
         rc, out = self.run_play()
@@ -182,7 +216,9 @@ class DashboardClientAtHub(unittest.TestCase):
                 Hydra.seen = []
                 rc, out = self.run_play(all_vars=all_vars)
                 self.assertNotEqual(rc, 0, out)
-                self.assertIn("written only at the goatnet's hub", out)
+                # With no hub named, the hub's hosts resolve none: the first check refuses.
+                self.assertIn("written only at the goatnet's hub" if all_vars["goatnet_hub_site"]
+                              else "hub-1 resolves goatnet_hub_site to nothing", out)
                 self.assertEqual(Hydra.seen, [])
 
     def test_the_hubs_own_site_is_refused(self):
@@ -230,6 +266,39 @@ class DashboardClientAtHub(unittest.TestCase):
                 self.assertNotEqual(rc, 0, out)
                 self.assertIn("is declared by another site", out)
                 self.assertEqual(writes(), [], out)
+
+    def test_check_only_runs_the_checks_and_makes_no_call_to_hydra(self):
+        rc, out = self.run_play(extra=("-e", "dashboard_oidc_client_check_only=true"))
+        self.assertEqual(rc, 0, out)
+        self.assertIn("Check only", out)
+        self.assertIn("no client was written", out)
+        self.assertNotIn("Write the client", out)
+        self.assertEqual(Hydra.seen, [], out)
+
+    def test_check_only_refuses_another_sites_audience_with_no_call_to_hydra(self):
+        rc, out = self.run_play(joining={"auth_audience": "zagros-mgmt"},
+                                extra=("-e", "dashboard_oidc_client_check_only=true"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("is declared by another site", out)
+        self.assertEqual(Hydra.seen, [], out)
+
+    def test_check_only_fails_when_the_hub_does_not_answer(self):
+        # A port nothing listens on: ssh is refused at once.
+        unreachable = {"ansible_connection": "ssh", "ansible_host": "127.0.0.1", "ansible_port": 1,
+                       "ansible_ssh_common_args": "-o ConnectTimeout=3 -o BatchMode=yes"}
+        rc, out = self.run_play(hub_hosts={"hub-1": unreachable},
+                                extra=("-e", "dashboard_oidc_client_check_only=true"))
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("UNREACHABLE", out)
+        self.assertEqual(Hydra.seen, [], out)
+
+    def test_a_check_only_switch_in_the_inventory_is_overridden_by_the_write_run(self):
+        # join-node's phase 13 passes the switch false, so a group_vars value
+        # cannot turn the write into a check.
+        rc, out = self.run_play(all_vars={"dashboard_oidc_client_check_only": True},
+                                extra=("-e", "dashboard_oidc_client_check_only=false"))
+        self.assertEqual(rc, 0, out)
+        self.assertEqual([w[1] for w in writes()], ["/admin/clients"], out)
 
     def test_a_site_id_or_zone_that_is_not_a_dns_name_is_refused(self):
         for joining in ({"site_id": "zagros-b/x"}, {"site_id": "Zagros_B"}, {"site_id": "a@b"},

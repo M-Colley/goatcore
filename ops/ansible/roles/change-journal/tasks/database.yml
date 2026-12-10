@@ -1,0 +1,160 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# One database: install or upgrade the journal, name this node, track the
+# tables Spock replicates here (less the never-track list), grant the reader.
+# Every step reads first and changes only what differs, so a second run
+# changes nothing.
+
+- name: "change-journal | [{{ change_journal_db }}] read what the install depends on"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, -d, "{{ change_journal_db }}",
+            -c, "{{ lookup('ansible.builtin.template', 'preconditions.sql.j2') }}" ]
+  register: change_journal_pre_raw
+  changed_when: false
+
+- name: "change-journal | [{{ change_journal_db }}] the database can carry a journal"
+  vars:
+    pre: "{{ change_journal_pre_raw.stdout | from_json }}"
+  ansible.builtin.assert:
+    that:
+      - pre.owner == 'postgres'
+      - pre.track_commit_timestamp == 'on'
+      - pre.spock_node | length > 0
+      - pre.reader
+      - pre.cj_owner is none or (not pre.cj_owner.login and pre.cj_owner.members == 0)
+    fail_msg: >-
+      change-journal: {{ change_journal_db }} on {{ inventory_hostname }} cannot carry the journal:
+      owner {{ pre.owner }} (must be postgres); track_commit_timestamp {{ pre.track_commit_timestamp }}
+      (must be on); Spock node '{{ pre.spock_node }}' (this site must be a Spock node in it);
+      reader role {{ change_journal_reader_role }} {{ 'exists' if pre.reader else 'is missing' }};
+      cj_owner {{ pre.cj_owner | to_json }} (must not log in and must have no members, since it owns
+      the journal and its capture trigger). Nothing was changed.
+    quiet: true
+
+- name: "change-journal | [{{ change_journal_db }}] install or upgrade the journal ({{ change_journal_version }})"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -i, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -v, ON_ERROR_STOP=1, --single-transaction,
+            -d, "{{ change_journal_db }}" ]
+    stdin: |
+      SET LOCAL lock_timeout = '10s';
+      {{ change_journal_sql }}
+      INSERT INTO cj.meta VALUES ('sql_sha256', '{{ change_journal_sql_sha256 }}'), ('version', '{{ change_journal_version }}')
+        ON CONFLICT (k) DO UPDATE SET v = excluded.v;
+  register: change_journal_install
+  # It may lose a lock wait to a running NetBird or Spock apply transaction.
+  retries: 3
+  delay: 5
+  until: change_journal_install.rc == 0
+  when: (change_journal_pre_raw.stdout | from_json).installed_sha256 != change_journal_sql_sha256
+
+- name: "change-journal | [{{ change_journal_db }}] journal this node's writes under its Spock node name"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, -d, "{{ change_journal_db }}",
+            -c, "SELECT cj.start('{{ (change_journal_pre_raw.stdout | from_json).spock_node }}')" ]
+  when: (change_journal_pre_raw.stdout | from_json).local_origin != (change_journal_pre_raw.stdout | from_json).spock_node
+
+- name: "change-journal | [{{ change_journal_db }}] read which tables Spock replicates and which are journaled"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, -d, "{{ change_journal_db }}",
+            -c, "{{ lookup('ansible.builtin.file', 'tracking-state.sql') }}" ]
+  register: change_journal_state_raw
+  changed_when: false
+
+- name: "change-journal | [{{ change_journal_db }}] the tables to journal"
+  vars:
+    st: "{{ change_journal_state_raw.stdout | from_json }}"
+    never: "{{ change_journal_never_track + change_journal_never_track_extra }}"
+  ansible.builtin.set_fact:
+    change_journal_want: "{{ st.replicated | difference(never) | sort }}"
+    change_journal_to_track: "{{ st.replicated | difference(never) | difference(st.capturing) | sort }}"
+    change_journal_to_untrack: "{{ st.tracked | difference(st.replicated | difference(never)) | sort }}"
+    change_journal_stale: "{{ st.stale }}"
+    change_journal_cj_owner_ok: "{{ st.cj_owner_ok }}"
+
+- name: "change-journal | [{{ change_journal_db }}] Spock replicates tables here, by plain names, and cj_owner stays a role nobody logs in as"
+  ansible.builtin.assert:
+    that:
+      - change_journal_want | length > 0
+      - (change_journal_want + change_journal_to_untrack) | reject('match', '^[A-Za-z0-9_."]+$') | list | length == 0
+      - change_journal_cj_owner_ok
+    fail_msg: >-
+      change-journal: {{ change_journal_db }} on {{ inventory_hostname }}:
+      {{ 'Spock replicates no table here that may be journaled; journal a database Spock replicates. '
+         if change_journal_want | length == 0 else '' }}{{ 'cj_owner logs in or has members; it owns the capture trigger, so no login may act as it. '
+         if not change_journal_cj_owner_ok else '' }}{{ 'A table name holds a character this role does not quote: '
+         ~ ((change_journal_want + change_journal_to_untrack) | reject('match', '^[A-Za-z0-9_."]+$') | join(', '))
+         if (change_journal_want + change_journal_to_untrack) | reject('match', '^[A-Za-z0-9_."]+$') | list | length > 0 else '' }}
+      The journal is installed and journals nothing new until this is fixed.
+    quiet: true
+
+- name: "change-journal | [{{ change_journal_db }}] journal {{ change_journal_to_track | length }} table(s)"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -i, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, --single-transaction,
+            -d, "{{ change_journal_db }}" ]
+    stdin: |
+      SET LOCAL lock_timeout = '10s';
+      SELECT cj.track(t::regclass) FROM unnest(ARRAY['{{ change_journal_to_track | join("', '") }}']::text[]) t;
+  register: change_journal_track
+  retries: 3
+  delay: 5
+  until: change_journal_track.rc == 0
+  when: change_journal_to_track | length > 0
+
+- name: "change-journal | [{{ change_journal_db }}] stop journaling {{ change_journal_to_untrack | length + change_journal_stale | int }} table(s) Spock no longer replicates here, or that are never journaled"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -i, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, --single-transaction,
+            -d, "{{ change_journal_db }}" ]
+    stdin: |
+      SET LOCAL lock_timeout = '10s';
+      DO $cj$
+      DECLARE
+        t text;
+      BEGIN
+        FOREACH t IN ARRAY ARRAY['{{ change_journal_to_untrack | join("', '") }}']::text[] LOOP
+          IF t <> '' THEN
+            EXECUTE format('DROP TRIGGER IF EXISTS cj_capture ON %s', t);
+            DELETE FROM cj.tracked WHERE relid = t::regclass;
+            DELETE FROM cj.journal WHERE relname = t;
+          END IF;
+        END LOOP;
+        DELETE FROM cj.tracked WHERE NOT EXISTS (SELECT 1 FROM pg_catalog.pg_class c WHERE c.oid = relid);
+      END $cj$;
+  register: change_journal_untrack
+  retries: 3
+  delay: 5
+  until: change_journal_untrack.rc == 0
+  when: change_journal_to_untrack | length > 0 or change_journal_stale | int > 0
+
+- name: "change-journal | [{{ change_journal_db }}] the reader role may read batches"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, -d, "{{ change_journal_db }}",
+            -c, "SELECT CASE WHEN has_function_privilege('{{ change_journal_reader_role }}', 'cj.batch_since(bigint, integer)', 'EXECUTE') AND has_function_privilege('{{ change_journal_reader_role }}', 'cj.changes_since(bigint, integer)', 'EXECUTE') THEN 'granted' ELSE (SELECT 'now ' || cj.grant_reader('{{ change_journal_reader_role }}')::text) END" ]
+  register: change_journal_grant
+  changed_when: change_journal_grant.stdout is match('^now')
+
+- name: "change-journal | [{{ change_journal_db }}] read back: every table to journal has its capture trigger, enabled always"
+  # psql-search-path: every session carries PGOPTIONS (search_path pg_catalog, pg_temp)
+  ansible.builtin.command:
+    argv: [ "{{ change_journal_docker }}", exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+            "{{ change_journal_postgres_container }}", psql, -X, -q, -At, -v, ON_ERROR_STOP=1, -d, "{{ change_journal_db }}",
+            -c, "{{ lookup('ansible.builtin.file', 'tracking-state.sql') }}" ]
+  register: change_journal_after_raw
+  changed_when: false
+  failed_when: >-
+    change_journal_after_raw.rc != 0
+    or ((change_journal_after_raw.stdout | from_json).capturing | sort) != change_journal_want
+    or ((change_journal_after_raw.stdout | from_json).tracked | sort) != change_journal_want

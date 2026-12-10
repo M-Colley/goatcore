@@ -18,7 +18,8 @@ once per site (against the site's primary Orin: router_role=A for A/B
 pairs, or the only host for single-Orin sites). On each invocation:
 
 1. **Pre-flight.** Resolves the cluster-shared replicator password from
-   `<SITE_UPPER>_REPLICATOR_PASS` env var. Ensures the local `replicator`
+   `<FOUNDER_UPPER>_REPLICATOR_PASS` (`join_founder_site`, the site's own
+   id at the founder), else `<SITE_UPPER>_REPLICATOR_PASS`. Ensures the local `replicator`
    PostgreSQL role exists with the right password (idempotent — no-op
    when `postgres-streaming-replication` already created it on full-
    profile A/B sites).
@@ -98,6 +99,12 @@ without renaming any subscription.
   which refuses a non-empty `spock_mesh_forward_origins` and any existing
   subscription with forwarding set (GB-351); an alert fires if one has it
   set ([`docs/design/spock-mesh-peering.md`](../../../../docs/design/spock-mesh-peering.md)).
+- **`goat_admin` only on a goatnet wholly on it.** When `spock_mesh_databases`
+  names the admin stores' shared database (`admin_stores_database`,
+  `goat_admin`), the role refuses (GB-622) before wiring anything if this
+  site or any peer it wires has `admin_stores_shared_database` false or
+  unset (ADR 1296 rollout step 5; `tasks/goat-admin-sites.yml`, tested by
+  `tests/goat-admin-sites/run.sh`).
 
 ## Inputs
 
@@ -117,7 +124,7 @@ Required (operator env, per site, cluster-shared value):
 
 | Env var | Purpose |
 |---|---|
-| `<SITE_UPPER>_REPLICATOR_PASS` | Subscription DSN password. Cluster-shared: the same value at every site. |
+| `<FOUNDER_UPPER>_REPLICATOR_PASS`, else `<SITE_UPPER>_REPLICATOR_PASS` | Subscription DSN password. Cluster-shared: the same value at every site, read under the founder's name first. |
 
 Tunables (defaults in `defaults/main.yml`):
 
@@ -127,6 +134,11 @@ Tunables (defaults in `defaults/main.yml`):
 - `spock_mesh_databases` — Block 64R (ADR 1084) multi-database list; default
   is one entry built from the two legacy vars above, preserving pre-64R
   behavior exactly.
+- `spock_mesh_skip_databases` (default `[]`) — names of entries in
+  `spock_mesh_databases` this run leaves alone (no extension, repset, node,
+  subscription or expected-subscriptions line). join-node passes
+  `[goat_admin]` while it seeds and wires the mesh, then wires `goat_admin`
+  once the admin stores' schemas exist.
 
 ## Multi-database + curated repsets (Block 64R, ADR 1084)
 
@@ -149,6 +161,14 @@ spock_mesh_databases:
       name: netbird_mgmt
       tables: "{{ spock_mesh_netbird_mgmt_tables }}"   # ADR 1084 curated 20
 ```
+
+An entry's `repsets` key is a list of `{name, tables}`, for a database whose
+tables go into more than one named repset. A table is `schema.table`, or
+`table` for one in `public`. The pass installs the spock extension in each
+database, here and at each peer. The admin stores in `goat_admin`
+(`admin_stores_shared_database: true`, ADR 1296) are the entry
+`spock_mesh_goat_admin_database` in `defaults/main.yml`: the registry in its
+own set, the console's two stores in `id_console`.
 
 Do NOT add kratos/hydra entries here — the `ory-narrow-repset` role (Phase
 7D, `ory_spock_enabled`) owns Ory federation end-to-end, including its own

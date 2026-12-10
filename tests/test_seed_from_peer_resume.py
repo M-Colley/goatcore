@@ -8,7 +8,6 @@ a populated account, through a real ansible-playbook with the founder and the
 joiner on this machine, against the stand-in `docker` of
 tests/test_spock_seed_current_check.py, which answers from files.
 """
-import json
 import os
 from pathlib import Path
 import shutil

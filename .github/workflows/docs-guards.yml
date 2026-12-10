@@ -34,7 +34,6 @@ on:
       - 'ops/compose/mgmt-host/monitoring/**'
       - 'crates/goatbuilder/CHANGELOG.md'
       - 'crates/goatbuilder/changelog.d/**'
-      - 'crates/goatbuilder/tests/fixtures/full-plans.golden.json'
       - 'ops/release/changelog.py'
       - '.github/workflows/_release-binary.yml'
       - '.github/workflows/*-release.yml'
@@ -104,14 +103,7 @@ jobs:
         run: python3 ops/ci/check-doc-links.py
       - name: every `path:line` citation is within its file
         run: ./ops/ci/check-doc-code-citations.sh
-      # Gate G3 per write class (gate row I4): the record the deploy guards
-      # read is the one the write inventory, the harness scenarios and lists,
-      # and partition-harness.yml's delay step give.
-      - name: the island write-class G3 record is current
-        run: |
-          python3 -m pip install --quiet pyyaml==6.0.2
-          python3 ops/ci/island-g3-record.py
-          python3 ops/ci/test_island_g3_record.py
+      # Gate G3 per write class: .github/workflows/island-g3-record.yml.
 
       # The by-hand signature check in the documents: its cosign identity is the
       # one the release workflows sign with (read from .github/workflows).
@@ -120,14 +112,6 @@ jobs:
           pip install --quiet pyyaml
           python3 ops/ci/check-doc-signer-identity.py --self-test
           python3 ops/ci/check-doc-signer-identity.py
-
-      # A pull request that records the full standup plans on a base older than a change
-      # to what they are made from turns main red once merged (14 Nov); it is rebased and
-      # the record regenerated. HEAD is GitHub's merge: base first, the head second.
-      - name: a pull request that changes the full-plans record is on a base holding what it records
-        run: |
-          python3 ops/ci/test_check_golden_base_current.py
-          python3 ops/ci/check-golden-base-current.py --base HEAD^1 --head HEAD^2
 
       # The Unreleased section is one pointer line, never a render: a committed render made
       # every merge conflict with every other open pull request that adds an entry. The

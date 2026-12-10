@@ -149,7 +149,10 @@ impl Later {
             .filter(|k| k != "written_by")
             .collect();
         for (entry, m) in &self.entries {
-            keys.extend(m.keys().filter_map(|k| k.as_str().map(|k| format!("{entry}.{k}"))));
+            keys.extend(
+                m.keys()
+                    .filter_map(|k| k.as_str().map(|k| format!("{entry}.{k}"))),
+            );
         }
         if keys.is_empty() {
             return None;
@@ -224,9 +227,12 @@ pub fn read_record(path: &Path) -> Result<Record> {
         )
     };
     let text = std::fs::read_to_string(path).map_err(|e| bad(e.to_string()))?;
-    let mut doc: serde_yaml::Value =
-        serde_yaml::from_str(&text).map_err(|e| bad(e.to_string()))?;
-    let schema = doc.get("schema").and_then(|v| v.as_str()).unwrap_or_default().to_string();
+    let mut doc: serde_yaml::Value = serde_yaml::from_str(&text).map_err(|e| bad(e.to_string()))?;
+    let schema = doc
+        .get("schema")
+        .and_then(|v| v.as_str())
+        .unwrap_or_default()
+        .to_string();
     if schema != RECORD_SCHEMA {
         return Err(bad(format!("schema is '{schema}', expected '{RECORD_SCHEMA}'")).into());
     }
@@ -244,7 +250,9 @@ pub fn read_record(path: &Path) -> Result<Record> {
         }
         if let Some(entries) = top.get_mut("peerings").and_then(|p| p.as_mapping_mut()) {
             for (name, entry) in entries.iter_mut() {
-                let Some(e) = entry.as_mapping_mut() else { continue };
+                let Some(e) = entry.as_mapping_mut() else {
+                    continue;
+                };
                 let unknown: Vec<serde_yaml::Value> = e
                     .keys()
                     .filter(|k| k.as_str().is_none_or(|k| !known.contains(k)))
@@ -256,7 +264,9 @@ pub fn read_record(path: &Path) -> Result<Record> {
                     kept.insert(k, v);
                 }
                 if !kept.is_empty() {
-                    later.entries.insert(name.as_str().unwrap_or_default().to_string(), kept);
+                    later
+                        .entries
+                        .insert(name.as_str().unwrap_or_default().to_string(), kept);
                 }
             }
         }
@@ -1398,15 +1408,29 @@ mod tests {
         let first = allocate_all(&cfg(json!([p("xab")])), &AllocContext::default()).unwrap();
         let text = record_text(&record_of(&first, &Record::default()));
         let later = text
-            .replacen("schema: goatbuilder-peering-values/v1\n", "schema: goatbuilder-peering-values/v1\nreviewed_by: a later goatbuilder\n", 1)
-            .replacen("    wg_interface:", "    rotation_nonce: n-1\n    wg_interface:", 1);
-        assert!(later.contains("reviewed_by") && later.contains("rotation_nonce"), "{later}");
+            .replacen(
+                "schema: goatbuilder-peering-values/v1\n",
+                "schema: goatbuilder-peering-values/v1\nreviewed_by: a later goatbuilder\n",
+                1,
+            )
+            .replacen(
+                "    wg_interface:",
+                "    rotation_nonce: n-1\n    wg_interface:",
+                1,
+            );
+        assert!(
+            later.contains("reviewed_by") && later.contains("rotation_nonce"),
+            "{later}"
+        );
         let d = tempfile::tempdir().unwrap();
         let path = d.path().join(RECORD_FILE);
         std::fs::write(&path, &later).unwrap();
         let rec = read_record(&path).expect("a later record is read");
         // Allocation sees the same values.
-        let ctx = AllocContext { record: rec.clone(), ..AllocContext::default() };
+        let ctx = AllocContext {
+            record: rec.clone(),
+            ..AllocContext::default()
+        };
         let again = allocate_all(&cfg(json!([p("xab")])), &ctx).unwrap();
         assert_eq!(by(&again, "xab"), by(&first, "xab"));
         // The rewrite keeps both unknown fields.
@@ -1418,7 +1442,9 @@ mod tests {
         let two = cfg(json!([p("xab"), p("xac")]));
         let e = allocate_all(&two, &ctx).unwrap_err().to_string();
         assert!(
-            e.contains("GB-124") && e.contains("rotation_nonce") && e.contains("a later goatbuilder"),
+            e.contains("GB-124")
+                && e.contains("rotation_nonce")
+                && e.contains("a later goatbuilder"),
             "{e}"
         );
         // A pin key misspelt in goatbuilder.yaml is still refused: only the

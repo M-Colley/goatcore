@@ -559,12 +559,9 @@
 # Opt-in: a site with no obs_mesh_pq_peers gets nothing rather than a probe
 # that measures an empty list and reports healthy silence.
 - name: obs-host | textfile collector dir for host-side probes
-  ansible.builtin.file:
-    path: "{{ obs_textfile_host_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+  ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ obs_textfile_host_dir }}"
 
 - name: obs-host | mesh path-quality probe dir
   ansible.builtin.file:

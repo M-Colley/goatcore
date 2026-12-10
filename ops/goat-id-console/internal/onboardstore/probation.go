@@ -2,10 +2,11 @@ package onboardstore
 
 import (
 	"context"
-	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"time"
 )
 
@@ -30,16 +31,22 @@ type ReactivationRequest struct {
 	DecisionReason string `db:"decision_reason"`
 }
 
+// ReactivationRequestID is the id of the request for one exact hold: derived
+// from the peer and the time the hold began, so two sites that each take a
+// request for the same hold while cut off write the same row (write class 1,
+// inventory C21). In SQL: 'react-' || left(encode(sha256(convert_to(peer_id ||
+// E'\n' || hold_entered_at, 'UTF8')), 'hex'), 16).
+func ReactivationRequestID(peerID string, enteredAt time.Time) string {
+	sum := sha256.Sum256([]byte(peerID + "\n" + strconv.FormatInt(enteredAt.UTC().Unix(), 10)))
+	return "react-" + hex.EncodeToString(sum[:])[:16]
+}
+
 // RequestReactivation records at most one request for an exact hold. created
 // is false when that hold was already requested, so reloads and double-clicks
 // are harmless.
 func (s *Store) RequestReactivation(ctx context.Context, peerID, peerName, handle string, enteredAt time.Time) (req ReactivationRequest, created bool, err error) {
-	var b [8]byte
-	if _, err = rand.Read(b[:]); err != nil {
-		return req, false, fmt.Errorf("request id: %w", err)
-	}
 	req = ReactivationRequest{
-		ID:            "react-" + hex.EncodeToString(b[:]),
+		ID:            ReactivationRequestID(peerID, enteredAt),
 		PeerID:        peerID,
 		PeerName:      peerName,
 		Handle:        handle,
@@ -75,9 +82,9 @@ func (s *Store) RequestReactivation(ctx context.Context, peerID, peerName, handl
 		return ReactivationRequest{}, false, fmt.Errorf("reactivation rows affected: %w", err)
 	}
 	created = n == 1
-	// An upsert that reopens a declined row preserves its original primary key;
-	// always reload so callers receive the durable id rather than the unused
-	// random candidate generated for the INSERT arm.
+	// An upsert that reopens a declined row preserves its original primary key,
+	// which differs from the derived one for a row written before ids were
+	// derived; always reload so callers receive the durable id.
 	if err := s.db.GetContext(ctx, &req, `SELECT id, peer_id, peer_name, handle, hold_entered_at, requested_at, status,
 		decided_by, decided_at, decision_reason
 		FROM probation_reactivation_requests WHERE peer_id = $1 AND hold_entered_at = $2`, peerID, enteredAt.UTC().Unix()); err != nil {

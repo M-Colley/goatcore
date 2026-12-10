@@ -39,6 +39,8 @@ on:
       - 'ops/scripts/reap-orphans.py'
       - 'ops/scripts/test_reap_orphans.py'
       - 'ops/scripts/sync-slot-anchors.py'
+      # Where the registry is (admin_stores_shared_database, ADR 1296).
+      - 'ops/ansible/roles/goat-zenoh-portal-store/defaults/main.yml'
       # The Thor probe's delivery-stall counters feed rules/zenoh-wedge.yml.
       - 'ops/relay/health/zenoh-router-signals.py'
       - 'ops/relay/health/test_zenoh_router_signals.py'
@@ -56,6 +58,12 @@ on:
       - 'ops/relay/health/test_relay_metrics_ingest_allowlist.py'
       - 'ops/relay/health/test_relay_metrics_ingest.py'
       - 'ops/relay/health/test_atomic_ingest.py'
+      - 'ops/relay/health/relay-metrics-ingest-openssl.cnf'
+      - 'ops/relay/health/test_relay_metrics_ingest_frontdoor.py'
+      # The publishers that post to it send valid JSON on their first run.
+      - 'ops/relay/metrics-publish.sh'
+      - 'ops/relay/health/host-net-publish.sh'
+      - 'ops/relay/health/test_publishers_first_run.py'
       # The peer-names writer carries each peer's owner (peer-identity-resolution.md).
       - 'ops/relay/health/relay-peer-names.py'
       - 'ops/relay/health/test_relay_peer_names_owner.py'
@@ -74,6 +82,10 @@ on:
       - 'ops/ci/check-alertmanager-inhibits-name-alerts.py'
       - 'ops/compose/mgmt-host/monitoring/alertmanager.yml'
       - 'ops/ci/test_zenoh_admission_routing.py'
+      - 'ops/ci/test_spock_ceiling_refused_routing.py'
+      # The mgmt host's node-exporter reads the textfile directory spock-drift-watch writes.
+      - 'ops/compose/mgmt-host/docker-compose.obs.yml'
+      - 'ops/ansible/roles/spock-drift-watch/defaults/main.yml'
       - 'ops/ci/check-alert-severity-deliverable.py'
       - 'ops/ci/check-obs-rules-have-scrapers.sh'
       - 'ops/ci/test_obs_rule_sources.py'
@@ -149,6 +161,14 @@ jobs:
         working-directory: ops/compose/goat-obs/prometheus
         run: promtool test rules tests/*.yml
 
+      # The exporter's own queries (postgres-exporter/queries.yml) against the
+      # exporter image the stack pins and a real PostgreSQL: a query that
+      # fails in one database fails the whole scrape, which no promtool test
+      # can see.
+      - name: postgres-exporter queries against a real PostgreSQL
+        timeout-minutes: 5
+        run: bash ops/compose/goat-obs/postgres-exporter/test-queries.sh
+
       # The mgmt-host compose stack's own Prometheus (docker-compose.obs.yml,
       # the same v2.54.1) loads monitoring/rules/*.yml, which no step checked:
       # the Spock and postgres alerts among them. Its tests sit beside, under
@@ -215,6 +235,8 @@ jobs:
           python3 ops/ci/check-alertmanager-inhibits-name-alerts.py
       - name: admission pages preserve short failures and receiver fan-out
         run: python3 ops/ci/test_zenoh_admission_routing.py
+      - name: a platform-admin grant refused away from the hub pages the critical receivers
+        run: python3 ops/ci/test_spock_ceiling_refused_routing.py
       - name: every alert rule's severity is one the pager delivers — previously run by nothing
         run: python3 ops/ci/check-alert-severity-deliverable.py
 
@@ -295,6 +317,19 @@ jobs:
         run: |
           python -m py_compile relay-metrics-ingest.py
           python -W error::ResourceWarning -m unittest test_atomic_ingest -v
+
+      # The front-door listener Traefik reaches over mutual TLS (ADR 1302):
+      # TLS 1.3, AES-GCM, SecP256r1MLKEM768/P-256/P-384, Traefik's SPIFFE ID only.
+      # Needs the openssl CLI.
+      - name: relay-metrics-ingest front door (mutual TLS)
+        working-directory: ops/relay/health
+        run: |
+          python -W error::ResourceWarning -m unittest test_relay_metrics_ingest_frontdoor -v
+
+      - name: relay publishers send valid JSON on their first run
+        working-directory: ops/relay/health
+        run: |
+          python -W error::ResourceWarning -m unittest test_publishers_first_run -v
 
       - name: peer owners (shared client + relay-peer-names writer)
         run: |

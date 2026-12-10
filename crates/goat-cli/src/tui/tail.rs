@@ -285,7 +285,9 @@ impl TailState {
         if self.ring.is_empty() {
             return;
         }
-        let i = self.current_index().unwrap_or(self.ring.len().saturating_sub(1));
+        let i = self
+            .current_index()
+            .unwrap_or(self.ring.len().saturating_sub(1));
         let ni = i.saturating_sub(1);
         self.selected_seq = self.ring.get(ni).map(|s| s.seq);
     }
@@ -385,7 +387,10 @@ fn bucket_ages(ages: impl Iterator<Item = u64>, window: usize) -> Vec<u64> {
 
 /// HH:MM:SS (UTC) from a SystemTime, no chrono dependency.
 fn hms(ts: SystemTime) -> String {
-    let secs = ts.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = ts
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     format!(
         "{:02}:{:02}:{:02}",
         (secs / 3600) % 24,
@@ -530,8 +535,7 @@ fn draw_header(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &Tail
         Span::raw(format!("{last_sec}/s   ")),
         Span::styled(status_label, Style::default().fg(status_color)),
     ]);
-    let p =
-        Paragraph::new(line).block(Block::default().borders(Borders::ALL).title("flashlight"));
+    let p = Paragraph::new(line).block(Block::default().borders(Borders::ALL).title("flashlight"));
     f.render_widget(p, area);
 }
 
@@ -652,11 +656,7 @@ fn draw_hex(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &TailSta
             let shown = &s.bytes[..s.bytes.len().min(HEX_MAX_BYTES)];
             let mut text = hexdump(shown);
             if s.bytes.len() > HEX_MAX_BYTES || s.len > s.bytes.len() {
-                text.push_str(&format!(
-                    "\n… {} of {} bytes shown",
-                    shown.len(),
-                    s.len
-                ));
+                text.push_str(&format!("\n… {} of {} bytes shown", shown.len(), s.len));
             }
             text
         }
@@ -780,7 +780,10 @@ mod tests {
         for seq in 1..(RING_CAP as u64 + 1) {
             st2.apply_sample(sample(seq, "x/a", b"{}"));
         }
-        assert!(!st2.decoded.contains_key(&0), "evicted seq's decode dropped");
+        assert!(
+            !st2.decoded.contains_key(&0),
+            "evicted seq's decode dropped"
+        );
     }
 
     #[test]

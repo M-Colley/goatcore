@@ -14,11 +14,17 @@ models:
       ubuntu:
         "24.04": built
         "26.04": not built
-      # What 00-prerequisites.sh downloads, pinned from Ubuntu's signed SHA256SUMS.
+      # What 00-prerequisites.sh downloads for each release, pinned from
+      # Ubuntu's signed SHA256SUMS.
       golden_image:
-        file: ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz
-        sha256: 790652faeb4f61ce7bb12f5cb61734595c61d3cd882915b8b5f9918106c80d37
-        url: https://cdimage.ubuntu.com/releases/24.04/release/
+        "24.04":
+          file: ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz
+          sha256: 790652faeb4f61ce7bb12f5cb61734595c61d3cd882915b8b5f9918106c80d37
+          url: https://cdimage.ubuntu.com/releases/24.04/release/
+        "26.04":
+          file: ubuntu-26.04.1-preinstalled-server-arm64+raspi.img.xz
+          sha256: d59ef9c6e85b906995501f166d00726ab80b59be7b65cdeac0fa31b996053e13
+          url: https://cdimage.ubuntu.com/releases/26.04/release/
     encryption:
       scope: root
       unlock: [yubikey-hmac, tang, usb-key, console-passphrase, ssh-passphrase]

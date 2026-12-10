@@ -1,0 +1,43 @@
+# Changes from another site that Spock skipped on apply.
+#
+# Spock runs with exception_behaviour = discard: a remote change that fails to
+# apply (an update to a row this site deleted, a constraint the row breaks) is
+# skipped and logged in spock.exception_log of that database, and replication
+# carries on. postgres-exporter counts that table in every database it
+# discovers (postgres-exporter/queries.yml, spock_exceptions): one series per
+# database, `datname`.
+#
+# The same alert, with the same words, is in the mgmt-host stack
+# (ops/compose/mgmt-host/monitoring/rules/spock.yml); a host runs one stack or
+# the other.
+#
+# Runbook: docs/operations/post-partition-convergence-runbook.md §3.
+
+groups:
+  - name: spock-exceptions
+    interval: 30s
+    rules:
+
+      - alert: SpockApplyExceptionLogged
+        expr: increase(spock_exceptions_total[5m]) > 0
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "Spock skipped remote change(s) at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} in {{ $labels.datname }} in last 5m"
+          description: "New rows in spock.exception_log: a change from another site failed to apply here and was skipped (spock.exception_behaviour = discard). The usual cause after a partition is an update to a row this site deleted, which is correct to skip. Anything else means the sites now disagree on that row. Review with the post-partition runbook §3."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
+
+      # The table is there and the exporter's login may not read it, so no
+      # count is made and SpockApplyExceptionLogged cannot fire for that
+      # database. obs.yml grants the read; this says it is missing.
+      - alert: SpockExceptionLogUnreadable
+        expr: spock_exceptions_readable == 0
+        for: 30m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "The exporter at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} may not read spock.exception_log in {{ $labels.datname }}"
+          description: "postgres-exporter's login (monitoring) has no USAGE on schema spock or no SELECT on spock.exception_log in {{ $labels.datname }}, so changes Spock skips there are not counted and SpockApplyExceptionLogged cannot fire. Re-run obs.yml for this host; it grants both in every database that has the table."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"

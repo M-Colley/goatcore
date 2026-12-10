@@ -383,7 +383,7 @@ echo "  declared Ory wiring that is not live refused in phase 1, with the subscr
 
 say "case 0: divergent parent + orphan child: phase 1 refuses; reconcile fixes it"
 if run_play "$WORK/case0a.log"; then fail "case 0: the run passed over an orphan"; fi
-grep -q 'utf8_client -> utf8_net (utf8_client_nid_fkey): 1 row(s) without a parent' "$WORK/case0a.log" \
+grep -q 'public.utf8_client -> public.utf8_net (utf8_client_nid_fkey): 1 row(s) without a parent' "$WORK/case0a.log" \
   || { grep -E 'msg|FAILED' "$WORK/case0a.log" | tail -5; fail "case 0: the refusal does not name the orphan"; }
 grep -q 'postgres_encoding_migrate_reconcile_tables=netbird.public.utf8_net' "$WORK/case0a.log" || fail "case 0: the refusal does not name the reconcile"
 [[ ! -f "$WORK/state-founder/current-run" ]] || fail "case 0: a run was opened"

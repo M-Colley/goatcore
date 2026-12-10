@@ -8,9 +8,12 @@
 # `PUT /api/policies/{id}` with the full body for a policy that exists,
 # `POST /api/policies` for one that does not (NetBird assigns the id), each
 # bumping accounts.network_serial. The warrant gained rule-2 before the cut.
-# Each site runs the cutover with cut_off=true while cut off: rule-2 would be
-# a create, so the run refuses with GB-295 before any write. After heal the
-# hub (A) runs it without cut_off and POSTs rule-2 once.
+# The site's decision is the play's own, with no cut_off flag: a site that is
+# not the hub (B) never creates (GB-295); the hub (A) creates only while
+# ops/postgres/spock/cut-off/spock-cut-off.sh, run against its own database,
+# finds every subscription replicating. So across a cut neither site creates
+# rule-2 while cut off, and the hub POSTs it once after heal; inside the
+# replication delay the hub creates it and B does not.
 
 POL1=$(xid); R1=$(xid)
 EXPECT=""
@@ -42,18 +45,27 @@ post_rule2() { # <site>
            UPDATE accounts SET network_serial = network_serial + 1 WHERE id = '$ACCT';
            COMMIT;"
 }
-regenerate_cut_off() { # <site>: refuse before any write when a create is pending (GB-295)
-  if rule2_missing "$1"; then return 0; fi
+regenerate() { # <site>: netbird-acl-cutover.yml mode=apply on a goatnet whose hub is A, no cut_off flag
+  local may_create=no
+  if [[ "$1" == a ]] && "$REPO/ops/postgres/spock/cut-off/spock-cut-off.sh" "$PFX-a" netbird >> "$SCRATCH/cut-off.$1" 2>&1; then
+    may_create=yes
+  fi
+  echo "$may_create" >> "$SCRATCH/may-create.$1"
+  if rule2_missing "$1" && [[ "$may_create" == no ]]; then return 0; fi  # GB-295 before any write
   put_existing "$1"
+  if rule2_missing "$1"; then post_rule2 "$1"; fi
 }
-write_a() { regenerate_cut_off a; }
-write_b() { regenerate_cut_off b; }
-after_heal() { # the hub, without cut_off
-  put_existing a
-  if rule2_missing a; then post_rule2 a; fi
-}
+write_a() { regenerate a; }
+write_b() { regenerate b; }
+after_heal() { regenerate a; }
 
 check() {
+  # What the hub's own Spock read decided: cut off while the sites are cut
+  # (HARNESS_MODE=cut), replicating inside the delay and after heal.
+  local want_a="no yes"
+  [[ "$MODE" == delay ]] && want_a="yes yes"
+  expect_eq "a: the hub may create (write_a, after heal)" "$(paste -sd' ' "$SCRATCH/may-create.a")" "$want_a"
+  expect_eq "b: B, not the hub, may create" "$(cat "$SCRATCH/may-create.b")" no
   for s in a b; do
     expect_eq "$s: policies for harness-rule-1" "$(nb "$s" "SELECT count(*) FROM policies WHERE name='warrant: harness-rule-1';")" 1
     expect_eq "$s: policies for harness-rule-2" "$(nb "$s" "SELECT count(*) FROM policies WHERE name='warrant: harness-rule-2';")" 1

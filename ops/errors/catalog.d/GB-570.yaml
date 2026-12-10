@@ -1,0 +1,14 @@
+code: GB-570
+tool: ansible
+title: the site bundle names a download this checkout does not declare
+what: "A run with --bundle (standup-bundle-sources.yml) puts each download the bundle carries where the role that needs it looks, as root. It places an item only when this checkout's ops/scripts/bundle-binaries.py declares a download with the same dest and the same sha256, for the target group, on amd64 or arm64. The bundle's manifest.json names an item that no declared download matches, so the run stopped before anything was placed."
+causes:
+  - "the bundle was edited after goatbuilder bundle wrote it, or it was not written by goatbuilder bundle"
+  - "the bundle was built from another goatcore commit, whose roles declare downloads this checkout does not"
+fixes:
+  - "build the bundle again from this checkout: goatbuilder bundle <env> --site <site> --out <dir>"
+  - "if the bundle came from someone else, ask how it was built before using it: nothing in it is trusted because its manifest lists it"
+read: docs/design/site-bundle.md
+exit: 2
+matches:
+  - "GB-570: "

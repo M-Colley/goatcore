@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (2026-11-28, operator: "okay do it an dcontinue") — built in part: `goatbuilder bundle` writes a site's pinned images by digest and its manifest (`crates/goatbuilder/src/bundle.rs`, #1622), and `standup --bundle` and `join-node --bundle` load them (#1643); not built: the repository copy, the package set, the binaries and the signature; the build order is [issue 1489](https://github.com/USAREUR-AF/goatcore/issues/1489) |
+| Status | Accepted (2026-11-28) — built in part: `goatbuilder bundle` writes a site's pinned images by digest and its manifest (`crates/goatbuilder/src/bundle.rs`, #1622), and `standup --bundle` and `join-node --bundle` load them (#1643); the package set (#2087, #2115, #2239) and the binaries (#2144, #2155, #2231); the signature as ADR 1279 decision 4 amends it, an operator's optional `bundle --sign` (#2654); not built: the repository copy and the release path's signed bundle; the build order is [issue 1489](https://github.com/USAREUR-AF/goatcore/issues/1489) |
 | Date | 2026-11-28 |
 | Deciders | operator |
 | Repo scope | goat core (goatbuilder, the release path, the site cache roles, `ops/bootstrap/`) |

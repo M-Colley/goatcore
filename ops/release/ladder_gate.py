@@ -190,6 +190,7 @@ def _extra_vars(args):
                 out.update(json.loads(s))
                 continue
             except ValueError:
+                # Not JSON after all: read it as key=value tokens below.
                 pass
         for tok in s.split():
             if "=" in tok:
@@ -202,6 +203,19 @@ def _playbook(args):
     for i, a in enumerate(args):
         if a.endswith((".yml", ".yaml")) and not a.startswith("@") and (i == 0 or args[i - 1] not in VALUE_FLAGS):
             return os.path.basename(a)
+    return None
+
+
+def _own_play(repo, role):
+    """The role's own play from ops/ansible/one-role-roles.txt (<role> <play> [extra vars] lines), or None."""
+    try:
+        with open(os.path.join(repo, "ops/ansible/one-role-roles.txt")) as f:
+            for line in f:
+                parts = line.split("#", 1)[0].split()
+                if len(parts) >= 2 and parts[0] == role:
+                    return parts[1]
+    except FileNotFoundError:
+        return None
     return None
 
 
@@ -227,6 +241,9 @@ def play_decisions(repo, args, skip_reason="", skip_ack=""):
     comps = pins.get("components") or {}
     goatnets = pins.get("goatnets") or {}
     ev = _extra_vars(args)
+    if play.lower() == "one-role.yml":
+        # The one-role route runs a listed role as its own play does: judged as that play.
+        play = _own_play(repo, str(ev.get("goat_one_role", ""))) or play
     member_of = {m: g for g, spec in goatnets.items() for m in (spec.get("members") or [])}
     groups = []
     for v in list(ev.values()) + _limit_terms(args):
@@ -252,6 +269,7 @@ def play_decisions(repo, args, skip_reason="", skip_ack=""):
                             if line.startswith(c["var"] + ":"):
                                 digest = digest_of(line.split(":", 1)[1])
                 except FileNotFoundError:
+                    # No pins file for this group: the digest stays empty and is handled below.
                     pass
             if not digest:
                 continue

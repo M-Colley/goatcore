@@ -43,9 +43,9 @@ The laptop can run Linux or macOS. ⚠️ Windows itself is not supported yet. W
 
 | Program                                                   | Used for                                                                                           |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `goatbuilder` | runs the standup from your laptop; built from the checkout in the next step |
-| `goat` | the client you use the goatnet with; built in the same step |
-| `netbird` | joins your laptop to the goatnet's mesh in section 6; install it from `https://docs.netbird.io/how-to/installation` |
+| `goatbuilder` | runs the standup from your laptop; downloaded in the next step |
+| `goat` | the client you use the goatnet with; downloaded in the same step |
+| `netbird` | joins your laptop to the goatnet's mesh in section 6; on Linux or macOS install it with NetBird's installer, `curl -fsSL https://pkgs.netbird.io/install.sh \| sh` |
 | `git`                                                   | the checkout                                                                                       |
 | `ssh`                                                   | reaching the box                                                                                   |
 | `cargo` (Rust)                                          | building `goatbuilder` and `goat`; install it from `https://rustup.rs/`                            |
@@ -143,29 +143,24 @@ ssh-copy-id ubuntu@192.0.2.50
 ssh ubuntu@192.0.2.50 true
 ```
 
-The last line must return without asking for a password. If you gave the key a passphrase, load it into the SSH agent once, so the standup's many connections do not each ask for it: `ssh-add ~/.ssh/id_ed25519` on Linux, `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` on macOS.
+The last line must return without asking for a password. A box that accepts only key logins, as most cloud images do, refuses the copy with Permission denied (publickey). On such a box, add the one line of your public key, the .pub file beside your key, to the authorized keys file (.ssh/authorized_keys) of the box's user through the provider's console or a session you already have, then run the last line. If you gave the key a passphrase, load it into the SSH agent once, so the standup's many connections do not each ask for it: `ssh-add ~/.ssh/id_ed25519` on Linux, `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` on macOS.
 
-### Get the checkout and build the two programs
+### Get the checkout and the two programs
 
-Get the checkout. Every later command runs from its root:
-
-```text
-git clone https://github.com/usareur-af/goatcore.git
-cd goatcore
-```
-
-Both programs are also published as releases on the repository's releases page. This tutorial builds them from the checkout with Rust instead, so the programs come from the same commit as the playbooks they run. The first build takes several minutes.
+Use the newest goatbuilder release, a checkout of this repository at that release's tag, and the goat release that tag serves to a goatnet's users (its `goat_get_release_tag`). A release reads the checkout's files in the format of its own release, so the checkout and the program match. The first line finds the tag. Lines 5 and 6 download each program and check it against its release's SHA-256 list; each prints a line ending in OK. Every later command runs from the root of the checkout:
 
 ```text
-(cd crates && cargo build --release --locked -p goatbuilder -p goat-cli)
-mkdir -p ~/.local/bin
-install -m 0755 crates/target/release/goatbuilder crates/target/release/goat ~/.local/bin/
+TAG="$(git ls-remote --tags --sort=-v:refname https://github.com/usareur-af/goatcore.git 'goatbuilder/v*' | sed -n 's#.*refs/tags/\(goatbuilder/v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | head -1)"
+git clone --branch "$TAG" https://github.com/usareur-af/goatcore.git && cd goatcore
+GOAT_TAG="$(sed -n 's/^goat_get_release_tag: "\(.*\)"$/\1/p' ops/ansible/roles/goat-get/defaults/main.yml)"
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"; ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"; REL=https://github.com/usareur-af/goatcore/releases/download
+(mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsSL -o goatbuilder "$REL/$TAG/goatbuilder-$OS-$ARCH" && curl -fsSL "$REL/$TAG/SHA256SUMS" | sed -n "s/ goatbuilder-$OS-$ARCH\$/ goatbuilder/p" | shasum -a 256 -c && chmod 0755 goatbuilder)
+(mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsSL -o goat "$REL/$GOAT_TAG/goat-$OS-$ARCH" && curl -fsSL "$REL/$GOAT_TAG/SHA256SUMS" | sed -n "s/ goat-$OS-$ARCH\$/ goat/p" | shasum -a 256 -c && chmod 0755 goat)
 export PATH="$HOME/.local/bin:$PATH"
-goatbuilder --version
-goat --version
+goatbuilder --version && goat --version
 ```
 
-The `export` line covers this terminal. If `--version` says "command not found" in a new terminal, add the same line to your shell profile, `~/.profile` on Ubuntu. On macOS the setup above already added it to `~/.zprofile`.
+The export line covers this terminal. If a new terminal says "command not found", add the same line to your shell profile (on Ubuntu, the .profile file in your home directory); on macOS the setup above already added it. To build both programs from the checkout with Rust instead, which the first time takes several minutes: `(cd crates && cargo build --release --locked -p goatbuilder -p goat-cli)`, then install the two programs from `crates/target/release/` into the same directory. A goatbuilder built from source at a release tag runs from the checkout at that tag; one built from any other commit runs from a main checkout kept up to date with the repository's main, and the doctor refuses a checkout left at that commit (F-586).
 
 ### Set up Python, Ansible and the browser
 
@@ -184,7 +179,7 @@ ansible-galaxy collection install -r ops/ansible/requirements.yml
 
 ⚠️ Every terminal you use for this tutorial activates the environment first, with `. ~/.venvs/goatlite/bin/activate`. `goatbuilder` runs `python3` and `ansible-playbook` from your `PATH`, so in a terminal without the environment the first phase that needs them fails.
 
-Install the browser for the two browser checks. `--with-deps` also installs the system libraries Chromium needs on Linux, and asks for your password to do it; macOS needs none, and it asks for nothing there:
+Install the browser for the two browser checks. `--with-deps` also installs the system libraries Chromium needs on Linux, and asks for your password to do it; macOS needs none, and it asks for nothing there. If Playwright refuses your Linux release, see [When something fails](#when-something-fails):
 
 ```bash
 (cd ops/goat-id-console/web/e2e && npm ci && npx playwright install --with-deps chromium)
@@ -263,11 +258,21 @@ The doctor reads your `goatlite.yaml`. With `--all` it prints every row; without
 
 ## 5. Stand it up
 
-**On your laptop:**
+**Make your laptop resolve the zone first.** Phase 11 reaches the goatnet's management service from your laptop by its name, so the laptop must resolve the goatnet's names before the standup. Service names have the form `<service>.<name>.<zone>`, so the goatnet `pasture` in the zone `pasture.lan` has its dashboard at `dashboard.pasture.pasture.lan`. The name repeats on purpose. The simplest way is one command that adds one line to the laptop's hosts file. It asks for your own password, and you replace `192.0.2.50` with your box's address. **On your laptop:**
+
+```text
+echo '192.0.2.50 dashboard.pasture.pasture.lan auth.pasture.pasture.lan oauth2.pasture.pasture.lan portal.pasture.pasture.lan mgmt.pasture.pasture.lan netbird.pasture.lan' | sudo tee -a /etc/hosts
+```
+
+The alternative to the hosts file is setting the laptop's DNS server to the box's address in your network settings; after section 6 the mesh takes over name resolution and you can remove the line.
+
+Then stand it up. **On your laptop:**
 
 ```text
 goatbuilder standup pasture
 ```
+
+At a terminal, the run asks you to confirm before it changes the box. From a script or any shell without a terminal it cannot ask, so it refuses with GB-008: add --yes to confirm on the command line.
 
 `goatbuilder` first draws the run's graph (the steps that run side by side, the default max-speed mode), writes the goatnet's configuration files into your checkout from your four facts, then runs the phases. It prints the path of its log first, then each phase's heading and how long it took. That is the default; [chapter 10 of the goatbuilder book](../reference/goatbuilder/10-sites.md#what-a-run-shows) lists the levels that show less or more. The log always holds everything, and a phase that fails prints what failed, why, the fix and the log. The table says what each phase does and what its output says when it worked: that output is in the log, or on the screen at the verbose level (-v).
 
@@ -295,13 +300,7 @@ Phase 11 makes the one service token every later identity is minted from. On a g
 
 If phase 11 stops with a code from GB-435 to GB-439 instead (goatbuilder explain with that code says why), make the token by hand with the steps below, then resume with --from 12. A run whose secrets posture keeps no copy of the token prints these steps itself, with your names filled in.
 
-1. **Make your laptop resolve the zone.** Service names have the form `<service>.<name>.<zone>`, so the goatnet `pasture` in the zone `pasture.lan` has its dashboard at `dashboard.pasture.pasture.lan`. The name repeats on purpose. The simplest way is one command that adds one line to the laptop's hosts file. It asks for your own password, and you replace `192.0.2.50` with your box's address. **On your laptop:**
-
-   ```text
-   echo '192.0.2.50 dashboard.pasture.pasture.lan auth.pasture.pasture.lan oauth2.pasture.pasture.lan portal.pasture.pasture.lan mgmt.pasture.pasture.lan netbird.pasture.lan' | sudo tee -a /etc/hosts
-   ```
-
-   The alternative to the hosts file is setting the laptop's DNS server to the box's address in your network settings; after section 6 the mesh takes over name resolution and you can remove the line.
+1. **Make your laptop resolve the zone.** You did this at the start of section 5; the hosts-file line there covers the dashboard too.
 2. **Read your one-time password. On the box over SSH:**
 
    ```text
@@ -323,7 +322,7 @@ goatbuilder standup pasture --site pasture --from 12
 
 Your laptop is almost certainly on another mesh already, and this section is where people break that setup, so read the warning before any command. ⚠️ `netbird up` without `--profile` applies to whichever profile was last used. Run it bare and you enrol your existing profile into this goatnet, overwriting its login. Every command below names its profile, so none of them can touch your other mesh.
 
-Every command here runs on your laptop. Phase 6 made the single-use setup key this section uses. No log keeps it and the run did not show it. Now that you need it, make one in the dashboard, under Setup Keys, or run the stand-up again with --show-setup-key from a terminal of your own: it shows the key once, at its end, to that terminal only.
+Every command here runs on your laptop. Phase 6 made the single-use setup key this section uses. No log keeps it and the run did not show it. Now that you need it, make one in the dashboard: sign in (section 5, steps 1 to 4), open Setup Keys, and create a key that can be used once. The other way, at a terminal of your own, is to run phase 6 alone with the flag that shows its key: goatbuilder standup pasture --site pasture --from 6 --to 6 --show-setup-key. Phase 6 makes a new single-use key every time it runs, and the flag shows it once, at the run's end, to that terminal only; it refuses with GB-434 when its output is not a terminal. Over SSH, ssh -t gives the command a terminal.
 
 **First, trust the goatnet's root certificate.** `netbird up` reaches the goatnet's management service over TLS, with a certificate the goatnet's own authority issued, so the laptop must trust that authority before it enrols; until then the enrolment times out. Phase 1 wrote the root into your checkout at `ops/enrollment/ca/pasture/root-cert.pem` (with your goatnet's name in place of `pasture`). Install it once.
 
@@ -367,6 +366,8 @@ Create a profile for this goatnet and switch to it. The profile carries the goat
 netbird profile add pasture
 netbird profile select pasture
 ```
+
+A NetBird you have just installed is connected on its default profile, and the switch is refused while it is connected; if it is, disconnect it first with `sudo netbird down` and run the switch again.
 
 Enrol, naming the profile again so this command cannot touch any other:
 
@@ -474,6 +475,12 @@ goatbuilder assay pasture
 ```
 
 When the catalog does not know your error, `goatbuilder explain --report -` writes the text and its interpretation to a file to share, so the catalog grows.
+
+**Playwright refuses your Linux release.** On Ubuntu 26.04 the browser install in section 1 stops with `Playwright does not support chromium on ubuntu26.04-x64`. Install Playwright's Ubuntu 24.04 build instead: set its platform override, then run the install and the launch check again, in this terminal and in every terminal you use for this tutorial. The repository's own 26.04 laptop image does the same (`ops/vm-image/zero-saas/laptop-provision.sh`). On an ARM laptop write `ubuntu24.04-arm64`:
+
+```text
+export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64
+```
 
 **No route to GitHub.** Before it touches the box, every real `goatbuilder` run fetches `origin main` to prove your checkout is current, and stops with GB-065 if the fetch fails. When your laptop has no route to GitHub on purpose, add `--offline` to each command that reaches the box:
 

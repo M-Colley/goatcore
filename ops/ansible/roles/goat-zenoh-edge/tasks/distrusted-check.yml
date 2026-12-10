@@ -1,0 +1,36 @@
+---
+# Mount mode (goat_zenoh_edge_install_certs off): the edge trusts the partner CA
+# file goat_zenoh_edge_partner_ca_path names, as placed, so the role never checks
+# its contents against the agreement. A CA this peering distrusted (goatbuilder
+# federate rotate <partner> ca distrust, passed by phase 12 from the CA rotation
+# record) must not be in it: read where the edge reads it, checked on the
+# controller, refused before the edge changes. Install mode checks the same in
+# certificates-check.yml.
+
+- name: edge distrust | read the partner CA file the edge mounts (read-only)
+  ansible.builtin.slurp:
+    src: "{{ goat_zenoh_edge_partner_ca_path }}"
+  register: _ze_distrust_partner_ca
+
+- name: edge distrust | the partner CA file holds no distrusted CA
+  ansible.builtin.command:
+    argv: >-
+      {{ [ansible_playbook_python, role_path ~ '/files/check-peering-certs.py', '--only-distrusted',
+          '--partner-ca', '-', '--our-ca-name', goat_zenoh_edge_partner_ca_path,
+          '--partner-id', goat_zenoh_edge_partner_id]
+         + (goat_zenoh_edge_distrusted_cas | map('regex_replace', '^', '--distrusted=') | list) }}
+    stdin: "{{ _ze_distrust_partner_ca.content | b64decode }}"
+  delegate_to: localhost
+  become: false
+  check_mode: false
+  changed_when: false
+  register: _ze_distrust_check
+  failed_when: false
+
+- name: edge distrust | refuse a distrusted CA in the partner CA file
+  ansible.builtin.fail:
+    msg: >-
+      goat-zenoh-edge refuses the partner CA file it mounts; nothing on the edge
+      was changed. {{ _ze_distrust_check.stdout_lines | select('match', '^refused: ')
+      | map('regex_replace', '^refused: ', '') | join(' ') or _ze_distrust_check.stderr }}
+  when: _ze_distrust_check.rc != 0

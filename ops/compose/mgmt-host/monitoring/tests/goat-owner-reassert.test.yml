@@ -1,0 +1,93 @@
+# promtool unit test for GoatOwnerReassertCapped and GoatOwnerReshipShort
+# (rules/spock.yml).
+#
+# Run by .github/workflows/goat-obs-checks.yml; locally with
+#   promtool test rules ops/compose/mgmt-host/monitoring/tests/goat-owner-reassert.test.yml
+#
+# spock-hub-directives writes both gauges through the node_exporter textfile
+# collector every 30 s: goat_owner_reassert_capped counts identities queued
+# for the owner's re-assert after heal with 3 attempts in the last hour;
+# goat_owner_reship_short counts re-issues received at the site in the last
+# day that left an identity without its password, an identifier or an
+# address it had there.
+rule_files:
+  - ../rules/spock.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'goat_owner_reassert_capped{site="zagros_a"}'
+        values: '0 0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+      - series: 'goat_owner_reassert_capped{site="zagros_b"}'
+        values: '0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0'
+      - series: 'goat_owner_reship_short{site="zagros_b"}'
+        values: '0 0 0 0 0 0 0 0 2 2 2 2 2 2 2 2 2 2 2 2'
+    alert_rule_test:
+      - eval_time: 4m
+        alertname: GoatOwnerReassertCapped
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: GoatOwnerReassertCapped
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: spock
+              site: zagros_a
+            exp_annotations:
+              summary: "1 identity at zagros_a waits for the owner's re-assert after heal: 3 attempts in the last hour"
+              description: "spock-hub-directives at this site re-issues the identities it queued after a partition healed (island-mode-write-inventory.md section 11). An identity with 3 attempts in one hour waits. In the site's Kratos database, SELECT * FROM goat_owner_reassert_list() names it and its attempts; goat_owner_reassert_tries holds each attempt. A failure usually means a guard refused the re-issued row; the identity converges once the cause is fixed and the next hour's attempt succeeds."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+      - eval_time: 7m
+        alertname: GoatOwnerReshipShort
+        exp_alerts: []
+      - eval_time: 15m
+        alertname: GoatOwnerReshipShort
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: spock
+              site: zagros_b
+            exp_annotations:
+              summary: "2 re-issue(s) received at zagros_b left an identity short of a credential, identifier or address it had there"
+              description: "The owner re-issued an identity after a partition healed, and this site, which dropped its own rows of the identity to take the owner's, did not end with a first-factor credential, an identifier or an address it had: a change of the re-issue could not be applied here. The person may be unable to sign in at this site. In the site's Kratos database, SELECT * FROM goat_owner_reship_short names the identity, the credential type or address table, the reason and the sending node; compare with the owner's rows and correct the conflict there (an identifier another identity holds, for example)."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+
+  # The runner stops: its last file stays, with the gauges frozen. Its own
+  # last-run time shows it. A counts query that fails is written as 0.
+  - interval: 1m
+    input_series:
+      - series: 'goat_hub_directives_last_run_seconds{site="zagros_a"}'
+        values: '0+60x10 600x20'
+      - series: 'goat_owner_reassert_counts_ok{site="zagros_b"}'
+        values: '1 1 1 0x20'
+    alert_rule_test:
+      - eval_time: 14m
+        alertname: GoatHubDirectivesStale
+        exp_alerts: []
+      - eval_time: 25m
+        alertname: GoatHubDirectivesStale
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: spock
+              site: zagros_a
+            exp_annotations:
+              summary: "spock-hub-directives at zagros_a has not completed a run in over 5 minutes"
+              description: "The runner (spock-hub-directives.timer, every spock_hub_directives_interval_sec, 30 s by default) writes goat_hub_directives_last_run_seconds at the end of each run. While it does not run, hub directives are not applied, identities queued for the owner's re-assert after heal are not re-issued, and every gauge it writes keeps its last value, so the alerts on them stay silent. Check `systemctl status spock-hub-directives.service` and its journal at the site."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-hub-directives/README.md"
+      - eval_time: 3m
+        alertname: GoatOwnerReassertCountsFailing
+        exp_alerts: []
+      - eval_time: 12m
+        alertname: GoatOwnerReassertCountsFailing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: spock
+              site: zagros_b
+            exp_annotations:
+              summary: "spock-hub-directives at zagros_b cannot read the owner's re-assert counts"
+              description: "The query SELECT * FROM public.goat_owner_reassert_counts() in the site's Kratos database fails, so goat_owner_reassert_pending, capped, failing and goat_owner_reship_short are not written and their alerts cannot fire. The runner's journal at the site has the error; usual causes are a Kratos database the runner cannot reach or a hub-authority install that did not complete (re-run the ory-narrow-repset role)."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-hub-directives/README.md"

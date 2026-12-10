@@ -17,7 +17,7 @@ import unittest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[1]
-TASKS = ROOT / "ops/ansible/roles/spock-forward-origins-check/tasks/main.yml"
+TASKS = ROOT / "ops/ansible/roles/spock-forward-origins-check/tasks/peers.yml"
 NAMES = ("spock-forward-origins | start with this host", "spock-forward-origins | add each peer that takes part in Spock")
 
 INVENTORY = """

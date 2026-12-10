@@ -52,7 +52,7 @@ func TestMigration5_carriesAPopulatedV4Registry(t *testing.T) {
 		}
 	}
 
-	r, err := registry.Open(dsn)
+	r, err := registry.MigrateAndOpen(dsn)
 	if err != nil {
 		t.Fatalf("open (applies version 5 on the seeded rows): %v", err)
 	}

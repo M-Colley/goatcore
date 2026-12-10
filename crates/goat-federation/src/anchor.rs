@@ -137,6 +137,7 @@ pub(super) mod test_pki {
 
     pub struct Ca {
         pub cert: rcgen::Certificate,
+        pub params: CertificateParams,
         pub key: KeyPair,
     }
 
@@ -159,6 +160,7 @@ pub(super) mod test_pki {
     pub fn root_from(params: CertificateParams, key: KeyPair) -> Ca {
         Ca {
             cert: params.self_signed(&key).unwrap(),
+            params,
             key,
         }
     }
@@ -166,10 +168,14 @@ pub(super) mod test_pki {
     /// A CA certificate `parent` signed.
     pub fn intermediate(cn: &str, parent: &Ca) -> Ca {
         let key = key();
-        let cert = ca_params(cn)
-            .signed_by(&key, &parent.cert, &parent.key)
+        let params = ca_params(cn);
+        let cert = params
+            .signed_by(
+                &key,
+                &rcgen::Issuer::from_params(&parent.params, &parent.key),
+            )
             .unwrap();
-        Ca { cert, key }
+        Ca { cert, params, key }
     }
 
     /// A leaf `ca` signed, carrying the authority key identifier.
@@ -179,7 +185,10 @@ pub(super) mod test_pki {
             .distinguished_name
             .push(DnType::CommonName, "op-alice");
         params.use_authority_key_identifier_extension = true;
-        params.signed_by(&key(), &ca.cert, &ca.key).unwrap().pem()
+        params
+            .signed_by(&key(), &rcgen::Issuer::from_params(&ca.params, &ca.key))
+            .unwrap()
+            .pem()
     }
 }
 

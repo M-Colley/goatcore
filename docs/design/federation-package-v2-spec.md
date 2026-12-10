@@ -15,10 +15,23 @@ unchanged, and v1 remains the version a party emits unless it selects v2.
 - Built in `goatbuilder federate`: a peering selects v2 with `peerings[].package: v2`
   (FED_PACKAGE_VERSION reaches the phases); phase 3 then emits v2 and phase 6 composes it. A v1
   peering's phases are unchanged.
+- Built in phase 5 (`crates/goatbuilder/src/federate/confirm.rs`): a partner whose v2 package
+  announces a next CA is confirmed with both fingerprints, `--partner-ca-fingerprint` given once
+  for each (any order), each read aloud, and their CA file holds exactly those certificates; the keys
+  confirmation records the set, and the checks before each later phase hold the set.
+- Built in admission (`crates/goatbuilder/src/federate/admit.rs`): their CA file must hold one
+  certificate per CA fingerprint the agreement names for them (the next CA read only from an
+  agreement/v2), in any order; that file is what admission places for the edge.
+- Built in the edge role (`roles/goat-zenoh-edge/files/check-peering-certs.py`): the partner CA
+  file installed holds one CA certificate per fingerprint the agreement names for the partner,
+  so the partner-facing listener trusts both CAs during the overlap.
+- Built in phase 5's directory step (`ops/federation/standup/directory.py`): the partner's CA
+  set is placed one certificate per fingerprint their package names; a package naming another
+  set than the one phase 5 confirmed is a new phase 5 question, and nothing is placed (GB-327).
 - Not built:
-  - a next CA in our package (phase 3 announces one only for the `rotate … ca` stage);
-  - carrying the CA set through phase 5, admission and the edge role, which read the current CA
-    only;
+  - a next CA in our package (phase 3 announces one only for the `rotate … ca` stage). The
+    directory step already uploads our next CA's certificate beside the current one when our
+    package names it (`FED_NEXT_CA_CERT`, `--next-ca`);
   - the `rotate … ca` stage;
   - v2 in the Go reference implementation;
   - v2 in the partner bundle.
@@ -103,10 +116,13 @@ They follow §10's conventions:
 - canonical files carry no trailing newline;
 - a refusal is asserted by the rule that fired, not only that one did.
 
-## 7. What a later v2 adds
+## 7. What v3 adds
 
-ADR 1230 proposes v2 for the listener and ingress fields as well. The lineage gets one new version
-carrying both, not two (ADR 1242 decision 3). If those fields are accepted before any release has
-emitted v2, they join this grammar and its vectors; once a release has emitted v2, a change to it
-needs v3. Nothing here constrains those fields: they are members of `transport_offer` and of the
-agreement's `transport`, which this document does not change.
+v2 is closed to new members: phase 3 has emitted it since #899, which every goatbuilder release from
+v0.9.0 through v0.18.3 contains, and once a release has emitted v2 a change to it needs v3 (ADR
+1242 decision 3). The listener and ingress fields that ADR 1230 decides therefore go in package
+v3, not here. [`federation-package-v3-spec.md`](federation-package-v3-spec.md) defines v3 as this
+version with `transport_offer.endpoint` replaced by `listener_path`, `dial_target` and
+`ingress_policy`, and the agreement's `transport` carrying the selected listener's values; v3
+keeps `identity.ca_fingerprint_next` as written here. This document, its grammar and its vectors
+do not change for v3.

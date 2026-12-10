@@ -238,6 +238,11 @@ id_admin_console_notify_get_url: ""
 # the console tracks the same one knob as every other enrollment surface — e.g.
 # a goatnet's group_vars sets `id_admin_console_notify_rosenpass: "{{ rosenpass_enabled }}"`.
 id_admin_console_notify_rosenpass: false
+# NetBird ML-KEM mode (ADR 1303) for the enrollment command the console and its
+# emails hand new peers: off, permissive or strict, from the pq_mlkem_enabled and
+# pq_mlkem_strict group_vars. The console refuses it on with
+# id_admin_console_notify_rosenpass.
+id_admin_console_notify_pq_mlkem: "{{ '' if (pq_mlkem_enabled is not defined and pq_mlkem_strict is not defined) else ('strict' if (pq_mlkem_strict | default(false) | bool) else ('permissive' if (pq_mlkem_enabled | default(false) | bool) else 'off')) }}"
 id_admin_console_notify_portal_url: ""
 # Relay-fleet health dashboard, surfaced in the onboarding guide. Off-mesh by
 # design (see the env template). Empty default is honest: a goatnet that has no
@@ -296,6 +301,20 @@ id_admin_console_onboard_sectors_nongov_enabled: false
 # the console side FIRST, then the runner (onboard_runner_mtls_enabled) — the
 # runner fails closed if the console listener isn't up yet.
 id_admin_console_mtls_onboard_enabled: false
+# Mutual TLS from the front door (Traefik) to the console, ADR 1302 decisions 1
+# and 2. Default OFF. When true the console starts a front-door listener on
+# id_admin_console_frontdoor_tls_addr that presents the console's SVID and
+# admits only the front door's SPIFFE ID, and the front door's onboard route
+# (traefik-acme/mgmt-dynamic.yml.j2) dials it over a SPIFFE serversTransport
+# (traefik_backend_mtls). It reuses the SVID wiring above, so it needs
+# id_admin_console_mtls_onboard_enabled; the role refuses the switch without it.
+id_admin_console_frontdoor_tls_enabled: false
+id_admin_console_frontdoor_tls_addr: ":8443"
+# The spiffe-helper sidecar and the /svid mount run when any leg uses the
+# console's SVID: the mTLS onboarding listener, the front-door listener, or the
+# database connection with sslmode=verify-full (id_admin_console_db_tls,
+# id-admin-console-store).
+id_admin_console_svid_enabled: "{{ (id_admin_console_mtls_onboard_enabled | default(false) | bool) or (id_admin_console_frontdoor_tls_enabled | default(false) | bool) or (id_admin_console_db_tls | default(false) | bool) }}"
 # spiffe-helper sidecar wiring (mirrors the fabric-health role). The helper runs
 # as the console's UID so the 0600 SVID key it writes is readable by the console.
 # The sidecar image is the digest-pinned fabric_health_spiffe_helper_image from

@@ -54,6 +54,55 @@
       happened to avoid `+` and `/`, because it decodes with the URL-safe
       alphabet only.
 
+# Mutual TLS to the upstream (defaults: oauth2_proxy_surface_upstream_mtls).
+- name: oauth2-proxy-surface | mutual TLS to the upstream needs its identity and the build that speaks it
+  ansible.builtin.assert:
+    that:
+      - oauth2_proxy_surface_upstream_spiffe_id is regex('^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$')
+      - oauth2_proxy_surface_upstream_mtls_image is regex('@sha256:[0-9a-f]{64}$')
+      - oauth2_proxy_surface_upstream_mtls_image != oauth2_proxy_surface_image
+    fail_msg: >-
+      oauth2-proxy-surface {{ oauth2_proxy_surface_name }}: with
+      oauth2_proxy_surface_upstream_mtls on, oauth2_proxy_surface_upstream_spiffe_id
+      is the upstream's path under the trust domain (e.g. door-admit-<name>) and
+      oauth2_proxy_surface_upstream_mtls_image is the goat-oauth2-proxy-fips build
+      by digest; the upstream image has no upstream TLS flags.
+    quiet: true
+  when: oauth2_proxy_surface_upstream_mtls | bool
+
+# Mutual TLS from the front door (defaults: oauth2_proxy_surface_listener_mtls).
+- name: oauth2-proxy-surface | the mutual-TLS listener needs its clients and the build that serves it
+  ansible.builtin.assert:
+    that:
+      - oauth2_proxy_surface_listener_client_spiffe_ids | length > 0
+      - oauth2_proxy_surface_listener_client_spiffe_ids | reject('regex', '^[A-Za-z0-9._-]+(/[A-Za-z0-9._-]+)*$') | list | length == 0
+      - oauth2_proxy_surface_upstream_mtls_image is regex('@sha256:[0-9a-f]{64}$')
+      - oauth2_proxy_surface_upstream_mtls_image != oauth2_proxy_surface_image
+    fail_msg: >-
+      oauth2-proxy-surface {{ oauth2_proxy_surface_name }}: with
+      oauth2_proxy_surface_listener_mtls on, oauth2_proxy_surface_listener_client_spiffe_ids
+      lists the admitted clients' paths under the trust domain (e.g. traefik) and
+      oauth2_proxy_surface_upstream_mtls_image is the goat-oauth2-proxy-fips build
+      by digest; the upstream image has no client-certificate listener.
+    quiet: true
+  when: oauth2_proxy_surface_listener_mtls | bool
+
+- name: oauth2-proxy-surface | the plain listener goes only when the mutual-TLS one serves
+  ansible.builtin.assert:
+    that:
+      - oauth2_proxy_surface_listener_mtls | bool
+    fail_msg: >-
+      oauth2-proxy-surface {{ oauth2_proxy_surface_name }}:
+      oauth2_proxy_surface_listener_plain false leaves the door with no listener
+      unless oauth2_proxy_surface_listener_mtls is on.
+    quiet: true
+  when: not (oauth2_proxy_surface_listener_plain | bool)
+
+- name: oauth2-proxy-surface | the trust domain
+  ansible.builtin.set_fact:
+    _oauth2_proxy_surface_trust_domain: "{{ spire_trust_domain if spire_trust_domain is defined else (site_id | mandatory) ~ '.' ~ (site_dns_zone | mandatory) }}"
+  when: _oauth2_proxy_surface_mtls | bool
+
 - name: oauth2-proxy-surface | compose directory
   ansible.builtin.file:
     path: "{{ oauth2_proxy_surface_compose_root }}/oauth2-proxy-{{ oauth2_proxy_surface_name }}"
@@ -62,6 +111,14 @@
     group: root
     mode: "0750"
   become: true
+
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "oauth2-proxy-surface | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: oauth2-proxy-surface
 
 # POST + 409-on-exists is the idempotent create. PUT is only valid on
 # /admin/clients/{id} and 404s on the collection: PUT here reports "ok" while
@@ -133,6 +190,53 @@
   become: true
   when: oauth2_proxy_surface_request_log_file | length > 0
 
+# Where the site's Traefik serves the issuer with a certificate from the
+# goatnet's own CA, place its root; the env and compose templates below then
+# name it in OAUTH2_PROXY_PROVIDER_CA_FILES and mount it read-only. public: true
+# exposes oauth2_proxy_provider_ca_* to those templates.
+- name: oauth2-proxy-surface | place the site CA for the OIDC provider connection
+  ansible.builtin.include_role:
+    name: oauth2-proxy-provider-ca
+    public: true
+  vars:
+    oauth2_proxy_provider_ca_service: "oauth2-proxy-{{ oauth2_proxy_surface_name }}"
+    oauth2_proxy_provider_ca_notify: restart oauth2-proxy-surface
+
+# The door's SVID directory: written by the spiffe-helper sidecar, read by the
+# door, both uid 65532.
+- name: oauth2-proxy-surface | SVID directory
+  ansible.builtin.file:
+    path: "{{ oauth2_proxy_surface_svid_dir }}"
+    state: directory
+    owner: "65532"
+    group: "65532"
+    mode: "0700"
+  become: true
+  when: _oauth2_proxy_surface_mtls | bool
+
+- name: oauth2-proxy-surface | spiffe-helper config
+  ansible.builtin.template:
+    src: spiffe-helper.conf.j2
+    dest: "{{ oauth2_proxy_surface_compose_root }}/oauth2-proxy-{{ oauth2_proxy_surface_name }}/spiffe-helper.conf"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  notify: "restart oauth2-proxy-surface"
+  when: _oauth2_proxy_surface_mtls | bool
+
+# The door's identity: the one client ID its upstream admits
+# (door-admit admits spiffe://<trust domain>/oauth2-proxy-ext-<name>), and the
+# server ID Traefik's serversTransport accepts on 4443.
+- name: oauth2-proxy-surface | SPIRE entry for the door's sidecar
+  ansible.builtin.include_tasks: "{{ role_path }}/../spire/tasks/entry.yml"
+  vars:
+    spire_entry_spiffe_id: "oauth2-proxy-{{ oauth2_proxy_surface_name }}"
+    spire_entry_selector: "docker:label:com.docker.compose.service:oauth2-proxy-{{ oauth2_proxy_surface_name }}-spiffe-helper"
+    spire_entry_dns_name: "oauth2-proxy-{{ oauth2_proxy_surface_name }}"
+    spire_entry_state: present
+  when: _oauth2_proxy_surface_mtls | bool
+
 - name: oauth2-proxy-surface | render the sidecar env (0600)
   diff: false
   ansible.builtin.template:
@@ -156,10 +260,34 @@
 
 - name: oauth2-proxy-surface | pull the image
   community.docker.docker_image:
-    name: "{{ oauth2_proxy_surface_image }}"
+    name: "{{ oauth2_proxy_surface_upstream_mtls_image if _oauth2_proxy_surface_mtls | bool else oauth2_proxy_surface_image }}"
     source: pull
     force_source: true
   become: true
+
+# The door refuses to start without its certificate files, so the helper comes
+# up first and the door only once the certificate is on disk.
+- name: oauth2-proxy-surface | bring the spiffe-helper up first
+  community.docker.docker_compose_v2:
+    project_src: "{{ oauth2_proxy_surface_compose_root }}/oauth2-proxy-{{ oauth2_proxy_surface_name }}"
+    services:
+      - "oauth2-proxy-{{ oauth2_proxy_surface_name }}-spiffe-helper"
+    state: present
+    pull: missing
+  become: true
+  when: _oauth2_proxy_surface_mtls | bool
+
+- name: oauth2-proxy-surface | the door's certificate is on disk
+  ansible.builtin.wait_for:
+    path: "{{ oauth2_proxy_surface_svid_dir }}/svid.pem"
+    timeout: 120
+    msg: >-
+      oauth2-proxy-{{ oauth2_proxy_surface_name }}-spiffe-helper wrote no
+      certificate in 120 s. Check the SPIRE entry for
+      oauth2-proxy-{{ oauth2_proxy_surface_name }} under this host's agent and
+      `docker logs oauth2-proxy-{{ oauth2_proxy_surface_name }}-spiffe-helper`.
+  become: true
+  when: _oauth2_proxy_surface_mtls | bool
 
 - name: oauth2-proxy-surface | bring the sidecar up
   community.docker.docker_compose_v2:
@@ -278,4 +406,4 @@
     tasks_from: promote
   vars:
     rollback_component: "oauth2-proxy-surface"
-    rollback_ref: "{{ oauth2_proxy_surface_image }}"
+    rollback_ref: "{{ oauth2_proxy_surface_upstream_mtls_image if _oauth2_proxy_surface_mtls | bool else oauth2_proxy_surface_image }}"

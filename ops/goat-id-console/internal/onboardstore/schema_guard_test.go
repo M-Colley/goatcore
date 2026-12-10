@@ -79,19 +79,19 @@ func TestOpenRefusesANewerSchema(t *testing.T) {
 func TestSingleSiteOpenAcceptsTheHighestVersion(t *testing.T) {
 	dsn := pgtest.DSN(t)
 	a := openAt(t, dsn, siteHub)
-	if v, want := schemaVersion(t, a), pgstore.MaxVersion(Migrations); v != want || want != 3 {
-		t.Fatalf("schema version with a site = %d and the binary's highest is %d; want both 3", v, want)
+	if v, want := schemaVersion(t, a), pgstore.MaxVersion(Migrations); v != want || want != 10 {
+		t.Fatalf("schema version with a site = %d and the binary's highest is %d; want both 9", v, want)
 	}
 	s, err := Open(dsn)
 	if err != nil {
-		t.Fatalf("single-site Open of a version 3 database: %v", err)
+		t.Fatalf("single-site Open of a version 9 database: %v", err)
 	}
 	_ = s.Close()
 }
 
 // A store that an earlier image with a site left at version 2 is brought to
-// version 3 by a console with a site, and the log says which version it applied.
-func TestOpenWithASiteAppliesVersion3OnAVersion2Store(t *testing.T) {
+// version 9 by a console with a site, and the log says which versions it applied.
+func TestOpenWithASiteAppliesVersions3To10OnAVersion2Store(t *testing.T) {
 	var buf bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
@@ -109,11 +109,11 @@ func TestOpenWithASiteAppliesVersion3OnAVersion2Store(t *testing.T) {
 	pgtest.StampSchemaVersion(t, dsn, 2)
 	buf.Reset()
 	a := openAt(t, dsn, siteHub)
-	if v := schemaVersion(t, a); v != 3 {
-		t.Fatalf("schema version = %d, want 3", v)
+	if v := schemaVersion(t, a); v != 10 {
+		t.Fatalf("schema version = %d, want 9", v)
 	}
-	if out := buf.String(); !strings.Contains(out, "applied schema version 3 (owner_site)") {
-		t.Fatalf("log = %q, want the version 3 line", out)
+	if out := buf.String(); !strings.Contains(out, "applied schema versions 3 to 10 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims, operator key secrets, proposal keys)") {
+		t.Fatalf("log = %q, want the versions 3 to 10 line", out)
 	}
 }
 
@@ -137,16 +137,40 @@ func TestOpenLogsWhatItDidAboutOwnerSiteVersions(t *testing.T) {
 		_ = s.Close()
 		return buf.String()
 	}
-	if out := open(); !strings.Contains(out, "schema versions 2 and 3 (owner_site) not applied: no site is set") {
+	if out := open(); !strings.Contains(out, "schema versions 2 to 10 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims, operator key secrets, proposal keys) not applied: no site is set") {
 		t.Fatalf("single-site Open on a version 1 store logged %q", out)
 	}
-	if out := open(WithSite(siteHub)); !strings.Contains(out, "applied schema versions 2 and 3 (owner_site): this console has a site") || !strings.Contains(out, "site=site_a") {
+	if out := open(WithSite(siteHub)); !strings.Contains(out, "applied schema versions 2 to 10 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims, operator key secrets, proposal keys): this console has a site") || !strings.Contains(out, "site=site_a") {
 		t.Fatalf("first Open with a site logged %q", out)
 	}
 	if out := open(WithSite(siteHub)); strings.Contains(out, "schema version") {
 		t.Fatalf("second Open with a site logged a migration line: %q", out)
 	}
-	if out := open(); !strings.Contains(out, "the schema is at version 3 (owner_site) and no site is set") {
+	if out := open(); !strings.Contains(out, "the schema is at version 10 and no site is set") {
 		t.Fatalf("single-site Open on a version 2 store logged %q", out)
+	}
+}
+
+// The log line names only the site versions an Open applied: a store already
+// at version 7 (local tables) that takes version 8 names offboard claims
+// alone, one at version 6 names only versions 7 and 8, and one at version 8
+// names only the operator key secrets.
+func TestSiteVersionsNamesOnlyTheVersionsApplied(t *testing.T) {
+	for _, c := range []struct {
+		from, last int
+		want       string
+	}{
+		{2, 8, "versions 2 to 8 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims)"},
+		{6, 8, "versions 6 to 8 (onboard_action_outcomes, local tables, offboard claims)"},
+		{7, 8, "versions 7 to 8 (local tables, offboard claims)"},
+		{8, 8, "version 8 (offboard claims)"},
+		{2, 9, "versions 2 to 9 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims, operator key secrets)"},
+		{9, 9, "version 9 (operator key secrets)"},
+		{2, 10, "versions 2 to 10 (owner_site, value_collisions, goat_revocations, onboard_action_outcomes, local tables, offboard claims, operator key secrets, proposal keys)"},
+		{10, 10, "version 10 (proposal keys)"},
+	} {
+		if got := siteVersions(c.from, c.last); got != c.want {
+			t.Errorf("siteVersions(%d, %d) = %q, want %q", c.from, c.last, got, c.want)
+		}
 	}
 }

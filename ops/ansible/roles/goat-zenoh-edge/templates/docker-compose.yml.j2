@@ -10,6 +10,7 @@ services:
     container_name: "{{ goat_zenoh_edge_stack }}"
     restart: unless-stopped
     command: ["-c", "/etc/zenoh/config.json5"]
+{% if goat_zenoh_edge_acl_trace | default(false) | bool or goat_zenoh_edge_kx_pq_only | default(false) | bool %}
 {% if goat_zenoh_edge_acl_trace | default(false) | bool %}
     # Prefix observer (docs/operations/peering-denial-observability.md). Raises
     # ONLY the ACL interceptor to trace, so a denied message prints
@@ -18,8 +19,16 @@ services:
     # in. Everything else stays at the default level. Costs a line per ACL
     # decision, because allows log at the same level; that is also what makes
     # "refused" separable from "never attempted".
+{% endif %}
     environment:
+{% if goat_zenoh_edge_acl_trace | default(false) | bool %}
       RUST_LOG: "zenoh=info,zenoh::net::routing::interceptor::access_control=trace"
+{% endif %}
+{% if goat_zenoh_edge_kx_pq_only | default(false) | bool %}
+      # ADR 1305 decision 5 step 3 (goat_zenoh_edge_kx_pq_only):
+      # SecP256r1MLKEM768 is the only key-exchange group, in and out.
+      GOAT_ZENOH_KX_PQ_ONLY: "true"
+{% endif %}
 {% endif %}
 {% if goat_zenoh_edge_network_mode == 'host' %}
     # The host's network, so the partner link and the core link each carry their

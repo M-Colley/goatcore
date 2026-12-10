@@ -1,0 +1,53 @@
+name: postgres-tls-groups
+
+# The key-exchange group database replication between machines negotiates
+# (ADR 1325; docs/design/validated-encryption-every-hop.md section 7.2, hop 9),
+# measured by ops/postgres/tls-groups/probe.sh on a logical-replication
+# subscription: the postgres-spock image of this tree (Postgres 16; the
+# published one while its inputs are unchanged, else built here by
+# ops/postgres/spock/ci-image.sh) as subscriber with postgres_tls on, against a
+# Postgres 16 and a Postgres 18 publisher.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/postgres/tls-groups/**'
+      - 'ops/ansible/files/postgres-a-openssl-pq-groups.cnf'
+      - 'ops/postgres/spock/**'
+      - '.github/workflows/postgres-tls-groups.yml'
+  pull_request:
+    paths:
+      - 'ops/postgres/tls-groups/**'
+      - 'ops/ansible/files/postgres-a-openssl-pq-groups.cnf'
+      - 'ops/postgres/spock/**'
+      - '.github/workflows/postgres-tls-groups.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      # pgEdge's Postgres 18 image with Spock 5, by digest (tag 18.7-spock5.0.15-minimal-1).
+      PG18_IMAGE: ghcr.io/pgedge/pgedge-postgres@sha256:0084071c1be4617dc07df3080ea25e4a9b9c89b665ceb81a1bcbe17ca4238713
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The relay's hello parsing
+        run: python3 -m unittest ops/postgres/tls-groups/test_pg_hello_relay.py
+
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:tls-groups
+
+      - name: The negotiated group on a replication subscription
+        run: bash ops/postgres/tls-groups/probe.sh --pg16-image postgres-spock:tls-groups --pg18-image "$PG18_IMAGE"

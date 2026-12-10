@@ -19,12 +19,14 @@
 //!   pilot spiffe://zagros.zagros.example/pilot/prod ./prod.svid.key.pem \
 //!   data/pilot/cop "brigade COP snapshot"
 //! ```
+//! A producer whose newest generation is suite v2 also needs its hybrid key: set
+//! `GRANT_KEYD_HYBRID_SEED` to its seed file (written by `grant-keyd keypackage`, mode 0600).
 
 use std::path::Path;
 use std::time::Duration;
 
 use grant_crypto::KeyBundle;
-use grant_keyd::datapath::{acquire_stream_key, encode_message, Context};
+use grant_keyd::datapath::{acquire_stream_key_with, encode_message, Context};
 use grant_keyd::svid::{verify_bundle_self, SvidValidator, TrustBundle};
 use p256::SecretKey;
 use zenoh::{Config, Wait};
@@ -81,6 +83,11 @@ fn main() -> Result<(), BoxErr> {
         (&a[7], &a[8], &a[9], &a[10], &a[11]);
 
     let member_secret = load_secret(member_key_pem)?;
+    let member_hybrid = load_hybrid_seed()?;
+    let member_keys = grant_crypto::MemberKeys {
+        p256: &member_secret,
+        hybrid: member_hybrid.as_ref(),
+    };
     let validator = SvidValidator::new(
         trust_domain.clone(),
         TrustBundle::load(Path::new(spire_root))?,
@@ -119,7 +126,7 @@ fn main() -> Result<(), BoxErr> {
     }
 
     // Producer-as-member: unwrap our own slot from the newest bundle to get the DEK.
-    let mut sk = acquire_stream_key(rs, &bundles, member_id, &member_secret).map_err(|e| {
+    let mut sk = acquire_stream_key_with(rs, &bundles, member_id, member_keys).map_err(|e| {
         format!("no slot for {member_id:?} in any bundle (producer not in the audience?): {e:?}")
     })?;
     eprintln!(
@@ -145,4 +152,25 @@ fn main() -> Result<(), BoxErr> {
 
     let _ = session.close().wait();
     Ok(())
+}
+
+/// The member's suite v2 hybrid key, from the seed file named by
+/// `GRANT_KEYD_HYBRID_SEED` (32 bytes, written by `grant-keyd keypackage --seed-out`,
+/// mode 0600). Unset: no hybrid key, and a suite v2 slot does not open.
+fn load_hybrid_seed() -> Result<Option<grant_crypto::pqc::HybridSecret>, BoxErr> {
+    let Ok(path) = std::env::var("GRANT_KEYD_HYBRID_SEED") else {
+        return Ok(None);
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = std::fs::metadata(&path)?.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            return Err(format!("hybrid key seed {path} has mode {mode:03o}; chmod 600 it").into());
+        }
+    }
+    let seed = std::fs::read(&path)?;
+    grant_crypto::pqc::HybridSecret::from_seed(&seed)
+        .map(Some)
+        .map_err(|e| format!("hybrid key seed {path}: {e:?}").into())
 }

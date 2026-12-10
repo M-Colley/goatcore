@@ -19,6 +19,7 @@ mod exit_codes;
 mod fun;
 mod health_wire;
 mod i18n;
+// ADR 1019 decision 12: the dry-run mechanism every mutating command adopts.
 mod mutator;
 mod names;
 mod narrator;
@@ -455,9 +456,10 @@ async fn main() {
     ) {
         // The feedback address is the active context's goatnet fact; a context
         // that cannot be resolved yet simply has none.
-        let goatnet_email = profile::Profile::resolve(cli.profile_dir.as_deref(), cli.context.as_deref())
-            .ok()
-            .and_then(|p| p.goatnet_endpoints().i18n_feedback_email);
+        let goatnet_email =
+            profile::Profile::resolve(cli.profile_dir.as_deref(), cli.context.as_deref())
+                .ok()
+                .and_then(|p| p.goatnet_endpoints().i18n_feedback_email);
         i18n::warn_if_machine_translated(goatnet_email.as_deref());
     }
 
@@ -566,7 +568,10 @@ fn report_anyhow(err: anyhow::Error) -> i32 {
         // at a terminal or with GOAT_EXPLAIN=1; a captured run keeps the
         // three-line render scripts and golden tests know.
         if goat_errors::explain_on_stderr() {
-            eprint!("{}", cmd::explain::passthrough_hits(&rendered, Some(g.code())));
+            eprint!(
+                "{}",
+                cmd::explain::passthrough_hits(&rendered, Some(g.code()))
+            );
         }
         g.exit_code()
     } else {

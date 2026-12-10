@@ -26,6 +26,14 @@ conditions as the role it precedes:
    reads `spock.subscription.sub_forward_origins` in every database that has the spock
    schema, through `docker exec -u postgres <container> psql` (no password). The role refuses
    (GB-351), naming every subscription with forwarding set as `<host> <database>.<subscription>`.
+   A peer that does not answer over SSH is not read and does not stop the run: the role prints
+   one `goatbuilder-owed: spock-forward-origins <host> not read ...` line for it, which
+   goatbuilder keeps in the run record and prints at the run's end. Run
+   `spock-mesh-wire.yml --limit <this host>` once the peer is back to read it. This host not
+   answering still stops the run (GB-351). The peers are chosen in `tasks/peers.yml`, which
+   `ops/ansible/spock-peers-answer.yml` shares: join-node runs that play in phase 0 for a joining core
+   and prints a `goatbuilder-warning:` line for each peer that does not answer, before the
+   run reaches this check.
 3. With `spock_forward_origins_watch: true` (the Phase 7B tasks set it), installs
    `spock-forward-origins.timer`. Every minute it runs the same script in `prom` mode, which
    writes `spock_subscription_forward_origins{datname,subscription_name}` (1 when forwarding is
@@ -59,5 +67,15 @@ creates it again with `forward_origins := ARRAY[]::text[]`.
   `[all]` is refused, `[]` and `[none]` pass, and with `forward_origins` empty it passes. The
   script's metric is 1 and then 0 for every subscription. The test writes no rows, so no loop
   runs.
+- `tests/unreachable-peer/run.sh` (CI: `ansible-syntax-check.yml`): the role's tasks with
+  `ansible-playbook` on a site whose peer is a documentation address no machine answers, and a
+  stand-in Docker CLI. The check passes and names that peer on a `goatbuilder-owed` line; a
+  peer that answers with forward_origins set is still refused (GB-351); and the run still fails
+  when this host itself does not answer. `sort.yml` gives the role's sorting (`tasks/sort.yml`)
+  a result that carries `unreachable: false`: it is read and its forward_origins refused, never
+  named as owed.
+- `tests/peers-answer/run.sh` (CI: `ansible-syntax-check.yml`): `spock-peers-answer.yml` on the
+  same inventory names the peer that does not answer on a `goatbuilder-warning` line, names
+  neither the peer that answers nor this host, and passes.
 - `ops/compose/mgmt-host/monitoring/tests/spock-forward-origins.test.yml` (promtool, CI:
   `goat-obs-checks.yml`).

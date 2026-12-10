@@ -238,7 +238,7 @@ The two one-time-per-goatnet secrets:
 ## Wire-up index
 
 - **Reconciler binary:** [`ops/goat-zenoh-portal/cmd/pubsub-apply/`](../../ops/goat-zenoh-portal/cmd/pubsub-apply/)
-- **Exporter binary:** [`ops/goat-zenoh-portal/cmd/pubsub-export/`](../../ops/goat-zenoh-portal/cmd/pubsub-export/)
+- **Exporter binary:** [`ops/goat-zenoh-portal/cmd/pubsub-export/`](../../ops/goat-zenoh-portal/cmd/pubsub-export/); at a goatnet of several sites it runs at the hub only, as the registry records the hub (`portal_at_hub()`), and refuses elsewhere with GB-568 before it writes (built; [island-mode-write-inventory.md](island-mode-write-inventory.md) S3)
 - **Snapshot endpoint:** `POST /api/admin/snapshot` in [`ops/goat-zenoh-portal/internal/api/snapshot.go`](../../ops/goat-zenoh-portal/internal/api/snapshot.go)
 - **Ansible role (mirror):** [`ops/ansible/roles/pubsub-state-repo/`](../../ops/ansible/roles/pubsub-state-repo/)
 - **Ansible role (recovery checkout):** [`ops/ansible/roles/pubsub-state-checkout/`](../../ops/ansible/roles/pubsub-state-checkout/)

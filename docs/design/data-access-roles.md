@@ -168,7 +168,7 @@ Saying "the wire is open" without the word **read**, or "the developer is govern
 
 **Be precise about who the surface layer binds.** Wire readers are enrolled machine principals only — mesh membership plus an issued cert, both revocable, the population enumerable from the registry, universal observers badged on the COP. Humans are browser-only *unless issued a cert*. So:
 
-- For the **browser-only majority** (most onboarded humans — analysts, leadership, most partner staff), surface enforcement is the real and complete boundary: they have no other path to fabric data.
+- For the **browser-only majority** (most onboarded humans — analysts, leadership, and in an exercise goatnet most partner staff), surface enforcement is the real and complete boundary: they have no other path to fabric data.
 - For a **cert-holding developer**, surface scoping governs her *screen*, not her *code*: her process can subscribe to any non-carved stream today. For her, the binding controls are admission + revocation + observability (M0), the on-demand wire carves (M1), and keying (M2, built). Any narrative that implies her scoped browser view also constrains her cert is wrong and must not be written.
 
 **The stages — one policy, three backends:**

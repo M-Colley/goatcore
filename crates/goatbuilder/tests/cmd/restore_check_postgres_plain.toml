@@ -1,0 +1,12 @@
+# restore-check --kind postgres refuses a file that is not a pg_dump archive, before pg_restore runs (GB-674).
+bin.name = "goatbuilder"
+args = ["restore-check", "tests/fixtures/restore-check/data/rows.csv", "--kind", "postgres"]
+status.code = 1
+stdout = """
+FAIL  rows.csv  not a pg_dump custom-format or directory-format archive: a plain SQL dump can run anything when loaded, so it is refused; make the dump with pg_dump -Fc
+restore-check: refused (1 check)
+"""
+stderr = """
+goatbuilder: the restore holds something other than data: 1 path refused, 1 file read (rows.csv). In an eviction rebuild a restore is loaded only when it holds data only (ADR 1319 decision 9)
+  (GB-674 — goatbuilder explain GB-674)
+"""

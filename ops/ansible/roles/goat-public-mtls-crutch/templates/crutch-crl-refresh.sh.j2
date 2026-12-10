@@ -3,28 +3,40 @@
 # Block 80 / ADR 0843 — Public mTLS-gated crutch tier (design §6).
 #
 # Pulls the mobile-revoked CRL from the offline-enrollment CRL endpoint over
-# the wg-cp0-client interface and writes atomically to {{ crutch_crl_path_host }}.
-# Traefik's file-watcher picks up the change without restart.
+# the wg-cp0-client interface and writes it atomically to the file the Traefik
+# container mounts at {{ crutch_crl_path_host }}.
 #
-# Two freshness gates (design §6 + ADR 0843 risk row "CRL pipeline staleness"):
-#   - Stale-CRL alarm: when local CRL is older than {{ crutch_crl_stale_alarm_seconds }}s
-#     the script's `goat_crutch_crl_stale_alarm` Prometheus textfile metric flips to 1.
-#   - Stale-CRL fail-closed: NOT enforced in this script — Traefik refuses
-#     mTLS connections once the CRL file exceeds the fail-closed window via
-#     a separate watchdog (TODO Block 80D — the `mobile-revoked` CRL filter
-#     selector landing on the mgmt-plane side enables this).
+# Staleness (design §6, ADR 0843 risk row "CRL pipeline staleness"): designed,
+# not built. The script records the time of its last installed or confirmed
+# CRL in the goat_crutch_crl_last_refresh_seconds textfile metric; an alarm on
+# an old CRL and refusing connections past the fail-closed window are not built.
+#
+# Which CRL is installed: the one CRL the issuer of client certificates signed
+# (the offline intermediate, or the root where the role places no intermediate),
+# current (lastUpdate not ahead of the clock, nextUpdate present and not past),
+# carrying a CRL number above the installed one. The same CRL again changes
+# nothing. Only the verified CRL is written, re-encoded, to the file the Traefik
+# container mounts ({{ crutch_data_root }}/traefik/crl.pem). Traefik does not
+# read it yet: revocation at the crutch gate is designed, not built
+# (docs/design/env-doors.md).
 #
 # Exit codes:
-#   0 — CRL pulled + persisted successfully
-#   1 — pull failed (network / endpoint unreachable / signature invalid)
-#   2 — pull succeeded but CRL is malformed (refuses to overwrite the
-#       existing file; leaves the staleness alarm to fire)
+#   0 — CRL installed, or the installed CRL fetched again
+#   1 — pull failed, or the CRL is refused (issuer, signature, dates, number)
+#   2 — pull succeeded but CRL is malformed (the installed CRL is kept)
 
 set -euo pipefail
 
 ENDPOINT="{{ crutch_crl_endpoint }}"
-CRL_PATH="{{ crutch_crl_path_host }}"
-TMP_PATH="${CRL_PATH}.new.$$"
+DATA_DIR="{{ crutch_data_root }}/traefik"
+CRL_PATH="${DATA_DIR}/crl.pem"
+{% if crutch_offline_ca_intermediate_path_local | default('', true) | length > 0 %}
+ISSUER_CA="${DATA_DIR}/offline-ca-intermediate.pem"
+{% else %}
+ISSUER_CA="${DATA_DIR}/offline-ca-root.pem"
+{% endif %}
+# A CRL dated this far ahead of the clock is still taken (clock skew), in seconds.
+SKEW_SECONDS=300
 TEXTFILE_DIR="/var/lib/node_exporter/textfile_collector"
 TEXTFILE="${TEXTFILE_DIR}/goat_crutch_crl.prom"
 
@@ -33,34 +45,94 @@ if [ -z "${ENDPOINT}" ]; then
     exit 0
 fi
 
+TMP_PATH=""
+NEW_PATH=""
+ISSUER_CERT=""
+trap 'rm -f ${TMP_PATH:+"${TMP_PATH}"} ${NEW_PATH:+"${NEW_PATH}"} ${ISSUER_CERT:+"${ISSUER_CERT}"}' EXIT
+TMP_PATH="$(mktemp "${DATA_DIR}/.crl.fetched.XXXXXX")"
+NEW_PATH="$(mktemp "${DATA_DIR}/.crl.verified.XXXXXX")"
+ISSUER_CERT="$(mktemp "${DATA_DIR}/.crl.issuer.XXXXXX")"
+
+refuse() {
+    echo "crutch-crl-refresh: $1" >&2
+    exit 1
+}
+
+field() {
+    # field <file> <option> <name>: one value from `openssl crl -noout`.
+    openssl crl -in "$1" -noout "$2" 2>/dev/null | sed -n "s/^$3=//p"
+}
+
+epoch() {
+    date -u -d "$1" +%s
+}
+
+{% raw %}
+# A CRL number as upper-case hex with no leading zeros, compared by length then text.
+number_above() {
+    local a b
+    a="$(echo "$1" | tr 'a-f' 'A-F' | sed 's/^0*//')"
+    b="$(echo "$2" | tr 'a-f' 'A-F' | sed 's/^0*//')"
+    [ "${#a}" -gt "${#b}" ] || { [ "${#a}" -eq "${#b}" ] && [[ "${a}" > "${b}" ]]; }
+}
+{% endraw %}
+
 # Fetch — use the wg-cp0-client default route over the silent control plane.
 # Connection failures are not fatal to the script; the alarm fires once the
 # existing local CRL crosses the staleness threshold.
 if ! curl --fail --silent --show-error --max-time 30 \
         --output "${TMP_PATH}" \
         "${ENDPOINT}"; then
-    echo "crutch-crl-refresh: pull failed from ${ENDPOINT}" >&2
-    rm -f "${TMP_PATH}"
-    exit 1
+    refuse "pull failed from ${ENDPOINT}"
 fi
 
 # Sanity-check the response is a PEM CRL (refuses to overwrite with garbage).
 if ! grep -q '^-----BEGIN X509 CRL-----' "${TMP_PATH}"; then
     echo "crutch-crl-refresh: response is not a valid X509 CRL (no PEM header)" >&2
-    rm -f "${TMP_PATH}"
     exit 2
 fi
 
-# Verify OpenSSL can parse it.
-if ! openssl crl -in "${TMP_PATH}" -noout >/dev/null 2>&1; then
+# The first CRL in the response, re-encoded: nothing else is ever installed.
+if ! openssl crl -in "${TMP_PATH}" -out "${NEW_PATH}" >/dev/null 2>&1; then
     echo "crutch-crl-refresh: OpenSSL refuses to parse the fetched CRL" >&2
-    rm -f "${TMP_PATH}"
     exit 2
+fi
+
+# The issuer is the first certificate in its file alone: a file that also holds
+# the root does not let the root's CRL in.
+openssl x509 -in "${ISSUER_CA}" -out "${ISSUER_CERT}" >/dev/null 2>&1 || refuse "cannot read the issuer certificate ${ISSUER_CA}"
+VERIFY="$(openssl crl -in "${NEW_PATH}" -CAfile "${ISSUER_CERT}" -noout 2>&1 || true)"
+[ "${VERIFY}" = "verify OK" ] || refuse "the fetched CRL is not signed by $(basename "${ISSUER_CA}") (${VERIFY})"
+
+NOW="$(date -u +%s)"
+LAST="$(field "${NEW_PATH}" -lastupdate lastUpdate)"
+NEXT="$(field "${NEW_PATH}" -nextupdate nextUpdate)"
+NUMBER="$(field "${NEW_PATH}" -crlnumber crlNumber)"
+[ -n "${LAST}" ] && [ "$(epoch "${LAST}")" -le $((NOW + SKEW_SECONDS)) ] || refuse "the fetched CRL is dated in the future (${LAST})"
+case "${NEXT}" in ""|NONE) refuse "the fetched CRL has no next update" ;; esac
+[ "$(epoch "${NEXT}")" -gt "${NOW}" ] || refuse "the fetched CRL expired (${NEXT})"
+case "${NUMBER}" in ""|"<NONE>") refuse "the fetched CRL has no CRL number" ;; esac
+
+# Against the installed CRL, when it is one from the same issuer.
+# An installed CRL with no CRL number is below any number.
+if openssl crl -in "${CRL_PATH}" -CAfile "${ISSUER_CERT}" -noout 2>&1 | grep -qx "verify OK"; then
+    OLD_NUMBER="$(field "${CRL_PATH}" -crlnumber crlNumber)"
+    if cmp -s "${NEW_PATH}" "${CRL_PATH}"; then
+        echo "crutch-crl-refresh: the installed CRL ${NUMBER} is current"
+    elif [ -z "${OLD_NUMBER}" ] || [ "${OLD_NUMBER}" = "<NONE>" ]; then
+        :
+    elif number_above "${NUMBER}" "${OLD_NUMBER}"; then
+        :
+    else
+        refuse "the fetched CRL number ${NUMBER} is not above the installed ${OLD_NUMBER}"
+    fi
 fi
 
 # Atomic install.
-chmod 0644 "${TMP_PATH}"
-mv "${TMP_PATH}" "${CRL_PATH}"
+if ! cmp -s "${NEW_PATH}" "${CRL_PATH}"; then
+    chmod 0644 "${NEW_PATH}"
+    mv "${NEW_PATH}" "${CRL_PATH}"
+fi
 
 # Emit a Prometheus textfile metric so node_exporter scrapes age + freshness.
 if [ -d "${TEXTFILE_DIR}" ]; then

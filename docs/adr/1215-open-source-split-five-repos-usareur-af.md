@@ -39,4 +39,4 @@ ADR 1197 chose the steady state — a public core consumed by pinned version fro
 - The seam is reviewable data in this tree, run on every PR (`ops/oss/export.py plan`) and on a schedule (the full export and gate), so a new directory with no ruling fails CI here before it can reach a public tree.
 - Every substitution in a code path is a defect to fix at the source here; the count is the gauge for the overlay flip (D6).
 - ADR 1197's slug `<private-org>/goat` for the public core and ADR 1195's single image namespace are superseded as stated in the header; the steady-state relationship of 1197 is unchanged.
-- Release approval and the copyright holder are settled (operator, 2026-11-02). The visibility flip remains the operator's act, after the final opsec read of the private repositories.
+- Release approval and the copyright holder are settled (decided 2026-11-02). The visibility flip remains the operator's act, after the final opsec read of the private repositories.

@@ -72,58 +72,6 @@ bo1_holds() { # $1 them -> stdout, one line per resource: "<what> present|absent
     grep -q 'sovereign_from_$them' /etc/*-zenoh/config.json5 2>/dev/null && echo 'core receive store present' || echo 'core receive store absent'"
 }
 
-# The lab reads each core's REST surface from the docker host, at <core>:8000; the engine's
-# own role runs bind it there with -e goat_zenoh_rest_host=0.0.0.0. goatbuilder's admission
-# and back-out run zenoh-deploy.yml, whose play pins the bind to 127.0.0.1 (play vars outrank
-# any deployment value), so after them {A}'s REST answers on the core host only. A relay on
-# the core host, lab-side and outside the deployment, carries <core>:8000 to 127.0.0.1:8000
-# for the whole run (binding once the engine's own 0.0.0.0 bind is gone); it survives the
-# role's re-runs, which rebind 127.0.0.1 only. LAB ONLY: it exposes the core's admin REST
-# surface on the lab's own network solely for the harness's readers; no deployment does this,
-# and the play's 127.0.0.1 pin is left as it is.
-bo1_rest_relay() {
-  local h="$HP-$A-core" ip; ip="$(core_ip "$A")"
-  host_exec "$h" sh -c 'cat > /usr/local/bin/fe2e-rest-relay.py' <<'PY'
-import socket, sys, threading
-listen, target = sys.argv[1], ("127.0.0.1", int(sys.argv[2]))
-def pipe(a, b):
-    try:
-        while True:
-            d = a.recv(65536)
-            if not d:
-                break
-            b.sendall(d)
-    except OSError:
-        pass
-    finally:
-        for s in (a, b):
-            try:
-                s.shutdown(socket.SHUT_RDWR)
-            except OSError:
-                pass
-import time
-# The engine's first deploy binds 0.0.0.0:8000 itself; the address frees once goatbuilder's
-# role run rebinds 127.0.0.1, so the bind is retried until then.
-while True:
-    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        srv.bind((listen, target[1])); break
-    except OSError:
-        srv.close(); time.sleep(1)
-srv.listen(64)
-while True:
-    c, _ = srv.accept()
-    try:
-        u = socket.create_connection(target, timeout=10)
-    except OSError:
-        c.close(); continue
-    u.settimeout(None)
-    threading.Thread(target=pipe, args=(c, u), daemon=True).start()
-    threading.Thread(target=pipe, args=(u, c), daemon=True).start()
-PY
-  docker exec -d "$h" python3 /usr/local/bin/fe2e-rest-relay.py "$ip" 8000
-}
-
 unit_main() {
   # The back-out drops the partner's store by re-running the core's goat-zenoh role, so the
   # core routers are the role's (as units/nohand.sh and units/pair-role.sh deploy them).
@@ -142,7 +90,6 @@ unit_main() {
   # (units/nohand.sh the same): admission and the back-out both find the role core from it.
   printf '%s\n' "# $A's core router site (the goat-zenoh role's mandatory site_id)." "site_id: $A" > "$WORK/$A/core-site.yml"
   core_declare "$A" ops/ansible/group_vars/core_router/site.yml "$WORK/$A/core-site.yml" "$A: the core router's site"
-  bo1_rest_relay
   peer_up "$n" "$A" "$B" goatbuilder
   declare_later "$A" "$C"
   peer_up "$n" "$A" "$C" goatbuilder
@@ -191,13 +138,4 @@ import json, sys
 f = json.load(open('$RECORD/bo1-flow.json')); print(json.dumps(f))
 sys.exit(0 if f['released'] > 0 and f['lost'] == 0 else 1)"
   accept_pair "$n" "$A" "$B" goatbuilder "-after-backout"
-}
-
-# The relay is the lab's, for this run only. It is stopped on the unit's exit path, which
-# every end of the run takes (a die, the watchdog, a signal), before the engine's own final
-# step, so a lab kept after a failed run (KEEP=1) holds no listener the deployment never had.
-eval "$(declare -f final | sed '1s/^final /bo1_engine_final /')"
-final() {
-  docker exec "$HP-$A-core" pkill -f fe2e-rest-relay.py >/dev/null 2>&1 || true
-  bo1_engine_final
 }

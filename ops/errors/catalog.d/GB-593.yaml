@@ -1,0 +1,15 @@
+code: GB-593
+tool: goatbuilder
+title: an admin store's data is still in its own database, so the shared database is refused
+what: 'With admin_stores_shared_database true, the portal and ID console store roles point their services at goat_admin, one schema per store (ADR 1296). Before anything is written they compare each store''s old database (portal_registry, id_console_onboard, id_console_orgs) with its schema in goat_admin. An old database that holds rows in a table the schema does not have, or holds rows while the schema holds none, still has the store''s data (an empty table, such as one a service makes on every start, does not count), so the role stops here and no service is started on an empty schema.'
+causes:
+- 'admin_stores_shared_database was set true for a site whose stores have not been merged into goat_admin'
+- 'a merge was rolled back (ops/postgres/admin-stores-merge/drive.sh rollback-merge) and the flag was left true'
+- 'the old database took writes after the merge, from a service still pointed at it'
+fixes:
+- 'migrate the site with ops/postgres/admin-stores-merge/drive.sh (preflight, backup, merge; RUNBOOK.md beside it), then run the store roles again'
+- 'or set admin_stores_shared_database: false for the site, which keeps every store in its own database'
+read: ops/postgres/admin-stores-merge/RUNBOOK.md
+exit: 1
+matches:
+- 'GB-593: '

@@ -253,7 +253,10 @@ pub fn render(cfg: &Config, values: &[PeeringValues]) -> Result<Vec<Rendered>> {
     for (g, (endpoint, _, list)) in by_group(cfg, values)? {
         let host = host_values(&g, &list)?;
         let mut s = header(&format!("the peerings the forwarder {endpoint} relays."));
-        if host.ansible_user.is_some() || host.public_interface.is_some() || host.ssh_sources.is_some() {
+        if host.ansible_user.is_some()
+            || host.public_interface.is_some()
+            || host.ssh_sources.is_some()
+        {
             s.push_str("# The forwarder machine's own values, from its forwarder: declaration.\n");
             if let Some(u) = &host.ansible_user {
                 s.push_str(&format!("ansible_user: {}\n", q(u)));
@@ -524,7 +527,11 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let c = cfg(json!([p("xab", true)]));
         let rec = alloc::record_of(&values(&c), &alloc::Record::default());
-        std::fs::write(dir.path().join(alloc::RECORD_FILE), alloc::record_text(&rec)).unwrap();
+        std::fs::write(
+            dir.path().join(alloc::RECORD_FILE),
+            alloc::record_text(&rec),
+        )
+        .unwrap();
         let o = Options {
             with: "xab",
             env: None,
@@ -551,8 +558,16 @@ mod tests {
             .collect();
         assert_eq!(parts.len(), 5, "{}", phases[0].cmd);
         let id = "-e peering_wg_carrier_rotation='carrier-1' -e peering_forwarder_carrier_rotation='carrier-1' -e peering_forwarder_carrier_rotation_name='xab'";
-        assert!(parts[0].ends_with(" peering-prepare.yml") && parts[0].contains(id), "{}", parts[0]);
-        assert!(parts[1].ends_with(" peering-carrier-keys.yml"), "{}", parts[1]);
+        assert!(
+            parts[0].ends_with(" peering-prepare.yml") && parts[0].contains(id),
+            "{}",
+            parts[0]
+        );
+        assert!(
+            parts[1].ends_with(" peering-carrier-keys.yml"),
+            "{}",
+            parts[1]
+        );
         assert!(
             parts[2].contains("--limit 'peering_forwarders'")
                 && parts[2].ends_with(" peering-forwarder.yml")
@@ -560,8 +575,17 @@ mod tests {
             "{}",
             parts[2]
         );
-        assert!(parts[3].contains("peering-carrier-keys.yml") && parts[3].contains("forwarder-carrier.pub"), "{}", parts[3]);
-        assert!(parts[4].ends_with(" peering-prepare.yml") && parts[4].contains(id), "{}", parts[4]);
+        assert!(
+            parts[3].contains("peering-carrier-keys.yml")
+                && parts[3].contains("forwarder-carrier.pub"),
+            "{}",
+            parts[3]
+        );
+        assert!(
+            parts[4].ends_with(" peering-prepare.yml") && parts[4].contains(id),
+            "{}",
+            parts[4]
+        );
         // The forwarder's entry reads the edge's key from the copy phase 2 makes.
         let body = &render(&c, &values(&c)).unwrap()[0].body;
         assert!(
@@ -739,7 +763,11 @@ mod tests {
         }
         let c = cfg(json!([p("xab", true)]));
         let b = &render(&c, &values(&c)).unwrap()[0].body;
-        for key in ["ansible_user", "peering_forwarder_public_interface", "peering_forwarder_ssh_sources"] {
+        for key in [
+            "ansible_user",
+            "peering_forwarder_public_interface",
+            "peering_forwarder_ssh_sources",
+        ] {
             assert!(!b.contains(key), "{key}\n---\n{b}");
         }
     }
@@ -752,7 +780,11 @@ mod tests {
         for (k, x, y) in [
             ("ansible_user", json!("goat"), json!("ops")),
             ("public_interface", json!("eth1"), json!("eth2")),
-            ("ssh_sources", json!(["198.51.100.9"]), json!(["198.51.100.10"])),
+            (
+                "ssh_sources",
+                json!(["198.51.100.9"]),
+                json!(["198.51.100.10"]),
+            ),
         ] {
             let mut a = p("xab", true);
             a["forwarder"][k] = x;
@@ -762,7 +794,10 @@ mod tests {
             let e = render(&c, &values(&c)).unwrap_err();
             let m = format!("{e}");
             assert_eq!(code(e), "GB-339", "{k}");
-            assert!(m.contains("dev/xab") && m.contains("dev/xac") && m.contains(k), "{m}");
+            assert!(
+                m.contains("dev/xab") && m.contains("dev/xac") && m.contains(k),
+                "{m}"
+            );
         }
     }
 

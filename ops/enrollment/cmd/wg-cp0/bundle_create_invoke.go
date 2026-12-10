@@ -88,7 +88,7 @@ func resolveBundleCreateBin() (string, error) {
 	}
 	p, err := exec.LookPath("bundle-create")
 	if err != nil {
-		return "", fmt.Errorf("bundle-create not found on PATH; set WG_CP0_BUNDLE_CREATE_BIN or `go install ./cmd/bundle-create`: %w", err)
+		return "", fmt.Errorf("bundle-create not found on PATH; set WG_CP0_BUNDLE_CREATE_BIN or `GOFIPS140=v1.0.0-c2097c7c go install ./cmd/bundle-create`: %w", err)
 	}
 	return p, nil
 }

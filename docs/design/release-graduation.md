@@ -38,7 +38,9 @@ that's a release in flight or drift.
 
 **Rungs are goatnets; the ladder is data.** `ops/release/ladder.yaml` names the
 rungs in graduation order, each rung's goatnet (matching `fleet-pins.yaml`
-`goatnets:` keys), and the gates per hop. The dev rung is declared now with
+`goatnets:` keys), and the gates per hop. A hop here is one promotion from a
+rung to the next (an entry of `hops:`), never a network connection as in the
+encryption documents. The dev rung is declared now with
 `status: planned` so the model survives its standup unchanged; until then
 preprod absorbs the dev role, stated in the ladder as a declared temporary
 widening, not an accident.
@@ -223,6 +225,48 @@ There are two ways past it, both recorded:
 tree, not for the ladder. An `--offline` run cannot read the lower rung's
 ledgers, so it needs `--skip-rung`.
 
+### 5b. The rehearsal record on every deploy (GB-397)
+
+Built. A deployment that rehearses a change in a lab before a goatnet takes it
+turns the gate on in its ladder (`rehearsals: required` in
+`ops/release/ladder.yaml`) and writes what each rehearsal ran into its overlay,
+one file per rehearsal, in `ops/release/rehearsals/<name>.yaml`: the rehearsal's
+name, `result` (`pass`, `fail` or `retired`), the ISO date `recorded`, the
+`goatnets` it governs, and per component the `digest` it deployed and probed,
+the `rollback` digests a rollback may put back, and the `evidence` a person
+reads. goatcore carries no records and no `rehearsals:` key, so on goatcore
+alone the gate passes.
+
+The rule is about the goatnet, not the play. `ansible-preflight.sh` runs
+`ops/release/rehearsal_gate.py` for every run, right after the ladder gate, so
+`deploy-component.sh`, `goatbuilder deploy` and a direct play all pass through
+it. The gate does not interpret the run's arguments: it passes the run's own
+`-i`, `-l` and `-e` arguments verbatim to `ansible-inventory --list` (no `-i`:
+the `ansible.cfg` inventory), with the run's directory as playbook directory, so
+the hosts it targets and each host's variables come from Ansible, with
+`group_vars/all`, group and host vars and `-e` precedence applied. The limit is
+only ever the run's own `-l`: a run with none is judged on every host its
+inventory resolves. `deploy-component.sh` and `goatbuilder` (deploy, rollback
+and the release-file path) pass `-l <group>` beside the `-e <var>=<group>` that
+targets a play, the same hosts the play runs on, so an out-of-line pin on one
+goatnet does not refuse deploys to another. For every
+targeted host in a member group of a goatnet a passing record governs, each
+component the newest governing record names must have its image variable
+defined and set to the record's digest or one of its rollback digests, whatever
+play runs. Anything else is refused before any host is touched, each mismatch
+named with the host, its group, the pinned and the rehearsed digest.
+
+It fails closed on `rehearsals: required` with the records directory missing or
+empty; on a record that is not YAML, lacks a field, has another `result`, or
+names a goatnet or component `fleet-pins.yaml` does not declare; on
+`ansible-inventory` failing; and on a gated image variable the inventory does
+not define for a targeted host of a governed goatnet, since the play would take
+a role default the gate cannot see. A run that targets no host of a governed
+goatnet passes. Neither `GOAT_SKIP_ANSIBLE_PREFLIGHT` nor deploy-component's
+`GOAT_LADDER_CHECKED` skips it; a listing or check-only run is not judged. A
+record stops governing when a reviewed pull request sets its result to
+`retired`. Tests: `tests/ansible-preflight-rehearsal-gate.bats`.
+
 ## 6. CI invariants (`graduate.py check`, in the CI of the repository that declares the rungs, unfiltered)
 
 C1 ladder well-formed, rungs name real goatnets, gates/classes known, every
@@ -393,6 +437,16 @@ the script's name.
 `origin/main` (a stale tree reviews yesterday's ladder), then prints the
 review, the developer's tracks (`ops/work/work list`) and open PRs. `--json`
 gives a session the same document.
+
+Last it lists the pull requests held on a person (built:
+`ops/scripts/held-prs.py`, `--json` for a session). A pull request is held
+when its body has a line `Held on: <what>` (for example `Held on: ADR 1278
+accepted` or `Held on: environment approval for release`) or the sentence
+`Merge after ADR <n> is accepted`, or when a job on its head waits for an
+environment approval. Each hold shows its age, from the pull request's opening
+or the job's start. Past 24 hours it is an ASK, printed first with what to ask
+for. A hold that names an ADR clears itself once that ADR's Status on
+`origin/main` (the script fetches it first) is Accepted; the review then tells the author to remove the line.
 
 **The ceremony.** Every developer, every working day:
 

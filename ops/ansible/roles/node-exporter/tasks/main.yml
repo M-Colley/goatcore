@@ -15,12 +15,9 @@
 - name: node-exporter | ensure textfile collector dir exists
   # Must exist before first start: the container mounts it, and a missing
   # source path makes compose fail rather than create it.
-  ansible.builtin.file:
-    path: "{{ node_exporter_textfile_host_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+  ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ node_exporter_textfile_host_dir }}"
 
 - name: node-exporter | render docker-compose.yml
   ansible.builtin.template:

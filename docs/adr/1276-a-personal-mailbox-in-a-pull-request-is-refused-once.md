@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted — built: `.github/commit-identity/` (the check, the acceptance index and the workflows; #1474, #1477, #1480). The operator directed on 2026-11-28 that it be put in place on every repository of the organization; this record describes what is installed |
+| Status | Accepted — built: `.github/commit-identity/` (the check, the acceptance index and the workflows; #1474, #1477, #1480). Decided 2026-11-28: it is put in place on every repository of the organization; this record describes what is installed |
 | Date | 2026-11-28 |
 | Deciders | operator |
 | Repo scope | Multi (every public repository of the organization, once rolled out) |

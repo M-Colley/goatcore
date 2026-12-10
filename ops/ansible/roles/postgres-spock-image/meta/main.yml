@@ -1,0 +1,26 @@
+---
+galaxy_info:
+  role_name: postgres_spock_image
+  author: goat-maintainer
+  description: >-
+    Move one site host's postgres-a to the pinned postgres-spock image: the one
+    env-file line, a pull, a recreate of postgres-a alone, and a verification of
+    replication before the next host. A pair's standby goes first.
+  license: Apache-2.0
+  min_ansible_version: "2.14"
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+
+# The ledger row is written `pending` before the move and promoted to `deploy`
+# only by the last task of tasks/main.yml, after verification (explicit mode):
+# a refused, failed or unverified move leaves the row reading `pending`.
+dependencies:
+  - role: rollback-ledger
+    vars:
+      rollback_component: postgres-spock
+      rollback_artifact_type: image
+      rollback_ref: "{{ postgres_spock_image }}"
+      rollback_promote_mode: explicit

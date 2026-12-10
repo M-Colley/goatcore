@@ -174,7 +174,7 @@ def render(goatnets, components, caps, member_of):
     A("could not be evaluated, the other means there was nothing to read. Collapsing them would let a")
     A("missing key hide behind a templating excuse.")
     A("")
-    A("Scope is **forward-only** (operator decision, 2026-08-02): only goatnets listed in")
+    A("Scope is **forward-only** (decided 2026-08-02): only goatnets listed in")
     A("`ops/pins/fleet-pins.yaml` appear. Environments this report does not govern are named in the")
     A("last section rather than dropped.")
 

@@ -168,7 +168,7 @@ mesh_health_registry_url: "https://{{ mesh_health_registry_host | default('local
 mesh_health_registry_env_file: "/etc/mesh-health-registry.env"
 # Per-site token, e.g. <SITE>_NB_API_TOKEN — the convention the DNS and obs
 # playbooks already use.
-mesh_health_registry_token: "{{ lookup('env', (site_id | mandatory | upper | replace('-','_')) + '_NB_API_TOKEN') }}"
+mesh_health_registry_token: "{{ lookup('env', ((join_founder_site | default(site_id, true)) | mandatory | upper | replace('-','_')) + '_NB_API_TOKEN') }}"
 
 # Per-peer handshake summary for the identity console (control-only flag).
 # The console reads ONLY this directory, mounted read-only — never the full

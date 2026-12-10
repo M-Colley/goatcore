@@ -39,7 +39,9 @@ pub async fn run(ctx: &super::Ctx, args: HelloArgs) -> anyhow::Result<()> {
     // The SANDBOX banner is a SAFETY marker, not a flourish — it always
     // shows in sandbox pretty mode, even under GOAT_NO_FUN.
     if substrate.mode() == Mode::Sandbox {
-        println!("◇ SANDBOX — simulated fabric, no real mesh. Run `goat init` to attach a real env.");
+        println!(
+            "◇ SANDBOX — simulated fabric, no real mesh. Run `goat init` to attach a real env."
+        );
     }
 
     println!(

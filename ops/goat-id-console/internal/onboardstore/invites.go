@@ -208,7 +208,7 @@ func (s *Store) MintInvite(ctx context.Context, inv *Invite) (token string, err 
 // returned with the updated status, so a stale link reads expired everywhere.
 func (s *Store) GetInviteByToken(ctx context.Context, token string) (*Invite, error) {
 	var inv Invite
-	err := s.db.GetContext(ctx, &inv, `SELECT * FROM onboard_invites WHERE token_hash = $1`, hashInviteToken(token))
+	err := s.db.GetContext(ctx, &inv, `SELECT * FROM `+s.invitesFrom()+` WHERE token_hash = $1`, hashInviteToken(token))
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -222,7 +222,7 @@ func (s *Store) GetInviteByToken(ctx context.Context, token string) (*Invite, er
 // GetInvite returns one invite by id (never leaks the token), or ErrNotFound.
 func (s *Store) GetInvite(ctx context.Context, id string) (*Invite, error) {
 	var inv Invite
-	err := s.db.GetContext(ctx, &inv, `SELECT * FROM onboard_invites WHERE id = $1`, id)
+	err := s.db.GetContext(ctx, &inv, `SELECT * FROM `+s.invitesFrom()+` WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -246,7 +246,7 @@ func (s *Store) ListInvites(ctx context.Context, status string) ([]Invite, error
 	// Always pull the full set and filter after resolving TTL: an expired-by-TTL
 	// row is stored as 'invited', so a SQL `WHERE status = 'expired'` would miss
 	// it and `WHERE status = 'invited'` would wrongly include it.
-	if err := s.db.SelectContext(ctx, &invs, `SELECT * FROM onboard_invites ORDER BY created_at DESC`); err != nil {
+	if err := s.db.SelectContext(ctx, &invs, `SELECT * FROM `+s.invitesFrom()+` ORDER BY created_at DESC`); err != nil {
 		return nil, err
 	}
 	now := time.Now().Unix()
@@ -337,8 +337,23 @@ func (s *Store) RecordInviteSend(ctx context.Context, id, to, via string, at int
 // RevokeInvite kills an open invite before it is used (sponsor changed their
 // mind, or the link leaked). A revoked link fails closed on consume. No-op on
 // an already-submitted invite (that credential path is inert but recorded).
+//
+// With a site configured the revocation is also a row of the ledger
+// goat_revocations (ledger.go), written in the same transaction, and every
+// read takes the invite's revocation from there: another site's later write
+// to the row does not bring the link back.
 func (s *Store) RevokeInvite(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("revoke invite: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if r, err := s.revoked(ctx, tx, LedgerInvite, id); err != nil {
+		return err
+	} else if r {
+		return ErrInviteConsumed
+	}
+	res, err := tx.ExecContext(ctx,
 		`UPDATE onboard_invites SET status = $1, revoked_at = $2 WHERE id = $3 AND status = $4`,
 		InviteRevoked, time.Now().Unix(), id, InviteInvited)
 	if err != nil {
@@ -347,11 +362,20 @@ func (s *Store) RevokeInvite(ctx context.Context, id string) error {
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through to the GetInvite check.
 	if n == 0 {
+		_ = tx.Rollback()
 		// Distinguish unknown id from not-open.
 		if _, gErr := s.GetInvite(ctx, id); gErr != nil {
 			return gErr
 		}
 		return ErrInviteConsumed
+	}
+	if s.hasLedger() {
+		if err := s.writeRevocation(ctx, tx, LedgerInvite, id, ""); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("revoke invite: commit: %w", err)
 	}
 	return nil
 }
@@ -425,6 +449,11 @@ func (s *Store) ConsumeInvite(ctx context.Context, token string, build func(inv 
 		return nil, fmt.Errorf("claim invite: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if r, err := s.revoked(ctx, tx, LedgerInvite, inv.ID); err != nil {
+		return nil, err
+	} else if r {
+		return nil, ErrInviteConsumed
+	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE onboard_invites SET status = $1, consumed_at = $2, proposal_id = $3 WHERE id = $4 AND status = $5`,
 		InviteSubmitted, now, pid, inv.ID, InviteInvited)
@@ -605,7 +634,7 @@ func (s *Store) ArchiveStaleInvites(ctx context.Context, after time.Duration) ([
 	owned, args := s.ownerFilter("owner_site", []any{InviteInvited, InviteExpired, InviteRevoked})
 	var invs []Invite
 	if err := s.db.SelectContext(ctx, &invs,
-		`SELECT * FROM onboard_invites WHERE status IN ($1, $2, $3)`+owned, args...); err != nil {
+		`SELECT * FROM `+s.invitesFrom()+` WHERE status IN ($1, $2, $3)`+owned, args...); err != nil {
 		return nil, fmt.Errorf("archive stale invites: list: %w", err)
 	}
 	now := time.Now()

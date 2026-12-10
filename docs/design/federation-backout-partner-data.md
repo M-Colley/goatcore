@@ -27,9 +27,7 @@ The rule:
   3. When a peering ends, the partner's store is dropped whole.
   4. We never build deletion by record, by key or by person. Agreements state what the mechanism does; the mechanism does not bend to each agreement.
 
-The operator's words, recorded with it: "okay let's do this and note that it
-warrants a review and consideration at some point but we move out with this
-design to get somewhere working for now".
+It is adopted now so that a working design ships, and it warrants a review.
 
 - **To be reviewed.** The decision is to be reviewed and reconsidered later.
   No date is set.

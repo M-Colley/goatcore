@@ -20,10 +20,13 @@
 
 use std::time::Duration;
 
+use std::path::{Path, PathBuf};
+
 use grant_crypto::datapath::{
-    acquire_stream_key, decode_message, encode_message, Context, KeyStore,
+    acquire_stream_key_with, decode_message, encode_message, Context, KeyStore,
 };
-use grant_crypto::KeyBundle;
+use grant_crypto::pqc::{HybridSecret, HYBRID_SEED_LEN};
+use grant_crypto::{KeyBundle, MemberKeys, SUITE_V2};
 use grant_keyd::svid::{verify_bundle_self, SvidValidator, TrustBundle};
 use p256::SecretKey;
 
@@ -53,9 +56,7 @@ impl SealTrust {
             )
         })?;
         let trust_domain = trust_domain.ok_or_else(|| {
-            anyhow::anyhow!(
-                "--sealed/--open needs --trust-domain <td> (e.g. zagros.goat.example)"
-            )
+            anyhow::anyhow!("--sealed/--open needs --trust-domain <td> (e.g. zagros.goat.example)")
         })?;
         let key_service_id =
             key_service_id.unwrap_or_else(|| format!("spiffe://{trust_domain}/grant-keyd"));
@@ -82,11 +83,16 @@ impl SealTrust {
     }
 }
 
-/// The caller's own member identity for a sealed op: its slot anchor (cert CN)
-/// and its enrollment private key, both from the active profile.
+/// The caller's own member identity for a sealed op: its slot anchor (cert CN),
+/// its enrollment private key, and its suite v2 hybrid key when it holds one, all
+/// from the active profile.
 pub struct SelfMember {
     pub anchor: String,
     pub secret: SecretKey,
+    /// The hybrid key from the profile's seed file; `None` when there is no file.
+    pub hybrid: Option<HybridSecret>,
+    /// Where the seed is read from, for the error that names it.
+    pub seed_path: PathBuf,
 }
 
 impl SelfMember {
@@ -108,8 +114,76 @@ impl SelfMember {
                 profile.key_path().display()
             )
         })?;
-        Ok(Self { anchor, secret })
+        let seed_path = profile.hybrid_seed_path();
+        let hybrid = load_hybrid_seed(&seed_path)?;
+        Ok(Self {
+            anchor,
+            secret,
+            hybrid,
+            seed_path,
+        })
     }
+
+    /// The keys a slot of either suite opens with.
+    pub fn keys(&self) -> MemberKeys<'_> {
+        MemberKeys {
+            p256: &self.secret,
+            hybrid: self.hybrid.as_ref(),
+        }
+    }
+
+    /// The error for a suite v2 slot this member cannot open for want of its seed.
+    fn no_seed(&self, rs: &str, gen: u64) -> anyhow::Error {
+        anyhow::anyhow!(
+            "{NO_HYBRID_SEED}: generation {gen} of release-set {rs} wraps your slot with suite \
+             {SUITE_V2}, and {} does not exist. Generate your hybrid key with `grant-keyd \
+             keypackage --seed-out {}` (mode 0600) and publish its package to the key service, \
+             then retry",
+            self.seed_path.display(),
+            self.seed_path.display()
+        )
+    }
+}
+
+/// Names the failure of a reader that has a suite v2 slot and no hybrid seed.
+pub const NO_HYBRID_SEED: &str = "no hybrid key seed";
+
+/// Read the member's hybrid seed: `None` when the file does not exist; an error
+/// when it is readable by anyone but its owner, or is not exactly a seed.
+fn load_hybrid_seed(path: &Path) -> anyhow::Result<Option<HybridSecret>> {
+    let meta = match std::fs::metadata(path) {
+        Ok(m) => m,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => anyhow::bail!("read hybrid key seed {}: {e}", path.display()),
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = meta.permissions().mode() & 0o777;
+        if mode & 0o077 != 0 {
+            anyhow::bail!(
+                "hybrid key seed {} has mode {mode:03o}: it is the member's secret and must be \
+                 readable by its owner only (chmod 600 {})",
+                path.display(),
+                path.display()
+            );
+        }
+    }
+    #[cfg(not(unix))]
+    let _ = meta;
+    let seed = std::fs::read(path)
+        .map_err(|e| anyhow::anyhow!("read hybrid key seed {}: {e}", path.display()))?;
+    if seed.len() != HYBRID_SEED_LEN {
+        anyhow::bail!(
+            "hybrid key seed {} is {} bytes, not {HYBRID_SEED_LEN}: it is not a seed written \
+             by `grant-keyd keypackage`",
+            path.display(),
+            seed.len()
+        );
+    }
+    let secret = HybridSecret::from_seed(&seed)
+        .map_err(|e| anyhow::anyhow!("hybrid key seed {}: {e:?}", path.display()))?;
+    Ok(Some(secret))
 }
 
 fn load_secret(pem: &str) -> Option<SecretKey> {
@@ -210,12 +284,7 @@ pub async fn seal_for(
              and are you in the audience? (grant yourself/your org first, then retry)"
         );
     }
-    let mut sk = acquire_stream_key(&rs, &bundles, &me.anchor, &me.secret).map_err(|e| {
-        anyhow::anyhow!(
-            "no slot for {} in any bundle — the producer must be in its own release-set audience: {e:?}",
-            me.anchor
-        )
-    })?;
+    let mut sk = producer_key(&rs, &bundles, me)?;
     // seal_current, not seal: refuse if a newer generation exists for this
     // release set. This path re-fetches per message so it would be safe either
     // way, but the demonstrated path should be the correct one — a producer that
@@ -243,16 +312,61 @@ pub async fn build_keystore(
     router: &str,
 ) -> anyhow::Result<(KeyStore, usize)> {
     let bundles = fetch_verified_bundles(session, rs, trust, router).await?;
+    admit_all(&bundles, me)
+}
+
+/// The producer's stream key: its slot in the newest generation of `rs` that has
+/// one, opened with whichever of its keys that slot's suite needs.
+pub fn producer_key(
+    rs: &str,
+    bundles: &[KeyBundle],
+    me: &SelfMember,
+) -> anyhow::Result<grant_crypto::datapath::StreamKey> {
+    let newest = bundles
+        .iter()
+        .filter(|b| b.rs == rs)
+        .filter_map(|b| b.members.get(&me.anchor).map(|w| (b.gen, w)))
+        .max_by_key(|(gen, _)| *gen);
+    if let Some((gen, w)) = newest {
+        if w.suite == SUITE_V2 && me.hybrid.is_none() {
+            return Err(me.no_seed(rs, gen));
+        }
+    }
+    acquire_stream_key_with(rs, bundles, &me.anchor, me.keys()).map_err(|e| {
+        anyhow::anyhow!(
+            "no slot for {} in any bundle — the producer must be in its own release-set audience: {e:?}",
+            me.anchor
+        )
+    })
+}
+
+/// Admit every generation in which this member has a slot it can open. A suite v2
+/// slot without the member's hybrid seed is reported by name and skipped, so the
+/// generations it can open (suite v1 among them) still open; when it can open none
+/// and at least one was skipped for the seed, that is the error.
+pub fn admit_all(bundles: &[KeyBundle], me: &SelfMember) -> anyhow::Result<(KeyStore, usize)> {
     let mut store = KeyStore::new();
     let mut admitted = 0usize;
-    for bundle in &bundles {
-        match store.admit(bundle, &me.anchor, &me.secret) {
+    let mut no_seed: Option<anyhow::Error> = None;
+    for bundle in bundles {
+        if let Some(w) = bundle.members.get(&me.anchor) {
+            if w.suite == SUITE_V2 && me.hybrid.is_none() {
+                let e = me.no_seed(&bundle.rs, bundle.gen);
+                eprintln!("  bundle {} gen={}: {e}", bundle.rs, bundle.gen);
+                no_seed.get_or_insert(e);
+                continue;
+            }
+        }
+        match store.admit_with(bundle, &me.anchor, me.keys()) {
             Ok(true) => admitted += 1,
             Ok(false) => {}
             Err(e) => eprintln!("  bundle {} gen={}: bad slot: {e:?}", bundle.rs, bundle.gen),
         }
     }
-    Ok((store, admitted))
+    match no_seed {
+        Some(e) if admitted == 0 => Err(e),
+        _ => Ok((store, admitted)),
+    }
 }
 
 /// Open one received sample body with the keystore. Returns the plaintext, or a
@@ -262,4 +376,186 @@ pub fn open_sample(store: &KeyStore, keyexpr: &str, body: &[u8]) -> Result<Vec<u
     store
         .open(Context(keyexpr), &env)
         .map_err(|e| format!("cannot open (no key for this generation, or not a member): {e:?}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use grant_crypto::service::{
+        AudienceResolver, BundlePublisher, KeyService, Member, ServiceError, WriteSuite,
+    };
+    use p256::elliptic_curve::Generate;
+    use std::cell::RefCell;
+
+    struct Fixed(Vec<Member>);
+    impl AudienceResolver for Fixed {
+        fn resolve(&self, _rs: &str) -> Result<Vec<Member>, ServiceError> {
+            Ok(self.0.clone())
+        }
+    }
+    #[derive(Default)]
+    struct Capture(RefCell<Vec<Vec<u8>>>);
+    impl BundlePublisher for Capture {
+        fn publish(&self, _topic: &str, payload: &[u8]) -> Result<(), ServiceError> {
+            self.0.borrow_mut().push(payload.to_vec());
+            Ok(())
+        }
+    }
+
+    const RS: &str = "0123456789abcdef0123456789abcdef";
+    const READER: &str = "fedcba9876543210fedcba9876543210";
+
+    /// The producer (the release-set's own anchor) and a reader, each with a hybrid
+    /// key, and the bundles a key service publishes for them: generation 1 in suite
+    /// v2, then generation 2 in suite v1 (the rollback value).
+    struct World {
+        producer: SelfMember,
+        reader_secret: SecretKey,
+        reader_hybrid: HybridSecret,
+        bundles: Vec<KeyBundle>,
+    }
+    fn world() -> World {
+        let p_secret = SecretKey::generate();
+        let p_hybrid = HybridSecret::generate();
+        let r_secret = SecretKey::generate();
+        let r_hybrid = HybridSecret::generate();
+        let audience = Fixed(vec![
+            Member {
+                id: RS.into(),
+                key: p_secret.public_key(),
+                hybrid: Some(p_hybrid.public()),
+            },
+            Member {
+                id: READER.into(),
+                key: r_secret.public_key(),
+                hybrid: Some(r_hybrid.public()),
+            },
+        ]);
+        let out = Capture::default();
+        let mut svc = KeyService::new(
+            p256::ecdsa::SigningKey::from_slice(&[9u8; 32]).unwrap(),
+            "ks",
+        );
+        assert_eq!(svc.write_suite(), WriteSuite::V2);
+        svc.rotate(RS, &audience, &out).unwrap();
+        let mut svc = svc.with_write_suite(WriteSuite::V1);
+        svc.rotate(RS, &audience, &out).unwrap();
+        let bundles: Vec<KeyBundle> = out
+            .0
+            .borrow()
+            .iter()
+            .map(|b| serde_json::from_slice(b).unwrap())
+            .collect();
+        assert_eq!(bundles[0].suite, SUITE_V2);
+        assert_eq!(bundles[1].suite, grant_crypto::SUITE_V1);
+        World {
+            producer: SelfMember {
+                anchor: RS.into(),
+                secret: p_secret,
+                hybrid: Some(p_hybrid),
+                seed_path: PathBuf::from("/producer/xwing.seed"),
+            },
+            reader_secret: r_secret,
+            reader_hybrid: r_hybrid,
+            bundles,
+        }
+    }
+    fn reader(w: &World, hybrid: Option<HybridSecret>) -> SelfMember {
+        SelfMember {
+            anchor: READER.into(),
+            secret: w.reader_secret.clone(),
+            hybrid,
+            seed_path: PathBuf::from("/reader/xwing.seed"),
+        }
+    }
+    /// A message the producer seals under generation `gen`.
+    fn sealed_under(w: &World, gen: u64, body: &[u8]) -> grant_crypto::Envelope {
+        let upto: Vec<KeyBundle> = w.bundles.iter().filter(|b| b.gen <= gen).cloned().collect();
+        let mut sk = producer_key(RS, &upto, &w.producer).unwrap();
+        sk.seal(Context(&format!("{RS}/t")), body).unwrap()
+    }
+    fn seed_copy(h: &HybridSecret) -> HybridSecret {
+        HybridSecret::from_seed(h.seed()).unwrap()
+    }
+
+    #[test]
+    fn a_reader_with_its_seed_opens_the_v2_generation_and_the_v1_one() {
+        let w = world();
+        let me = reader(&w, Some(seed_copy(&w.reader_hybrid)));
+        let (store, admitted) = admit_all(&w.bundles, &me).unwrap();
+        assert_eq!(admitted, 2);
+        let topic = format!("{RS}/t");
+        assert_eq!(
+            store
+                .open(Context(&topic), &sealed_under(&w, 1, b"v2"))
+                .unwrap(),
+            b"v2"
+        );
+        assert_eq!(
+            store
+                .open(Context(&topic), &sealed_under(&w, 2, b"v1"))
+                .unwrap(),
+            b"v1"
+        );
+    }
+
+    #[test]
+    fn a_reader_without_its_seed_fails_on_v2_by_name_and_still_opens_v1() {
+        let w = world();
+        let me = reader(&w, None);
+        // Only the v2 generation: the named error, naming where the seed goes.
+        let err = admit_all(&w.bundles[..1], &me)
+            .err()
+            .expect("v2 without a seed must fail");
+        let msg = err.to_string();
+        assert!(msg.starts_with(NO_HYBRID_SEED), "{msg}");
+        assert!(msg.contains("/reader/xwing.seed"), "{msg}");
+        // Both generations: the v1 one is admitted and opens; the v2 one is not held.
+        let (store, admitted) = admit_all(&w.bundles, &me).unwrap();
+        assert_eq!(admitted, 1);
+        let topic = format!("{RS}/t");
+        assert_eq!(
+            store
+                .open(Context(&topic), &sealed_under(&w, 2, b"v1"))
+                .unwrap(),
+            b"v1"
+        );
+        assert!(store
+            .open(Context(&topic), &sealed_under(&w, 1, b"v2"))
+            .is_err());
+        // A producer whose newest generation is v2 and that has no seed: the named error.
+        let mut producer = reader(&w, None);
+        producer.anchor = RS.into();
+        producer.secret = w.producer.secret.clone();
+        let err = producer_key(RS, &w.bundles[..1], &producer).err().unwrap();
+        assert!(err.to_string().starts_with(NO_HYBRID_SEED), "{err}");
+        // A wrong seed opens nothing.
+        let wrong = reader(&w, Some(HybridSecret::generate()));
+        let (_, admitted) = admit_all(&w.bundles[..1], &wrong).unwrap();
+        assert_eq!(admitted, 0);
+    }
+
+    #[test]
+    fn the_seed_file_is_owner_only_and_exactly_a_seed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("xwing.seed");
+        // No file: no hybrid key, not an error.
+        assert!(load_hybrid_seed(&path).unwrap().is_none());
+        let h = HybridSecret::generate();
+        std::fs::write(&path, h.seed()).unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
+            let err = load_hybrid_seed(&path).err().unwrap().to_string();
+            assert!(err.contains("chmod 600"), "{err}");
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600)).unwrap();
+        }
+        assert_eq!(
+            load_hybrid_seed(&path).unwrap().unwrap().public(),
+            h.public()
+        );
+        std::fs::write(&path, [0u8; 31]).unwrap();
+        assert!(load_hybrid_seed(&path).is_err());
+    }
 }

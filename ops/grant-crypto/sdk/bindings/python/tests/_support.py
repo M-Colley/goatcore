@@ -29,3 +29,12 @@ def base_fixture():
 
 def outsider_scalar() -> bytes:
     return bytes.fromhex(load_vectors()["keys"]["outsider"]["priv_scalar_hex"])
+
+
+V2_FIXTURE_PATH = _GRANT_CRYPTO / "envelope" / "testdata" / "v2-fixture.json"
+
+
+def load_v2_fixture() -> dict:
+    """The suite v2 fixture the Go reference writes: one bundle with a v1 slot
+    ("classic") and a v2 slot ("hybrid"), and an envelope of each suite label."""
+    return json.loads(V2_FIXTURE_PATH.read_text())

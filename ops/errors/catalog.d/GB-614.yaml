@@ -1,0 +1,12 @@
+code: GB-614
+tool: goatbuilder
+title: a joining site's group has no rendered pins.yml
+what: "The site's group is a member of a goatnet in ops/pins/fleet-pins.yaml or ops/pins/lite-pins.yaml, and ops/ansible/group_vars/<group>/pins.yml, which generate-pins.py writes from those tables, does not exist. Phase 5 reads it for the images it starts, so the site would come up with no image pins. join-node phase 0 refuses before any host. Nothing was changed."
+causes:
+- the group was added to a goatnet's members and generate-pins.py was not run after
+fixes:
+- 'python3 ops/pins/generate-pins.py   (writes group_vars/<group>/pins.yml; if it says the goatnet''s intent is stale, re-sign it with the command it prints), then run join-node again'
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+- 'GB-614: '

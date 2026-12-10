@@ -1,0 +1,16 @@
+code: GB-612
+tool: goatbuilder
+title: the audit subscriber's pin and the site's V2 cutover disagree
+what: 'The audit-subscriber row in ops/pins/fleet-pins.yaml says in `cutover:` whether its pinned image is the metadata-only (V2) writer, from the image''s io.goat.audit-subscriber.cutover label; a deviation that pins another image says so beside its value, else it inherits the row''s. Phase 13''s audit-subscriber role refuses a V2 image unless the site sets audit_subscriber_v2_enabled: true, and an older image when it does (roles/audit-subscriber/tasks/cutover-gate.yml). The config preflight (ops/scripts/standup-config-preflight.py, phase 3 of join-node and standup) makes the same comparison first, before the node changes.'
+causes:
+- 'the goatnet''s or the site''s deviation pins the V2 writer, and the site, scaffolded from one that had not cut over, does not set audit_subscriber_v2_enabled: true'
+- 'the site sets audit_subscriber_v2_enabled: true, and the pin it resolves to is an older image (cutover: none)'
+fixes:
+- 'cut the site over in its group_vars: audit_subscriber_v2_enabled: true, audit_subscriber_receiving_site, a seeded state directory, and with storage minio_tls_enabled: true and an https:// endpoint (docs/operations/audit-replay-cutover.md)'
+- 'or declare audit-subscriber absent for the site in ops/pins/fleet-pins.yaml (deviations, absent: true, with its reason)'
+- 'or, with the flag set, pin the released metadata-only image with cutover: v2'
+- 'then re-run join-node or standup with the same arguments: the preflight is in phase 3, before the node changes'
+read: docs/operations/audit-replay-cutover.md
+exit: 1
+matches:
+- 'GB-612: '

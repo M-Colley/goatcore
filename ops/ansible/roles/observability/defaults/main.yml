@@ -37,3 +37,15 @@ pg_monitoring_spock_databases: >-
       + ((ory_spock_databases | default(['kratos', 'hydra']))
          if (ory_spock_enabled | default(false) | bool) else []))
      | unique | list }}
+
+# The database hop on the validated module (ADR 1302 row 5;
+# docs/design/validated-encryption-every-hop.md). True: postgres-exporter
+# connects with sslmode=verify-full, presents the `monitoring` SPIFFE
+# certificate, which postgres-exporter-spiffe-helper (docker-compose.obs.yml)
+# writes into /svid, and verifies postgres-a against the SPIRE trust bundle. The
+# server authenticates the exporter by that certificate: a `hostssl <database>
+# monitoring <address> cert map=spiffe` line, and a `spiffe` map in
+# pg_ident.conf that gives the certificate's common name (monitoring) the role
+# pg_monitoring_role. False (the default): the DSN is unchanged. obs.yml reads
+# the same switch (tasks/postgres-exporter-db-tls-assert.yml).
+postgres_exporter_db_tls: false

@@ -12,7 +12,11 @@ fn a_pin_table_that_is_not_yaml_is_refused_with_gb_329_and_exit_1() {
     let tree = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     let pins = tree.path().join("ops/pins");
     std::fs::create_dir_all(&pins).unwrap();
-    std::fs::write(pins.join("fleet-pins.yaml"), "goatnets:\n  zagros: {}\ncomponents:\n  portal: [unclosed\n").unwrap();
+    std::fs::write(
+        pins.join("fleet-pins.yaml"),
+        "goatnets:\n  zagros: {}\ncomponents:\n  portal: [unclosed\n",
+    )
+    .unwrap();
     let out = test_home::isolate(&mut Command::new(env!("CARGO_BIN_EXE_goatbuilder")))
         .env("GOAT_EXPLAIN", "0")
         .arg("-C")

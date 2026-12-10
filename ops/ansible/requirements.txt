@@ -1,0 +1,10 @@
+# Python modules the collections in requirements.yml import on this machine,
+# installed into the Python that ansible-playbook runs on:
+#
+#     <that python> -m pip install -r ops/ansible/requirements.txt
+#
+# `goatbuilder doctor` names that interpreter (from ansible-playbook --version)
+# and checks these whenever an inventory connects over community.aws.aws_ssm,
+# as the relays' inventories do, or an environment's transport is ssm.
+boto3>=1.28
+botocore>=1.31

@@ -1,0 +1,98 @@
+---
+# The Spock peers this run wires, less each one that does not answer over SSH.
+#
+# A site can be added, or its wiring run again, while another site is down.
+# spock-mesh-peering and ory-narrow-repset reach every peer they wire (each
+# side's node, grants and subscription), so one peer that does not answer would
+# fail the whole run. Included before those roles (site-bootstrap.yml Phase 7B,
+# spock-mesh-wire.yml): each peer of spock-mesh-peering's own inventory walk
+# (roles/spock-mesh-peering/tasks/peer-sites.yml) is asked over SSH. When one
+# does not answer, the rest of this run wires only the peers that did:
+# spock_mesh_topology and ory_spock_topology become explicit, and their peer
+# lists lose each peer that did not answer. Each such peer is named on a
+# goatbuilder-owed line, which goatbuilder carries into the run record and
+# prints when the run ends, with the three runs that wire it once it is back.
+#
+# When every peer answers, nothing is set and both roles read their own
+# defaults. A joiner none of whose peers answers is refused: it would wire
+# nothing.
+
+- name: "spock-peers-owed | the peer sites this site wires (spock-mesh-peering, tasks/peer-sites.yml)"
+  ansible.builtin.include_role:
+    name: spock-mesh-peering
+    tasks_from: peer-sites.yml
+
+- name: "spock-peers-owed | each peer answers over SSH"
+  ansible.builtin.ping:
+  delegate_to: "{{ item.inventory_hostname }}"
+  become: false
+  register: spock_peers_owed_ping
+  ignore_unreachable: true
+  ignore_errors: true
+  loop: "{{ spock_mesh_target_peers | default([]) }}"
+  loop_control:
+    label: "{{ item.site_id }} ({{ item.inventory_hostname }})"
+
+# Only a peer that did not answer is owed: one that answered and failed the
+# ping for another reason is wired, and fails there with its own message.
+- name: "spock-peers-owed | the peers that did not answer"
+  ansible.builtin.set_fact:
+    spock_peers_owed: >-
+      {{ spock_peers_owed_ping.results | default([])
+         | selectattr('unreachable', 'defined') | selectattr('unreachable')
+         | list }}
+
+- name: "spock-peers-owed | name each peer that did not answer"
+  ansible.builtin.debug:
+    msg: >-
+      goatbuilder-owed: spock-mesh {{ item.item.site_id }} not wired with {{ site_id }}:
+      {{ item.item.inventory_hostname }} did not answer over SSH
+      ({{ item.msg | default('unreachable') | regex_replace('["\\\\]', '') | truncate(80) }}).
+      When it is back: spock-mesh-wire.yml --limit {{ item.item.inventory_hostname }}
+      -e '{inter_site_spock_peers: [{{ site_id }}], ory_spock_reconcile_history: false}',
+      then spock-mesh-wire.yml --limit {{ inventory_hostname }}, then
+      spock-drift-watch.yml on both.
+  loop: "{{ spock_peers_owed }}"
+  loop_control:
+    label: "{{ item.item.site_id }}"
+
+- name: "spock-peers-owed | refuse a joiner none of whose peers answers"
+  ansible.builtin.fail:
+    msg: >-
+      {{ site_id }} is a joiner (goatnet_founder: false) and none of its Spock
+      peers answered over SSH
+      ({{ spock_peers_owed | map(attribute='item.inventory_hostname') | join(', ') }}),
+      so there is no site to wire it to. Nothing was wired. Bring one up,
+      {{ join_founder_site | default('the founder', true) }} first, and run again.
+  when:
+    - not (goatnet_founder | default(true) | bool)
+    - spock_mesh_target_peers | default([]) | length > 0
+    - spock_peers_owed | length == spock_mesh_target_peers | length
+
+# set_fact outranks group_vars and the roles' defaults for the rest of this
+# run; an extra var (-e) still outranks it. The Ory peer set is the role's
+# own (roles/ory-narrow-repset/defaults/main.yml and its peer step), less the
+# same sites.
+- name: "spock-peers-owed | the rest of this run wires only the peers that answered"
+  ansible.builtin.set_fact:
+    spock_mesh_topology: explicit
+    spock_mesh_explicit_peers: >-
+      {{ spock_mesh_target_peers | map(attribute='site_id') | reject('in', spock_peers_owed_sites) | list }}
+    ory_spock_topology: explicit
+    ory_spock_explicit_peers: "{{ spock_peers_ory_declared | reject('in', spock_peers_owed_sites) | list }}"
+  vars:
+    spock_peers_owed_sites: "{{ spock_peers_owed | map(attribute='item.site_id') | list }}"
+    spock_peers_ory_declared: >-
+      {%- if (ory_spock_topology | default(inter_site_spock_topology | default('none'))) == 'full_mesh' -%}
+      {{ groups['mgmt_hosts']
+         | map('extract', hostvars)
+         | selectattr('participates_in_spock', 'defined')
+         | selectattr('participates_in_spock', 'eq', true)
+         | map(attribute='site_id')
+         | reject('eq', site_id)
+         | unique
+         | list }}
+      {%- else -%}
+      {{ ory_spock_explicit_peers | default(inter_site_spock_peers | default([])) }}
+      {%- endif -%}
+  when: spock_peers_owed | length > 0

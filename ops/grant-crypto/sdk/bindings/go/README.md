@@ -52,7 +52,7 @@ plaintext, _ := ks.Open("data/org-a/feed", envelope)
 receiptJSON, _ := id.Rotate(nextScalar, false, bundlesJSON)
 ```
 
-`bundleJSON` / `bundlesJSON` / `envelope` are `[]byte` of the wire JSON; `Identity` scalars are raw 32-byte P-256 scalars from the member's enrollment credential.
+`bundleJSON` / `bundlesJSON` / `envelope` are `[]byte` of the wire JSON; `Identity` scalars are raw 32-byte P-256 scalars from the member's enrollment credential. A member that also holds a hybrid (X-Wing, suite `v2-x25519-mlkem768`) key gives it to its identity with `id.SetHybrid(seed32)`; admit and acquire then open its v2 slots as well as its v1 slots.
 
 A complete, **CI-tested** runnable version of this flow — `identity → acquire → seal → verify → admit → open → rotate`, asserted end to end — is [`example_test.go`](example_test.go). It runs under `go test` (the `// Output:` block is checked), so it can never drift from the API:
 

@@ -8,7 +8,7 @@
 # intra-site Spock for kratos+hydra is validated" — Pattern C IS
 # that validation), creates the `ory_narrow` repset, adds the
 # canonical inclusion list of 10 tables (plus the goat_revocations
-# ledger, ADR 1193), asserts no exclusion-list
+# ledger, ADR 1193, in each database), asserts no exclusion-list
 # table is a member, and wires per-DB subscriptions to peer sites'
 # `ory_narrow` repsets.
 #
@@ -53,7 +53,7 @@ ory_spock_databases:
 ory_spock_postgres_container: postgres-a
 
 # Replication user. Cluster-shared password resolved from
-# <SITE_UPPER>_REPLICATOR_PASS env var at runtime (same convention
+# <FOUNDER_UPPER>_REPLICATOR_PASS, else <SITE_UPPER>_REPLICATOR_PASS, at runtime (same convention
 # as spock-mesh-peering).
 ory_spock_replicator_user: replicator
 
@@ -91,6 +91,8 @@ ory_spock_inclusion_tables:
     - public.hydra_client
     - public.hydra_jwk
     - public.networks
+    # Not a Hydra table: the revocation ledger (ADR 1193).
+    - public.goat_revocations
 
 # Canonical exclusion list — explicitly NOT in the repset. The
 # pre-flight asserts none of these are repset members; if any are,
@@ -112,6 +114,12 @@ ory_spock_exclusion_tables:
     - public.continuity_containers
     - public.courier_messages
     - public.schema_migration
+    # The owner's re-assert after heal keeps its state local to each site
+    # (ops/postgres/spock/hub-authority/kratos.sql).
+    - public.goat_owner_txn
+    - public.goat_owner_reassert_due
+    - public.goat_owner_reassert_tries
+    - public.goat_owner_reship_short
   hydra:
     - public.hydra_oauth2_access
     - public.hydra_oauth2_refresh
@@ -141,21 +149,28 @@ ory_spock_preflight_wait_seconds: 60
 
 # Revocation guard (issue #1505, ADR 1193): identities set inactive or deleted
 # cannot be made active again by a later write from another site, and each
-# site deletes its own sessions for a revoked identity. Hydra has no guard:
-# the goat revoke path does not revoke through Hydra rows.
+# site deletes its own sessions for a revoked identity. In the hydra database
+# a subject's consent revoke at one site ends the subject's consents and their
+# tokens at every site (inventory rule X11).
 ory_spock_revocation_guard: true
 ory_spock_revocation_guard_sql:
   kratos: "{{ role_path }}/../../../postgres/spock/revocation-guard/kratos.sql"
+  hydra: "{{ role_path }}/../../../postgres/spock/revocation-guard/hydra.sql"
 
 # Platform-admin ceiling (ADR 1205 D10): only the goatnet's hub makes a
 # platform admin. A PLATFORM-ADMIN grant in identities.metadata_public that a
 # site other than the hub made is refused at that site, and applied without the
 # group everywhere else and logged in goat_ceiling_refused. The guard reads the
-# hub's name from the server setting goat.hub_site, which this role writes with
-# ALTER SYSTEM from goatnet_hub_site (the hub's Spock node name, ADR 1205 D8),
-# never from a replicated row. With goatnet_hub_site unset the role removes the
-# setting, and the guard refuses every platform-admin grant at this site until
+# hub's name from the table goat_hub_site (in no repset, writable only by the
+# installer), which this role writes from goatnet_hub_site (the hub's Spock
+# node name, ADR 1205 D8), never from a replicated row. With goatnet_hub_site
+# unset the role empties it, and the guard refuses every platform-admin grant at this site until
 # the hub is named. Installed after the revocation guard.
+# The same file holds the owner rule (ADR 1205 D6): at a site that does not
+# own an identity (metadata_admin.owner_site; none recorded = the hub), its
+# own writes that change traits, metadata_admin or metadata_public (other than
+# removing a group), or that remove a credential type, are refused naming the
+# owner; a new identity is stamped with the creating site (D5).
 ory_spock_platform_admin_ceiling: true
 ory_spock_platform_admin_ceiling_sql: "{{ role_path }}/../../../postgres/spock/hub-authority/kratos.sql"
 

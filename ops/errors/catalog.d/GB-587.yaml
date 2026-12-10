@@ -1,0 +1,14 @@
+code: GB-587
+tool: goatbuilder
+title: a helper script of the checkout failed
+what: "goatbuilder bundle, and the offline check of a run with --bundle, ask the checkout's own Python scripts what the site needs: ops/scripts/bundle-binaries.py for the downloads, ops/scripts/bundle-packages.py for the packages and their apt sources, ops/scripts/standup-images.py for the images. One of them exited with an error, or printed something that is not the list it prints, so goatbuilder does not know what the bundle must hold and wrote nothing. The message ends with what the script printed."
+causes:
+  - "the Python that runs the scripts lacks a package they import: pyyaml for every one, and jinja2 for bundle-binaries.py (No module named 'yaml' or No module named 'jinja2')"
+  - "the script was changed, or the checkout is partway through an update, and the script fails or prints something else"
+fixes:
+  - "install the packages the scripts import into the Python on PATH: python3 -m pip install pyyaml jinja2, or ansible-core, which brings jinja2 and pyyaml, as the goatlite tutorial installs it"
+  - "run the script it names by hand from the checkout's root to see its whole error, then run the verb again"
+read: docs/design/site-bundle.md
+exit: 2
+matches:
+  - "GB-587: "

@@ -40,7 +40,13 @@ pub fn restore() {
         return;
     }
     let mut out = std::io::stdout();
-    let _ = execute!(out, ResetColor, SetAttribute(Attribute::Reset), Show, LeaveAlternateScreen);
+    let _ = execute!(
+        out,
+        ResetColor,
+        SetAttribute(Attribute::Reset),
+        Show,
+        LeaveAlternateScreen
+    );
     let _ = terminal::disable_raw_mode();
 }
 
@@ -67,7 +73,9 @@ fn input_for(key: KeyEvent) -> Option<Input> {
         return None;
     }
     match key.code {
-        KeyCode::Char(' ') | KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') => Some(Input::Jump),
+        KeyCode::Char(' ') | KeyCode::Up | KeyCode::Char('w') | KeyCode::Char('k') => {
+            Some(Input::Jump)
+        }
         KeyCode::Down | KeyCode::Char('s') | KeyCode::Char('j') => Some(Input::Duck),
         _ => Some(Input::None),
     }
@@ -105,7 +113,11 @@ pub fn play() -> std::io::Result<()> {
     loop {
         // Input: drain what arrived, waiting no longer than the next frame.
         // After a crash, wait longer: nothing moves, so nothing to draw.
-        let wait = if s.alive { next.saturating_duration_since(Instant::now()) } else { Duration::from_millis(500) };
+        let wait = if s.alive {
+            next.saturating_duration_since(Instant::now())
+        } else {
+            Duration::from_millis(500)
+        };
         let mut input = Input::None;
         let mut pressed = false;
         if event::poll(wait)? {
@@ -136,7 +148,9 @@ pub fn play() -> std::io::Result<()> {
 
         if !s.alive {
             // A short grace so the jump that crashed does not restart at once.
-            let ready = crashed_at.map(|t| t.elapsed() > Duration::from_millis(400)).unwrap_or(true);
+            let ready = crashed_at
+                .map(|t| t.elapsed() > Duration::from_millis(400))
+                .unwrap_or(true);
             if ready && pressed {
                 s = s.restart();
                 crashed_at = None;
@@ -163,9 +177,22 @@ pub fn play() -> std::io::Result<()> {
     }
 }
 
-fn draw(out: &mut std::io::Stdout, s: &State, w: u16, h: u16, no_color: bool) -> std::io::Result<()> {
+fn draw(
+    out: &mut std::io::Stdout,
+    s: &State,
+    w: u16,
+    h: u16,
+    no_color: bool,
+) -> std::io::Result<()> {
     if w < MIN_W || h < MIN_H {
-        queue!(out, MoveTo(0, 0), ResetColor, Print(format!("make the window at least {MIN_W}x{MIN_H} (q quits)")))?;
+        queue!(
+            out,
+            MoveTo(0, 0),
+            ResetColor,
+            Print(format!(
+                "make the window at least {MIN_W}x{MIN_H} (q quits)"
+            ))
+        )?;
         return out.flush();
     }
     let fw = w.min(120);
@@ -221,7 +248,10 @@ mod tests {
         assert_eq!(input_for(k(KeyCode::Down)), Some(Input::Duck));
         assert!(is_quit(&k(KeyCode::Char('q'))));
         assert!(is_quit(&k(KeyCode::Esc)));
-        assert!(is_quit(&KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)));
+        assert!(is_quit(&KeyEvent::new(
+            KeyCode::Char('c'),
+            KeyModifiers::CONTROL
+        )));
         assert!(!is_quit(&k(KeyCode::Char(' '))));
     }
 

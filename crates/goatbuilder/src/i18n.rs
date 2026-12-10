@@ -53,8 +53,9 @@ struct Feedback {
     repo: String,
 }
 
-static PROVENANCE: Lazy<Provenance> =
-    Lazy::new(|| toml::from_str(include_str!("../../goat-cli/i18n-provenance.toml")).unwrap_or_default());
+static PROVENANCE: Lazy<Provenance> = Lazy::new(|| {
+    toml::from_str(include_str!("../../goat-cli/i18n-provenance.toml")).unwrap_or_default()
+});
 
 /// The OS locale, with the same guard goat needs: a locale string the
 /// detection crate cannot parse panics inside it; treat that as "no OS
@@ -74,7 +75,10 @@ pub fn preparse_lang() -> Option<String> {
     preparse_lang_from(std::env::args().skip(1), std::env::var("GOAT_LANG").ok())
 }
 
-fn preparse_lang_from<I: Iterator<Item = String>>(mut args: I, env_lang: Option<String>) -> Option<String> {
+fn preparse_lang_from<I: Iterator<Item = String>>(
+    mut args: I,
+    env_lang: Option<String>,
+) -> Option<String> {
     while let Some(a) = args.next() {
         if a == "--" {
             break;
@@ -127,7 +131,8 @@ pub fn prose_args(id: &str, english: String, args: &[(&str, String)]) -> String 
     if is_english() || !LANGUAGE_LOADER.has(id) {
         return english;
     }
-    let map: std::collections::HashMap<&str, String> = args.iter().map(|(k, v)| (*k, v.clone())).collect();
+    let map: std::collections::HashMap<&str, String> =
+        args.iter().map(|(k, v)| (*k, v.clone())).collect();
     LANGUAGE_LOADER.get_args(id, map)
 }
 
@@ -162,14 +167,23 @@ pub fn localize_command(cmd: clap::Command) -> clap::Command {
             cmd = cmd.mut_arg(id.as_str(), |a| a.help(t));
         }
     }
-    let subs: Vec<String> = cmd.get_subcommands().map(|s| s.get_name().to_string()).collect();
+    let subs: Vec<String> = cmd
+        .get_subcommands()
+        .map(|s| s.get_name().to_string())
+        .collect();
     for name in subs {
         let about = tr(&cmd_key(&name));
         let long = tr(&format!("{}-long", cmd_key(&name)));
         if about.is_some() || long.is_some() {
             cmd = cmd.mut_subcommand(name.as_str(), |s| {
-                let s = match about { Some(a) => s.about(a), None => s };
-                match long { Some(l) => s.long_about(l), None => s }
+                let s = match about {
+                    Some(a) => s.about(a),
+                    None => s,
+                };
+                match long {
+                    Some(l) => s.long_about(l),
+                    None => s,
+                }
             });
         }
     }
@@ -184,11 +198,19 @@ pub fn warn_if_machine_translated() {
     }
     let active = LANGUAGE_LOADER.current_language();
     let lang = active.language.as_str().to_string();
-    if PROVENANCE.review.get(&lang).map(String::as_str).unwrap_or("machine") == "native-reviewed" {
+    if PROVENANCE
+        .review
+        .get(&lang)
+        .map(String::as_str)
+        .unwrap_or("machine")
+        == "native-reviewed"
+    {
         return;
     }
-    let email = std::env::var("GOAT_I18N_FEEDBACK_EMAIL").unwrap_or_else(|_| PROVENANCE.feedback.email.clone());
-    let repo = std::env::var("GOAT_I18N_FEEDBACK_REPO").unwrap_or_else(|_| PROVENANCE.feedback.repo.clone());
+    let email = std::env::var("GOAT_I18N_FEEDBACK_EMAIL")
+        .unwrap_or_else(|_| PROVENANCE.feedback.email.clone());
+    let repo = std::env::var("GOAT_I18N_FEEDBACK_REPO")
+        .unwrap_or_else(|_| PROVENANCE.feedback.repo.clone());
     let channels = match (email.is_empty(), repo.is_empty()) {
         (false, false) => format!("{email} or the partner repo ({repo})"),
         (false, true) => email,
@@ -221,7 +243,10 @@ mod tests {
     /// Every help string English shows, as (catalog id, text).
     fn english_help() -> Vec<(String, String)> {
         let cmd = crate::Cli::command();
-        let mut v = vec![("help-about".to_string(), cmd.get_about().map(|s| s.to_string()).unwrap_or_default())];
+        let mut v = vec![(
+            "help-about".to_string(),
+            cmd.get_about().map(|s| s.to_string()).unwrap_or_default(),
+        )];
         for a in cmd.get_arguments().filter(|a| a.is_global_set()) {
             if let Some(h) = a.get_help() {
                 v.push((flag_key(a.get_id().as_str()), h.to_string()));
@@ -292,8 +317,19 @@ mod tests {
         for (id, text) in &help {
             assert!(en.has(id), "{id} is missing from i18n/en/goatbuilder.ftl — regenerate it (see this test's doc)");
             let got = en.get(id);
-            let norm = |s: &str| s.lines().map(str::trim_end).collect::<Vec<_>>().join("\n").trim().to_string();
-            assert_eq!(norm(&got), norm(text), "{id}: the English catalog drifted from the doc comment — regenerate it");
+            let norm = |s: &str| {
+                s.lines()
+                    .map(str::trim_end)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+                    .trim()
+                    .to_string()
+            };
+            assert_eq!(
+                norm(&got),
+                norm(text),
+                "{id}: the English catalog drifted from the doc comment — regenerate it"
+            );
         }
         for (id, _) in crate::tutor::CHROME {
             assert!(en.has(id), "{id} is missing from i18n/en/goatbuilder.ftl — regenerate it (see this test's doc)");
@@ -315,23 +351,50 @@ mod tests {
                 if !l.has(id) {
                     continue; // English fallback at runtime; the currency gate reports it
                 }
-                let names: Vec<String> = var.captures_iter(english).map(|c| c[1].to_string()).collect();
-                let args: std::collections::HashMap<&str, String> = names.iter().map(|n| (n.as_str(), format!("Z{n}Z"))).collect();
+                let names: Vec<String> = var
+                    .captures_iter(english)
+                    .map(|c| c[1].to_string())
+                    .collect();
+                let args: std::collections::HashMap<&str, String> = names
+                    .iter()
+                    .map(|n| (n.as_str(), format!("Z{n}Z")))
+                    .collect();
                 let got = l.get_args(id, args);
-                assert!(!got.trim().is_empty() && got != *id, "{tag}/{id}: empty or raw id");
+                assert!(
+                    !got.trim().is_empty() && got != *id,
+                    "{tag}/{id}: empty or raw id"
+                );
                 for n in &names {
-                    assert!(got.contains(&format!("Z{n}Z")), "{tag}/{id}: the variable `{n}` was dropped: {got}");
+                    assert!(
+                        got.contains(&format!("Z{n}Z")),
+                        "{tag}/{id}: the variable `{n}` was dropped: {got}"
+                    );
                 }
-                assert!(!got.contains("{ $"), "{tag}/{id}: an unrendered variable: {got}");
+                assert!(
+                    !got.contains("{ $"),
+                    "{tag}/{id}: an unrendered variable: {got}"
+                );
             }
         }
         let en = loader_for("en");
         fn args<'a>(v: &[(&'a str, &str)]) -> std::collections::HashMap<&'a str, String> {
             v.iter().map(|(k, s)| (*k, s.to_string())).collect()
         }
-        assert_eq!(en.get_args("tutor-heading", args(&[("n", "1"), ("total", "11"), ("title", "T")])), format!("Lesson {} of {} · {}", 1, 11, "T"));
-        assert_eq!(en.get_args("tutor-type", args(&[("met", "0"), ("total", "2")])), format!("Do these steps in your terminal ({} of {} done):", 0, 2));
-        assert_eq!(en.get_args("tutor-lesson-done", args(&[("n", "3"), ("title", "T")])), format!("Lesson {} done: {}.", 3, "T"));
+        assert_eq!(
+            en.get_args(
+                "tutor-heading",
+                args(&[("n", "1"), ("total", "11"), ("title", "T")])
+            ),
+            format!("Lesson {} of {} · {}", 1, 11, "T")
+        );
+        assert_eq!(
+            en.get_args("tutor-type", args(&[("met", "0"), ("total", "2")])),
+            format!("Do these steps in your terminal ({} of {} done):", 0, 2)
+        );
+        assert_eq!(
+            en.get_args("tutor-lesson-done", args(&[("n", "3"), ("title", "T")])),
+            format!("Lesson {} done: {}.", 3, "T")
+        );
     }
 
     /// Every locale renders every help id with no panic and no raw id, and
@@ -349,17 +412,37 @@ mod tests {
                 // English may have moved on from a locale's translation, so its
                 // tokens are not compared here; translate-ftl.py refuses a
                 // translation that loses one when it writes it.
-                assert!(!got.trim().is_empty() && got != id, "{tag}/{id}: empty or raw id");
+                assert!(
+                    !got.trim().is_empty() && got != id,
+                    "{tag}/{id}: empty or raw id"
+                );
             }
         }
     }
 
     #[test]
     fn preparse_matches_goats_rules() {
-        let a = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>().into_iter();
-        assert_eq!(preparse_lang_from(a(&["deploy", "--lang", "fr"]), Some("de".into())).as_deref(), Some("fr"));
-        assert_eq!(preparse_lang_from(a(&["--lang=uk"]), None).as_deref(), Some("uk"));
-        assert_eq!(preparse_lang_from(a(&["--", "--lang", "fr"]), Some("de".into())).as_deref(), Some("de"));
-        assert_eq!(preparse_lang_from(a(&["doctor"]), Some(String::new())), None);
+        let a = |v: &[&str]| {
+            v.iter()
+                .map(|s| s.to_string())
+                .collect::<Vec<_>>()
+                .into_iter()
+        };
+        assert_eq!(
+            preparse_lang_from(a(&["deploy", "--lang", "fr"]), Some("de".into())).as_deref(),
+            Some("fr")
+        );
+        assert_eq!(
+            preparse_lang_from(a(&["--lang=uk"]), None).as_deref(),
+            Some("uk")
+        );
+        assert_eq!(
+            preparse_lang_from(a(&["--", "--lang", "fr"]), Some("de".into())).as_deref(),
+            Some("de")
+        );
+        assert_eq!(
+            preparse_lang_from(a(&["doctor"]), Some(String::new())),
+            None
+        );
     }
 }

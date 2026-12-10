@@ -739,6 +739,66 @@ class A4ExitCodesFrozenFrom10(unittest.TestCase):
         self.assertRegex(v, r"^\d+\.\d+\.\d+")
 
 
+class A4MachineDependent(unittest.TestCase):
+    """A document whose rows depend on the machine that runs it (`doctor`: this
+    machine's tools, credentials and network) is kept with `machine_dependent:`
+    and its reason. Its exit code is not compared, and in each list only the
+    fields every entry of the release's document carried are held, so a row that
+    passes here and fails there (and so lacks or gains `fix`) is no break. The
+    envelope and its version are held as for any document (README, "A document
+    that depends on the machine")."""
+
+    BASE = {
+        "schema": "goatbuilder.output/v1",
+        "verb": "doctor",
+        "ok": False,
+        "exit": 1,
+        "checks": [
+            {"name": "tool:git", "ok": True, "detail": "the source of record"},
+            {"name": "tool:crane", "ok": False, "detail": "crane is not on PATH", "fix": "install crane"},
+        ],
+    }
+
+    def test_an_entry_without_a_field_only_some_release_entries_had_passes(self):
+        new = copy.deepcopy(self.BASE)
+        new["checks"] = [{"name": "tool:crane", "ok": True, "detail": "the digest resolver"}]
+        new["ok"], new["exit"] = True, 0
+        self.assertEqual(compat.document_problems(self.BASE, new, machine_dependent=True), [])
+        self.assertTrue(compat.document_problems(self.BASE, new), "an ordinary kept document holds every field it carried")
+
+    def test_a_field_every_release_entry_had_is_still_held(self):
+        new = copy.deepcopy(self.BASE)
+        for c in new["checks"]:
+            del c["detail"]
+        p = compat.document_problems(self.BASE, new, machine_dependent=True)
+        self.assertEqual(p, ["checks[].detail: the field is gone"])
+
+    def test_the_envelope_and_its_version_are_held(self):
+        new = copy.deepcopy(self.BASE)
+        del new["checks"]
+        self.assertEqual(compat.document_problems(self.BASE, new, machine_dependent=True), ["checks: the field is gone"])
+        new = copy.deepcopy(self.BASE)
+        new["schema"] = "goatbuilder.output/v2"
+        self.assertTrue(compat.document_problems(self.BASE, new, machine_dependent=True))
+        new = copy.deepcopy(self.BASE)
+        new["checks"] = []
+        self.assertTrue(compat.document_problems(self.BASE, new, machine_dependent=True), "a list with entries must keep entries")
+
+    def test_its_exit_is_not_compared(self):
+        self.assertFalse(compat.exit_compared({"name": "doctor", "machine_dependent": "this machine's tools"}))
+        self.assertTrue(compat.exit_compared({"name": "status-dev"}))
+
+    def test_the_reason_must_be_words(self):
+        for reason in (" ", True, ["x"], 1):
+            self.assertTrue(compat.machine_dependent_problems({"name": "d", "machine_dependent": reason}), reason)
+        self.assertEqual(compat.machine_dependent_problems({"name": "d", "machine_dependent": "its rows are this machine's tools"}), [])
+        self.assertEqual(compat.machine_dependent_problems({"name": "d"}), [])
+
+    def test_every_kept_machine_dependent_document_names_its_reason(self):
+        for d in compat.Baseline(HERE).documents():
+            self.assertEqual(compat.machine_dependent_problems(d), [], d)
+
+
 class A4EveryVerbIsKept(unittest.TestCase):
     """Every verb of the last release has a kept -o json document, or says why not.
 
@@ -764,6 +824,14 @@ class A4EveryVerbIsKept(unittest.TestCase):
         kept = {compat.invocation_verb(d["args"], self.verbs()) for d in compat.Baseline(HERE).documents()}
         for v in ("deploy", "rollback", "plan", "standup", "teardown"):
             self.assertIn(v, kept)
+
+    def test_doctor_is_kept_as_machine_dependent(self):
+        """doctor's document is held as machine-dependent: its rows are this
+        machine's, so only the fields every row carries are held."""
+        docs = compat.Baseline(HERE).documents()
+        by = {compat.invocation_verb(d["args"], self.verbs()): d for d in docs}
+        self.assertIn("doctor", by)
+        self.assertTrue(by["doctor"].get("machine_dependent"))
 
     def test_an_invocation_on_a_scratch_copy_names_only_kept_fixtures(self):
         for d in compat.Baseline(HERE).documents():
@@ -923,6 +991,78 @@ class RefreshRecordsOnlyThePublishedBinary(unittest.TestCase):
         compat.refresh(REPO, self.root, "goatbuilder/v0.5.1", self.bin, sums=self.sums("f" * 64))
         with open(os.path.join(REPO, compat.PINS), "rb") as f:
             self.assertEqual(f.read(), before)
+
+
+class RefreshRecordsAtTheTag(unittest.TestCase):
+    """`refresh` runs the released binary in a tree at the tag, not in the checkout
+    it is run from: main ahead of the tag holds files the release never read."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix="compat-tag-", dir=os.environ.get("TMPDIR"))
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(self.repo)
+
+        def git(*a):
+            return subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org",
+                                   "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *a],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        self.git = git
+        git("init", "-q")
+        self.write("what.txt", "at the tag\n")
+        git("add", "what.txt")
+        git("commit", "-q", "-m", "release")
+        git("tag", "goatbuilder/v0.5.1")
+        self.tagged = git("rev-parse", "HEAD")
+        self.write("what.txt", "after the tag\n")
+        git("commit", "-q", "-am", "later")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, name, text):
+        with open(os.path.join(self.repo, name), "w") as f:
+            f.write(text)
+
+    def test_the_release_tree_holds_the_tag_s_files_and_is_removed_after(self):
+        with compat.release_tree(self.repo, self.tagged) as tree:
+            with open(os.path.join(tree, "what.txt")) as f:
+                self.assertEqual(f.read(), "at the tag\n")
+            self.assertEqual(compat._git(tree, "rev-parse", "HEAD").strip(), self.tagged)
+        self.assertFalse(os.path.exists(tree))
+        self.assertNotIn(tree, self.git("worktree", "list"))
+
+    def test_refresh_runs_the_release_in_the_tag_s_tree(self):
+        seen = {}
+
+        def record(repo, root, tag, binary, b):
+            with open(os.path.join(repo, "what.txt")) as f:
+                seen["what"] = f.read()
+
+        root = os.path.join(self.tmp, "compat")
+        os.makedirs(root)
+        with open(os.path.join(root, "baseline.yaml"), "w") as f:
+            f.write("release: goatbuilder/v0.5.0\n")
+        os.makedirs(os.path.join(root, "documents"))
+        with open(os.path.join(root, "documents", "manifest.yaml"), "w") as f:
+            f.write("documents: []\nnot_kept: []\n")
+        binary = os.path.join(self.tmp, "goatbuilder-linux-amd64")
+        with open(binary, "w") as f:
+            f.write("#!/bin/sh\necho 'goatbuilder 0.5.1'\n")
+        os.chmod(binary, 0o700)
+        sums = os.path.join(self.tmp, "SHA256SUMS")
+        with open(sums, "w") as f:
+            f.write(f"{compat._sha256(binary)}  goatbuilder-linux-amd64\n")
+        saved = compat._refresh_last_release
+        compat._refresh_last_release = record
+        try:
+            rc = compat.refresh(self.repo, root, "goatbuilder/v0.5.1", binary, sums=sums)
+        finally:
+            compat._refresh_last_release = saved
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen["what"], "at the tag\n")
 
 
 class OnePinList(unittest.TestCase):

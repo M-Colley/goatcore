@@ -16,9 +16,11 @@
 # Inputs: postgres_superuser_password (-e, as every other playbook that touches
 # postgres-a takes it), id_admin_console_db_password (role default, env).
 #
-# Not replicated: neither database may appear in spock_mesh_databases, and
-# neither may carry the spock extension. Both are asserted below, so a later
-# group_vars edit that names one of them fails here rather than wiring a repset.
+# Not replicated: neither of the stores' own databases may appear in
+# spock_mesh_databases, and neither may carry the spock extension. Both are
+# asserted below, so a later group_vars edit that names one of them fails here
+# rather than wiring a repset. The shared database (goat_admin) may carry it
+# when spock_mesh_databases names it (admin_stores_replicated).
 
 - name: id-admin-console-store | postgres — inputs present
   ansible.builtin.assert:
@@ -65,6 +67,12 @@
         content: "PGPASSWORD={{ postgres_superuser_password }}\n"
         mode: "0600"
       no_log: true
+
+    - name: id-admin-console-store | postgres — the server takes the session options its queries start with
+      ansible.builtin.include_tasks: "../../../tasks/postgres-session-options-floor.yml"
+      vars:
+        pgso_server: "{{ id_admin_console_db_container }}"
+        pgso_psql: [docker, exec, --env-file, "{{ idac_pg_env.path }}", "{{ id_admin_console_db_container }}", psql, -X, -U, postgres, -d, postgres]
 
     - name: id-admin-console-store | postgres — create the login role if missing
       ansible.builtin.command:
@@ -136,6 +144,7 @@
         - "{{ id_admin_console_org_db_name }}"
       register: idac_pg_owner
       changed_when: false
+      when: not (admin_stores_shared_database | default(false) | bool)
 
     # A new host's init script (01-databases.sql) creates both databases owned by
     # postgres, before this role exists; ownership moves here. The console runs
@@ -160,33 +169,49 @@
             {{ ('CREATE DATABASE ' ~ item.item ~ ' OWNER ' ~ id_admin_console_db_user)
                if (item.stdout | trim | length == 0)
                else ('ALTER DATABASE ' ~ item.item ~ ' OWNER TO ' ~ id_admin_console_db_user) }}
-      loop: "{{ idac_pg_owner.results }}"
+      loop: "{{ [] if (admin_stores_shared_database | default(false) | bool) else idac_pg_owner.results }}"
       loop_control:
         label: "{{ item.item }} (owner now: {{ item.stdout | trim or 'absent' }})"
       when: item.stdout | trim != id_admin_console_db_user
       changed_when: true
 
+    # The console login owns both databases, so the query starts with
+    # search_path pg_catalog, pg_temp: names resolve only from pg_catalog,
+    # whatever path the database sets.
     - name: id-admin-console-store | postgres — neither database carries the spock extension
       ansible.builtin.command:
         argv:
           - docker
           - exec
+          - -e
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
           - --env-file
           - "{{ idac_pg_env.path }}"
           - "{{ id_admin_console_db_container }}"
           - psql
+          - -X
           - -U
           - postgres
           - -d
           - "{{ item }}"
           - -tAc
           - "SELECT count(*) FROM pg_extension WHERE extname = 'spock'"
-      loop:
-        - "{{ id_admin_console_onboard_db_name }}"
-        - "{{ id_admin_console_org_db_name }}"
+      loop: "{{ [id_admin_console_onboard_db_database | default(id_admin_console_onboard_db_name), id_admin_console_org_db_database | default(id_admin_console_org_db_name)] | unique }}"
       register: idac_pg_spock
       changed_when: false
-      failed_when: idac_pg_spock.rc != 0 or (idac_pg_spock.stdout | trim) != '0'
+      failed_when: idac_pg_spock.rc != 0
+
+    - name: id-admin-console-store | postgres — refuse the spock extension where nothing replicates the database (GB-538)
+      ansible.builtin.assert:
+        that: (item.stdout | trim) == '0' or (admin_stores_replicated | bool)
+        fail_msg: >-
+          GB-538: {{ item.item }} carries the spock extension and spock_mesh_databases does not
+          name it; the console's stores replicate only in the shared database
+          ({{ admin_stores_database }}, admin_stores_shared_database true) that it names.
+        quiet: true
+      loop: "{{ idac_pg_spock.results }}"
+      loop_control:
+        label: "{{ item.item }}"
   always:
     - name: id-admin-console-store | postgres — remove the postgres env file
       ansible.builtin.file:
@@ -203,7 +228,7 @@
     cmd: |
       set -eu
       HBA=$(docker exec {{ id_admin_console_db_container }} psql -U postgres -tAc 'SHOW hba_file')
-      DBS='{{ id_admin_console_onboard_db_name }},{{ id_admin_console_org_db_name }}'
+      DBS='{{ [id_admin_console_onboard_db_database | default(id_admin_console_onboard_db_name), id_admin_console_org_db_database | default(id_admin_console_org_db_name)] | unique | join(',') }}'
       ROLE='{{ id_admin_console_db_user }}'
       RULE="host $DBS $ROLE 0.0.0.0/0 scram-sha-256"
       if ! docker exec {{ id_admin_console_db_container }} grep -qE "^host[[:space:]]+$DBS[[:space:]]+$ROLE[[:space:]]" "$HBA"; then

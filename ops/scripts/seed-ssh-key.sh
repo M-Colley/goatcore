@@ -42,9 +42,11 @@ target="$1"
 pass_var="$2"
 pass="${!pass_var:-}"
 
+# An empty variable: nothing to seed with. Refused before anything reaches the host,
+# with its code (GB-535), so a drill log names it.
 if [[ -z "$pass" ]]; then
-  echo "error: env var '$pass_var' is empty or unset." >&2
-  echo "  set it in .envrc.local and run 'direnv allow' before re-running." >&2
+  echo "GB-535: env var '$pass_var' is empty or unset: nothing was sent to $target." >&2
+  echo "  set it in .envrc.local and run 'direnv allow' before re-running, or give the machine key login and NOPASSWD sudo first." >&2
   exit 65
 fi
 

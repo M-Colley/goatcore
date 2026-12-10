@@ -25,7 +25,9 @@ What it will NOT do:
     by, exactly as the live path does: `email` means this console sent it,
     `eml` means it produced a message file for someone else to send.
 
-Runs on the mgmt host, where both files live. Dry-run by default.
+Runs on the mgmt host, where both files live, of the goatnet's hub only:
+anywhere else it refuses with GB-566 before it opens the store (inventory S1,
+class 5). Dry-run by default.
 
     sudo ops/scripts/backfill-invite-recipients.py                 # plan
     sudo ops/scripts/backfill-invite-recipients.py --apply         # write
@@ -36,10 +38,14 @@ different goatnet layout with --db / --audit.
 
 import argparse
 import json
+import os
 import re
 import sqlite3
 import sys
 from datetime import datetime, timezone
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "identity"))
+from ory_hub import refuse_unless_hub  # noqa: E402
 
 DEFAULT_DB = "/var/lib/goat-id-console/onboard.db"
 DEFAULT_AUDIT = "/var/lib/goat-id-console/audit.jsonl"
@@ -127,6 +133,14 @@ def main():
     ap.add_argument("--audit", default=DEFAULT_AUDIT, help=f"audit trail (default {DEFAULT_AUDIT})")
     ap.add_argument("--apply", action="store_true", help="write the rows (default: plan only)")
     args = ap.parse_args()
+
+    # Inventory S1, class 5: the backfill writes for the whole goatnet, so it
+    # runs at the hub only, as this site's own record says (ory-site-is-hub.sh
+    # reads it), and stops anywhere else before it opens the store.
+    if refuse_unless_hub("backfill-invite-recipients") is not None:
+        print("backfill-invite-recipients refuses (GB-566): this site is not the goatnet's hub, or its hub "
+              "record cannot be read (the line above says which); run it on the hub's mgmt host", file=sys.stderr)
+        return 2
 
     try:
         sends, malformed, undated, earliest = read_audit(args.audit)

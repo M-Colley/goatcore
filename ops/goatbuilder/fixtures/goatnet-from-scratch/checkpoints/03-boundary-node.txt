@@ -50,7 +50,7 @@ What each phase runs:
     cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' peering-edge.yml
 
 12  Deploy the edge router, and the republisher on our core
-    cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' peering-zenoh-edge.yml && cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_core' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' peering-republisher.yml
+    cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' -e goat_peering_restart_together=true peering-zenoh-edge.yml && cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge:hello-ally_core' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' -e goat_peering_restart_together=true peering-republisher.yml
 
 13  Trust the other party's identity service
     cd './ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini --limit 'hello-ally_edge' -e fed_edge_group='hello-ally_edge' -e fed_work='/tmp/goat-peering-rehearsal' -e fed_counterparty='/tmp/goat-peering-rehearsal/theirs.canonical.json' peering-spire.yml
@@ -82,8 +82,9 @@ At phase 10, goatbuilder runs this for you:
   goatbuilder federate test hello-ally
 
   deploy asks you to approve the plan, then what our core admits, and runs
-  phases 10 to 13. Without a terminal, pass what you approved: --approve-plan
-  <plan hash> --approve-admission <digest>.
+  phases 10 to 13. Without a terminal, add --yes and pass the plan hash with
+  --approve-plan: deploy shows what our core admits and its digest, and stops
+  (GB-630); run it again with --approve-admission <digest>.
   By hand instead, the fallback: review what apply rendered, admit the edge on
   our core yourself (goatbuilder explain federate 10 lists the steps), then
   carry on with --from 11.
@@ -93,6 +94,7 @@ Phase 1 checks these before anything changes:
   edge-ports      the tunnel and edge router ports are free on the edge
   core-ports      the republisher metrics port is free on the core
   clock           edge and core clocks are synchronized, within the budget
+  spire-bundle    our SPIRE server publishes its bundle endpoint for phase 13
   slot-anchors    the committed slot list equals the registry
   core-router     the core router container is found
   ingress-stores  the core's receive stores match what the edge grants
@@ -109,6 +111,11 @@ What it reads, and where each value comes from:
       <peering>_edge
   core_group=hello-ally_core derived from the peering hello-ally by
       <peering>_core (the core the republisher play is limited to)
+  republisher_limit=hello-ally_edge:hello-ally_core derived from edge_group and
+      core_group (above) by <edge_group>:<core_group> (phase 12's republisher
+      run, whose last play restarts the edge and the republisher together)
+  goat_peering_restart_together=true default: phase 12's two plays owe their
+      restarts; the republisher run's last play restarts both in one task
   as=zagros argument --as
   counterparty=/tmp/goat-peering-rehearsal/theirs.canonical.json derived from
       the working directory /tmp/goat-peering-rehearsal by
@@ -161,6 +168,18 @@ What it reads, and where each value comes from:
   FED_CA_CERT not set: ops/ansible/enrollment/ca/alpha/root-cert.pem
   FED_CA_KEY not set: group_vars/hello-ally_edge: goat_federation_ca_key
   FED_CA_KEY_AGE not set: <deploy.state_dir>/alpha-ca/ca.key.age
+  FED_CA_ROTATION_RECORD (held back, not shown) derived from
+      <deploy.state_dir>/alpha-ca/<partner>-ca-rotation.json by the rule named
+      there (federate/preflight.rs) (not a file: FED_CA_ROTATION_RECORD is to
+      name a file, and its value is held back in case it is the secret itself)
+  FED_NEXT_CA_FINGERPRINT not set: the CA rotation record, while our CA's
+      rotation is announced or switched
+  FED_NEXT_CA_CERT not set: beside the CA rotation record, while our CA's
+      rotation is announced or switched
+  FED_CA_SIGNING not set: the CA rotation record, once our CA's rotation is
+      switched
+  FED_DISTRUSTED_PARTNER_CAS not set: the CA rotation record: the partner CAs
+      this peering distrusted
   FED_AGE_IDENTITY not set: ~/.config/age/keys.txt (the portal role's identity)
   FED_CA_KEY_FROM_AGE not set: group_vars/hello-ally_edge:
       goat_federation_ca_key_from_age (true opts phase 8 in to opening the

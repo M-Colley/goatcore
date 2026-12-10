@@ -18,12 +18,19 @@
 #   - Final stage is ubuntu:26.04 (glibc) rather than alpine (musl),
 #     because CGO=1 produces a glibc-linked binary.
 #
-# See docs/design/ha-multi-site.md §5.8.1 for the skip-migrations patch context.
+# See ops/netbird/README.md for the patches and ADR 0301 for skip-migrations.
+#
+# Targets. The final stage, `runtime`, is the fleet image netbird-mgmt.yml
+# publishes as netbird-mgmt. `fips` is the same patched tree built on the Go
+# Cryptographic Module, FIPS 140-3 validated (CMVP certificate 5247, module
+# v1.0.0-c2097c7c), published as netbird-mgmt-fips by
+# netbird-mgmt-fips-image.yml (row 8 of docs/design/validated-encryption-every-hop.md,
+# ADR 1302). Its probe is tests/fips-probe.sh.
 
-ARG NETBIRD_REF=0358be23136da50e829ba99a83e54ef555071a7f  # upstream v0.71.4
+ARG NETBIRD_REF=1cbd780bbed539a0e8bd2f62b201110f9f81ba8c  # upstream v0.85.0
 
 # --- Stage 1: build the patched binary natively ---
-FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS builder
+FROM golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0 AS source
 ARG NETBIRD_REF
 
 RUN apt-get update \
@@ -38,19 +45,11 @@ RUN git init -q . \
     && git checkout -q FETCH_HEAD
 
 COPY patches/ /build/patches/
-# The last two patches (goat ADR 1081 L1) are CLIENT-scoped — they change the
-# NetBird agent's signal retry/breaker behavior, not the management server, so
-# `go build ./management` below does not compile them. They are applied here
-# anyway so the whole patch set stays verified-appliable against the pinned
-# NETBIRD_REF in one place (this build is the only apply-point in-repo); the
-# client build path consumes the same patch files. Both apply cleanly after
-# the management patches (disjoint files).
+# Management-server patches only (ops/netbird/README.md). The ADR 1081 client
+# patches live in ops/netbird/client-patches/ and are not applied here: this
+# build compiles ./management, which contains no client code.
 RUN git apply --verbose /build/patches/skip-migrations.patch \
     && git apply --verbose /build/patches/auto-peer-name.patch \
-    && git apply --verbose /build/patches/peer-id-bound-relay-tokens.patch \
-    && git apply --verbose /build/patches/setupkey-user-id-stamp.patch \
-    && git apply --verbose /build/patches/client-signal-backoff-jitter.patch \
-    && git apply --verbose /build/patches/client-offer-circuit-breaker.patch \
     && git apply --verbose /build/patches/service-user-token-bootstrap.patch
 
 # Resolve module dependencies (including the netbirdio/dex replace
@@ -58,6 +57,7 @@ RUN git apply --verbose /build/patches/skip-migrations.patch \
 # same.
 RUN go mod download
 
+FROM source AS builder
 # The service-user command's own tests (goat ADR 1274), on this patched tree:
 # an image whose bootstrap command breaks its rules is never built.
 RUN CGO_ENABLED=1 go test -count=1 -run '^TestServiceUser' ./management/cmd/
@@ -66,8 +66,29 @@ RUN CGO_ENABLED=1 go test -count=1 -run '^TestServiceUser' ./management/cmd/
 RUN CGO_ENABLED=1 GOOS=linux \
     go build -trimpath -ldflags "-s -w" -o /build/netbird-mgmt ./management
 
+# --- Stage 1b: the same tree on the Go Cryptographic Module ------------------
+# GOFIPS140 links the frozen, validated module snapshot that ships with the Go
+# toolchain (lib/fips140/), not the toolchain's own crypto tree; cgo is
+# unchanged (the dex fork's SQLite bindings; the module is pure Go). The
+# snapshot is checked against the one the CMVP certificate covers, and the
+# binary against the build setting.
+FROM source AS builder-fips
+ENV GOFIPS140=v1.0.0-c2097c7c \
+    GOTOOLCHAIN=local
+RUN test "$(cat "$(go env GOROOT)/lib/fips140/certified.txt")" = "v1.0.0-c2097c7c"
+# Key exchange (ADR 1305 decision 5, step 1): management sets no group list on
+# the TLS listener it serves from HttpConfig.CertFile and CertKey
+# (loadTLSConfig, management/internals/server/boot.go, used for gRPC and HTTP),
+# so under fips140 Go 1.26 accepts SecP256r1MLKEM768 beside the groups it
+# accepted before, X25519MLKEM768 among them, with no patch. X25519MLKEM768
+# stays until step 3 drops it; tests/fips-probe.sh checks each group.
+RUN CGO_ENABLED=1 go test -count=1 -run '^TestServiceUser' ./management/cmd/
+RUN CGO_ENABLED=1 GOOS=linux \
+    go build -trimpath -ldflags "-s -w" -o /build/netbird-mgmt ./management \
+ && go version -m /build/netbird-mgmt | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c'
+
 # --- Stage 2: minimal runtime (matches upstream management/Dockerfile) ---
-FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c
+FROM ubuntu:26.04@sha256:6a06111c3b0a8600feadb270aec771dc239bf407b25625f93f44ab00e11f4d3c AS runtime-base
 # Same-release security fixes; preserve the application and its module graph.
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
@@ -82,8 +103,27 @@ RUN apt-get update \
 # netbird_mgmt_trust_certs at /etc/netbird/trust and adds it to SSL_CERT_DIR.
 RUN update-ca-certificates
 
-COPY --from=builder /build/netbird-mgmt /usr/local/bin/netbird-mgmt
 COPY --chmod=0755 entrypoint.sh /usr/local/bin/entrypoint.sh
 
 ENTRYPOINT ["/usr/local/bin/entrypoint.sh"]
 CMD ["management", "--log-file", "console"]
+
+# --- Target fips: netbird-mgmt-fips ------------------------------------------
+# GODEBUG=fips140=on runs the module in approved mode: TLS negotiates only
+# approved versions, suites and key exchanges (tests/fips-probe.sh proves it).
+# Management cannot run under `only`: github.com/rs/xid v1.3.0 hashes the
+# machine ID with MD5 when the package loads (id.go:126, request IDs), and
+# `only` stops the process there. Under `on` two more uses stay outside
+# approved mode: store fields are sealed with AES-GCM under a nonce the caller
+# draws (util/crypt/crypt.go), and messages to peers are sealed with NaCl box
+# from golang.org/x/crypto (encryption/encryption.go), keyed by the peers'
+# WireGuard keys inside the TLS hop. The design document's section 5 records this.
+FROM runtime-base AS fips
+LABEL io.goat.fips140.module="Go Cryptographic Module v1.0.0-c2097c7c" \
+      io.goat.fips140.cmvp="5247"
+ENV GODEBUG=fips140=on
+COPY --from=builder-fips /build/netbird-mgmt /usr/local/bin/netbird-mgmt
+
+# --- Final stage: netbird-mgmt, the fleet image (the default target) ---------
+FROM runtime-base AS runtime
+COPY --from=builder /build/netbird-mgmt /usr/local/bin/netbird-mgmt

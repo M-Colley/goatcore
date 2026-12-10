@@ -16,12 +16,22 @@ service on this node, and serves:
   GET /healthz               ok
 
 Bind it to the node's mesh address only; it never binds 0.0.0.0 unless told to.
+
+With --tls-credentials it serves TLS 1.3 only, from the certificate, key and client CA that systemd
+hands it as credentials (monitor.crt, monitor.key, monitor-ca.crt), and refuses a client without a
+certificate from that CA. With --require-fips it starts only when the OpenSSL in this process has
+its FIPS provider available and fips=yes as the default property, and prints FIPS_MARKER
+(docs/design/validated-encryption-every-hop.md, row 2).
 Python standard library only.
 """
 import argparse
+import ctypes
+import ctypes.util
 import glob
 import json
 import os
+import ssl
+import sys
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -248,12 +258,87 @@ def load(status_dir):
     return out
 
 
+FIPS_MARKER = "goat FIPS: OpenSSL FIPS provider active"
+CREDENTIALS = ("monitor.crt", "monitor.key", "monitor-ca.crt")
+
+
+def _libcrypto():
+    """The libcrypto this process's ssl module loaded, not merely one on the library path."""
+    try:
+        with open("/proc/self/maps") as f:
+            for line in f:
+                path = line.split()[-1]
+                if "/libcrypto.so" in path:
+                    return ctypes.CDLL(path)
+    except OSError:
+        pass
+    name = ctypes.util.find_library("crypto")
+    return ctypes.CDLL(name) if name else None
+
+
+def fips_state():
+    """(fips provider available, fips=yes is the default property) for the OpenSSL in this process."""
+    lib = _libcrypto()
+    if lib is None:
+        return False, False
+    try:
+        lib.OSSL_PROVIDER_available.argtypes = [ctypes.c_void_p, ctypes.c_char_p]
+        lib.EVP_default_properties_is_fips_enabled.argtypes = [ctypes.c_void_p]
+        return (lib.OSSL_PROVIDER_available(None, b"fips") == 1,
+                lib.EVP_default_properties_is_fips_enabled(None) == 1)
+    except AttributeError:  # an OpenSSL older than 3.0 has no providers
+        return False, False
+
+
+def tls_context(cred_dir):
+    """TLS 1.3 only; a client certificate from monitor-ca.crt is required."""
+    crt, key, ca = (os.path.join(cred_dir, n) for n in CREDENTIALS)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    ctx.minimum_version = ssl.TLSVersion.TLSv1_3
+    ctx.load_cert_chain(crt, key)
+    ctx.verify_mode = ssl.CERT_REQUIRED
+    ctx.load_verify_locations(ca)
+    return ctx
+
+
+class TLSServer(ThreadingHTTPServer):
+    """The handshake runs in the request's own thread, so a slow client never holds up accept()."""
+    ctx = None
+
+    def finish_request(self, request, client_address):
+        request.settimeout(10)
+        try:
+            request = self.ctx.wrap_socket(request, server_side=True)
+        except (ssl.SSLError, OSError) as e:
+            print(f"bn-monitor: TLS handshake refused from {client_address[0]}: {e}", file=sys.stderr, flush=True)
+            return
+        super().finish_request(request, client_address)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--bind", required=True, help="mesh address to bind")
     ap.add_argument("--port", type=int, default=8740)
     ap.add_argument("--status-dir", default="/run/simple-bn")
+    ap.add_argument("--tls-credentials", action="store_true",
+                    help="serve TLS 1.3 from monitor.crt, monitor.key and monitor-ca.crt in $CREDENTIALS_DIRECTORY, "
+                         "client certificate required")
+    ap.add_argument("--require-fips", action="store_true",
+                    help="refuse to start unless OpenSSL's FIPS provider is available and fips=yes is the default property")
     a = ap.parse_args()
+
+    if a.require_fips:
+        available, default_fips = fips_state()
+        if not (available and default_fips):
+            sys.exit(f"bn-monitor: --require-fips: FIPS provider available={available}, default fips=yes={default_fips}; "
+                     f"{ssl.OPENSSL_VERSION}; not starting")
+        print(f"{FIPS_MARKER} ({ssl.OPENSSL_VERSION})", file=sys.stderr, flush=True)
+    ctx = None
+    if a.tls_credentials:
+        cred_dir = os.environ.get("CREDENTIALS_DIRECTORY")
+        if not cred_dir:
+            sys.exit("bn-monitor: --tls-credentials needs $CREDENTIALS_DIRECTORY (systemd LoadCredential=)")
+        ctx = tls_context(cred_dir)
 
     class H(BaseHTTPRequestHandler):
         def _send(self, code, ctype, body):
@@ -309,7 +394,10 @@ def main():
         def log_message(self, *args):
             pass
 
-    ThreadingHTTPServer((a.bind, a.port), H).serve_forever()
+    if ctx is None:
+        ThreadingHTTPServer((a.bind, a.port), H).serve_forever()
+    TLSServer.ctx = ctx
+    TLSServer((a.bind, a.port), H).serve_forever()
 
 
 if __name__ == "__main__":

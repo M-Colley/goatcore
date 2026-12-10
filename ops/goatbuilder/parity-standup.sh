@@ -65,7 +65,22 @@ norm() {
   | grep -E '^(=== |    )' \
   | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//; s/[[:space:]]+/ /g'
 }
-script_side() { "$REPO/ops/scripts/goat-standup.sh" "$1" --plan 2>&1 | norm; }
+# The drawing (docs/design/goatbuilder-run-graph.md): from its "graph: standup"
+# line to the blank line after it. The phase lines are compared without it.
+drawing() { awk '/^graph: standup /{on=1} on&&/^$/{exit} on'; }
+no_drawing() { awk '/^graph: standup /{on=1} on&&/^$/{on=0;next} !on'; }
+script_side() { "$REPO/ops/scripts/goat-standup.sh" "$1" --plan 2>&1 | no_drawing | norm; }
+script_drawing() { "$REPO/ops/scripts/goat-standup.sh" "$1" --plan --mode "$2" 2>&1 | drawing; }
+binary_drawing() {
+  "$BIN" -C "$REPO" -o json standup "$1" --site "$2" --dry-run --mode "$3" 2>/dev/null \
+    | python3 -c 'import json,sys
+try:
+    doc = json.load(sys.stdin)
+except ValueError:
+    sys.exit(0)
+for c in doc.get("checks", []) if isinstance(doc, dict) else []:
+    if c["name"] == "graph": print(c["detail"])'
+}
 binary_side() {
   # The rows from -o json: the human table prints phase rows as headings.
   # A refusal prints goatbuilder's error envelope instead of rows; the gate
@@ -108,5 +123,16 @@ for pair in "$@"; do
   else
     echo "parity ok: standup $env:$site --dry-run ($(printf '%s\n' "$a" | grep -c '^=== ') phases, $(printf '%s\n' "$a" | grep -c .) lines identical)"
   fi
+  # The detailed drawing, byte for byte, in both modes.
+  for mode in max-speed sequential; do
+    da="$(script_drawing "$site" "$mode" || true)"
+    db="$(binary_drawing "$env" "$site" "$mode" || true)"
+    if [ -z "$da" ] || [ "$da" != "$db" ]; then
+      fail=1; echo "PARITY FAIL: standup $env:$site drawing, --mode $mode"
+      python3 "$HERE/parity-line-diff.py" <(printf '%s\n' "$da") <(printf '%s\n' "$db") script goatbuilder | sed 's/^/    /'
+    else
+      echo "parity ok: standup $env:$site drawing, --mode $mode ($(printf '%s\n' "$da" | grep -c .) lines identical)"
+    fi
+  done
 done
 exit $fail

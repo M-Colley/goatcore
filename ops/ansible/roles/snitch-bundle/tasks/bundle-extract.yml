@@ -1,0 +1,116 @@
+---
+# snitch-bundle / bundle-extract — build the helper that reads the probe key out
+# of the offline-enrollment bundle, and install it at /usr/local/bin/bundle-extract.
+#
+# Built on the controller from this checkout's ops/enrollment for the host's OS
+# and architecture, on the Go Cryptographic Module v1.0.0
+# (docs/design/validated-encryption-every-hop.md row 8). The binary runs the
+# module under fips140=only; the extract task in Linux.yml / Darwin.yml refuses
+# a run whose start line does not name module v1.0.0, enabled and enforced.
+# Included only when snitch_probe_key_inventory is empty: that is the only case
+# in which the role runs bundle-extract.
+
+- name: Map the host to a bundle-extract build target
+  ansible.builtin.set_fact:
+    bundle_extract_goos: "{{ ansible_facts['system'] | lower }}"
+    bundle_extract_goarch: >-
+      {%- if ansible_facts['architecture'] in ['aarch64', 'arm64'] -%}
+      arm64
+      {%- elif ansible_facts['architecture'] in ['x86_64', 'amd64'] -%}
+      amd64
+      {%- else -%}
+      UNSUPPORTED-{{ ansible_facts['architecture'] }}
+      {%- endif -%}
+  tags: [snitch-bundle]
+
+- name: Refuse an architecture bundle-extract is not built for
+  ansible.builtin.fail:
+    msg: >-
+      bundle-extract is built for arm64 and amd64; this host reports
+      "{{ ansible_facts['architecture'] }}". Set snitch_probe_key_inventory to
+      pass the probe key from inventory instead.
+  when: "'UNSUPPORTED' in bundle_extract_goarch"
+  tags: [snitch-bundle]
+
+- name: Make a controller-side build directory for bundle-extract
+  ansible.builtin.tempfile:
+    state: directory
+    suffix: -bundle-extract
+  register: bundle_extract_build_dir
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  tags: [snitch-bundle]
+
+- name: Build bundle-extract on the controller for this host
+  ansible.builtin.command:
+    argv:
+      - go
+      - build
+      - -trimpath
+      - -o
+      - "{{ bundle_extract_build_dir.path }}/bundle-extract-{{ bundle_extract_goos }}-{{ bundle_extract_goarch }}-fips140"
+      - ./cmd/bundle-extract
+    chdir: "{{ role_path }}/../../../enrollment"
+  environment:
+    GOOS: "{{ bundle_extract_goos }}"
+    GOARCH: "{{ bundle_extract_goarch }}"
+    CGO_ENABLED: "0"
+    # The Go Cryptographic Module v1.0.0 (docs/design/validated-encryption-every-hop.md row 8).
+    GOFIPS140: v1.0.0-c2097c7c
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  tags: [snitch-bundle]
+
+- name: Read the build settings of the controller-side bundle-extract
+  ansible.builtin.command:
+    argv:
+      - go
+      - version
+      - -m
+      - "{{ bundle_extract_build_dir.path }}/bundle-extract-{{ bundle_extract_goos }}-{{ bundle_extract_goarch }}-fips140"
+  register: bundle_extract_buildinfo
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  tags: [snitch-bundle]
+
+- name: Refuse a bundle-extract not built on the Go Cryptographic Module in fips140=only
+  ansible.builtin.assert:
+    that:
+      - bundle_extract_buildinfo.stdout is search('(?m)^\s+build\s+GOFIPS140=v1\.0\.0-c2097c7c$')
+      - bundle_extract_buildinfo.stdout is search('(?m)^\s+build\s+DefaultGODEBUG=(.*,)?fips140=only(,.*)?$')
+    fail_msg: >-
+      The controller-side bundle-extract build does not carry GOFIPS140=v1.0.0-c2097c7c
+      and fips140=only in its default GODEBUG. go version -m reports:
+      {{ bundle_extract_buildinfo.stdout }}
+    quiet: true
+  tags: [snitch-bundle]
+
+- name: Install bundle-extract on the host
+  ansible.builtin.copy:
+    src: "{{ bundle_extract_build_dir.path }}/bundle-extract-{{ bundle_extract_goos }}-{{ bundle_extract_goarch }}-fips140"
+    dest: /usr/local/bin/bundle-extract
+    owner: root
+    group: "{{ 'wheel' if ansible_facts['system'] == 'Darwin' else 'root' }}"
+    mode: "0755"
+  register: bundle_extract_installed
+  tags: [snitch-bundle]
+
+- name: Show the installed bundle-extract
+  ansible.builtin.debug:
+    msg: >-
+      bundle-extract {{ bundle_extract_goos }}/{{ bundle_extract_goarch }}
+      sha1={{ (bundle_extract_installed.checksum | default('?'))[:16] }}
+      replaced_this_run={{ bundle_extract_installed.changed }}
+  tags: [snitch-bundle]
+
+- name: Remove the controller-side bundle-extract build directory
+  ansible.builtin.file:
+    path: "{{ bundle_extract_build_dir.path }}"
+    state: absent
+  delegate_to: localhost
+  become: false
+  changed_when: false
+  tags: [snitch-bundle]

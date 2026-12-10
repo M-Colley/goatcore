@@ -1,0 +1,85 @@
+---
+# The login every site's drift-watch reads this site as (spock_drift_watch_peer_user,
+# the replicator) gets SELECT, at this site, on what drift-watch reads: each
+# watched table that exists here, and in kratos the platform-admin guard's log
+# goat_ceiling_refused (ADR 1205 D10), whose count SpockCeilingRefused alerts
+# on. The watched tables are the replicated ones, which the replicator already
+# receives through replication; goat_ceiling_refused is this site's own log.
+# Nothing is granted for writing: drift-watch counts the log without stamping
+# its commit times (it says so on stderr). A login that does not exist here
+# yet is left alone; spock-mesh-peering creates it when it wires.
+
+- name: The databases here that drift-watch reads
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -u
+      - postgres
+      - -e
+      - "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none"
+      - "{{ spock_drift_watch_postgres_container }}"
+      - psql
+      - -X
+      - -U
+      - postgres
+      - -d
+      - postgres
+      - -tA
+      - -c
+      - SELECT datname FROM pg_catalog.pg_database WHERE NOT datistemplate
+  register: spock_drift_watch_dbs
+  changed_when: false
+
+- name: SELECT for the login it reads as, on what drift-watch reads in each database
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - -u
+      - postgres
+      - -e
+      - "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none"
+      - "{{ spock_drift_watch_postgres_container }}"
+      - psql
+      - -X
+      - -U
+      - postgres
+      - -d
+      - "{{ item }}"
+      - -v
+      - ON_ERROR_STOP=1
+      - -q
+    stdin: |
+      DO $grant$
+      DECLARE
+        who text := '{{ spock_drift_watch_peer_user | replace("'", "''") }}';
+        r record;
+      BEGIN
+        IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = who) THEN
+          RAISE NOTICE 'spock-drift-watch: no login % here yet; nothing granted', who;
+          RETURN;
+        END IF;
+        FOR r IN
+          SELECT v.s, v.t FROM (VALUES
+      {% for t in spock_drift_watch_tables | selectattr('db', 'equalto', item) %}
+            ('{{ t.schema | default('public') }}', '{{ t.table }}'),
+      {% endfor %}
+      {% if item == 'kratos' %}
+            ('public', 'goat_ceiling_refused'),
+      {% endif %}
+            (NULL::text, NULL::text)) AS v(s, t)
+          WHERE v.s IS NOT NULL
+            AND pg_catalog.to_regclass(pg_catalog.format('%I.%I', v.s, v.t)) IS NOT NULL
+        LOOP
+          EXECUTE pg_catalog.format('GRANT USAGE ON SCHEMA %I TO %I', r.s, who);
+          EXECUTE pg_catalog.format('GRANT SELECT ON TABLE %I.%I TO %I', r.s, r.t, who);
+        END LOOP;
+      END
+      $grant$;
+  loop: "{{ spock_drift_watch_tables | map(attribute='db') | unique | select('in', spock_drift_watch_dbs.stdout_lines) | list }}"
+  loop_control:
+    label: "{{ spock_drift_watch_peer_user }} in {{ item }}"
+  register: spock_drift_watch_granted
+  changed_when: "'nothing granted' not in spock_drift_watch_granted.stderr"

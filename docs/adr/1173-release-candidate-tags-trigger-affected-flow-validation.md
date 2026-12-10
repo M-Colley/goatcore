@@ -33,6 +33,6 @@ Two things were missing. A test that exercises a whole flow the way a person doe
 
 - **Run the live suites on every merge to main.** Rejected: every console merge would mint invites and drive a goatnet, several times an hour on busy days, with no human deciding it should. The tag is the decision.
 - **Run live suites from GitHub-hosted runners.** Rejected: the runners are off-mesh, and putting a goatnet credential in a GitHub secret to reach the public intake page alone would validate one flow and create a standing credential outside the mesh.
-- **Restrict nomination by convention only.** Rejected by the operator: the guard has to hold when nobody is looking.
+- **Restrict nomination by convention only.** Rejected: the guard has to hold when nobody is looking.
 
 Glossary: GLOSSARY.md.

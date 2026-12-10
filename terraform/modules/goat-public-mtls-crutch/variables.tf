@@ -28,7 +28,7 @@ variable "service_name" {
 variable "instance_type" {
   description = <<-EOT
     EC2 instance type. Default t3.small per ADR 0843 §D2 / Block 80A — the
-    starting size is locked here per operator decision 2026-05-11; Block 80H
+    starting size is locked here per decision 2026-05-11; Block 80H
     capacity drill validates against the mobile-bridging activation envelope
     and upgrades (e.g., to c6i.large) only if measured headroom is
     insufficient.

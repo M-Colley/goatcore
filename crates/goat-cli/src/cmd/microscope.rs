@@ -127,7 +127,11 @@ fn render_plain(view: &serde_json::Value, limit: usize) {
             println!("  {label:<8}{v}");
         }
     }
-    for (label, key) in [("anchors", "anchors"), ("aliases", "aliases"), ("peers", "netbird_peers")] {
+    for (label, key) in [
+        ("anchors", "anchors"),
+        ("aliases", "aliases"),
+        ("peers", "netbird_peers"),
+    ] {
         if let Some(a) = spine[key].as_array() {
             if !a.is_empty() {
                 let vals: Vec<&str> = a.iter().filter_map(|v| v.as_str()).collect();
@@ -137,7 +141,14 @@ fn render_plain(view: &serde_json::Value, limit: usize) {
     }
     if let Some(groups) = view["capability"]["ory_groups"].as_array() {
         let vals: Vec<&str> = groups.iter().filter_map(|v| v.as_str()).collect();
-        println!("  groups  {}", if vals.is_empty() { "(none)".into() } else { vals.join(", ") });
+        println!(
+            "  groups  {}",
+            if vals.is_empty() {
+                "(none)".into()
+            } else {
+                vals.join(", ")
+            }
+        );
     }
     if let Some(unres) = spine["unresolved"].as_array() {
         for u in unres {
@@ -160,7 +171,10 @@ fn render_plain(view: &serde_json::Value, limit: usize) {
     if let Some(silent) = view["silent_layers"].as_array() {
         let vals: Vec<&str> = silent.iter().filter_map(|v| v.as_str()).collect();
         if !vals.is_empty() {
-            println!("  silent layers (no denial records exist): {}", vals.join(", "));
+            println!(
+                "  silent layers (no denial records exist): {}",
+                vals.join(", ")
+            );
         }
     }
 
@@ -191,7 +205,10 @@ fn render_plain(view: &serde_json::Value, limit: usize) {
         );
     }
     if rows.len() > limit {
-        println!("  … {} more (raise --limit or use --json)", rows.len() - limit);
+        println!(
+            "  … {} more (raise --limit or use --json)",
+            rows.len() - limit
+        );
     }
 }
 

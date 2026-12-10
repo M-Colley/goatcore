@@ -1,0 +1,14 @@
+# Example site: one core host on a LAN for the synthetic goatnet zagros, written
+# by ops/scripts/example-site.py from the goatlite preset at this release. Start a
+# site from it with
+#   ops/scripts/standup-config-preflight.py <site>_hosts --scaffold <site> --scaffold-from _examples/zagros_hosts
+# which re-threads the name zagros and marks every decision TBD_. Comments below
+# that say "goatlite" describe the preset these values come from.
+# -- end of the example's header --
+---
+# fabric-health on zagros: its identity is an SVID from the SPIRE agent
+# socket, because the founder is the goatnet's SPIRE server (spire.yml). It is
+# set here, not in spire.yml, so a joining site that copies spire.yml does not
+# take it: a joiner has no SPIRE agent and sets "static" in its own
+# fabric-health.yml (GB-509).
+fabric_health_identity_source: "spire"

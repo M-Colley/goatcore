@@ -1,7 +1,8 @@
 # zenoh-pqc router image — upstream eclipse/zenoh:1.10.2 with /zenohd rebuilt
 # from the same 1.10.2 source tag with three patches:
 #  1. patches/zenohd-pqc-aws-lc-rs.patch — installs the aws-lc-rs rustls
-#     CryptoProvider (X25519MLKEM768 hybrid key exchange, preferred) as the
+#     CryptoProvider (X25519MLKEM768 hybrid key exchange, preferred, with
+#     SecP256r1MLKEM768 accepted next, ADR 1305) as the
 #     process default before any TLS/QUIC link initializes; zenoh's link crates
 #     tolerate this by construction (their ring install_default() calls ignore
 #     the already-installed error). Confined to the zenohd binary crate.

@@ -1,0 +1,10 @@
+code: GB-662
+tool: goat-pull-agent
+title: 'a machine refused its goatnet''s intent: signed, but not an intent it reads'
+what: The intent's signature verifies, but the document is not JSON, its `format` is not `goat-intent-v1`, or it has no goatnet or serial. The agent wrote a `refused` line and ran nothing. the machine keeps running what it last applied; once a fixed intent is published, the next tick reads it.
+causes:
+- a file that is not an IntentV1 was signed and published as `intent.json`
+fixes:
+- render the intent with `goatbuilder pins`, sign it with `intent-sign`, and publish both files
+read: docs/design/goatbuilder-pull-converger-stages.md
+exit: 0

@@ -34,6 +34,7 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/audittail"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/certmint"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/fipsmode"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/kratosadmin"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/schemastore"
@@ -50,12 +51,18 @@ func main() {
 		Level: slog.LevelInfo,
 	})))
 
+	if err := fipsmode.Check(); err != nil {
+		slog.Error("refusing to start: " + err.Error())
+		os.Exit(2)
+	}
+
 	if len(os.Args) < 2 {
 		usage()
 		os.Exit(2)
 	}
 	switch os.Args[1] {
 	case "serve":
+		slog.Info(fipsmode.State())
 		if err := cmdServe(os.Args[2:]); err != nil {
 			slog.Error("serve failed", "err", err)
 			os.Exit(1)
@@ -97,6 +104,11 @@ func main() {
 			slog.Error("problem-pages failed", "err", err)
 			os.Exit(1)
 		}
+	case "install-sql":
+		if err := cmdInstallSQL(os.Args[2:], os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, "install-sql: "+err.Error())
+			os.Exit(2)
+		}
 	case "version":
 		fmt.Println(version)
 	case "-h", "--help", "help":
@@ -120,6 +132,8 @@ usage:
   goat-zenoh-portal slot-range-remove --db-dsn ... <site>:<lo>-<hi>  (at the hub)
   goat-zenoh-portal healthcheck [--url http://127.0.0.1:8090/api/health] [--timeout 3s]
   goat-zenoh-portal problem-pages [--listen 0.0.0.0:8091]
+  goat-zenoh-portal install-sql --owner <role> --login <role> [--upto <version> | --schema <name>]  (the registry schema, as SQL)
+  goat-zenoh-portal install-sql --schema-version                (the version it installs)
   goat-zenoh-portal version
 
 design: docs/design/zenoh-trial-fabric.md §Vendor self-service portal + inspector
@@ -150,10 +164,9 @@ func cmdServe(args []string) error {
 		return err
 	}
 	site.Log(slog.Default())
-	// The write classes open at every site (design §9.2). None of the
-	// portal's write classes is built for two writers, so away from the hub
-	// the portal refuses every write, whatever the list holds
-	// (siteid.RefuseWritesAwayFromHub below).
+	// The write classes open at every site (design §9.2). Away from the hub
+	// a write is accepted only when its route's classes are open
+	// (internal/api/write_classes.go).
 	classes, err := siteid.WriteClassesFromEnv()
 	if err != nil {
 		return err
@@ -192,13 +205,29 @@ func cmdServe(args []string) error {
 			}
 		}
 	}
-	if err := reg.EnsureSlotRanges(context.Background(), ranges); err != nil {
+	// The registry's hub checks read the hub the installer recorded in the
+	// database, so GOAT_HUB_SITE must name the same hub; then the slot ranges, which only
+	// the hub writes and every other site must match (design island-mode-multi-writer.md §5.2).
+	if err := reg.RequireHub(context.Background(), site.Hub); err != nil {
 		return err
 	}
-	slog.Info("registry site", "site", site.Site, "slot_ranges", cfg.SlotRanges)
+	if err := reg.ApplySlotRanges(context.Background(), ranges, site.Site, site.Hub); err != nil {
+		return err
+	}
+	// The data fixes made at start run only at the hub (or a single-site
+	// portal) and write only values that are empty or wrong (design
+	// island-mode-multi-writer.md §5.2); away from the hub they write nothing.
+	fills, err := reg.RunStartFills(context.Background())
+	if err != nil {
+		return err
+	}
+	slog.Info("start fills", "at_hub", site.SingleSite() || site.IsHub(),
+		"labels", fills.Labels, "grants", fills.Grants, "stamps", fills.Stamps)
+	slog.Info("registry site", "site", site.Site, "hub", site.Hub, "slot_ranges", cfg.SlotRanges)
 
 	// Per-uuid slot-pool mode (ADR 1025): bake the deterministic slot pool into
-	// the registry once. Idempotent (no-op once populated). The salt + size MUST
+	// the registry once, at the hub only; another site receives the hub's
+	// pool by replication. Idempotent (no-op once populated). The salt + size MUST
 	// match the router template's zenoh_slot_pool_salt / zenoh_slot_pool_size so
 	// the portal's anchors equal the router's pre-baked rules. Fail fast on
 	// error — a portal that can't allocate slots can't onboard anyone.
@@ -207,7 +236,8 @@ func cmdServe(args []string) error {
 		if err != nil {
 			return fmt.Errorf("initialize slot pool: %w", err)
 		}
-		slog.Info("per-uuid slot pool ready", "created", n, "size", cfg.SlotPoolSize)
+		slog.Info("per-uuid slot pool ready", "created", n, "size", cfg.SlotPoolSize,
+			"at_hub", site.SingleSite() || site.IsHub())
 	}
 
 	zp := zenohproxy.New(cfg.ZenohRest, cfg.ZenohRestFake)
@@ -301,10 +331,11 @@ func cmdServe(args []string) error {
 	}
 
 	srv := api.New(cfg, reg, zp, minter, aclR, schemas, kratos, staticFS)
+	srv.SetWriteClasses(site, classes)
 
 	httpSrv := &http.Server{
 		Addr:    cfg.Listen,
-		Handler: siteid.RefuseWritesAwayFromHub(site, srv.Routes()),
+		Handler: srv.Routes(),
 		// Block 50A.1 timeout discipline.
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
@@ -325,6 +356,10 @@ func cmdServe(args []string) error {
 			// the admin UI; operator-recoverable.
 			slog.Warn("startup acl render failed", "err", err)
 		}
+		// Every minute as well: an org approved at another site reaches
+		// this registry by replication, with no approval here to render it
+		// (inventory row P42). A render that adds nothing writes nothing.
+		go api.KeepACLRendered(context.Background(), reg, aclR, time.Minute)
 	}
 
 	// Graceful-shutdown wiring.
@@ -635,6 +670,11 @@ func cmdRR3PReissue(args []string) error {
 	}
 	defer reg.Close()
 	ctx := context.Background()
+	// Inventory P46, class 5: the leaves are read from the onboarding tarballs
+	// on the hub's disk and recorded once, for the goatnet, at the hub.
+	if err := rr3pRefuseAwayFromHub(ctx, reg); err != nil {
+		return err
+	}
 	// Migration step 2 first: leaves still identifiable from onboarding
 	// tarballs on disk count as evidence of a second bare-anchor leaf, so
 	// they are recorded (or, in a dry run, recorded and rolled back) before
@@ -715,7 +755,8 @@ func cmdRR3PReissue(args []string) error {
 	}
 	fmt.Printf("applied to %d slot(s); the audit log (action rr3p-reissue) names each anchor and its path\n", done)
 	if elsewhere > 0 {
-		fmt.Printf("%d slot(s) belong to another site and were not changed: run this command at that site\n", elsewhere)
+		fmt.Printf("%d slot(s) belong to another site and were not changed: a slot is advanced only at the site that owns it, "+
+			"and rr3p-reissue runs at the hub only\n", elsewhere)
 	}
 	if cfg.ACLConfigPath != "" {
 		res, err := api.SyncSlotFragment(ctx, reg, &acl.Renderer{ConfigPath: cfg.ACLConfigPath, ReloadFake: true}, cfg)
@@ -731,12 +772,30 @@ func cmdRR3PReissue(args []string) error {
 	return nil
 }
 
-func renderACLFromRegistry(ctx context.Context, reg *registry.Registry, aclR *acl.Renderer) error {
-	ps, err := reg.ApprovedVendorPrefixes(ctx)
+// rr3pRefuseAwayFromHub stops rr3p-reissue, dry run or --apply, at a site that
+// is not the hub, before it reads or writes anything.
+func rr3pRefuseAwayFromHub(ctx context.Context, reg *registry.Registry) error {
+	at, err := reg.AtHub(ctx)
 	if err != nil {
-		return fmt.Errorf("query approved vendors: %w", err)
+		return fmt.Errorf("read whether this registry is at the hub: %w", err)
 	}
-	return aclR.Render(ctx, ps)
+	if at {
+		return nil
+	}
+	site, _ := reg.Site(ctx)
+	hub, _ := reg.HubSite(ctx)
+	if hub == "" {
+		hub = "none recorded"
+	}
+	return fmt.Errorf("rr3p-reissue refuses (GB-569): this registry is at site %s and the goatnet's hub is %s; "+
+		"the onboarding tarballs' leaves are recorded once, at the hub: run rr3p-reissue there", site, hub)
+}
+
+func renderACLFromRegistry(ctx context.Context, reg *registry.Registry, aclR *acl.Renderer) error {
+	if err := api.RenderApprovedOrgs(ctx, reg, aclR); err != nil {
+		return fmt.Errorf("render approved orgs: %w", err)
+	}
+	return nil
 }
 
 // parseInterval reads a duration string and falls back to the provided

@@ -11,8 +11,6 @@
 
 use std::path::Path;
 
-use anyhow::Result;
-
 use super::{push, yaml_key_line, yaml_line, Input, Seg, Source};
 use crate::standup::{self, Options, Site};
 
@@ -21,12 +19,6 @@ pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 fn set(env: Env, name: &str) -> Option<String> {
     env(name).filter(|v| !v.is_empty())
-}
-
-/// The inputs of a standup of `o.site`.
-pub fn inputs(repo: &Path, o: &Options, env: Env) -> Result<Vec<Input>> {
-    let s = standup::read_site(repo, o)?;
-    Ok(site_inputs(repo, &s, o, env))
 }
 
 /// The site's group_vars file every value below is read from.
@@ -97,9 +89,9 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
         site_rule("inventory/<site>-relay-health.ini"),
     ));
     v.push(Input::new(
-        "first_mgmt_host",
+        "FOUNDER_HOST",
         crate::standup::founder_limit(site),
-        site_rule("mgmt-<site>-01*, the site's first management host"),
+        site_rule("the host of the site's group whose inventory line declares router_role=A, else mgmt-<site>-01*: the site's first host, which each play limited to it finds first (ops/scripts/inventory-hosts.py --first-host)"),
     ));
     for i in s.inv.split_whitespace().filter(|w| *w != "-i") {
         v.push(Input::new(
@@ -112,6 +104,11 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
         "relay_inventory",
         format!("inventory/hosts-{site}.ini"),
         site_rule("inventory/hosts-<site>.ini, the relay inventory phase 7 generates"),
+    ));
+    v.push(Input::new(
+        "relay_alias_inventory",
+        format!("inventory/{site}-goat-relay-alias.ini"),
+        site_rule("inventory/<site>-goat-relay-alias.ini, the relay hosts as goat_relay_hosts (phase 7 writes it when the overlay keeps none)"),
     ));
     for f in ["mgmt-hosts.ini", "mgmt-hosts-mesh.ini"] {
         v.push(Input::new(
@@ -235,8 +232,16 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
                 "the ops/dns/<dir>/mesh-hosts whose records carry the zone, as generate-mesh-hosts.py finds it",
             )
         };
-        v.push(Input::new("mesh_dns_zone_dir_name", m.dir.clone(), zone_rule()));
-        v.push(Input::new("mesh_coredns_smoke_test_name", m.first_name.clone(), zone_rule()));
+        v.push(Input::new(
+            "mesh_dns_zone_dir_name",
+            m.dir.clone(),
+            zone_rule(),
+        ));
+        v.push(Input::new(
+            "mesh_coredns_smoke_test_name",
+            m.first_name.clone(),
+            zone_rule(),
+        ));
         v.push(Input::new(
             "netbird_nameserver_group_name",
             m.group_name.clone(),
@@ -258,6 +263,23 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
                 "<founder, - as _>_hosts: its first host is the second replica",
             ),
         ));
+        // On a goatnet that names a hub, the group is written there (class 5, GB-560).
+        if let Some((hub, h)) = &s.mesh_dns_hub {
+            let hub_rule = |how: &str| {
+                Source::derived(
+                    format!("goatnet_hub_site {hub} (this site's, else group_vars/all's)"),
+                    how.to_string(),
+                )
+            };
+            v.push(Input::new("mesh_dns_hub_group", h.group.clone(), hub_rule("the <site_id>_hosts group that is the hub's Spock node: the group's NetBird part runs there")));
+            v.push(Input::new(
+                "netbird_nameserver_domain",
+                m.zone.clone(),
+                zone_rule(),
+            ));
+            v.push(Input::new("mesh_dns_hub_api", h.api.clone(), hub_rule("the hub's management: the founder's when the hub is the founder, else https://<public_mgmt_fqdn or site_dns_zone of the hub's group>/api")));
+            v.push(Input::new("handset_dns_enabled", h.handset.clone(), site_rule("handset_dns_enabled of this site (else group_vars/all), with its own <site>-handset-dns and <prefix>-HANDSET names when on")));
+        }
     }
     v.push(Input::new(
         "acl_site",
@@ -432,7 +454,11 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
         push(&mut v, i);
     }
     // The rescue hosts of phase 14 (ADR 1183).
-    let named = |template: &str| template.replace("{site_us}", "<site, - as _>").replace("{site}", "<site>");
+    let named = |template: &str| {
+        template
+            .replace("{site_us}", "<site, - as _>")
+            .replace("{site}", "<site>")
+    };
     for (t, _) in s.targets.phase_14() {
         v.push(Input::new(
             format!("{}_group", t.name_us()),
@@ -474,27 +500,45 @@ pub fn site_inputs(repo: &Path, s: &Site, o: &Options, env: Env) -> Vec<Input> {
             "phase 12 (the pub/sub state mirror)",
         ),
     ];
+    // A joining site's NetBird token is the founder's (ADR 1274), which
+    // standup-phase-run hands to each phase under the site's own name.
+    let own_token = format!("{u}_NB_API_TOKEN");
+    let founder_token = s.founder_var("NB_API_TOKEN");
     // Asked for these names only: the probe's answer is kept in the run record.
-    let store = crate::secrets::available(repo, &reads.iter().map(|(n, _, _)| n.clone()).collect::<Vec<_>>());
+    let asked: Vec<String> = reads
+        .iter()
+        .map(|(n, _, _)| n.clone())
+        .chain(founder_token.clone())
+        .collect();
+    let store = crate::secrets::available(repo, &asked);
     let store_name = if store.is_empty() {
         String::new()
     } else {
         crate::secrets::store(repo)
     };
     for (name, secret, when) in reads {
-        let from_store = store.contains(&name).then(|| {
-            Source::derived(
+        let founder = founder_token.as_ref().filter(|_| name == own_token);
+        let from_store = if store.contains(&name) {
+            Some(Source::derived(
                 format!("the declared secrets store ({store_name})"),
                 "loaded into each phase's environment by ops/scripts/standup-phase-run",
-            )
-        });
+            ))
+        } else {
+            founder.filter(|f| store.contains(*f) || set(env, f).is_some()).map(|f| {
+                Source::derived(
+                    format!("the founder's {f}, which a joining site takes (ADR 1274)"),
+                    "handed to each phase under this name by ops/scripts/standup-phase-run, in its environment only",
+                )
+            })
+        };
         // The hint is read only for a value nothing supplies: it is shown
-        // only then, and asking the posture for it starts a process.
+        // only then, and asking the posture for it starts a process. A joining
+        // site is pointed at the founder's token, never told to store its own.
         let now = set(env, &name);
         let hint = if now.is_some() || from_store.is_some() {
             String::new()
         } else {
-            crate::secrets::hint(repo, std::slice::from_ref(&name))
+            crate::secrets::hint(repo, std::slice::from_ref(founder.unwrap_or(&name)))
         };
         v.push(Input::reads_env(
             name.clone(),
@@ -524,6 +568,9 @@ pub(super) fn fixed(site: &str) -> Vec<Input> {
         fixed("mode", "enforce", "the declared NetBird ACL is applied in enforce mode (standup phase 12)"),
         fixed("confirm_cutover", "YES", "the ACL cutover is confirmed by running the phase (standup phase 12)"),
         fixed("relay_target", "goat_relay_hosts", "the relay ingress group a joiner is wired into"),
+        fixed("skip_tags archive_load", "archive_load", "standup phase 7 pulls the goat-relay image its role pins; the offline image archive is not used"),
+        fixed("goat_relay_le_http01", "true", "standup phase 7 issues the relay certificate by HTTP-01 where DNS-01 is not declared, as relay-server.yml did"),
+        fixed("deploy_coturn", "true", "standup phase 7 deploys coturn STUN beside goat-relay, as the relay tier always carried it"),
         fixed("target_site", site, "the site itself"),
         fixed("acl_inventory", "localhost,", "the ACL plays run on this machine against the NetBird API"),
     ]
@@ -559,7 +606,8 @@ mod tests {
             "OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh"
         };
         let targets = crate::targets::load(Path::new("/nonexistent")).unwrap();
-        let obs_legs = ["baseline", "utility", "stack"].map(|l| targets.obs_leg(l).unwrap().plays.clone());
+        let obs_legs =
+            ["baseline", "utility", "stack"].map(|l| targets.obs_leg(l).unwrap().plays.clone());
         Site {
             targets,
             obs_legs,
@@ -589,6 +637,7 @@ mod tests {
                 "zagros-b".into()
             },
             mgmt_fqdn: "mgmt.zagros-b.example.org".into(),
+            acme_dns_provider: String::new(),
             intra_pair,
             fenced: false,
             obs,
@@ -615,6 +664,9 @@ mod tests {
                 token: "ZAGROS_A_NB_API_TOKEN".into(),
                 peer_group: "zagros_a_hosts".into(),
             }),
+            mesh_dns_hub: None,
+            site_dns_zone: String::new(),
+            spock_peers: Vec::new(),
         }
     }
 
@@ -633,7 +685,8 @@ mod tests {
             (false, "lan", true, false, false),
         ] {
             let s = site(joiner, profile, lite, obs, pair);
-            let o = Options { ack: "",
+            let o = Options {
+                ack: "",
                 env: "zagros",
                 site: "zagros-b",
                 profile: Some(profile),
@@ -643,7 +696,9 @@ mod tests {
                 obs_only: false,
                 dry_run: true,
                 parallel: false,
-                graph: crate::standup::GraphView::Main, bundle: None, check: true,
+                graph: crate::standup::GraphView::Main,
+                bundle: None,
+                check: true,
             };
             let inputs = site_inputs(repo, &s, &o, &env);
             let mut missing = Vec::new();
@@ -676,7 +731,8 @@ mod tests {
         let profile = "p$(x) 'q\"r";
         let quoted = format!("'{}'", profile.replace('\'', "'\\''"));
         s.ansible_pre = format!("OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws {quoted} -- ../scripts/ansible-preflight.sh");
-        let o = Options { ack: "",
+        let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             profile: Some("lan"),
@@ -686,7 +742,9 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, bundle: None, check: false,
+            graph: crate::standup::GraphView::Main,
+            bundle: None,
+            check: false,
         };
         let env = |_: &str| None;
         let inputs = site_inputs(Path::new("/r"), &s, &o, &env);
@@ -704,7 +762,8 @@ mod tests {
     /// no profile, is listed as missing, never as an empty profile.
     #[test]
     fn an_unreadable_aws_profile_is_missing_not_empty() {
-        let o = Options { ack: "",
+        let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             profile: Some("lan"),
@@ -714,7 +773,9 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, bundle: None, check: false,
+            graph: crate::standup::GraphView::Main,
+            bundle: None,
+            check: false,
         };
         let env = |_: &str| None;
         for pre in [
@@ -736,7 +797,8 @@ mod tests {
     #[test]
     fn a_credential_shows_only_its_source() {
         let s = site(false, "lan", false, false, false);
-        let o = Options { ack: "",
+        let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             profile: None,
@@ -746,7 +808,9 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, bundle: None, check: false,
+            graph: crate::standup::GraphView::Main,
+            bundle: None,
+            check: false,
         };
         let env = |k: &str| (k == "ZAGROS_B_PG_PASS").then(|| "correct-horse".to_string());
         let inputs = site_inputs(Path::new("/r"), &s, &o, &env);
@@ -781,7 +845,8 @@ mod tests {
         std::fs::create_dir_all(&gv).unwrap();
         std::fs::write(gv.join("vars.yml"), "site_id: zagros-b\ngoatnet_founder: false\njoin_founder_site: zagros-a\npublic_mgmt_fqdn: mgmt.zagros-b.example.org\ndashboard_cert_delivery_mode: acme\n").unwrap();
         let s = site(true, "internet", false, false, false);
-        let o = Options { ack: "",
+        let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             profile: None,
@@ -791,7 +856,9 @@ mod tests {
             obs_only: false,
             dry_run: true,
             parallel: false,
-            graph: crate::standup::GraphView::Main, bundle: None, check: false,
+            graph: crate::standup::GraphView::Main,
+            bundle: None,
+            check: false,
         };
         let env = |_: &str| None;
         let inputs = site_inputs(&repo, &s, &o, &env);

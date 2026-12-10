@@ -9,6 +9,7 @@ ops/scripts/ansible-preflight.sh refuses to run a play from a tree that differs 
 ## Why it happens
 
 - local main behind origin
+- local main ahead of origin, a commit made on main instead of a branch of its own
 - a feature branch that touches group_vars or roles
 
 ## What to do
@@ -16,7 +17,7 @@ ops/scripts/ansible-preflight.sh refuses to run a play from a tree that differs 
 One line per step or alternative:
 
 ```text
-git pull --ff-only origin main (the message prints the exact command)
+behind: git pull --ff-only origin main; ahead (has diverged): git switch -c <branch> && git branch -f main origin/main (the message prints the exact command)
 ```
 
 ## Read more

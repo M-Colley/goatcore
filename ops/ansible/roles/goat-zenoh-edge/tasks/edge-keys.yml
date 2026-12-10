@@ -31,6 +31,17 @@
       phase 2's edge half again.
     quiet: true
 
+- name: edge keys | the partner this peering's directory belongs to is named
+  ansible.builtin.assert:
+    that:
+      - _ze_keys_partner | default('') | trim | length > 0
+    fail_msg: >-
+      goat-zenoh-edge refuses to make the edge's peering keys for an unnamed partner: the
+      certificate directory and its .peering file name it, and phase 12 reads the keys
+      there. Set goat_zenoh_edge_partner_id for the edge group, or run phase 2's edge half
+      as goatbuilder gives it (it names the peering). Nothing was written.
+    quiet: true
+
 - name: edge keys | each leaf has the name its request carries
   ansible.builtin.assert:
     that:

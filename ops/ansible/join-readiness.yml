@@ -1,0 +1,83 @@
+---
+# join-readiness.yml — join-node phase 0's read of every existing Spock site
+# the new site will replicate with (ops/scripts/join-readiness.py runs it).
+#
+# READ-ONLY: catalog views and spock functions on each site's primary
+# Postgres, nothing else; no user table is read. It never
+# reads a subscription's provider DSN (that column holds the replicator
+# password). The facts go to one JSON file on this machine, keyed by host:
+#   {"<host>": {"stdout": "<kind>|...", "unreachable": false, "msg": ""}}
+#
+# Vars (set by join-readiness.py):
+#   readiness_groups  comma-separated inventory groups of the peer sites
+#   readiness_out     the JSON file to write on this machine
+#   readiness_dbs     the databases whose Spock subscriptions are read
+#   readiness_admit_node  the joining site's netbird node name: each site prints
+#                     goat_hub_authorized(<it>) from its netbird ledger (ADR 1309),
+#                     "admit|none" when that function is not installed there
+- name: "join-readiness: read each peer site's replication state (read-only)"
+  hosts: "{{ readiness_groups | default('__no_peer_groups__') }}"
+  gather_facts: false
+  become: true
+  tasks:
+    - name: "join-readiness | read slots, origin states and subscriptions"
+      when: (router_role | default('A')) | upper == 'A'
+      ansible.builtin.shell: |
+        c={{ postgres_streaming_container | default('postgres-a') | quote }}
+        # Every session reads with a fixed, catalog-first search path, no
+        # non-system views or foreign tables, standard strings and no role a
+        # database owner could set: a database a login owns cannot steer it.
+        q() {
+          docker exec \
+            -e PGOPTIONS='-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' \
+            "$c" psql -X -v ON_ERROR_STOP=1 -U postgres -d "$1" -AtF'|' -c "$2"
+        }
+        q postgres "SELECT 'max', setting FROM pg_settings WHERE name = 'max_replication_slots'"
+        q postgres "SELECT 'slots', count(*) FROM pg_replication_slots"
+        q postgres "SELECT 'lost', slot_name FROM pg_replication_slots WHERE wal_status = 'lost' AND NOT active"
+        q postgres "SELECT 'origins', count(*) FROM pg_replication_origin_status"
+        q postgres "SELECT 'orphan', local_id FROM pg_replication_origin_status WHERE external_id IS NULL"
+        q postgres "SELECT 'walcap', pg_size_bytes(current_setting('max_slot_wal_keep_size'))"
+        dd=$(q postgres "SELECT setting FROM pg_settings WHERE name = 'data_directory'")
+        printf 'pgfree|%s\n' "$(docker exec "$c" df -Pk "$dd" 2>/dev/null | awk 'NR == 2 {print $4 * 1024}')"
+        # A database with no Spock extension, or with it and no Spock node yet (a
+        # goatlite founder before phase 13 makes its node), holds no subscription,
+        # dead or alive: nospock, not an unread database (suberr).
+        {% for db in readiness_dbs %}
+        if [ "$(q {{ db | quote }} "SELECT count(*) FROM pg_extension WHERE extname = 'spock'" 2>/dev/null)" = 0 ] \
+          || [ "$(q {{ db | quote }} "SELECT count(*) FROM spock.local_node" 2>/dev/null)" = 0 ]; then
+          echo "nospock|{{ db }}"
+        else
+          q {{ db | quote }} "SELECT 'sub', current_database(), subscription_name, status, provider_node FROM spock.sub_show_status()" 2>/dev/null || echo "suberr|{{ db }}"
+        fi
+        {% endfor %}
+        {# join-readiness.py passes only a name of [a-z0-9_]: it goes into the SQL as is. #}
+        {% if readiness_admit_node | default('') %}
+        if [ "$(q netbird "SELECT count(*) FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace WHERE n.nspname = 'public' AND p.proname = 'goat_hub_authorized'" 2>/dev/null)" = 1 ]; then
+          q netbird "SELECT 'admit', public.goat_hub_authorized('{{ readiness_admit_node }}')" 2>/dev/null || echo "admiterr|netbird"
+        else
+          echo "admit|none"
+        fi
+        {% endif %}
+      register: readiness_read
+      changed_when: false
+      failed_when: false
+      ignore_unreachable: true
+
+    - name: "join-readiness | write the facts on this machine"
+      run_once: true
+      delegate_to: localhost
+      become: false
+      ansible.builtin.copy:
+        dest: "{{ readiness_out }}"
+        mode: "0600"
+        content: |
+          {% set out = {} -%}
+          {% for h in ansible_play_hosts_all -%}
+          {% set r = hostvars[h].readiness_read | default({}) -%}
+          {% set _ = out.update({h: {'stdout': r.stdout | default(''),
+                                     'stderr': (r.stderr | default(''))[-600:],
+                                     'unreachable': r.unreachable | default(false),
+                                     'msg': r.msg | default('')}}) -%}
+          {% endfor -%}
+          {{ out | to_nice_json }}

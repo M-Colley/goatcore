@@ -8,5 +8,7 @@ if ! command -v ansible-playbook >/dev/null 2>&1; then
   exit 0
 fi
 echo "[goat-zenoh/syntax-check] ansible-playbook --syntax-check"
-ansible-playbook -i 'localhost,' -c local playbook.yml --syntax-check
+# The role imports goat-zenoh-portal-store's location.yml (the portal
+# registry's database and schema), so the roles folder is on the path.
+ANSIBLE_ROLES_PATH="$PWD/../.." ansible-playbook -i 'localhost,' -c local playbook.yml --syntax-check
 echo "[goat-zenoh/syntax-check] PASS"

@@ -336,6 +336,49 @@ class FirstRender(unittest.TestCase):
         self.assertNotEqual(r.returncode, 0, r.stdout)
         self.assertIn("is not the host the portal runs on", r.stdout)
 
+    def test_a_router_that_is_not_the_portals_host_renders_again_when_every_slot_is_unassigned(self):
+        # A pin move on a router the portal does not run beside (an A/B pair's B,
+        # a site router with no portal): its live config names no certificate,
+        # so a render without the fragment writes the same subjects again.
+        self.config.write_text(live_config(region=unassigned()))
+        r, boot = self.run_play(hostvars="router_role=B")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(boot, "True")
+        self.assertIn("is not the host the portal runs on, and every slot subject in its live config is unassigned", r.stdout)
+        # Unassigned co-publish subjects and an empty region name no one either.
+        self.config.write_text(live_config(region=""))
+        r, boot = self.run_play(hostvars="router_role=B")
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(boot, "True")
+
+    def test_two_routers_with_no_router_role_render_again_when_every_slot_is_unassigned(self):
+        self.config.write_text(live_config(region=unassigned()))
+        r, boot = self.run_play(more_hosts=("router-b",))
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertEqual(boot, "True")
+        self.assertIn("every slot subject in its live config is unassigned", r.stdout)
+
+    def test_a_router_that_is_not_the_portals_host_still_refuses_anything_else(self):
+        # One certificate, a later generation, no markers, two regions or a
+        # carriage return in the region: the router may serve a holder, or the
+        # check cannot tell, so the refusal stands. With no live config it
+        # refuses too (test_a_router_that_is_not_the_portals_host_is_refused).
+        a = anchor(0)
+        cases = {
+            "a certificate": live_config([f"{a}.unassigned", "goat-alice-trial-peer"]),
+            "a later generation": live_config([f"{a}.g2", f"{anchor(1)}.unassigned"]),
+            "no markers": live_config(region=unassigned()).replace("// BEGIN: slot subjects", "// slot subjects"),
+            "two regions": live_config(region=unassigned()).replace("    ],\n", "      // BEGIN: slot subjects\n" + unassigned(1) + "      // END: slot subjects\n    ],\n", 1),
+            "a carriage return": live_config(region=unassigned().replace("},\n", "},\r\n", 1)),
+        }
+        for name, text in cases.items():
+            with self.subTest(name):
+                self.config.write_text(text)
+                r, _ = self.run_play(hostvars="router_role=B")
+                self.assertRefused(r)
+                self.assertIn("is not the host the portal runs on", r.stdout)
+                self.assertIn("names a slot subject that is not unassigned", r.stdout)
+
     def test_a_pattern_starting_mid_line_hides_nothing(self):
         a, b = anchor(0), anchor(1)
         # A comment that ends in a whole unassigned subject: taken out mid-line, it

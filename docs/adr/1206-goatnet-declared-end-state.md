@@ -14,9 +14,11 @@ goatbuilder now knows what each goatnet is supposed to be running, and checks th
 
 ## Decision
 
-The operator's words are the requirement:
+The requirement:
 
-> we need goatbuilder to be aware of what a correct deployed state should be and we need that to be flexible against possible modifications to the set of services run like some goat envs might not host all services might not have sandbox services or might not have grafana or something like that, or might need to do a single computer host not by choice but necessity so it needs to be flexible in defining end state and needs to be able to verify however that whatever is intended is fullly deployed and active and in a healthy and functial state including cross service threading of zta and such things
+- goatbuilder knows what a correct deployed state is.
+- That end state is flexible: a goatnet may not host every service (no sandbox services, no Grafana), or may run on a single computer out of necessity.
+- goatbuilder verifies that whatever is intended is fully deployed, active, healthy and working, including the zero-trust links between services.
 
 Applied:
 

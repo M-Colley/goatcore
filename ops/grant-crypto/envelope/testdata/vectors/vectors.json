@@ -89,13 +89,13 @@
       },
       "keyexpr": "data/coalition-air/cop"
     },
-    "env-v2-suite": {
+    "env-unknown-suite": {
       "envelope": {
         "ct": "sDhchS/IQ9LIE9daINzWRYK0utmT66fk0r5/fzKlbYsKe+wI0iayQFBZ6GgLgUl/ZBWEQxJGN0vozXWKpxxtLyhfBpY=",
         "gen": 7,
         "nonce": "XcWj7CIYCqKe1JTL",
         "rs": "coalition-air",
-        "suite": "v2-x25519-mlkem768"
+        "suite": "v0-unknown"
       },
       "bundle": {
         "suite": "v1-ecdh-p256",
@@ -213,7 +213,7 @@
     },
     {
       "name": "unsupported suite on the envelope",
-      "artifact": "env-v2-suite",
+      "artifact": "env-unknown-suite",
       "member": "member",
       "verify": "keyservice",
       "expect": {

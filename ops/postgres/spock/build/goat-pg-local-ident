@@ -1,0 +1,81 @@
+#!/usr/bin/env bash
+# goat-pg-local-ident: starts Postgres through the base image's entrypoint
+# (/usr/local/bin/docker-entrypoint.sh) with this image's lines of the
+# postgres-a-local map in $PGDATA/pg_ident.conf.
+#
+# pg_hba.conf's first local rule is `local all all peer map=postgres-a-local`.
+# The postgres and root OS users sign in on the Unix socket as any role; any
+# other uid only as a role that another line of the same map names (blocks of a
+# shared writer, ops/ansible/tasks/postgres-a-hba.yml: designed, not built), and
+# a uid with no name in /etc/passwd not at all.
+#
+# The block between the markers below is written before the server takes a
+# connection on the socket: on a new data directory after initdb and before the
+# base entrypoint's temporary server runs the init files as postgres; on an
+# existing data directory before the server starts. Every other line of the
+# file stays as it is. Exit 65: the file holds a BEGIN marker without its END
+# marker, or the reverse.
+#
+# With GOAT_PG_TLS on or required (the host's postgres_tls), every process the
+# server starts reads $GOAT_PG_TLS_DIR/openssl-pq-groups.cnf as OPENSSL_CONF:
+# the image's crypto policy with the key-exchange groups SecP256r1MLKEM768,
+# P-256 and P-384 (ADR 1325), which libpq in this server's subscriptions and
+# streaming replication offers. tasks/postgres-a-tls.yml copies it there.
+# Exit 66: TLS is on and the file is not there (the play copies it before it
+# starts postgres-a, and checks it). Off or unset, OPENSSL_CONF is left as the
+# container has it.
+set -Eeo pipefail
+
+BASE_ENTRYPOINT=/usr/local/bin/docker-entrypoint.sh
+BEGIN='# --- BEGIN goat postgres-a-local ---'
+END='# --- END goat postgres-a-local ---'
+
+goat_keep_local_ident() {
+  local f="$PGDATA/pg_ident.conf" begins ends
+  [ -e "$f" ] || : > "$f"
+  begins="$(grep -cxF -- "$BEGIN" "$f" || true)"
+  ends="$(grep -cxF -- "$END" "$f" || true)"
+  if [ "$begins" != "$ends" ] || [ "$begins" -gt 1 ]; then
+    echo "goat-pg-local-ident: $f holds $begins '$BEGIN' and $ends '$END' lines; fix the file by hand" >&2
+    exit 65
+  fi
+  awk -v b="$BEGIN" -v e="$END" '$0 == b { skip = 1; next } $0 == e { skip = 0; next } !skip' "$f" > "$f.goat-new"
+  printf '%s\n' "$BEGIN" \
+    'postgres-a-local postgres all' \
+    'postgres-a-local root all' \
+    "$END" >> "$f.goat-new"
+  chmod 0600 "$f.goat-new"
+  mv "$f.goat-new" "$f"
+}
+
+case "${GOAT_PG_TLS:-}" in
+  on|required)
+    GOAT_PG_OPENSSL_CONF="${GOAT_PG_TLS_DIR:-/svid}/openssl-pq-groups.cnf"
+    if [ ! -r "$GOAT_PG_OPENSSL_CONF" ]; then
+      echo "goat-pg-local-ident: GOAT_PG_TLS=$GOAT_PG_TLS and no readable $GOAT_PG_OPENSSL_CONF; tasks/postgres-a-tls.yml copies it there" >&2
+      exit 66
+    fi
+    export OPENSSL_CONF="$GOAT_PG_OPENSSL_CONF"
+    ;;
+esac
+
+# shellcheck source=/dev/null
+source "$BASE_ENTRYPOINT"
+
+# A new data directory: the base entrypoint runs initdb, then starts a
+# temporary server and runs the init files over the socket as postgres.
+eval "goat_base_$(declare -f docker_temp_server_start)"
+docker_temp_server_start() {
+  goat_keep_local_ident
+  goat_base_docker_temp_server_start "$@"
+}
+
+# The base entrypoint treats a first argument that is a flag as flags to postgres.
+if [ "$#" -eq 0 ] || [ "${1:0:1}" = '-' ]; then set -- postgres "$@"; fi
+# An existing data directory: before the server starts. As root the base
+# entrypoint refuses to start the server, so nothing is written.
+if [ "$1" = postgres ] && ! _pg_want_help "$@" && [ -s "$PGDATA/PG_VERSION" ] && [ "$(id -u)" != 0 ]; then
+  goat_keep_local_ident
+fi
+
+_main "$@"

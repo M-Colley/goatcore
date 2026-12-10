@@ -219,7 +219,7 @@ func TestImportKeepsIDsAndCarriesIdentitySequence(t *testing.T) {
 		t.Fatalf("next topic identity after import = %d, want 10 (sqlite_sequence was 9)", next)
 	}
 
-	r, err := registry.Open(dsn)
+	r, err := registry.MigrateAndOpen(dsn)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -95,6 +95,24 @@
       no_log: true
       when: _ory_is_primary | bool
 
+    # Kratos and Hydra log in with this password over SCRAM-SHA-256, which keys an HMAC
+    # with it; the Go FIPS module refuses an HMAC key under 112 bits, so Kratos on its FIPS
+    # image (fips140=only) does not start on a shorter one. Only where that image is pinned
+    # (ory_kratos_image, the role default included): on the upstream image a short password
+    # still works. Prints the length, never the value.
+    - name: The Postgres superuser password is at least 14 bytes (a SCRAM password on the Go FIPS module)
+      ansible.builtin.assert:
+        that:
+          - postgres_superuser_password | length >= 14
+        fail_msg: >-
+          postgres_superuser_password is {{ postgres_superuser_password | length }} characters; a SCRAM
+          password of a component on the Go FIPS module is at least 14 bytes (112 bits). Rotate it to a
+          longer value (goatbuilder secrets init generates 43 characters). Nothing on the host was changed.
+        quiet: true
+      when:
+        - _ory_is_primary | bool
+        - (ory_kratos_image | default('')) is search('/goat-ory-kratos-fips[:@]')
+
     - name: Verify mgmt-host base stack is up (postgres-a)
       ansible.builtin.command:
         cmd: docker compose -f /opt/mgmt-host/docker-compose.yml ps -q postgres-a
@@ -123,3 +141,48 @@
     # one-shots, which only run on A. B's base watcher comes from site-bootstrap.
     - role: mgmt-host-compose-watch
       when: _ory_is_primary | bool
+
+  # mgmt-host.yml leaves management-a created and not started while the Hydra
+  # it names as its issuer does not answer (standup phase 5, join-node pass 1).
+  # The ory role's last check waits for that discovery document, so it answers
+  # now: start management-a, and wait until it stays running.
+  post_tasks:
+    - name: Read management-a's state
+      ansible.builtin.command:
+        cmd: docker inspect -f '{{ '{{' }}.State.Status{{ '}}' }}' management-a
+      register: _ory_management_state
+      changed_when: false
+      failed_when: false
+      when:
+        - _ory_is_primary | bool
+        - not ansible_check_mode
+
+    - name: Start management-a now that its issuer answers
+      ansible.builtin.command:
+        cmd: docker start management-a
+      when:
+        - _ory_is_primary | bool
+        - not ansible_check_mode
+        - (_ory_management_state.stdout | default('') | trim) == 'created'
+      register: _ory_management_started
+      changed_when: true
+
+    # management-a exits within seconds of its start when it cannot read its
+    # issuer's discovery document or its database; still running with no
+    # restart after 20 s, it has started.
+    - name: Give management-a 20 seconds to start
+      ansible.builtin.pause:
+        seconds: 20
+      when: _ory_management_started is changed
+
+    - name: Wait until management-a stays running
+      ansible.builtin.shell:
+        cmd: >-
+          s=$(docker inspect -f '{{ '{{' }}.State.Status{{ '}}' }} {{ '{{' }}.RestartCount{{ '}}' }}' management-a 2>&1);
+          [ "$s" = "running 0" ] && exit 0;
+          echo "management-a is '$s' (status, restarts) 20 s after its start, not 'running 0'. Its last 20 log lines:";
+          docker logs --tail 20 management-a 2>&1;
+          exit 1
+      register: _ory_management_after
+      changed_when: false
+      when: _ory_management_started is changed

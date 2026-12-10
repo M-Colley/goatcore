@@ -1762,7 +1762,7 @@ func (s *Server) approvalCeiling(r *http.Request, p *onboardstore.Proposal, deci
 	// a sponsor is not a console admin and holds none. ADR 1071 already caps
 	// this value at invite MINT (onboarding.go:632); it was never applied to
 	// the sponsor's own vouch on the web path, which is the second half of the
-	// operator's rule: sponsors sponsor up to their own level.
+	// rule: sponsors sponsor up to their own level.
 	//
 	// An empty MaxTier means operator-minted sponsorship, i.e. unrestricted —
 	// the same reading the mint path already uses, so this changes no existing

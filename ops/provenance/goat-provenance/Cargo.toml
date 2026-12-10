@@ -17,7 +17,7 @@ base64 = "0.22"
 pem = "3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-thiserror = "1"
+thiserror = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 # `verify`: the leaf's signature is checked against each goatnet CA root
 # whatever the root's algorithm (ring backend, already in the tree via rustls).
@@ -26,5 +26,5 @@ x509-parser = { version = "0.16", features = ["verify"] }
 zenoh = { version = "=1.10.2", default-features = false, features = ["transport_tls", "transport_tcp"] }
 
 [dev-dependencies]
-rcgen = "0.13"
+rcgen = "0.14"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }

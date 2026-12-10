@@ -14,8 +14,12 @@ import importlib.util, json, hashlib, os, sys, base64
 REPO=sys.argv[1]
 spec=importlib.util.spec_from_file_location("d", f"{REPO}/ops/federation/standup/directory.py"); d=importlib.util.module_from_spec(spec); spec.loader.exec_module(d)
 V1=f"{REPO}/ops/federation/vectors"; OUT=f"{REPO}/ops/federation/vectors-v2"; V2=OUT
-seed={s: bytes.fromhex(open(f"{V1}/testkeys/{s}.seed.hex").read().strip()) for s in ("xaa","xab")}
-def load(s): return json.loads(open(f"{V1}/compose-full/package-{s}.canonical.json","rb").read())
+def read_bytes(p):
+    with open(p,"rb") as fh: return fh.read()
+def write_bytes(p, data):
+    with open(p,"wb") as fh: fh.write(data)
+seed={s: bytes.fromhex(read_bytes(f"{V1}/testkeys/{s}.seed.hex").decode().strip()) for s in ("xaa","xab")}
+def load(s): return json.loads(read_bytes(f"{V1}/compose-full/package-{s}.canonical.json"))
 NEXT={"xaa":"sha256:"+hashlib.sha256(b"xaa next CA (test vector)").hexdigest(),
       "xab":"sha256:"+hashlib.sha256(b"xab next CA (test vector)").hexdigest()}
 def pkg(s, version, nxt):
@@ -26,12 +30,12 @@ def pkg(s, version, nxt):
     return v, si
 def write(dirn, name, data):
     os.makedirs(dirn, exist_ok=True)
-    open(os.path.join(dirn,name),"wb").write(data)
+    write_bytes(os.path.join(dirn,name), data)
 def write_pkg(dirn, s, v, si):
     write(dirn, f"package-{s}.canonical.json", d.canonical(v))
     write(dirn, f"package-{s}.signing-input.canonical.json", si)
     write(dirn, f"package-{s}.pretty.json", (json.dumps(v, indent=2, sort_keys=True, ensure_ascii=False)+"\n").encode())
-agree=json.loads(open(f"{V1}/compose-full/agreement.canonical.json","rb").read())
+agree=json.loads(read_bytes(f"{V1}/compose-full/agreement.canonical.json"))
 def agreement(nexts):
     a=json.loads(json.dumps(agree)); a["spec"]="federation-agreement/v2"
     for p in a["parties"]:
@@ -59,11 +63,11 @@ for fname, mut in (("next-equals-current.json", lambda v: v["identity"].__setite
     v=load("xaa"); v.pop("signature",None); v["spec"]="federation-package/v2"; mut(v)
     write(m,fname,d.canonical(v))
 
-def rd(p): return json.loads(open(p,"rb").read())
+def rd(p): return json.loads(read_bytes(p))
 def put(dirn, s, v):
     os.makedirs(dirn, exist_ok=True)
-    open(f"{dirn}/package-{s}.canonical.json","wb").write(d.canonical(v))
-    open(f"{dirn}/package-{s}.pretty.json","wb").write((json.dumps(v,indent=2,sort_keys=True,ensure_ascii=False)+"\n").encode())
+    write_bytes(f"{dirn}/package-{s}.canonical.json", d.canonical(v))
+    write_bytes(f"{dirn}/package-{s}.pretty.json", (json.dumps(v,indent=2,sort_keys=True,ensure_ascii=False)+"\n").encode())
 v2a=rd(f"{V2}/compose-next-one-side/package-xaa.canonical.json")
 v1b=rd(f"{V1}/compose-full/package-xab.canonical.json")
 v1a=rd(f"{V1}/compose-full/package-xaa.canonical.json")

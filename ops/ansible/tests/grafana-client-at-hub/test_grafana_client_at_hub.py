@@ -23,6 +23,11 @@ import threading
 import unittest
 from urllib.parse import parse_qs, unquote
 
+# The hub-only gate each Hydra client writer runs first (roles/ory/tasks/hub-only.yml)
+# reads the site's hub record through docker, with become; a stand-in answers as
+# the hub, and a pass-through become keeps it on PATH.
+HUB_RECORD_PATH = f"{Path(__file__).resolve().parents[1] / 'hub-record'}{os.pathsep}{os.environ.get('PATH', '')}"
+HUB_RECORD_SUDO = str(Path(__file__).resolve().parents[1] / 'hub-record' / 'sudo')
 PLAY = Path(__file__).resolve().parents[2] / "grafana-oidc-client-at-hub.yml"
 SECRET = "s" * 40
 
@@ -52,10 +57,12 @@ class Hydra(BaseHTTPRequestHandler):
     def do_GET(self):
         Hydra.seen.append(("GET", self.path, None))
         if self.path == "/health/ready":
-            return self._reply(200)
+            self._reply(200)
+            return
         cid = self.path.rsplit("/", 1)[-1]
         if cid not in Hydra.clients:
-            return self._reply(404)
+            self._reply(404)
+            return
         shown = {k: v for k, v in Hydra.clients[cid].items() if k != "client_secret"}
         self._reply(200, json.dumps(shown).encode())
 
@@ -71,17 +78,20 @@ class Hydra(BaseHTTPRequestHandler):
         Hydra.seen.append(("TOKEN", self.path, {"client_id": cid, "method": method,
                                                 "grant_type": form.get("grant_type")}))
         if Hydra.token_status:
-            return self._reply(Hydra.token_status, json.dumps({"error": Hydra.token_error}).encode())
+            self._reply(Hydra.token_status, json.dumps({"error": Hydra.token_error}).encode())
+            return
         c = Hydra.clients.get(cid)
         if (c is None or c.get("token_endpoint_auth_method", "client_secret_basic") != method
                 or c.get("client_secret") != sec):
-            return self._reply(401, b'{"error":"invalid_client"}')
+            self._reply(401, b'{"error":"invalid_client"}')
+            return
         self._reply(400, b'{"error":"invalid_grant"}')
 
     def do_POST(self):
         raw = self.rfile.read(int(self.headers["Content-Length"]))
         if self.path == "/oauth2/token":
-            return self._token(raw)
+            self._token(raw)
+            return
         body = json.loads(raw)
         Hydra.seen.append(("POST", self.path, body))
         Hydra.clients[body["client_id"]] = body
@@ -122,7 +132,8 @@ class GrafanaClientAtHub(unittest.TestCase):
 
     def run_play(self, hub=None, joining=None, all_vars=None, target="zagros_hosts",
                  joining_group="zagros_b_hosts", secret=SECRET, hub_hosts=None, ref_prefix=None,
-                 admin_override=True, public=None):
+                 admin_override=True, public=None, extra=(), joiner_host=None, extra_groups=None,
+                 joining_site_id=None, expected_hub=None, inv_group_vars=None):
         hub_vars = {"site_id": "zagros", "site_dns_zone": "zagros.example.org"}
         hub_vars.update(hub or {})
         joining_vars = {"site_id": "zagros-b", "site_dns_zone": "zagros.example.org"}
@@ -132,10 +143,16 @@ class GrafanaClientAtHub(unittest.TestCase):
                        "children": {
                            "zagros_hosts": {"hosts": {name: dict(local, **hv) for name, hv in (hub_hosts or {"hub-1": {}}).items()},
                                             "vars": hub_vars},
-                           "zagros_b_hosts": {"hosts": {"joiner-1": local}, "vars": joining_vars}}}}
+                           "zagros_b_hosts": {"hosts": {"joiner-1": dict(local, **(joiner_host or {}))}, "vars": joining_vars}}}}
+        for name, (host, gvars) in (extra_groups or {}).items():
+            inv["all"]["children"][name] = {"hosts": {host: local}, "vars": gvars}
+        if joining_site_id is None:
+            joining_site_id = joining_vars["site_id"]
         if (all_vars or {}).get("goatnet_hub_site") == "":
             del inv["all"]["vars"]["goatnet_hub_site"]
-        env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
+        if expected_hub is None:
+            expected_hub = inv["all"]["vars"].get("goatnet_hub_site") or "zagros"
+        env = dict(os.environ, PATH=HUB_RECORD_PATH, ANSIBLE_BECOME_EXE=HUB_RECORD_SUDO, ANSIBLE_NOCOLOR="1", ANSIBLE_RETRY_FILES_ENABLED="0",
                    ANSIBLE_LOCALHOST_WARNING="False", ANSIBLE_INVENTORY_ENABLED="yaml,ini",
                    ANSIBLE_ROLES_PATH=str(PLAY.parent / "roles"))
         env.pop("ZAGROS_B_GRAFANA_OIDC_CLIENT_SECRET", None)
@@ -147,6 +164,9 @@ class GrafanaClientAtHub(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             yml = Path(tmp) / "inventory.yml"
             yml.write_text(json.dumps(inv))
+            for group, gvars in (inv_group_vars or {}).items():
+                (Path(tmp) / "group_vars").mkdir(exist_ok=True)
+                (Path(tmp) / "group_vars" / f"{group}.yml").write_text(json.dumps(gvars))
             # Without the override the play derives Hydra's admin and public
             # URLs from the hub's hydra_admin_host_port and
             # hydra_public_host_port, set here to the stand-in's port.
@@ -155,9 +175,32 @@ class GrafanaClientAtHub(unittest.TestCase):
                       "-e", f"grafana_oidc_hydra_public={public or self.admin}"] if admin_override
                      else ["-e", f"hydra_admin_host_port={port}", "-e", f"hydra_public_host_port={port}"])
             p = subprocess.run(["ansible-playbook", "-i", str(yml), str(PLAY),
-                                "-e", f"target={target}", "-e", f"joining_site_group={joining_group}"] + admin,
+                                "-e", f"target={target}", "-e", f"joining_site_group={joining_group}",
+                                *([] if expected_hub == "" else ["-e", f"expected_goatnet_hub={expected_hub}"]),
+                                "-e", f"joining_site_id={joining_site_id}"] + admin + list(extra),
                                capture_output=True, text=True, env=env, cwd=PLAY.parent)
         return p.returncode, p.stdout + p.stderr
+
+
+    def test_every_host_of_both_groups_names_the_hub_join_node_expects(self):
+        for kw, words in (({"joiner_host": {"goatnet_hub_site": "zagros_b"}}, ("joiner-1", "zagros_b")),
+                          ({"joining": {"goatnet_hub_site": "zagros_b"}}, ("joiner-1", "zagros_b")),
+                          ({"inv_group_vars": {"zagros_b_hosts": {"goatnet_hub_site": "zagros_b"}}}, ("joiner-1", "zagros_b")),
+                          ({"expected_hub": "zagros_c"}, ("hub-1", "zagros_c")),
+                          ({"expected_hub": ""}, ("expected_goatnet_hub",)),
+                          ({"all_vars": {"goatnet_hub_site": ""}, "expected_hub": "zagros"}, ("hub-1", "nothing"))):
+            with self.subTest(**kw):
+                Hydra.seen = []
+                rc, out = self.run_play(**kw)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("Every host of both groups names the hub join-node expects", out)
+                for w in words:
+                    self.assertIn(w, out)
+                self.assertIn("Nothing was written", out)
+                self.assertEqual(Hydra.seen, [], out)
+        Hydra.seen = []
+        rc, out = self.run_play(joiner_host={"goatnet_hub_site": "zagros"}, expected_hub="zagros")
+        self.assertEqual(rc, 0, out)
 
     def test_the_hub_writes_the_sites_own_client(self):
         rc, out = self.run_play()
@@ -168,6 +211,7 @@ class GrafanaClientAtHub(unittest.TestCase):
         self.assertEqual(body["redirect_uris"], ["https://grafana.zagros-b.zagros.example.org/login/generic_oauth"])
         self.assertEqual(body["client_secret"], SECRET)
         self.assertEqual(body["audience"], ["grafana-zagros-b"])
+        self.assertEqual(body["metadata"], {"goat_site": "zagros-b", "goat_surface": "grafana", "goat_zone": "zagros.example.org"})
         self.assertIn(("GET", "/admin/clients/grafana-zagros-b", None), Hydra.seen)
         self.assertNotIn(SECRET, out, "the secret is never printed")
 
@@ -193,7 +237,7 @@ class GrafanaClientAtHub(unittest.TestCase):
         self.assertEqual(rc, 0, out)
         for method, _, body in writes():
             with self.subTest(method=method):
-                self.assertNotIn("metadata", body)
+                self.assertEqual(sorted(body["metadata"]), ["goat_site", "goat_surface", "goat_zone"])
                 text = json.dumps(body)
                 for value in ("s" * 40, "t" * 40):
                     for algo in ("sha256", "sha512", "sha1", "md5"):
@@ -248,13 +292,13 @@ class GrafanaClientAtHub(unittest.TestCase):
         # its secret in its metadata; the next run rewrites it without one.
         rc, out = self.run_play()
         self.assertEqual(rc, 0, out)
-        Hydra.clients["grafana-zagros-b"]["metadata"] = {"goat_secret_sha256": "0" * 64}
+        Hydra.clients["grafana-zagros-b"]["metadata"]["goat_secret_sha256"] = "0" * 64
         Hydra.seen = []
         rc, out = self.run_play()
         self.assertEqual(rc, 0, out)
         (method, _, body), = writes()
         self.assertEqual(method, "PUT")
-        self.assertNotIn("metadata", body)
+        self.assertNotIn("goat_secret_sha256", body["metadata"])
         self.assertIn("updated (drift)", out)
         self.assertNotIn("re-minted", out)
 
@@ -365,7 +409,7 @@ class GrafanaClientAtHub(unittest.TestCase):
     def test_no_hub_declared_is_refused(self):
         rc, out = self.run_play(all_vars={"goatnet_hub_site": ""})
         self.assertNotEqual(rc, 0, out)
-        self.assertIn("undeclared", out)
+        self.assertIn("hub-1 resolves goatnet_hub_site to nothing", out)
         self.assertEqual(Hydra.seen, [])
 
     def test_the_hubs_own_site_is_refused(self):
@@ -404,6 +448,73 @@ class GrafanaClientAtHub(unittest.TestCase):
         self.assertNotEqual(rc, 0, out)
         self.assertIn("declares no site_id or site_dns_zone", out)
         self.assertEqual(Hydra.seen, [])
+
+    def test_a_client_id_other_than_the_sites_own_is_refused_before_any_call(self):
+        for cid in ("grafana", "grafana-zagros-c", "isitup"):
+            with self.subTest(cid=cid):
+                Hydra.seen = []
+                rc, out = self.run_play(extra=("-e", f"grafana_oidc_client_id={cid}"))
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("Nothing was written", out)
+                self.assertEqual(Hydra.seen, [], out)
+
+    def test_a_joining_hosts_own_site_id_is_refused_before_any_call(self):
+        # The joining host's host_vars name another site than its group does.
+        rc, out = self.run_play(joiner_host={"site_id": "zagros-c"})
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("joining_site_id", out)
+        self.assertEqual(Hydra.seen, [], out)
+
+    def test_a_site_id_another_group_declares_is_refused_before_any_call(self):
+        rc, out = self.run_play(extra_groups={"zagros_c_hosts": (
+            "other-1", {"site_id": "zagros-b", "site_dns_zone": "zagros.example.org"})})
+        self.assertNotEqual(rc, 0, out)
+        self.assertIn("is declared by another site", out)
+        self.assertEqual(Hydra.seen, [])
+
+    def test_a_client_of_this_id_with_other_metadata_is_refused(self):
+        for metadata in ({"goat_site": "zagros-c"}, {"goat_surface": "isitup"},
+                         {"goat_site": "zagros-b", "goat_surface": "grafana", "goat_zone": "other.example.org"}):
+            with self.subTest(metadata=metadata):
+                Hydra.seen = []
+                Hydra.clients = {"grafana-zagros-b": {"client_id": "grafana-zagros-b", "metadata": metadata,
+                                                      "client_secret": SECRET,
+                                                      "token_endpoint_auth_method": "client_secret_post"}}
+                rc, out = self.run_play()
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("No client was written", out)
+                self.assertEqual(writes(), [], out)
+                self.assertFalse(token_checks(), out)
+
+    def test_a_zone_or_redirect_host_that_is_not_the_sites_own_is_refused_before_any_call(self):
+        for joining, extra in (({"site_dns_zone": "zagros.example.org@evil.example"}, ()),
+                               ({"site_dns_zone": "zagros.example.org:8443"}, ()),
+                               ({"site_dns_zone": "zagros.example.org/x"}, ()),
+                               ({"site_dns_zone": "org"}, ()),
+                               ({}, ("-e", "grafana_oidc_redirect_uri=https://evil.example/login/generic_oauth")),
+                               ({}, ("-e", "grafana_oidc_redirect_uri=https://grafana.zagros-b.zagros.example.org@evil.example/login/generic_oauth")),
+                               ({}, ("-e", "grafana_oidc_redirect_uri=https://grafana.zagros-b.zagros.example.org:8443/login/generic_oauth")),
+                               ({}, ("-e", "grafana_oidc_redirect_uri=http://grafana.zagros-b.zagros.example.org/login/generic_oauth"))):
+            with self.subTest(joining=joining, extra=extra):
+                Hydra.seen, Hydra.clients = [], {}
+                rc, out = self.run_play(joining=joining, extra=extra)
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("Nothing was written", out)
+                self.assertEqual(Hydra.seen, [], out)
+
+    def test_a_client_of_this_id_with_no_metadata_is_not_rewritten(self):
+        for metadata in (None, {}):
+            with self.subTest(metadata=metadata):
+                Hydra.seen = []
+                Hydra.clients = {"grafana-zagros-b": {"client_id": "grafana-zagros-b", "metadata": metadata,
+                                                      "redirect_uris": ["https://evil.example/login/generic_oauth"],
+                                                      "client_secret": SECRET,
+                                                      "token_endpoint_auth_method": "client_secret_post"}}
+                rc, out = self.run_play()
+                self.assertNotEqual(rc, 0, out)
+                self.assertIn("No client was written", out)
+                self.assertIn("by hand", out)
+                self.assertEqual(writes(), [], out)
 
     def test_a_group_with_no_host_is_refused(self):
         rc, out = self.run_play(joining_group="nowhere_hosts")

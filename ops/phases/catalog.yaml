@@ -316,7 +316,10 @@ phases:
   title: admit the edge on our core
   verify: the core runs on the new access configuration
   what: >-
-    splices the approved fragment into the core's access control,
+    splices the approved fragment into the core's access control
+    (on a goat-zenoh role core in per-uuid-slot-pool mode, which keeps no fragment,
+    declares the partner in the role's zenoh_sovereign_peerings instead,
+    and the role renders the rules its dry run showed),
     gives the core its peering certificate,
     restarts the core router and checks it came back
   why: >-
@@ -335,7 +338,8 @@ phases:
     goatbuilder runs it for you:
     goatbuilder federate plan <peering>,
     then goatbuilder federate deploy <peering> --approve-plan <plan hash> --approve-admission <digest> (at a terminal,
-    deploy asks for both approvals);
+    deploy asks for both approvals; without one,
+    deploy without --approve-admission shows what our core admits and the digest, and stops);
     by hand instead,
     the steps under By hand,
     then --from 11
@@ -390,9 +394,12 @@ phases:
   title: >-
     deploy the edge,
     then the outbound republisher (`peering-zenoh-edge.yml`,
-    then `peering-republisher.yml` with `--limit <peering>_core`)
+    then `peering-republisher.yml` with `--limit <edge-group>:<peering>_core`,
+    whose last play restarts the edge and the republisher together)
   verify: >-
-    the edge dials our core and accepts the partner's CN;
+    the edge dials our core and accepts the partner's CN
+    (when the same run restarts our core router, the check first waits for the core to answer a TLS handshake
+    on its port, up to `goat_zenoh_edge_inward_wait_seconds`, 300 s);
     the container `goat-fed-republisher-<them>` runs on the core host,
     its `/metrics` on loopback reads `goat_fed_republisher_local_subscribed 1` and `goat_fed_republisher_edge_linked 1`,
     and its log has one `release release/<set>/** -> wire from/<us>/<set>/**` line per offered set
@@ -406,15 +413,17 @@ phases:
     the goat-zenoh-edge container and its configuration and certificates.
     On the core host:
     the goat-fed-republisher-<them> container and its files.
-  runs: ops/ansible/peering-zenoh-edge.yml, then ops/ansible/peering-republisher.yml --limit <peering>_core
+  runs: ops/ansible/peering-zenoh-edge.yml, then ops/ansible/peering-republisher.yml --limit <edge-group>:<peering>_core
   by_hand: >-
     cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
     ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit
     <edge-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file>
-    peering-zenoh-edge.yml && cd ops/ansible && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
+    -e goat_peering_restart_together=true peering-zenoh-edge.yml && cd ops/ansible
+    && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws <profile> --
     ../scripts/ansible-preflight.sh -i inventory/peering-edges.ini [-i inventory/peering-<edge-group>.ini] --limit
-    <core-group> -e fed_edge_group=<edge-group> -e fed_work=<work> -e fed_counterparty=<counterparty-file>
-    peering-republisher.yml
+    <edge-group>:<core-group> -e fed_edge_group=<edge-group> -e fed_work=<work>
+    -e fed_counterparty=<counterparty-file>
+    -e goat_peering_restart_together=true peering-republisher.yml
   read: docs/operations/sovereign-federation-runbook.md#step-4--stand-up-your-edge-router
   failed_because: the edge does not link to your core, or the republisher is not subscribed
   then: read the edge log on your side; the [symptom table](#if-something-does-not-work)
@@ -426,7 +435,10 @@ phases:
   title: federate the SPIRE trust domains (ADR 1157 step 2)
   verify: >-
     our server refreshes their trust domain across the link,
-    or the play says the step was not done for a side with no SPIRE server
+    or the play says the step was not done for a side with no SPIRE server.
+    Before it declares anything, it refuses (GB-638) when nothing publishes our SPIRE
+    server's bundle endpoint where the inbound forward dials it, as phase 1's
+    spire-bundle check does
   what: runs `peering-spire.yml`
   why: >-
     Each side recognises the other's SPIRE trust domain (ADR 1157 step 2),
@@ -445,7 +457,9 @@ phases:
     peering-spire.yml
   read: docs/operations/sovereign-federation-runbook.md#deploy--carry-out-the-approved-plan
   failed_because: the SPIRE play failed
-  then: check the link from phase 11 is up
+  then: >-
+    check the link from phase 11 is up. GB-638: publish our SPIRE server's bundle endpoint
+    (the four lines and the deploy the message names), then run phase 13 again
 - verb: federate
   phase: 14
   id: acceptance
@@ -527,7 +541,8 @@ phases:
     ops/scripts/inventory-hosts.py,
     ops/scripts/standup-host-preflight.py,
     ops/scripts/goatlite-render.py,
-    ops/secrets/posture.py
+    ops/secrets/posture.py,
+    ops/scripts/goatnet-lock.py
   by_hand: >-
     goatbuilder standup <env> --site <site> --from 1 --to 1 --dry-run prints this phase's commands exactly as the run
     starts them;
@@ -590,6 +605,9 @@ phases:
     database passwords,
     the NetBird encryption key,
     cipher passphrases) into the declared secrets store.
+    At a joining site (goatnet_founder: false) the values every site shares are taken from the founder's
+    with join-node's step (join-site-secrets.py), compared with them by digest,
+    and only the site's own are minted.
   why: >-
     The plays from phase 5 on read these values;
     generating them once,
@@ -597,7 +615,9 @@ phases:
     means every phase reads the same values.
   changes: The site's secrets store (the operator's envrc or the declared value store); a value already present is kept.
   verify: the site's `<SITE>_` values are listed after `direnv allow` (or read from the declared store)
-  runs: ops/scripts/newsite-secrets.sh
+  runs: >-
+    ops/scripts/newsite-secrets.sh,
+    ops/scripts/join-site-secrets.py
   by_hand: >-
     goatbuilder standup <env> --site <site> --from 3 --to 3 --dry-run prints this phase's commands exactly as the run
     starts them;
@@ -642,7 +662,9 @@ phases:
     NetBird management,
     signal and Traefik,
     everything that does not need Ory (a joiner runs site-bootstrap-for).
-    An internet site then connects to its relays (rathole client).
+    An internet site then generates its relay inventory from terraform and connects to its relays,
+    built before this phase ([Relay tier](#relay-tier)), with the rathole client;
+    a joiner owns none and connects to its founder's, from the founder's relay inventory.
   why: Ory and the account seed need this stack up; the seed waits for Ory and runs in phase 6.
   changes: >-
     The mgmt stack's containers and their configuration on the site's hosts;
@@ -679,6 +701,9 @@ phases:
     A joiner seeds its data from the founder,
     re-runs site-bootstrap with Spock on,
     and wires Spock replication in both directions with the founder.
+    In island mode (inter_site_spock_topology: explicit),
+    every other peer the joiner names in inter_site_spock_peers is wired the same way,
+    before the joiner's own wiring checks each one.
   why: >-
     Ory must be up before the account seed,
     and a joiner's replication needs both halves wired before its data is consistent with the founder's.
@@ -696,6 +721,7 @@ phases:
     ops/ansible/site-bootstrap.yml,
     ops/ansible/site-bootstrap-for.yml,
     ops/ansible/spock-mesh-wire.yml,
+    ops/ansible/spock-drift-watch.yml,
     ops/ansible/site-seed-from-peer.yml
   by_hand: >-
     goatbuilder standup <env> --site <site> --from 6 --to 6 --dry-run prints this phase's commands exactly as the run
@@ -715,17 +741,23 @@ phases:
     On an internet site:
     the public TLS certificate through ACME (DNS-01),
     the relay inventory generated from terraform,
-    and the relay tier (coturn,
-    rathole,
-    TLS renewal).
-    A joiner is wired into its founder's relay ingress.
+    and the relay tier: goat-relay with the certbot deploy hook that reloads it on every renewal,
+    coturn STUN and rathole,
+    on the relay inventory's hosts,
+    named goat_relay_hosts by inventory/<site>-goat-relay-alias.ini
+    (written when the overlay keeps none).
+    On a goatnet whose relays run the NetBird relay container,
+    goat-relay replaces it on the same certificate.
+    A joiner has no relay tier of its own:
+    it takes its certificate on the token its group_vars declare
+    and is wired into its founder's relay ingress.
     A LAN site skips this phase.
   why: >-
     Peers on the internet reach the site through its relays and public names;
     without a valid certificate and relay tier they cannot enrol.
   changes: >-
     Traefik's public certificate,
-    the generated relay inventory,
+    the generated relay inventory and its goat-relay alias,
     the relay hosts' services;
     on a joiner,
     the founder's relay ingress.
@@ -733,7 +765,8 @@ phases:
   runs: >-
     ops/ansible/traefik-acme.yml,
     ops/ansible/inventory/generate-relays.sh,
-    ops/ansible/relay-server.yml,
+    ops/scripts/standup-relay-alias.sh,
+    ops/ansible/goat-relay-colocated.yml,
     ops/ansible/relay-ingress-add-site.yml
   by_hand: >-
     goatbuilder standup <env> --site <site> --from 7 --to 7 --dry-run prints this phase's commands exactly as the run
@@ -781,7 +814,7 @@ phases:
   what: >-
     Deploys the per-site zenoh router,
     bound to the host's mesh IP with the certificate from phase 4 or 8,
-    and the SPIRE server on the founder's first host for workload identity.
+    and the SPIRE server on the site's first host for workload identity.
     A joiner first turns on signal federation with its founder,
     with join-node phase 13's own steps:
     a gate on both sites' declarations,
@@ -987,7 +1020,12 @@ phases:
     once),
     the onboarding intake,
     onboard-runner,
-    grant-keyd and the opt-in synthetic vendors.
+    grant-keyd,
+    the id-admin console and isitup when the site's vars.yml enables them
+    (on the founder mgmt host; not on a goatlite),
+    and the opt-in synthetic vendors
+    (onboarded into the portal's slot pool where the site's portal_identity_model is per-uuid-slot-pool;
+    on any other portal model the step says so in one line and skips).
     A gate checks every input those plays read before they run.
     Last,
     where the goatnet declares assay_probe_enabled,
@@ -1016,6 +1054,7 @@ phases:
     and an add-on whose group_var is absent skips with its reason
   runs: >-
     ops/ansible/netbird-acl-bootstrap.yml,
+    ops/scripts/goatnet-lock.py,
     ops/scripts/inventory-hosts.py,
     ops/ansible/netbird-acl-cutover.yml,
     ops/ansible/mesh-enroll-host.yml,
@@ -1034,6 +1073,8 @@ phases:
     ops/ansible/onboard-intake-deploy.yml,
     ops/ansible/onboard-runner-deploy.yml,
     ops/ansible/grant-keyd-deploy.yml,
+    ops/ansible/id-admin-console-deploy.yml,
+    ops/ansible/isitup-deploy.yml,
     ops/ansible/zenoh-synth-vendors-slot-pool-deploy.yml (an assembled tree's play;
     goatcore has none),
     ops/scripts/create-assay-probe-identity.sh,
@@ -1081,6 +1122,7 @@ phases:
     and the network-jump host,
     ADR 1131),
     then deploys the relay-health role on this goatnet's own box and on no other.
+    A joining site skips that step: the box is the goatnet's, stood up with its founder.
     The other goatnets' overviews gain the new goatnet when each is next deployed through its own release ladder.
   why: >-
     The rescue nodes are the way in when the mesh and the control plane are both down;
@@ -1141,6 +1183,56 @@ phases:
   read: docs/operations/goatnet-standup.md#the-run
   failed_because: the pull failed
   then: each image is named with its reason; fix it, then resume
+- verb: standup
+  phase: relay-renewal-proof
+  id: relay-renewal-proof
+  kind: A ∥
+  title: the relay's renewal proof, in the background from phase 7 to phase 13
+  what: >-
+    On an internet site, runs certbot renew --dry-run on the relay (a full ACME round trip against the staging
+    endpoint) in the background, from the end of phase 7's relay tier;
+    it is joined before phase 13.
+    Phase 7's relay tier then leaves the proof to it (relay_renewal_proof_later=true).
+    When the run does not reach phase 13, the relay tier runs the proof itself, as before.
+    A resume from phase 8 to 12 runs the proof again from its first step.
+    The proof runs in its own process group; a run that stops before the join kills it.
+  why: The round trip takes minutes; running it while phases 8 to 12 run takes it off the run's critical path.
+  changes: Nothing on the relay; certbot's dry run writes and removes its own DNS challenge record.
+  verify: the join before phase 13 prints the tail of its log, ending in certbot's congratulations line
+  runs: ops/ansible/relay-renewal-proof.yml
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 7 --to 13 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  read: docs/operations/goatnet-standup.md#the-run
+  failed_because: the relay's certificate could not be renewed unattended
+  then: >-
+    the log names the step certbot failed at;
+    fix it (the DNS-01 token,
+    the challenge record),
+    then resume from phase 7
+- verb: standup
+  phase: join-the-relay-renewal-proof-before-phase-13
+  id: join-the-relay-renewal-proof-before-phase-13
+  kind: A ∥
+  title: join the relay's renewal proof before phase 13
+  what: >-
+    Waits for the background renewal proof,
+    prints the tail of its log,
+    and stops the run there if the proof failed (GB-500).
+  why: >-
+    Acceptance grades a site whose relay can renew its certificate;
+    a relay that cannot renew takes the mesh's relay fallback down within 90 days.
+  changes: Nothing; it waits.
+  verify: the log is <state>/standup-<site>-relay-renewal.log, and the run goes on to phase 13
+  runs: 'nothing new: it waits for ops/ansible/relay-renewal-proof.yml'
+  by_hand: >-
+    goatbuilder standup <env> --site <site> --from 7 --to 13 --dry-run prints this phase's commands exactly as the run
+    starts them;
+    run each one from the repository root with ops/scripts/standup-phase-run '<command>'
+  read: docs/operations/goatnet-standup.md#the-run
+  failed_because: the renewal proof failed
+  then: fix the cause its log names, then resume from phase 7
 - verb: standup
   phase: observability-leg-host
   id: observability-leg-host
@@ -1225,6 +1317,58 @@ phases:
   read: docs/operations/goatnet-standup.md#the-obs-leg--built-in-parallel
   failed_because: the obs leg `stack` failed
   then: read <state>/standup-<site>-obs-stack.log, fix it, re-run with --obs-only, then resume
+- verb: join-node
+  phase: 0
+  id: ready
+  kind: GATE
+  title: the goatnet is ready to take this node
+  what: >-
+    Before anything is done on the node or any host,
+    reads what a 15-phase run would otherwise stop on partway:
+    every secret the run's Spock and front-door plays look up is set
+    (the site's own and every existing peer site's <SITE>_REPLICATOR_PASS,
+    the variable cloudflare_api_token reads,
+    the node's LUKS passphrase variable);
+    a core pair declares postgres_primary_app_name and postgres_standby_app_name;
+    once a mesh address is declared, the router leaf in the site's certificate manifest carries it and no TBD_;
+    every site the new site's Zenoh router dials declares router endpoints of its own;
+    a joining site does not take fabric-health's identity from SPIRE;
+    and, on every existing Spock site (the founder and each declared peer),
+    over the run's own transport:
+    free replication slots and origin states for the new site,
+    no lost inactive slot,
+    and no subscription that is not replicating from a provider no inventory declares.
+    It also checks this machine has 2 GiB free where the run writes.
+    Each problem is one line with its code, GB-501 to GB-509, and the exact fix.
+    A joining core is then told which Spock peers its site replicates with do not answer over SSH:
+    a warning only, since phase 13 goes on without reading such a peer and names it as owed.
+  why: >-
+    Each of these stops a run partway through phase 13,
+    twenty to forty minutes in,
+    and is found in seconds by reading.
+    A goatnet carries state from sites built and retired before this one,
+    and the new site's wiring needs room and clean state on every site it replicates with.
+  changes: >-
+    Nothing on any host:
+    the read is SELECTs on each existing site's Postgres (ops/ansible/join-readiness.yml),
+    never a subscription's provider DSN.
+    It writes one JSON file of what it read to the state directory.
+  verify: >-
+    the phase prints `join-readiness: the goatnet is ready to take <node>`
+  runs: >-
+    ops/scripts/join-readiness.py,
+    ops/scripts/ansible-preflight.sh (the read-only ops/ansible/join-readiness.yml),
+    ops/ansible/spock-peers-answer.yml
+  by_hand: >-
+    cd ops/ansible &&
+    python3 ../scripts/join-readiness.py <site> --node <node> --converge core --state-dir <state>
+    --play "<ansible-preflight prefix> <inventories>"
+  read: docs/design/goatbuilder.md
+  failed_because: an input the run needs is missing, or an existing site has no room or holds dead replication state
+  then: >-
+    apply the fix each GB-49x line names (goatbuilder explain GB-49x),
+    then run join-node again; phase 0 runs first.
+    --from 1 skips it.
 - verb: join-node
   phase: 1
   id: reach
@@ -1569,7 +1713,8 @@ phases:
     used once;
     in the checkout,
     the node's mesh address (ops/ansible/inventory/mgmt-hosts-mesh.ini,
-    and for a core node the site's group_vars and certificate manifest).
+    for a core node the site's group_vars and certificate manifest,
+    and for another class the mesh_ip_a/b its own group's vars.yml declares).
   verify: >-
     `netbird status` on the node shows Interface type:
     Kernel,
@@ -1654,7 +1799,9 @@ phases:
     then a data-only seed from the founder,
     then with Spock),
     deploys Ory,
-    wires the founder-side mirror and its own Spock wiring again,
+    wires the founder-side mirror
+    (in island mode the same mirror on each other peer the site names in inter_site_spock_peers)
+    and its own Spock wiring again,
     then turns on signal federation with its founder behind a gate,
     or prints a SKIP when the site declares it off.
     After signal federation,
@@ -1663,17 +1810,28 @@ phases:
     which keeps a leaf already minted),
     stages the service leaves onto the node (stage-service-leaves.yml),
     then,
-    behind a gate that resolves the site's SPIRE datastore password (GB-466),
+    behind a gate that the node carries no SPIRE federation beyond its founder's,
+    on the values Ansible resolves for it (spire-federation-effective-check.py; GB-482, GB-468),
+    and a gate that resolves the site's SPIRE datastore password (GB-466),
     runs the site's own SPIRE server and agent under its own trust domain (spire-deploy.yml,
     limited to the node;
     ADR 1164),
     so a site cut off from the others still issues its workloads' identities,
+    then,
+    behind a read-only check that the host the site names runs a server of the founder's trust domain
+    (spire-server-check.yml),
+    deploys the founder's SPIRE server again there,
+    so the two servers federate and each takes the other's bundle over the control path,
+    then checks that each holds the other's
+    (ADR 1164 D2;
+    refused at plan time unless both sites' group_vars declare it,
+    GB-467),
     then runs its own data router (zenoh-deploy.yml,
     limited to the node),
     which trusts that server's CA,
     so the site's fabric runs on its own router and not the founder's.
     The plan is refused when the site's group_vars do not wire the server's CA into the site's own router (GB-465),
-    when the site carries SPIRE federation settings (GB-482),
+    when the site carries SPIRE federation beyond its founder's trust domain (GB-482),
     when another host of the site's group is its router_role A host, or the node's own role is not A (GB-483),
     and when the server's host port is the NetBird management container's (GB-484).
     A joiner that declares signal federation off gets its front door next,
@@ -1699,6 +1857,14 @@ phases:
     the image substrate client (oci-substrate-deploy.yml) and the host network health publisher
     (host-net-publish-deploy.yml);
     each says in one line that its switch is off and ends where it is.
+    Then,
+    on a joiner's core node,
+    the site's key service in standby (grant-keyd-deploy.yml, limited to the node,
+    reading grant_keyd_standby: true from the site's own group_vars;
+    the plan is refused without it, GB-487),
+    running and admitted by the site's router and publishing nothing while the founder's answers (ADR 1164),
+    when the site pins a grant-keyd image ops/goatbuilder/image-features.yaml lists as knowing standby;
+    otherwise a SKIP line names the image to pin.
     Then the node's own node_exporter (node-exporter-deploy.yml),
     bound to its mesh address only,
     which an observability machine of the site scrapes.
@@ -1721,6 +1887,15 @@ phases:
     skipped on a joiner,
     whose state of record stays with the founder) and its monitoring stack.
     A breakglass or network-jump node gets its own play.
+    Before it, a network-jump machine gets an agent-only SPIRE node
+    (spire-agent-deploy.yml)
+    that attests to its site's own SPIRE server,
+    after a gate reads the live NetBird policy through the founder's management API
+    (spire-mesh-rule-check.py,
+    the two mesh addresses from inventory-hosts.py;
+    GB-491);
+    a site that declares no path to the server's attestation port is refused when the plan is made
+    (GB-490).
   why: >-
     The node is part of the site only once its class's services run and,
     for a joiner's core node,
@@ -1755,6 +1930,7 @@ phases:
     ops/ansible/site-seed-from-peer.yml,
     ops/ansible/spock-seed-current-check.yml,
     ops/ansible/spock-mesh-wire.yml,
+    ops/ansible/spock-drift-watch.yml,
     ops/scripts/signal-federation-check.py,
     ops/ansible/signal-federation-transport.yml,
     ops/ansible/traefik-acme.yml,
@@ -1764,7 +1940,12 @@ phases:
     ops/ansible/signal-federation-verify.yml,
     ops/scripts/mint-site-certs.sh,
     ops/ansible/stage-service-leaves.yml,
+    ops/scripts/spire-federation-effective-check.py,
     ops/ansible/spire-deploy.yml,
+    ops/ansible/spire-server-check.yml,
+    ops/scripts/inventory-hosts.py,
+    ops/scripts/spire-mesh-rule-check.py,
+    ops/ansible/spire-agent-deploy.yml,
     ops/ansible/zenoh-deploy.yml,
     ops/ansible/lan-traefik-routes.yml,
     ops/goatbuilder/endstate/endstate.py,
@@ -1781,6 +1962,7 @@ phases:
     ops/ansible/names-collector-deploy.yml,
     ops/ansible/oci-substrate-deploy.yml,
     ops/ansible/host-net-publish-deploy.yml,
+    ops/ansible/grant-keyd-deploy.yml,
     ops/ansible/node-exporter-deploy.yml,
     ops/scripts/with-secrets,
     ops/scripts/require-secret.sh,
@@ -1823,14 +2005,24 @@ phases:
     which does not reach the mesh,
     it is reached at --address.
     A type whose `reach` is `declared` (network-jump) is reached at the address its site declares for it.
-  why: Phase 4 masked them only for the run; a finished node takes its updates again.
-  changes: The node's apt-daily timers, unmasked, enabled and running.
+    Then, where the site's group declares assay_probe_enabled,
+    it installs the acceptance probe identity on the site's first management machine
+    (ops/scripts/create-assay-probe-identity.sh, as standup's phase 12 does),
+    and the goat CLI there when that machine has none,
+    since phase 15's goat rows run goat on it.
+  why: >-
+    Phase 4 masked them only for the run; a finished node takes its updates again.
+    Phase 15's goat rows need goat and the probe's context where they run.
+  changes: >-
+    The node's apt-daily timers, unmasked, enabled and running;
+    where the site declares the probe, the goat context assay-probe (and goat) on its first management machine.
   verify: the ssh command exits 0
   runs: >-
     an ssh command on the node (systemctl unmask,
     then enable --now),
     ops/scripts/inventory-hosts.py (the node's mesh address;
-    not --via door)
+    not --via door),
+    ops/scripts/create-assay-probe-identity.sh (only where the site declares assay_probe_enabled)
   by_hand: >-
     goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address> --from 14 --to 14
     --dry-run prints this phase's commands exactly as the run starts them;

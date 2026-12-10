@@ -24,7 +24,7 @@ crate, the schema, the catalog or this directory.
 
 ## The last release
 
-`baseline.yaml` names it: `goatbuilder/v0.9.0`, commit `4f2cf139`, with the
+`baseline.yaml` names it: `goatbuilder/v0.18.6`, commit `2e3d5d36`, with the
 SHA-256 of the released `goatbuilder-linux-amd64` binary the baseline was
 recorded from and of the `SHA256SUMS` that listed it. That binary's SHA-256 must
 also be its line in `crates/goatbuilder/tests/upgrade/releases.sha256`, the one
@@ -60,7 +60,9 @@ python3 ops/goatbuilder/compat/compat.py refresh --tag goatbuilder/v$v --bin ./g
 of that `SHA256SUMS`, one that disagrees with the shared pin list for a
 release already pinned there, and one whose `--version` is not the tag's: a
 local build of main reports the same version as the last release, so the
-version alone proves nothing. It never writes the pin list, and `check` refuses
+version alone proves nothing. It runs the kept invocations in a temporary
+worktree at the tag's commit, removed when it ends, so a checkout ahead of the
+tag records what the release answers in its own tree. It never writes the pin list, and `check` refuses
 a `baseline.yaml` whose binary that list does not pin (it names the file). It rewrites
 `surface.json`, the documents and their exit codes, and
 `baseline.yaml`. Review the diff: a document or code that changed between the two
@@ -184,6 +186,21 @@ over, exit 0, with nothing changed. A dry run on a goatlite that is not yet
 handed over runs the checkout's own `ops/scripts/goatlite-render.py`, which
 a kept fixture would have to copy, so that run is not kept.
 
+## A document that depends on the machine
+
+`doctor`'s rows are the tools, credentials and network of the machine that runs
+it, and its exit code says how that machine fared, so its document differs from
+machine to machine. Its invocation carries `machine_dependent:` with that
+reason. For such a document the exit code is not compared, and in each list
+only the fields every entry of the release's document carried are held
+(`shape_common` in `compat.py`): a row that passes on one machine and fails on
+another, and so lacks or carries `fix`, is no break. Its envelope (`schema`,
+`verb`, `ok`, `exit`, `checks`), its version, and a list that had entries
+keeping entries are held as for any kept document. The document refresh records
+is the release binary's `doctor` on the machine that ran the refresh; record it
+with a scratch `HOME` and a system `PATH` (`env -i HOME=<scratch> PATH=/usr/local/bin:/usr/bin:/bin`),
+so it names no person's paths.
+
 ## What is not checked here
 
 - The text of tables printed for a person, and the shell scripts beside the
@@ -196,8 +213,8 @@ a kept fixture would have to copy, so that run is not kept.
   `[possible values: …]`. The parser does not read that list, so such a change
   fails loudly ("lists none now"), and the parser is extended in that change.
 - The verbs listed under `not_kept:` in `documents/manifest.yaml`, each with
-  its reason (a script or Markdown instead of a document, a machine-dependent
-  readout, or a verb that reads a deployment or git history no fixture holds
+  its reason (a script or Markdown instead of a document, or a verb that reads
+  a deployment or git history no fixture holds
   yet). Every other verb has at least one kept document, and a test refuses a
   verb that has neither; the list only shrinks.
 - `federate` past its first refusal and its journal: a peering needs the

@@ -4,8 +4,8 @@
 # site"): an invite minted at A whose expiry has passed; while cut off, each
 # site's console reads it; both answer that it has expired, B's copy of the row
 # is not written, and after heal the invite is expired at both sites with no
-# conflict. (Row C22's close of a reactivation request on a read is an
-# operator page, with no machine route; it is not driven here.)
+# conflict. (Row C22's close of a reactivation request on a read is
+# console-x10-reactivation-close-is-derived.)
 #
 # Driven by: the real console's machine API at each site (../admin-stores.sh):
 # POST /api/onboard/invite at A, with SQL that moves its expires_at an hour

@@ -6,23 +6,12 @@ name: goat-cli-pr
 
 on:
   workflow_dispatch:  # the weekly path-filtered run starts it on main
+  # No path filter: goat-cli-pr-result reports on every pull request and on the
+  # queue's commit; the changes job decides whether the jobs run, and a
+  # skipped job counts as passed (docs/design/ci-discipline.md, "One result
+  # per workflow family").
   pull_request:
-    paths:
-      - 'crates/goat-cli/**'
-      - 'crates/goat-federation/**'
-      - 'ops/federation/vectors/**'
-      - 'crates/panoscope-core/**'
-      - 'crates/Cargo.toml'
-      - 'crates/Cargo.lock'
-      - 'clippy.toml'
-      - 'crates/clippy.toml'
-      - 'ops/operators/gen-roster.py'
-      - 'ops/operators/generate-affiliation-kind.py'
-      - '.github/workflows/goat-cli-pr.yml'
-      - 'crates/goat-errors/**'
-      - 'crates/goat-fun/**'
-      - 'crates/goat-selfupdate/**'
-      - 'ops/scripts/translate-ftl.py'
+  merge_group:
 
 permissions:
   contents: read
@@ -36,7 +25,47 @@ defaults:
     working-directory: crates
 
 jobs:
+  changes:
+    name: Which goat-cli-pr jobs this change needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PATHS: |
+            crates/goat-cli/**
+            crates/goat-federation/**
+            ops/federation/vectors/**
+            crates/panoscope-core/**
+            crates/Cargo.toml
+            crates/Cargo.lock
+            clippy.toml
+            crates/clippy.toml
+            ops/operators/gen-roster.py
+            ops/operators/generate-affiliation-kind.py
+            .github/workflows/goat-cli-pr.yml
+            crates/goat-errors/**
+            crates/goat-fun/**
+            crates/goat-selfupdate/**
+            ops/scripts/translate-ftl.py
+            ops/postgres/spock/revocation-guard/kratos.sql
+            ops/postgres/spock/tests/revoke-identity-role/**
+            ops/ci/changed-paths.py
+        run: python3 ops/ci/changed-paths.py
+
   host:
+    if: needs.changes.outputs.run == 'true'
+    needs: changes
     name: host check + clippy + test
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -44,8 +73,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain (1.100.0 + clippy)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.100.0
           components: clippy
 
       - name: Cache cargo registry + git deps
@@ -74,13 +104,30 @@ jobs:
         run: python3 ../ops/operators/generate-affiliation-kind.py --check
 
       - name: cargo check (host)
-        run: cargo check -p goat-cli --all-targets
+        run: cargo check --locked -p goat-cli --all-targets
 
       - name: cargo clippy (deny warnings)
-        run: cargo clippy -p goat-cli -p goat-federation -p goat-fun -p goat-selfupdate -p panoscope-core --all-targets -- -D warnings
+        run: cargo clippy --locked -p goat-cli -p goat-federation -p goat-fun -p goat-selfupdate -p panoscope-core --all-targets -- -D warnings
 
       - name: cargo test
-        run: cargo test -p goat-cli -p goat-federation -p goat-fun -p goat-selfupdate
+        run: cargo test --locked -p goat-cli -p goat-federation -p goat-fun -p goat-selfupdate
+
+      # The offboard's revoke through goat_revoke_identity against a real Kratos
+      # database carrying revocation-guard/kratos.sql, as goat_identity_revoker
+      # with a login (the test is #[ignore] outside this step).
+      # The published image while its inputs are unchanged; else a build from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure).
+      - name: The postgres-spock image, for the revoker test
+        working-directory: .
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:smoke
+      - name: The CLI revokes through the ledger as goat_identity_revoker
+        working-directory: .
+        env:
+          IMAGE: postgres-spock:smoke
+          GOAT_RUN_AFTER_LOGIN: cd crates && cargo test --locked -p goat-cli deactivation_through_a_real_revoker -- --ignored
+        run: ops/postgres/spock/tests/revoke-identity-role/run.sh
 
       - name: Every message has a translation in every shipped language
         working-directory: .
@@ -93,6 +140,8 @@ jobs:
           }
 
   windows-portability:
+    if: needs.changes.outputs.run == 'true'
+    needs: changes
     name: windows/amd64 portability check
     runs-on: ubuntu-24.04
     permissions:
@@ -110,8 +159,9 @@ jobs:
       - uses: ./.github/actions/apt-failover
 
       - name: Install Rust toolchain (1.100.0, target x86_64-pc-windows-gnu)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.100.0
           targets: x86_64-pc-windows-gnu
 
       - name: Install mingw-w64 cross-toolchain
@@ -162,4 +212,24 @@ jobs:
         # A reference to a Unix-only API that isn't cfg-gated is a hard
         # compile error for this target, so a non-portable change fails
         # the PR here rather than at release time.
-        run: cargo check -p goat-cli --all-targets --target x86_64-pc-windows-gnu
+        run: cargo check --locked -p goat-cli --all-targets --target x86_64-pc-windows-gnu
+
+  goat-cli-pr-result:
+    name: goat-cli-pr-result
+    if: always()
+    needs: [changes, host, windows-portability]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    defaults:
+      run:
+        working-directory: .
+    steps:
+      - name: Every job passed or was not needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | python3 -c '
+          import json, sys
+          bad = {k: v["result"] for k, v in json.load(sys.stdin).items() if v["result"] not in ("success", "skipped")}
+          print(bad or "every job passed or was not needed")
+          sys.exit(1 if bad else 0)'

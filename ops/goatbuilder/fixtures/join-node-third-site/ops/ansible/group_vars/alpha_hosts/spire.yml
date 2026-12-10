@@ -1,0 +1,10 @@
+# alpha, the founder, recognises its joining site gamma's SPIRE trust domain by
+# federation (ADR 1164 D2), and takes gamma's bundle from gamma's server.
+spire_federation_enabled: true
+spire_federation_publish_bundle_endpoint: true
+spire_federation_bundle_host_bind: "{{ mesh_ip_a }}"
+spire_federates_with:
+  - trust_domain: gamma.zagros.example.org
+    endpoint_spiffe_id: "spiffe://gamma.zagros.example.org/spire/server"
+    bundle_endpoint_url: "https://{{ hostvars['gamma-core-1'].mesh_ip_a }}:8444"
+    bootstrap_from: gamma-core-1

@@ -1425,18 +1425,22 @@ mod tests {
         let root_kp = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
         let mut root_params = CertificateParams::new(vec![]).unwrap();
         root_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let root_cert = root_params.self_signed(&root_kp).unwrap();
 
         let leaf_kp = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
         let mut leaf_params = CertificateParams::new(vec![]).unwrap();
         leaf_params.distinguished_name.push(DnType::CommonName, cn);
         let leaf_cert = leaf_params
-            .signed_by(&leaf_kp, &root_cert, &root_kp)
+            .signed_by(
+                &leaf_kp,
+                &rcgen::Issuer::from_params(&root_params, &root_kp),
+            )
             .unwrap();
 
         use p256::pkcs8::DecodePublicKey as _;
-        let root_vk =
-            VerifyingKey::from_public_key_der(&root_kp.public_key_der()).expect("root vk");
+        let root_vk = VerifyingKey::from_public_key_der(
+            &rcgen::PublicKeyData::subject_public_key_info(&root_kp),
+        )
+        .expect("root vk");
         use p256::pkcs8::DecodePrivateKey as _;
         let leaf_signer =
             SigningKey::from_pkcs8_der(&leaf_kp.serialize_der()).expect("leaf signer");
@@ -1531,17 +1535,22 @@ mod tests {
         let root_kp = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
         let mut root_params = CertificateParams::new(vec![]).unwrap();
         root_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let root_cert = root_params.self_signed(&root_kp).unwrap();
         let leaf_kp = KeyPair::generate_for(&PKCS_ED25519).unwrap();
         let mut leaf_params = CertificateParams::new(vec![]).unwrap();
         leaf_params
             .distinguished_name
             .push(DnType::CommonName, ANCHOR);
         let leaf_cert = leaf_params
-            .signed_by(&leaf_kp, &root_cert, &root_kp)
+            .signed_by(
+                &leaf_kp,
+                &rcgen::Issuer::from_params(&root_params, &root_kp),
+            )
             .unwrap();
         use p256::pkcs8::DecodePublicKey as _;
-        let root_vk = VerifyingKey::from_public_key_der(&root_kp.public_key_der()).unwrap();
+        let root_vk = VerifyingKey::from_public_key_der(
+            &rcgen::PublicKeyData::subject_public_key_info(&root_kp),
+        )
+        .unwrap();
         use ed25519_dalek::pkcs8::DecodePrivateKey as _;
         let signer = ed25519_dalek::SigningKey::from_pkcs8_der(&leaf_kp.serialize_der()).unwrap();
 

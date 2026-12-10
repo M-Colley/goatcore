@@ -1,6 +1,6 @@
 # Zenoh fabric load-testing apparatus
 
-> **60-second summary:** A reusable apparatus for measuring the throughput ceiling and persistence behaviour of the goat Zenoh data fabric, run against the **real** nova-a router. Load traffic lives in a dedicated `loadtest/**` namespace whose persistence sinks — one rocksdb storage subdir and one ephemeral, quota-capped MinIO bucket served by a second instance of the real audit-subscriber binary — are dedicated and whole-unit wipeable. Real vendor data is never in the delete path. The apparatus measures the four ADR 1012 points (throughput ceiling, latency percentiles, density ceiling, behaviour past saturation) plus the two persistence questions the operator asked for: do rocksdb and MinIO get **complete copies** without blocking the publish path, and what is the **publish→storage delay** for each. Output is a self-contained HTML report with charts plus a committed `M-NNN` measurement, readable cold.
+> **60-second summary:** A reusable apparatus for measuring the throughput ceiling and persistence behaviour of the goat Zenoh data fabric, run against the **real** nova-a router. Load traffic lives in a dedicated `loadtest/**` namespace whose persistence sinks — one rocksdb storage subdir and one ephemeral, quota-capped MinIO bucket served by a second instance of the real audit-subscriber binary — are dedicated and whole-unit wipeable. Real vendor data is never in the delete path. The apparatus measures the four ADR 1012 points (throughput ceiling, latency percentiles, density ceiling, behaviour past saturation) plus two persistence questions: do rocksdb and MinIO get **complete copies** without blocking the publish path, and what is the **publish→storage delay** for each. Output is a self-contained HTML report with charts plus a committed `M-NNN` measurement, readable cold.
 
 | Field | Value |
 | --- | --- |
@@ -14,7 +14,7 @@
 
 ## Why this exists
 
-The fabric is on the [ADR 1012](../adr/1012-load-testing-discipline.md) load-bearing list (data path for mesh/fabric traffic) but has no throughput-ceiling measurement. The operator's ask: stand up a simple apparatus we can use to **extrapolate throughput capacity**, and while doing it, confirm that the two durable sinks behind the router — rocksdb and MinIO — keep up without blocking the publishers and capture complete copies, and measure the lag from a sample reaching the router to it landing in each store.
+The fabric is on the [ADR 1012](../adr/1012-load-testing-discipline.md) load-bearing list (data path for mesh/fabric traffic) but has no throughput-ceiling measurement. The requirement: a simple apparatus we can use to **extrapolate throughput capacity**, and while doing it, confirm that the two durable sinks behind the router — rocksdb and MinIO — keep up without blocking the publishers and capture complete copies, and measure the lag from a sample reaching the router to it landing in each store.
 
 Two constraints shape every decision below:
 

@@ -30,6 +30,9 @@ import (
 // Envelope is one actor's declared throughput expectation. See package doc.
 type Envelope struct {
 	Anchor string `db:"anchor" json:"anchor"`
+	// VendorID is the org the anchor belongs to (schema version 26), set
+	// from Anchor where the envelope is written.
+	VendorID string `db:"vendor_id" json:"-"`
 
 	// msgs/s axis.
 	MinMsgsPerS  float64 `db:"min_msgs_per_s"  json:"min_msgs_per_s"`

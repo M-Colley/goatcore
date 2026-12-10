@@ -1,0 +1,9 @@
+# A goatlite.yaml declaring lite.time_sources and lite.nts_sources validates (the renderer reads both).
+bin.name = "goatbuilder"
+args = ["validate", "-C", "../..", "tests/fixtures/configs/lite-time-sources.yaml"]
+status.code = 0
+stdout = """
+ok    config  tests/fixtures/configs/lite-time-sources.yaml validates against goatbuilder/v1
+validate: ok (1 check)
+"""
+stderr = ""

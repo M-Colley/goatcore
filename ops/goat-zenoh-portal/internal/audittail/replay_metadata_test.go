@@ -52,7 +52,7 @@ func TestV2OnboardingDoesNotFetchReplayAndRemainsExactlyOnce(t *testing.T) {
 	if err := reg.CreateVendor(ctx, &registry.Vendor{Prefix: "aardwolf", APIKeyHash: "fixture"}); err != nil {
 		t.Fatal(err)
 	}
-	tail := New(Config{Endpoint: store.URL, CABundle: fixtureCA(t, store), Bucket: "audit-integrity", AccessKey: "fixture", SecretKey: "fixture", SubscriberID: "site"}, reg)
+	tail := New(Config{Endpoint: store.URL, CABundle: fixtureCA(t, store), Bucket: "audit-integrity", AccessKey: "fixture", SecretKey: "fixture-secret", SubscriberID: "site"}, reg)
 	n, cursor, err := tail.PullOnce(ctx)
 	if err != nil || n != 2 || cursor != key {
 		t.Fatalf("first pull: %d %s %v", n, cursor, err)
@@ -102,7 +102,7 @@ func TestV2InvalidMetadataNeverAdvancesCursor(t *testing.T) {
 			store := httptest.NewTLSServer((&fakeS3{bucket: "audit-integrity", objects: map[string]string{key: body}}).handler())
 			defer store.Close()
 			reg := openReg(t)
-			tail := New(Config{Endpoint: store.URL, CABundle: fixtureCA(t, store), Bucket: "audit-integrity", AccessKey: "fixture", SecretKey: "fixture", SubscriberID: "site"}, reg)
+			tail := New(Config{Endpoint: store.URL, CABundle: fixtureCA(t, store), Bucket: "audit-integrity", AccessKey: "fixture", SecretKey: "fixture-secret", SubscriberID: "site"}, reg)
 			if _, _, err := tail.PullOnce(context.Background()); err == nil {
 				t.Fatal("invalid V2 metadata accepted")
 			}

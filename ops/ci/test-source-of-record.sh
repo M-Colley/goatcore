@@ -9,7 +9,7 @@
 # scratch overlay with a bare origin, assembles them, and checks each verdict:
 #   current -> 0, prints the goatcore commit; ledger describe names both commits
 #   overlay main moved in a deploy path -> GB-064; in docs/ only -> 0
-#   an overlay file edited in the tree -> GB-064; a goatcore file edited -> GB-064
+#   an overlay file edited in the tree -> GB-607; a goatcore file edited -> GB-064
 #   HEAD not at goatcore.ref -> GB-064; -dirty overlay -> GB-064
 #   no overlay checkout -> GB-065 (offline: 0); overlay origin gone -> GB-065
 #   pinned GOAT_FRESH_SOURCE_TRUNK -> 0 with no fetch
@@ -72,7 +72,7 @@ assemble() {   # -> $S/t
   git clone -q "$S/core" "$S/t"
   git -C "$S/t" -c advice.detachedHead=false checkout -q "$CORE"
   (cd "$S/ov" && git ls-files) | while IFS= read -r f; do
-    case "$f" in assemble.sh|README.md) continue ;; esac
+    case "$f" in assemble.sh|README.md|.github/dependabot.yml) continue ;; esac
     mkdir -p "$S/t/$(dirname "$f")"; cp -p "$S/ov/$f" "$S/t/$f"
   done
   printf 'goatcore_ref=%s\noverlay_commit=%s\noverlay_path=%s\n' "$CORE" "$(git -C "$S/ov" rev-parse HEAD)" "$S/ov" > "$S/t/.goat-assembled"
@@ -105,7 +105,7 @@ assemble
 expect "re-assembled tree runs" 0 "$CORE" fs
 
 echo "x: hand" > "$S/t/ops/ansible/group_vars/x_hosts/vars.yml"
-expect "overlay file edited in the tree" 1 "edited after assembly" fs
+expect "overlay file edited in the tree" 1 "GB-607 REFUSE.*edited after assembly" fs
 assemble
 echo "- debug: msg=hand" > "$S/t/ops/ansible/roles/x/tasks/main.yml"
 expect "goatcore file edited in the tree" 1 "neither goatcore" fs
@@ -181,7 +181,7 @@ assemble_stuff() {   # <goatstuff commit> -> $S/t: goatcore, then goatstuff's op
     mkdir -p "$S/t/$(dirname "$f")"; cp -p "$S/st/$f" "$S/t/$f"
   done
   (cd "$S/ov" && git ls-files) | while IFS= read -r f; do
-    case "$f" in assemble.sh|README.md) continue ;; esac
+    case "$f" in assemble.sh|README.md|.github/dependabot.yml) continue ;; esac
     mkdir -p "$S/t/$(dirname "$f")"; cp -p "$S/ov/$f" "$S/t/$f"
   done
   printf 'goatcore_ref=%s\noverlay_commit=%s\ngoatstuff_ref=%s\noverlay_path=%s\ngoatstuff_path=%s\n' \

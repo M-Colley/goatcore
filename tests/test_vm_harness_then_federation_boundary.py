@@ -91,13 +91,15 @@ class ThenFederationBoundary(unittest.TestCase):
             # The machine's declarations and the membership declaration, as the laptop writes them.
             (d / "ops/ansible/inventory").mkdir(parents=True)
             (d / "ops/ansible/inventory/mgmt-hosts.ini").write_text("[zagros_hosts]\nmgmt-zagros-01 ansible_host=10.88.0.2\n")
-            script = ('on_laptop() { printf "%s\\n" "$1"; }\nSTOPPED=""\nNET=zagros; UPN=ZAGROS; FB=zagros-federation-boundary-1; FB_ADDR=10.88.0.8; NB_VERSION=0.75.1\n'
+            script = ('on_laptop() { printf "%s\\n" "$1"; }\nSTOPPED=""\nNET=zagros; UPN=ZAGROS; FB=zagros-federation-boundary-1; FB_ADDR=10.88.0.8; FB_USER=labop; FB_FAMILY=small-computer; NB_VERSION=0.75.1\n'
                       'FBG=zagros_federation_boundary_hosts; MEMB=ops/warrant/membership/zagros\n' + decl + "\n")
             sent = subprocess.run(["bash", "-c", script], capture_output=True, text=True, timeout=30).stdout.split("\n")[0]
             r = subprocess.run(["bash", "-c", sent.replace("cd ~/goatcore", f"cd {d}")], capture_output=True, text=True, timeout=30)
             self.assertEqual(r.returncode, 0, r.stderr)
             v = yaml.safe_load((d / "ops/ansible/group_vars/zagros_federation_boundary_hosts/vars.yml").read_text())
-            self.assertEqual((v["site_id"], v["netbird_version"]), ("zagros", "0.75.1"))
+            self.assertEqual((v["site_id"], v["netbird_version"], v["platform_family"]), ("zagros", "0.75.1", "small-computer"))
+            self.assertIn("zagros-federation-boundary-1 ansible_host=10.88.0.8 ansible_user=labop",
+                          (d / "ops/ansible/inventory/mgmt-hosts.ini").read_text())
             entries = yaml.safe_load((d / "ops/warrant/membership/zagros/substrate.yaml").read_text())["entries"]
             self.assertEqual([(e["peer"], e["exact"]) for e in entries], [("zagros-federation-boundary-1", ["ZAGROS-PEERING-EDGE"])])
             ops = d / "operators"

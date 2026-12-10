@@ -11,7 +11,6 @@
 //! descriptor is closed, before the path is handed to the code under test.
 //!
 //! A run's home directory is tests/common/test_home.rs, not this file.
-#![allow(dead_code)]
 
 use std::io::Write;
 use std::path::Path;
@@ -22,6 +21,7 @@ use std::process::{Command, Stdio};
 // tests/legibility_one_door.rs reads it item by item, and test code may start
 // its own processes.
 #[cfg(test)]
+#[allow(dead_code)] // each test binary that includes this file uses one of the two
 pub fn executable(path: &Path, text: &str) {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).unwrap();
@@ -48,6 +48,7 @@ pub fn executable(path: &Path, text: &str) {
 
 /// Copy `from` to `to` keeping its mode, the way `executable` writes one.
 #[cfg(test)]
+#[allow(dead_code)] // each test binary that includes this file uses one of the two
 pub fn copied_executable(from: &Path, to: &Path) {
     if let Some(parent) = to.parent() {
         std::fs::create_dir_all(parent).unwrap();

@@ -31,8 +31,12 @@ check() {
   id="$(cat "$SCRATCH/id")"
   expect_eq "a: submit while cut off" "$(cat "$SCRATCH/a")" "201 -"
   expect_eq "b: revoke while cut off" "$(cat "$SCRATCH/b")" "200 -"
+  # The status every reader sees: the console reads invites through
+  # onboard_invites_effective, which is revoked while the ledger holds a revoke
+  # (ledger.go). The table's own status column is the last write's, and which
+  # write is last depends on the sites' clocks; the revocation does not.
   for s in a b; do
-    expect_eq "$s: status of the invite" "$(cdb "$s" "SELECT status FROM onboard_invites WHERE id = '$id';")" revoked
+    expect_eq "$s: status of the invite" "$(cdb "$s" "SELECT status FROM onboard_invites_effective WHERE id = '$id';")" revoked
     expect_eq "$s: ledger rows for the invite" "$(con_ledger "$s" console.invite "$id")" 1
     expect_eq "$s: the token after heal" "$(con_submit "$s" "$(token)" "again-$EMAIL")" "409 used_link"
   done

@@ -81,12 +81,20 @@ pub enum GoatError {
 
     /// The portal answered HTTP 5xx: it is up and failed on its own side.
     #[error("E_PORTAL_SERVER_ERROR")]
-    PortalServerError { status: u16, path: String, hint: String },
+    PortalServerError {
+        status: u16,
+        path: String,
+        hint: String,
+    },
 
     /// The portal answered with any other non-2xx status no command curates
     /// (a 400, 405, 410, 413, 422 ...): it is up and refused the request.
     #[error("E_PORTAL_REFUSED")]
-    PortalRefused { status: u16, path: String, hint: String },
+    PortalRefused {
+        status: u16,
+        path: String,
+        hint: String,
+    },
 
     /// The portal answered (2xx) but the body did not deserialize into the
     /// shape this build expects — a response-contract mismatch, almost
@@ -202,7 +210,11 @@ pub enum GoatError {
     /// The pod refused the request for a reason no other code names
     /// (`invalid_request`, or an uncurated status); its message is the detail.
     #[error("E_POD_REFUSED")]
-    PodRefused { status: u16, path: String, hint: String },
+    PodRefused {
+        status: u16,
+        path: String,
+        hint: String,
+    },
 }
 
 impl GoatError {
@@ -290,9 +302,9 @@ impl GoatError {
             | Self::CarriageStateConflict { .. }
             | Self::CarriageUnknown { .. } => exit_codes::EXIT_GENERIC,
             Self::PodNotNamed { .. } => exit_codes::EXIT_USAGE,
-            Self::PodUnreachable { .. }
-            | Self::PodNotSignedIn { .. }
-            | Self::PodRefused { .. } => exit_codes::EXIT_GENERIC,
+            Self::PodUnreachable { .. } | Self::PodNotSignedIn { .. } | Self::PodRefused { .. } => {
+                exit_codes::EXIT_GENERIC
+            }
         }
     }
 
@@ -414,10 +426,18 @@ impl GoatError {
                 fl!(LANGUAGE_LOADER, "error-acl-declaration-missing-summary")
             }
             Self::CarriageExpired { rule, .. } => {
-                fl!(LANGUAGE_LOADER, "error-carriage-expired-summary", rule = rule.clone())
+                fl!(
+                    LANGUAGE_LOADER,
+                    "error-carriage-expired-summary",
+                    rule = rule.clone()
+                )
             }
             Self::CarriageWindowPassed { rule, .. } => {
-                fl!(LANGUAGE_LOADER, "error-carriage-window-passed-summary", rule = rule.clone())
+                fl!(
+                    LANGUAGE_LOADER,
+                    "error-carriage-window-passed-summary",
+                    rule = rule.clone()
+                )
             }
             Self::CarriageTooLong { .. } => fl!(LANGUAGE_LOADER, "error-carriage-too-long-summary"),
             Self::CarriageNotAuthorized { .. } => {
@@ -427,12 +447,20 @@ impl GoatError {
                 fl!(LANGUAGE_LOADER, "error-carriage-end-invalid-summary")
             }
             Self::CarriageStateConflict { rule, .. } => {
-                fl!(LANGUAGE_LOADER, "error-carriage-state-conflict-summary", rule = rule.clone())
+                fl!(
+                    LANGUAGE_LOADER,
+                    "error-carriage-state-conflict-summary",
+                    rule = rule.clone()
+                )
             }
             Self::CarriageUnknown { .. } => fl!(LANGUAGE_LOADER, "error-carriage-unknown-summary"),
             Self::PodNotNamed { .. } => fl!(LANGUAGE_LOADER, "error-pod-not-named-summary"),
             Self::PodUnreachable { pod, .. } => {
-                fl!(LANGUAGE_LOADER, "error-pod-unreachable-summary", pod = pod.clone())
+                fl!(
+                    LANGUAGE_LOADER,
+                    "error-pod-unreachable-summary",
+                    pod = pod.clone()
+                )
             }
             Self::PodNotSignedIn { .. } => fl!(LANGUAGE_LOADER, "error-pod-not-signed-in-summary"),
             Self::PodRefused { status, path, .. } => fl!(
@@ -667,10 +695,26 @@ mod tests {
     fn a_portal_answer_is_classified_by_status_never_unreachable() {
         let cases = [
             (404, "E_PORTAL_NOT_FOUND", exit_codes::EXIT_PORTAL_NOT_FOUND),
-            (429, "E_PORTAL_RATE_LIMITED", exit_codes::EXIT_PORTAL_RATE_LIMITED),
-            (500, "E_PORTAL_SERVER_ERROR", exit_codes::EXIT_PORTAL_SERVER_ERROR),
-            (503, "E_PORTAL_SERVER_ERROR", exit_codes::EXIT_PORTAL_SERVER_ERROR),
-            (599, "E_PORTAL_SERVER_ERROR", exit_codes::EXIT_PORTAL_SERVER_ERROR),
+            (
+                429,
+                "E_PORTAL_RATE_LIMITED",
+                exit_codes::EXIT_PORTAL_RATE_LIMITED,
+            ),
+            (
+                500,
+                "E_PORTAL_SERVER_ERROR",
+                exit_codes::EXIT_PORTAL_SERVER_ERROR,
+            ),
+            (
+                503,
+                "E_PORTAL_SERVER_ERROR",
+                exit_codes::EXIT_PORTAL_SERVER_ERROR,
+            ),
+            (
+                599,
+                "E_PORTAL_SERVER_ERROR",
+                exit_codes::EXIT_PORTAL_SERVER_ERROR,
+            ),
             (400, "E_PORTAL_REFUSED", exit_codes::EXIT_PORTAL),
             (405, "E_PORTAL_REFUSED", exit_codes::EXIT_PORTAL),
             (422, "E_PORTAL_REFUSED", exit_codes::EXIT_PORTAL),
@@ -702,10 +746,23 @@ mod tests {
     fn a_429_carries_the_portal_retry_after() {
         let secs = portal_answer(429, "/api/catalog", Some("7"), "");
         assert!(secs.hint().contains("retry after 7 s"), "{}", secs.hint());
-        let date = portal_answer(429, "/api/catalog", Some("Wed, 21 Oct 2026 07:28:00 GMT"), "");
-        assert!(date.hint().contains("retry after Wed, 21 Oct 2026"), "{}", date.hint());
+        let date = portal_answer(
+            429,
+            "/api/catalog",
+            Some("Wed, 21 Oct 2026 07:28:00 GMT"),
+            "",
+        );
+        assert!(
+            date.hint().contains("retry after Wed, 21 Oct 2026"),
+            "{}",
+            date.hint()
+        );
         let none = portal_answer(429, "/api/catalog", None, "");
-        assert!(none.hint().contains("wait a few seconds"), "{}", none.hint());
+        assert!(
+            none.hint().contains("wait a few seconds"),
+            "{}",
+            none.hint()
+        );
         match secs {
             GoatError::PortalRateLimited { retry_after, .. } => {
                 assert_eq!(retry_after.as_deref(), Some("7"))

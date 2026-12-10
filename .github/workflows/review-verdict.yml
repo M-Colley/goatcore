@@ -1,0 +1,91 @@
+# SPDX-FileCopyrightText: 2026 U.S. Federal Government (in countries where recognized)
+# SPDX-License-Identifier: Apache-2.0
+#
+# review-verdict: the commit status a cross-review leaves on the head it reviewed.
+#
+# workflow_dispatch on main is the review step: the reviewer names the pull
+# request, the verdict and the full sha of the head they reviewed, and the job
+# posts `review-verdict` on that head (success for PASS, failure for FIX) with
+# this workflow's token. The writer is the run's actor, who must be on
+# .github/review-verdict/reviewers.txt and must not be the pull request's or
+# any of its commits' author. ops/ci/review-verdict.py refuses, posting
+# nothing, when that head is no longer the pull request's, refuses a PASS
+# while any check on the head is red or pending, and refuses a writer who is
+# not allowed. The job runs only on main.
+#
+# merge_group: the queue admits a pull request only when its required statuses
+# passed on its head, so on the queue's own commit this job posts success.
+#
+# docs/design/ci-discipline.md, "Cross-review verdict".
+name: review-verdict
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "Pull request number"
+        required: true
+        type: number
+      verdict:
+        description: "PASS or FIX"
+        required: true
+        type: choice
+        options: [PASS, FIX]
+      head:
+        description: "Full sha of the head that was reviewed"
+        required: true
+        type: string
+  merge_group:
+
+permissions:
+  contents: read
+
+jobs:
+  verdict:
+    name: review-verdict (post)
+    # Only main's copy of this workflow and of the script and allowlist may post
+    # a verdict: a dispatch with --ref <branch> runs that branch's files.
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      checks: read          # the check runs on the reviewed head
+      pull-requests: read   # the pull request's current head
+      statuses: write       # the verdict
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            ops/ci/review-verdict.py
+            .github/review-verdict/reviewers.txt
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: post the verdict on the reviewed head
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          VERDICT: ${{ inputs.verdict }}
+          HEAD_SHA: ${{ inputs.head }}
+        # The writer is github.actor (GITHUB_ACTOR), checked against the allowlist.
+        run: python3 ops/ci/review-verdict.py write "$PR" "$VERDICT" --head "$HEAD_SHA"
+
+  merge-group:
+    name: review-verdict (merge queue)
+    if: github.event_name == 'merge_group'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      statuses: write   # the status on the queue's commit
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: ops/ci/review-verdict.py
+          sparse-checkout-cone-mode: false
+          persist-credentials: false
+      - name: post success on the queue's commit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          MERGE_GROUP_SHA: ${{ github.event.merge_group.head_sha }}
+        run: python3 ops/ci/review-verdict.py merge-group

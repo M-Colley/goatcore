@@ -1,0 +1,9 @@
+# A hygiene rebuild needs no root-of-trust check (ADR 1319 decision 8 is for eviction).
+bin.name = "goatbuilder"
+args = ["rebuild-check", "-C", "tests/fixtures/rebuild-check", "zagros", "--mode", "hygiene"]
+status.code = 0
+stdout = """
+ok    hygiene  a hygiene rebuild needs no root-of-trust check: ADR 1319 decision 8 applies to an eviction rebuild
+rebuild-check: ok (1 check)
+"""
+stderr = ""

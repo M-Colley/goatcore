@@ -29,6 +29,16 @@
 # a check that fires on things that are not bugs trains people to skim it, and
 # then the real one goes past unread.
 #
+# THE SAME TRAP, LAN SIDE. On a LAN site lan-traefik-routes.yml renders
+# docker-compose.lan-tls.yml: traefik mounts the internal-CA certificate tree,
+# and management-a takes SSL_CERT_FILE, the bundle holding the goatnet's root,
+# so its JWKS fetch from the public issuer URL (through traefik) trusts the
+# goatnet's own certificate. A call that recreates traefik or management-a with
+# an explicit -f set and no lan-tls overlay drops both: every dashboard call then
+# answers 401 "Token invalid". So a call that can recreate traefik or
+# management-a names docker-compose.lan-tls.yml too, guarded by its stat, as it
+# names the ACME overlay. One-line `cmd:` entries and absolute -f paths count.
+#
 # Usage:  ops/ci/check-compose-overlay-safety.sh [repo-root]
 # Rollback: rm this file + its workflow step.
 set -euo pipefail
@@ -56,6 +66,8 @@ ALLOW = {
 CMD = re.compile(
     r"cmd:\s*>-?\s*\n((?:[ \t]+\S.*\n|[ \t]*\n)+?)(?=[ \t]*(?:chdir|register|changed_when|when|args|environment|creates|removes)\s*:|[ \t]*-\s|\Z)"
 )
+ONE_LINE = re.compile(r"cmd:[ \t]*(docker compose[^\n]*)")
+BASE = re.compile(r"-f\s+\S*docker-compose\.yml(?=\s|$)")
 
 problems = []
 for p in sorted(ans.rglob("*.yml")):
@@ -66,28 +78,30 @@ for p in sorted(ans.rglob("*.yml")):
         text = p.read_text()
     except Exception:
         continue
-    for m in CMD.finditer(text):
-        block = m.group(1)
+    calls = [(m.start(), m.group(1)) for m in CMD.finditer(text)]
+    calls += [(m.start(), m.group(1)) for m in ONE_LINE.finditer(text)]
+    for start, block in calls:
         if "docker compose" not in block:
             continue
         flat = " ".join(x.strip() for x in block.splitlines() if x.strip())
-        if "-f docker-compose.yml" not in flat:
+        if not BASE.search(flat):
             continue  # bare call — the COMPOSE_FILE pin protects it
-        up = re.search(r"\bup\b((?:\s+-{1,2}[\w-]+)*)(.*)$", flat)
+        up = re.search(r"\b(?:up|create)\b((?:\s+-{1,2}[\w-]+)*)(.*)$", flat)
         if not up:
             continue  # pull / config / logs — recreates nothing
         named = [w for w in up.group(2).split() if w and not w.startswith("-")
                  and not w.startswith("{%") and not w.startswith("{{")]
         touches_traefik = (not named) or ("traefik" in named)
-        if not touches_traefik:
-            continue  # scoped to services that are not traefik
-        if "docker-compose.acme.yml" in flat:
-            continue  # carries the overlay, so traefik keeps its resolver
-        line = text[: m.start()].count("\n") + 1
-        why = ("`up -d` names no service, so it rebuilds traefik too, and the -f set "
-               "drops the ACME overlay") if not named else \
-              "recreates traefik with an -f set that drops the ACME overlay"
-        problems.append((rel, line, why, flat))
+        touches_mgmt = (not named) or ("management-a" in named)
+        line = text[:start].count("\n") + 1
+        if touches_traefik and "docker-compose.acme.yml" not in flat:
+            why = ("`up -d` names no service, so it rebuilds traefik too, and the -f set "
+                   "drops the ACME overlay") if not named else \
+                  "recreates traefik with an -f set that drops the ACME overlay"
+            problems.append((rel, line, why, flat))
+        if (touches_traefik or touches_mgmt) and "docker-compose.lan-tls.yml" not in flat:
+            what = " and ".join(s for s, t in (("traefik", touches_traefik), ("management-a", touches_mgmt)) if t)
+            problems.append((rel, line, f"recreates {what} with an -f set that drops the lan-tls overlay", flat))
 
 if problems:
     print("compose overlay safety: FAIL\n", file=sys.stderr)
@@ -101,13 +115,17 @@ if problems:
         "  name docker-compose.acme.yml, traefik is recreated WITHOUT its certificate\n"
         "  resolver and every vhost falls to TRAEFIK DEFAULT CERT — which takes the goatnet\n"
         "  off management, including the mgmt hosts themselves.\n\n"
-        "  Fix: stat the overlay and add `{% if <var>.stat.exists %}-f docker-compose.acme.yml{% endif %}`,\n"
+        "  On a LAN site the same holds for docker-compose.lan-tls.yml: without it traefik\n"
+        "  loses the internal-CA certificate tree and management-a its trust in the goatnet's\n"
+        "  root, and every dashboard call answers 401 Token invalid.\n\n"
+        "  Fix: stat each overlay and add `{% if <var>.stat.exists %}-f docker-compose.acme.yml{% endif %}`\n"
+        "  (and the same for docker-compose.lan-tls.yml),\n"
         "  and name the services the role owns instead of a bare `up -d`.\n"
         "  See docs/findings/F-312-bare-docker-compose-drops-the-acme-overlay.md.",
         file=sys.stderr,
     )
     sys.exit(1)
 
-print("compose overlay safety: PASS — every explicit -f set carries the ACME overlay")
+print("compose overlay safety: PASS — every explicit -f set carries the ACME and lan-tls overlays")
 print("  and names its services.")
 PY

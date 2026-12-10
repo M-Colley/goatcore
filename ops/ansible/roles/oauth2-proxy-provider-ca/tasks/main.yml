@@ -1,0 +1,53 @@
+---
+# oauth2-proxy-provider-ca — place the goatnet's root for an oauth2-proxy
+# sidecar's OIDC provider connection, and render the read-only mount for a
+# caller whose compose file is static (defaults/main.yml).
+#
+# With no CA declared (oauth2_proxy_provider_ca_src empty) nothing is placed,
+# any overlay this role rendered earlier is removed, and the sidecar keeps the
+# image's own trust store.
+
+- name: oauth2-proxy-provider-ca | require the goatnet's root in the checkout
+  ansible.builtin.assert:
+    that: oauth2_proxy_provider_ca_src is file
+    fail_msg: >-
+      This site's Traefik serves the OIDC issuer with a certificate from the
+      goatnet's own CA (dashboard_cert_delivery_mode file), and its root is not
+      at {{ oauth2_proxy_provider_ca_src }}. {{ oauth2_proxy_provider_ca_service }}
+      could not verify the issuer and would fail OIDC discovery. Put the
+      goatnet's root there (ops/enrollment/ca/<founder>/), or set
+      netbird_api_ca: public where Traefik serves a publicly trusted certificate.
+    quiet: true
+  when: (oauth2_proxy_provider_ca_src | length) > 0
+
+- name: oauth2-proxy-provider-ca | place the goatnet's root on the host
+  ansible.builtin.copy:
+    src: "{{ oauth2_proxy_provider_ca_src }}"
+    dest: "{{ oauth2_proxy_provider_ca_host_path }}"
+    owner: root
+    group: root
+    # The oauth2-proxy image runs as uid 65532.
+    mode: "0644"
+  when: (oauth2_proxy_provider_ca_src | length) > 0
+  notify: "{{ oauth2_proxy_provider_ca_notify }}"
+
+- name: oauth2-proxy-provider-ca | render the read-only mount overlay for {{ oauth2_proxy_provider_ca_service }}
+  ansible.builtin.template:
+    src: docker-compose.provider-ca.yml.j2
+    dest: "{{ oauth2_proxy_provider_ca_overlay }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when:
+    - (oauth2_proxy_provider_ca_overlay | length) > 0
+    - (oauth2_proxy_provider_ca_src | length) > 0
+  notify: "{{ oauth2_proxy_provider_ca_notify }}"
+
+- name: oauth2-proxy-provider-ca | remove the mount overlay where no CA is declared
+  ansible.builtin.file:
+    path: "{{ oauth2_proxy_provider_ca_overlay }}"
+    state: absent
+  when:
+    - (oauth2_proxy_provider_ca_overlay | length) > 0
+    - (oauth2_proxy_provider_ca_src | length) == 0
+  notify: "{{ oauth2_proxy_provider_ca_notify }}"

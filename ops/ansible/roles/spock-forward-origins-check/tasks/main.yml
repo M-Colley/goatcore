@@ -48,26 +48,8 @@
       site's group_vars (both default to []).
   when: spock_forward_origins_bad_settings | default([]) | length > 0
 
-- name: "spock-forward-origins | start with this host"
-  ansible.builtin.set_fact:
-    spock_forward_origins_hosts: ["{{ inventory_hostname }}"]
-
-- name: "spock-forward-origins | add each peer that takes part in Spock"
-  ansible.builtin.set_fact:
-    spock_forward_origins_hosts: "{{ spock_forward_origins_hosts + [item] }}"
-  loop: "{{ groups['mgmt_hosts'] | default([]) }}"
-  when:
-    - spock_forward_origins_check_peers | bool
-    - item != inventory_hostname
-    - hostvars[item].participates_in_spock | default(false) | bool
-    - (hostvars[item].router_role | default('A')) == 'A'
-    # Only the peers this site replicates with. mgmt_hosts can hold every goatnet
-    # an inventory declares, and a peer that only "takes part in Spock" may belong
-    # to another goatnet: this check must never reach into one.
-    - >-
-      (inter_site_spock_topology | default('none')) == 'full_mesh'
-      or (hostvars[item].site_id | default('')) in (inter_site_spock_peers | default([]))
-      or (site_id | default('')) in (hostvars[item].inter_site_spock_peers | default([]))
+- name: "spock-forward-origins | this host and the peers this site replicates with"
+  ansible.builtin.include_tasks: peers.yml
 
 - name: "spock-forward-origins | read every subscription's forward_origins"
   ansible.builtin.script:
@@ -77,36 +59,13 @@
   delegate_to: "{{ item }}"
   register: spock_forward_origins_read
   changed_when: false
+  # A peer that does not answer over SSH is not read, and the run goes on: a
+  # site can be added while another site is down. It is named below as owed.
+  ignore_unreachable: true
   loop: "{{ spock_forward_origins_hosts }}"
 
-- name: "spock-forward-origins | collect subscriptions with forward_origins set"
-  ansible.builtin.set_fact:
-    spock_forward_origins_found: >-
-      {{ spock_forward_origins_found
-         + [item.0.item ~ ' ' ~ spock_forward_origins_row[0] ~ '.' ~ spock_forward_origins_row[1]
-            ~ ' (forward_origins=' ~ spock_forward_origins_row[3] ~ ')'] }}
-  vars:
-    # <database> TAB <subscription> TAB <0|1> TAB <forward_origins>
-    spock_forward_origins_row: "{{ item.1.split('\t') }}"
-  loop: "{{ spock_forward_origins_read.results | subelements('stdout_lines') }}"
-  loop_control:
-    label: "{{ item.0.item }}: {{ item.1 }}"
-  when:
-    - spock_forward_origins_row | length == 4
-    - spock_forward_origins_row[2] | trim == '1'
-
-- name: "spock-forward-origins | refuse subscriptions with forward_origins set"
-  ansible.builtin.fail:
-    msg: >-
-      GB-351 refusing to wire Spock: {{ spock_forward_origins_found | length }}
-      subscription(s) with forward_origins set: {{ spock_forward_origins_found | join('; ') }}.
-      A subscription with forward_origins set in a mesh replicates in a loop:
-      each change goes on to the next site and comes back, without end, while
-      the subscription still reads replicating and nothing is logged. Recreate
-      each one with forward_origins empty: on that host and database,
-      SELECT spock.sub_drop('<subscription>'); then run this playbook again,
-      which creates it with forward_origins := ARRAY[]::text[].
-  when: spock_forward_origins_found | default([]) | length > 0
+- name: "spock-forward-origins | sort what was read; refuse forward_origins set"
+  ansible.builtin.include_tasks: sort.yml
 
 - name: "spock-forward-origins | install the timer that writes the alert's metric"
   ansible.builtin.include_tasks: watch.yml

@@ -208,7 +208,10 @@ pub fn run_measured_to(
         (None, cmd) => run_to(cmd, site, out),
         (Some(_), FederateCmd::Init(a)) => {
             let repo = repo.ok_or_else(|| {
-                goat_errors::coded("GB-325", "init --over-ssh reads the plays' inventory: pass -C <repository>")
+                goat_errors::coded(
+                    "GB-325",
+                    "init --over-ssh reads the plays' inventory: pass -C <repository>",
+                )
             })?;
             super::measure::run_init(repo, &resolve_site(site)?, &a, measure, out)
         }
@@ -221,7 +224,12 @@ pub fn run_measured_to(
 }
 
 /// Run one verb, its report on stdout.
-pub fn run(cmd: FederateCmd, site: &SiteArgs, measure: &MeasureArgs, repo: Option<&Path>) -> Result<i32> {
+pub fn run(
+    cmd: FederateCmd,
+    site: &SiteArgs,
+    measure: &MeasureArgs,
+    repo: Option<&Path>,
+) -> Result<i32> {
     let mut out = std::io::stdout().lock();
     run_measured_to(cmd, site, measure, repo, &mut out)
 }
@@ -230,7 +238,12 @@ pub fn run(cmd: FederateCmd, site: &SiteArgs, measure: &MeasureArgs, repo: Optio
 /// fault into goatbuilder's refusal line. The exit code is the verb's own
 /// (0, or 20 to 24 as `goat federate` exits); a fault exits 1, as it does in
 /// goat, and a coded refusal (GB-100) exits with its catalog code.
-pub fn exit_of(cmd: FederateCmd, site: &SiteArgs, measure: &MeasureArgs, repo: Option<&Path>) -> i32 {
+pub fn exit_of(
+    cmd: FederateCmd,
+    site: &SiteArgs,
+    measure: &MeasureArgs,
+    repo: Option<&Path>,
+) -> i32 {
     match run(cmd, site, measure, repo) {
         Ok(code) => code,
         Err(e) => fault_exit(&e),
@@ -293,9 +306,18 @@ pub fn run_argv_to(argv: &[String], out: &mut dyn Write) -> Result<i32> {
     // GB-242, goatbuilder's code for a command line it cannot parse, raised as a
     // coded error: `fault_exit` exits with its catalog exit, 2, as goat does.
     let line = VerbLine::try_parse_from(argv).map_err(|e| {
-        goat_errors::coded("GB-242", format!("goatbuilder federate {}: {e}", argv.join(" ")))
+        goat_errors::coded(
+            "GB-242",
+            format!("goatbuilder federate {}: {e}", argv.join(" ")),
+        )
     })?;
-    run_measured_to(line.cmd, &line.site, &line.measure, line.repo.as_deref(), out)
+    run_measured_to(
+        line.cmd,
+        &line.site,
+        &line.measure,
+        line.repo.as_deref(),
+        out,
+    )
 }
 
 /// Whether `goatbuilder federate <words>` parses as a verb line: what a plan
@@ -319,7 +341,10 @@ mod tests {
         assert_eq!(e.exit, Some(1));
         for fault in [
             anyhow::anyhow!("/nonexistent/package.json: No such file or directory (os error 2)"),
-            anyhow::Error::from(std::io::Error::new(std::io::ErrorKind::BrokenPipe, "Broken pipe (os error 32)")),
+            anyhow::Error::from(std::io::Error::new(
+                std::io::ErrorKind::BrokenPipe,
+                "Broken pipe (os error 32)",
+            )),
             anyhow::anyhow!("--now `x` is not a YYYY-MM-DD date"),
         ] {
             assert_eq!(fault_exit(&fault), 1, "{fault:#}");
@@ -485,8 +510,17 @@ mod tests {
     /// and exits 2 (usage), as before it was coded.
     #[test]
     fn an_unparsable_verb_line_is_gb_242_and_exits_2() {
-        let e = run_argv_to(&["lint".to_string(), "--no-such-flag".to_string()], &mut std::io::sink()).unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-242"), "{e:#}");
+        let e = run_argv_to(
+            &["lint".to_string(), "--no-such-flag".to_string()],
+            &mut std::io::sink(),
+        )
+        .unwrap_err();
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some("GB-242"),
+            "{e:#}"
+        );
         assert_eq!(fault_exit(&e), 2);
     }
 
@@ -504,7 +538,11 @@ mod tests {
         std::fs::copy(src.join("package-xaa.canonical.json"), &ours).unwrap();
         std::fs::copy(src.join("package-xab.canonical.json"), &theirs).unwrap();
         let words = |extra: &[&str]| {
-            let mut w = vec!["compose".to_string(), ours.display().to_string(), theirs.display().to_string()];
+            let mut w = vec![
+                "compose".to_string(),
+                ours.display().to_string(),
+                theirs.display().to_string(),
+            ];
             w.extend(["--now".to_string(), now.clone()]);
             for k in &keys {
                 w.extend(["--key".to_string(), k.clone()]);
@@ -521,17 +559,47 @@ mod tests {
         assert_eq!(run_words(&words(&[])).unwrap(), verbs::EXIT_OK);
         // A journal whose phase 5 confirmed another package: refused.
         let mut st = super::super::state::State::new("xab");
-        st.confirm("r1", 5, "partner-package", "flag", &format!("sha256:{}", "0".repeat(64)), Default::default());
-        std::fs::write(super::super::state::State::path(work.path()), serde_json::to_string(&st).unwrap()).unwrap();
+        st.confirm(
+            "r1",
+            5,
+            "partner-package",
+            "flag",
+            &format!("sha256:{}", "0".repeat(64)),
+            Default::default(),
+        );
+        std::fs::write(
+            super::super::state::State::path(work.path()),
+            serde_json::to_string(&st).unwrap(),
+        )
+        .unwrap();
         let e = run_words(&words(&[])).unwrap_err();
-        assert_eq!(e.downcast_ref::<goat_errors::Coded>().map(|c| c.code.as_str()), Some("GB-191"), "{e:#}");
-        assert!(format!("{e:#}").contains("not the one confirmed at phase 5"), "{e:#}");
+        assert_eq!(
+            e.downcast_ref::<goat_errors::Coded>()
+                .map(|c| c.code.as_str()),
+            Some("GB-191"),
+            "{e:#}"
+        );
+        assert!(
+            format!("{e:#}").contains("not the one confirmed at phase 5"),
+            "{e:#}"
+        );
         assert_eq!(fault_exit(&e), 1);
         // The package confirmed there: composes.
         let digest = super::super::confirm::sha256(&std::fs::read(&theirs).unwrap());
         let mut st = super::super::state::State::new("xab");
-        st.confirm("r1", 5, "partner-package", "flag", &digest, Default::default());
-        std::fs::write(super::super::state::State::path(work.path()), serde_json::to_string(&st).unwrap()).unwrap();
+        st.confirm(
+            "r1",
+            5,
+            "partner-package",
+            "flag",
+            &digest,
+            Default::default(),
+        );
+        std::fs::write(
+            super::super::state::State::path(work.path()),
+            serde_json::to_string(&st).unwrap(),
+        )
+        .unwrap();
         assert_eq!(run_words(&words(&[])).unwrap(), verbs::EXIT_OK);
     }
 
@@ -559,7 +627,11 @@ mod tests {
         let want = std::fs::read_to_string(v2.join("agreement.digest.txt")).unwrap();
         assert_eq!(v["digest"].as_str().unwrap(), want.trim());
         for (dir, extra, rule) in [
-            (vectors().join("compose-full"), vec!["--package-version", "v2"], "C_SPEC_PIN"),
+            (
+                vectors().join("compose-full"),
+                vec!["--package-version", "v2"],
+                "C_SPEC_PIN",
+            ),
             (v2.clone(), vec![], "C_SPEC_PIN"),
         ] {
             let (code, out) = run(&words(&dir, &extra));
@@ -567,8 +639,16 @@ mod tests {
             let v: serde_json::Value = serde_json::from_str(&out).unwrap();
             assert_eq!(v["rule"].as_str(), Some(rule), "{out}");
         }
-        assert!(parses(&["init".into(), "--package-version".into(), "v2".into()]));
-        assert!(!parses(&["init".into(), "--package-version".into(), "v3".into()]));
+        assert!(parses(&[
+            "init".into(),
+            "--package-version".into(),
+            "v2".into()
+        ]));
+        assert!(!parses(&[
+            "init".into(),
+            "--package-version".into(),
+            "v3".into()
+        ]));
     }
     /// Every composing vector composes to its normative digest, in process.
     #[test]
@@ -727,7 +807,11 @@ mod tests {
     /// silent skip.
     #[test]
     fn run_argv_refuses_an_unknown_flag() {
-        let e = run_argv_to(&["lint".into(), "x".into(), "--no-such-flag".into()], &mut std::io::sink()).unwrap_err();
+        let e = run_argv_to(
+            &["lint".into(), "x".into(), "--no-such-flag".into()],
+            &mut std::io::sink(),
+        )
+        .unwrap_err();
         assert!(format!("{e:#}").contains("--no-such-flag"), "{e:#}");
         assert_eq!(
             fault_exit(&e),
@@ -740,9 +824,17 @@ mod tests {
     /// host flag without it is refused rather than measuring this machine.
     #[test]
     fn over_ssh_is_init_only_and_its_host_flags_need_it() {
-        let e = run_argv_to(&["lint".into(), "x".into(), "--over-ssh".into(), "xab".into()], &mut std::io::sink()).unwrap_err();
+        let e = run_argv_to(
+            &["lint".into(), "x".into(), "--over-ssh".into(), "xab".into()],
+            &mut std::io::sink(),
+        )
+        .unwrap_err();
         assert!(e.to_string().contains("init` only"), "{e}");
-        let e = run_argv_to(&["init".into(), "--edge-host".into(), "xaa-edge".into()], &mut std::io::sink()).unwrap_err();
+        let e = run_argv_to(
+            &["init".into(), "--edge-host".into(), "xaa-edge".into()],
+            &mut std::io::sink(),
+        )
+        .unwrap_err();
         assert!(e.to_string().contains("without --over-ssh"), "{e}");
     }
 }

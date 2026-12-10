@@ -1,0 +1,14 @@
+code: GB-591
+tool: goatbuilder
+title: no apt source on the node supplies docker-ce, so Docker is not installed
+what: "The docker-engine role installs Docker from the site bundle's mirror of Docker's apt source when the bundle's apt source on the node (/etc/apt/sources.list.d/00-goat-site-bundle.sources, written by ops/ansible/standup-bundle-sources.yml) lists that mirror, and otherwise from Docker's internet source (download.docker.com), offline or not (docs/design/site-bundle.md section 5). Before the install it asks apt for docker-ce's candidate. Here apt has none: the bundle lists no mirror of Docker's source on this node, or lists one that holds no docker-ce for it, and Docker's internet source could not be reached or offers no docker-ce. The message names what it found for each. Nothing was installed."
+causes:
+  - "an offline run with no site bundle on the node, on a host that cannot reach download.docker.com"
+  - "the site bundle carries no mirror of Docker's source, or one without docker-ce for this node's release and architecture"
+  - "Docker's apt key could not be downloaded, or apt could not refresh Docker's source"
+fixes:
+  - "give the run a site bundle that carries Docker's packages (goatbuilder bundle mirrors them; docs/design/site-bundle.md section 5), or let the node reach download.docker.com, then resume the phase"
+read: docs/design/site-bundle.md
+exit: 2
+matches:
+  - "GB-591: "

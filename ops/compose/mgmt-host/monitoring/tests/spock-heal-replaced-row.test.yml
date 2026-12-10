@@ -6,6 +6,11 @@
 # spock_ace_lww_lost_rows is drift-watch's count of the rows spock.resolutions
 # shows last-write-wins replaced with different content. It is a count of the
 # log as it stands, written hourly, so the alert keys on an increase.
+#
+# An admin store's table is in the portal_registry database while
+# admin_stores_shared_database is false, and in its store's schema of
+# goat_admin while it is true (ADR 1296); drift-watch labels the second with
+# schema. Both are tested below.
 rule_files:
   - ../rules/spock.yml
 
@@ -43,3 +48,26 @@ tests:
       - eval_time: 255m
         alertname: SpockHealReplacedRow
         exp_alerts: []
+
+  # admin_stores_shared_database true: the table is in goat_admin's
+  # portal_registry schema; summary and description name the schema.
+  - interval: 15m
+    input_series:
+      - series: 'spock_ace_lww_lost_rows{site="zagros-a",peer="site_a",db="goat_admin",schema="portal_registry",table="topics"}'
+        values: '0 0 0 0 1 1 1 1 1 1 1 1 1 1 1 1 1 1'
+    alert_rule_test:
+      - eval_time: 75m
+        alertname: SpockHealReplacedRow
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: spock
+              site: zagros-a
+              peer: site_a
+              db: goat_admin
+              schema: portal_registry
+              table: topics
+            exp_annotations:
+              summary: "A heal replaced 1 row(s) of goat_admin.portal_registry.topics by last-write-wins, at peer site_a"
+              description: "A heal replaced a row by last-write-wins; check spock.resolutions on peer site_a (database goat_admin, schema portal_registry, table topics). Two sites wrote different rows under one key while cut off; the kept version is at both sites and the other is in the log's local_tuple or remote_tuple. Decide whether the lost version must be written back. Post-partition runbook §3."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"

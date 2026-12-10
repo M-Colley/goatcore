@@ -127,11 +127,15 @@ expected in `/opt/rcmp/bin/`: `goat-relay`, `netbird-relay`, `netbird-relay-main
 
 - `data/pass1-runs.csv`: every pass 1 run, with its relay, TLS mode, client, transport,
   flows and Mbit/s.
-- `data/pass1-iperf3-server.log`: peer B's `iperf3` server output for all 124 pass 1
-  runs, in run order.
-- `data/pass2/`: per run, `iperf3 -J` output (`<rep>-<relay>-<tls>-<transport>-P<flows>.json`),
-  the relay sampler output (`.csv`), what the relay printed at start (`.relay.txt`), and
-  `drive.log`.
+- `data/pass2/summary.txt`: the pass 2 table, per cell: Mbit/s, relay cores, cores per
+  Gbit/s, retransmits and peak resident memory for both runs.
+- `data/pass2/`: per cell, the relay sampler output (`.csv`) and what the relay printed
+  at start (`.relay.txt`); `drive.log` is the pass 2 run log.
+
+Peer B's `iperf3` server output for all 124 pass 1 runs (`pass1-iperf3-server.log`) and
+the per-run `iperf3 -J` output of pass 2 (`<rep>-<relay>-<tls>-<transport>-P<flows>.json`)
+are kept in the repository history at
+[e4a566a4885d3b620f3d65ae07636a23f4ceb41a](https://github.com/USAREUR-AF/goatcore/tree/e4a566a4885d3b620f3d65ae07636a23f4ceb41a/docs/measurements/relay-same-machine-comparison-2026-11/data).
 
 Machine addresses in the data are replaced by `RELAY`, `PEER_A`, `PEER_B`, `CONTROL`,
 `MESH_IP` and `HOST`.

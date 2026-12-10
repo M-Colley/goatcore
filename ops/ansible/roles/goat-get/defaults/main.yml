@@ -83,7 +83,12 @@ goat_get_hostname: "get.{{ site_id | mandatory }}.{{ site_dns_zone | mandatory }
 #   (#1976); native onboarding derives the affiliation kind (#1870).
 # goat-cli-v0.5.15: no built-in goatnet table; the CLI reads each
 #   goatnet's facts from get.<site>/goatnet.toml (`goat context refresh`).
-goat_get_release_tag: "goat-cli-v0.5.15"
+# goat-cli-v0.5.20: `goat status` reads the portal's liveness from a context
+#   with no portal key (#232, first in v0.5.18), as tutorial 0 section 8 says.
+# goat-cli-v0.5.21: `goat status` reads the portal row of a site that runs no
+#   portal (portal_absent in the context, a joining site until the goatnet opens
+#   a write class) as N/A instead of failing on its /api/health (#2682).
+goat_get_release_tag: "goat-cli-v0.5.21"
 # Resolves through group_vars/all.yml `source_repo` to the release repository;
 # ops/ci/check-release-asset-parity.sh confirms the release carries its assets.
 goat_get_release_repo: "{{ source_repo }}"
@@ -213,7 +218,7 @@ goat_get_ca_roots_www_subdir: "ca-roots"
 goat_get_ca_roots_src_dir: "{{ playbook_dir }}/../enrollment/public-keys"
 
 # nginx static server. SHA-pin per ADR 0859 (easy rollback).
-goat_get_image: "nginx:1.27-alpine"
+goat_get_image: "nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
 goat_get_container_name: "goat-get"
 goat_get_internal_port: 80
 
@@ -322,6 +327,74 @@ goat_get_mirror_prefix: "cli/{{ goat_get_release_tag }}"
 # host would pick up by auto-sync. Removing an entry is a deliberate act: the
 # reason has to stop being true first.
 #
+# -- Declared digests (ADR 1279 decision 5; tests/test_downloads_declare_checksum.py)
+# Each family's assets, by release tag, then asset name: the sha256 of the bytes
+# its release published. Every download is checked against them, and a tag with no
+# digest here for an asset it serves is refused before anything is downloaded. A
+# goatnet that sets its own *_release_tag adds that tag's digests here (from the
+# release's SHA256SUMS) in its overlay. kmod and octo-pod declare none: their
+# default releases are not published where this role reads them, so enabling
+# either is refused until a goatnet declares its tag's digests.
+goat_get_release_sha256:
+  "goat-cli-v0.5.21":
+    SHA256SUMS: "c54a25a9f47f66f1ca13ad997b70b1b518628580694bb885580211bd08fe7782"
+    SHA256SUMS.cosign-bundle: "87d7594a87e605bc97a433b3e99564ea6729d3d80c8d4961e05938ac2beda0de"
+    SHA256SUMS.sigstore.json: "8e77800d12ce95c0c45be5bd9db364d1b48f24a5bdd1f51d8824be39aaee625e"
+    goat-darwin-amd64: "88c8fbc85eb2b986f4a6882a9293f1e6a42d0eedabe526a95bf2d6fe740e4447"
+    goat-darwin-amd64.sha256: "bffa130ed9165287edaa0f7d238b8cd0a3df3ad6044d4c4dc959cd977497919e"
+    goat-darwin-arm64: "d0807356cdf01e88f801faefbf03d898240b433093fa7b984153b554d65e960d"
+    goat-darwin-arm64.sha256: "5f6c44003c3b81cf9c0bf756f945de61e02d65c0f9e3bf54ee7a2bc0921e559a"
+    goat-linux-amd64: "786af2084b2779e460bbe068abb7e8e05792a133bde654a853781c30f8f5b721"
+    goat-linux-amd64.sha256: "8f6393e9ba6a9d41dfd05ad24257ebbea2cfa37185465b7a95680c61f3c64003"
+    goat-linux-arm64: "01b9aa6d7a61899bfa269d423309cf7f60d4ea181974e9268385c10c4499b0c7"
+    goat-linux-arm64.sha256: "4f283d4c52f4504f34f2f2f2f724befcb377cfe020198c7ac626c519d9d1ad8e"
+    goat-windows-amd64.exe: "2e138afdbd8bd6a8cd3dccb39277c15809e555584866ae6cf3796b23a54be3ca"
+    goat-windows-amd64.exe.sha256: "d6ecb994538b03bd1b2267e24d9598f9821d528eb14bbf1cd7f656493026c263"
+  "goat-cli-v0.5.20":
+    SHA256SUMS: "1f0843dbb6d6b40409198460e9732b97fbc26245b571c75119ea292e559304b2"
+    SHA256SUMS.cosign-bundle: "feedeaeb17ef42013d3ed3e0073cf8adede08188583f062278ecdad06534e816"
+    goat-darwin-amd64: "5f76639de5d6f2fd3eb32969a27f115105ee6a30304c13ba60928c9c1a30214c"
+    goat-darwin-amd64.sha256: "b3f5819fcadbfeba08dbae3e93879a37a455f032ec40f0f354cbd9e9981d3432"
+    goat-darwin-arm64: "168b1738d0560e5cc8be05cfe7b269545b039c955a9b8131277d07d3e993f61f"
+    goat-darwin-arm64.sha256: "6321213868d368d85025b7c60d7dece004727175757c1c18d6ff090eda8f24a9"
+    goat-linux-amd64: "e6f306ff4d63b1fac57a7c81ba7815f470048184a56e99bfd69386f85e4587b8"
+    goat-linux-amd64.sha256: "461157166c81c003da8440e3afe680eb91523e83d8a4a9404cf1bb36f9bece8e"
+    goat-linux-arm64: "2519c121f558edd8744b5db3e7adf15a807980547f561bb2d73698da04353392"
+    goat-linux-arm64.sha256: "d10e0594c9372fcca9f09bd97832ad4b00ba2ec0021c30d809aa4c695d626e9f"
+    goat-windows-amd64.exe: "9e1332b39fb275d7a905d99f9f606333de80d0a77dc7af0c4df14a244d47e495"
+    goat-windows-amd64.exe.sha256: "8762c649b63f028ad4318c983b839008fc7cb4a5006308cabdac672cb610bef5"
+  "goat-cli-v0.5.15":
+    SHA256SUMS: "5f21ef182510afe54917988e9d9cf2e7b2e86607e694ac618a39e9383e546b3e"
+    SHA256SUMS.cosign-bundle: "b888f71bade3dee70b22717cacbc3042d5ee87615f571a01355ec7ed540c4d02"
+    goat-darwin-amd64: "2e27d57fc841e577baeb546c0746f18e07ca3497452f1914332b3e873ea7d73c"
+    goat-darwin-amd64.sha256: "9127884d8b62e82cbb288ec2d128fef165170299adffa0bc9e8c28e298098b70"
+    goat-darwin-arm64: "0124e75b17c55e116822699617077d37308308419a4fbded0c18ef1f7ab60759"
+    goat-darwin-arm64.sha256: "70a41ef1ee8c7f35683b48a05184ab55d9edbd0973445a4715fd7a70751fb328"
+    goat-linux-amd64: "307427a092c2b8065f615daa785ad765cf128dd42050c5900a47cd58c3642969"
+    goat-linux-amd64.sha256: "34052d56d3792572d80e132699bad9a03b998e003ed66ca078829ffd8b9d3012"
+    goat-linux-arm64: "e3088e78837a2c3c0e90e9f6874ff1bf7742b7671e98a016aa476e0ca9f5b9bb"
+    goat-linux-arm64.sha256: "6ff0fb5d96c0d29b5d05238e218b377ecf600c34b8ffe0cfc5a3903e299d0d07"
+    goat-windows-amd64.exe: "4b488da1774b21c3d9e4b0032f80f52555a95d4703741ae29631691a816de741"
+    goat-windows-amd64.exe.sha256: "c6cd1a26342e3a5d1b98e7cbca90a870d87733e163971057da7ff5e8764116d6"
+goat_get_sdk_release_sha256:
+  "grant-crypto-sdk-v0.1.0":
+    SHA256SUMS: "b8ea550a4d651f4bbdb9f2349b40e6488d9de4ab9e42a1c8e77812c8b77322db"
+    SHA256SUMS.cosign-bundle: "021e12334a7a6c97bb41ec923d08f5031d950246f54614cc67e06ee42fedefbb"
+    grant-crypto-capi-darwin-amd64.tar.gz: "ceb40250c53dcc45ddedcb4608b4d33afee0c3251c1b1de498e68e0b7fadfc94"
+    grant-crypto-capi-darwin-amd64.tar.gz.sha256: "38e48651841ef95138fff784506a1a35468a322c63b59c2af4b3ebbc7a186947"
+    grant-crypto-capi-darwin-arm64.tar.gz: "ea25641136dc9bacfbfc203d9e0f4af2bb683c1d031d2b71e237ca34af7e35d6"
+    grant-crypto-capi-darwin-arm64.tar.gz.sha256: "458f922f0979b0451aef4d596f923971543171d7cb56e3a3676155c9ff0972c3"
+    grant-crypto-capi-linux-amd64.tar.gz: "f3bca6e16d3e0f5947a29a35e7370b89703663fa9035059b62b15af170cab716"
+    grant-crypto-capi-linux-amd64.tar.gz.sha256: "c416b40e8d24f66d6f7c1c2838ed6e9e4540059d73372cb3269f5102ceabdbea"
+    grant-crypto-capi-linux-arm64.tar.gz: "c1e023607909e694ec2c15d93d9555e9eb143a03dfc2f1f032a20c37d90cb70f"
+    grant-crypto-capi-linux-arm64.tar.gz.sha256: "4f00c33e50bfd5d57aaba7248fc1aeff65b265e5ef5a04a5b64407fe8e974e0f"
+    grant-crypto-sdk-0.1.0-src.tar.gz: "2e8bdd75c669be8fc68f27e6bfdcbe16ac4d87a8a9cb267d56a6efa78961cfb8"
+    grant-crypto-sdk-0.1.0-src.tar.gz.sha256: "5541d6274f912e749d84988659deaa9232ab24c6e773541b1a7d4f10803ed740"
+    grant-crypto-sdk-docs-0.1.0.tar.gz: "b06624cbd83368afe0217739cd95eca7f345fded2f33fe59b82bd4341a2d24c0"
+    grant-crypto-sdk-docs-0.1.0.tar.gz.sha256: "64d4c13bf176d191976ef215d5d895166aa02be622ca9cc8b89005ad94662679"
+goat_get_kmod_release_sha256: {}
+goat_get_octopod_release_sha256: {}
+
 # goat-cli-v0.5.0 (published 2026-09-07T10:54:31Z): carries the ENROLL fence
 # without the fix that teaches it to recognise the onboard-runner, so `goat
 # admin onboard --native` refuses the runner and onboarding stops on any goatnet
@@ -410,6 +483,9 @@ goat_get_goatnet_facts:
   netbird_token_env: "{{ (site_id | upper | replace('-', '_')) ~ '_NB_API_TOKEN' }}"
   netbird_site_prefix: "{{ site_id | upper }}"
   netbird_rosenpass: "{{ rosenpass_enabled | default('') | string | lower }}"
+  # NetBird ML-KEM mode (ADR 1303): off, permissive or strict, from pq_mlkem_enabled
+  # and pq_mlkem_strict; empty when neither is set, which leaves the key out.
+  netbird_pq_mlkem: "{{ '' if (pq_mlkem_enabled is not defined and pq_mlkem_strict is not defined) else ('strict' if (pq_mlkem_strict | default(false) | bool) else ('permissive' if (pq_mlkem_enabled | default(false) | bool) else 'off')) }}"
   ory_auth_url: "https://auth.{{ site_id }}.{{ site_dns_zone }}"
   ory_ssh_host: "{{ mesh_ip_a | default('', true) }}"
   ory_ssh_user: "{{ ansible_user | default('', true) }}"

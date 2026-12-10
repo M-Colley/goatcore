@@ -100,8 +100,8 @@ func TestSyntheticMigratesToNotionalFidelity(t *testing.T) {
 	if err := reg.CreateVendor(ctx, &Vendor{Prefix: "synth1", APIKeyHash: "x", DisplayName: "s", Synthetic: true}); err != nil {
 		t.Fatalf("create synthetic vendor: %v", err)
 	}
-	// The additive migration runs at Open(); reopen the same DB path to trigger it
-	// on the already-synthetic row. Use EffectiveFidelity directly for the live row.
+	// The stored fill runs at start, at the hub only (RunStartFills,
+	// start_fills_test.go). The reading is derived either way: EffectiveFidelity.
 	v, _ := reg.GetVendor(ctx, "synth1")
 	if got := EffectiveFidelity(v.LabelFidelity, v.Synthetic); got != "notional" {
 		t.Fatalf("synthetic vendor should read as notional fidelity, got %q", got)

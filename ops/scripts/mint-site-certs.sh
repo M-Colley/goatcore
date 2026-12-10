@@ -106,6 +106,25 @@ case "$ROOT_CERT" in /*) ;; *) ROOT_CERT="$REPO_ROOT/$ROOT_CERT" ;; esac
 ROOT_KEY="$(expand_home "$(yq -r '.ca.root_key' "$MANIFEST")")"
 AGE_IDENTITY="$(expand_home "$(yq -r '.ca.age_identity // "~/.config/age/keys.txt"' "$MANIFEST")")"
 CA_ID="$(yq -r '.ca.ca_id' "$MANIFEST")"
+
+# A joining site (goatnet_founder: false, join_founder_site: <founder> in its
+# group_vars) is part of its founder's goatnet: its leaves are signed by the
+# founder's CA, whose root the plays read at ops/enrollment/ca/<founder>/root-cert.pem
+# (mesh-enroll-host.yml, goat-coredns.yml). A CA minted for the joiner would sign
+# leaves the founder does not trust, so a joiner's manifest names the founder's
+# CA and no CA is ever minted for it.
+GROUP_VARS="$REPO_ROOT/ops/ansible/group_vars/${SITE//-/_}_hosts/vars.yml"
+if [ -f "$GROUP_VARS" ]; then
+  founder_flag="$(yq -r '.goatnet_founder' "$GROUP_VARS")" || die "cannot read $GROUP_VARS as YAML"
+  FOUNDER="$(yq -r '.join_founder_site // ""' "$GROUP_VARS")" || die "cannot read $GROUP_VARS as YAML"
+  if [ "$founder_flag" = false ] && [ -n "$FOUNDER" ]; then
+    FOUNDER_ROOT="ops/enrollment/ca/$FOUNDER/root-cert.pem"
+    [ "$ROOT_CERT" = "$REPO_ROOT/$FOUNDER_ROOT" ] || die "GB-588: $SITE joins $FOUNDER's goatnet, and its manifest names the CA root $ROOT_CERT. A joining site's leaves are signed by its founder's CA, whose root the plays read at $FOUNDER_ROOT: copy the ca block of ops/enrollment/manifests/$FOUNDER-certs.yaml into $MANIFEST"
+    if [ "$MINT_CA" = 1 ] && { [ ! -f "$ROOT_CERT" ] || [ ! -f "$ROOT_KEY" ]; }; then
+      die "GB-588: $SITE joins $FOUNDER's goatnet, and no CA is minted for a joining site: the founder's CA is not here (root $FOUNDER_ROOT, key $ROOT_KEY). Bring both from the founder's checkout and this machine's state directory, or create the founder's CA first (ops/scripts/mint-site-certs.sh $FOUNDER --mint-ca-only), then run again without --mint-ca-if-missing"
+    fi
+  fi
+fi
 # Where this machine keeps a project's local state when the manifest names no
 # out_dir: what the project declares (deploy.state_dir in
 # ops/goatbuilder/goatbuilder.yaml, the key goatbuilder reads), else ~/.goat/state.
@@ -137,8 +156,8 @@ org_args() {  # org_args <tool> -> prints "--org" and the organisation, one per 
 # post-enrol dependency; this fills it from the authoritative source (mesh_ip_a /
 # mesh_ip_b) and FAILS CLOSED on any placeholder it cannot resolve — rather than
 # minting a cert with a literal "TBD_..." SAN, which passes minting and only
-# fails later as a zenoh-mTLS SAN mismatch against the real mesh IP.
-GROUP_VARS="$REPO_ROOT/ops/ansible/group_vars/${SITE//-/_}_hosts/vars.yml"
+# fails later as a zenoh-mTLS SAN mismatch against the real mesh IP. GROUP_VARS
+# is the site's group_vars file, set above.
 MESH_IP_A="$(yq -r '.mesh_ip_a // ""' "$GROUP_VARS" 2>/dev/null || true)"
 MESH_IP_B="$(yq -r '.mesh_ip_b // ""' "$GROUP_VARS" 2>/dev/null || true)"
 resolve_san() {
@@ -153,6 +172,32 @@ resolve_san() {
   printf '%s' "$v"
 }
 
+# build_enrollment_tool <name>: build ops/enrollment/cmd/<name> into ops/enrollment/bin and
+# print its path. cert-sign and ca-init link piv-go, which is cgo: the build needs go at
+# the version ops/enrollment/go.mod names, a C compiler (go turns cgo off without one),
+# and on Linux pkg-config and the PC/SC headers (libpcsclite-dev). Anything missing, or a
+# build that fails, stops with GB-551, which names what is missing.
+build_enrollment_tool() {
+  local name="$1" want rc=0 cc missing=""
+  want="$(sed -n 's/^go \([0-9.]*\)$/\1/p' "$REPO_ROOT/ops/enrollment/go.mod" 2>/dev/null | head -1)"
+  [ -d "$REPO_ROOT/ops/enrollment/cmd/$name" ] || die "GB-551 $name is not on PATH and ops/enrollment/cmd/$name is not in this checkout to build it from"
+  command -v go >/dev/null || die "GB-551 $name is not on PATH, and go is not installed to build it from ops/enrollment/cmd/$name (needs go ${want:-as ops/enrollment/go.mod names} or newer)"
+  cc="${CC:-$(go env CC 2>/dev/null)}"; cc="${cc%% *}"
+  command -v "${cc:-gcc}" >/dev/null || missing="a C compiler (${cc:-gcc})"
+  if [ "$(uname -s)" = Linux ]; then
+    if ! command -v pkg-config >/dev/null; then
+      missing="${missing:+$missing, }pkg-config"
+    elif ! pkg-config --exists libpcsclite; then
+      missing="${missing:+$missing, }the PC/SC headers (libpcsclite-dev)"
+    fi
+  fi
+  [ -z "$missing" ] || die "GB-551 $name is not on PATH, and building it from ops/enrollment/cmd/$name needs what this machine lacks: $missing. Its smart-card library (piv-go) is C code built with go. On Ubuntu: sudo apt install -y build-essential pkg-config libpcsclite-dev (docs/tutorials/00-goatlite.md, On Ubuntu 24.04), then run again"
+  echo "$name not on PATH — building from ops/enrollment/cmd/$name" >&2
+  ( cd "$REPO_ROOT/ops/enrollment" && GOFIPS140=v1.0.0-c2097c7c go build -o "$REPO_ROOT/ops/enrollment/bin/$name" "./cmd/$name" ) >&2 || rc=$?
+  [ "$rc" = 0 ] || die "GB-551 $name is not on PATH, and building it from ops/enrollment/cmd/$name with $(go version 2>/dev/null || echo go) failed (exit $rc; the go output above names the cause; the build needs go ${want:-as ops/enrollment/go.mod names} or newer, a C compiler and, on Linux, pkg-config and libpcsclite-dev)"
+  printf '%s' "$REPO_ROOT/ops/enrollment/bin/$name"
+}
+
 CERT_SIGN="${CERT_SIGN:-cert-sign}"
 # A binary controller-builds.sh already built (standup phase 1) is used as it is.
 if ! command -v "$CERT_SIGN" >/dev/null && [ -x "$REPO_ROOT/ops/enrollment/bin/cert-sign" ]; then
@@ -160,13 +205,7 @@ if ! command -v "$CERT_SIGN" >/dev/null && [ -x "$REPO_ROOT/ops/enrollment/bin/c
 fi
 if ! command -v "$CERT_SIGN" >/dev/null; then
   # Build-if-missing, like the site-bootstrap NTP pre-task.
-  if command -v go >/dev/null && [ -d "$REPO_ROOT/ops/enrollment/cmd/cert-sign" ]; then
-    echo "cert-sign not on PATH — building from ops/enrollment/cmd/cert-sign"
-    ( cd "$REPO_ROOT/ops/enrollment" && go build -o "$REPO_ROOT/ops/enrollment/bin/cert-sign" ./cmd/cert-sign )
-    CERT_SIGN="$REPO_ROOT/ops/enrollment/bin/cert-sign"
-  else
-    die "cert-sign not found and cannot build (need go + ops/enrollment/cmd/cert-sign)"
-  fi
+  CERT_SIGN="$(build_enrollment_tool cert-sign)"
 fi
 
 # --mint-ca-if-missing: the goatnet's own CA, minted here when neither half exists.
@@ -177,15 +216,7 @@ build_tool() {  # build_tool <name> -> prints the binary path, builds from ops/e
   local name="$1" bin
   bin="$(command -v "$name" 2>/dev/null || true)"
   [ -n "$bin" ] || { [ -x "$REPO_ROOT/ops/enrollment/bin/$name" ] && bin="$REPO_ROOT/ops/enrollment/bin/$name"; }
-  if [ -z "$bin" ]; then
-    if command -v go >/dev/null && [ -d "$REPO_ROOT/ops/enrollment/cmd/$name" ]; then
-      echo "$name not on PATH — building from ops/enrollment/cmd/$name" >&2
-      ( cd "$REPO_ROOT/ops/enrollment" && go build -o "$REPO_ROOT/ops/enrollment/bin/$name" "./cmd/$name" ) >&2
-      bin="$REPO_ROOT/ops/enrollment/bin/$name"
-    else
-      die "$name not found and cannot build (need go + ops/enrollment/cmd/$name)"
-    fi
-  fi
+  [ -n "$bin" ] || bin="$(build_enrollment_tool "$name")"
   printf '%s' "$bin"
 }
 

@@ -1,0 +1,6 @@
+# Commits of the portal image this role reads from; ops/ci/check-pin-source-commits.py
+# refuses a fleet pin built before one of them.
+- component: portal
+  commit: 69f4a745026457f7382fe54038e8df08dd5aecd9
+  needed_by: tasks/router-wait.yml
+  what: the portal renders the router's slot fragment at boot and logs 'slot fragment rendered'

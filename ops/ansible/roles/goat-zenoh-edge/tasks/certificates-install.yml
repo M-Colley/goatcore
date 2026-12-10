@@ -20,6 +20,7 @@
     _ze_certs_copied_certs: { results: [] }
     _ze_certs_copied_keys: { results: [] }
     _ze_certs_copied_ca: { results: [] }
+    _ze_certs_copied_partner_ca: { changed: false }
 
 - name: edge certs | a restart a previous run owes
   ansible.builtin.stat:
@@ -64,14 +65,23 @@
       loop:
         - { src: "{{ goat_zenoh_edge_cert_src_dir }}/peering-outward.pem", dest: "{{ goat_zenoh_edge_outward_cert }}" }
         - { src: "{{ goat_zenoh_edge_cert_src_dir }}/peering-inward.pem", dest: "{{ goat_zenoh_edge_inward_cert }}" }
-        - { src: "{{ goat_zenoh_edge_partner_ca_src }}", dest: "{{ goat_zenoh_edge_partner_ca_path }}" }
       register: _ze_certs_copied_certs
 
-    # Our CA: the certificate the check read, written as those exact bytes, so
-    # what is installed is what was checked. Never the CA's key.
+    # The partner's CA set: the certificates the check read, in standard form.
+    - name: edge certs | the partner CA
+      ansible.builtin.copy:
+        content: "{{ _ze_certs_written['partner-ca.pem'] }}"
+        dest: "{{ goat_zenoh_edge_partner_ca_path }}"
+        owner: "{{ goat_zenoh_edge_cert_owner }}"
+        group: "{{ goat_zenoh_edge_cert_group }}"
+        mode: "0644"
+      register: _ze_certs_copied_partner_ca
+
+    # Our CA: the certificate the check read, in standard form, so what is
+    # installed is what was checked. Never the CA's key.
     - name: edge certs | our CA's certificate
       ansible.builtin.copy:
-        content: "{{ _ze_certs_our_ca.content | b64decode }}"
+        content: "{{ _ze_certs_written['our-ca.pem'] }}"
         dest: "{{ goat_zenoh_edge_our_ca_path }}"
         owner: "{{ goat_zenoh_edge_cert_owner }}"
         group: "{{ goat_zenoh_edge_cert_group }}"
@@ -79,7 +89,10 @@
       loop: "{{ [goat_zenoh_edge_our_ca_path] if _ze_certs_our_ca_installs | bool else [] }}"
       register: _ze_certs_copied_ca
 
+    # With goat_zenoh_edge_keys_on_edge the edge made its own keys (phase 2) and
+    # holds them where these would go: no key is copied, and none is on the driver.
     - name: edge certs | the private keys, readable by their owner alone
+      when: not (goat_zenoh_edge_keys_on_edge | bool)
       ansible.builtin.copy:
         src: "{{ item.src }}"
         dest: "{{ item.dest }}"
@@ -108,7 +121,7 @@
 - name: edge certs | did any certificate file change
   ansible.builtin.set_fact:
     _ze_certs_changed: >-
-      {{ (_ze_certs_copied_certs.results + _ze_certs_copied_ca.results + _ze_certs_copied_keys.results)
+      {{ (_ze_certs_copied_certs.results + _ze_certs_copied_ca.results + _ze_certs_copied_keys.results + [_ze_certs_copied_partner_ca])
          | selectattr('changed', 'defined') | selectattr('changed') | list | length > 0 }}
 
 - name: edge certs | restart the edge for a changed file or a restart an earlier run owes

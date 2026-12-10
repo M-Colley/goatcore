@@ -1,5 +1,5 @@
 # shellcheck shell=bash disable=SC2034  # sourced by ../run.sh, which reads EXPECT
-# Rows C44, K11 (--purge). Class 3: a delete is a revocation, ADR 1193 ledger
+# Rows C45, K5, K11 (--purge). Class 3: a delete is a revocation, ADR 1193 ledger
 # (kratos.identity.deleted), written as ADR 1205 D6 has it.
 #
 # Site B owns the identity. Cut off: A, not the owner, deletes it through the

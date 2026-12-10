@@ -1,0 +1,47 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# postgres_tls is off, on or required, or unset (off), and on or required names
+# postgres-a's certificate (postgres_tls_name). A string, not a boolean: YAML
+# reads an unquoted on or off as true or false, which would reach .env as
+# GOAT_PG_TLS=True or an empty value and tell the writers apart, so a boolean is
+# refused, with the quoting to use. Imported before anything reads postgres_tls:
+# mgmt-host.yml (before .env), tasks/mgmt-host-ceilings-env.yml and
+# tasks/postgres-a-tls.yml.
+- name: Assert postgres_tls is 'off', 'on' or 'required', and names its certificate
+  ansible.builtin.assert:
+    that:
+      - postgres_tls is not defined or postgres_tls is none or postgres_tls is string
+      - (postgres_tls | default('', true) | string) in ['', 'off', 'on', 'required']
+      - >-
+        (postgres_tls | default('', true) | string) not in ['on', 'required']
+        or (postgres_tls_name | default('', true) | string | length > 0)
+    fail_msg: >-
+      postgres_tls is {{ postgres_tls | default('') | to_json }} on {{ inventory_hostname }}.
+      It is the string 'off' (or unset), 'on' or 'required', quoted in YAML
+      (postgres_tls: 'on'), since an unquoted on or off is read as a boolean.
+      'on' and 'required' also need postgres_tls_name, the name postgres-a's
+      certificate carries first and the name replication peers dial.
+    quiet: true
+
+# 'required' locks out SPIRE's datastore connection unless it uses
+# postgres-a's Unix socket (spire_datastore_socket) or carries
+# sslmode=verify-full: SPIRE issues postgres-a's certificate, so postgres-a
+# would refuse the server it needs. Not keyed on spire_enabled: mgmt-host.yml
+# never has it (spire-deploy.yml gets it with -e), so the rule holds on every
+# host that runs postgres-a with 'required'; on a host with no SPIRE server the
+# switch it asks for changes nothing. Checked here, before .env carries
+# GOAT_PG_TLS=required; roles/spire/tasks/datastore-socket.yml holds the same rule.
+- name: Assert postgres_tls 'required' leaves the SPIRE server a way to its datastore
+  ansible.builtin.assert:
+    that: >-
+      (postgres_tls | default('', true) | string) != 'required'
+      or (spire_datastore_socket | default(false) | bool)
+      or ((spire_datastore_connection_string | default('') | string) is search('(^|[\s?&])sslmode=verify-full($|[\s&])'))
+    fail_msg: >-
+      postgres_tls is 'required' on {{ inventory_hostname }}, and SPIRE's datastore
+      connection is TCP without TLS, so postgres-a would refuse the SPIRE server that
+      issues its certificate. Set spire_datastore_socket true, or a
+      spire_datastore_connection_string with sslmode=verify-full, or keep postgres_tls 'on'.
+      Nothing was changed.
+    quiet: true

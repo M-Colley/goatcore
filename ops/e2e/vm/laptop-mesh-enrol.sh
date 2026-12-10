@@ -19,9 +19,10 @@ NET="$1"; ZONE="$2"; VER="$3"
 # 1. The pinned NetBird client, from its release, checksum-verified (as roles/netbird-client-pin does without an apt source).
 if [ "$(netbird version 2>/dev/null || true)" != "$VER" ]; then
   tmp=$(mktemp -d); base="https://github.com/netbirdio/netbird/releases/download/v$VER"
-  curl -fsSL -o "$tmp/netbird.deb" "$base/netbird_${VER}_linux_amd64.deb"
+  deb="netbird_${VER}_linux_$(dpkg --print-architecture).deb"   # this machine's own architecture
+  curl -fsSL -o "$tmp/netbird.deb" "$base/$deb"
   curl -fsSL -o "$tmp/sums" "$base/netbird_${VER}_checksums.txt"
-  want=$(grep " netbird_${VER}_linux_amd64.deb$" "$tmp/sums" | cut -d' ' -f1); [ -n "$want" ]
+  want=$(grep " $deb$" "$tmp/sums" | cut -d' ' -f1); [ -n "$want" ]
   echo "$want  $tmp/netbird.deb" | sha256sum -c - >/dev/null
   sudo DEBIAN_FRONTEND=noninteractive apt-get install -y -q "$tmp/netbird.deb" >/dev/null
 fi

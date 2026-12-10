@@ -393,10 +393,7 @@ mod tests {
             complete_form(&ContextKind::DeclaredSchemas, "json"),
             ("json ".to_string(), "schema")
         );
-        assert_eq!(
-            complete_form(&ContextKind::None, "x"),
-            (String::new(), "")
-        );
+        assert_eq!(complete_form(&ContextKind::None, "x"), (String::new(), ""));
     }
 
     fn sample_topics() -> Vec<TopicMeta> {
@@ -451,7 +448,10 @@ mod tests {
     fn declared_schemas_are_distinct_nonempty_sorted() {
         match declared_schemas_state(&sample_topics()) {
             ContextState::Loaded { items, .. } => {
-                assert_eq!(items, vec!["json".to_string(), "protobuf:Observation".to_string()]);
+                assert_eq!(
+                    items,
+                    vec!["json".to_string(), "protobuf:Observation".to_string()]
+                );
             }
             other => panic!("expected Loaded, got {other:?}"),
         }
@@ -459,10 +459,7 @@ mod tests {
 
     #[test]
     fn lookup_maps_every_kind() {
-        let snap = PortalSnapshot::build(
-            Ok(vec!["goat-maintainer".into()]),
-            Ok(sample_topics()),
-        );
+        let snap = PortalSnapshot::build(Ok(vec!["goat-maintainer".into()]), Ok(sample_topics()));
         assert!(matches!(
             snap.lookup(&ContextKind::WritePrefixes),
             ContextState::Loaded { .. }
@@ -563,11 +560,7 @@ mod tests {
     }
 
     fn items() -> Vec<String> {
-        vec![
-            "andes-pat".into(),
-            "airfield".into(),
-            "demo-zed".into(),
-        ]
+        vec!["andes-pat".into(), "airfield".into(), "demo-zed".into()]
     }
 
     #[test]
@@ -577,14 +570,8 @@ mod tests {
 
     #[test]
     fn filter_matches_prefix_being_typed() {
-        assert_eq!(
-            filter_items(&items(), "and"),
-            vec!["andes-pat".to_string()]
-        );
-        assert_eq!(
-            filter_items(&items(), "AIR"),
-            vec!["airfield".to_string()]
-        );
+        assert_eq!(filter_items(&items(), "and"), vec!["andes-pat".to_string()]);
+        assert_eq!(filter_items(&items(), "AIR"), vec!["airfield".to_string()]);
     }
 
     #[test]

@@ -67,6 +67,7 @@
         tables:
           - hydra_client
           - hydra_jwk
+          - goat_revocations
 
   tasks:
     - name: "seed-check | run on the first targeted node only"

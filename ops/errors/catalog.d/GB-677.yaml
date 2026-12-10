@@ -1,0 +1,16 @@
+code: GB-677
+tool: host-census-reconcile
+title: the machine census was not given what it needs to read the live side
+what: "ops/scripts/host-census-reconcile.py compares the live machines of a goatnet (its NetBird peers in the infra group, and the nodes in spock.node) with the inventory on main. It was run without the NetBird management URL, the NetBird token, or, when Spock databases are named, the Postgres host or login, so nothing was read and nothing was compared. The run exits 2, which is never a clean result. No value is built into the script: each comes from the goatnet's own configuration."
+causes:
+  - "machine_provenance_guard_nb_api_url or machine_provenance_guard_nb_token is empty in the goatnet's group_vars, so the guard's env file carries no NB_API_URL or NB_API_TOKEN"
+  - "a hand run without --api-url (or NB_API_URL) or without the token variable (--token-env, default NB_API_TOKEN)"
+  - "--spock-db given without --spock-host or --spock-user"
+fixes:
+  - "set machine_provenance_guard_nb_api_url and machine_provenance_guard_nb_token for the goatnet, then run ops/ansible/machine-provenance-guard.yml again"
+  - "for a hand run: NB_API_TOKEN=<token> python3 ops/scripts/host-census-reconcile.py --goatnet <name> --api-url https://<management host> --declared <declared.json>"
+  - "with --spock-db, also pass --spock-host <the site's Postgres address> --spock-user <login>, and the login's password in PGPASSWORD"
+read: docs/design/live-state-guard-scheduling.md
+exit: 2
+matches:
+  - "GB-677: "

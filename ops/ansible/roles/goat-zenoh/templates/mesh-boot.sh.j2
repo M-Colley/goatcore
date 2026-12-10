@@ -5,8 +5,8 @@
 #
 # The router's host-port publish is pinned to the netbird mesh IP
 # ({{ goat_zenoh_listen_host }}:{{ goat_zenoh_listen_port }})
-# per ADR 0844 + F-140 — that pin is what makes mesh peers see the
-# router and keeps raw tcp/7447 off the LAN/public underlay. But at boot
+# per ADR 0844 + F-140, plus loopback — that pin is what makes mesh peers
+# see the router and keeps raw tcp/7447 off the LAN/public underlay. But at boot
 # the Docker daemon starts `unless-stopped` containers before the netbird
 # daemon has finished enrolling and assigned the mesh IP to {{ goat_zenoh_mesh_iface }}.
 # The port publish then fails with "cannot assign requested address" and
@@ -31,9 +31,8 @@ TIMEOUT={{ goat_zenoh_mesh_boot_timeout }}
 
 log() { echo "{{ zenoh_stack }}-mesh-boot: $*"; }
 
-# If the listener is not pinned to a mesh IP (operator left the 0.0.0.0
-# default, or bound the LAN IP), there is no boot race to heal — the
-# address is present at boot regardless. Just converge and exit.
+# Loopback is present at boot; there is no boot race to heal. The role's
+# pre-flight requires a NetBird address, so this branch is a seatbelt.
 case "$EXPECT_IP" in
   0.0.0.0|127.0.0.1|"")
     log "listen host '$EXPECT_IP' is not a mesh IP; no boot-race wait needed"
@@ -42,14 +41,17 @@ case "$EXPECT_IP" in
     ;;
 esac
 
+# The address is looked for on every interface, not only $IFACE: a LAN
+# goatlite publishes on its LAN address until phase 8 records a mesh address,
+# and that address is present at boot, so the wait ends at once.
 deadline=$(( $(date +%s) + TIMEOUT ))
 while :; do
-  if ip -4 addr show "$IFACE" 2>/dev/null | grep -qw "$EXPECT_IP"; then
-    log "mesh IP $EXPECT_IP present on $IFACE; starting router"
+  if ip -4 -o addr show 2>/dev/null | awk '{print $4}' | cut -d/ -f1 | grep -qxF "$EXPECT_IP"; then
+    log "listen address $EXPECT_IP present on this host; starting router"
     break
   fi
   if [ "$(date +%s)" -ge "$deadline" ]; then
-    log "WARNING: mesh IP $EXPECT_IP not on $IFACE after ${TIMEOUT}s; attempting start anyway"
+    log "WARNING: listen address $EXPECT_IP not on this host ($IFACE expected) after ${TIMEOUT}s; attempting start anyway"
     break
   fi
   sleep 3

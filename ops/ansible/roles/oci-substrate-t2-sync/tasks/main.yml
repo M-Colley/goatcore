@@ -58,17 +58,36 @@
           NOT <SITE>_-prefixed) in .envrc.local.d/10-cloud-and-thirdparty.envrc
           before running this role. See group_vars/all.yml.
 
+    # crane's release names its archives by uname arch for x86_64 and arm64.
+    - name: oci-substrate-t2-sync | crane's release arch for this host
+      ansible.builtin.set_fact:
+        oci_t2_crane_arch: "{{ {'x86_64': 'x86_64', 'aarch64': 'arm64', 'arm64': 'arm64'}[ansible_architecture] }}"
+
+    - name: oci-substrate-t2-sync | ensure the crane download directory exists
+      ansible.builtin.file:
+        path: "{{ oci_t2_crane_download_dir }}"
+        state: directory
+        owner: root
+        group: root
+        mode: "0755"
+
+    - name: oci-substrate-t2-sync | download crane's release archive
+      ansible.builtin.get_url:
+        url: "https://github.com/google/go-containerregistry/releases/download/v{{ oci_t2_crane_version }}/go-containerregistry_Linux_{{ oci_t2_crane_arch }}.tar.gz"
+        dest: "{{ oci_t2_crane_download_dir }}/go-containerregistry_{{ oci_t2_crane_version }}_Linux_{{ oci_t2_crane_arch }}.tar.gz"
+        checksum: "sha256:{{ oci_t2_crane_sha256[oci_t2_crane_arch] }}"
+        mode: "0644"
+
     - name: oci-substrate-t2-sync | install crane (single static binary)
-      ansible.builtin.shell: |
-        set -e
-        if ! command -v crane >/dev/null 2>&1; then
-          ARCH=$(uname -m | sed 's/x86_64/amd64/' | sed 's/aarch64/arm64/')
-          curl -sSL "https://github.com/google/go-containerregistry/releases/download/v0.20.2/go-containerregistry_Linux_${ARCH}.tar.gz" \
-            | tar -xz -C /usr/local/bin/ crane
-          chmod +x /usr/local/bin/crane
-        fi
-      args:
+      ansible.builtin.unarchive:
+        src: "{{ oci_t2_crane_download_dir }}/go-containerregistry_{{ oci_t2_crane_version }}_Linux_{{ oci_t2_crane_arch }}.tar.gz"
+        dest: /usr/local/bin
+        remote_src: true
+        include: [crane]
         creates: /usr/local/bin/crane
+        owner: root
+        group: root
+        mode: "0755"
 
     - name: oci-substrate-t2-sync | ensure /etc/oci-goat exists
       ansible.builtin.file:

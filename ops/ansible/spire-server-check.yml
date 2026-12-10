@@ -1,0 +1,161 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Read-only: the named host runs the SPIRE server of the trust domain given
+# (ADR 1164). join-node runs it before it deploys a founder's SPIRE server again
+# for federation, so that deploy, which passes spire_enabled=true, reaches only a
+# host whose running spire-server names that trust domain in its server.conf and
+# its CA, never an agent-only node or a host with no server running.
+#
+#   ansible-playbook spire-server-check.yml -e target=<group> -l <host> \
+#     -e spire_expected_trust_domain=<trust domain> \
+#     [-e spire_expected_federated_bundle=<a sibling's trust domain>] \
+#     [-e spire_check_bundle_endpoint_url=<the sibling's bundle endpoint URL>] \
+#     [-e spire_ca_as_held_by=<a sibling server's host>]
+#
+# With spire_expected_federated_bundle it also proves the server holds that
+# sibling's bundle, and with spire_check_bundle_endpoint_url that the sibling's
+# bundle endpoint answers from this host, which its server's refresh needs (a
+# TCP check: the refresh itself authenticates the endpoint by its SVID), and with
+# spire_ca_as_held_by that the CA this server runs is one that host's server
+# already holds for this trust domain.
+# Changes nothing.
+
+- name: The SPIRE server of a trust domain runs on this host
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: false
+  tasks:
+    - name: spire-server-check | exactly one host
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+        fail_msg: >-
+          spire-server-check: {{ ansible_play_hosts_all | length }} hosts matched
+          ({{ ansible_play_hosts_all | join(', ') }}). It checks one host, the
+          one whose SPIRE server is about to be deployed again.
+      run_once: true
+
+    - name: spire-server-check | not an agent-only node
+      ansible.builtin.assert:
+        that:
+          - not (spire_agent_only | default(false) | bool)
+        fail_msg: >-
+          spire-server-check: {{ inventory_hostname }} is declared an agent-only
+          SPIRE node (spire_agent_only), not its site's server.
+
+    - name: spire-server-check | its spire-server container is running
+      ansible.builtin.command:
+        argv: [docker, inspect, -f, "{{ '{{' }}.State.Running{{ '}}' }}", spire-server]
+      register: spire_check_running
+      changed_when: false
+      failed_when: spire_check_running.rc != 0 or (spire_check_running.stdout | trim) != 'true'
+
+    - name: spire-server-check | the trust domain its server.conf names
+      # The trust_domain line alone: the file may carry a datastore connection string.
+      ansible.builtin.command:
+        argv: [grep, -E, '^[[:space:]]*trust_domain[[:space:]]*=', "{{ spire_config_dir | default('/opt/spire/config') }}/server.conf"]
+      register: spire_check_conf
+      changed_when: false
+
+    - name: spire-server-check | its server.conf is for the expected trust domain
+      ansible.builtin.assert:
+        that:
+          - >-
+            (spire_check_conf.stdout | regex_findall('trust_domain\\s*=\\s*"([^"]+)"'))
+            == [spire_expected_trust_domain | mandatory]
+        fail_msg: >-
+          spire-server-check: the SPIRE server on {{ inventory_hostname }} is not
+          configured for {{ spire_expected_trust_domain }} (its server.conf reads
+          {{ spire_check_conf.stdout | trim }}). Nothing was deployed. Name the
+          host that runs that site's SPIRE server.
+
+    - name: spire-server-check | the running server's own bundle is that trust domain's CA
+      ansible.builtin.shell:
+        cmd: >-
+          docker exec spire-server {{ (spire_bin_dir | default('/opt/spire/bin')) | quote }}/spire-server
+          bundle show -format pem | python3 -c "$CHECK" {{ ('spiffe://' ~ spire_expected_trust_domain) | quote }}
+      environment:
+        CHECK: |
+          import re, subprocess, sys
+          want = sys.argv[1]
+          blocks = re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", sys.stdin.read(), re.S)
+          if not blocks:
+              sys.exit("the running server answered no certificate")
+          for b in blocks:
+              out = subprocess.run(["openssl", "x509", "-noout", "-ext", "subjectAltName"], input=b,
+                                   capture_output=True, text=True, check=True).stdout.splitlines()[1:]
+              sans = [v for line in out for v in line.strip().split(", ")]
+              if sans != ["URI:" + want]:
+                  sys.exit("the running server's CA names " + ", ".join(sans or ["nothing"]) + ", not " + want)
+      changed_when: false
+
+    # With spire_ca_as_held_by: the CA this host's server runs is one the named
+    # host's server holds for this trust domain (its own deploy took it from
+    # here), so a later run finds this host still serving that CA. A check
+    # against a copy of the CA held on another host is designed, not built.
+    - name: spire-server-check | the CA fingerprints this host's server runs
+      ansible.builtin.shell:
+        cmd: >-
+          docker exec spire-server {{ (spire_bin_dir | default('/opt/spire/bin')) | quote }}/spire-server
+          bundle show -format pem | python3 -c "$FPS"
+      environment:
+        FPS: &fps |
+          import re, subprocess, sys
+          for b in re.findall(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", sys.stdin.read(), re.S):
+              print(subprocess.run(["openssl", "x509", "-noout", "-fingerprint", "-sha256"], input=b,
+                                   capture_output=True, text=True, check=True).stdout.strip().split("=", 1)[1])
+      register: spire_check_own_fps
+      changed_when: false
+      when: (spire_ca_as_held_by | default('')) | length > 0
+
+    - name: spire-server-check | the CA fingerprints the named host's server holds for this trust domain
+      ansible.builtin.shell:
+        cmd: >-
+          docker exec spire-server {{ (spire_bin_dir | default('/opt/spire/bin')) | quote }}/spire-server
+          bundle list -id {{ ('spiffe://' ~ spire_expected_trust_domain) | quote }} -format pem | python3 -c "$FPS"
+      environment:
+        FPS: *fps
+      # Ansible resolves delegate_to before when: unset, it names this host, and
+      # the task is skipped by its when.
+      delegate_to: "{{ spire_ca_as_held_by | default(inventory_hostname) }}"
+      register: spire_check_held_fps
+      changed_when: false
+      when: (spire_ca_as_held_by | default('')) | length > 0
+
+    - name: spire-server-check | it runs the CA the named host already holds for it
+      ansible.builtin.assert:
+        that:
+          - spire_check_held_fps.stdout_lines | length > 0
+          - spire_check_own_fps.stdout_lines | intersect(spire_check_held_fps.stdout_lines) | length > 0
+        fail_msg: >-
+          spire-server-check: the SPIRE server on {{ inventory_hostname }} runs a CA
+          that {{ spire_ca_as_held_by }}'s server does not hold for
+          {{ spire_expected_trust_domain }}: it is not the server that site's
+          bundle came from. Nothing was deployed.
+      when: (spire_ca_as_held_by | default('')) | length > 0
+
+    - name: spire-server-check | it holds the federated bundle expected
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - spire-server
+          - "{{ spire_bin_dir | default('/opt/spire/bin') }}/spire-server"
+          - bundle
+          - list
+          - -id
+          - "spiffe://{{ spire_expected_federated_bundle }}"
+          - -format
+          - pem
+      register: spire_check_federated
+      changed_when: false
+      failed_when: spire_check_federated.rc != 0 or 'BEGIN CERTIFICATE' not in spire_check_federated.stdout
+      when: (spire_expected_federated_bundle | default('')) | length > 0
+
+    - name: spire-server-check | the sibling's bundle endpoint answers from this host
+      ansible.builtin.wait_for:
+        host: "{{ spire_check_bundle_endpoint_url | urlsplit('hostname') }}"
+        port: "{{ spire_check_bundle_endpoint_url | urlsplit('port') }}"
+        timeout: 15
+      when: (spire_check_bundle_endpoint_url | default('')) | length > 0

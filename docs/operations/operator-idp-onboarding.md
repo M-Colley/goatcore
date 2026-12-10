@@ -69,7 +69,7 @@ Multiple groups compose by union — an operator with `["obs-readonly", "grafana
 
 To extend the group list, edit:
 
-- `ops/ansible/roles/operator-idp-kratos/templates/identity-schema.json.j2` (the `enum` array under `traits.groups.items`)
+- `ops/operators/schema/operator-manifest.schema.json` and its copy `ops/goat-id-console/internal/onboardlint/operator-manifest.schema.json` (the `enum` array under `ory_idp.groups.items`)
 - `ops/scripts/operator-idp-enroll.sh` (the `ALLOWED_GROUPS` bash array — keep in sync)
 - The consumer role that recognizes the new group (Grafana / MinIO / etc.)
 
@@ -162,4 +162,3 @@ curl -fsS 'http://127.0.0.1:4436/admin/identities?include_credential=webauthn' \
 - [ADR 0842](../adr/0842-dedicated-operator-idp-for-observability.md) — operator IdP decision
 - Block 21H — implementation tracking
 - `ops/scripts/operator-idp-enroll.sh` — enrollment script
-- `ops/ansible/roles/operator-idp-kratos/` — Kratos role (schema + config)

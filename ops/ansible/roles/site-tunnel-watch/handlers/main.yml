@@ -1,0 +1,17 @@
+---
+- name: restart site-tunnel-watch timer
+  ansible.builtin.systemd:
+    name: site-tunnel-watch.timer
+    state: restarted
+    daemon_reload: true
+  become: true
+
+- name: reload prometheus for site-tunnel-watch
+  # SIGHUP, not a restart: a rules change must not bounce every other scrape.
+  ansible.builtin.shell: |
+    set -e
+    cid=$(docker ps -q --filter "name=prometheus" | head -1)
+    [ -n "$cid" ] && docker kill -s HUP "$cid" >/dev/null && echo reloaded || echo "no prometheus container — skipped"
+  changed_when: true
+  failed_when: false
+  become: true

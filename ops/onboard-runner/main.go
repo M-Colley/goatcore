@@ -52,6 +52,11 @@ func main() {
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
+	if err := requireFIPS(log); err != nil {
+		log.Error("refusing to start: " + err.Error())
+		os.Exit(2)
+	}
+
 	// Operator one-shots run before any onboarding-contract wiring: they need
 	// only the collab provider's own config (and, for reconcile/backfill, the
 	// repo root holding the manifests + roster), never a portal/console bearer.

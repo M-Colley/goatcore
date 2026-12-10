@@ -89,7 +89,8 @@ class StageServiceLeaves(unittest.TestCase):
         r = subprocess.run(
             ["ansible-playbook", "-i", str(inv / "hosts.ini"), str(PLAY),
              "-e", f"target={GROUP}", "-e", f"leaf_src_dir={src}",
-             "-e", "ansible_become=false", "-e", f"leaf_owner={os.getuid()}", *extra],
+             "-e", "ansible_become=false", "-e", f"leaf_owner={os.getuid()}",
+             "-e", f"leaf_group={os.getgid()}", *extra],
             cwd=d, env=env, capture_output=True, text=True, timeout=300)
         return r, d
 

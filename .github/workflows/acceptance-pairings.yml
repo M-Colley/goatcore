@@ -16,6 +16,8 @@ on:
       - 'ops/ci/check-acceptance-pairings.py'
       - 'tests/test_rescue_acceptance_rows.py'
       - 'tests/test_simple_boundary_acceptance_rows.py'
+      - 'tests/test_assay_checkpoint_3_signal_federation.py'
+      - 'ops/validation/signal-federation-proven.py'
       - '.github/workflows/acceptance-pairings.yml'
   push:
     branches: [main]
@@ -24,6 +26,8 @@ on:
       - 'ops/ci/check-acceptance-pairings.py'
       - 'tests/test_rescue_acceptance_rows.py'
       - 'tests/test_simple_boundary_acceptance_rows.py'
+      - 'tests/test_assay_checkpoint_3_signal_federation.py'
+      - 'ops/validation/signal-federation-proven.py'
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
@@ -52,5 +56,7 @@ jobs:
         run: python3 tests/test_rescue_acceptance_rows.py
       - name: The simple boundary's rows hold on a good machine and break on a bad one
         run: python3 tests/test_simple_boundary_acceptance_rows.py
+      - name: Checkpoint 3's signal federation row skips only on a declared reason
+        run: python3 tests/test_assay_checkpoint_3_signal_federation.py
       - name: Values derive from a site's config
         run: python3 ops/validation/generate-values.py --self-test

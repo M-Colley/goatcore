@@ -309,12 +309,19 @@ external_service_bn_monitor:
    organization or nation the registry does not have, so a typo stops the run rather than admitting nobody.
 2. It stands up `door-admit-<name>`, the check: role `door-admit`, standard library, no published port.
 3. It stands up `oauth2-proxy-ext-<name>`, the sign-in: role `oauth2-proxy-surface` with
-   `oauth2_proxy_surface_pass_id_token: true`. This step provisions the Hydra client `ext-<name>`.
+   `oauth2_proxy_surface_pass_id_token: true` and `oauth2_proxy_surface_session_cookie_minimal: false`: the check
+   decides from the ID token's claims, so the session keeps the token, and oauth2-proxy refuses to start with a
+   minimal session cookie and the Authorization header together. This step provisions the Hydra client `ext-<name>`.
 4. It points the router at the sign-in.
 
 `state=absent` takes both down and deletes the client.
 
 **Status.** The play, the two roles, the check and the router switch are built. For `door: admit`, the mgmt-host Traefik template (`ops/ansible/templates/traefik-acme/mgmt-dynamic.yml.j2`) points the service's router at `oauth2-proxy-ext-<name>:4180`, which passes admitted requests through `door-admit-<name>` to `backend_url`.
+
+**The sign-in's configuration starts (measured).** `ops/ansible/tests/admit-door-signin/test_admit_door_signin.py`
+renders the sign-in's env file with the play's own vars and starts the role's oauth2-proxy image on it; CI runs it.
+The session cookie, which then carries the ID, access and refresh tokens, was measured at 3,182 bytes (one cookie,
+under the 4,096-byte limit) after a sign-in with an ID token holding a six-level organization path and 40 groups.
 
 **Who gets in depends on the identity data.** The check reads `aff.id` from the ID token. A person whose identity
 records no organization is admitted only by group or e-mail. Recording organizations is done in the console.

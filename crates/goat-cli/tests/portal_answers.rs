@@ -56,7 +56,10 @@ async fn answered(response: ResponseTemplate) -> (i32, String) {
 fn assert_answer(exit: i32, stderr: &str, want_exit: i32, code: &str, needles: &[&str]) {
     assert_eq!(exit, want_exit, "{stderr}");
     assert!(stderr.contains(&format!("code: {code}")), "{stderr}");
-    assert!(!stderr.contains("unreachable"), "an answer called unreachable: {stderr}");
+    assert!(
+        !stderr.contains("unreachable"),
+        "an answer called unreachable: {stderr}"
+    );
     for n in needles {
         assert!(stderr.contains(n), "missing {n:?}: {stderr}");
     }

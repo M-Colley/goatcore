@@ -35,7 +35,10 @@ static SETUP_KEYS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
 fn setup_key() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b").expect("static regex"))
+    RE.get_or_init(|| {
+        Regex::new(r"\b[0-9A-F]{8}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{12}\b")
+            .expect("static regex")
+    })
 }
 
 static SHOW: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -173,7 +176,9 @@ mod tests {
     fn a_setup_key_is_withheld_and_an_identifier_is_kept() {
         let l = "plaintext:    3F2A9C41-7D0B-4E55-9A1C-0B8E6D2F4A11";
         assert_eq!(line(l), format!("plaintext:    {SETUP_KEY_WITHHELD}"));
-        assert!(setup_keys().iter().any(|k| k == "3F2A9C41-7D0B-4E55-9A1C-0B8E6D2F4A11"));
+        assert!(setup_keys()
+            .iter()
+            .any(|k| k == "3F2A9C41-7D0B-4E55-9A1C-0B8E6D2F4A11"));
         // Inside Ansible's JSON, too.
         let j = r#"ok: [h] => {"msg": ["CLI output (key plaintext is in here):", "plaintext:    3F2A9C41-7D0B-4E55-9A1C-0B8E6D2F4A11"]}"#;
         assert!(!line(j).contains("3F2A9C41"), "{}", line(j));
@@ -183,15 +188,39 @@ mod tests {
 
     #[test]
     fn tokens_and_private_keys_are_withheld() {
-        assert_eq!(line("token nbp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"), format!("token {WITHHELD}"));
-        assert_eq!(line("GH ghp_AbCdEfGhIjKlMnOpQrStUvWxYz012345"), format!("GH {WITHHELD}"));
+        assert_eq!(
+            line("token nbp_AbCdEfGhIjKlMnOpQrStUvWxYz0123456789"),
+            format!("token {WITHHELD}")
+        );
+        assert_eq!(
+            line("GH ghp_AbCdEfGhIjKlMnOpQrStUvWxYz012345"),
+            format!("GH {WITHHELD}")
+        );
         let mut r = Redactor::new();
-        let lines = ["before", "-----BEGIN OPENSSH PRIVATE KEY-----", "b3BlbnNzaC1rZXktdjEAAAAA", "-----END OPENSSH PRIVATE KEY-----", "after"];
+        let lines = [
+            "before",
+            "-----BEGIN OPENSSH PRIVATE KEY-----",
+            "b3BlbnNzaC1rZXktdjEAAAAA",
+            "-----END OPENSSH PRIVATE KEY-----",
+            "after",
+        ];
         let got: Vec<String> = lines.iter().map(|l| r.line(l)).collect();
-        assert_eq!(got, vec!["before".to_string(), WITHHELD.into(), WITHHELD.into(), WITHHELD.into(), "after".into()]);
+        assert_eq!(
+            got,
+            vec![
+                "before".to_string(),
+                WITHHELD.into(),
+                WITHHELD.into(),
+                WITHHELD.into(),
+                "after".into()
+            ]
+        );
         // The PEM armour is assembled here, so this file holds no key header
         // for the repository's credential scan (tests/build.bats) to flag.
-        let (begin, end) = (format!("-----BEGIN {}-----", "PRIVATE KEY"), format!("-----END {}-----", "PRIVATE KEY"));
+        let (begin, end) = (
+            format!("-----BEGIN {}-----", "PRIVATE KEY"),
+            format!("-----END {}-----", "PRIVATE KEY"),
+        );
         let one = format!(r#""key": "{begin}\nMIIEvQIBADANBg\n{end}\n""#);
         assert!(!line(&one).contains("MIIEvQ"), "{}", line(&one));
     }
@@ -200,7 +229,10 @@ mod tests {
     fn a_value_the_run_knows_is_withheld_wherever_it_appears() {
         known("s3cr3t-value-minted-here");
         known("short");
-        assert_eq!(line("export TOKEN=s3cr3t-value-minted-here; done"), format!("export TOKEN={WITHHELD}; done"));
+        assert_eq!(
+            line("export TOKEN=s3cr3t-value-minted-here; done"),
+            format!("export TOKEN={WITHHELD}; done")
+        );
         assert_eq!(line("a short word"), "a short word");
     }
 }

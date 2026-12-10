@@ -51,8 +51,13 @@ SCALAR_KEYS = {
     "has_simple_boundary": "false",
     # Nor does a goat-processors machine (ADR 1275 2d): its group's machine is one.
     "has_goat_processors": "false",
+    # Nor does a scapegoat machine: its group's machine is one.
+    "has_scapegoat": "false",
     "intra_site_pair": "false",
     "rosenpass_enabled": "false",  # gates the PQ-negotiated acceptance row
+    # Gate the ML-KEM rows (ADR 1303); pq_mlkem_strict implies enabled.
+    "pq_mlkem_enabled": "false",
+    "pq_mlkem_strict": "false",
     # Federation axis (ADR 1084). participates_in_spock = this node runs
     # inter-site Spock at all; goatnet_founder = true (the default when unset,
     # per node-addition.md §3) means this node IS the goatnet's origin, false
@@ -64,11 +69,17 @@ SCALAR_KEYS = {
     # identity"): when true, the goat CLI rows run as the non-person context
     # `assay-probe` on the site's first management machine.
     "assay_probe_enabled": "false",
+    # A joiner that does not run signal federation writes down why; the
+    # checkpoint 3 row (fed-signal-federation-proven) reads SKIP with that reason
+    # (declared_off_by), and fails when the site declares neither on nor off.
+    "signal_federation_absent_reason": None,
+    "federation_peers_for_a": None,
 }
 # onboard_runner_enabled gates the onboard-runner rows; it was missing here, so
 # `onboard-runner-reaches-mgmt-api` read N/A on every evidence run and the row
 # added for the outage could never have fired.
 BOOL_KEYS = ("name_snapshot_enabled", "has_obs_host", "intra_site_pair", "rosenpass_enabled",
+             "pq_mlkem_enabled", "pq_mlkem_strict",
              "onboard_runner_enabled", "participates_in_spock", "goatnet_founder",
              "has_breakglass_node", "has_network_jump_node", "luks_tang_unlock",
              "assay_probe_enabled")
@@ -100,16 +111,21 @@ def _bool(v):
 
 
 def _yaml_list(text, key):
-    """The `- item` entries of a simple `key:` block in an ansible vars file.
-    Walks the block (tolerating comments/blank lines between entries) and stops
-    at the next key at any indent. Returns [] if the key is absent. Used for
+    """The entries of a simple list `key` in an ansible vars file, written either
+    as a flow list on the key's line (`key: [a, b]`) or as a block of `- item`
+    lines below it. A block is walked tolerating comments/blank lines between
+    entries and stops at the next key at any indent. The last definition wins,
+    as in _extract. Returns [] if the key is absent. Used for
     `inter_site_spock_peers`, the joiner's federation peer list."""
     lines = text.splitlines()
-    try:
-        i = next(n for n, ln in enumerate(lines)
-                 if re.match(rf'^{re.escape(key)}:[ \t]*(?:#.*)?$', ln))
-    except StopIteration:
+    at = [(n, m.group(1)) for n, ln in enumerate(lines)
+          for m in [re.match(rf'^{re.escape(key)}:[ \t]*(\[[^\]#]*\])?[ \t]*(?:#.*)?$', ln)] if m]
+    if not at:
         return []
+    i, flow = at[-1]
+    if flow:
+        items = (v.strip().strip('"').strip("'").strip() for v in flow[1:-1].split(","))
+        return [v for v in items if v]
     out = []
     for line in lines[i + 1:]:
         st = line.strip()
@@ -142,9 +158,12 @@ def _router_cn(env, manifests_dir=None):
     return cn.group(1).strip() if cn else None
 
 
-def _spock_node_name(site_id, intra_pair):
-    """The Spock node name for a site — spock-mesh-peering/tasks/main.yml:105-106:
-    <site_id underscored>, plus '_a' when the site is an intra-site A/B pair."""
+def _spock_node_name(site_id, intra_pair, declared=None):
+    """The Spock node name for a site — spock-mesh-peering/tasks/peer-sites.yml:
+    its spock_node_name when declared, else <site_id underscored>, plus '_a'
+    when the site is an intra-site A/B pair."""
+    if declared and "{{" not in declared:
+        return declared
     return site_id.replace("-", "_") + ("_a" if intra_pair else "")
 
 
@@ -218,6 +237,9 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
     # (ADR 1207). Its context carries this name wherever the rows run goat.
     values["goat_sponsor_context"] = "acceptance"
     values["goatbuilder_env"] = _goatnet_of(group, pins_path) or group[: -len("_hosts")]
+    # The site's own member group: the deploy-ledger row compares this site
+    # (`goatbuilder diff --group`), so another site's state does not fail its stand-up.
+    values["goatbuilder_group"] = group
     for key, default in SCALAR_KEYS.items():
         v = _extract(text, key)
         if v is None:
@@ -225,7 +247,9 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
         if v is None:
             continue
         # public_mgmt_fqdn is sometimes "{{ site_dns_zone }}" — resolve that one ref.
-        if "{{" in v:
+        # federation_peers_for_a is read for presence only (declared_on_by): a
+        # templated value is still set.
+        if "{{" in v and key != "federation_peers_for_a":
             v = v.replace("{{ site_dns_zone }}", values.get("site_dns_zone", "")).strip()
             if "{{" in v:      # still templated → cannot resolve here, omit (row → UNKNOWN)
                 continue
@@ -362,6 +386,13 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
         if bg:
             values["breakglass_host"] = sorted(bg.values())[0]
             bg_node = _inventory_name_of(bg_from, bg_group, values["breakglass_host"])
+        elif _bool(_extract(text, "has_breakglass_node")):
+            # Declared, with no machine in its group yet: standup's phase 14 plans
+            # this as SKIPPED, and the rows that ask the node read SKIPPED with the
+            # same reason (declared_off_by), never FAIL on the absence.
+            values["breakglass_node_unbuilt"] = (
+                f"has_breakglass_node: true but no host in inventory group [{bg_group}] yet; "
+                "declared and not yet built is a real state, add the host when the box arrives")
         # The out-of-band interface the node declares (roles/breakglass-node,
         # ADR 1114 section 5), read as Ansible layers it for that node: its
         # group's group_vars file, then that group's directory, then the node's
@@ -387,7 +418,9 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
                 clock_step = _extract(layer, "breakglass_clock_step_enabled") or clock_step
         values["breakglass_clock_step_armed"] = bool(bg) and _bool(http_time) and _bool(clock_step)
         oob = oob.strip("\"'")
-        values["breakglass_has_oob"] = bool(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", oob))
+        # Asked of the node itself, so only where a machine is in its group: an
+        # interface declared before the box arrives leaves these rows N/A.
+        values["breakglass_has_oob"] = bool(bg) and bool(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", oob))
         if values["breakglass_has_oob"]:
             values["breakglass_oob_interface"] = oob
         # network_jump_host: the network-gear jump box's own SSH target (ADR 1131).
@@ -402,6 +435,12 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
         if sb:
             values["simple_boundary_host"] = sorted(sb.values())[0]
             values["has_simple_boundary"] = "true"
+        # scapegoat_host: the scapegoat machine's own SSH target. The type has no
+        # site key, so the group's machine is the declaration.
+        sg = _inventory_hosts(inv_path, group[: -len("_hosts")] + "_scapegoat_hosts")
+        if sg:
+            values["scapegoat_host"] = sorted(sg.values())[0]
+            values["has_scapegoat"] = "true"
         # goat_processors_mesh_ip: the goat-processors machine's mesh address (ADR
         # 1275 2d, gate J11), from the mesh inventory phase 10 writes, for the row
         # that asks whether INFRA reaches it on tcp 22. Only an IPv4 address is
@@ -446,11 +485,19 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
 
     # public login/consent surfaces the Safe Browsing gate row checks: the
     # enrollment apex plus every declared service reachable off-mesh
-    # (access: public). A fresh one of these is what Google flags.
-    pub = _public_auth_fqdns(text, values.get("site_id"),
-                             values.get("site_dns_zone"), values.get("public_mgmt_fqdn"))
+    # (access: public). A fresh one of these is what Google flags. A joiner's
+    # public_mgmt_fqdn is its founder's enrollment apex, which the founder's own
+    # gate checks; a joiner lists only the public names it serves, and a joiner
+    # that serves none leaves the row N/A.
+    joiner = not _bool(values.get("goatnet_founder", "true"))
+    pub = _public_auth_fqdns(text, values.get("site_id"), values.get("site_dns_zone"),
+                             None if joiner else values.get("public_mgmt_fqdn"))
     if pub:
         values["public_auth_fqdns"] = pub
+    # Only a joiner with no public name of its own leaves the row N/A. A values
+    # file without this key (a founder fixture) keeps the row, and an empty list
+    # at a founder reads UNKNOWN, never N/A.
+    values["joiner_without_public_auth_fqdns"] = joiner and not pub
 
     # HOW A CURL ON THE HOST TRUSTS THIS GOATNET'S OWN EDGE. A site on its own
     # CA (file-delivered certs) carries its root at the portal role's bundle
@@ -526,10 +573,22 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
     joiner = _bool(values.get("participates_in_spock")) and not _bool(
         values.get("goatnet_founder", "true"))
     values["spock_joiner"] = joiner
+    # A joining site's DNS host keeps the founder's enrollment apex: mesh-coredns
+    # pins it to loopback only where the site's own management may take the
+    # client (a founder, or a joiner whose signal federation proxy is on). The
+    # role and spire's joining-site-federation.yml judge a joiner the same way.
+    site_joiner = not _bool(values.get("goatnet_founder", "true")) or bool(
+        _extract(text, "join_founder_site"))
+    values["joiner_keeps_founder_apex"] = site_joiner and not _bool(
+        _extract(text, "signal_federation_proxy_enabled"))
+    # The name the row resolves is the one the role pins: its override, else the zone.
+    apex = _extract(text, "mesh_coredns_mgmt_apex_fqdn") or values.get("site_dns_zone")
+    if apex:
+        values["mesh_dns_apex_fqdn"] = apex
     if joiner:
         sid = values["site_id"]
         intra = _bool(values.get("intra_site_pair"))
-        values["spock_local_node"] = _spock_node_name(sid, intra)
+        values["spock_local_node"] = _spock_node_name(sid, intra, _extract(text, "spock_node_name"))
         peers = _yaml_list(text, "inter_site_spock_peers")
         if peers:
             values["spock_peers"] = peers
@@ -585,7 +644,7 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
     if _bool(values.get("participates_in_spock")) and not joiner:
         topo = _extract(text, "inter_site_spock_topology") or "none"
         explicit = set(_yaml_list(text, "inter_site_spock_peers"))
-        local = _spock_node_name(env, _bool(_extract(text, "intra_site_pair")))
+        local = _spock_node_name(env, _bool(_extract(text, "intra_site_pair")), _extract(text, "spock_node_name"))
         subs, kratos, hydra = [], [], []
         if topo != "none":
             for g in _inventory_children(inv_path, "mgmt_hosts"):
@@ -602,7 +661,7 @@ def generate(env, gv_dir=None, inv_path=None, pins_path=None):
                     peer = stem
                 if topo != "full_mesh" and peer not in explicit:
                     continue
-                node = _spock_node_name(peer, _bool(_extract(ptext, "intra_site_pair")))
+                node = _spock_node_name(peer, _bool(_extract(ptext, "intra_site_pair")), _extract(ptext, "spock_node_name"))
                 subs.append(f"sub_{node}_to_{local}")
                 if _bool(_extract(text, "ory_spock_enabled")) and _bool(_extract(ptext, "ory_spock_enabled")):
                     kratos.append(f"ory_sub_{node}_kratos_to_{local}_kratos")
@@ -1060,12 +1119,16 @@ def _relay_public_ips(apex):
     resolve."""
     if not apex:
         return []
+    # A site with no route out (goatbuilder --offline) asks no outside resolver, only
+    # the system one, which there is the site's own DNS.
+    import os
+    offline = os.environ.get("GOAT_DEPLOY_OFFLINE") == "1"
     import ipaddress
     import shutil
     import socket
     import subprocess
     found = []
-    if shutil.which("dig"):
+    if not offline and shutil.which("dig"):
         try:
             out = subprocess.run(["dig", "+short", "+time=3", "+tries=1", "A", apex, "@1.1.1.1"],
                                  capture_output=True, text=True, timeout=10)

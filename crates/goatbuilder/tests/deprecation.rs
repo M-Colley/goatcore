@@ -335,12 +335,20 @@ fn a_deprecated_value_of_a_flag_is_reported_only_when_given() {
     assert_eq!(u.len(), 1, "{u:?}");
     let w = u[0].warning("0.7.0");
     assert!(
-        w.starts_with("warning: `goatbuilder deploy --env door` is deprecated since goatbuilder/v0.6.0"),
+        w.starts_with(
+            "warning: `goatbuilder deploy --env door` is deprecated since goatbuilder/v0.6.0"
+        ),
         "{w}"
     );
     assert!(w.ends_with("; use --env hall instead"), "{w}");
-    assert_eq!(run_values(&["goatbuilder", "deploy", "--env=door"]).len(), 1);
-    assert_eq!(run_values(&["goatbuilder", "deploy", "-e", "door"]).len(), 1);
+    assert_eq!(
+        run_values(&["goatbuilder", "deploy", "--env=door"]).len(),
+        1
+    );
+    assert_eq!(
+        run_values(&["goatbuilder", "deploy", "-e", "door"]).len(),
+        1
+    );
     assert!(run_values(&["goatbuilder", "deploy", "--env", "hall"]).is_empty());
     assert!(run_values(&["goatbuilder", "deploy", "--environment", "door"]).is_empty());
 }
@@ -351,7 +359,9 @@ fn a_deprecated_value_of_a_positional_argument_is_reported_only_when_given() {
     assert_eq!(u.len(), 1, "{u:?}");
     let w = u[0].warning("0.7.0");
     assert!(
-        w.starts_with("warning: `goatbuilder promote graduate oldname` (<COMPONENT>) is deprecated"),
+        w.starts_with(
+            "warning: `goatbuilder promote graduate oldname` (<COMPONENT>) is deprecated"
+        ),
         "{w}"
     );
     assert!(run_values(&["goatbuilder", "promote", "graduate", "newname"]).is_empty());

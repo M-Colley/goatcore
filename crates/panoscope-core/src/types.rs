@@ -121,8 +121,7 @@ pub fn is_reserved_namespace(topic: &str) -> bool {
 pub fn topic_matches_blocklist(topic: &str, patterns: &[String]) -> bool {
     patterns.iter().any(|p| {
         let p = p.as_str();
-        !p.is_empty()
-            && (topic.starts_with(p) || topic.split('/').any(|seg| seg.starts_with(p)))
+        !p.is_empty() && (topic.starts_with(p) || topic.split('/').any(|seg| seg.starts_with(p)))
     })
 }
 
@@ -141,7 +140,10 @@ mod blocklist_tests {
     }
     #[test]
     fn still_matches_leading_prefix() {
-        assert!(topic_matches_blocklist("org116x/legion/x", &pats(&["org116x/legion"])));
+        assert!(topic_matches_blocklist(
+            "org116x/legion/x",
+            &pats(&["org116x/legion"])
+        ));
     }
     #[test]
     fn does_not_over_match_unrelated() {

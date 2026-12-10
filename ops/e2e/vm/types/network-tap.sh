@@ -27,22 +27,13 @@
 # still holds to its declaration. deploy verifies the goatnet's signed intent first, so
 # the synthetic goatnet's intent is signed by a key made for this run alone.
 VM_TAPS=2
-# Two far ends on each of the two hubs: eight loopback UDP ports from a free base.
-VM_TAP_FAREND="$(python3 -c '
-import socket
-for base in range(41000, 60000, 100):
-    try:
-        ss = []
-        for p in [base + 10 * h + e for h in (1, 2) for e in range(4)]:
-            s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM); s.bind(("127.0.0.1", p)); ss.append(s)
-    except OSError:
-        continue
-    print(base); break
-')"
+# Two far ends on each of the two hubs: eight loopback UDP ports from a base held for this run.
+vm_tap_farend_base || exit 2
 FAREND=(python3 "$HERE/tap-farend.py" "$VM_TAP_FAREND" feed)
 FAREND_UDP=(python3 "$HERE/tap-farend.py" "$VM_TAP_FAREND" udp)
-GOATROPE_PIN="USAREUR-AF/goatrope@goatrope-v0.3.0@sha256:490cccc8d857d468b09c507ebec811fc0f1f8b6054283085134c65f000f60902"
-GOATROPE_ARCHIVE="goatrope-0.3.0.tar.gz"
+STEADY=(python3 "$HERE/tap-farend.py" "$VM_TAP_FAREND" steady)
+GOATROPE_PIN="USAREUR-AF/goatrope@goatrope-v0.4.2@sha256:da552c1da54edf58970dd15453bc2fe50884090a1a7bc69b6ac9fb4f4ec2c764"
+GOATROPE_ARCHIVE="goatrope-0.4.2.tar.gz"
 FB_PIN="USAREUR-AF/first-bite@v1.1.0@sha256:b8776f12584ae4bf283ca647b87c86d21b5e0835ff3ae153c4d8e7d89f4bc499"
 FB_amd64="first-bite-1.1.0-x86_64-linux-gnu.tar.gz"
 FB_arm64="first-bite-1.1.0-aarch64-linux-gnu.tar.gz"
@@ -78,7 +69,9 @@ TAP_RECORD="goatrope_record:
   filter: \"\"
   file_mb: 5
   files: 4"
-TAP_INLINE="platform_family: small-computer
+# The platform family: small-computer unless run.sh --family names another.
+VM_FAMILY="${VM_FAMILY:-small-computer}"
+TAP_INLINE="platform_family: $VM_FAMILY
 tap:
   mode: inline
   ports: [tap0, tap1]
@@ -86,7 +79,7 @@ tap:
 $TAP_RECORD
   ports: [tap0]
 tap_watchdog_module: i6300esb"
-TAP_LISTEN="platform_family: small-computer
+TAP_LISTEN="platform_family: $VM_FAMILY
 tap:
   mode: listen
   source: bypass-relay
@@ -113,7 +106,7 @@ tap_declare() {
 tap_machine() {
   vm_ssh 'sh -eu' <<'VM'
 dpkg-query -W -f '${Package} ${Status}\n' tcpdump ethtool
-printf 'loaded at boot: %s\n' "$(cat /etc/modules-load.d/goat-tap-watchdog.conf)"
+printf 'loaded at boot: %s\n' "$(systemctl is-enabled --quiet goat-tap-watchdog.service && sed -n 's/^ExecStart=.*modprobe -- //p' /etc/systemd/system/goat-tap-watchdog.service)"
 test -c /dev/watchdog0 && echo "watchdog device: /dev/watchdog0"
 VM
 }
@@ -127,11 +120,12 @@ join_13() {
 }
 
 # What Ansible said of the task that runs `goatrope deploy` (the play prints no output
-# of it): changed, or ok when the machine already matched.
+# of it): changed, or ok when the machine already matched. awk reads the log itself: a
+# `cat | awk` pipe fails under pipefail when awk exits before cat has written the rest.
 tap_deploy_was() {
   local f
   f="$(find "$HOME/.goat/state/runs" -maxdepth 1 -mindepth 1 | sort | tail -1)"
-  cat "$f"/logs/*-13.log | awk 'p && NF {print "goatrope deploy task: " $1; exit} /^TASK \[goatrope-tap : goatrope-tap \| goatrope deploy\]/ {p=1}'
+  awk 'p && NF {print "goatrope deploy task: " $1; exit} /^TASK \[goatrope-tap : goatrope-tap \| goatrope deploy\]/ {p=1}' "$f"/logs/*-13.log
 }
 
 # goatrope's own comparison of the machine with its declaration.
@@ -140,12 +134,59 @@ tap_check() { vm_ssh 'sudo goatrope check; rc=$?; sudo goatrope status; exit $rc
 
 # tap_recorded <feed step> <port...>: how many frames of that step's feed the machine
 # recorded on each port, once each recorder has written out what it holds (tcpdump
-# writes its buffer on SIGUSR2).
+# writes its buffer on SIGUSR2). The signal goes to tcpdump alone: `goatrope record`,
+# the recorder's other process, sets no action for it, so it would end, and systemd
+# starts it again only 3 s later.
 tap_recorded() {
   local run
   run="$(sed -n 's/^run \([0-9a-f]\{16\}\):.*/\1/p' "$RECORD/$1.log")"; shift
   [ -n "$run" ] || { echo "no run id in that step's log"; return 1; }
-  vm_ssh "sudo systemctl kill -s USR2 'goatrope-record@*' && sleep 2 && sudo python3 - $run $*" < "$HERE/tap-count.py"
+  vm_ssh "sudo pkill -USR2 -x tcpdump && sleep 2 && sudo python3 - $run $*" < "$HERE/tap-count.py"
+}
+
+# tap_power_cycle <inline|listen> <from end> <to end> <port>: gate row J22 at this tier. A
+# steady feed runs across the link while the machine's power is cut 30 seconds in: an
+# immediate reset from inside, with nothing written out first, as a pulled plug. QEMU
+# keeps running, so the link's hub keeps passing frames between its far ends, as the
+# fail-open tap device does while the machine is off. The machine comes back with no one
+# touching it; its recording of the feed on the port is counted, and the far end's count
+# and the recording are judged by ops/e2e/bench/tap-feed.py, as a bench run is: inline,
+# every frame the far end received is recorded, the far end had an outage, and both hold
+# the feed's last seconds; listen, the far end lost none and the recording has the gap.
+# The cut may take the frames goatrope was given in the last 100 ms (--cut-window-ms):
+# 40 to 60 ms of them were measured unrecorded on arm64 Ubuntu 26.04 (#2809).
+tap_power_cycle() {
+  local mode="$1" from="$2" to="$3" port="$4" d="$RECORD/power-cycle-$1" secs=180 feed cut i run ranges
+  # An emulated machine boots in minutes, not seconds: the feed outlasts its boot.
+  [ "$VM_ARCH" != arm64 ] || secs=1500
+  mkdir -p "$d"
+  "${STEADY[@]}" --from "$from" --to "$to" --rate 50 --seconds "$secs" \
+    --sent "$d/sent.json" --received "$d/received.json" > "$d/feed.log" 2>&1 &
+  feed=$!
+  sleep 30
+  # shellcheck disable=SC2016 # it runs on the VM
+  vm_ssh 'sudo sh -c "echo 1 > /proc/sys/kernel/sysrq; echo b > /proc/sysrq-trigger"' > /dev/null 2>&1 &
+  cut=$!
+  echo "power cut at $(date -u +%T), 30 s into a $secs s feed"
+  sleep 5
+  kill "$cut" 2>/dev/null || true
+  wait "$cut" 2>/dev/null || true
+  wait "$feed" || { cat "$d/feed.log"; return 1; }
+  cat "$d/feed.log"
+  for i in $(seq 1 $((VM_BOOT_WAIT / 5))); do
+    vm_ssh true 2>/dev/null && break
+    sleep 5
+  done
+  # shellcheck disable=SC2016 # it runs on the VM
+  vm_ssh 'echo "up since $(uptime -s)"' || { echo "the machine did not come back"; return 1; }
+  run="$(sed -n 's/^run \([0-9a-f]\{16\}\):.*/\1/p' "$d/feed.log")"
+  [ -n "$run" ] || { echo "no run id in the feed's log"; return 1; }
+  vm_ssh "sudo pkill -USR2 -x tcpdump && sleep 2 && sudo python3 - $run $port" \
+    < "$HERE/tap-count.py" > "$d/recorded.txt" 2>&1 || { cat "$d/recorded.txt"; return 1; }
+  cat "$d/recorded.txt"
+  ranges="$(sed -n 's/^port [^ ]* seqs: //p' "$d/recorded.txt" | grep -v '^none$' | paste -sd, - || true)"
+  python3 "$HERE/../bench/tap-feed.py" judge --mode "$mode" --sent "$d/sent.json" --received "$d/received.json" \
+    --recorded "${ranges:-none}" --min-outage 5 --tail 2 --cut-window-ms 100
 }
 
 # The tap stops: every goatrope recorder stopped and both ports down, so the machine
@@ -222,11 +263,11 @@ tap_feed_first_bite() {
 }
 
 type_cases() {
-  tap_declare "no tap declared" "platform_family: small-computer
+  tap_declare "no tap declared" "platform_family: $VM_FAMILY
 $TAP_RECORD
   ports: [tap0]" > /dev/null
   step refused-no-mode 2 "GB-380" "declare no tap" "!Phase 1 ·" -- "${JOIN[@]}" --dry-run
-  tap_declare "management on a tap port" "platform_family: small-computer
+  tap_declare "management on a tap port" "platform_family: $VM_FAMILY
 tap:
   mode: inline
   ports: [tap0, tap1]
@@ -244,6 +285,8 @@ $TAP_RECORD
   step feed-inline-2-to-1 0 "received 500 of them at end 1a" -- "${FAREND[@]}" --from 2a --to 1a
   step recorded-inline-1-to-2 0 "port tap0: 500 frames" -- tap_recorded feed-inline-1-to-2 tap0
   step recorded-inline-2-to-1 0 "port tap0: 500 frames" -- tap_recorded feed-inline-2-to-1 tap0
+  # The machine's power is cut mid-feed; the checks after it read the machine it came back as.
+  step power-cycle-inline 0 "PASS" -- tap_power_cycle inline 1a 2a tap0
   # A cloud image's root is not encrypted: that row fails on a machine that is otherwise a tap.
   step doctor-live-inline 1 "one bridge of exactly tap0, tap1, STP off, forward delay zero, LLDP forwarded" \
     "no address on tap0, tap1" "the default route is on mgmt0" "a recorder is on the port, not on a bridge" \
@@ -266,6 +309,7 @@ $TAP_RECORD
   step feed-listen-not-across 0 "received 0 of them at end 2a" -- "${FAREND[@]}" --from 1a --to 2a --expect 0
   step recorded-listen-1 0 "port tap0: 500 frames" "port tap1: 0 frames" -- tap_recorded feed-listen-1 tap0 tap1
   step recorded-listen-2 0 "port tap1: 500 frames" "port tap0: 0 frames" -- tap_recorded feed-listen-2 tap0 tap1
+  step power-cycle-listen 0 "PASS" -- tap_power_cycle listen 1a 1b tap0
   # first-bite on the listening tap decodes what the link carries, and the tap is as it was.
   step intent-signed 0 "intent signed" -- tap_sign_intent
   step first-bite-deployed 0 "$FB_FILE" "!fatal:" "!REFUSE" -- "$GB" --yes deploy --env "$ENV" --component first-bite --group "$GROUP" --node "$NODE"

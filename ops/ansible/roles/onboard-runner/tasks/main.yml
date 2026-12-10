@@ -211,21 +211,35 @@
       not ((onboard_runner_goat_before.stdout | regex_search('[0-9]+\\.[0-9]+\\.[0-9]+') or '0.0.0')
            is version(onboard_runner_min_goat_version, '>='))
   block:
-    - name: Download the release asset and its checksum, verify, install
-      ansible.builtin.shell: |
-        set -euo pipefail
-        asset="goat-linux-{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
-        base="{{ onboard_runner_goat_release_base }}/{{ onboard_runner_goat_release_tag }}"
-        t="$(mktemp -d)"; trap 'rm -rf "$t"' EXIT
-        curl -fsSL --retry 3 -o "$t/$asset" "$base/$asset"
-        curl -fsSL --retry 3 -o "$t/$asset.sha256" "$base/$asset.sha256"
-        want="$(awk '{print $1}' "$t/$asset.sha256")"
-        got="$(sha256sum "$t/$asset" | awk '{print $1}')"
-        [ -n "$want" ] && [ "$want" = "$got" ] || { echo "checksum mismatch for $asset of {{ onboard_runner_goat_release_tag }}: want=$want got=$got" >&2; exit 1; }
-        install -o root -g root -m 0755 "$t/$asset" "{{ onboard_runner_goat_bin_host }}"
-      args:
-        executable: /bin/bash
+    - name: Name the release asset for this host
+      ansible.builtin.set_fact:
+        onboard_runner_goat_release_asset: "goat-linux-{{ 'arm64' if ansible_architecture in ['aarch64', 'arm64'] else 'amd64' }}"
+
+    - name: The release asset has a declared digest
+      ansible.builtin.assert:
+        that:
+          - onboard_runner_goat_release_tag in onboard_runner_goat_release_sha256
+          - onboard_runner_goat_release_asset in onboard_runner_goat_release_sha256[onboard_runner_goat_release_tag]
+        quiet: true
+        fail_msg: >-
+          onboard-runner: onboard_runner_goat_release_sha256 declares no digest for
+          {{ onboard_runner_goat_release_asset }} of {{ onboard_runner_goat_release_tag }}.
+          A goatnet that sets its own goat_get_release_tag declares that tag's digests in
+          goat_get_release_sha256 for goat-get and here as well (the same two Linux
+          digests, from the release's SHA256SUMS), or serves goat from goat-get on this host.
+
+    - name: Download the release asset, checked against its declared digest, and install it
+      ansible.builtin.get_url:
+        url: "{{ onboard_runner_goat_release_base }}/{{ onboard_runner_goat_release_tag }}/{{ onboard_runner_goat_release_asset }}"
+        dest: "{{ onboard_runner_goat_bin_host }}"
+        checksum: "sha256:{{ onboard_runner_goat_release_sha256[onboard_runner_goat_release_tag][onboard_runner_goat_release_asset] }}"
+        owner: root
+        group: root
+        mode: "0755"
       register: onboard_runner_goat_release_installed
+      retries: 3
+      delay: 5
+      until: onboard_runner_goat_release_installed is succeeded
 
 # Binary-freshness guard: the container BIND-MOUNTS the host `goat`, which shells
 # `goat admin onboard --native` with the GOAT_ONBOARD_KRATOS_ADMIN_URL override
@@ -273,6 +287,31 @@
     path: "{{ onboard_runner_dir }}"
     state: directory
     mode: "0750"
+
+# The goatnet's own root, where its management API serves that CA's certificate
+# (onboard_runner_goatnet_root in defaults/main.yml): the container mounts it,
+# its goat context takes it as ca-roots.pem, and every curl to the API names it.
+- name: Require the goatnet's root in the checkout
+  ansible.builtin.assert:
+    that: onboard_runner_goatnet_root is file
+    fail_msg: >-
+      This site's NetBird management API serves a certificate from the goatnet's
+      own CA (dashboard_cert_delivery_mode file), and its root is not at
+      {{ onboard_runner_goatnet_root }}. The runner could not verify the API and
+      every mint would fail. Put the goatnet's root there (ops/enrollment/ca/<founder>/),
+      or set netbird_api_ca: public where the API serves a publicly trusted certificate.
+    quiet: true
+  when: (onboard_runner_goatnet_root | length) > 0
+
+- name: Place the goatnet's root for the runner
+  ansible.builtin.copy:
+    src: "{{ onboard_runner_goatnet_root }}"
+    dest: "{{ onboard_runner_dir }}/goatnet-root.pem"
+    owner: root
+    group: root
+    mode: "0644"
+  register: onboard_runner_goatnet_root_placed
+  when: (onboard_runner_goatnet_root | length) > 0
 
 # --- SPIFFE mTLS sidecar (default OFF) ---
 - name: SVID bind dir owned by the runner UID (spiffe-helper writes here)
@@ -367,6 +406,21 @@
     - onboard_runner_enabled | bool
     - peerview_enabled | default(false) | bool
 
+- name: Read this site's Kratos revoker password (ory-narrow-repset writes it)
+  ansible.builtin.slurp:
+    src: /etc/goat/kratos-revoker.env
+  register: onboard_runner_kratos_revoker_file
+  failed_when: false
+  no_log: true
+
+- name: Hand the runner the Kratos revoker login when this site has one
+  ansible.builtin.set_fact:
+    onboard_runner_kratos_revoker_password: >-
+      {{ (onboard_runner_kratos_revoker_file.content | b64decode
+          | regex_search('(?m)^GOAT_KRATOS_REVOKER_PASSWORD=([0-9a-f]+)$', '\1') | default([''], true) | first)
+         if onboard_runner_kratos_revoker_file.content is defined else '' }}
+  no_log: true
+
 - name: Render the compose env-file (mint credentials — 0600)
   diff: false
   ansible.builtin.template:
@@ -415,7 +469,7 @@
       ansible.builtin.command: >-
         docker exec {{ onboard_runner_container_name }}
         curl -s -o /dev/null -w '%{http_code}' --max-time 10
-        https://{{ public_mgmt_fqdn }}/api/groups
+        {% if onboard_runner_goatnet_root | length > 0 %}--cacert {{ onboard_runner_goatnet_root_container }} {% endif %}https://{{ public_mgmt_fqdn }}/api/groups
       register: onboard_runner_mgmt_probe
       changed_when: false
       failed_when: false
@@ -432,7 +486,11 @@
           and the runner will refuse to claim proposals. The container resolves that name
           through extra_hosts to '{{ onboard_runner_mgmt_fqdn_addr }}' — check that traefik
           publishes 443 on the host (`docker port traefik`) and that nothing overrides
-          onboard_runner_traefik_ip for this goatnet.
+          onboard_runner_traefik_ip for this goatnet.{% if onboard_runner_mgmt_probe.rc == 60 %}
+          curl rc 60: the API's certificate is not verified{% if onboard_runner_goatnet_root | length > 0 %} against the goatnet's root
+          ({{ onboard_runner_goatnet_root }}){% else %} against public roots: where the API serves
+          the goatnet's own CA's certificate, set dashboard_cert_delivery_mode: file and
+          leave netbird_api_ca unset{% endif %}.{% endif %}
         quiet: true
 
     # A single-file bind-mount pins the inode present at container-start; replacing
@@ -453,10 +511,12 @@
       changed_when: false
       failed_when: false
 
-    - name: Restart the runner when its mounted goat differs from the host's
+    # A new goatnet root (a CA rotation) reaches the goat context at the next start.
+    - name: Restart the runner when its mounted goat differs from the host's, or its goatnet root changed
       ansible.builtin.command: "docker restart {{ onboard_runner_container_name }}"
       when: >-
         (onboard_runner_goat_installed is defined and onboard_runner_goat_installed is changed)
+        or (onboard_runner_goatnet_root_placed is changed)
         or (
           onboard_runner_container_goat_ver.rc == 0
           and onboard_runner_goat_ver.rc == 0
@@ -469,13 +529,9 @@
   community.docker.docker_compose_v2:
     project_src: "{{ onboard_runner_dir }}"
     state: absent
-  register: onboard_runner_down
-  # Older community.docker reports Docker's "No resource found to remove"
-  # warning as a failure; nothing to remove is the state this task wants.
-  failed_when:
-    - onboard_runner_down.failed | default(false)
-    - "'No resource found' not in ((onboard_runner_down.msg | default('')) ~ (onboard_runner_down.stderr | default('')))"
   when: not (onboard_runner_enabled | bool)
+  tags:
+    - onboard_runner_disabled_teardown
 
 - name: Note the go-live state
   ansible.builtin.debug:

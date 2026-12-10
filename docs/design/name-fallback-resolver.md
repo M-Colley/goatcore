@@ -359,7 +359,7 @@ override snapshot service records**; they slot between live DNS and the
 snapshot in the resolution order (§4), for peer names only.
 
 **Status (2026-07-15): pulled forward from adoption-gated backlog to
-committed follow-on** by operator decision — peer names failing during
+committed follow-on** by decision — peer names failing during
 fallback (they are live-only via `sync-peers.sh`, never in the registry
 snapshot) is a real coverage hole, not a hypothetical. The observed-records
 tier (§4.2) is the interim answer (peer names gap-fill from observations,

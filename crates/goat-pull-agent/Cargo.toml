@@ -1,0 +1,29 @@
+[package]
+name = "goat-pull-agent"
+version = "0.1.0"
+edition = "2021"
+description = "The pull converger's on-host agent: on each timer tick, reads its goatnet's signed intent, runs the member group's deploy plays against its own machine, and appends a status line"
+publish = false
+
+# The tick as a library too: goatbuilder's tests run it against the
+# directories its pull converger reads.
+[lib]
+name = "goat_pull_agent"
+path = "src/lib.rs"
+
+[[bin]]
+name = "goat-pull-agent"
+path = "src/main.rs"
+
+[dependencies]
+anyhow = "1"
+chrono = "0.4"
+goat-errors = { path = "../goat-errors" }
+goat-pull = { path = "../goat-pull" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+serde_yaml = "0.9"
+
+[dev-dependencies]
+base64 = "0.22"
+tempfile = "3"

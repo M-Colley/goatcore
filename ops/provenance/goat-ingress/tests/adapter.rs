@@ -32,7 +32,9 @@ fn pki() -> (Signer, TrustRoots) {
     let mut lp = CertificateParams::new(Vec::<String>::new()).unwrap();
     lp.distinguished_name
         .push(DnType::CommonName, format!("{ADAPTER}.g1"));
-    let leaf = lp.signed_by(&key, &ca, &ca_key).unwrap();
+    let leaf = lp
+        .signed_by(&key, &rcgen::Issuer::from_params(&p, &ca_key))
+        .unwrap();
     (
         Signer::from_pem(&leaf.pem(), &key.serialize_pem()).unwrap(),
         TrustRoots::from_pem(ca.pem().as_bytes()).unwrap(),

@@ -6,7 +6,7 @@
 |---|---|
 | Canon | [ADR 1212](../adr/1212-team-secrets-never-decryptable-on-the-server.md) (R0 and the two shapes), [ADR 1186](../adr/1186-credentials-at-rest-are-references-only.md) (references only on disk), [ADR 1204](../adr/1204-declared-secrets-posture-and-zero-saas-quickstart.md) (one reference grammar) |
 | In this repository | `ops/scripts/with-secrets` (dispatches `bw://` references to the injector), `ops/secrets/posture.py` (`doctor` rows `secrets:vaultwarden*`) |
-| Related | [secret-store-requirements.md](secret-store-requirements.md) (the bar), secret-store-openbao.md (the other shape of ADR 1212) |
+| Related | [secret-store-requirements.md](secret-store-requirements.md) (the bar), [secret-store-openbao-injector.md](secret-store-openbao-injector.md) (the other shape of ADR 1212) |
 
 ## What it is
 

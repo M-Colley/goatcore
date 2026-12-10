@@ -1,0 +1,7 @@
+# SPDX-License-Identifier: Apache-2.0
+# The event protobufs (ADR 1315, gate 5): ops/ci/check-event-protos.sh runs
+# buf breaking against these files at the last goat-cli release.
+version: v2
+breaking:
+  use:
+    - WIRE_JSON

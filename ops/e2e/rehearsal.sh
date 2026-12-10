@@ -44,8 +44,7 @@ for f in sorted(glob.glob(os.path.join(repo, "ops/release/records/*/*.yaml"))):
         continue
     comp = r.get("component"); ref = str(r.get("candidate_ref", ""))
     tag = ref.split("@")[0].rsplit(":", 1)[-1]
-    wf = (pins["components"].get(comp) or {}).get("image_workflow") or ""
-    image = os.path.basename(wf).replace("-image.yml", "") if wf else comp
+    image = (pins["components"].get(comp) or {}).get("image_name") or comp  # rc.sh's rule
     if tag.startswith("v") and "-rc." in tag:
         print(f"{comp}\t{image}/{tag}\tprod\t{os.path.relpath(f, repo)}")
         seen.add(comp)
@@ -54,8 +53,7 @@ for comp, spec in (pins.get("components") or {}).items():
     val = str((dev or {}).get("value", ""))
     tag = val.split("@")[0].rsplit(":", 1)[-1]
     if comp not in seen and tag.startswith("v") and "-rc." in tag:
-        wf = spec.get("image_workflow") or ""
-        image = os.path.basename(wf).replace("-image.yml", "") if wf else comp
+        image = spec.get("image_name") or comp
         print(f"{comp}\t{image}/{tag}\tdev\t-")
 PY
 n=0

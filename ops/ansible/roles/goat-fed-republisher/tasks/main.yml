@@ -95,7 +95,7 @@
     - "{{ goat_fed_republisher_dir }}"
     - "/opt/{{ goat_fed_republisher_stack }}"
 
-- name: republisher | the agreement, our CA and its certificate
+- name: republisher | the agreement and its certificate
   ansible.builtin.copy:
     src: "{{ item.src }}"
     dest: "{{ goat_fed_republisher_dir }}/{{ item.dest }}"
@@ -104,9 +104,11 @@
     mode: "0644"
   loop:
     - { src: "{{ goat_fed_republisher_agreement_src }}", dest: agreement.json }
-    - { src: "{{ goat_fed_republisher_core_ca_src }}", dest: core-ca.pem }
     - { src: "{{ goat_fed_republisher_cert_src }}", dest: republisher.pem }
   notify: Restart goat fed republisher
+
+- name: republisher | our CA
+  ansible.builtin.include_tasks: core-ca.yml
 
 - name: republisher | its key, readable by the container's user alone
   diff: false

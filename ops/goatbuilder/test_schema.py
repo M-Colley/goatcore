@@ -134,6 +134,50 @@ class MinimalShape(unittest.TestCase):
         c["lite"]["data_disk"] = ""
         self.assertTrue(any("lite/data_disk" in p for p in validate.errors_for(c)))
 
+    def test_goatlite_time_sources_validate(self):
+        # A site with no route out declares a LAN time server and no public NTS servers
+        # (goatlite.md §2); goatbuilder validates the file before the renderer reads it.
+        c = goatlite()
+        c["lite"].update({"time_sources": ["192.0.2.1", "ntp.pasture.lan"], "nts_sources": []})
+        self.assertEqual(validate.errors_for(c), [])
+        c["lite"]["nts_sources"] = ["nts.example.org"]
+        self.assertEqual(validate.errors_for(c), [])
+
+    def test_goatlite_time_sources_malformed_is_refused(self):
+        for key, bad in (("time_sources", "192.0.2.1"), ("time_sources", [""]), ("time_sources", [3]),
+                         ("nts_sources", "nts.example.org"), ("nts_sources", [" "])):
+            c = goatlite(); c["lite"][key] = bad
+            self.assertTrue(any(f"lite/{key}" in p for p in validate.errors_for(c)), (key, bad))
+
+    def test_every_lite_key_the_renderer_accepts_is_in_the_schema(self):
+        # goatbuilder refuses a lite: key its schema does not declare before the renderer
+        # runs, so a key the renderer reads but the schema lacks can never be used.
+        import ast
+        with open(os.path.join(HERE, "..", "scripts", "goatlite-render.py")) as fh:
+            src = fh.read()
+        accepted = None
+        for node in ast.walk(ast.parse(src)):
+            if (isinstance(node, ast.BinOp) and isinstance(node.op, ast.Sub) and isinstance(node.right, ast.Set)
+                    and isinstance(node.left, ast.Call) and getattr(node.left.func, "id", "") == "set"
+                    and [getattr(a, "id", "") for a in node.left.args] == ["lite"]):
+                accepted = {e.value for e in node.right.elts}
+        self.assertTrue(accepted, "goatlite-render.py: set(lite) - {...} not found")
+        schema_keys = set(validate.load_schema()["properties"]["lite"]["properties"])
+        self.assertEqual(accepted - schema_keys, set())
+
+    def test_the_zero_saas_lab_goatlite_yaml_validates(self):
+        # ops/vm-image/zero-saas/lab.sh prints the lab's goatlite.yaml from goatlite_yaml()
+        # and writes it on the lab laptop, which bundles and stands up from it.
+        import re
+        import yaml
+        with open(os.path.join(HERE, "..", "vm-image", "zero-saas", "lab.sh")) as fh:
+            sh = fh.read()
+        m = re.search(r'\ngoatlite_yaml\(\) \{\n  cat <<EOF\n(.*?)\nEOF\n\}\n', sh, re.S)
+        self.assertIsNotNone(m, "lab.sh: goatlite_yaml() heredoc not found")
+        self.assertIn('goatlite_yaml | on_laptop "cat > ~/goatcore/goatlite.yaml"', sh, "lab.sh writes goatlite_yaml() to the laptop's goatlite.yaml")
+        c = yaml.safe_load(m.group(1).replace("$NAME", "zsaas"))
+        self.assertEqual(validate.errors_for(c), [])
+
     def test_founder_and_joiner_sites_validate(self):
         self.assertEqual(validate.errors_for(with_sites()), [])
 
@@ -438,6 +482,19 @@ class ProjectValues(unittest.TestCase):
         self.assertEqual([e["name"] for e in cfg["environments"]], ["dev", "bench"])
         self.assertEqual(envs["bench"]["groups"], ["bench_hosts", "bench_obs_hosts"])
         self.assertEqual([s["environment"] for s in cfg["promotion"]["path"]], ["dev"])
+        self.assertEqual(validate.errors_for(cfg), [])
+
+    def test_an_environment_s_sites_are_carried_from_the_committed_config_as_written(self):
+        sites = [{"name": "dev", "role": "founder", "classes": {"core": {}}},
+                 {"name": "dev-b", "role": "joiner", "joins": "dev", "classes": {"core": {}}}]
+        first = self.gen(self.none)
+        first["environments"][0]["sites"] = sites
+        committed = self._write("goatbuilder.yaml", gen_config.render(first))
+        cfg = gen_config.generate(self.pins, self.ladder, self.none, self.none, committed)
+        self.assertEqual(cfg["environments"][0]["sites"], sites)
+        self.assertEqual(list(cfg["environments"][0]), ["name", "converger", "groups", "sites"])
+        self.assertEqual(gen_config.render(cfg), gen_config.render(first), "--check passes on the file as written")
+        self.assertNotIn("sites", self.gen(self.none)["environments"][0], "nothing invents a site")
         self.assertEqual(validate.errors_for(cfg), [])
 
     def test_no_project_file_names_no_one(self):

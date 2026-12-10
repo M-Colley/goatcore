@@ -27,8 +27,19 @@ type Server struct {
 	GatepostPage string
 }
 
-// TLSConfig builds the listener TLS settings: the pod's certificate, and client certificates
-// verified against caRoots when presented. /v1 routes refuse a request without one.
+// Groups is the key-exchange group list of the listener (ADR 1305 decision 5, step 1): the
+// groups release v0.1.0 accepted (Go's defaults for language version 1.25) plus
+// SecP256r1MLKEM768. The binary runs the Go Cryptographic Module in FIPS mode, which removes
+// X25519 (ADR 1302). Go orders the list itself: X25519MLKEM768 stays the server's first choice
+// until step 3.
+var Groups = []tls.CurveID{
+	tls.X25519MLKEM768, tls.SecP256r1MLKEM768,
+	tls.X25519, tls.CurveP256, tls.CurveP384, tls.CurveP521,
+}
+
+// TLSConfig builds the listener TLS settings: the pod's certificate, the key-exchange groups
+// (Groups), and client certificates verified against caRoots when presented. /v1 routes refuse
+// a request without one.
 func TLSConfig(certFile, keyFile, caRoots string) (*tls.Config, error) {
 	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
 	if err != nil {
@@ -43,10 +54,11 @@ func TLSConfig(certFile, keyFile, caRoots string) (*tls.Config, error) {
 		return nil, fmt.Errorf("CA roots %s hold no certificate", caRoots)
 	}
 	return &tls.Config{
-		MinVersion:   tls.VersionTLS12,
-		Certificates: []tls.Certificate{pair},
-		ClientCAs:    pool,
-		ClientAuth:   tls.VerifyClientCertIfGiven,
+		MinVersion:       tls.VersionTLS12,
+		CurvePreferences: Groups,
+		Certificates:     []tls.Certificate{pair},
+		ClientCAs:        pool,
+		ClientAuth:       tls.VerifyClientCertIfGiven,
 	}, nil
 }
 

@@ -145,8 +145,11 @@ selfservice:
       # the flow as disabled and every recovery attempt 400s
       # ("Recovery is not allowed because it was disabled"), which also breaks
       # the goat-id-console admin recovery-link button. See role defaults.
-      enabled: {{ ory_recovery_enabled | default(false) | bool | lower }}
-{% if ory_recovery_enabled | default(false) | bool %}
+      # Passwordless sign-in (ory_kratos_passwordless) needs this flow: a
+      # person without a passkey is enrolled through an admin-minted recovery
+      # code, so it turns recovery on with the code strategy as well.
+      enabled: {{ ((ory_recovery_enabled | default(false) | bool) or (ory_kratos_passwordless | default(false) | bool)) | lower }}
+{% if ((ory_recovery_enabled | default(false) | bool) or (ory_kratos_passwordless | default(false) | bool)) %}
       use: code
 {% endif %}
       ui_url: "https://auth.{{ site_id }}.{{ site_dns_zone }}/recovery"
@@ -162,41 +165,26 @@ selfservice:
 
   methods:
     password:
-      enabled: true
+      enabled: {{ ory_kratos_password_enabled | default(true) | bool | lower }}
       config:
         haveibeenpwned_enabled: false
         max_breaches: 0
         ignore_network_errors: true
         min_password_length: 12
         identifier_similarity_check_enabled: true
-    # WebAuthn / passkey support (A10 in idp-decision-review.md;
-    # browser-test verification deferred to Block 21D when the first
-    # consumer service brings a UI online).
-    #
-    # passwordless: false.
-    # Setting `passwordless: true` is a speculative posture for
-    # "passkey-as-first-factor", and it causes
-    # Kratos to auto-deactivate fresh password-only identities created
-    # via the operator-onboard.yml flow within 1-5 minutes of creation:
-    # Kratos auto-initializes a webauthn placeholder credential whenever
-    # an identity is minted with a webauthn-identifier trait (email), a
-    # lifecycle reaper observes the placeholder-without-enrolled-key
-    # state, and flips state → inactive. No consumer service relies
-    # on webauthn-as-first-factor (every operator
-    # manifest example ships passkey: false; the dashboard / grafana /
-    # portal flows authenticate via password through the OIDC handshake).
-    # With passwordless: false, webauthn is available only as a
-    # second-factor (after a primary password login), and the reaper
-    # never sees the deactivation-trigger state.
-    #
-    # The goat-id-console Reactivate button (sibling to ADR 0860) stays
-    # in place as belt-and-suspenders for any future Kratos lifecycle
-    # surprise — but routine identity provisioning should no longer
-    # need it.
+    # WebAuthn / passkeys. ory_kratos_passwordless (default false) decides
+    # whether a passkey is a first factor (ADR 1319, decision 11). False keeps
+    # WebAuthn a second factor after a password, as every goatnet has run it.
+    # True lets a person sign in with a passkey alone; the identity schema's
+    # `webauthn.identifier` on the email trait is what the passwordless login
+    # looks the person up by. tests/passwordless-probe/run.sh shows, on the
+    # pinned image, whether an identity with no credential or with only a
+    # password stays active with passwordless on
+    # (docs/design/passkey-first-factor.md §3).
     webauthn:
       enabled: true
       config:
-        passwordless: false
+        passwordless: {{ ory_kratos_passwordless | default(false) | bool | lower }}
         rp:
           display_name: "{{ ory_brand_name | default('goat') }} {{ site_id | upper }}"
           id: "auth.{{ site_id }}.{{ site_dns_zone }}"
@@ -212,7 +200,7 @@ selfservice:
     # Every toggle mode (upstream_oidc / mtls_proxy / keycloak_frontend) presents
     # HERE as one upstream OIDC provider — this block is mode-UNIFORM; the mode only
     # decides what backs issuer_url (external IdP / local mTLS proxy / local Keycloak).
-    # SITE IdP only — the operator IdP (operator-idp-kratos) stays native (break-glass).
+    # SITE IdP only.
     # Secrets policy: client_secret is left empty here (0644 world-readable file) and
     # injected at runtime via Kratos env-override from ory/kratos-icam.env (0600, the
     # compose env_file of the kratos service):
@@ -238,9 +226,10 @@ selfservice:
 {% endfor %}
 {% endfor %}
 {% endif %}
-{% if ory_recovery_enabled | default(false) | bool %}
-    # Recovery (and verification) code strategy. Enabled only when
-    # ory_recovery_enabled is true so the recovery flow above has a method.
+{% if ((ory_recovery_enabled | default(false) | bool) or (ory_kratos_passwordless | default(false) | bool)) %}
+    # Recovery (and verification) code strategy. Enabled only when the
+    # recovery flow above is on (ory_recovery_enabled or ory_kratos_passwordless),
+    # so that flow has a method.
     # Admin-minted links (goat-id-console) return the code/link in the API
     # response — no courier delivery needed.
     code:

@@ -27,11 +27,27 @@ set -euo pipefail
 # --dry-run runs every check above, prints what would be written and
 # copied, and exits without unmounting, writing or asking for sudo.
 #
+# With AUTHORIZED_KEYS_FILE set to a key list (goatbuilder image sets it),
+# every key of the list goes on the card's user-data in place of the
+# placeholder line, and this checkout's user-data is left as it is. A key list
+# holds one OpenSSH public key a line (type, base64 key, optional comment);
+# blank lines and lines starting with # are skipped. A line that is not exactly
+# one key stops the run, naming the file and line. Without it, the checkout's
+# user-data must carry a key already (00-prerequisites.sh can put one there).
+#
+# A real run asks for root once: after you confirm, the whole step (the write,
+# the boot files, the read-back with 01b-verify-image.sh, and the unmount)
+# runs as one root process, so nothing in it asks again. On macOS the card is
+# unmounted at the end, not ejected: /dev/diskN stays, so goatbuilder's
+# verify-image can read it again, and the card can be removed. With no
+# terminal (a launcher or an agent driving it) sudo asks through SUDO_ASKPASS.
+#
 # Prerequisites:
 #   - Ubuntu Server 24.04 ARM64 preinstalled image (for Raspberry Pi)
 #     Download: https://ubuntu.com/download/raspberry-pi
 #   - SD card inserted
-#   - Your SSH public key in user-data (00-prerequisites.sh can set it)
+#   - A key list in AUTHORIZED_KEYS_FILE, or your SSH public key in
+#     user-data (00-prerequisites.sh can set it)
 #   - xz; on macOS also pv (progress bar)
 #   - Linux: util-linux (lsblk, findmnt, mount); parted (partprobe) or
 #     blockdev; udevadm where udev runs
@@ -43,7 +59,6 @@ GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
-WHITE='\033[1;37m'
 BOLD='\033[1m'
 NC='\033[0m'
 
@@ -55,9 +70,7 @@ error() { printf "${RED}[error]${NC} %s\n" "$*" >&2; }
 
 banner() {
     echo ""
-    printf "${BLUE}${BOLD}  ┌──────────────────────────────────┐${NC}\n"
-    printf "${BLUE}${BOLD}  │  ${WHITE}ODT ${NC}${BLUE}${BOLD}│${NC} ${GREEN}%-24s${BLUE}${BOLD}  │${NC}\n" "$1"
-    printf "${BLUE}${BOLD}  └──────────────────────────────────┘${NC}\n\n"
+    printf "${BOLD}%s${NC}\n\n" "$1"
 }
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -225,6 +238,112 @@ disk_refusal() {
     esac
 }
 
+# --- The key list (AUTHORIZED_KEYS_FILE) ---
+
+# The key types a key list may hold.
+KEY_TYPES='ssh-ed25519 ecdsa-sha2-nistp256 ecdsa-sha2-nistp384 ecdsa-sha2-nistp521 sk-ssh-ed25519@openssh.com sk-ecdsa-sha2-nistp256@openssh.com ssh-rsa'
+# A key list larger than this is not one.
+KEYS_MAX_BYTES=65536
+# The number of keys load_keys took.
+KEYS_COUNT=0
+
+key_type_known() {
+    case " $KEY_TYPES " in *" $1 "*) return 0 ;; esac
+    return 1
+}
+
+# key_line_valid <line>: exactly one public key, "<type> <base64>[ <comment>]",
+# in characters that need no quoting in YAML's double quotes or in a shell: a
+# comment holds only letters, digits, spaces and . _ - @ + = : , / ( ).
+key_line_valid() {
+    local re='^([a-z0-9@.-]+) ([A-Za-z0-9+/]+={0,2})( [A-Za-z0-9 ._@+=:,/()-]+)?$'
+    local typ body comment w words
+    [[ "$1" =~ $re ]] || return 1
+    typ="${BASH_REMATCH[1]}"; body="${BASH_REMATCH[2]}"; comment="${BASH_REMATCH[3]}"
+    key_type_known "$typ" || return 1
+    [ "${#body}" -ge 16 ] && [ "${#body}" -le 16384 ] && [ $(( ${#body} % 4 )) -eq 0 ] || return 1
+    [ "${#comment}" -le 256 ] || return 1
+    # A second key in the comment is a second key on the line.
+    read -r -a words <<< "$comment"
+    for w in ${words[@]+"${words[@]}"}; do
+        key_type_known "$w" && return 1
+    done
+    return 0
+}
+
+# load_keys <list> <out>: every key of the list, once each by type and key, as
+# "<type> <base64>[ <comment>]" lines in <out>; sets KEYS_COUNT. A line that is
+# not exactly one key stops it, naming the file and line and never the line's
+# text (the list is read as root, so it prints none of what it read).
+load_keys() {
+    local file="$1" out="$2" n=0 line typ rest body seen="|"
+    KEYS_COUNT=0
+    if [ ! -f "$file" ] || [ ! -r "$file" ]; then
+        error "Key list $file: not a file that can be read"
+        return 1
+    fi
+    if [ "$(wc -c < "$file" | tr -d '[:space:]')" -gt "$KEYS_MAX_BYTES" ]; then
+        error "Key list $file: larger than $KEYS_MAX_BYTES bytes, so not a key list"
+        return 1
+    fi
+    : > "$out" || return 1
+    while IFS= read -r line || [ -n "$line" ]; do
+        n=$((n + 1))
+        line="${line%$'\r'}"
+        # Leading and trailing blanks.
+        line="${line#"${line%%[![:space:]]*}"}"
+        line="${line%"${line##*[![:space:]]}"}"
+        case "$line" in ''|'#'*) continue ;; esac
+        if ! key_line_valid "$line"; then
+            error "Key list $file:$n: not exactly one OpenSSH public key (a key type, its base64 key, and a comment of letters, digits, spaces and . _ - @ + = : , / ( ) only; no options before the key)"
+            return 1
+        fi
+        typ="${line%% *}"; rest="${line#* }"; body="${rest%% *}"
+        case "$seen" in *"|$typ $body|"*) continue ;; esac
+        seen="$seen$typ $body|"
+        printf '%s\n' "$line" >> "$out"
+        KEYS_COUNT=$((KEYS_COUNT + 1))
+    done < <(head -c "$KEYS_MAX_BYTES" "$file")
+    if [ "$KEYS_COUNT" -eq 0 ]; then
+        error "Key list $file: no public key in it"
+        return 1
+    fi
+}
+
+# render_user_data <template> <keys>: the template with its one placeholder
+# line replaced by one ssh_authorized_keys item a key, at its indent, each in
+# YAML double quotes (load_keys lets no quote or backslash in).
+render_user_data() {
+    local tpl="$1" keys="$2" line indent k found=0
+    while IFS= read -r line || [ -n "$line" ]; do
+        case "$line" in
+            *"- REPLACE_WITH_YOUR_PUBLIC_KEY")
+                indent="${line%%-*}"
+                case "$indent" in *[!\ ]*) error "user-data: the key placeholder is not a list item of its own"; return 1 ;; esac
+                found=$((found + 1))
+                while IFS= read -r k; do
+                    [ -z "$k" ] || printf '%s- "%s"\n' "$indent" "$k"
+                done < "$keys"
+                ;;
+            *) printf '%s\n' "$line" ;;
+        esac
+    done < "$tpl"
+    if [ "$found" -ne 1 ]; then
+        error "user-data: $found key placeholder lines (- REPLACE_WITH_YOUR_PUBLIC_KEY), and the key list takes the place of exactly one"
+        return 1
+    fi
+}
+
+# boot_source <src>: the file that is copied for <src> of the copy list: the
+# user-data rendered from the key list when there is one.
+boot_source() {
+    if [ "$1" = cloud-init-configs/user-data ] && [ -n "$RENDERED_USER_DATA" ]; then
+        printf '%s\n' "$RENDERED_USER_DATA"
+    else
+        printf '%s\n' "$SCRIPT_DIR/$1"
+    fi
+}
+
 # image_size <file>: bytes, on BSD and GNU alike.
 image_size() { wc -c < "$1" | tr -d '[:space:]'; }
 
@@ -244,7 +363,7 @@ copy_boot_files() {
 
     while read -r src dst; do
         [ -z "$src" ] && continue
-        $pfx cp "$SCRIPT_DIR/$src" "$dest/$dst"
+        $pfx cp "$(boot_source "$src")" "$dest/$dst"
         ok "Copied $dst"
     done <<< "$BOOT_COPY_LIST"
     while read -r src dst; do
@@ -279,6 +398,9 @@ print_plan() {
         info "  pv | dd of=$target bs=4m"
         info "Would mount the boot partition with diskutil mountDisk $disk"
     fi
+    if [ -n "${AUTHORIZED_KEYS_FILE:-}" ]; then
+        info "Would write user-data with the $KEYS_COUNT SSH public keys of $AUTHORIZED_KEYS_FILE in place of its placeholder"
+    fi
     info "Would copy to the boot partition:"
     local src dst
     while read -r src dst; do
@@ -304,6 +426,11 @@ usage() {
 LINUX_MNT=""
 LINUX_MOUNTED=0
 SUDO=""
+# Root's private copy of the key list and the card's user-data rendered from it.
+KEYS_DIR=""
+RENDERED_USER_DATA=""
+# Where macOS mounts the card's boot partition.
+BOOT_VOLUMES="${BOOT_VOLUMES:-/Volumes}"
 
 cleanup() {
     local rc=$?
@@ -311,6 +438,7 @@ cleanup() {
         $SUDO umount "$LINUX_MNT" 2>/dev/null || warn "Could not unmount $LINUX_MNT"
     fi
     if [ -n "$LINUX_MNT" ]; then rmdir "$LINUX_MNT" 2>/dev/null || true; fi
+    if [ -n "$KEYS_DIR" ]; then rm -rf "$KEYS_DIR"; fi
     if [ "$rc" -ne 0 ] && [ "${WRITE_STARTED:-0}" = 1 ]; then
         error "Script failed. SD card may be in an inconsistent state."
     fi
@@ -334,14 +462,14 @@ write_image() {
         size=$(xz --robot --list "$image" 2>/dev/null | awk '/^totals/{print $5}')
         info "Decompressing and writing..."
         if [ -n "$size" ] && [ "$size" -gt 0 ] 2>/dev/null; then
-            xz -dc "$image" | pv -s "$size" -petra | sudo dd of="$target" bs=4m
+            xz -dc "$image" | pv -s "$size" -petra | $SUDO dd of="$target" bs=4m
         else
-            xz -dc "$image" | pv -petra | sudo dd of="$target" bs=4m
+            xz -dc "$image" | pv -petra | $SUDO dd of="$target" bs=4m
         fi
     else
         size=$(image_size "$image")
         info "Writing image..."
-        pv -s "$size" -petra "$image" | sudo dd of="$target" bs=4m
+        pv -s "$size" -petra "$image" | $SUDO dd of="$target" bs=4m
     fi
 }
 
@@ -352,6 +480,9 @@ main() {
             --dry-run) dry_run=1; shift ;;
             --allow-non-removable) allow=1; shift ;;
             -h|--help) usage; exit 0 ;;
+            --as-root)
+                [ "$dry_run" = 0 ] || { error "--as-root writes the card: it does not take --dry-run"; exit 1; }
+                shift; as_root_main "$@"; exit $? ;;
             --) shift; break ;;
             -*) error "Unknown option: $1"; usage; exit 1 ;;
             *) break ;;
@@ -388,6 +519,15 @@ main() {
     fi
     grep -q "REPLACE_WITH_YOUR_PUBLIC_KEY" "$user_data" && placeholder=1
 
+    # A key list: checked here, before anything asks for root, and again as
+    # root, which reads it once and writes the card from what it read.
+    if [ -n "${AUTHORIZED_KEYS_FILE:-}" ]; then
+        case "$AUTHORIZED_KEYS_FILE" in /*) ;; *) AUTHORIZED_KEYS_FILE="$PWD/$AUTHORIZED_KEYS_FILE" ;; esac
+        load_keys "$AUTHORIZED_KEYS_FILE" /dev/null || exit 1
+        ok "Key list: $KEYS_COUNT SSH public keys from $AUTHORIZED_KEYS_FILE go on the card's user-data"
+        placeholder=0
+    fi
+
     if [ "$dry_run" = 1 ]; then
         if [ "$placeholder" = 1 ]; then
             warn "user-data still has the SSH key placeholder; a real run stops here"
@@ -399,8 +539,7 @@ main() {
 
     # Check SSH key is configured
     if [ "$placeholder" = 1 ]; then
-        error "Edit user-data and replace the SSH key placeholder with your actual public key"
-        info "Your key: $(cat ~/.ssh/id_ed25519.pub 2>/dev/null || echo 'not found')"
+        error "user-data still has the SSH key placeholder: give a key list in AUTHORIZED_KEYS_FILE (goatbuilder image does), or put your public key in user-data (00-prerequisites.sh can)"
         exit 1
     fi
 
@@ -413,22 +552,25 @@ main() {
         exit 1
     fi
 
-    # Safety check
+    # Safety check: a person confirms at a terminal; goatbuilder's --yes confirms
+    # by naming the same disk in FLASH_ERASE_CONFIRMED. With neither, nothing is written.
     printf "${YELLOW}${BOLD}WARNING:${NC} This will erase ${BOLD}%s${NC}\n" "$disk"
-    echo "Press Ctrl+C to cancel, Enter to continue..."
-    read -r
-
-    # Cache sudo credentials before starting the pipe so the password
-    # prompt doesn't get buried under progress output
-    if [ "$(id -u)" -ne 0 ]; then
-        SUDO=sudo
-        sudo -v
+    if [ "${FLASH_ERASE_CONFIRMED:-}" = "$disk" ]; then
+        info "Erasing $disk: confirmed with --yes"
+    elif [ -t 0 ]; then
+        echo "Press Ctrl+C to cancel, Enter to continue..."
+        read -r
+    else
+        error "There is no terminal to confirm erasing $disk: run it at a terminal, or confirm it with goatbuilder's --yes"
+        exit 1
     fi
 
-    if [ "$os" = darwin ]; then
-        flash_darwin "$disk" "$image"
+    # One elevation for the whole step, asked before any progress output.
+    if [ "$(id -u)" -ne 0 ]; then
+        info "Writing the card and reading it back needs root: sudo asks once, for the whole step."
+        flash_as_root "$os" "$disk" "$image" "$allow"
     else
-        flash_linux "$disk" "$image"
+        flash_step "$os" "$disk" "$image"
     fi
 
     printf "\n${GREEN}${BOLD}=== Done ===${NC}\n"
@@ -464,7 +606,7 @@ flash_darwin() {
     diskutil mountDisk "$disk"
 
     # Find the boot partition (system-boot)
-    for mount_point in /Volumes/system-boot /Volumes/BOOT /Volumes/boot-firmware; do
+    for mount_point in "$BOOT_VOLUMES/system-boot" "$BOOT_VOLUMES/BOOT" "$BOOT_VOLUMES/boot-firmware"; do
         if [ -d "$mount_point" ]; then
             boot="$mount_point"
             break
@@ -472,17 +614,22 @@ flash_darwin() {
     done
     if [ -z "$boot" ]; then
         error "Could not find boot partition mount point"
-        info "Check: ls /Volumes/"
+        info "Check: ls $BOOT_VOLUMES/"
         exit 1
     fi
     ok "Boot partition: $boot"
+    # Spotlight indexes a volume it sees mounted; off at once, so the card is
+    # mounted for as short a time as the copy takes and indexed not at all.
+    mdutil -i off "$boot" >/dev/null 2>&1 || warn "Could not turn Spotlight off on $boot"
 
     step "Step 4: Copying configs to $boot"
-    copy_boot_files "$boot"
+    # macOS cp writes a ._ file beside each copy that has extended attributes
+    # on a FAT volume; COPYFILE_DISABLE stops it.
+    COPYFILE_DISABLE=1 copy_boot_files "$boot"
 
-    step "Step 5: Ejecting $disk"
-    diskutil eject "$disk"
-    ok "Ejected"
+    step "Step 5: Unmounting $disk"
+    diskutil unmountDisk "$disk"
+    ok "Unmounted"
 }
 
 flash_linux() {
@@ -526,7 +673,125 @@ flash_linux() {
     LINUX_MOUNTED=0
     rmdir "$LINUX_MNT"
     LINUX_MNT=""
-    ok "Unmounted. The SD card can be removed."
+    ok "Unmounted"
+}
+
+# as_root <command...>: run it once as root. With no terminal, sudo can only ask
+# through an askpass helper, so -A is given when SUDO_ASKPASS names one. sudo
+# asks the helper again after an answer that fails, and a helper that times out
+# gives an empty answer, so sudo is handed a one-time helper instead: it opens
+# the real helper's dialog once, and every later ask fails at once. A dialog
+# that timed out or was answered wrong ends the step; nothing asks again.
+as_root() {
+    if [ ! -t 0 ] && [ -n "${SUDO_ASKPASS:-}" ]; then
+        local once rc=0
+        if ! once="$(askpass_once "$SUDO_ASKPASS")"; then
+            # Where no helper can run from TMPDIR (a noexec mount), sudo asks
+            # through the real helper, as it would without this.
+            sudo -A -- "$@"
+            return
+        fi
+        SUDO_ASKPASS="$once/askpass" sudo -A -- "$@" || rc=$?
+        rm -rf "$once"
+        return "$rc"
+    else
+        sudo -- "$@"
+    fi
+}
+
+# sq <text>: the text as one single-quoted shell word.
+sq() {
+    printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"
+}
+
+# askpass_once <helper>: a private directory holding a helper that runs
+# <helper> on its first call only; prints the directory.
+askpass_once() {
+    local d
+    d="$(mktemp -d "${TMPDIR:-/tmp}/askpass-once.XXXXXX")" || return 1
+    chmod 700 "$d"
+    {
+        printf '#!/bin/sh\n'
+        printf '[ -e %s ] && exit 1\n' "$(sq "$d/asked")"
+        printf ': > %s\n' "$(sq "$d/asked")"
+        printf 'exec %s "$@"\n' "$(sq "$1")"
+    } > "$d/askpass"
+    chmod 700 "$d/askpass"
+    # A TMPDIR mounted noexec runs nothing: then there is no one-time helper.
+    printf '#!/bin/sh\nexit 0\n' > "$d/runs"
+    chmod 700 "$d/runs"
+    "$d/runs" 2>/dev/null || { rm -rf "$d"; return 1; }
+    printf '%s\n' "$d"
+}
+
+# flash_as_root <os> <disk> <image> <allow>: the whole step as one root process,
+# so sudo is asked once (a fresh sudo per command asks again where nothing
+# caches). Only NO_COLOR and the key list's path are carried in: nothing in the
+# caller's environment chooses where root writes. Root reads the key list once,
+# checks it again, and prints none of it.
+flash_as_root() {
+    as_root env NO_COLOR="${NO_COLOR:-}" ${AUTHORIZED_KEYS_FILE:+"AUTHORIZED_KEYS_FILE=$AUTHORIZED_KEYS_FILE"} bash "$SCRIPT_DIR/01-flash.sh" --as-root "$1" "$2" "$3" "$4"
+}
+
+# as_root_main <os> <disk> <image> <allow>: the step, already root
+# (01-flash.sh --as-root). The disk is checked again here: the person may have
+# sat at the password prompt, and a disk number can change hands meanwhile.
+as_root_main() {
+    [ "$(id -u)" -eq 0 ] || { error "--as-root runs as root only: run 01-flash.sh <disk> <image>"; return 1; }
+    [ $# -eq 4 ] || { error "--as-root takes <os> <disk> <image> <allow 0|1>"; return 1; }
+    case "$1" in darwin|linux) ;; *) error "--as-root: unknown OS $1"; return 1 ;; esac
+    case "$4" in 0|1) ;; *) error "--as-root: <allow> is 0 or 1"; return 1 ;; esac
+    [ -f "$3" ] || { error "Image not found: $3"; return 1; }
+    disk_refusal "$1" "$2" "$4" || return 1
+    trap cleanup EXIT
+    flash_step "$1" "$2" "$3"
+}
+
+# prepare_user_data, as root: with a key list, root's own copy of it and the
+# card's user-data rendered from that copy, in a private directory removed on
+# exit. The copy is what the read-back is held to, so a list changed during the
+# step changes neither.
+prepare_user_data() {
+    [ -n "${AUTHORIZED_KEYS_FILE:-}" ] || return 0
+    KEYS_DIR="$(mktemp -d "${TMPDIR:-/tmp}/authorized-keys.XXXXXX")" || return 1
+    chmod 700 "$KEYS_DIR" || return 1
+    load_keys "$AUTHORIZED_KEYS_FILE" "$KEYS_DIR/keys" || return 1
+    render_user_data "$SCRIPT_DIR/cloud-init-configs/user-data" "$KEYS_DIR/keys" > "$KEYS_DIR/user-data" || return 1
+    RENDERED_USER_DATA="$KEYS_DIR/user-data"
+    AUTHORIZED_KEYS_FILE="$KEYS_DIR/keys"
+    export AUTHORIZED_KEYS_FILE
+    ok "user-data for the card: $KEYS_COUNT SSH public keys from the key list"
+}
+
+# read_back <disk> <image>: 01b-verify-image.sh, which reads as root here without asking.
+read_back() {
+    bash "$SCRIPT_DIR/01b-verify-image.sh" "$1" "$2"
+}
+
+# flash_step <os> <disk> <image>, as root: write, copy the boot files, read the
+# card back, then unmount it (macOS) without ejecting, so /dev/diskN stays for a
+# later read-back. Exit 1 when the card does not hold the image.
+flash_step() {
+    local os="$1" disk="$2" image="$3" rc=0
+    # The key list is read before anything is written.
+    prepare_user_data || return 1
+    if [ "$os" = darwin ]; then
+        flash_darwin "$disk" "$image"
+    else
+        flash_linux "$disk" "$image"
+    fi
+    step "Reading $disk back"
+    read_back "$disk" "$image" || rc=$?
+    if [ "$os" = darwin ]; then
+        if diskutil unmountDisk "$disk"; then
+            ok "Unmounted $disk: it stays attached for a later read-back, and the SD card can be removed."
+        else
+            warn "Could not unmount $disk: unmount it (diskutil unmountDisk $disk) before removing the SD card"
+        fi
+    elif [ "$rc" = 0 ]; then
+        ok "The SD card can be removed."
+    fi
+    return "$rc"
 }
 
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then

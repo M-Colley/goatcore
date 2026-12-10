@@ -9,7 +9,7 @@ Builds an encrypted, NVMe-bootable, FIPS-mode-hardened Ubuntu Server 24.04 golde
 - **YubiKey HMAC tap-to-boot** unlock (script `04-enroll-yubikey.sh`). Touch YubiKey at boot → Pi unlocks. Original passphrase remains in LUKS slot 0 as recovery.
 - NVMe boot support (SD → NVMe clone)
 - SSH hardened (key-only, no root login, FIPS-restricted ciphers)
-- OpenSSL 3 FIPS provider built from source + activated
+- OpenSSL FIPS Provider 3.1.2 (CMVP certificate 4985), built from OpenSSL's release (held to the sha256 in `05-enable-fips.sh`) and enforced: the system's OpenSSL loads only it and the base provider, with `fips=yes` the default property; `goat-fips-check` proves it at runtime
 - Cloud-init disabled after first boot (prevents re-run on clones, prevents netplan regeneration)
 - Skip `04-enroll-yubikey.sh` if you'd rather just type the LUKS passphrase at every boot — the rest of the build still works.
 
@@ -25,13 +25,20 @@ These are layered on per-deployment by application-specific Ansible playbooks.
 
 ---
 
-## How this image is FIPS-mode
+## How this image uses a validated module
 
-> **Compliance scope:** this image is **FIPS-MODE** (uses FIPS-approved
-> algorithms only) — it is **NOT** NIST CMVP-validated. There is no
-> certificate number for this build. For a CMVP-stamped image you need
-> Ubuntu Pro (`pro enable fips-updates`). The free path here gives you
-> the same algorithmic posture without the audit paperwork.
+> **Compliance scope:** the system's OpenSSL runs on the **OpenSSL FIPS
+> Provider 3.1.2, CMVP certificate 4985**, enforced: the default provider
+> is not loaded and `fips=yes` is the default property, so a program on
+> the system's libcrypto gets approved algorithms from the module or none.
+> The certificate is recorded in `/etc/goat/fips-module`, and
+> `sudo goat-fips-check` proves the module, the enforcement and a TLS
+> handshake through it. CMVP 4985's tested environments are x86-64 and
+> Apple M1 platforms; on a Pi the unmodified module runs on a platform
+> the certificate does not list. Outside the module: the kernel's crypto
+> (LUKS), dropbear in the initramfs, OpenSSH's own ed25519 code, and any
+> program that carries its own crypto (Python's built-in hashes, Go
+> binaries) rather than calling the system's libcrypto.
 >
 > **One caveat — kernel layer:** Ubuntu's `linux-raspi` kernel ships
 > without `CONFIG_CRYPTO_FIPS=y`, so `fips=1` on the cmdline is silently
@@ -58,9 +65,9 @@ graph TB
     end
 
     subgraph L2["Layer 2 — OpenSSL 3 FIPS provider"]
-        FIPS[fips.so · built from apt source]
-        CNF[fipsmodule.cnf · KAT results + integrity HMAC]
-        OSSL[openssl.cnf · FIPS provider activated beside the default · no default_properties]
+        FIPS[fips.so · OpenSSL FIPS Provider 3.1.2 · CMVP 4985 · built by its security policy]
+        CNF[fipsmodule.cnf · integrity HMAC · self-tests run at each load]
+        OSSL[openssl.cnf · fips + base providers only · default_properties = fips=yes]
     end
 
     subgraph L3["Layer 3 — Disk encryption · LUKS2"]
@@ -99,8 +106,9 @@ graph TB
 |---|---|---|---|
 | 1 | Kernel | `fips=1` boot param activates FIPS-mode crypto API + POST self-tests | `/boot/firmware/cmdline.txt` |
 | 2a | OpenSSL provider | FIPS module binary (`fips.so`) | `/usr/lib/aarch64-linux-gnu/ossl-modules/fips.so` |
-| 2b | OpenSSL self-tests | Integrity HMAC + KAT results from `openssl fipsinstall` | `/usr/lib/ssl/fipsmodule.cnf` |
-| 2c | OpenSSL activation | `fips_sect` provider loaded and activated beside the default provider; no `default_properties` are set, so a program that asks for no provider can still use a non-approved algorithm (`openssl dgst -md5` works) | `/usr/lib/ssl/openssl.cnf` |
+| 2b | OpenSSL self-tests | The module's integrity HMAC, written by the release's `make install_fips`; the provider runs its self-tests each time it loads | `/usr/lib/ssl/fipsmodule.cnf` |
+| 2c | OpenSSL enforcement | `fips` and `base` providers loaded, the default provider not loaded, `default_properties = fips=yes`: a program that asks for no provider gets the module's approved algorithms or fails (`openssl dgst -md5` is refused) | `/usr/lib/ssl/openssl.cnf` |
+| 2d | Record and runtime proof | The module, its version and CMVP certificate (4985); `goat-fips-check` reads it and proves the module is loaded, enforced and serves a TLS 1.3 handshake | `/etc/goat/fips-module`, `/usr/local/sbin/goat-fips-check` |
 | 3 | Disk encryption | AES-256-XTS · PBKDF2 (NOT argon2id) · SHA-256 | LUKS2 header on `/dev/nvme0n1p2` |
 | 4 | SSH | Ciphers / MACs / KEX / HostKeyAlgs / PubkeyAcceptedAlgs all restricted | `/etc/ssh/sshd_config.d/10-fips.conf` |
 | 5 | dropbear-initramfs | Default: kept (uses FIPS-approved algos but bundles libtomcrypt instead of validated OpenSSL FIPS provider). For strict mode: `FIPS_PURGE_DROPBEAR=1 bash 05-enable-fips.sh` | `/etc/dropbear/initramfs/` |
@@ -127,8 +135,9 @@ Notably **excluded** (and would break if used): MD5, SHA-1 (signatures), 3DES, R
 After `05-enable-fips.sh` finishes and you reboot:
 
 ```bash
-# 1. OpenSSL FIPS provider is active (THIS IS THE ONE THAT MATTERS)
-openssl list -providers                                  # → fips ... status: active
+# 1. OpenSSL runs on the FIPS module, enforced (THIS IS THE ONE THAT MATTERS)
+sudo goat-fips-check                                     # → every line PASS, then
+                                                         #   goat FIPS: OpenSSL FIPS Provider 3.1.2 enforced, CMVP certificate 4985
 
 # 2. SSH is restricted to FIPS-approved suites
 sshd -T | grep -E '^(ciphers|macs|kexalgorithms) '
@@ -180,9 +189,28 @@ and runs that command only if you answer `y`.
 ### 2. Edit cloud-init configs
 
 ```bash
-vim cloud-init-configs/user-data          # verify SSH key
 vim cloud-init-configs/network-config     # set WiFi SSID + password (optional)
 ```
+
+The SSH keys the image lets in, as the `goatnet` user, come from a **key list**:
+a file of OpenSSH public key lines, one key a line (`<type> <base64> <comment>`,
+as `ssh-keygen` writes a `.pub` file), with blank lines and `#` comments
+allowed. Keep it in your deployment's overlay, for example
+`~/zagros-overlay/authorized_keys`, and name it for the flash:
+
+```bash
+AUTHORIZED_KEYS_FILE=~/zagros-overlay/authorized_keys ./01-flash.sh /dev/sdX <image>
+```
+
+`01-flash.sh` then writes every key of the list on the card's `user-data`, in
+place of the `REPLACE_WITH_YOUR_PUBLIC_KEY` line, and leaves this checkout's
+`user-data` as it is. A line that is not exactly one key (options before the
+key, an unknown type, a key that does not decode, a comment with a quote, `#`,
+`$` or other character outside letters, digits, spaces and `. _ - @ + = : , / ( )`)
+stops the run, naming the file and line. Without `AUTHORIZED_KEYS_FILE`, a run
+by hand works as before: `00-prerequisites.sh` offers to put your
+`~/.ssh/id_ed25519.pub` in this checkout's `user-data`, and `01-flash.sh`
+refuses a `user-data` that still has the placeholder.
 
 **Note:** Don't add MAC address matching in `network-config` — it ties the image to a specific Pi.
 
@@ -202,10 +230,20 @@ with any mounted partition, so unmount a desktop automount first:
 that really is the target, such as an NVMe in a second slot (`/dev/nvmeXnY`),
 add `--allow-non-removable`; the `/` check still applies.
 
+Before it writes, `01-flash.sh` asks you to press Enter at the terminal. With no
+terminal it erases only the disk it is told to: goatbuilder's `--yes` names that
+disk (`FLASH_ERASE_CONFIRMED`); otherwise it refuses before writing.
+
 On Linux the script writes with `dd bs=4M conv=fsync status=progress iflag=fullblock`,
 re-reads the partition table, mounts the boot partition (`/dev/sdX1`, or
 `/dev/mmcblkNp1` / `/dev/nvmeXnYp1`) at a temporary directory, copies, and
-unmounts. On macOS it uses `diskutil` and finds the boot partition at `/Volumes/system-boot`.
+unmounts. On macOS it uses `diskutil`, writes `/dev/rdiskN`, and finds the boot partition at
+`/Volumes/system-boot`; it turns Spotlight off on it at once (`mdutil -i off`), copies
+without `._` files, and unmounts it before the read-back. The write, the copy, the
+read-back and the unmount run as one root process, so sudo asks once per card.
+On macOS the card is unmounted at the end, not ejected: `/dev/diskN` stays, so
+`goatbuilder image rpi5 --step verify-image --device /dev/diskN` reads it again
+without it being put back, and the card can be removed.
 
 These land on the boot partition: `user-data`, `network-config` (if present),
 `02-clone-to-nvme.sh`, `03-prepare-encryption.sh`,
@@ -222,7 +260,15 @@ Then read the card back before it goes into the Pi:
 It writes nothing. It proves that the card's partition table and root partition
 are the image's, byte for byte, and that every file above is on the boot
 partition and is this checkout's, byte for byte, with a real key in `user-data`.
-It asks sudo for the reads when you cannot read the disk yourself. Exit 0: put
+With `AUTHORIZED_KEYS_FILE` set, `user-data` is held to this checkout's with the
+list in place of the placeholder, and its `ssh_authorized_keys` to exactly the
+listed keys: a listed key missing or a key not on the list fails, named by its
+type and comment (or fingerprint), never printed whole.
+It asks sudo once for the reads when you cannot read the disk yourself. On macOS
+it reads `/dev/rdiskN` in 4 MiB blocks, and sets aside what a Mac writes on a FAT
+volume it mounts (`.Spotlight-V100`, `.fseventsd`, `.Trashes`, `.TemporaryItems`,
+`.metadata_never_index`, `.DS_Store`, `._` files); any
+other extra file fails. Exit 0: put
 it in the Pi; 1: a check failed (it says which); 2: it could not run.
 
 ### 4. Boot from SD and clone to NVMe
@@ -257,7 +303,7 @@ sh /mnt/boot/encrypt-rootfs.sh
 
 The script detects there's no USB keyfile and switches to **passphrase mode** automatically. It'll prompt twice for a passphrase — pick a strong one (you'll keep it as the recovery slot even after enrolling a YubiKey).
 
-~40 minutes for NVMe. Do not power off. The script auto-resumes if the LUKS reencryption ever gets interrupted (the verification loop catches the case where a portion of the disk would silently stay plaintext).
+The time scales with the partition's size: about 5 h for a 1.8 TB NVMe at PCIe Gen 3 (see *Time* below). Do not power off. While the script runs it resumes an interrupted reencryption itself (its verification loop catches the case where a portion of the disk would silently stay plaintext). The script runs in your SSH session: if that session drops, the script stops with it, and you resume the reencryption as *The reencrypt is resumable* below says.
 
 After auto-reboot, Pi drops back to busybox. Unlock with the passphrase:
 
@@ -397,26 +443,36 @@ sh /mnt/boot/helper-scripts/encrypt-rootfs.sh      # passphrase mode
 
 ### The reencrypt is resumable
 
-`cryptsetup reencrypt` writes its progress into the LUKS header. A dropped SSH
-session only **pauses** the reencrypt — reconnect and resume it:
+`cryptsetup reencrypt` writes its progress into the LUKS header, so a stopped
+reencrypt loses nothing. `encrypt-rootfs.sh` runs in your SSH session and loops
+on `--resume-only` until the `online-reencrypt` flag clears; when the session
+drops, the script and its loop stop with it, and the flag stays set. Only a
+**power-off** mid-reencrypt is dangerous.
+
+Resume it so that a second dropped session cannot stop it. The initramfs shell
+is busybox, which has no `setsid` or `nohup`: ignore the hangup signal instead,
+and pass the passphrase on standard input with no trailing newline. A command
+started in the background with `&` gets its standard input from `/dev/null`, so
+keep the pipe on file descriptor 3:
 
 ```bash
-cryptsetup reencrypt --resume-only /dev/nvme0n1p2
+# on your workstation; check the passphrase first (read-only, rc 0)
+printf '%s' "$PASSPHRASE" | ssh root@<PI_IP> 'cryptsetup open --test-passphrase --key-file=- /dev/nvme0n1p2'
+# then resume, detached from the session; progress goes to /run/reencrypt.log
+printf '%s' "$PASSPHRASE" | ssh root@<PI_IP> "exec 3<&0; trap '' HUP; cryptsetup reencrypt --resume-only --batch-mode --progress-frequency 60 --key-file=- /dev/nvme0n1p2 <&3 >/run/reencrypt.log 2>&1 &"
+# read progress from a new session
+ssh root@<PI_IP> 'tail -2 /run/reencrypt.log'
 ```
 
-Only a **power-off** mid-reencrypt is dangerous. `encrypt-rootfs.sh` already
-loops on `--resume-only` until the `online-reencrypt` flag clears, so a dropped
-session inside its run is caught; the standalone command above is for when you
-lose the session before the loop starts.
+### Time: it scales with partition size
 
-### Time: it scales with partition size, not the ~40 min a small drive implies
+`cryptsetup reencrypt` XTS-encrypts the **entire** partition. Measured on the
+1.8 TB NVMe above at PCIe **Gen 3**: 1139 GiB in 184 minutes, **105.6 MiB/s** on
+average; at that rate the partition takes about **5 h**. The first minute runs
+faster (the drive's write cache takes it), so budget by the average, not by the
+opening rate.
 
-`cryptsetup reencrypt` XTS-encrypts the **entire** partition. Measured on
-the 1.8 TB NVMe above at PCIe **Gen 2**: ~150 MiB/s ≈ **~3.4 h**. The "~40
-minutes" in the encryption step above is for a small drive — budget by partition
-size, not by that figure.
-
-### Gen-3 lever (roughly halves the encrypt time)
+### Gen-3 lever
 
 The Pi 5 defaults its NVMe slot to PCIe **Gen 2** (5.0 GT/s). Adding
 
@@ -425,15 +481,14 @@ dtparam=pciex1_gen=3
 ```
 
 to `/boot/firmware/config.txt` and rebooting brings the link to **Gen 3** (8.0
-GT/s, roughly 2× throughput), which roughly halves the reencrypt time.
+GT/s). The 105.6 MiB/s above was measured at Gen 3.
 
 > **Caveat — not guaranteed stable.** Gen 3 is not reliable on every
 > Pi-5 / NVMe / HAT combination. The cmdline already carries NVMe stability
 > params (`nvme_core.default_ps_max_latency_us=0 pcie_aspm=off
 > nvme_core.io_timeout=255`) from `02-clone-to-nvme.sh`, but watch `dmesg` for
-> NVMe errors/resets after enabling Gen 3. Measured on that machine: the link came
-> up at 8.0 GT/s with one transient NVMe error at link-up, stable afterward. If
-> you see repeated resets, drop back to Gen 2 (remove the line and reboot).
+> NVMe errors/resets after enabling Gen 3. If you see repeated resets, drop back
+> to Gen 2 (remove the line and reboot).
 
 ---
 
@@ -448,12 +503,31 @@ then reads the result. The machine's proofs are what
 computer: the same collector (`ops/scripts/small-computer-endstate.py`, run as
 root, read-only) and the same rows.
 
+**It needs a key list.** `goatbuilder image rpi5` refuses its `prerequisites`,
+`flash`, `verify-image` and `boot` steps with **GB-515** when it has no list of
+the SSH public keys the image lets in. Name the list once for your shell:
+
+```bash
+export GOATBUILDER_AUTHORIZED_KEYS=~/zagros-overlay/authorized_keys
+```
+
+The file holds OpenSSH public key lines, one key a line. Or give it on the
+command line with `--authorized-key FILE`, repeated to merge several files
+(the flags win over the variable; a key in two files is written once). The
+workstation's own `~/.ssh/id_ed25519.pub` is not added: put it in the list if
+it is to log in. goatbuilder checks every line (GB-516 names the file and line
+of one that is not exactly one key), writes the merged list to a private
+temporary file and hands it to `00-prerequisites.sh`, `01-flash.sh` and
+`01b-verify-image.sh` as `AUTHORIZED_KEYS_FILE`; the file is removed when the
+run ends. A read of every proof (no `--step`) and `--dry-run` need no list:
+the proofs that need one say so.
+
 | Step | Where | What runs | What proves it |
 |---|---|---|---|
-| `prerequisites` (00) | workstation | `00-prerequisites.sh` | the golden image (`os.golden_image` of `rpi5` in `ops/goatbuilder/families/small-computer.yaml`) has its pinned SHA-256; `user-data` carries a key |
-| `flash` (01) | workstation | `01-flash.sh`, with `--device` | `01b-verify-image.sh` holds |
-| `verify-image` (01b) | workstation | nothing but the read: `01b-verify-image.sh`, with `--device` | `01b-verify-image.sh` holds |
-| `boot` | a person | put the card in, power on, find the address | SSH answers with the key, sudo works, first boot finished |
+| `prerequisites` (00) | workstation | `00-prerequisites.sh`, with the key list | the golden image (`os.golden_image` of `rpi5` in `ops/goatbuilder/families/small-computer.yaml`) has its pinned SHA-256; the key list holds at least one key |
+| `flash` (01) | workstation | `01-flash.sh`, with `--device` and the key list; `--yes` confirms erasing that device | `01b-verify-image.sh` holds, with the key list (01-flash.sh reads the card back itself, then leaves it attached, unmounted) |
+| `verify-image` (01b) | workstation | nothing but the read: `01b-verify-image.sh`, with `--device` and the key list | `01b-verify-image.sh` holds: the card's `user-data` authorizes exactly the listed keys |
+| `boot` | a person | put the card in, power on, find the address | SSH answers with the key, sudo works, first boot finished, and the keys row: the login user's `~/.ssh/authorized_keys` holds every listed key (a key beside the list is reported, not failed) |
 | `clone` (02) | the Pi | `02-clone-to-nvme.sh` (its first pass applies the NVMe power fix and reboots: run the step again); then a person takes the SD card out | the root's disk is the NVMe, and the boot order is `0xf416`, which 02 sets once it has cloned. Whether the NVMe held an install before is not read: start from a blank one |
 | `prepare-encryption` (03) | the Pi | `03-prepare-encryption.sh` | the next boot's `cmdline.txt` boots `root=/dev/mapper/...` with `cryptdevice=`; cryptsetup in the initramfs |
 | `headless-unlock` (03b, with `--headless`) | a person | the `03b` command, printed with its values to fill | the initramfs runs dropbear |
@@ -481,7 +555,9 @@ root, read-only) and the same rows.
 What each part supports today: the steps download and are written for
 **Ubuntu 24.04**. `doctor --target` accepts a Pi on 26.04, built some other way,
 and its `os` row says the steps install 24.04 only. 26.04 through these steps is
-not built.
+not built, except its Tang step, `dracut/04-bind-tang.sh`, which `goatbuilder
+image` does not run yet. The 26.04 steps are designed in
+`docs/design/rpi-ubuntu-2604-steps.md`.
 
 ## Bench procedure: a Pi 5 from blank media to a verified machine
 
@@ -500,12 +576,17 @@ REC=~/pi-bench-$(date -u +%Y%m%dT%H%MZ); mkdir -p "$REC"
 ```
 
 1. The plan, kept: `$GB -o json image rpi5 --dry-run > "$REC/00-plan.json"`
-2. Prerequisites: `$GB image rpi5 --step prerequisites`, then
+2. Prerequisites, with the key list named first
+   (`export GOATBUILDER_AUTHORIZED_KEYS=<your overlay>/authorized_keys`):
+   `$GB image rpi5 --step prerequisites`, then
    `$GB -o json image rpi5 --step prerequisites --check > "$REC/01-prerequisites.json"`
 3. Find the card: `lsblk -d -o NAME,SIZE,RM,TRAN,MODEL` (Linux) or
    `diskutil list` (macOS). Below it is `/dev/sdX`.
 4. Flash it: `$GB image rpi5 --step flash --device /dev/sdX` (01-flash.sh asks
-   before it writes), then reads the card back. Keep that proof:
+   before it writes, then sudo asks once), then reads the card back in the same
+   root process; a flash that held names boot as the next step. To keep a
+   separate record of the card, read it again, which asks for root once more
+   (the card stays attached, unmounted, after the flash):
    `$GB -o json image rpi5 --step verify-image --device /dev/sdX > "$REC/02-card.json"`
 5. Boot: card in the Pi, NVMe in its HAT, Ethernet, power. After 3 to 5
    minutes find its address; below it is `<addr>`.
@@ -553,14 +634,15 @@ Each application repo lives separately and only adds its own binaries / configs 
 
 | Script | Runs On | Purpose |
 |--------|---------|---------|
-| `00-prerequisites.sh` | Workstation (macOS or Linux) | Checks for or installs tools, downloads Ubuntu image, injects SSH key into user-data |
-| `01-flash.sh` | Workstation (macOS or Linux) | Refuses unsafe targets, flashes image to SD card, copies all deployment scripts and `helper-scripts/` to boot partition |
-| `01b-verify-image.sh` | Workstation (macOS or Linux) | Reads the flashed card back: the image's partition table and root partition, this checkout's boot files, a key in user-data. Writes nothing |
+| `00-prerequisites.sh` | Workstation (macOS or Linux) | Checks for or installs tools, downloads Ubuntu image; run by hand without a key list, injects your SSH key into user-data |
+| `01-flash.sh` | Workstation (macOS or Linux) | Refuses unsafe targets, flashes image to SD card, copies all deployment scripts and `helper-scripts/` to boot partition; with `AUTHORIZED_KEYS_FILE`, writes the key list into the card's user-data |
+| `01b-verify-image.sh` | Workstation (macOS or Linux) | Reads the flashed card back: the image's partition table and root partition, this checkout's boot files, a key in user-data (with `AUTHORIZED_KEYS_FILE`, exactly the listed keys). Writes nothing |
 | `02-clone-to-nvme.sh` | Pi | Clones SD to NVMe, applies NVMe power-saving fix + IO timeout, sets boot order |
 | `03-prepare-encryption.sh` | Pi | Configures fstab, cmdline.txt, and initramfs hooks for LUKS unlock |
 | `03b-headless-dropbear-unlock.sh` | Pi | Adopt-in-place companion to `03`: bakes `dropbear-initramfs` + static initramfs IP + NIC driver so a headless SSH-only Pi can be encrypted over the network; fail-closed verify of the loaded initramfs before you reboot |
 | `04-enroll-yubikey.sh` | Pi | Programs YubiKey slot 2 (HMAC), enrolls response into LUKS w/ pbkdf2, installs initramfs keyscript + hook |
 | `04-bind-tang.sh` | Pi | Binds the root to a Tang server (`http://<host>[:<port>]`) with Clevis, trusted by its key thumbprint alone (a binding to that URL with another key is refused, by its keyslot); converts that keyslot to PBKDF2-SHA256 with 600000 iterations through a pipe; checks the binding opens the root; writes the root's crypttab line with no keyscript (`rootfs <part> none luks,initramfs`, so cryptroot prompts and Clevis answers; a keyscript line, the YubiKey's, is refused: they are alternatives); adds `ip=:::::eth0:dhcp` to the kernel command line unless it or `initramfs.conf` already configures the network (03b's static `IP=`); checks the loaded initramfs holds clevis, its Tang pin and curl. The running system's netplan takes eth0 over from the initramfs at hand-off. The passphrase stays as the recovery. Tested against a real LUKS2 device and tangd in `ops/ci/test-rpi-tang-linux.sh` |
+| `dracut/04-bind-tang.sh` | Pi (Ubuntu 26.04) | The Tang step for 26.04, whose initramfs is dracut's: binds the root as `04-bind-tang.sh` does (the same code), then writes `/etc/dracut.conf.d/91-goat-tang.conf` (the `clevis` and `clevis-pin-tang` modules), rebuilds every installed kernel's initramfs with dracut, copies the newest with `flash-kernel`, reads clevis, its Tang pin, curl and `clevis-luks-askpass` back from the initramfs the next boot loads, and last adds `rd.neednet=1` and `ip=dhcp` (unless an `ip=` is there) to that boot's command line. On 26.04 the Pi 5's `flash-kernel` (piboot-try) keeps two copies under `/boot/firmware`: `current/`, the known-good one, and `new/`, where each rebuild goes. The step changes and requires `new/`, leaves `current/` as it is and says whether it holds the unlock, and ends with the command that boots `new/`: `sudo piboot-try --reboot`. A plain reboot boots `current/` first, which before the new copy has booted once means unlocking at the console; so does a failed or interrupted boot of `new/`. Run it before any other package change: a `flash-kernel` run copies `current/cmdline.txt` over `new/`'s. Without `os_prefix` in `config.txt`, the step uses the top-level `initrd.img` and `cmdline.txt`. Needs the root named on the command line (`rd.luks.name=<UUID>=rootfs`) by the 26.04 encryption |
 | `05-enable-fips.sh` | Pi | OpenSSL FIPS provider build + activate, sshd algorithm restriction, optional dropbear purge |
 | `helper-scripts/encrypt-rootfs.sh` | Pi (initramfs) | Reencrypts rootfs in-place. Auto-detects USB keyfile (`.lek`) vs passphrase mode. Auto-resumes if the LUKS reencryption flag is left set. |
 | `helper-scripts/encrypt-rootfs-unlock.sh` | Pi (initramfs) | Manual unlock helper for first boot after encryption |

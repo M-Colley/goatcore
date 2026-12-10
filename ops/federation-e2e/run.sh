@@ -48,7 +48,8 @@
 #
 # --prepare-only stops before the first container: the image pins, the refusals that need
 # no hosts, and both sovereigns generated, each clone's config validated and its
-# federation planned. It needs no Docker and no --goat (CI: check-federation-e2e-prepare.sh).
+# federation planned. It needs no Docker and no --goat, and runs no docker command, at exit
+# either (CI: check-federation-e2e-prepare.sh).
 #
 # usage: ops/federation-e2e/run.sh --goat BIN --goatbuilder BIN [--work DIR] [--record DIR]
 #                                  [--scenario 1|2|3|4] [--keep] [--prepare-only] [--src DIR]
@@ -109,7 +110,9 @@ export GIT_LFS_SKIP_SMUDGE=1
 # The images, the names, and every function the run calls.
 # shellcheck source=lib/engine.sh
 . "$HERE/lib/engine.sh"
-trap final EXIT
+# --prepare-only starts no container, so it has nothing to tear down and runs no docker
+# command at exit: a machine without Docker runs it as is.
+[ "$PREPARE" = 1 ] || trap final EXIT
 
 # --- what needs no hosts: the driver's own refusals ------------------------------------
 # Not in the image build stage (--images-only), which has no binaries: each scenario stage runs them.
@@ -122,7 +125,7 @@ if [ -z "$IMAGES_OUT" ]; then
   rec an-undeclared-peering-is-refused --expect-in "declare it first (C1)" -- bash -c \
     "if '$GB' -C '$SRC' --mock '$FX' federate no-such-peer --dry-run 2>&1; then exit 1; fi"
   mkdir -p "$WORK/quic"; printf '{"transport":{"kind":"quic"}}' > "$WORK/quic/agreement.json"
-  rec an-unknown-transport-refuses-and-substitutes-nothing --expect-in "REFUSED, no play for 'quic'" --expect-in "Do NOT substitute" --expect-not-in "ansible-preflight" -- bash -c \
+  rec an-unknown-transport-refuses-and-substitutes-nothing --expect-in "REFUSED, no play for 'quic' (GB-553)" --expect-in "Do NOT substitute" --expect-not-in "ansible-preflight" -- bash -c \
     "'$GB' -C '$SRC' --mock '$FX' federate hello-ally --work '$WORK/quic' --from 11 --to 11 --dry-run 2>&1; FED_WORK='$WORK/quic' '$SRC/ops/scripts/peering-standup.sh' hello-ally --from 11 --to 11 2>&1 && exit 1; exit 0"
 fi
 
@@ -182,7 +185,7 @@ if [ "${PIPESTATUS[0]}" != 0 ]; then
 fi
 
 say "the republisher image, from this checkout"
-docker build --progress=plain -t "$RP_TAG" "$SRC/ops/federation/republisher"
+docker build --progress=plain --build-context vendor="$SRC/vendor" -t "$RP_TAG" "$SRC/ops/federation/republisher"
 # The image's config digest: the id a classic image store (each host's dockerd) gives
 # it after `docker load`. A containerd image store on the runner reports the manifest
 # digest as .Id instead, which the hosts would not know.

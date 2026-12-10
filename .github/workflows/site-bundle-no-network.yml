@@ -1,0 +1,44 @@
+name: site-bundle-no-network
+
+# Every declared package list installs from the site bundle's package mirror
+# alone (docs/design/site-bundle.md section 4, item 3):
+# ops/ci/check-roles-install-offline.py mirrors the package set
+# (ops/scripts/bundle-packages.py) and installs each role's and each node class's
+# list in its own container with no network. A change to a role's package list,
+# a node class or the mirror starts it. Needs docker and the archive, so it runs
+# here and not in the general pytest job. Uses no secret.
+on:
+  pull_request:
+    paths:
+      - 'ops/ansible/roles/*/defaults/main.yml'
+      - 'ops/goatbuilder/node-classes.yaml'
+      - 'ops/goatbuilder/bundle-ubuntu.yaml'
+      - 'ops/scripts/bundle-apt.sh'
+      - 'ops/scripts/bundle-packages.py'
+      - 'ops/ci/check-roles-install-offline.py'
+      - 'tests/test_roles_install_offline.py'
+      - '.github/workflows/site-bundle-no-network.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: site-bundle-no-network-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  install:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: the check reads the pinned image and the package lists with PyYAML
+        run: python -m pip install -q pyyaml
+      - name: every declared package list installs with no network
+        env:
+          GOAT_BUNDLE_APT_TEST: "1"
+        run: python tests/test_roles_install_offline.py -v

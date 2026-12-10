@@ -126,7 +126,8 @@ mod tests {
             format!("{ANCHOR}/blob/model-v3")
         );
         assert_eq!(
-            resolve_key_volatile_aware(&reg(), "volatile/maintainer-operator/blob/model-v3").unwrap(),
+            resolve_key_volatile_aware(&reg(), "volatile/maintainer-operator/blob/model-v3")
+                .unwrap(),
             format!("volatile/{ANCHOR}/blob/model-v3")
         );
     }

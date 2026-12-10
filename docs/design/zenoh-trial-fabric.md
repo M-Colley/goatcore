@@ -42,7 +42,7 @@ Out of scope for THIS session (the other session's job):
 
 ## Zenoh deployment shape
 
-Single Zenoh router co-resident with netbird-mgmt + signal-server on one goat-host. Router binds the host's NetBird mesh IP (single interface) per the v1 architectural through-line. Image is upstream `eclipse/zenoh:1.9.0` pinned by content digest per [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (supersedes ADR 0708); the rocksdb storage backend `.so` is downloaded from the matching upstream `zenoh-backend-rocksdb` 1.9.0 release and bind-mounted via the role's host plugin dir (see F-139). Multi-arch (arm64 + amd64).
+Single Zenoh router co-resident with netbird-mgmt + signal-server on one goat-host. The data router listens on its NetBird address and on loopback, per the v1 architectural through-line ([zenoh-data-fabric.md](zenoh-data-fabric.md), "Zenoh inside NetBird"); LAN devices reach it through an octo-pod or a tactical pod. Image is upstream `eclipse/zenoh:1.9.0` pinned by content digest per [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (supersedes ADR 0708); the rocksdb storage backend `.so` is downloaded from the matching upstream `zenoh-backend-rocksdb` 1.9.0 release and bind-mounted via the role's host plugin dir (see F-139). Multi-arch (arm64 + amd64).
 
 Plugins enabled at trial:
 
@@ -240,7 +240,7 @@ The trial supports a small, well-defined set of message formats. The portal stor
 | Inspect / view any topic | Portal UI | Anyone with a nova-CA-rooted leaf cert (anonymous to portal, but on the trial fabric) | Read-through to Zenoh; matches the wide-open read posture |
 | View / edit `ops/*` topics or audit stream | Portal UI + Zenoh wire | Operator only | Portal authz + ACL operator subject |
 
-**Per the operator directive: a vendor can create, edit, and publish to their own topics. Anyone on the trial fabric can read everything.** Topic creation is structurally just "publish to a key under your prefix" — Zenoh has no separate create operation — but the portal layer attaches registration metadata (format, schema ref, description) for the inspector to use, and prevents other vendors from publishing to your prefix at the ACL layer.
+**The rule: a vendor can create, edit, and publish to their own topics. Anyone on the trial fabric can read everything.** Topic creation is structurally just "publish to a key under your prefix" — Zenoh has no separate create operation — but the portal layer attaches registration metadata (format, schema ref, description) for the inspector to use, and prevents other vendors from publishing to your prefix at the ACL layer.
 
 Vendor API keys are not Zenoh credentials — they authenticate to the portal only. Publishing to Zenoh uses the **per-vendor X.509 leaf** described at `nova-x509-identity.md`; the ACL's per-vendor write rule keys off the cert's **Common Name** (`<vendor>-trial-peer`) and structurally prevents one vendor from publishing into another vendor's prefix at the wire layer. The portal handles *registration + metadata + inspection*; the cert handles *authentication + per-vendor write scope*. (Earlier sketch had a shared role-cert with vendor scope at the portal-API layer only; tightened to per-vendor cert 2026-05-14 per `nova-x509-identity.md` §"Why this exists now." Identity axis revised from leaf URI-SAN to leaf CN 2026-05-15 — Zenoh 1.x access_control schema has no URI-SAN matcher; CN is the wire-effective shape. See F-124 item 7.)
 

@@ -1,0 +1,59 @@
+name: image-pins-arm64
+
+# Every container image the fleet pins runs on both chips: a digest pin names
+# the multi-platform index, never one platform's manifest, so an arm64 core or
+# obs machine pulls its own image (docs/design/goatbuilder-build-targets.md,
+# arm64 core and obs). The self-test runs first and proves the rule goes red on
+# a single-platform manifest (doctrine P6). Weekly as well, because an upstream
+# index can change under an unchanged pin.
+
+on:
+  pull_request:
+    paths:
+      - 'ops/pins/fleet-pins.yaml'
+      - 'ops/compose/**'
+      - 'ops/ansible/roles/*/defaults/**'
+      - 'ops/ansible/roles/*/templates/*compose*'
+      - 'ops/ansible/roles/*/files/*compose*'
+      - 'ops/ansible/group_vars/all/**'
+      - 'ops/ci/check-image-pins-arm64.py'
+      - '.github/workflows/image-pins-arm64.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/pins/fleet-pins.yaml'
+      - 'ops/compose/**'
+      - 'ops/ansible/roles/*/defaults/**'
+      - 'ops/ansible/roles/*/templates/*compose*'
+      - 'ops/ansible/roles/*/files/*compose*'
+      - 'ops/ansible/group_vars/all/**'
+      - 'ops/ci/check-image-pins-arm64.py'
+      - '.github/workflows/image-pins-arm64.yml'
+  schedule:
+    - cron: '17 5 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: pip install --quiet pyyaml
+      - name: The rule fails a single-platform manifest
+        run: python3 ops/ci/check-image-pins-arm64.py --self-test
+      - name: Every pinned image lists linux/amd64 and linux/arm64
+        run: python3 ops/ci/check-image-pins-arm64.py

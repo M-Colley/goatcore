@@ -114,7 +114,10 @@ impl State {
 
     /// A new run after a crash, keeping the session's best.
     pub fn restart(&self) -> State {
-        let mut s = State::new(self.rng.wrapping_mul(6364136223846793005).wrapping_add(1), self.field_w);
+        let mut s = State::new(
+            self.rng.wrapping_mul(6364136223846793005).wrapping_add(1),
+            self.field_w,
+        );
         s.best = self.best.max(self.score as u32);
         s.started = true;
         s
@@ -182,7 +185,11 @@ pub fn hits(s: &State, o: &Obstacle) -> bool {
             if !(ox0 < gx1 && ox1 > gx0) {
                 return false;
             }
-            let h = if s.ducking() && s.on_ground() { 1.0 } else { 2.0 };
+            let h = if s.ducking() && s.on_ground() {
+                1.0
+            } else {
+                2.0
+            };
             s.y < hi && s.y + h > lo
         }
     }
@@ -233,7 +240,10 @@ pub fn step(s: &mut State, input: Input) {
     s.next_spawn -= dx;
     if s.next_spawn <= 0.0 {
         let kind = s.pick_kind();
-        s.obstacles.push(Obstacle { x: s.field_w as f32, kind });
+        s.obstacles.push(Obstacle {
+            x: s.field_w as f32,
+            kind,
+        });
         let spread = s.rand_unit() * s.speed * 0.8;
         s.next_spawn = 14.0 + s.speed * 0.5 + spread;
     }
@@ -338,13 +348,21 @@ pub fn render(s: &State, w: u16, h: u16) -> Frame {
     if s.ducking() && s.on_ground() {
         put(&mut grid, ledge - 1, col, GOAT_DUCK);
     } else {
-        let legs = if s.on_ground() { GOAT_LEGS[((s.t * 10.0) as usize) % 2] } else { GOAT_LEGS[0] };
+        let legs = if s.on_ground() {
+            GOAT_LEGS[((s.t * 10.0) as usize) % 2]
+        } else {
+            GOAT_LEGS[0]
+        };
         put(&mut grid, ledge - 1 - lift, col, legs);
         put(&mut grid, ledge - 2 - lift, col, GOAT_TOP);
     }
 
     // Score, top right.
-    let score = format!("HI {:05}  {:05}", s.best.max(s.score as u32), s.score as u32);
+    let score = format!(
+        "HI {:05}  {:05}",
+        s.best.max(s.score as u32),
+        s.score as u32
+    );
     put(&mut grid, 0, w as i32 - score.len() as i32 - 1, &score);
 
     // Messages and controls.
@@ -355,9 +373,17 @@ pub fn render(s: &State, w: u16, h: u16) -> Frame {
         center(&mut grid, mid, "the goat slipped");
         center(&mut grid, mid + 1, "any key to bound again");
     }
-    put(&mut grid, h as i32 - 1, 1, "space/up jump   down duck   q quit");
+    put(
+        &mut grid,
+        h as i32 - 1,
+        1,
+        "space/up jump   down duck   q quit",
+    );
 
-    Frame { lines: grid.into_iter().map(|r| r.into_iter().collect()).collect(), night }
+    Frame {
+        lines: grid.into_iter().map(|r| r.into_iter().collect()).collect(),
+        night,
+    }
 }
 
 fn center(grid: &mut [Vec<char>], row: i32, text: &str) {
@@ -425,28 +451,52 @@ mod tests {
     #[test]
     fn a_rock_ends_the_run_unless_jumped() {
         let mut s = running(3);
-        s.obstacles.push(Obstacle { x: GOAT_X + 1.0, kind: Kind::Rock });
+        s.obstacles.push(Obstacle {
+            x: GOAT_X + 1.0,
+            kind: Kind::Rock,
+        });
         step(&mut s, Input::None);
         assert!(!s.alive);
 
         let mut s = running(3);
         s.y = 1.5;
-        assert!(!hits(&s, &Obstacle { x: GOAT_X + 1.0, kind: Kind::Rock }));
+        assert!(!hits(
+            &s,
+            &Obstacle {
+                x: GOAT_X + 1.0,
+                kind: Kind::Rock
+            }
+        ));
     }
 
     #[test]
     fn a_big_rock_needs_a_high_jump() {
         let mut s = running(4);
         s.y = 1.5;
-        assert!(hits(&s, &Obstacle { x: GOAT_X + 1.0, kind: Kind::BigRock }));
+        assert!(hits(
+            &s,
+            &Obstacle {
+                x: GOAT_X + 1.0,
+                kind: Kind::BigRock
+            }
+        ));
         s.y = 2.1;
-        assert!(!hits(&s, &Obstacle { x: GOAT_X + 1.0, kind: Kind::BigRock }));
+        assert!(!hits(
+            &s,
+            &Obstacle {
+                x: GOAT_X + 1.0,
+                kind: Kind::BigRock
+            }
+        ));
     }
 
     #[test]
     fn the_eagle_is_ducked_not_jumped_into() {
         let mut s = running(5);
-        let eagle = Obstacle { x: GOAT_X + 1.0, kind: Kind::Eagle };
+        let eagle = Obstacle {
+            x: GOAT_X + 1.0,
+            kind: Kind::Eagle,
+        };
         assert!(hits(&s, &eagle), "standing goat meets the eagle");
         step(&mut s, Input::Duck);
         s.obstacles.clear();
@@ -459,7 +509,10 @@ mod tests {
     #[test]
     fn a_gap_swallows_only_a_goat_on_the_ledge() {
         let mut s = running(6);
-        let gap = Obstacle { x: GOAT_X + 1.0, kind: Kind::Gap };
+        let gap = Obstacle {
+            x: GOAT_X + 1.0,
+            kind: Kind::Gap,
+        };
         assert!(hits(&s, &gap));
         s.y = 0.5;
         assert!(!hits(&s, &gap));
@@ -495,7 +548,10 @@ mod tests {
         for _ in 0..30 {
             step(&mut s, Input::None);
         }
-        assert!(s.score > before + 8.0, "about ten points a second at the start");
+        assert!(
+            s.score > before + 8.0,
+            "about ten points a second at the start"
+        );
         s.score = NIGHT_EVERY as f32 + 1.0;
         assert!(s.night());
         s.score = 2.0 * NIGHT_EVERY as f32 + 1.0;
@@ -520,12 +576,21 @@ mod tests {
     #[test]
     fn the_renderer_fills_the_frame_exactly() {
         let mut s = running(10);
-        s.obstacles.push(Obstacle { x: 30.0, kind: Kind::Rock });
-        s.obstacles.push(Obstacle { x: 45.0, kind: Kind::Gap });
+        s.obstacles.push(Obstacle {
+            x: 30.0,
+            kind: Kind::Rock,
+        });
+        s.obstacles.push(Obstacle {
+            x: 45.0,
+            kind: Kind::Gap,
+        });
         let f = render(&s, 60, 12);
         assert_eq!(f.lines.len(), 12);
         assert!(f.lines.iter().all(|l| l.chars().count() == 60));
-        assert!(f.lines[10].contains("=") && f.lines[10].contains(" "), "ledge with a gap");
+        assert!(
+            f.lines[10].contains("=") && f.lines[10].contains(" "),
+            "ledge with a gap"
+        );
         assert!(f.lines[9].contains("##"), "the rock sits on the ledge");
         assert!(f.lines[11].contains("q quit"));
         assert!(f.lines[0].contains("HI "));

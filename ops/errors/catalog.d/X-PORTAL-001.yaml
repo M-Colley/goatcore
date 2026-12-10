@@ -1,0 +1,12 @@
+code: X-PORTAL-001
+tool: goat-zenoh-portal
+title: the portal's registry database is older than the portal
+what: "The portal changes no schema when it starts (ADR 1288). It read the registry database's schema version and found it older than the version this build needs, so it stopped before serving. The message names both versions."
+causes:
+  - "the portal was deployed or started without the goat-zenoh-portal-store role running first"
+  - "the registry database was restored from a backup taken before the last upgrade"
+fixes:
+  - "run the goat-zenoh-portal-store role for the site (the portal role runs it first on every deploy); it installs the build's schema"
+read: docs/adr/1288-the-installer-not-the-portal-moves-the-portal-registry-schema.md
+matches:
+  - "X-PORTAL-001: "

@@ -44,7 +44,21 @@ else `deploy.aws_profile` in `ops/goatbuilder/goatbuilder.yaml`). The generator 
 reformats**: a goatnet already present (the legacy hand-written zagros / zagros-prod
 blocks, with their own comments) is left untouched; only a goatnet missing from a
 file gets its block appended. The golden-path linter runs `--all --check` as a
-drift-gate.
+drift-gate. The rendered inventories are tracked by the overlay, so the
+generator records what it writes as the stand-up's own (`ops/scripts/lib/standup_written.py`):
+the source-of-record check of the run's next play names them to commit to the
+overlay instead of refusing them. **Built.**
+
+The registry carries each management host's mesh address (`mesh_ip`), as the
+group_vars and the mesh inventory do. `standup-mesh-record.py` (standup phase 8,
+join-node phase 10) writes all three: it updates a listed host's `mesh_ip` under
+its goatnet's door, a joiner's under its founder's (`join_founder_site`), and,
+for join-node (`--add-missing`), adds a joiner's node to its founder's door with
+`gv_group: <site>_hosts` (the site's name with `-` as `_`, as the door lookup reads it; the refusal for a joiner with no door names the group the same way), so the joiner's first run finds its door. A site
+with no door, and no founder's door, is left as it is: declaring a door is the
+goatnet's. **Built.** Not built: the generator adds, never reformats, so a mesh
+address that changes on re-enrolment reaches `doors.yaml` but not a host line
+the door inventories already carry.
 
 **How the driver decides, per goatnet** (`deploy-component.sh`, in this order):
 the mesh when the laptop's NetBird profile *is* that goatnet with `Management:
@@ -186,6 +200,22 @@ door whose inventories disagree — a mismatch otherwise surfaces as
   more when it lost its connection (`UNREACHABLE`, a reset or closed
   session); a failed task is never retried. `GOAT_DEPLOY_TRANSPORT_RETRY=0`
   turns the retry off (`tests/deploy-component-transport.bats`).
+- **Closing a door stops the whole door.** `door-open.sh` starts `env-door.sh`
+  as its own process group, and `door-open.sh <env> --close` (and the
+  replacement of a stale session on open) stops that group. A door opened
+  before that leaves a `session-manager-plugin` listening on the local port,
+  which `--close` finds by the port and stops. `--close` then confirms the port
+  is free and exits 1, naming the pids, when something that is not a door
+  still listens there. **Built**, tested by `tests/door-open-close.bats`.
+- **A door is open when SSH answers through it, not when its port listens.**
+  The SSM hop can hold the local port while nothing answers behind it: the
+  connect succeeds and no byte follows, so an `ssh` or an Ansible run hangs at
+  the banner. `door-open.sh` reads the SSH identification line (`SSH-2.0-…`)
+  through the door with a 15 s bound (`DOOR_BANNER_TIMEOUT`). On open, a fresh
+  door that gives no banner is closed and opened once more; a second silent
+  door is refused with GB-006 and closed. `--status` reports a listening door
+  with no banner as stale and opens nothing. **Built**, tested by
+  `tests/door-open-close.bats` with a stub door that accepts and never speaks.
 - AWS API is in the connect path. Island-mode or AWS-down means Tier 1 is
   down — same failure domain as enrollment, not worse.
 
@@ -226,6 +256,17 @@ Properties: no AWS API at connect time; works for any goatnet with relay
 ingress (including one with no Tier 1 door); fail-closed to
 non-holders of a CA-signed client cert, so the public surface does not
 widen in practice.
+
+Revocation: designed, not built. Traefik accepts any client certificate the
+offline CA signed; it reads no CRL, here or in the crutch tier. Built: the
+crutch tier's refresh script installs, in the file the Traefik container
+mounts, only a current CRL signed by the issuer of client certificates (the
+offline intermediate, or the root where none is placed) with a CRL number above
+the installed one. That file is mounted on its own, so a container keeps the
+file it started with after each replacement; enforcement, when built, mounts
+the directory. Also designed, not built: refusing a delta or a scoped CRL (a
+deltaCRLIndicator or issuingDistributionPoint extension), which would be taken
+as the full list today.
 
 ### As-built: the ZAGROS zenoh-door lane (2026-08-09, track `aggregator-golive`)
 

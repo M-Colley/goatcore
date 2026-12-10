@@ -251,32 +251,40 @@ groups:
       # operator at `docker inspect traefik` for a relay certificate wastes the
       # only time that matters.
       #
-      # The thresholds are wider than the Traefik pair. certbot renews at 30
-      # days, and the failure this watches for is silent and total — it does
-      # not degrade, it works until the expiry second and then removes the
-      # mesh's relay fallback for every peer at once.
+      # Three tiers, each bounded below by the next so one fault fires one
+      # tier at a time: 25 days (warning), 14 days (critical), 7 days
+      # (critical). certbot renews at 30 days, and a relay reads its
+      # certificate only when it starts, so the failure this watches for is
+      # not only a renewal that fails but a renewal that succeeds and is never
+      # loaded: certbot logs success and the relay keeps serving the old
+      # certificate. With renewal and reload both working, the SERVED
+      # certificate never drops much below 30 days, so 25 is quiet on a healthy
+      # relay and catches a missed renewal or reload within 5 days. The failure
+      # is silent and total: it works until the expiry second and then removes
+      # the mesh's relay fallback for every peer at once, because the relays of
+      # one goatnet share an issuance batch.
       - alert: RelayTlsCertRenewalOverdue
         expr: |
           (
             (probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls"} > 0) - time()
-              < 21 * 86400
+              < 25 * 86400
           )
           and
           (
             (probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls"} > 0) - time()
-              >= 7 * 86400
+              >= 14 * 86400
           )
         for: 6h
         labels:
           severity: warning
           component: tls
         annotations:
-          summary: "Relay TLS renewal overdue — {{ $labels.instance }} has not renewed past the 30-day mark"
+          summary: "Relay TLS renewal overdue — {{ $labels.instance }} serves a certificate past the 30-day mark"
           description: |
-            {{ $labels.instance }} has {{ $value | humanizeDuration }} of
-            certificate life left. certbot renews at 30 days, so it has been
-            failing for at least 9 days and is still failing. Nothing is broken
-            yet. When this expires, netbird clients refuse the relay, the
+            {{ $labels.instance }} serves a certificate with {{ $value | humanizeDuration }}
+            of life left. certbot renews at 30 days, so for at least 5 days
+            either renewal has failed or the renewed certificate is on disk and
+            the relay was never restarted onto it. Nothing is broken yet. When this expires, netbird clients refuse the relay, the
             rels:// tier goes unavailable, and every peer pair that cannot form
             direct P2P loses its only fallback — which on a goatnet whose mesh
             DNS lives behind one of those pairs takes every name with it.
@@ -293,8 +301,60 @@ groups:
               # 3. prove renewal end to end rather than inspecting parts.
               certbot renew --dry-run
 
+              # 4. renewed but not loaded? compare the dates on disk with what
+              #    the relay serves on 33073.
+              openssl x509 -noout -enddate -in /etc/letsencrypt/live/<name>/fullchain.pem
+              echo | openssl s_client -connect 127.0.0.1:33073 -servername <name> 2>/dev/null \
+                | openssl x509 -noout -enddate
+
             A wrong token is not an empty token: the file exists, is 0600, and
-            the timer fires on time. Only the dry-run discriminates.
+            the timer fires on time. Only the dry-run discriminates. If the
+            file on disk is newer than what the relay serves, renewal works and
+            the reload does not: see RelayTlsCertRenewalFailing for the hook.
+
+      # Sixteen days past the renewal point: whatever stopped the served
+      # certificate from moving has survived every daily certbot run since.
+      # Critical, because the warning tier may route to a no-op receiver.
+      - alert: RelayTlsCertRenewalFailing
+        expr: |
+          (
+            (probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls"} > 0) - time()
+              < 14 * 86400
+          )
+          and
+          (
+            (probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls"} > 0) - time()
+              >= 7 * 86400
+          )
+        for: 1h
+        labels:
+          severity: critical
+          component: tls
+        annotations:
+          summary: "Relay TLS certificate expires in under 14 days — {{ $labels.instance }}"
+          description: |
+            {{ $labels.instance }} serves a certificate that expires in
+            {{ $value | humanizeDuration }}, 16 days past the renewal point.
+            When it lapses the whole relay tier stops being usable at once:
+            the relays of a goatnet share an issuance batch and expire within
+            seconds of each other.
+
+            A renewal reaches the relay only through a certbot deploy hook that
+            restarts it; the relay reads its certificate once, at start. Which
+            hook a relay has depends on the play that built it:
+
+              ls /etc/letsencrypt/renewal-hooks/deploy/
+              #   goat-relay-restage.sh       goat-relay-deploy.yml: restages
+              #                               the certificate and restarts goat-relay
+              #   netbird-relay-restart.sh    relay-server.yml: restarts netbird-relay
+              #   (none)                      nothing restarts the relay after a
+              #                               renewal; rerun the play that built it
+
+            If the certificate on disk is already the renewed one, restart the
+            relay onto it (`docker restart netbird-relay` or `docker restart
+            goat-relay`) and compare again (RelayTlsCertRenewalOverdue, step 4).
+            If it is not, the renewal itself fails: RelayTlsCertRenewalOverdue,
+            steps 1 to 3.
 
       - alert: RelayTlsCertExpiringCritical
         expr: |
@@ -307,15 +367,20 @@ groups:
         annotations:
           summary: "Relay TLS certificate expires in under 7 days — {{ $labels.instance }}"
           description: |
-            {{ $labels.instance }} expires in {{ $value | humanizeDuration }}.
-            Renewal has been failing for three weeks. When it lapses the whole
-            relay tier stops being usable at once — all relays on a goatnet
-            share an issuance batch and expire within seconds of each other.
+            {{ $labels.instance }} serves a certificate that expires in
+            {{ $value | humanizeDuration }}. Neither renewal nor the reload has
+            moved it for three weeks. When it lapses the whole relay tier stops
+            being usable at once.
 
-            Fix now: `certbot renew --dry-run` on the host to see the real
-            error, correct /etc/letsencrypt/cloudflare.ini, then
-            `certbot renew --force-renewal`. The deploy-hook restages the cert
-            and restarts the relay container by itself.
+            Fix now, on the relay host: `certbot renew --dry-run` to see the
+            real error; correct /etc/letsencrypt/cloudflare.ini if that is it;
+            `certbot renew --force-renewal`. Then make sure the relay serves the
+            new certificate: a deploy hook restarts it only where the play that
+            built the relay installed one (RelayTlsCertRenewalFailing lists
+            them). Where there is none, restart it yourself
+            (`docker restart netbird-relay` or `docker restart goat-relay`) and
+            compare the served certificate with the one on disk
+            (RelayTlsCertRenewalOverdue, step 4).
 
       # An expiry that cannot be read is not an expiry that is fine. blackbox
       # omits probe_ssl_earliest_cert_expiry entirely when the handshake does
@@ -323,9 +388,14 @@ groups:
       # certificate so broken the handshake aborts produces NO series — and a
       # threshold rule on a missing series is silent. This is the one that
       # fires then.
+      #
+      # absent(), never `count(...) == 0`: count() over no series is itself no
+      # series, not 0, so a comparison on it matches nothing in exactly the
+      # case it is meant for. The `and on()` clause keeps it quiet on a
+      # goatnet that probes no relay at all (no blackbox-relay-tls targets).
       - alert: RelayTlsExpiryUnobserved
         expr: |
-          count(probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls"}) == 0
+          absent(probe_ssl_earliest_cert_expiry{job="blackbox-relay-tls"})
           and on() count(probe_success{job="blackbox-relay-tls"}) > 0
         for: 30m
         labels:

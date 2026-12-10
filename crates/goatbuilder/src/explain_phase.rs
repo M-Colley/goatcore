@@ -236,9 +236,9 @@ pub fn dispatch(input: &[String], report: bool, format: OutputFormat) -> Option<
         Answer::Refused(text) => {
             crate::progress::human(&format!("goatbuilder: {text}"));
             match format {
-                OutputFormat::Table => {
-                    crate::progress::human(&format!("  ({NO_SUCH_PHASE} — goatbuilder explain {NO_SUCH_PHASE})"))
-                }
+                OutputFormat::Table => crate::progress::human(&format!(
+                    "  ({NO_SUCH_PHASE} — goatbuilder explain {NO_SUCH_PHASE})"
+                )),
                 _ => {
                     let interp = goat_errors::interpret_coded(NO_SUCH_PHASE, &text);
                     let doc = ErrorOut {
@@ -345,6 +345,27 @@ pub fn catalogued(log: Option<&str>) -> Option<Matched> {
     })
 }
 
+/// Whether `p` runs before the goatnet exists: standup's phases 1 to 12 (the
+/// goatnet's control plane is made by phase 12) and its background steps, which
+/// all run within them. Every other verb works on a goatnet that exists.
+pub fn before_goatnet(p: &Phase) -> bool {
+    p.verb == "standup"
+        && match &p.phase {
+            goat_errors::phases::PhaseKey::Number(n) => *n <= 12,
+            goat_errors::phases::PhaseKey::Name(_) => true,
+        }
+}
+
+/// The fixes an error's entry offers at `p`: its `fixes_before_goatnet` before
+/// the goatnet exists, when it has them, else its `fixes`.
+fn fixes_at(e: &goat_errors::Entry, p: &Phase) -> String {
+    if before_goatnet(p) && !e.fixes_before_goatnet.is_empty() {
+        e.fixes_before_goatnet.join("; ")
+    } else {
+        e.fixes.join("; ")
+    }
+}
+
 /// Interpret the output of `verb`'s failed `phase`, the key the runner recorded
 /// it under: a phase number (`"12"`) or a step's name (`"image-pull"`,
 /// `"observability-leg-host"`). `None` when the phase catalog has no such phase.
@@ -370,7 +391,7 @@ pub fn failed_phase(
                 .first()
                 .cloned()
                 .unwrap_or_else(|| h.entry.what.clone()),
-            fix: h.entry.fixes.join("; "),
+            fix: fixes_at(&h.entry, p),
             log: log.map(str::to_string),
             by_hand: p.by_hand.clone(),
             read: if h.entry.read.is_empty() {
@@ -681,6 +702,59 @@ mod tests {
         ] {
             assert!(d.contains(part), "{part}\n{d}");
         }
+    }
+
+    /// X-SSH-001 at a standup phase before the goatnet exists (C4 round 2 met it
+    /// at phase 1) offers the key on this laptop, not `goat admin ssh-key`,
+    /// which needs a goatnet. Once the goatnet exists, and at every other verb,
+    /// it offers `goat admin ssh-key` as before.
+    #[test]
+    fn a_refused_key_before_the_goatnet_exists_offers_the_laptop_s_key() {
+        let out = "fatal: [box]: UNREACHABLE! => {\"msg\": \"Failed to connect to the host via ssh: ubuntu@192.0.2.50: Permission denied (publickey).\"}\n";
+        for phase in ["1", "12", "image-pull"] {
+            let f = failed_phase("standup", phase, out, None).unwrap();
+            assert_eq!(f.code.as_deref(), Some("X-SSH-001"), "{phase}: {f:?}");
+            assert!(!f.fix.contains("goat admin ssh-key"), "{phase}: {}", f.fix);
+            for part in ["ssh-add", "IdentityFile", "ssh-copy-id"] {
+                assert!(f.fix.contains(part), "{phase}: {part} in {}", f.fix);
+            }
+        }
+        for (verb, phase) in [("standup", "13"), ("join-node", "1"), ("federate", "12")] {
+            let f = failed_phase(verb, phase, out, None).unwrap();
+            assert_eq!(
+                f.code.as_deref(),
+                Some("X-SSH-001"),
+                "{verb} {phase}: {f:?}"
+            );
+            assert!(
+                f.fix.contains("goat admin ssh-key"),
+                "{verb} {phase}: {}",
+                f.fix
+            );
+            assert!(!f.fix.contains("ssh-add"), "{verb} {phase}: {}", f.fix);
+        }
+    }
+
+    /// Phase 12's portal role refusing the example release-set registry is the
+    /// goatnet's missing release-set decision (GB-573), not X-ANSIBLE-003's "a
+    /// secret the play templates was empty". The fixture is the guard's output
+    /// (roles/goat-zenoh-portal/tasks/release-sets-guard.yml).
+    #[test]
+    fn the_release_set_guard_names_the_decision_not_a_secret() {
+        let out = include_str!("../tests/fixtures/failed-phase/portal-release-sets-guard.log");
+        let f = failed_phase("standup", "12", out, None).unwrap();
+        assert_eq!(f.code.as_deref(), Some("GB-573"), "{f:?}");
+        let e = goat_errors::explain("GB-573").unwrap();
+        assert_eq!(f.cause, e.causes[0]);
+        assert!(f.cause.contains("portal_release_sets"), "{f:?}");
+        assert!(!f.cause.contains("secret"), "{f:?}");
+        assert!(
+            f.fix.contains("portal_release_sets_use_example: true"),
+            "{f:?}"
+        );
+        let d = f.detail();
+        assert!(d.contains("goatbuilder explain GB-573"), "{d}");
+        assert!(!d.contains("GB-007"), "{d}");
     }
 
     /// F5 on phase 11: the peering-wg read-back that found the interface without

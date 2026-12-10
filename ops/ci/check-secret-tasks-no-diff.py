@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: Apache-2.0
-"""check-secret-tasks-no-diff.py: a copy or template task that writes or reads a
-secret never prints its content in diff mode.
+"""check-secret-tasks-no-diff.py: a task that writes, edits or reads a secret
+never prints its content in diff mode.
 
-`ansible-playbook --diff` prints the before and after of every copy and template
-task that changes a file. For a file that holds a private key, a token, a
+`ansible-playbook --diff` prints the before and after of every copy, template,
+lineinfile, blockinfile and replace task that changes a file; a line editor prints
+the whole file, not only the line it sets. For a file that holds a private key, a token, a
 password or an .env file, that is the secret itself. Ansible's `diff: false` on
 the task keeps the change reported and the content out of the output.
 
 This check walks every task file, handler file and playbook under ops/ansible
-and refuses a copy or template task whose src, dest or inline content looks
-secret-bearing without `diff: false`. The rule is deliberately broad: on a task
+and refuses such a task whose src, dest, path or inline content looks
+secret-bearing without `diff: false`. A path named by a variable counts by the
+variable's name (`{{ app_env_file }}`). The rule is deliberately broad: on a task
 that turns out not to hold a secret, `diff: false` costs nothing but the diff.
 
 usage: check-secret-tasks-no-diff.py [--repo DIR] [--list] [--self-test]
@@ -26,14 +28,16 @@ try:
 except ImportError:
     sys.exit("check-secret-tasks-no-diff: needs PyYAML")
 
-MODULES = {"copy", "template", "ansible.builtin.copy", "ansible.builtin.template",
-           "ansible.legacy.copy", "ansible.legacy.template"}
+# Every module that prints a file's content in diff mode: copy and template print
+# the new file, the line editors print the whole file before and after.
+MODULES = {f"{ns}{m}" for ns in ("", "ansible.builtin.", "ansible.legacy.")
+           for m in ("copy", "template", "lineinfile", "blockinfile", "replace")}
 
 # A path or name that holds a secret. Certificates, CA bundles and public keys
 # are not secrets and are excluded below.
 SECRET = re.compile(
     r"(\.key\b|[_.-]key(s)?\b|_key_|private|secret|token|passw|credential|"
-    r"\.env\b|\.env\.j2\b|/env\b|\.env\.|htpasswd|keys\.txt|age[_-]?identity|psk\b|\.age\b)",
+    r"\.env\b|\.env\.j2\b|/env\b|\.env\.|env_file\b|htpasswd|keys\.txt|age[_-]?identity|psk\b|\.age\b)",
     re.IGNORECASE,
 )
 PUBLIC = re.compile(r"(\.crt\b|cert\.pem|-cert\b|_cert\b|ca\.pem|ca-bundle|\.pub\b|public|known_hosts|pubkey|authorized_keys)",
@@ -140,6 +144,8 @@ def self_test():
     inline = "{{ lookup('env', '" + "SELFTEST" + "_PG_PASS') }}"
     case({"name": "i", "ansible.builtin.copy": {"dest": "/opt/a/x", "content": inline}}, True, "inline secret")
     case({"name": "p", "ansible.builtin.copy": {"src": "a", "dest": "/etc/ssh/id.pub"}}, False, "a public key")
+    case({"name": "l", "ansible.builtin.lineinfile": {"path": "/opt/a/.env", "line": "A=b"}}, True, "a line edit of an env file")
+    case({"name": "v", "ansible.builtin.lineinfile": {"path": "{{ a_env_file }}", "line": "A=b"}}, True, "an env file named by a variable")
     print("self-test ok" if ok else "self-test FAILED")
     return 0 if ok else 1
 
@@ -163,7 +169,7 @@ def main():
         print(f"check-secret-tasks-no-diff: {len(found)} task(s)")
         return 0
     if found:
-        print(f"check-secret-tasks-no-diff: {len(found)} copy/template task(s) touch a secret without diff: false. "
+        print(f"check-secret-tasks-no-diff: {len(found)} task(s) touch a secret without diff: false. "
               "Add 'diff: false' to each, so --diff never prints the content.")
         return 1
     print("check-secret-tasks-no-diff: ok")

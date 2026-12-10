@@ -19,7 +19,7 @@ Where the posture comes from, first match wins:
 
 Stores:
   1password  references (op://) in the environment, resolved by `op run`   (goat's posture)
-  openbao    references (bao://), resolved by ops/secrets/openbao/run      (ADR 1203)
+  openbao    references (bao://), resolved by ops/secrets/openbao/run      (ADR 1212)
   vaultwarden references (bw://), resolved by ops/secrets/vaultwarden/run  (ADR 1212)
   custom     references, resolved by $GOAT_SECRET_RUN
   sops       values in a sops-encrypted dotenv file, decrypted per command
@@ -671,7 +671,8 @@ def _rotation_leftover_rows(repo: str, s: str) -> list:
             if not f.endswith((".envrc", ".refs")):
                 continue
             try:
-                text = open(os.path.join(envrc, f), encoding="utf-8").read()
+                with open(os.path.join(envrc, f), encoding="utf-8") as fh:
+                    text = fh.read()
             except OSError:
                 continue
             for m in re.finditer(r"^\s*(?:export\s+)?([A-Z0-9_]+)=", text, re.M):
@@ -731,13 +732,13 @@ def _op_rows() -> list:
 
 
 def _bao_rows(repo: str) -> list:
-    # The store's contract (ADR 1203): references bao://<mount>/<path>/<field> (mount
+    # The store's contract (ADR 1212): references bao://<mount>/<path>/<field> (mount
     # 'goat'); BAO_ADDR is the store's certificate-only public edge (or an admin tunnel to its private address); BAO_CACERT is
     # the instance's CA certificate; the token comes from `bao login -method=oidc`
     # (~/.vault-token) or BAO_TOKEN; machines use AppRole.
     rows = []
     if not os.path.isfile(os.path.join(repo, "ops/secrets/openbao/run")):
-        rows.append((False, "secrets:openbao", "the openbao store's injector (ops/secrets/openbao/run) is not on this checkout yet (ADR 1203)", "use another store until it lands"))
+        rows.append((False, "secrets:openbao", "the openbao store's injector (ops/secrets/openbao/run) is not on this checkout yet (ADR 1212)", "use another store until it lands"))
     addr = os.environ.get("BAO_ADDR", "")
     if not addr:
         rows.append((False, "secrets:openbao-addr", "BAO_ADDR is not set", "export BAO_ADDR=https://store.team.<zone>:8443 (a card or YubiKey certificate completes the handshake) or an admin tunnel to the private address"))
@@ -831,7 +832,7 @@ def _bw_status_row(repo: str) -> tuple:
 
 EXTERNAL = re.compile(
     r"(CLOUDFLARE|(^|_)AWS(_|$)|_SES(_|$)|SMTP|GITHUB|GHCR|(^|_)PAT$|NETBIRD.*(TOKEN|PAT)|SERVICE_USER|"
-    r"(^|_)API_TOKEN$|ROUTE53|DIGITALOCEAN|HCLOUD|SLACK|PAGERDUTY|TWILIO)"
+    r"(^|_)API_TOKEN$|ROUTE53|(^|_)AZURE(_|$)|DIGITALOCEAN|HCLOUD|SLACK|PAGERDUTY|TWILIO)"
 )
 
 
@@ -888,6 +889,38 @@ def generated_value(name: str) -> str:
     return _secrets.token_urlsafe(32)
 
 
+# Values standup's phase 1 needs that no generator can make: the operator supplies
+# them (also listed, with their source, in .envrc.example). The operator's own SSH
+# public key, when there is one, is a sound first value for the administrators' keys.
+OPERATOR_VALUES = {
+    "OWNER_EMAIL": "the goatnet's first administrator's email address (or declare deploy.owner "
+                   "in ops/goatbuilder/goatbuilder.yaml)",
+    "PLATFORM_ADMIN_SSH_PUBKEYS": "the SSH public key of each person who will SSH into the hosts",
+}
+
+
+# The key types an OpenSSH public key line starts with.
+SSH_PUBKEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9-]+|sk-ssh-ed25519@openssh\.com|"
+                        r"sk-ecdsa-sha2-[a-z0-9-]+@openssh\.com) [A-Za-z0-9+/=]+( |$)")
+
+
+def own_ssh_pubkey():
+    """(value, path, problem): the operator's own SSH public key line and its file, when exactly
+    one of ~/.ssh/id_ed25519.pub, id_ecdsa.pub, id_rsa.pub exists and holds a public key line.
+    Otherwise the value is "" and problem says why: none of them, several (the operator
+    chooses), or a file whose first line is not an SSH public key (nothing from it is written)."""
+    found = [f for f in (os.path.expanduser(f"~/.ssh/{k}.pub") for k in ("id_ed25519", "id_ecdsa", "id_rsa"))
+             if os.path.isfile(f)]
+    if not found:
+        return "", None, None
+    if len(found) > 1:
+        return "", None, f"several SSH public keys ({', '.join(found)}): set the one (or ones) for the hosts"
+    line = next((l.strip() for l in _read(found[0]).splitlines() if l.strip()), "")
+    if "PRIVATE KEY" in line or not SSH_PUBKEY.match(line):
+        return "", None, f"{found[0]} is not an SSH public key (its first line is no key type and key): nothing taken from it"
+    return line, found[0], None
+
+
 def init(goatnet: str, path: str, force: bool, repo: str = REPO, if_env_file: bool = False) -> int:
     """Write (or extend) a 0600 env file with a strong random value for every variable the
     goatnet's plays template. Values already in the file are kept — a re-run never rotates.
@@ -924,8 +957,31 @@ def init(goatnet: str, path: str, force: bool, repo: str = REPO, if_env_file: bo
         else:
             generated.append(env)
             lines.append(f"{env}={generated_value(env)}")
+    # A goatlite's phase 1 (if_env_file) has both already: lite.admin is its owner and
+    # goatlite-render.py stores the administrator's key (admin_ssh_pubkey).
+    # A grown goatnet declares its owner as deploy.owner, which standup reads; no line.
+    # A value init does not have is written commented out: an empty assignment would
+    # replace the value the operator exports when the run loads this file.
+    owner_declared = bool(_flat_block(os.environ.get("GOAT_BUILDER_CONFIG")
+                                      or os.path.join(repo, "ops/goatbuilder/goatbuilder.yaml"),
+                                      "deploy:").get("owner"))
+    operator, from_key, key_problem = [], None, None
+    for env, why in ({} if if_env_file else OPERATOR_VALUES).items():
+        if env in names or (env == "OWNER_EMAIL" and owner_declared and not existing.get(env)):
+            continue
+        if existing.get(env):
+            kept.append(env)
+            lines.append(f"{env}={existing[env]}")
+            continue
+        value = ""
+        if env == "PLATFORM_ADMIN_SSH_PUBKEYS":
+            value, from_key, key_problem = own_ssh_pubkey()
+        lines.append(f"# OPERATOR: {why}")
+        lines.append(f"{env}={value}" if value else f"# {env}=")
+        if not value:
+            operator.append(env)
     for env, value in sorted(existing.items()):  # keep anything the operator added by hand
-        if env not in names:
+        if env not in names and (if_env_file or env not in OPERATOR_VALUES):
             lines.append(f"{env}={value}")
     body = "\n".join(lines) + "\n"
     # A re-run that would write the same file writes nothing: only its mode is set.
@@ -948,9 +1004,16 @@ def init(goatnet: str, path: str, force: bool, repo: str = REPO, if_env_file: bo
         raise PostureError(f"GB-453: the env-file values file cannot be written by this user ({err.strerror}): "
                            "make its directory writable, then re-run") from err
     print(f"secrets init: {rel} (mode 0600, gitignored) for {goatnet}: "
-          f"{len(generated)} generated, {len(kept)} kept, {len(external)} need an outside value")
+          f"{len(generated)} generated, {len(kept)} kept, {len(external)} need an outside value, "
+          f"{len(operator)} need your value")
     for env in external:
         print(f"  EXTERNAL  {env}  (issued by an outside service; see docs/design/pluggable-dependencies.md §Quickstart)")
+    if from_key:
+        print(f"  OPERATOR  PLATFORM_ADMIN_SSH_PUBKEYS  written from {from_key}; each other administrator's key "
+              f"joins it, one per line, in a store that holds a multi-line value ({rel} holds one line per value)")
+    for env in operator:
+        why = f"{key_problem}; " if env == "PLATFORM_ADMIN_SSH_PUBKEYS" and key_problem else ""
+        print(f"  OPERATOR  {env}  ({why}{OPERATOR_VALUES[env]}): set it in {rel}")
     if not if_env_file:
         # A goatlite's phase 1 runs this only when env-file is already the store
         # in force, so it has nothing to declare (and no goatbuilder.yaml).
@@ -1162,8 +1225,10 @@ def main(argv: list) -> int:
             if not rest:
                 print("usage: posture.py exec -- CMD...", file=sys.stderr)
                 return 2
+            # An empty value in the file never replaces one the environment sets
+            # (goatbuilder 0.14.0's secrets init wrote `OWNER_EMAIL=`).
             env = dict(os.environ)
-            env.update(values())
+            env.update({k: v for k, v in values().items() if v or not env.get(k)})
             env["GOAT_SECRETS_RESOLVED"] = "1"
             os.execvpe(rest[0], rest, env)
         elif cmd == "init":

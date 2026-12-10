@@ -1,0 +1,60 @@
+name: hadolint
+
+# Lints the repository's Dockerfiles with hadolint, which checks the Dockerfile
+# rules (root user, unpinned packages, ADD of a remote URL, and the like) and
+# reads each RUN line through ShellCheck. A finding of severity error fails the
+# job; warnings and lower are printed and do not. main has no error-level
+# finding: measured with hadolint 2.16.1 over all 41 tracked Dockerfiles, 80
+# findings, none at error.
+#
+# The first leg lints every file named Dockerfile, at any depth. The other legs
+# name the three files with a suffix; a new suffixed Dockerfile gets its leg here.
+#
+# OpenSSF Scorecard's SAST check reads this workflow: hadolint-action in a
+# workflow scores SAST 10. CodeQL runs on every pull request regardless
+# (codeql.yml); docs/design/openssf-scorecard.md records why Scorecard counts
+# only part of those runs.
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '**/Dockerfile'
+      - '**/Dockerfile.*'
+      - '.github/workflows/hadolint.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: hadolint (${{ matrix.dockerfile }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - dockerfile: Dockerfile
+            recursive: 'true'
+          - dockerfile: ops/consistency/Dockerfile.console
+            recursive: 'false'
+          - dockerfile: ops/e2e/host/Dockerfile.debian
+            recursive: 'false'
+          - dockerfile: ops/zenoh/pqc-image/Dockerfile.fips
+            recursive: 'false'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: hadolint/hadolint-action@06be81baf89a55ffd0e24b8f04a4185738dd3387 # v3.5.0
+        with:
+          dockerfile: ${{ matrix.dockerfile }}
+          recursive: ${{ matrix.recursive }}
+          failure-threshold: error
+          no-color: 'true'

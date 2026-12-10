@@ -36,7 +36,12 @@ if [ "$HOSTS" = 1 ]; then
   need "Docker daemon reachable" "docker info" "start the Docker daemon"
   need "binary openssl (the registry's TLS certificate)" "command -v openssl" "apt-get install openssl"
   need "passwordless sudo (/etc/hosts, /etc/docker/certs.d)" "sudo -n true" "run where sudo needs no password (the CI runner)"
-  need "port 443 free for the hermetic registry" "! (exec 3<>/dev/tcp/127.0.0.1/443) 2>/dev/null" "free port 443"
+  # The registry is published on every address (docker run -p 443:443), so a listener
+  # on any address, IPv6 included, stops it; port-free.sh names the listener.
+  need "binary ss (iproute2, reads which address holds port 443)" "command -v ss" "apt-get install iproute2"
+  held="$(bash "$(dirname "$0")/port-free.sh" 443 2>&1 | sed -n '2,$p' | sed 's/^ *//' | paste -sd ';' - || true)"
+  need "port 443 free for the hermetic registry, at every address" "bash '$(dirname "$0")/port-free.sh' 443" \
+    "free port 443; listening now: ${held:-see: bash ops/e2e/port-free.sh 443}"
 fi
 if [ "$missing" -gt 0 ]; then
   echo "prereqs: $missing missing — the hermetic tier would fail on it; install the above first"

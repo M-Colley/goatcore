@@ -1,0 +1,77 @@
+---
+# internet-site.example.yml: what an internet site sets in group_vars/<site>_hosts/vars.yml,
+# where peers enrol from anywhere through the site's relays under a public DNS zone.
+#
+# Start from the LAN example, zagros_hosts/vars.yml, then:
+#   - set every key below to your own zone, relays and site name;
+#   - remove the LAN keys an internet site does not declare: lan_dns_zone,
+#     lan_dns_resolver_ip, lan_dns_resolver_port, lan_bind_ip,
+#     lan_coredns_host_zone_route_enabled and stun_host.
+#
+# The values are the ones ops/scripts/goatlite-render.py writes for a goatlite with a
+# `lite.internet:` block (docs/design/goatlite.md §6), and its internet check
+# (`goatlite-render.py --site <name> --verify`) holds a rendered file to them. The
+# relays, the public zone and the order of the run are in
+# docs/operations/goatnet-standup.md §"Relay tier". Example names only: the goatnet
+# zagros, the public zone zagros.example.org, two relays a and b.
+
+# -- Profile and certificates --------------------------------------------------
+# dashboard_cert_delivery_mode: acme is what makes both drivers pick the internet
+# profile (phases 5-relay, 7 and 8 run).
+has_acme: true
+dashboard_cert_delivery_mode: acme
+mgmt_dynamic_cert_mode: acme
+# Let's Encrypt's account contact (traefik-acme.yml).
+acme_email: admin@example.org
+# The Cloudflare token for the public zone (Zone:Read + DNS:Edit), as an env lookup
+# under the secrets posture; phase 7 reads the same variable. Never a literal value.
+cloudflare_api_token: "{{ lookup('env', 'CLOUDFLARE_API_TOKEN_ZAGROS') }}"
+# The aws-vault profile of the account the relays run in: the plays that read a
+# relay's Secrets Manager entry run their aws calls under it (aws_cmd,
+# group_vars/all.yml) when the run is not already inside aws-vault.
+aws_profile: zagros
+
+# -- Public zone -------------------------------------------------------------------
+# The enrolment apex. On a site carrying Ory, traefik-acme.yml requires
+# site_dns_zone and public_mgmt_fqdn to be equal.
+site_dns_zone: netbird.zagros.example.org
+public_mgmt_fqdn: netbird.zagros.example.org
+site_enrollment_dns: netbird.zagros.example.org
+mesh_enrollment_url: "https://{{ site_enrollment_dns }}:443"
+# No LAN zone: the site's names are served on the mesh by mesh CoreDNS (phase 12).
+lan_coredns_enabled: false
+mesh_coredns_port: 5353
+
+# -- Relays ----------------------------------------------------------------------
+# One entry per relay in terraform-<site>/, named as terraform/modules/goat-relay
+# names it: goat-relay-<relay>.<zone>. TLS relays (rels://) on the relay data port.
+relay_addresses:
+  - "rels://goat-relay-a.zagros.example.org:33073"
+  - "rels://goat-relay-b.zagros.example.org:33073"
+# coturn on every relay answers STUN.
+stun_hosts:
+  - goat-relay-a.zagros.example.org
+  - goat-relay-b.zagros.example.org
+# relay_secret and relay_credentials_ttl stay as in the LAN example: relay_secret is
+# the lookup of <SITE>_RELAY_SECRET, which phase 3 generates.
+
+# -- Routes ------------------------------------------------------------------------
+# The portal and the per-service routers take certificates from the le resolver and
+# answer only on the mesh.
+portal_traefik_cert_resolver: le
+portal_traefik_mesh_only_middleware: mesh-only-allowlist@file
+goat_docs_traefik_cert_resolver: le
+goat_docs_traefik_mesh_only_middleware: mesh-only-allowlist@file
+goat_get_traefik_cert_resolver: le
+goat_get_traefik_mesh_only_middleware: mesh-only-allowlist@file
+# The router listens on the host's mesh address; set mesh_ip_a once phase 8 has
+# enrolled the host (`netbird status` shows it).
+zenoh_listen_host_override: "{{ mesh_ip_a }}"
+
+# -- OIDC clients phase 10 registers --------------------------------------------------
+# Each is an env lookup under the secrets posture.
+dashboard_oauth2_proxy_enabled: false
+dashboard_oauth2_proxy_client_secret: "{{ lookup('env', 'ZAGROS_DASHBOARD_OAUTH2_PROXY_CLIENT_SECRET') }}"
+dashboard_oauth2_proxy_cookie_secret: "{{ lookup('env', 'ZAGROS_DASHBOARD_OAUTH2_PROXY_COOKIE_SECRET') }}"
+id_admin_console_oauth2_proxy_client_secret: "{{ lookup('env', 'ZAGROS_ID_ADMIN_CONSOLE_OAUTH2_PROXY_CLIENT_SECRET') }}"
+isitup_oidc_client_secret: "{{ lookup('env', 'ZAGROS_ISITUP_OIDC_CLIENT_SECRET') }}"

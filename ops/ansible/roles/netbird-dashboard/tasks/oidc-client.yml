@@ -17,6 +17,14 @@
 # read the joining site's client. A write registers dashboard_oidc_client_create
 # or dashboard_oidc_client_update.
 
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "dashboard | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: netbird-dashboard oidc-client
+
 - name: "dashboard | check whether OIDC client already exists in Hydra"
   ansible.builtin.uri:
     url: "{{ netbird_dashboard_hydra_admin_url }}/admin/clients/{{ netbird_dashboard_oidc_client_id }}"

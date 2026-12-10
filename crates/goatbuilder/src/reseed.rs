@@ -35,9 +35,9 @@ use anyhow::Result;
 
 use crate::config;
 use crate::joinnode::Options;
-use crate::targets;
 use crate::runner::Cmd;
 use crate::standup::{sh_quote, sh_word};
+use crate::targets;
 use crate::{Check, Report, EXIT_OK, EXIT_REFUSED};
 
 pub const STEPS: [(&str, &str); 8] = [
@@ -211,19 +211,55 @@ fn reach(repo: &Path, o: &Options, peers: &[String], flag: &str) -> Result<Reach
 /// makes the same checks).
 fn member(repo: &Path, o: &Options, flag: &str, lacks: &str) -> Result<()> {
     let targets = targets::load(repo)?;
-    if targets.get(o.class).is_some_and(|t| t.converges_as() != "core") {
+    if targets
+        .get(o.class)
+        .is_some_and(|t| t.converges_as() != "core")
+    {
         return Err(goat_errors::coded("GB-247", format!("{flag} is for a node that replicates (class core or phone); a {} node is not a Spock member and {lacks}", o.class)).into());
     }
     let cfg = config::load(&repo.join("ops/goatbuilder/goatbuilder.yaml"))?;
     let Some(env) = cfg.environments.iter().find(|e| e.name == o.env) else {
-        return Err(goat_errors::coded("GB-241", format!("unknown environment \"{}\"; declared: {:?}", o.env, cfg.environments.iter().map(|e| e.name.as_str()).collect::<Vec<_>>())).into());
+        return Err(goat_errors::coded(
+            "GB-241",
+            format!(
+                "unknown environment \"{}\"; declared: {:?}",
+                o.env,
+                cfg.environments
+                    .iter()
+                    .map(|e| e.name.as_str())
+                    .collect::<Vec<_>>()
+            ),
+        )
+        .into());
     };
     if !env.sites.is_empty() {
         let Some(site) = env.sites.iter().find(|s| s.name == o.site) else {
-            return Err(goat_errors::coded("GB-247", format!("site '{}' is not declared for environment '{}' (declared: {})", o.site, o.env, env.sites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "))).into());
+            return Err(goat_errors::coded(
+                "GB-247",
+                format!(
+                    "site '{}' is not declared for environment '{}' (declared: {})",
+                    o.site,
+                    o.env,
+                    env.sites
+                        .iter()
+                        .map(|s| s.name.as_str())
+                        .collect::<Vec<_>>()
+                        .join(", ")
+                ),
+            )
+            .into());
         };
         if !site.classes.is_empty() && !site.classes.contains_key(o.class) {
-            return Err(goat_errors::coded("GB-247", format!("class '{}' is not declared at site '{}' (declared: {})", o.class, o.site, site.classes.keys().cloned().collect::<Vec<_>>().join(", "))).into());
+            return Err(goat_errors::coded(
+                "GB-247",
+                format!(
+                    "class '{}' is not declared at site '{}' (declared: {})",
+                    o.class,
+                    o.site,
+                    site.classes.keys().cloned().collect::<Vec<_>>().join(", ")
+                ),
+            )
+            .into());
         }
     }
     let t = targets.require(o.class)?;

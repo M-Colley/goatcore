@@ -1,0 +1,15 @@
+code: GB-583
+tool: ansible
+title: the site bundle mirrors an apt source this checkout does not declare, or with another key
+what: "A run with --bundle (standup-bundle-sources.yml) lists each apt source other than the Ubuntu archive that the bundle mirrors (apt/sources/<name>/, such as Docker's) as a package source on the host, and apt installs that source's packages as root once their indexes check against the source's key. It lists a source only when this checkout's ops/scripts/bundle-packages.py --sources declares it for the target group (ops/goatbuilder/apt-sources.yaml, for a package list the site installs) and the bundle's key.asc or key.gpg for it has the sha256 the role pins, hashed on the machine that runs the playbook. A source is not declared, holds no key, or its key has other bytes, so the run stopped before the host was changed."
+causes:
+  - "the bundle was edited after goatbuilder bundle wrote it, or it was not written by goatbuilder bundle"
+  - "the bundle was built from another goatcore commit, whose roles pin another key or install from another source"
+  - "the bundle was built for a site that installs a package this site does not, such as tailscale where breakglass_tailscale_installed is set"
+fixes:
+  - "build the bundle again from this checkout for this site: goatbuilder bundle <env> --site <site> --ubuntu <release> --out <dir>"
+  - "if the bundle came from someone else, ask how it was built before using it: nothing in it is trusted because it holds it"
+read: docs/design/site-bundle.md
+exit: 2
+matches:
+  - "GB-583: "

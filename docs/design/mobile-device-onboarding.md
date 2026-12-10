@@ -10,7 +10,7 @@ A phone or tablet joins a goatnet with the NetBird app from the App Store or Pla
 
 ## 1. What is true today
 
-**The client is the stock NetBird app, and it works against the fork.** The fork is seven patches under `ops/netbird/patches/`. The only wire-protocol delta is one additive protobuf field on `RelayConfig` (`peer-id-bound-relay-tokens.patch`), which a stock client ignores, and the relay dual-accepts both token forms by default (`docs/design/relay-architecture.md:69`). Setup-key enrolment needs no NetBird user and no OIDC (`docs/design/netbird-feature-usage.md:47`). The management name of each goatnet is public through the relays with a publicly trusted certificate (`docs/design/relay-ingress-dispatch.md:147-152`), which matters because a store app cannot be handed a private trust anchor.
+**The client is the stock NetBird app, and it works against the fork.** The fork is three management patches under `ops/netbird/patches/`, none of which changes the wire protocol; the relay dual-accepts both token forms by default (`docs/design/relay-architecture.md:69`). Setup-key enrolment needs no NetBird user and no OIDC (`docs/design/netbird-feature-usage.md:47`). The management name of each goatnet is public through the relays with a publicly trusted certificate (`docs/design/relay-ingress-dispatch.md:147-152`), which matters because a store app cannot be handed a private trust anchor.
 
 **The live welcome guide has no phone section.** `ops/goat-id-console/internal/welcome/welcome.go:690-724` emits install and enrol lines for macOS, Linux and Windows only. The only written phone procedure in the repo is `ops/ansible/templates/operator-onboard/bundle.md.j2:40-50`, which belongs to the enroll leg that has been fail-closed since July 2026 (`ops/ansible/operator-onboard.yml:460`). The guide the person actually receives cannot tell them how to put a phone on.
 
@@ -33,7 +33,7 @@ The onboarding runner mints two setup keys per person instead of one:
 | key | groups | reuse | peer name | who uses it |
 |---|---|---|---|---|
 | device key (exists today) | the manifest's `netbird.auto_groups` | `netbird.usage_limit`, default 5 | `peer-<handle>[-<org>]-<site>-<date>-<hostname>` | laptops and workstations, command-line client |
-| handset key (new) | `<GOATNET>-OBSERVER` only | `netbird.handset_limit`, default 1, clamped 0–5 | same prefix, the app appends the device name | phones and tablets, NetBird app |
+| handset key (new) | `<GOATNET>-OBSERVER` only | `netbird.handset_limit`, clamped 0–5; absent is 0 (no handset key) in the goat CLI, and the console intake form fills in 0 | same prefix, the app appends the device name | phones and tablets, NetBird app |
 
 The manifest carries the new field beside the existing one:
 

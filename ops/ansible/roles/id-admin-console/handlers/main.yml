@@ -1,10 +1,14 @@
 ---
+# When the console uses its SVID (id_admin_console_svid_enabled), its
+# spiffe-helper is recreated with it: a
+# changed id-admin-console-spiffe-helper.conf notifies this handler, and the
+# helper is otherwise never created (tasks/main.yml waits for its SVID first).
 - name: reload id-admin-console compose
   ansible.builtin.command:
     cmd: >-
       docker compose
       -f /opt/mgmt-host/docker-compose.yml
       -f {{ id_admin_console_compose_file }}
-      up -d --force-recreate goat-id-console
+      up -d --force-recreate{{ ' goat-id-console-spiffe-helper' if (id_admin_console_svid_enabled | bool) else '' }} goat-id-console
     chdir: /opt/mgmt-host
   changed_when: true

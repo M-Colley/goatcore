@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+# A stand-in for the one docker call roles/ory/files/ory-site-is-hub.sh makes,
+# `docker exec -u postgres postgres-a psql -d kratos ... -tAqc <sql>`, for tests
+# that run a Hydra client role or a hub-only tool on localhost. Put its
+# directory first on PATH. HUB_RECORD picks the site it answers as:
+#   hub (default)  Spock node zagros_a_kratos, goat_hub_site zagros_a
+#   other          the same node, goat_hub_site zagros_b
+#   nohub          a Spock node, goat_hub_site empty
+#   one-site       no Spock in the database
+#   down           docker cannot reach the container
+# HUB_RECORD_LOG, when set, gets one line per call: the container asked for.
+[[ -z "${HUB_RECORD_LOG:-}" ]] || printf '%s\n' "$4" >> "$HUB_RECORD_LOG"
+mode="${HUB_RECORD:-hub}"
+if [[ "$mode" == down ]]; then echo "Error response from daemon: No such container: $4" >&2; exit 1; fi
+sql="${!#}"
+case "$sql" in
+  *"to_regclass('spock.local_node') IS NULL"*) [[ "$mode" == one-site ]] && echo t || echo f ;;
+  *"count(*) FROM spock.local_node"*) echo 1 ;;
+  *"to_regprocedure("*) echo t ;;
+  *"goat_node_is_site("*) [[ "$mode" == hub ]] && echo t || echo f ;;
+  *"coalesce(public.goat_local_node(), '')"*) echo zagros_a_kratos ;;
+  *"coalesce(public.goat_hub_name(), '')"*)
+    case "$mode" in hub) echo zagros_a ;; other) echo zagros_b ;; *) echo "" ;; esac ;;
+  *) echo "hub-record stand-in: unexpected docker call: $*" >&2; exit 1 ;;
+esac

@@ -72,3 +72,12 @@ oci_sync_cron_user: root
 # section 4): the role's package task installs from it, and nothing else.
 oci_substrate_t2_sync_packages:
   - cron
+
+# crane, the one binary the sync script runs (github.com/google/go-containerregistry).
+# Bumping the version: update the version and the digest of each architecture's
+# archive (the release's checksums.txt); the download fails on any other bytes.
+oci_t2_crane_version: "0.20.2"
+oci_t2_crane_sha256:
+  x86_64: "c14340087103ba9dadf61d45acd20675490fd0ccbd56ac7901fc1b502137f44b"
+  arm64: "aff0db48825124c9331ea310057214bd4e92c01aa2e414d539e9659841d9422a"
+oci_t2_crane_download_dir: /var/cache/oci-goat

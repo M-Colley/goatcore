@@ -36,10 +36,7 @@ pub enum Consequence {
     /// A Zenoh PUT was accepted by the local Zenoh stack. From `goat
     /// pub`. Doesn't say anything about subscriber delivery — that's
     /// `SubscriberDelivery`, which requires liveliness observation.
-    ZenohPutConfirmed {
-        key: String,
-        bytes: usize,
-    },
+    ZenohPutConfirmed { key: String, bytes: usize },
     /// A stethoscope diagnostic check observed post-mutation. The
     /// verdict reflects whether the substrate has caught up with the
     /// mutation (e.g., the registration check sees the new topic).
@@ -226,10 +223,7 @@ pub async fn observe_stethoscope_check(
         target_key,
         url_encode(target_value),
     );
-    let client = reqwest::Client::builder()
-        .timeout(deadline)
-        .build()
-        .ok()?;
+    let client = reqwest::Client::builder().timeout(deadline).build().ok()?;
     let resp = client
         .get(&url)
         .header("Accept", "text/event-stream")
@@ -285,7 +279,11 @@ fn scan_blocks_for_outcome(buf: &mut String, interesting_check: &str) -> BlockSc
     while let Some(end) = buf.find("\n\n") {
         let block: String = buf.drain(..=end + 1).collect();
         match parse_sse_block(&block) {
-            ParsedBlock::Outcome { check_id, verdict, summary } => {
+            ParsedBlock::Outcome {
+                check_id,
+                verdict,
+                summary,
+            } => {
                 if check_id == interesting_check {
                     return BlockScanOutcome::Match(Consequence::StethoscopeVerdict {
                         check_id,
@@ -387,7 +385,11 @@ pub fn derive_stethoscope_from_portal(portal_endpoint: &str) -> Option<String> {
         return None;
     }
     let host_rest = &host_and_path["portal.".len()..];
-    Some(format!("{scheme}://stethoscope.{host_rest}{path}").trim_end_matches('/').to_string())
+    Some(
+        format!("{scheme}://stethoscope.{host_rest}{path}")
+            .trim_end_matches('/')
+            .to_string(),
+    )
 }
 
 /// Derive a microscope endpoint from a portal endpoint by the same
@@ -407,7 +409,11 @@ pub fn derive_microscope_from_portal(portal_endpoint: &str) -> Option<String> {
         return None;
     }
     let host_rest = &host_and_path["portal.".len()..];
-    Some(format!("{scheme}://microscope.{host_rest}{path}").trim_end_matches('/').to_string())
+    Some(
+        format!("{scheme}://microscope.{host_rest}{path}")
+            .trim_end_matches('/')
+            .to_string(),
+    )
 }
 
 #[cfg(test)]
@@ -552,7 +558,11 @@ mod tests {
         buf.push_str("event: outcome\ndata: {\"check_id\":\"registration\",\"verdict\":\"fail\",\"summary\":\"missing\"}\n\n");
         let r = scan_blocks_for_outcome(&mut buf, "registration");
         match r {
-            BlockScanOutcome::Match(Consequence::StethoscopeVerdict { check_id, verdict, summary }) => {
+            BlockScanOutcome::Match(Consequence::StethoscopeVerdict {
+                check_id,
+                verdict,
+                summary,
+            }) => {
                 assert_eq!(check_id, "registration");
                 assert_eq!(verdict, "fail");
                 assert_eq!(summary, "missing");
@@ -648,7 +658,11 @@ mod cascade_integration {
         .await;
 
         match got {
-            Some(Consequence::StethoscopeVerdict { check_id, verdict, summary }) => {
+            Some(Consequence::StethoscopeVerdict {
+                check_id,
+                verdict,
+                summary,
+            }) => {
                 assert_eq!(check_id, "registration");
                 assert_eq!(verdict, "pass");
                 assert_eq!(summary, "Topic registered.");
@@ -676,7 +690,10 @@ mod cascade_integration {
             MATCH_DEADLINE,
         )
         .await;
-        assert!(got.is_none(), "non-matching stream must yield None, got {got:?}");
+        assert!(
+            got.is_none(),
+            "non-matching stream must yield None, got {got:?}"
+        );
     }
 
     #[tokio::test]
@@ -725,7 +742,10 @@ mod cascade_integration {
             Duration::from_millis(500),
         )
         .await;
-        assert!(got.is_none(), "unreachable endpoint must yield None, got {got:?}");
+        assert!(
+            got.is_none(),
+            "unreachable endpoint must yield None, got {got:?}"
+        );
     }
 
     #[tokio::test]

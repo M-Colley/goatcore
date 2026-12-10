@@ -140,7 +140,7 @@ else
   cleanup_real() { docker rm -fv "$C" >/dev/null 2>&1 || true; }
   # A loopback client takes a port the kernel picks, and closes first: its
   # source port is then in TIME-WAIT for 60 s, with nothing listening on it.
-  P="$(python3 - <<'EOF'
+  P="$(python3 -I - <<'EOF'
 import socket, time
 srv = socket.socket(); srv.bind(("127.0.0.1", 0)); srv.listen(1)
 c = socket.socket(); c.connect(srv.getsockname()); a, _ = srv.accept()

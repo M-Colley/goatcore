@@ -8,6 +8,7 @@
 - [Install & verify](install.md)
 - [Languages](languages.md)
 - [Troubleshooting](troubleshooting.md)
+- [Newcomer questions](faq.md)
 - [Administration](admin.md)
 - [Command reference](reference.md)
 - [Release notes](release-notes.md)

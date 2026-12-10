@@ -48,6 +48,8 @@ func orgStoreError(w http.ResponseWriter, err error) {
 		onboardError(w, http.StatusConflict, "org_conflict", err.Error())
 	case errors.Is(err, orgstore.ErrNotOwnerSite):
 		onboardError(w, http.StatusConflict, codeNotOwner, err.Error())
+	case errors.Is(err, orgstore.ErrCutOff):
+		onboardError(w, http.StatusConflict, "org_merge_cut_off", err.Error())
 	case errors.Is(err, orgstore.ErrCycle):
 		onboardError(w, http.StatusConflict, "org_cycle", err.Error())
 	case errors.Is(err, orgstore.ErrValidation):

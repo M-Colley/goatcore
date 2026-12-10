@@ -1,0 +1,41 @@
+# Programs to the data router, the client end of each link: probe record
+
+Method: tcpdump of every TLS handshake record on both lab hosts while each router restarts (its clients dial again), then a
+table of each handshake: ClientHello groups in order, key shares sent, HelloRetryRequest, group chosen, cipher, version.
+goatcore commit: 4421139309 (lab stood with --preset full --phase-11-stand-in --joiner-site beta)
+Target: design section 8.2, "Programs to the data router; router to router", hops 4 to 6, the client end
+Lab: founder site zagros (mgmt-zagros-01, 10.88.0.2) and joiner site beta (beta-core-1, 10.88.0.3), on relay host slot
+cloud-horse-3; jobs enc-val-program-ends-4 (router restarts) and enc-val-program-ends-cli-probe-1 (goat CLI)
+Router on both sites: zenoh-pqc-fips@sha256:f8c8076245e2938abdb1d5b8485103eab8d19c95d44bed299222efe6f4019f93, the router pin at
+commit 4421139309 (set by #1254; #2871 moved the pin to sha256:0f5265da..., sha-e3e36b4, which this record does not measure).
+Each site names its router container zagros-zenoh-router; below, "zagros router" is the founder's and "beta router" the joiner's.
+Restarted at 05:14:11Z (founder) and 05:15:52Z (joiner), 90 s each for clients to dial again
+goat CLI: goat 0.5.21 (crates/goat-cli), sub then pub --confirm through the founder's router, as root with its context
+Date: 2026-12-09 (UTC)
+
+Every peer of each router before and after its restart (read inside the router's network namespace) is in the tables:
+grant-keyd at each site, the other site's router, and the goat CLI when it ran. A link between the routers is seen inside the
+router's container and again at the host after address translation; each table lists such a link once. Nothing else dialled either router.
+
+## Founder 10.88.0.2 (zagros)
+client               server                       ClientHello groups (order)                           key shares                     HRR  group            cipher                  TLS
+grant-keyd           zagros router:7447           X25519,P-256,P-384                                   X25519, then P-256             yes  P-256            TLS_AES_256_GCM_SHA384  1.3
+zagros router        beta router:7447             X25519MLKEM768,P-256,P-384                           X25519MLKEM768                 no   X25519MLKEM768   TLS_AES_256_GCM_SHA384  1.3
+beta router          zagros router:7447           X25519MLKEM768,P-256,P-384                           X25519MLKEM768                 no   X25519MLKEM768   TLS_AES_256_GCM_SHA384  1.3
+goat CLI (host)      zagros router:7447           SecP256r1MLKEM768,X25519MLKEM768,X25519,P-256,P-384  SecP256r1MLKEM768 and P-256,   yes  X25519MLKEM768   TLS_AES_256_GCM_SHA384  1.3
+                                                                                                       then X25519MLKEM768
+
+## Joiner 10.88.0.3 (beta)
+client               server                       ClientHello groups (order)                           key shares                     HRR  group            cipher                  TLS
+grant-keyd           beta router:7447             X25519,P-256,P-384                                   X25519, then P-256             yes  P-256            TLS_AES_256_GCM_SHA384  1.3
+beta router          zagros router:7447           X25519MLKEM768,P-256,P-384                           X25519MLKEM768                 no   X25519MLKEM768   TLS_AES_256_GCM_SHA384  1.3
+The joiner's capture holds no handshake of the zagros router dialling the beta router; the founder's capture holds it (above).
+
+## Reading
+- grant-keyd to its site's router, both sites: rustls on ring offers X25519, P-256 and P-384 with an X25519 key share; the FIPS
+  router (f8c80762) answers with a HelloRetryRequest and the link ends on P-256. No ML-KEM group. A router with the ADR 1305 step 3 switch
+  on (SecP256r1MLKEM768 only) refuses grant-keyd as built, so the switch waits on grant-keyd's row 10 change.
+- Router to router, both directions: X25519MLKEM768, no HelloRetryRequest.
+- goat CLI to its site's router: offers SecP256r1MLKEM768 first with a key share, so its TLS provider is aws-lc-rs (ring has no
+  ML-KEM). The f8c80762 router does not take SecP256r1MLKEM768 and answers with a HelloRetryRequest; the link ends on
+  X25519MLKEM768. Its CLI connection to the joiner's router was not captured (same binary, same router image).

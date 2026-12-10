@@ -17,8 +17,10 @@ use federate_world::{says, seed_hex, world};
 fn package(party: &str, as_id: &str) -> Vec<u8> {
     use base64::Engine;
     use goat_federation::json::{canonical, parse_document, JVal};
-    let vectors = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/federation/vectors");
-    let bytes = std::fs::read(vectors.join(format!("compose-full/package-{party}.canonical.json"))).unwrap();
+    let vectors =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/federation/vectors");
+    let bytes = std::fs::read(vectors.join(format!("compose-full/package-{party}.canonical.json")))
+        .unwrap();
     let JVal::Obj(mut top) = parse_document(&bytes).unwrap().without_member("signature") else {
         panic!()
     };
@@ -55,10 +57,19 @@ fn public(party: &str) -> String {
 fn run_phase_6(theirs_id: &str) -> (std::process::Output, federate_world::World) {
     let w = world();
     std::fs::write(w.work.join("ours.canonical.json"), package("xaa", "xaa")).unwrap();
-    std::fs::write(w.work.join("theirs.canonical.json"), package("xab", theirs_id)).unwrap();
+    std::fs::write(
+        w.work.join("theirs.canonical.json"),
+        package("xab", theirs_id),
+    )
+    .unwrap();
     std::fs::write(
         w.work.join("keys.txt"),
-        format!("xaa={}\nxab={}\nxac={}\n", public("xaa"), public("xab"), public("xab")),
+        format!(
+            "xaa={}\nxab={}\nxac={}\n",
+            public("xaa"),
+            public("xab"),
+            public("xab")
+        ),
     )
     .unwrap();
     let _ = std::fs::remove_file(w.work.join("agreement.json"));
@@ -75,7 +86,11 @@ fn run_phase_6(theirs_id: &str) -> (std::process::Output, federate_world::World)
 fn phase_6_composes_with_the_declared_partner() {
     let (out, w) = run_phase_6("xab");
     assert!(out.status.success(), "{}", says(&out));
-    assert!(w.work.join("agreement.json").exists(), "no agreement: {}", says(&out));
+    assert!(
+        w.work.join("agreement.json").exists(),
+        "no agreement: {}",
+        says(&out)
+    );
 }
 
 /// Another party's genuine package, its key in a shared keyring, is refused
@@ -86,5 +101,8 @@ fn phase_6_refuses_a_package_of_a_party_other_than_the_declared_partner() {
     let t = says(&out);
     assert!(!out.status.success(), "{t}");
     assert!(t.contains("GB-191") && t.contains("xac"), "{t}");
-    assert!(!w.work.join("agreement.json").exists(), "an agreement was composed: {t}");
+    assert!(
+        !w.work.join("agreement.json").exists(),
+        "an agreement was composed: {t}"
+    );
 }

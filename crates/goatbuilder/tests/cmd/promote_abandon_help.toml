@@ -45,7 +45,7 @@ Options:
                                        problems in the table. Each failure prints in full, as at
                                        every level
       --progress <PROGRESS>            How progress reaches stderr: text for a person, or json, one
-                                       event per line (goatbuilder.progress/v1: run-start,
+                                       event per line (goatbuilder.progress/v1: run-start, graph,
                                        step-start, step-running, step-finish, run-finish) for a
                                        program, with the tools' output in the run's log only.
                                        Results stay on stdout either way [default: text] [possible

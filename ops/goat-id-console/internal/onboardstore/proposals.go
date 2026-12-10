@@ -378,8 +378,10 @@ func (s *Store) ListProposalsFiltered(ctx context.Context, status, email string)
 	query := `SELECT * FROM onboard_proposals WHERE 1=1`
 	var args []any
 	if status != "" {
+		var eff string
+		eff, args = s.effectiveStatus(args)
 		args = append(args, status)
-		query += fmt.Sprintf(` AND status = $%d`, len(args))
+		query += fmt.Sprintf(` AND `+eff+` = $%d`, len(args))
 	}
 	if email != "" {
 		args = append(args, email)
@@ -388,6 +390,9 @@ func (s *Store) ListProposalsFiltered(ctx context.Context, status, email string)
 	query += ` ORDER BY ` + newestFirst
 	err := s.db.SelectContext(ctx, &ps, query, args...)
 	if err != nil {
+		return nil, err
+	}
+	if err := s.applyLocalRows(ctx, ps); err != nil {
 		return nil, err
 	}
 	return ps, nil
@@ -403,7 +408,11 @@ func (s *Store) GetProposal(ctx context.Context, id string) (*Proposal, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &p, nil
+	one := []Proposal{p}
+	if err := s.applyLocalRows(ctx, one); err != nil {
+		return nil, err
+	}
+	return &one[0], nil
 }
 
 // ActiveProposalForEmail returns the newest still-in-flight or already-onboarded
@@ -655,6 +664,9 @@ func (s *Store) ListDepartures(ctx context.Context) ([]Proposal, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list departures: %w", err)
 	}
+	if err := s.applyLocalRows(ctx, ps); err != nil {
+		return nil, err
+	}
 	return ps, nil
 }
 
@@ -702,6 +714,9 @@ func (s *Store) SetOffboardResult(ctx context.Context, id, status, note, operato
 	if status != ProposalOffboarded && status != ProposalOffboardFailed {
 		return fmt.Errorf("set offboard result: %q is not an offboard result", status)
 	}
+	if !s.site.SingleSite() {
+		return s.setOffboardResultHere(ctx, id, status, note, operatorAudit)
+	}
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE onboard_proposals SET status = $1,
 		   note = CASE WHEN $2 <> '' THEN $3 ELSE note END,
@@ -727,21 +742,23 @@ func (s *Store) SetOffboardResult(ctx context.Context, id, status, note, operato
 // own initiative.
 func (s *Store) ClaimOffboard(ctx context.Context, id string) error {
 	// An offboard may be claimed at any site (inventory C11). With a site
-	// configured the claim records which one, so that only it requeues the
-	// claim (RequeueStaleClaims).
-	set, args := "", []any{ProposalOffboarding, time.Now().Unix(), id, ProposalOffboardRequested}
-	if !s.site.SingleSite() {
-		args = append(args, s.site.Site)
-		set = fmt.Sprintf(", claim_site = $%d", len(args))
-	}
-	res, err := s.db.ExecContext(ctx,
-		`UPDATE onboard_proposals SET status = $1, claimed_at = $2`+set+` WHERE id = $3 AND status = $4
+	// configured the claim is this site's own row (local.go, offboard_claims)
+	// and the replicated row is not written.
+	var n int64
+	var err error
+	if s.site.SingleSite() {
+		var res sql.Result
+		res, err = s.db.ExecContext(ctx,
+			`UPDATE onboard_proposals SET status = $1, claimed_at = $2 WHERE id = $3 AND status = $4
          AND NOT EXISTS (SELECT 1 FROM onboard_actions WHERE proposal_id = onboard_proposals.id AND status IN ('claimed', 'delivering'))`,
-		args...)
-	if err != nil {
-		return fmt.Errorf("claim offboard: %w", err)
+			ProposalOffboarding, time.Now().Unix(), id, ProposalOffboardRequested)
+		if err != nil {
+			return fmt.Errorf("claim offboard: %w", err)
+		}
+		n, err = res.RowsAffected()
+	} else {
+		n, err = s.claimOffboardHere(ctx, id)
 	}
-	n, err := res.RowsAffected()
 	if err != nil {
 		return fmt.Errorf("claim offboard: count affected rows: %w", err)
 	}
@@ -815,9 +832,21 @@ func (s *Store) SetProposalResult(ctx context.Context, id, status, setupKey, han
 	if collabActivated {
 		activatedInt = 1
 	}
-	owned, args := s.ownerFilter("owner_site", []any{status, setupKey, setupKey, handsetKey, handsetKey, bundlePath, bundlePath, note, note,
+	// With onboard_proposal_keys the keys go to this site's table in the same
+	// transaction and the row's key columns are left as they are, empty
+	// (proposal_keys.go).
+	rowSetup, rowHandset := setupKey, handsetKey
+	if s.localProposalKeys {
+		rowSetup, rowHandset = "", ""
+	}
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("set proposal result: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	owned, args := s.ownerFilter("owner_site", []any{status, rowSetup, rowSetup, rowHandset, rowHandset, bundlePath, bundlePath, note, note,
 		collabAccount, collabAccount, activatedInt, id})
-	res, err := s.db.ExecContext(ctx,
+	res, err := tx.ExecContext(ctx,
 		`UPDATE onboard_proposals SET status = $1,
 		   setup_key      = CASE WHEN $2 <> '' THEN $3 ELSE setup_key      END,
 		   handset_key    = CASE WHEN $4 <> '' THEN $5 ELSE handset_key    END,
@@ -833,7 +862,16 @@ func (s *Store) SetProposalResult(ctx context.Context, id, status, setupKey, han
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through as "not found".
 	if n == 0 {
+		_ = tx.Rollback()
 		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
+	}
+	if s.localProposalKeys {
+		if err := holdProposalKeys(ctx, tx, id, setupKey, handsetKey); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit proposal result: %w", err)
 	}
 	return nil
 }
@@ -1042,8 +1080,14 @@ func (s *Store) ArchiveProposal(ctx context.Context, id, reason string) (bool, e
 // previously still asks for the old 90-day key, which the mint now
 // refuses, so without it every such restore lands straight in `failed`.
 func (s *Store) RestoreProposal(ctx context.Context, id, actor string) (bool, error) {
+	// With onboard_proposal_keys the setup key this site holds is emptied in
+	// the same statement; a restore that moves no row is rolled back with it.
+	emptyHeld := ""
+	if s.localProposalKeys {
+		emptyHeld = `WITH held AS (UPDATE onboard_proposal_keys SET setup_key = '' WHERE proposal_id = $5) `
+	}
 	return s.reenterApproved(ctx, id, ProposalArchived,
-		`UPDATE onboard_proposals SET status = $1, manifest_json = $2, setup_key = '', bundle_path = '',
+		emptyHeld+`UPDATE onboard_proposals SET status = $1, manifest_json = $2, setup_key = '', bundle_path = '',
 		        restored_by = $3, restored_at = $4
 		   WHERE id = $5 AND status = $6`,
 		func(manifest string) []any {
@@ -1286,6 +1330,14 @@ func (s *Store) RequeueStaleClaims(ctx context.Context, after time.Duration) ([]
 	now := time.Now()
 	cutoff := now.Add(-after).Unix()
 	var moved []Proposal
+	if !s.site.SingleSite() {
+		local, err := s.requeueLocalOffboardClaims(ctx, cutoff,
+			fmt.Sprintf("re-queued: runner did not report back within %s", after))
+		if err != nil {
+			return nil, err
+		}
+		moved = append(moved, local...)
+	}
 	for _, p := range ps {
 		// A row claimed before this column existed has claimed_at 0; fall back
 		// to created_at so it still recovers rather than staying stranded. It's

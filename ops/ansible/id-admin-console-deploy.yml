@@ -34,9 +34,13 @@
 #      Note: the Hydra OIDC client_secret is the SAME value as the
 #      oauth2-proxy CLIENT_SECRET — the apply playbook threads it through
 #      the oauth2-proxy-id-console-oidc-client role.
-#   4. Re-apply traefik-acme.yml AFTER this playbook so the id-admin-console
-#      router lands. The Traefik template gates router rendering on
-#      `id_admin_console_enabled`.
+#      At a joining site the hub writes the client (id-console-<site_id>)
+#      from the same variable; see the roles: section below.
+#   4. Re-apply the site's Traefik play AFTER this playbook so the
+#      id-admin-console router lands: traefik-acme.yml at an internet site
+#      (dashboard_cert_delivery_mode: acme), lan-traefik-routes.yml at a LAN
+#      site. Both templates gate the router on `id_admin_console_enabled`.
+#      `goatbuilder deploy --component id-admin-console` and join-node run it.
 #
 # Apply pattern:
 #   cd ops/ansible
@@ -44,7 +48,8 @@
 #     ansible-playbook -i inventory/hosts.ini -i inventory/mgmt-hosts.ini \
 #       -l <mgmt-host> id-admin-console-deploy.yml
 #
-#   # Then re-apply Traefik so the new router actually fires:
+#   # Then re-apply Traefik so the new router actually fires (a LAN site:
+#   # lan-traefik-routes.yml -e target=<site>_hosts):
 #   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES \
 #     ansible-playbook -i inventory/hosts.ini -i inventory/mgmt-hosts.ini \
 #       -l <mgmt-host> traefik-acme.yml
@@ -148,8 +153,16 @@
           source-of-truth for the /permissions page. Re-run from a clean repo checkout.
 
   roles:
+    # The console's OAuth2 client is a Hydra client, a write only the goatnet's
+    # hub makes (write inventory K15). At the hub this play writes it here. A
+    # joining site's client is written at the hub (site-oidc-client-at-hub.yml,
+    # site_oidc_surface=id-console): `goatbuilder join-node` runs this play with
+    # id_admin_console_oidc_client_at_hub=true and
+    # id_admin_console_oauth2_proxy_oidc_client_id=id-console-<site_id>, and the
+    # play writes no client. Unset, it writes it here as before.
     - role: oauth2-proxy-id-console-oidc-client
       vars:
         oauth2_proxy_id_console_oidc_client_secret: "{{ id_admin_console_oauth2_proxy_client_secret }}"
+      when: not (id_admin_console_oidc_client_at_hub | default(false) | bool)
     - role: id-admin-console
     - role: oauth2-proxy-id-console

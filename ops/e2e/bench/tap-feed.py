@@ -17,7 +17,8 @@ in a recorded UDP datagram.
 
 send writes, when done, the run id, the count sent and the first and last send times.
 sink writes the sequence numbers that arrived, as ranges, and every gap between them with the
-arrival times on either side; it writes the file again every second, so a run that is stopped
+arrival times on either side and the send time of the datagram before it (after_sent_ns, the
+sender's clock, from the payload); it writes the file again every second, so a run that is stopped
 keeps what it had. It stops after --seconds, or on SIGTERM or SIGINT.
 
 judge reads both files and the recording's ranges (tap-count.py's "port <p> seqs:" value, or
@@ -25,7 +26,15 @@ several ports' values joined by commas: the union is used) and prints one line p
 a last line "PASS" (exit 0) or "FAIL" (exit 1); 2 when an input cannot be read.
 
   inline: the machine carries the link. Every datagram the far end received is in the
-  recording; the far end has a gap of at least --min-outage seconds (the machine was off);
+  recording, but for those in flight at the power cut: the machine forwarded them and lost
+  their record when the power went, before its recorder had them on disk. Unrecorded datagrams
+  are allowed only when all of these hold: they are one unbroken run that ends at the far end's
+  last datagram before its outage; that last one's send time (the gap's after_sent_ns) falls in
+  the one feed interval before the first datagram the far end lost was due (sent's first_ns
+  plus its sequence number over the rate); and the first of the run was due no more than
+  --cut-window-ms before that (default: one feed interval, so one datagram), a quarter interval
+  of slack on each bound for the sender's scheduling. A received file without after_sent_ns
+  allows none. The far end has a gap of at least --min-outage seconds (the machine was off);
   and both the far end and the recording hold datagrams from the feed's last --tail seconds
   (the link and the recording returned with no one touching them).
   listen: the link does not cross the machine. The far end received every datagram sent; the
@@ -139,6 +148,7 @@ def sink(a):
     for s in (signal.SIGTERM, signal.SIGINT):
         signal.signal(s, lambda *_: stop.append(1))
     seen = {}  # seq -> arrival ns
+    sent_at = {}  # seq -> send ns, from the payload (the sender's clock)
     until = time.time() + a.seconds if a.seconds else None
     print(f"counting run {run.hex()} at {a.listen[0]}:{a.listen[1]}", flush=True)
     flushed = 0.0
@@ -153,21 +163,26 @@ def sink(a):
             got = parse(data, run)
             if got is not None:
                 seen.setdefault(got[0], time.time_ns())
+                sent_at.setdefault(got[0], got[1])
         if time.time() - flushed >= 1.0:
-            write_json(a.out, report(run, seen))
+            write_json(a.out, report(run, seen, sent_at))
             flushed = time.time()
-    r = report(run, seen)
+    r = report(run, seen, sent_at)
     write_json(a.out, r)
     print(f"received {r['received']} datagrams in {len(r['ranges'])} ranges; {len(r['gaps'])} gaps")
     return 0
 
 
-def report(run, seen):
+def report(run, seen, sent_at=None):
+    """The received file: ranges, and every gap with the arrival times on either side and, where
+    `sent_at` knows it, the send time of the datagram before the gap (after_sent_ns)."""
     rs = ranges(seen)
     gaps = []
     for (_, b), (c, _) in zip(rs, rs[1:]):
-        gaps.append({"after": b, "before": c, "missing": c - b - 1,
-                     "seconds": round((seen[c] - seen[b]) / 1e9, 3)})
+        g = {"after": b, "before": c, "missing": c - b - 1, "seconds": round((seen[c] - seen[b]) / 1e9, 3)}
+        if sent_at and b in sent_at:
+            g["after_sent_ns"] = sent_at[b]
+        gaps.append(g)
     return {"run": run.hex(), "received": len(seen), "ranges": rs, "gaps": gaps}
 
 
@@ -195,13 +210,39 @@ def judge(a):
         checks.append(ok)
         print(f"{'ok  ' if ok else 'FAIL'} {text}")
 
-    def outage(seqs, label):
-        """The longest run of missing sequence numbers inside [0, total), in seconds of feed."""
+    def longest(seqs):
+        """The longest run of missing sequence numbers between two that arrived: (last before, first after, count)."""
         rs = ranges(seqs)
         best = None
         for (_, b), (c, _) in zip(rs, rs[1:]):
             if best is None or c - b - 1 > best[2]:
                 best = (b, c, c - b - 1)
+        return best
+
+    def in_flight(missing):
+        """When the unrecorded datagrams are the ones in flight at the power cut (the docstring's
+        inline reading): (ms before the first lost datagram was due that the last of them was
+        sent, ms before it that the first of them was due); else None."""
+        best = longest(received)
+        if not missing or best is None or best[2] / rate < a.min_outage:
+            return None
+        if missing != list(range(missing[0], best[0] + 1)):
+            return None
+        sent_ns = next((g.get("after_sent_ns") for g in recv.get("gaps", []) if g.get("after") == best[0]), None)
+        if not isinstance(sent_ns, int) or not isinstance(sent.get("first_ns"), int):
+            return None
+        interval = 1e9 / rate
+        due = sent["first_ns"] + (best[0] + 1) * interval
+        before = due - sent_ns
+        if not -0.25 * interval <= before <= 1.25 * interval:
+            return None
+        window = interval if a.cut_window_ms is None else a.cut_window_ms * 1e6
+        span = due - (sent["first_ns"] + missing[0] * interval)
+        return (before / 1e6, span / 1e6) if span <= window + 0.25 * interval else None
+
+    def outage(seqs, label):
+        """The longest run of missing sequence numbers inside [0, total), in seconds of feed."""
+        best = longest(seqs)
         if best is None:
             check(False, f"{label}: no gap; the machine's power cycle left no outage in it")
             return None
@@ -220,8 +261,17 @@ def judge(a):
     print(f"run {sent['run']}: sent {total}, far end received {len(received)}, recorded {len(recorded)}")
     if a.mode == "inline":
         missing = sorted(received - recorded)
-        check(not missing, "every datagram the far end received is recorded"
-              + ("" if not missing else f": {len(missing)} not, {ranges_text(ranges(missing)[:5])}"))
+        cut = in_flight(missing)
+        if cut is not None:
+            n, last = len(missing), missing[-1]
+            check(True, f"every datagram the far end received is recorded but {ranges_text(ranges(missing))},"
+                        f" the {'one' if n == 1 else n} in flight at the power cut: {last}, the far end's last"
+                        f" before its outage, sent {cut[0]:.1f} ms before {last + 1}, the first it lost, was due"
+                        + ("" if n == 1 else f"; {missing[0]}, the first of them, due {cut[1]:.1f} ms before it"
+                                             f" (window {a.cut_window_ms:g} ms)"))
+        else:
+            check(not missing, "every datagram the far end received is recorded"
+                  + ("" if not missing else f": {len(missing)} not, {ranges_text(ranges(missing)[:5])}"))
         gap = outage(received, "far end")
         if gap:
             back(received, "far end: the link returned by itself")
@@ -257,6 +307,9 @@ def main():
     j.add_argument("--received", required=True)
     j.add_argument("--recorded", required=True)
     j.add_argument("--min-outage", type=float, default=5.0)
+    j.add_argument("--cut-window-ms", type=float,
+                   help="inline: how long before the first lost datagram was due the first unrecorded one may"
+                        " have been due (default: one feed interval)")
     j.add_argument("--tail", type=float, default=2.0, help="seconds before the feed's end the last datagram must reach")
     a = ap.parse_args()
     if a.cmd == "send" and (a.rate <= 0 or a.seconds <= 0):

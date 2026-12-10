@@ -117,8 +117,18 @@ impl Envelope {
 
     /// The producer's band from the worst of its msgs/s and bytes/s axes.
     pub fn band(&self, msgs_per_s: f64, bytes_per_s: f64) -> Band {
-        let m = Self::axis_band(msgs_per_s, self.min_msgs_per_s, self.high_msgs_per_s, self.max_msgs_per_s);
-        let b = Self::axis_band(bytes_per_s, self.min_bytes_per_s, self.high_bytes_per_s, self.max_bytes_per_s);
+        let m = Self::axis_band(
+            msgs_per_s,
+            self.min_msgs_per_s,
+            self.high_msgs_per_s,
+            self.max_msgs_per_s,
+        );
+        let b = Self::axis_band(
+            bytes_per_s,
+            self.min_bytes_per_s,
+            self.high_bytes_per_s,
+            self.max_bytes_per_s,
+        );
         if m.rank() >= b.rank() {
             m
         } else {
@@ -168,7 +178,9 @@ impl EnvelopeRegistry {
     /// The band a producer's live rates fall in, or `None` when no envelope is
     /// known for the anchor — the honest "no verdict" state.
     pub fn band(&self, anchor: &str, msgs_per_s: f64, bytes_per_s: f64) -> Option<Band> {
-        self.by_anchor.get(anchor).map(|e| e.band(msgs_per_s, bytes_per_s))
+        self.by_anchor
+            .get(anchor)
+            .map(|e| e.band(msgs_per_s, bytes_per_s))
     }
 }
 

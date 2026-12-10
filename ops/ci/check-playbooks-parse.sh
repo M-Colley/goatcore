@@ -27,6 +27,10 @@ check() {
   local dir=$1 out p rc start end failed=0 n=0
   shift
   out="$(mktemp)"
+  # one-role.yml imports the role its command names: give it the first role
+  # one-role-roles.txt lists, so the play parses with a role the route runs.
+  local one_role
+  one_role=$(awk '!/^[[:space:]]*(#|$)/ { print $1; exit }' "$dir/one-role-roles.txt" 2>/dev/null || true)
   for p in "$@"; do
     n=$((n + 1))
     start=$(date +%s)
@@ -35,7 +39,8 @@ check() {
       -e target=all -e mgmt_host_target=all -e migrator_host=all \
       -e rathole_client_target=all -e site_id=zagros \
       -e join_check_node=all -e join_check_founder_group=all \
-      -e release_play=release-file-deploy.yml "$p") >"$out" 2>&1 || rc=$?
+      -e release_play=release-file-deploy.yml \
+      -e goat_one_role="${one_role:-none}" -e goat_one_role_hosts=all "$p") >"$out" 2>&1 || rc=$?
     end=$(date +%s)
     if [ "$rc" -ne 0 ]; then
       failed=$((failed + 1))

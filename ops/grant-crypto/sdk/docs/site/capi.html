@@ -86,6 +86,12 @@ const char *gc_error_message(int32_t code);</code></pre>
    handle to `out`. */</span>
 int32_t gc_identity_new(const char *member_id, const uint8_t *scalar32, uint64_t *out);
 
+<span class="cmt">/* Give an identity its hybrid (X-Wing, suite v2-x25519-mlkem768) private
+   key, as its 32-byte seed, so admit and acquire open the member's v2 slots
+   as well as its v1 slots. Setting it again replaces the earlier seed
+   (zeroized). GC_ERR_DISPOSED_HANDLE for a bad handle. */</span>
+int32_t gc_identity_set_hybrid(uint64_t id, const uint8_t *seed32);
+
 <span class="cmt">/* Dispose an identity handle (zeroizes the scalar). Double-dispose /
    wrong-type is GC_ERR_DISPOSED_HANDLE. */</span>
 int32_t gc_identity_dispose(uint64_t h);
@@ -185,7 +191,7 @@ int32_t gc_buf_dispose(uint64_t h);</code></pre>
       <h2>Memory contract</h2>
       <div class="danger">
         <span class="callout-label">Fixed 32-byte reads &mdash; verbatim from the header</span>
-        <p><code>scalar32</code> is read as exactly 32 bytes &mdash; there is no length parameter; passing a shorter buffer is an out-of-bounds read. Bindings MUST length-check before calling. This applies to both <code>gc_identity_new</code> and the <code>new_scalar32</code> argument of <code>gc_rotate</code>.</p>
+        <p><code>scalar32</code> is read as exactly 32 bytes &mdash; there is no length parameter; passing a shorter buffer is an out-of-bounds read. Bindings MUST length-check before calling. This applies to <code>gc_identity_new</code>, the <code>new_scalar32</code> argument of <code>gc_rotate</code>, and the <code>seed32</code> argument of <code>gc_identity_set_hybrid</code>.</p>
       </div>
       <ul>
         <li><strong>Opaque handles only for keys.</strong> Key material never crosses the boundary as bytes into a managed heap. Identity scalars and DEKs live and die inside the core.</li>

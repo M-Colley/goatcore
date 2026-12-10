@@ -77,6 +77,11 @@ for task in tasks:
     uri = task.get("ansible.builtin.uri")
     if uri:
         uri["url"] = uri["url"].replace("https://api.cloudflare.com/client/v4", endpoint)
+    # The hub-only gate (roles/ory/tasks/hub-only.yml) runs from the repository;
+    # its docker call goes to tests/hub-record/docker, which answers as the hub.
+    include = task.get("ansible.builtin.include_tasks")
+    if isinstance(include, str) and include.endswith("roles/ory/tasks/hub-only.yml"):
+        task["ansible.builtin.include_tasks"] = str(ROOT / "ops/ansible" / include)
 ext = {"name": "example", "hostnames": ["example"], "tls": "partner",
        "acme_delegate": "acme.partner.invalid", "client": {"id": "fixture-client",
        "secret_env": "ARCHIVE_FIXTURE_SECRET", "token_lifespan": "8h"}}
@@ -86,14 +91,16 @@ try:
         for state in ("present", "present", "absent", "absent", "present"):
             if state == "present" and clients:
                 ext["acme_delegate"] = "updated.partner.invalid"
-            variables = {"ansible_python_interpreter": "/usr/bin/python3", "ext": ext,
+            # No become: under sudo the stand-in docker (tests/hub-record) is not on PATH.
+            variables = {"ansible_python_interpreter": "/usr/bin/python3", "ansible_become": False, "ext": ext,
                          "external_service_state": state, "hydra_admin": endpoint,
                          "site_id": "fixture", "site_dns_zone": "mesh.example.invalid",
                          "service": "example", "cloudflare_api_token": SENTINEL,
                          "site_env_prefix": "FIXTURE", "target": "localhost"}
             path.write_text(yaml.safe_dump([{"hosts": "localhost", "gather_facts": False,
                                              "vars": variables, "tasks": tasks}], sort_keys=False))
-            env = dict(os.environ, ARCHIVE_FIXTURE_SECRET=SENTINEL)
+            env = dict(os.environ, ARCHIVE_FIXTURE_SECRET=SENTINEL,
+                       PATH=f"{ROOT / 'ops/ansible/tests/hub-record'}{os.pathsep}{os.environ.get('PATH', '')}")
             run = subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", "-vvv", str(path)],
                                  capture_output=True, text=True, env=env)
             output = run.stdout + run.stderr

@@ -89,6 +89,7 @@ export const gc = {
   identity_new: lib.func(
     "int32_t gc_identity_new(const char* member_id, const uint8_t* scalar32, _Out_ uint64_t* out)",
   ),
+  identity_set_hybrid: lib.func("int32_t gc_identity_set_hybrid(uint64_t id, const uint8_t* seed32)"),
   identity_dispose: lib.func("int32_t gc_identity_dispose(uint64_t h)"),
 
   keystore_new: lib.func("int32_t gc_keystore_new(_Out_ uint64_t* out)"),

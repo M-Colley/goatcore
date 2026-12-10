@@ -1,0 +1,23 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# grant-keyd is single-homed: one writer of keys/** per goatnet, the founder's
+# (ADR 1287; single_homed_role in ops/pins/fleet-pins.yaml). The key service is
+# a standby exactly when its site is not the founder: goatnet_founder read as
+# site-bootstrap.yml reads it, grant_keyd_standby as the rest of the role reads
+# it. Any other pairing stops the deploy (GB-492) before anything is changed,
+# whichever playbook or script runs the role.
+
+- name: grant-keyd | the key service is a standby exactly when the site is not the founder
+  ansible.builtin.assert:
+    that:
+      - (goatnet_founder | default(true) | bool) != (grant_keyd_standby | default(false) | bool)
+    fail_msg: >-
+      GB-492: {{ site_id | default(inventory_hostname) }}
+      {{ 'is a joining site (goatnet_founder: false), and its key service is not declared a standby:
+      it would publish keys/** beside the founder\'s. Set grant_keyd_standby: true in the site\'s group_vars'
+      if not (goatnet_founder | default(true) | bool) else
+      'is the founder (goatnet_founder is true or unset), and its key service is declared a standby:
+      the goatnet would have no writer of keys/**. Remove grant_keyd_standby from the founder\'s group_vars' }}
+      (ADR 1287).
+    quiet: true

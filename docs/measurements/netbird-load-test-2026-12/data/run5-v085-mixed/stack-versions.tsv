@@ -1,0 +1,6 @@
+netbird_mgmt_image	127.0.0.1:5000/netbird-mgmt@sha256:de62caa3c2adcf9afe4143119e05e3bcaa81c5d11b9f6246f355058b5d871f4c
+signal_server_image	ghcr.io/usareur-af/signal-server@sha256:3a26d0e8884e90edcf8dfc0fba5261a16ce45c7e585d9ca325a0913d9029241d
+netbird_relay_image	netbirdio/relay:0.85.0@sha256:40867fba22fea158404f8382d06537df7de91dfa606c846fe82f7bc433aab23b
+postgres_spock_image	ghcr.io/usareur-af/postgres-spock@sha256:038f12f0e5339b2722754c06273a2277fcc4e4e17056c8afd2f52f28ed16e56c
+signal_limits	cpus=1.0 memory=512M
+management_limits	cpus=1.0 memory=512M

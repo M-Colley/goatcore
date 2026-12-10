@@ -42,11 +42,32 @@ MGMT_HOST="${MGMT_HOST:-$(python3 "$HERE/goatnet-facts.py" mgmt-ssh "$GOATNET")}
 
 # psql quoting is hostile through two layers of shell; write the file locally
 # and copy it, exactly as the investigation did.
+# Liveness: NetBird 0.83.0 (upstream #8426) stopped writing
+# peers.peer_status_connected/last_seen. A peer's liveness is its
+# peer_connections row plus the heartbeat of the management instance holding it:
+# connected = that instance heartbeated within upstream's InstanceStaleAfter
+# (5 minutes); last seen = the later of the two timestamps. Both tables are
+# site-local (ADR 1306): on a multi-site goatnet this reads the liveness THIS
+# site's management holds, so run it against each site and take the later
+# last-seen. The \if branch keeps the old columns for a database before 0.83.0.
 tmp="$(mktemp)"
 cat > "$tmp" <<'SQL'
 \pset format unaligned
 \pset fieldsep '|'
 \pset tuples_only on
+SELECT to_regclass('public.peer_connections') IS NOT NULL AS has_pc \gset
+\if :has_pc
+SELECT p.name,
+       CASE WHEN mi.last_seen > now() - interval '5 minutes' THEN 'UP' ELSE 'down' END,
+       p.meta_go_os,
+       p.meta_wt_version,
+       to_char(GREATEST(pc.last_seen, mi.last_seen),'YYYY-MM-DD HH24:MI')
+FROM peers p
+LEFT JOIN peer_connections pc ON pc.peer_id = p.id
+LEFT JOIN management_instances mi ON mi.id = pc.instance_id
+WHERE (p.meta_flags::json->>'RosenpassEnabled')='true'
+ORDER BY COALESCE(mi.last_seen > now() - interval '5 minutes', false) DESC, p.name;
+\else
 SELECT name,
        CASE WHEN peer_status_connected THEN 'UP' ELSE 'down' END,
        meta_go_os,
@@ -55,6 +76,7 @@ SELECT name,
 FROM peers
 WHERE (meta_flags::json->>'RosenpassEnabled')='true'
 ORDER BY peer_status_connected DESC, name;
+\endif
 SQL
 
 # 0600 from mktemp is unreadable by the `postgres` uid inside the container, and

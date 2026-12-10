@@ -8,7 +8,7 @@
 #   - mesh_coredns_bind_ip set per-host or by the wrapper play
 #
 # Post-conditions:
-#   - CoreDNS container `mesh-dns` running, bound to 127.0.0.1 and
+#   - CoreDNS container `mesh-dns` running, bound to 127.0.0.1 (unless lan-coredns holds it) and
 #     mesh_coredns_bind_ip on UDP port mesh_coredns_port (default 5353)
 #   - Corefile + mesh-hosts zone file present at mesh_coredns_dir
 #   - Smoke-tested via `dig` against a known record
@@ -25,6 +25,30 @@
       Never bind to a LAN IP — that would expose mesh DNS to non-mesh
       peers and violate the silent-control-plane invariant
       (ADR 0313/0314).
+
+- name: Refuse an address lan-coredns binds on the same port (two CoreDNS on one address and port)
+  vars:
+    lan_coredns_bind_ip: "{{ lan_bind_ip | default('') }}"
+    _lan_on_this_port: "{{ (lan_coredns_enabled | default(false) | bool) and ((lan_coredns_port | default(53) | int) == (mesh_coredns_port | int)) }}"
+    _mesh_addrs: "{{ ((['127.0.0.1'] if (mesh_coredns_bind_loopback | bool) else []) + [mesh_coredns_bind_ip | default(''), mesh_coredns_wg_cp0_bind_ip | default('')]) | select | list }}"
+    _lan_addrs: "{{ ['127.0.0.1', lan_coredns_bind_ip] | select | list }}"
+    _netbird_on_mesh_53: "{{ (install_netbird_daemon | default(true) | bool) and (mesh_coredns_port | int == 53) and (mesh_coredns_bind_ip | default('') | length > 0) }}"
+  ansible.builtin.assert:
+    that:
+      - not (_lan_on_this_port | bool) or (_mesh_addrs | intersect(_lan_addrs) | length == 0)
+      - not (_netbird_on_mesh_53 | bool)
+    fail_msg: >-
+      mesh-coredns refuses (GB-581): another server already answers DNS at an
+      address mesh-dns would bind on port {{ mesh_coredns_port }}, and the
+      second server to start would crash-loop on "address already in use".
+      {% if _netbird_on_mesh_53 | bool %}The netbird daemon answers DNS on the
+      mesh IP {{ mesh_coredns_bind_ip }} at port 53: run mesh-dns on another
+      port (goat-coredns.yml uses 5353). {% endif %}{% if (_lan_on_this_port | bool)
+      and (_mesh_addrs | intersect(_lan_addrs) | length > 0) %}lan-coredns runs
+      on this host on port {{ mesh_coredns_port }} and binds
+      {{ _mesh_addrs | intersect(_lan_addrs) | join(', ') }}: give mesh-dns its
+      own address or port, and leave 127.0.0.1 to lan-coredns
+      (mesh_coredns_bind_loopback, roles/mesh-coredns/defaults/main.yml).{% endif %}
 
 - name: Assert mesh_coredns_forwarders is a list of single forward destinations
   ansible.builtin.assert:
@@ -226,10 +250,14 @@
     mode: "0644"
     content: |
       # Rendered by the mesh-coredns role — do not edit by hand.
-      # Routes ONLY the mesh zone to the local CoreDNS listener; netbird's
-      # nameserver group cannot serve this host because it IS a nameserver.
+      # This host's own mesh-dns, at its own address; netbird's nameserver
+      # group cannot serve this host because it IS a nameserver. A DNS= in the
+      # global [Resolve] section is a server for every name, not only for
+      # Domains=~<zone>: mesh-dns answers the zone and forwards every other
+      # name. Never the loopback address, which may be another server's
+      # (lan-coredns, which forwards nothing).
       [Resolve]
-      DNS=127.0.0.1:{{ mesh_coredns_port }}
+      DNS={{ mesh_coredns_smoke_bind }}:{{ mesh_coredns_port }}
       Domains=~{{ mesh_coredns_host_zone_route_zone }}
   when:
     - mesh_coredns_host_zone_route_enabled | bool
@@ -264,6 +292,21 @@
 # netbird client at a dead management, so it can never enrol or reconnect. A
 # standby keeps the public apex (relays) instead; a promoted node gets the pin
 # on the next run. An unknown state preserves the current pin without adding one.
+# A JOINING site (goatnet_founder false, or join_founder_site set) keeps the
+# founder's apex too: its NetBird client enrolled with the founder's management,
+# and a pin would attach it to the joiner's own management and Signal on its
+# next reconnect, which reach the founder only through signal federation. So
+# the pin goes on a joiner only when its signal federation proxy is on; without
+# it an existing pin is removed. Founders are judged as spire's
+# joining-site-federation.yml judges them.
+- name: Decide whether this site's management may take its own NetBird client
+  ansible.builtin.set_fact:
+    _apex_local_mgmt_ok: >-
+      {{ ((goatnet_founder | default(true) | bool)
+          and (join_founder_site | default('', true) | string | trim | length) == 0)
+         or (signal_federation_proxy_enabled | default(false) | bool) }}
+  when: mesh_coredns_host_zone_route_enabled | bool
+
 - name: Ask whether this host's postgres is a streaming standby (no local management)
   ansible.builtin.command:
     cmd: docker exec postgres-a psql -U postgres -tAc 'SELECT pg_is_in_recovery()'
@@ -285,6 +328,7 @@
     - mesh_coredns_host_zone_route_enabled | bool
     - (mesh_coredns_mgmt_apex_fqdn | default(site_dns_zone) | default('')) | length > 0
     - (_apex_pg_recovery.stdout | default('') | trim) == 'f'
+    - _apex_local_mgmt_ok | bool
 
 - name: Remove the enrollment-apex split-horizon (flag off — rollback arm)
   ansible.builtin.lineinfile:
@@ -301,6 +345,26 @@
   when:
     - mesh_coredns_host_zone_route_enabled | bool
     - (_apex_pg_recovery.stdout | default('') | trim) == 't'
+
+- name: Remove the enrollment-apex split-horizon at a joining site (its client stays with the founder)
+  ansible.builtin.lineinfile:
+    path: /etc/hosts
+    regexp: '^\s*127\.0\.0\.1\s+{{ (mesh_coredns_mgmt_apex_fqdn | default(site_dns_zone)) | regex_escape }}\s*$'
+    state: absent
+  when:
+    - mesh_coredns_host_zone_route_enabled | bool
+    - not (_apex_local_mgmt_ok | bool)
+
+- name: Say why a joining site keeps the founder's apex
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} is at a joining site with signal federation off, so
+      {{ mesh_coredns_mgmt_apex_fqdn | default(site_dns_zone) }} is not pinned to
+      127.0.0.1: its NetBird client keeps the founder's management. Turning
+      signal_federation_proxy_enabled on lets the pin go on.
+  when:
+    - mesh_coredns_host_zone_route_enabled | bool
+    - not (_apex_local_mgmt_ok | bool)
 
 - name: Apply pending resolver changes before smoke-testing
   ansible.builtin.meta: flush_handlers

@@ -203,70 +203,18 @@ step_dns_nameserver_group() {
 
   local mgmt_url="https://$MGMT_DOMAIN"
 
-  # Collect VPS relay IPs
-  local ns_entries=""
-  local comma=""
+  # Collected above; the API work is relay-nameserver-group.sh, which refuses a
+  # create away from the hub or at a cut-off hub (GB-560, class 5).
+  local ips=()
   for entry in "${RELAYS[@]}"; do
     IFS=":" read -r name region <<< "$entry"
     local ip
     ip=$(echo "$RELAY_OUTPUT" | python3 -c "import sys,json; print(json.load(sys.stdin)['$name']['public_ip'])" 2>/dev/null) || continue
-    ns_entries="${ns_entries}${comma}{\"ip\":\"$ip\",\"ns_type\":\"udp\",\"port\":53}"
-    comma=","
+    ips+=("$ip")
   done
-
-  # Find the "All" group ID
-  local all_group_id
-  all_group_id=$(curl -sk -H "Authorization: Token $NETBIRD_API_TOKEN" \
-    "$mgmt_url/api/groups" 2>/dev/null \
-    | python3 -c "import sys,json; groups=json.load(sys.stdin); print(next(g['id'] for g in groups if g['name']=='All'))" 2>/dev/null)
-
-  if [ -z "$all_group_id" ]; then
-    err "Could not find 'All' group ID — configure nameserver group manually"
-    return
-  fi
-
-  # Check if nameserver group already exists
-  local existing
-  existing=$(curl -sk -H "Authorization: Token $NETBIRD_API_TOKEN" \
-    "$mgmt_url/api/dns/nameservers" 2>/dev/null \
-    | python3 -c "
-import sys,json
-groups=json.load(sys.stdin)
-matches=[g for g in groups if '$NS_GROUP_PREFIX' in g.get('name','').lower()]
-print(matches[0]['id'] if matches else '')
-" 2>/dev/null)
-
-  local payload="{
-    \"name\": \"${NS_GROUP_PREFIX}-mesh-dns\",
-    \"description\": \"Mesh DNS — resolves *.${MGMT_DOMAIN} via VPS relay dnsmasq.\",
-    \"nameservers\": [$ns_entries],
-    \"domains\": [\"${MGMT_DOMAIN}\", \"${MGMT_DOMAIN#*.}\"],
-    \"groups\": [\"$all_group_id\"],
-    \"enabled\": true,
-    \"primary\": false,
-    \"search_domains_enabled\": true
-  }"
-
-  local result
-  if [ -n "$existing" ]; then
-    log "Updating existing nameserver group ($existing)..."
-    result=$(curl -sk -X PUT -H "Authorization: Token $NETBIRD_API_TOKEN" \
-      -H "Content-Type: application/json" \
-      "$mgmt_url/api/dns/nameservers/$existing" \
-      -d "$payload" 2>&1)
-  else
-    log "Creating nameserver group..."
-    result=$(curl -sk -X POST -H "Authorization: Token $NETBIRD_API_TOKEN" \
-      -H "Content-Type: application/json" \
-      "$mgmt_url/api/dns/nameservers" \
-      -d "$payload" 2>&1)
-  fi
-
-  if echo "$result" | python3 -c "import sys,json; json.load(sys.stdin)['id']" >/dev/null 2>&1; then
-    log "Nameserver group configured ($(echo "$result" | python3 -c "import sys,json; ns=json.load(sys.stdin)['nameservers']; print(f'{len(ns)} servers')"))"
-  else
-    err "Nameserver group config failed: $result"
-  fi
+  [ "${#ips[@]}" -gt 0 ] || { err "no relay address read; nameserver group not configured"; return; }
+  "$REPO_DIR/ops/relay/relay-nameserver-group.sh" "$mgmt_url" "$NS_GROUP_PREFIX" "$MGMT_DOMAIN" "${ips[@]}" \
+    || err "nameserver group not configured (see above)"
 }
 
 # ============================================================================

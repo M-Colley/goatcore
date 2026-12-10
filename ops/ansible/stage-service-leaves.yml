@@ -80,6 +80,8 @@
 
     # Chainguard images run as uid 65532; the roles normalize to this too.
     leaf_owner: "65532"
+    # The leaves' group: the owner's number unless a run names another.
+    leaf_group: "{{ leaf_owner }}"
 
   tasks:
     - name: assert a source directory was given
@@ -198,7 +200,7 @@
         path: "{{ item.value.dir }}"
         state: directory
         owner: "{{ leaf_owner }}"
-        group: "{{ leaf_owner }}"
+        group: "{{ leaf_group }}"
         mode: "0750"
       loop: "{{ leaf_stage }}"
       loop_control:
@@ -209,7 +211,7 @@
         src: "{{ leaf_src_resolved }}/{{ item.key }}-cert.pem"
         dest: "{{ item.value.dir }}/{{ item.value.cert }}"
         owner: "{{ leaf_owner }}"
-        group: "{{ leaf_owner }}"
+        group: "{{ leaf_group }}"
         mode: "0644"
       loop: "{{ leaf_stage }}"
       loop_control:
@@ -221,7 +223,7 @@
         src: "{{ leaf_src_resolved }}/{{ item.key }}-key.pem"
         dest: "{{ item.value.dir }}/{{ item.value.key }}"
         owner: "{{ leaf_owner }}"
-        group: "{{ leaf_owner }}"
+        group: "{{ leaf_group }}"
         mode: "0400"
       loop: "{{ leaf_stage }}"
       loop_control:

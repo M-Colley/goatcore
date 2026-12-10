@@ -20,7 +20,7 @@ Build and ship a goat environment: declare, converge, verify — under one deplo
 | `--color <COLOR>` | Color the table's ok/FAIL glyph and verdict (auto\|always\|never). `auto` colors only a terminal; NO_COLOR and CLICOLOR_FORCE override. JSON and YAML are never colored | `auto` |
 | `--verbose, -v` | Show more while a command runs, on stderr: -v adds the full output of the tools underneath (ansible, the scripts), -vv also every command run and the name and source of each setting and input it reads, never a value. The default shows one line per step. The whole output always goes to the run's log, output.log, whose path prints at the start of a run with steps and on any failure. -o json\|yaml stays a clean document at every level. RUST_LOG still sets the trace filter |  |
 | `--quiet, -q` | Show only failures on stderr, and only the verdict and the problems in the table. Each failure prints in full, as at every level |  |
-| `--progress <PROGRESS>` | How progress reaches stderr: text for a person, or json, one event per line (goatbuilder.progress/v1: run-start, step-start, step-running, step-finish, run-finish) for a program, with the tools' output in the run's log only. Results stay on stdout either way | `text` |
+| `--progress <PROGRESS>` | How progress reaches stderr: text for a person, or json, one event per line (goatbuilder.progress/v1: run-start, graph, step-start, step-running, step-finish, run-finish) for a program, with the tools' output in the run's log only. Results stay on stdout either way | `text` |
 | `--timeout <TIMEOUT>` | Seconds to bound the connect/reach phase before failing fast — the one phase that can block on an unreachable host (`update`'s fetch of the served version). Does NOT cap a play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT |  |
 
 **Subcommands**
@@ -37,11 +37,17 @@ Build and ship a goat environment: declare, converge, verify — under one deplo
 - [`goatbuilder standup`](#goatbuilder-standup) — A site from nothing to verified: the standup's phases in the doctrine's order with a fail-closed gate at each end, the observability host as a parallel leg, the rescue classes and the cross-goatnet surfaces last (ADR 1183). Replaces ops/scripts/goat-standup.sh step for step. On a fixture (`--mock`) every component of every class is converged by the scripted converger and the declared → verified time is the one-hour goatnet's measure
 - [`goatbuilder teardown`](#goatbuilder-teardown) — A site from verified to nothing — standup's mirror, records kept (a burn-down appends teardown rows, never erases). On a fixture (`--mock`) it rehearses the burn-down in reverse phase order; on real hosts it prints the order and refuses to execute until each phase declares its teardown play (docs/design/goatbuilder-speed.md)
 - [`goatbuilder join-node`](#goatbuilder-join-node) — One more machine of a class at a live site, declared → converged → verified: the node-addition sequence of docs/tutorials/02-first-federated-node.md as numbered phases with its gates (reach, key, repo work first, baseline, kernel WireGuard before and after enrolment, the kernel ACL plane as the enrolment gate, the class's converge, acceptance)
-- [`goatbuilder bundle`](#goatbuilder-bundle) — Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's pins name, copied by digest with crane into one OCI layout, and a manifest of every item, for a stand-up that downloads nothing. The package mirror and the binaries are not in it yet
+- [`goatbuilder admit-site`](#goatbuilder-admit-site) — At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309): writes an admit_site directive into the hub's ledger, which every site's spock-hub-directives timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has not admitted (GB-646). The hub is the one the site's group_vars name (goatnet_hub_site); `--dry-run` prints the play it would run and writes nothing
+- [`goatbuilder restore-check`](#goatbuilder-restore-check) — The data-only check on a restore in an eviction rebuild (ADR 1319 decision 9): walks a restored directory, or one file, and refuses executables and scripts, private keys and certificates, SSH keys and authorized_keys, container images and archives it cannot look inside, systemd units, cron entries, links and setuid files, naming each path (GB-674). gzip is read through. With --kind postgres, a pg_dump archive holding anything but tables and their rows, or rows of an identity table, is refused. Reads only
+- [`goatbuilder extract`](#goatbuilder-extract) — One site's people, machines and processes as a signed extract, the only thing a rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one read-only transaction per store, written as <site>-<UTC time>.extract.json (goat-site-extract/v1) and signed with the signer's hardware key, who must be on goatnet_rebuild_approvers (GB-652). Refused while any live mesh peer has no provenance row naming its site (GB-651). Beside it, <site>-<UTC time>.drift.json (goat-site-drift/v1), signed the same way, lists every NetBird setting the configuration does not declare; nothing applies it (ADR 1319 decision 5)
+- [`goatbuilder rebuild-check`](#goatbuilder-rebuild-check) — The root-of-trust check an eviction rebuild passes before the first site is burnt down (ADR 1319 decision 8): the release, images, configuration commits, approvers' keys, offline CA and administrative workstation, each PASS, FAIL or NOT BUILT. Exit 0 only when every row passes; otherwise refused, naming each row (GB-673). A hygiene rebuild needs no such check. Reads only
+- [`goatbuilder bundle`](#goatbuilder-bundle) — Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's pins name, copied by digest with crane into one OCI layout, and a manifest of every item, for a stand-up that downloads nothing. With --ubuntu, a partial mirror of that release's archive holding the site's packages and their dependencies. Each file the roles download with a declared digest, fetched into bin/<sha256> and checked
 - [`goatbuilder grow`](#goatbuilder-grow) — Hand a goatlite over to the full preset (gate row G1): goatlite.yaml grown into ops/goatbuilder/goatbuilder.yaml with the same values, the generated headers taken off the files its render wrote, and goatlite.yaml removed. Shows the difference first; --dry-run stops there
 - [`goatbuilder federate`](#goatbuilder-federate) — A sovereign peering declared, converged and verified (ADR 1157): our half measured, the packages exchanged through the peering directory, one agreement composed and verified, the leaves minted from it, the rules rendered by the one writer, the edge deployed, the transport the agreement chose opened, acceptance in all four tiers. Replaces ops/scripts/peering-standup.sh step for step
 - [`goatbuilder pins`](#goatbuilder-pins) — ONE resolution pass with TWO renderings: every listed member's group_vars pins.yml and every listed goatnet's IntentV1 artifact, from ops/pins/fleet-pins.yaml. Replaces ops/pins/generate-pins.py byte for byte. `--check` validates, regenerates and refuses drift, an unsigned or tampered intent, and a governed pin defined outside pins.yml (exit 1)
 - [`goatbuilder promote`](#goatbuilder-promote) — Guide and observe release graduation across the goatnet ladder (ADR 1120, 1125): status, open a candidate, graduate, graduate a set, the hotfix path, review, readiness, abandon, check. Replaces ops/release/graduate.py step for step. Nothing here graduates by itself: a mutation runs only when invoked, prints what it did, and asks for --yes without a terminal (C10, ADR 1177)
+- [`goatbuilder lock`](#goatbuilder-lock) — One holder changes a goatnet at a time (ADR 1294). `lock take <env> --purpose TEXT --for 4h`, `lock release <env>`, `lock status [<env>]`, `lock break <env> --reason TEXT`, `lock check <env>`. The record is on the overlay's `goatnet-locks` branch; join-node, standup, deploy and ansible-preflight refuse a goatnet another holder has locked (GB-510), and refuse when the lock cannot be read (GB-517)
+- [`goatbuilder migrate`](#goatbuilder-migrate) — A goatnet's state moved to a new shape, site by site, in one command. `migrate admin-stores <env>`: the admin stores into the one database `goat_admin` (ADR 1296) through drive.sh, the services' deploys and their health; stops at the first site that fails and prints its rollback; a re-run skips finished sites; prints each site's portal and console downtime, and `--drill` writes it into the drill record
 - [`goatbuilder explain`](#goatbuilder-explain) — Interpret an error: a code (`GB-007`, `X-SSH-001`, `E_OFF_MESH`), or any error text — this binary's own, or a tool's words it carried (ansible, ssh, op, aws, git, gh, cosign, docker, netbird). Prints what happened, why, what to do and where to read more; `-` reads the text from stdin
 - [`goatbuilder tutor`](#goatbuilder-tutor) — Lessons, vimtutor-style: each names the exact command to run against a throwaway copy of a fixture (or, read-only, against this checkout), then checks what that command actually did — its exit and its rows — before the next unlocks. `tutor` shows the lesson you are on and marks it done when your runs satisfy it; `tutor <n>`, `--list`, `--reset`
 - [`goatbuilder secrets`](#goatbuilder-secrets) — The declared secrets posture (ADR 1204): which store is in force (1password, openbao, sops, git-crypt, env-file, env), what is available, how to supply what is missing, and the store's own checks. `init --env <goatnet>` writes the zero-SaaS quickstart's env file: a strong random value for every variable the goatnet's plays template, 0600, gitignored, never rotating a value already there. Same module as ops/scripts/with-secrets
@@ -112,6 +118,8 @@ The model's own builder runs each step, or its directions are printed where a pe
 | `--unlock <UNLOCK>` | How the root unlocks at boot | `yubikey` |
 | `--headless` | Encrypt over SSH into the initramfs (03b), not at the console |  |
 | `--dry-run` | Print the steps, what each runs and what proves it; run and read nothing |  |
+| `--ubuntu <UBUNTU>` | The Ubuntu release to build (24.04); needed when the model's builder builds more than one |  |
+| `--authorized-key <AUTHORIZED_KEY>` | A file of OpenSSH public keys, one a line, that the image lets in as its user; repeatable, merged. Without it: the file GOATBUILDER_AUTHORIZED_KEYS names. prerequisites, flash, verify-image and boot need one (GB-515) |  |
 
 ## `goatbuilder status`
 
@@ -246,6 +254,7 @@ A site from nothing to verified: the standup's phases in the doctrine's order wi
 | `--mode <MODE>` | How the steps run: max-speed (the default), everything the graph allows side by side: the observability legs and the image pull beside the phases, phase 12 in waves (ops/goatbuilder/standup-dag.yaml); or sequential, one step at a time |  |
 | `--parallel` | Kept for one release: --mode max-speed |  |
 | `--graph <GRAPH>` | The view of the run's graph drawn before its first step: main (one node per phase, the legs and their joins; a run's default) or detailed (every step, and which run together; --dry-run's default) |  |
+| `--graph-charset <GRAPH_CHARSET>` | The characters the graph is drawn in: auto (box drawing on a UTF-8 terminal; ASCII when the locale is not UTF-8, NO_COLOR is set or TERM is dumb), unicode or ascii | `auto` |
 | `--bundle <BUNDLE>` | A site bundle (goatbuilder bundle): its images are loaded on the hosts before the pre-pull, which then fetches only what the bundle lacked and names each one. Refused before phase 1 when it is not this run's (GB-458) |  |
 | `--check` | Run the acceptance phase (13) on a goatlite, where it is off by default; `goatbuilder assay <site>` runs it on its own. Every other goatnet runs it always |  |
 | `--show-setup-key` | Show the single-use setup key phase 6 makes, once, at the end of the run, to this terminal only. Without it the key is never shown; no log ever holds it. Refused when stderr is not a terminal (GB-434) |  |
@@ -270,6 +279,9 @@ A site from verified to nothing — standup's mirror, records kept (a burn-down 
 | `--services` | Stop the services only (compose-down steps, volumes kept) and leave every step that holds data, or is not built, in place |  |
 | `--from <FROM>` | First standup phase to take down, 1..14 | `1` |
 | `--to <TO>` | Last standup phase to take down, 1..14 | `14` |
+| `--mode <MODE>` | How the stops run, on the stand-up's graph with every edge reversed: sequential (the default), one stop at a time in the reverse of the stand-up's order; or max-speed, every stop nothing still needs side by side, layer by layer |  |
+| `--graph <GRAPH>` | The view of the teardown's graph drawn before its first stop: main (a run's default) or detailed (every stop; --dry-run's default) |  |
+| `--graph-charset <GRAPH_CHARSET>` | The characters the graph is drawn in: auto (box drawing on a UTF-8 terminal; ASCII when the locale is not UTF-8, NO_COLOR is set or TERM is dumb), unicode or ascii | `auto` |
 
 ## `goatbuilder join-node`
 
@@ -287,26 +299,114 @@ One more machine of a class at a live site, declared → converged → verified:
 |---|---|---|
 | `--site <SITE>` | The site the node joins |  |
 | `--node <NODE>` | The node's inventory name |  |
-| `--class <CLASS>` | The machine class: core \| obs \| breakglass \| network-jump \| phone |  |
+| `--class <CLASS>` | The machine class, one of this build's types: billie, breakglass, core, federation-boundary, first-bite, goat-processors, goatrope, network-jump, network-tap, obs, octo-pod, phone, phone-peer, scapegoat, simple-boundary, vendor-gateway. A checkout with type files of its own in ops/goatbuilder/targets/ reads those instead, and a private overlay adds its own (ops/goatbuilder/overlay/targets/) |  |
 | `--address <ADDRESS>` | The node's LAN address (required to run; phase 1 says how to find it). Not taken with `--via usb` |  |
 | `--and <AND>` | Another machine of the same site and class, joined in the same run: <node>=<address>. Repeat for each. --mode sequential joins them one after another; --mode max-speed joins them side by side, each its own leg and log, the phases that write the mesh account (10) and a core machine's replication set (13) one machine at a time |  |
 | `--bundle <BUNDLE>` | A site bundle (goatbuilder bundle): its images are loaded on the node first in phase 13, whose plays then pull only what the bundle lacked. Refused before phase 1 when it is not this run's (GB-458) |  |
 | `--pass-var <PASS_VAR>` | The env var holding the node's first-login password (default <SITE>_NODE_PASS) |  |
 | `--via <VIA>` | How this machine reaches the goatnet's hosts: `mesh` (this machine is on its mesh) or `door` (through its env door; the plan opens it first). `usb`, with `--class phone`: the node over the Android debug bridge until it is enrolled, the goatnet's other hosts over the mesh | `mesh` |
-| `--from <FROM>` | Resume from this phase | `1` |
+| `--from <FROM>` | Resume from this phase. Phase 0, the read-only goatnet readiness check, runs first unless --from is 1 or later | `0` |
 | `--to <TO>` | Stop after this phase | `99` |
 | `--dry-run` | Print every phase and command; run nothing |  |
 | `--mode <MODE>` | How the steps run: sequential or max-speed. join-node's graph is a chain of its phases until its edges are proved, so both run today's order; the graph drawn before the first step says so |  |
 | `--graph <GRAPH>` | The view of the run's graph drawn before its first step: main (a run's default) or detailed (every step; --dry-run's default) |  |
+| `--graph-charset <GRAPH_CHARSET>` | The characters the graph is drawn in: auto (box drawing on a UTF-8 terminal; ASCII when the locale is not UTF-8, NO_COLOR is set or TERM is dumb), unicode or ascii | `auto` |
 | `--reseed` | Rebuild the node from its founder after a slot it needs was lost (a joiner site or a phone cut off past its slot cap): eight steps, journaled, resumed where one refused. Rows only the node holds are exported first and replayed after the copy, never dropped silently. `--from`/`--to` count those steps. Takes the node's mesh address from the mesh inventory |  |
 | `--slots` | List every Spock subscription and slot of the node, each slot's wal_status read where it lives (the node, its founder, each --peer), and name the ones that cannot recover (refused GB-387 when one is lost). Reads only; needs no --yes |  |
 | `--peer <PEER>` | Another site the node replicates with, whose side of the slots `--slots` and `--reseed` also read (at its first host in the mesh inventory). Repeat for each |  |
 | `--accept <ACCEPT>` | With `--reseed`: the digest the export step (or the replay step) printed, after reading the file it names. Those steps refuse until the rows only the node holds, or the rows not written back, are accepted |  |
 | `--ack <ACK>` | Who accepts the risk of a service the type lists whose rollout is not cleanly reversible (ADR 1211): phase 13 passes it to that service's deploy, which records it in the ledger row. A run needs it for such a service and refuses before its first phase without it | `` |
 
+## `goatbuilder admit-site`
+
+At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309): writes an admit_site directive into the hub's ledger, which every site's spock-hub-directives timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has not admitted (GB-646). The hub is the one the site's group_vars name (goatnet_hub_site); `--dry-run` prints the play it would run and writes nothing
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ENV>` | The environment (goatnet) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--site <SITE>` | The site to admit, by its site id (as join-node's --site) |  |
+| `--reason <REASON>` | Why the site is admitted; recorded with the directive |  |
+| `--expires <EXPIRES>` | Until when: an RFC 3339 time with its offset, ahead of now (e.g. 2026-12-15T00:00:00+00:00). After it the site can no longer enter; a site already joined keeps replicating |  |
+| `--ack <ACK>` | Who issues the directive, recorded as its actor (C4) |  |
+| `--via <VIA>` | How this machine reaches the hub: mesh, or door (its env door) | `mesh` |
+| `--dry-run` | Decide and print the play; write nothing |  |
+
+## `goatbuilder restore-check`
+
+The data-only check on a restore in an eviction rebuild (ADR 1319 decision 9): walks a restored directory, or one file, and refuses executables and scripts, private keys and certificates, SSH keys and authorized_keys, container images and archives it cannot look inside, systemd units, cron entries, links and setuid files, naming each path (GB-674). gzip is read through. With --kind postgres, a pg_dump archive holding anything but tables and their rows, or rows of an identity table, is refused. Reads only
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<PATH>` | The restored directory, staged before it is loaded, or one file |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--kind <KIND>` | What the restore is: files (an object or file store), or postgres (a pg_dump custom or directory archive, listed with pg_restore) |  |
+| `--json` | Print one canonical goat-restore-check/v1 JSON object (RFC 8785) for the validation record |  |
+
+## `goatbuilder extract`
+
+One site's people, machines and processes as a signed extract, the only thing a rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one read-only transaction per store, written as <site>-<UTC time>.extract.json (goat-site-extract/v1) and signed with the signer's hardware key, who must be on goatnet_rebuild_approvers (GB-652). Refused while any live mesh peer has no provenance row naming its site (GB-651). Beside it, <site>-<UTC time>.drift.json (goat-site-drift/v1), signed the same way, lists every NetBird setting the configuration does not declare; nothing applies it (ADR 1319 decision 5)
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ENV>` | The environment (goatnet) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--site <SITE>` | The site to extract, by its site id |  |
+| `--signer <SIGNER>` | Who signs: a handle on goatnet_rebuild_approvers |  |
+| `--key <KEY>` | The signer's FIDO2 SSH key (its private key handle or its .pub with the key in the agent), the one goatnet_rebuild_approvers lists |  |
+| `--out <OUT>` | The directory to write the extract and its signature in |  |
+| `--at-site` | Read the site's own stores instead of the hub's: the file says "source": "site", evidence only for the import (ADR 1237 D2) |  |
+| `--via <VIA>` | How this machine reaches the hosts: mesh, or door (its env door) | `mesh` |
+| `--dry-run` | Decide and print the play; read nothing |  |
+| `--mode <MODE>` | The rebuild's mode, signed into the file (ADR 1319 decision 1): hygiene (routine upkeep) or eviction (a presumed compromise) |  |
+| `--scope <SCOPE>` | For an eviction: the sites presumed compromised, comma-separated; it names the site being rebuilt |  |
+| `--compromised-since <COMPROMISED_SINCE>` | For an eviction: the earliest time the compromise is presumed to have begun, RFC 3339 |  |
+
+## `goatbuilder rebuild-check`
+
+The root-of-trust check an eviction rebuild passes before the first site is burnt down (ADR 1319 decision 8): the release, images, configuration commits, approvers' keys, offline CA and administrative workstation, each PASS, FAIL or NOT BUILT. Exit 0 only when every row passes; otherwise refused, naming each row (GB-673). A hygiene rebuild needs no such check. Reads only
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ENV>` | The environment (goatnet) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--mode <MODE>` | The rebuild's mode: eviction, or hygiene (which needs no check) |  |
+| `--release-dir <RELEASE_DIR>` | The downloaded release the rebuild runs: its files and `.sha256`s |  |
+| `--bundle <BUNDLE>` | The release's offline verification bundle (ADR 1317) |  |
+| `--compromised-since <COMPROMISED_SINCE>` | When the intruder may first have been in (RFC 3339, e.g. 2026-01-31T00:00:00Z): every signed record must be made after it |  |
+| `--scope <SCOPE>` | The sites presumed compromised, comma-separated, as extract --mode eviction takes them: every signed record must name the same |  |
+| `--workstation <WORKSTATION>` | The administrative workstation's goat-rebuild-workstation/v1 record, signed by its operator beside it (<FILE>.sig) |  |
+| `--ca-custody <CA_CUSTODY>` | The offline CA's goat-rebuild-custody/v1 record, signed by its custodian beside it (<FILE>.sig) |  |
+| `--token-statement <TOKEN_STATEMENT>` | One approver's goat-rebuild-token/v1 statement, signed beside it (<FILE>.sig); once per approver |  |
+| `--json` | Print one canonical goat-root-of-trust/v1 JSON object (RFC 8785) for the validation record and the review page |  |
+
 ## `goatbuilder bundle`
 
-Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's pins name, copied by digest with crane into one OCI layout, and a manifest of every item, for a stand-up that downloads nothing. The package mirror and the binaries are not in it yet
+Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's pins name, copied by digest with crane into one OCI layout, and a manifest of every item, for a stand-up that downloads nothing. With --ubuntu, a partial mirror of that release's archive holding the site's packages and their dependencies. Each file the roles download with a declared digest, fetched into bin/<sha256> and checked
 
 **Arguments**
 
@@ -321,6 +421,8 @@ Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the si
 | `--site <SITE>` | The site the bundle is for |  |
 | `--arch <ARCH>` | The architecture of the site's machines | `amd64` |
 | `--out <OUT>` | Where to write the bundle (default: the state directory, site-bundle-<env>-<site>-<arch>) |  |
+| `--ubuntu <UBUNTU>` | The Ubuntu release of the site's machines, as ops/goatbuilder/bundle-ubuntu.yaml names it (for example 24.04): the bundle mirrors the site's packages from that release's archive, resolved in its container with docker |  |
+| `--sign` | Sign the manifest keylessly with cosign, as you, so whoever receives the bundle can see who built it. Optional: a run checks each item against its checkout and does not need this signature; it checks one that is there |  |
 | `--dry-run` | Print what would be copied; write nothing |  |
 
 ## `goatbuilder grow`
@@ -369,12 +471,13 @@ Each stage also runs alone: `plan <partner>`, `deploy <partner>`, `test <partner
 | `--edge-half-sha256 <EDGE_HALF_SHA256>` | init --over-ssh --side core: the edge half's sha256 as the edge driver printed it, read from there and confirmed here (the full digest, or its first 32 hex digits; spaces and dashes are ignored) |  |
 | `--expect-commit <EXPECT_COMMIT>` | With --side edge: the commit the edge driver's checkout must be at, as a hand-off object names it. The run refuses a checkout at another commit or with changes (GB-278) |  |
 | `--expect <EXPECT>` | With --side edge: a file the controller produced, under the edge driver's <work> or its checkout, and the sha256 the hand-off names. The run refuses a file that is not there or has another digest (GB-278) |  |
+| `--stop <STOP>` | With --side edge at phase 11 or 13: the stop's own value, as the hand-off's command names it. The edge's result carries it, and the controller imports only a result for the stop that waits |  |
 | `--plan <PLAN>` | deploy: the plan to execute (default <work>/plan.json) |  |
 | `--approve-plan <APPROVE_PLAN>` | deploy: approve exactly this plan hash, after reading the plan. --yes never approves a plan |  |
 | `--confirm` | Phases 5, 6 and 10: confirm the keys, the agreement digest and the admission here, at this terminal, instead of stopping for them by hand. The default when both stdin and stderr are a terminal |  |
 | `--no-confirm` | Stop at phases 5 and 10 for the steps by hand even at a terminal, as before confirming at the terminal was the default |  |
 | `--partner-key <PARTNER_KEY>` | Phase 5: the partner's verifying key, as read aloud on the call |  |
-| `--partner-ca-fingerprint <PARTNER_CA_FINGERPRINT>` | Phase 5: the partner's CA fingerprint, as read aloud on the call |  |
+| `--partner-ca-fingerprint <PARTNER_CA_FINGERPRINT>` | Phase 5: the partner's CA fingerprint, as read aloud on the call. Give it once per CA their package names: its current CA and, on package v2 during a planned rotation, the next CA it announces (ADR 1242) |  |
 | `--agreement-digest <AGREEMENT_DIGEST>` | Phase 6: the agreement digest, as compared with the partner |  |
 | `--place-pointer-package <PLACE_POINTER_PACKAGE>` | Phase 5: place the package the partner's single pointer named and the directory held back, after confirming on the call that it is the package for this peering (its digest, as the stop shows it) |  |
 | `--accept-partner-package <ACCEPT_PARTNER_PACKAGE>` | Phase 5: use the partner's new package, signed by the key already bound (after it rotated its WireGuard key, for example), after comparing its digest on the call (as the stop shows it). --yes never confirms it |  |
@@ -402,7 +505,7 @@ Each stage also runs alone: `plan <partner>`, `deploy <partner>`, `test <partner
 - [`goatbuilder federate plan`](#goatbuilder-federate-plan) — The bounded plan of one peering before anything changes: versions, agreement digest, rendered-configuration hashes, owned resources, restarts, acceptance policy and phase 1's readiness, written to <work>/plan.json with a stable hash. Reads only; changes no host
 - [`goatbuilder federate backout`](#goatbuilder-federate-backout) — Back out ONE peering: survey its hosts, confirm, remove its tunnel, SPIRE federation, edge router, republisher, forwarder mapping and core admission, and leave every other peering and the core as they were
 - [`goatbuilder federate directory`](#goatbuilder-federate-directory) — Read the peering directory (saltlick): `ls`, `show <party>`, `check <party> [--for <counterparty>]`. Reads only. `check` says, for each file a peering reads, whether it is there, not uploaded by the party, or a route the directory's release does not serve. URL from --url or $FED_DIRECTORY_URL
-- [`goatbuilder federate rotate`](#goatbuilder-federate-rotate) — Replace one key of a running peering and run the command again from the first phase it changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` (phases 2 to 14), or on an ipsec-fips peering `rotate <partner> ipsec-leaf\|ipsec-ca` (phases 11 to 14). The other keys are refused, each saying why (docs/design/federation-key-rotation.md)
+- [`goatbuilder federate rotate`](#goatbuilder-federate-rotate) — Replace one key of a running peering and run the command again from the first phase it changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` or `transport` (phases 2 to 14), `rotate <partner> signing --new-seed <file>` (phases 3 to 5, stopping at confirmation 1 with our new key to read aloud), or on an ipsec-fips peering `rotate <partner> ipsec-leaf\|ipsec-ca` (phases 11 to 14). `ca` runs in stages (docs/design/federation-key-rotation.md)
 - [`goatbuilder federate import`](#goatbuilder-federate-import) — A two-driver peering's import of an edge result, as a hand-off object names it: checked against the edge driver's confirm code, placed under the working directory and journaled. Built for phases 1 and 3; another phase's import refuses with GB-267 (docs/design/federation-two-drivers.md)
 
 ## `goatbuilder federate init`
@@ -422,6 +525,7 @@ Exit 23 means something could not be derived; the list is the output.
 | `--with-transport` | Also derive `transport_offer` — that we are willing to connect |  |
 | `--with-data` | Also derive `data_offer` — that we are willing to exchange |  |
 | `--package-version <PACKAGE_VERSION>` | The package version to emit: v1 (the default) or v2. A peering selects it; both parties select the same one | `v1` |
+| `--next-ca-fingerprint <NEXT_CA_FINGERPRINT>` | Our next CA's fingerprint (`sha256:<hex>`), announced in a v2 package as `identity.ca_fingerprint_next` while our CA's rotation is announced (ADR 1242). A v1 package carries one CA, so it is refused there |  |
 | `--signing-key <SIGNING_KEY>` | Our Ed25519 signing key: 64 hex characters (the RFC 8032 seed) or 44 base64 characters. Without it this prints the exact bytes to sign and stops — it will not invent a key |  |
 | `--out <OUT>` | Write the package's canonical bytes here |  |
 | `--json` | One JSON object instead of the glyph lines |  |
@@ -641,14 +745,15 @@ Whether a peering can be exchanged through the directory: the party's entry, its
 
 ## `goatbuilder federate rotate`
 
-Replace one key of a running peering and run the command again from the first phase it changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` (phases 2 to 14), or on an ipsec-fips peering `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11 to 14). The other keys are refused, each saying why (docs/design/federation-key-rotation.md)
+Replace one key of a running peering and run the command again from the first phase it changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` or `transport` (phases 2 to 14), `rotate <partner> signing --new-seed <file>` (phases 3 to 5, stopping at confirmation 1 with our new key to read aloud), or on an ipsec-fips peering `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11 to 14). `ca` runs in stages (docs/design/federation-key-rotation.md)
 
 **Arguments**
 
 | Argument | Description |
 |---|---|
 | `<PARTNER>` | The partner whose peering's key is replaced (the peering name, as declared) |
-| `<KEY>` | The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca and transport |
+| `<KEY>` | The key: leaves, carrier, ipsec-leaf, ipsec-ca, transport, signing or ca. This build rotates leaves, carrier, ipsec-leaf, ipsec-ca, transport and signing, and our CA in stages (ca with a stage word; ca alone prints where its rotation stands) |
+| `<STAGE>` | For `ca` only, the stage: announce, switch, retire, gap or distrust. Without it, `rotate <partner> ca` prints where the rotation stands |
 
 **Options**
 
@@ -656,6 +761,13 @@ Replace one key of a running peering and run the command again from the first ph
 |---|---|---|
 | `--partner-holds-ipsec-ca <PARTNER_HOLDS_IPSEC_CA>` | ipsec-ca only: the partner's attestation that it placed our new IPsec CA beside its current one: the sha256 fingerprint it read back from the file it placed. goatbuilder checks the fingerprint is our staged CA's; it cannot check the partner's edge |  |
 | `--retire <RETIRE>` | ipsec-leaf or ipsec-ca: run the retire step of this rotation id, which removes the set-aside key. Only once phase 14 passed here after the switch (check the partner's on the call), and only while no other rotation is under way |  |
+| `--new-seed <NEW_SEED>` | For `signing` only: the file of our new Ed25519 seed, made by hand like the first (64 hex characters or 32 bytes base64). It is written over the seed this peering signs with, and the current one is kept beside it for the directory hand-over (ADR 1289) |  |
+| `--next-ca <NEXT_CA>` | `ca announce` and `ca gap`: our next CA's certificate (PEM, the certificate alone) |  |
+| `--compromised` | `ca gap`: the CA may be compromised; never overlapped, retired at once |  |
+| `--back` | `ca switch --back`: before phase 14 passes, put back the leaves the switch replaced |  |
+| `--and-retire` | `ca switch --and-retire`: switch and retire in one run, so each of our nodes restarts once: our package and the agreement name our next CA alone, and phase 8 re-issues our leaves under it |  |
+| `--fingerprint <FINGERPRINT>` | `ca distrust`: the fingerprint of the partner's CA this peering stops trusting now and never trusts again (sha256:<hex>, as read aloud) |  |
+| `--data-from-partner-stops` | `ca distrust` of the partner's last trusted CA: data from the partner stops until a package naming another CA is confirmed. Without it, that distrust is refused |  |
 | `--env <ENV>` | The environment the peering is declared on |  |
 | `--as <AS_PARTY>` | Which party we are |  |
 | `--edge-group <EDGE_GROUP>` | The ansible group the edge runs in (default <partner>_edge) |  |
@@ -682,6 +794,7 @@ A two-driver peering's import of an edge result, as a hand-off object names it: 
 | `--sha256 <SHA256>` | The confirm code the edge driver printed (the result's sha256, or its first digits) |  |
 | `--work <WORK>` | The working directory (default `$FED_WORK`, else /var/lib/goat-federation/<peering>) |  |
 | `--edge-group <EDGE_GROUP>` | Phase 3: the edge's inventory group whose host the edge half must have been measured on (default <peering>_edge) |  |
+| `--ipsec-ca <IPSEC_CA>` | Phase 11 over ipsec-fips: our per-peering IPsec CA certificate (PEM), to check it issued the leaf the edge's result carries. Without it the import says the leaf's chain was not checked |  |
 
 ## `goatbuilder pins`
 
@@ -838,6 +951,42 @@ Mark a record abandoned WITH a machine-readable reason (C8)
 
 CI invariants C1–C10 (fail-closed, current-tree). Exit 0/1
 
+## `goatbuilder lock`
+
+One holder changes a goatnet at a time (ADR 1294). `lock take <env> --purpose TEXT --for 4h`, `lock release <env>`, `lock status [<env>]`, `lock break <env> --reason TEXT`, `lock check <env>`. The record is on the overlay's `goatnet-locks` branch; join-node, standup, deploy and ansible-preflight refuse a goatnet another holder has locked (GB-510), and refuse when the lock cannot be read (GB-517)
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ARGS>` | The lock verb and its arguments, passed to ops/scripts/goatnet-lock.py |
+
+## `goatbuilder migrate`
+
+A goatnet's state moved to a new shape, site by site, in one command. `migrate admin-stores <env>`: the admin stores into the one database `goat_admin` (ADR 1296) through drive.sh, the services' deploys and their health; stops at the first site that fails and prints its rollback; a re-run skips finished sites; prints each site's portal and console downtime, and `--drill` writes it into the drill record
+
+**Subcommands**
+
+- [`goatbuilder migrate admin-stores`](#goatbuilder-migrate-admin-stores) — The admin stores (portal registry, ID console onboarding and orgs) into `goat_admin` (ADR 1296), every site of the environment in its declared order. Per site: drive.sh preflight and backup, stop the portal and the ID console, drive.sh merge, the committed `admin_stores_shared_database: true`, their deploys (the store roles, then the start), their health. Stops at the first site that fails and prints its rollback; a re-run skips finished sites. Prints each site's portal and console downtime
+
+## `goatbuilder migrate admin-stores`
+
+The admin stores (portal registry, ID console onboarding and orgs) into `goat_admin` (ADR 1296), every site of the environment in its declared order. Per site: drive.sh preflight and backup, stop the portal and the ID console, drive.sh merge, the committed `admin_stores_shared_database: true`, their deploys (the store roles, then the start), their health. Stops at the first site that fails and prints its rollback; a re-run skips finished sites. Prints each site's portal and console downtime
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ENV>` | The environment (goatnet) whose sites move, in the order ops/goatbuilder/goatbuilder.yaml declares them |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--drill` | This run is the drill (drive.sh preflight --drill --goatnet <env>; only on the drill record's drill_goatnet). Each finished site's downtime is written into the overlay's ops/drills/admin-stores-merge/record.json |  |
+| `--dry-run` | Print every site's steps and the commands they run; run and write nothing |  |
+| `--ack <ACK>` | Who runs it, passed to each service's deploy (ADR 1211) | `` |
+
 ## `goatbuilder explain`
 
 Interpret an error: a code (`GB-007`, `X-SSH-001`, `E_OFF_MESH`), or any error text — this binary's own, or a tool's words it carried (ansible, ssh, op, aws, git, gh, cosign, docker, netbird). Prints what happened, why, what to do and where to read more; `-` reads the text from stdin
@@ -918,6 +1067,7 @@ What is different from main right now (C8): main's declared ref against each hos
 |---|---|---|
 | `--env <ENV>` | The environment (the pins' goatnet key) |  |
 | `--all` | Every component the environment runs (the default without a component) |  |
+| `--group <GROUP>` | One member group of the environment instead of every member: a site's own comparison, which another site's drift does not fail |  |
 
 ## `goatbuilder runs`
 
@@ -1105,11 +1255,11 @@ Replace this binary with the release its goatnet serves at `get.<site>.<zone>/go
 
 **Subcommands**
 
-- [`goatbuilder update verify-release`](#goatbuilder-update-verify-release) — Verify a downloaded goatbuilder release without installing it: the keyless signature over `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the checks `update` makes before it installs, for the release workflow of `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>` against that `SHA256SUMS`. Reads only. Exit 0 verified; 1 refused (GB-261 the signature, GB-074 a file)
+- [`goatbuilder update verify-release`](#goatbuilder-update-verify-release) — Verify a downloaded goatbuilder release without installing it: the keyless signature over `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the checks `update` makes before it installs, for the release workflow of `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>` against that `SHA256SUMS`. With `--bundle`, a goat or goatbuilder release checked from its offline verification bundle, for the declared signers: signatures, digests, provenance and SBOM, and the source commit (ADR 1317). Reads only. Exit 0 verified; 1 refused (GB-261 a signature, GB-074 a file, GB-647 the bundle, GB-648 the commit, GB-649 an attestation)
 
 ## `goatbuilder update verify-release`
 
-Verify a downloaded goatbuilder release without installing it: the keyless signature over `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the checks `update` makes before it installs, for the release workflow of `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>` against that `SHA256SUMS`. Reads only. Exit 0 verified; 1 refused (GB-261 the signature, GB-074 a file)
+Verify a downloaded goatbuilder release without installing it: the keyless signature over `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the checks `update` makes before it installs, for the release workflow of `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>` against that `SHA256SUMS`. With `--bundle`, a goat or goatbuilder release checked from its offline verification bundle, for the declared signers: signatures, digests, provenance and SBOM, and the source commit (ADR 1317). Reads only. Exit 0 verified; 1 refused (GB-261 a signature, GB-074 a file, GB-647 the bundle, GB-648 the commit, GB-649 an attestation)
 
 **Arguments**
 
@@ -1121,8 +1271,9 @@ Verify a downloaded goatbuilder release without installing it: the keyless signa
 
 | Flag | Description | Default |
 |---|---|---|
-| `--signer <SIGNER>` | `<owner>/<repo>` the release was built and signed in |  |
+| `--signer <SIGNER>` | `<owner>/<repo>` the release was built and signed in. With `--bundle`, a signer trusted beside the declared ones |  |
 | `--trusted-root <TRUSTED_ROOT>` | A Sigstore trusted_root.json trusted beside the embedded public one |  |
+| `--bundle <BUNDLE>` | The release's offline verification bundle (`<binary>-offline-bundle.tar`): check the signature, digests, provenance and SBOM, and source commit from it (ADR 1317) |  |
 
 ## `goatbuilder completion`
 

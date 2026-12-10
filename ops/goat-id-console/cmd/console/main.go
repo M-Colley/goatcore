@@ -20,6 +20,7 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/audit"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/config"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/enrollwatch"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/fipsmode"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/handlers"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/hydra"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/kratos"
@@ -28,7 +29,6 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/permissions"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/spiffemtls"
-	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/store"
 )
 
 const version = "0.1.0"
@@ -37,6 +37,7 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	})))
+	fipsmode.Log(slog.Default())
 	if err := run(); err != nil {
 		slog.Error("fatal", slog.String("err", err.Error()))
 		os.Exit(1)
@@ -79,7 +80,6 @@ func run() error {
 		hydraClients[key] = hydra.NewClient(idp.HydraAdminURL)
 	}
 
-	invites := store.NewMemory()
 	var auditEmitter audit.Emitter
 	if cfg.AuditBackend == "file" {
 		fe, ferr := audit.NewFileEmitter(200, cfg.AuditFilePath)
@@ -111,6 +111,9 @@ func run() error {
 	}
 	defer func() { _ = onboard.Close() }() //nolint:errcheck // process-exit cleanup cannot change a completed request
 	slog.Info("onboarding store opened")
+	// The console's admin invites (POST /invites) are rows of the onboarding
+	// store's admin_invites table (inventory C38).
+	invites := onboard.AdminInvites()
 
 	// Org registry (ADR 1112) — its own database beside the onboarding store's.
 	if err := requireDSN("ORG_DB_DSN", cfg.OrgDBDSN, "ORG_DB_PATH"); err != nil {
@@ -250,10 +253,10 @@ func run() error {
 		// from the sweep never starting (same as the invite sweep).
 		slog.Info("stale-claim requeue sweep armed",
 			slog.Duration("requeue_after", cfg.ClaimRequeueAfter),
+			slog.Duration("every", cfg.ClaimSweepEvery),
 			slog.String("moves", "onboarding -> approved, offboarding -> offboard-requested"))
 		go func() {
-			// Minute granularity: the window is minutes, not days.
-			const sweepEvery = time.Minute
+			sweepEvery := cfg.ClaimSweepEvery
 			sweep := func() {
 				moved, err := onboard.RequeueStaleClaims(ctx, cfg.ClaimRequeueAfter)
 				if err != nil {
@@ -344,6 +347,37 @@ func run() error {
 		}()
 	}
 
+	// Front-door listener (Traefik -> console), default OFF: the same routes over
+	// mutual TLS, admitting only the front door's SPIFFE ID (ADR 1302 decision
+	// 2). Fail-closed like the onboarding listener.
+	var frontDoorServer *http.Server
+	if cfg.FrontDoorTLSEnabled {
+		tlsCfg, err := spiffemtls.ServerConfig(
+			cfg.MTLSOnboardCertFile, cfg.MTLSOnboardKeyFile, cfg.MTLSOnboardBundleFile,
+			cfg.FrontDoorAllowedClientIDs,
+		)
+		if err != nil {
+			return fmt.Errorf("front-door mTLS listener: %w", err)
+		}
+		frontDoorServer = &http.Server{
+			Addr:              cfg.FrontDoorTLSAddr,
+			Handler:           srv.Routes(),
+			TLSConfig:         tlsCfg,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+		go func() {
+			slog.Info("front-door mTLS listener",
+				slog.String("addr", frontDoorServer.Addr),
+				slog.Any("allowed_client_spiffe_ids", cfg.FrontDoorAllowedClientIDs))
+			if err := frontDoorServer.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
+
 	select {
 	case <-ctx.Done():
 		slog.Info("shutdown signal received")
@@ -356,6 +390,11 @@ func run() error {
 	if mtlsServer != nil {
 		if err := mtlsServer.Shutdown(shutdownCtx); err != nil {
 			slog.Warn("mTLS listener shutdown", slog.String("err", err.Error()))
+		}
+	}
+	if frontDoorServer != nil {
+		if err := frontDoorServer.Shutdown(shutdownCtx); err != nil {
+			slog.Warn("front-door mTLS listener shutdown", slog.String("err", err.Error()))
 		}
 	}
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {

@@ -177,15 +177,18 @@ import sys, yaml, json, os
 pins = yaml.safe_load(open(sys.argv[1])); lad = yaml.safe_load(open(sys.argv[2]))
 comp = (pins.get("components") or {}).get(sys.argv[3]) or sys.exit(f"unknown component {sys.argv[3]!r}")
 wf = comp.get("image_workflow") or sys.exit(f"{sys.argv[3]}: no image_workflow in fleet-pins")
-image = os.path.basename(wf).replace("-image.yml", "")
+# The image's name is the pin's, never the workflow file's: image_name, else the
+# component. It is the tag family (<image>/v<version>) and the name in the namespace.
+image = comp.get("image_name") or sys.argv[3]
 rungs = {r["name"]: r for r in lad["rungs"] if r.get("status") == "live"}
 for need in ("dev", "preprod", "prod"):
     if need not in rungs or not rungs[need].get("goatnet"): sys.exit(f"ladder: rung {need!r} is not live with a goatnet")
-print(json.dumps({"image": image, "var": comp["var"], "ledger": comp.get("ledger_component") or sys.argv[3],
+print(json.dumps({"image": image, "workflow": os.path.basename(wf), "var": comp["var"], "ledger": comp.get("ledger_component") or sys.argv[3],
                   "fleet": comp.get("fleet"), "dev": rungs["dev"]["goatnet"], "preprod": rungs["preprod"]["goatnet"], "prod": rungs["prod"]["goatnet"]}))
 PY
 )" || die "$J"
 IMAGE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["image"])')"
+IMAGE_WF="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["workflow"])')"
 DEV="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["dev"])')"
 PRE="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["preprod"])')"
 PROD="$(printf '%s' "$J" | python3 -c 'import json,sys; print(json.load(sys.stdin)["prod"])')"
@@ -315,7 +318,7 @@ if [ "$FROM" = tag ]; then
   fi
   if [ "$DRY" = 0 ]; then
     note "waiting for rc-validate and the image build on $TAG"
-    for wf in rc-validate.yml "$IMAGE-image.yml"; do
+    for wf in rc-validate.yml "$IMAGE_WF"; do
       R=""; for _i in $(seq 1 20); do R="$(gh run list -R "$REPO_SLUG" --workflow "$wf" -L 5 --json databaseId,headBranch -q ".[] | select(.headBranch==\"$TAG\") | .databaseId" | head -1)"; [ -n "$R" ] && break; sleep 10; done
       [ -n "$R" ] || die "no $wf run appeared for $TAG"
       gh run watch "$R" -R "$REPO_SLUG" --exit-status >/dev/null 2>&1 || true
@@ -328,7 +331,7 @@ if [ "$FROM" = tag ]; then
           die "rc-validate deleted $TAG: the pusher does not hold maintain/admin, or the commit is not on main"
         fi
       fi
-      [ "$wf" = "$IMAGE-image.yml" ] && [ "$C" != success ] && die "image build failed for $TAG"
+      [ "$wf" = "$IMAGE_WF" ] && [ "$C" != success ] && die "image build failed for $TAG"
     done
   fi
 fi
@@ -349,12 +352,17 @@ note "candidate ref $(render "$REF")"
 
 # --- helpers for pin edits + landing -----------------------------------------------
 WT="$REPO/../$(basename "$REPO")-wt-rc-$(date -u +%H%M%S)"
+WT_DRY_MADE=0
 mkwt() {
   [ -d "$WT" ] && return 0
   if [ "$ASSEMBLED" = 1 ]; then
+    # A dry run makes no worktree: it remembers the one a real run makes here,
+    # so it prints the worktree's commands once, as a real run runs them.
+    [ "$WT_DRY_MADE" = 1 ] && return 0
     run git -C "$OVERLAY" fetch -q origin main
-    run git -C "$OVERLAY" worktree add -q "$OWT" -b "chore/rc-$IMAGE-$(date -u +%Y%m%d-%H%M%S)" origin/main
-    if [ "$DRY" = 1 ]; then note "DRY: $OWT/assemble.sh $WT  (the scratch tree: goatcore + goatstuff + the overlay worktree)"; return 0; fi
+    OBRANCH="chore/rc-$IMAGE-$(date -u +%Y%m%d-%H%M%S)"
+    run git -C "$OVERLAY" worktree add -q "$OWT" -b "$OBRANCH" origin/main
+    if [ "$DRY" = 1 ]; then run "$OWT/assemble.sh" "$WT"; note "the scratch tree: goatcore + goatstuff + the overlay worktree"; WT_DRY_MADE=1; return 0; fi
     assemble_wt
   else
     run git -C "$REPO" worktree add -q "$WT" -b "chore/rc-$IMAGE-$(date -u +%Y%m%d-%H%M%S)" origin/main
@@ -515,7 +523,10 @@ regen_sign_check() {
 }
 land() { # $1 title, $2 body
   if [ "$ASSEMBLED" = 1 ]; then
-    if [ "$DRY" = 1 ]; then note "DRY: the step's edits in $WT land as a PR on $OVERLAY_SLUG via $HERE/pr-land.sh --worktree $OWT: $1"
+    if [ "$DRY" = 1 ]; then
+      note "the step's edits in $WT land as a PR on $OVERLAY_SLUG; which files is known when the step has made them"
+      run "$HERE/pr-land.sh" --worktree "$OWT" --branch "$OBRANCH" --title "$1" --body-file "$(mktemp -u)"
+      OBRANCH="chore/rc-$IMAGE-$(date -u +%Y%m%d-%H%M%S)"
     else land_overlay "$1" "$2"; fi
     return 0
   fi
@@ -822,7 +833,8 @@ if [ "$FROM" = prod ]; then
   step "prod rung: graduate $TAG and fold it into fleet:"
   mkwt
   if [ "$DRY" = 1 ]; then
-    note "DRY: python3 ops/release/graduate.py graduate $COMP --ack '$ACK'  (refuses until the soak gate is met)"
+    note "the graduate step refuses until the soak gate is met"
+    note "DRY: python3 ops/release/graduate.py graduate $COMP --ack '$ACK'"
     REC="ops/release/records/$COMP/<the open candidate record>.yaml"
   else
     OUT="$(python3 "$WT/ops/release/graduate.py" graduate "$COMP" --ack "$ACK" 2>&1)" || die "$OUT"

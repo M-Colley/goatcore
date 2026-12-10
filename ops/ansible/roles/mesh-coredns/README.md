@@ -31,10 +31,19 @@ This role replaces the previous NETHOST-only inline play (`ops/ansible/nethost-d
 | `mesh_coredns_dir` | `/opt/goat/dns` | Where Corefile + zone + compose live |
 | `mesh_coredns_image` | `coredns/coredns:1.11.3` | Pin per Block 13C / Chainguard procurement |
 | `mesh_coredns_port` | `5353` | UDP port the resolver listens on |
+| `mesh_coredns_bind_loopback` | true, false where lan-coredns runs on `mesh_coredns_port` | Whether mesh-dns also listens on 127.0.0.1. A host with a LAN name server on the same port leaves 127.0.0.1 to it. The role refuses (GB-581) an address another server already answers on: lan-coredns's, or the mesh IP at port 53, where the netbird daemon answers DNS. `goat-coredns.yml` runs the replica on 5353 |
 | `mesh_coredns_zone_dir` | `{{ playbook_dir }}/../dns` | Source location for mesh-hosts file |
 | `mesh_coredns_smoke_test_name` | `mgmt.{{ site_id }}.{{ site_dns_zone }}` | Known mesh record for post-deploy verification (per-instance; derives from site identity) |
 | `mesh_coredns_forwarders` | `["1.1.1.1", "8.8.8.8"]` | Where a name outside the mesh zone is forwarded: CoreDNS `forward` destinations, in order. `[]` forwards nothing: the zone is answered and every other name gets NXDOMAIN. See [Outside forwarders](#outside-forwarders) |
 | `mesh_coredns_negative_ttl` | `30` | With `mesh_coredns_forwarders: []`, how long a resolver caches this resolver's NXDOMAIN (the root zone's SOA minimum). Unused while forwarders are set |
+
+## The host's own resolver
+
+With `mesh_coredns_host_zone_route_enabled` (`goat-coredns.yml` sets it), the role writes `/etc/systemd/resolved.conf.d/50-goat-mesh-zone.conf` with `DNS=<mesh-dns's own address>:<port>` and `Domains=~<zone>`. A `DNS=` in the global `[Resolve]` section is a server for every name, not only for the zone: mesh-dns answers the zone and forwards every other name, and if it does not answer, resolved asks the next global server. It never names 127.0.0.1, which on a LAN site is lan-coredns, a server that forwards nothing and answers an outside name NXDOMAIN, which resolved takes as final.
+
+### The enrollment apex on a management host
+
+On a host that serves NetBird management, the role pins the enrollment apex (`mesh_coredns_mgmt_apex_fqdn`, by default `site_dns_zone`) to 127.0.0.1 in `/etc/hosts`, so the host's own NetBird client reaches management through local Traefik rather than through its own mesh address. The pin goes on only where the site's own management may take the client: a founder, or a joining site whose `signal_federation_proxy_enabled` is on. A joining site (`goatnet_founder: false`, or `join_founder_site` set) with signal federation off keeps the founder's apex, and the role removes a pin an earlier run wrote, because a pinned client reattaches to the joiner's own management and Signal, which reach the founder only through signal federation. A streaming standby (postgres-a in recovery) runs no management and keeps the public apex too. `tests/apex-pin-standby.sh` runs these tasks for each case; the acceptance row `mesh-dns-joiner-apex-not-loopback` checks a joiner's DNS host.
 
 ## Outside forwarders
 

@@ -169,25 +169,32 @@
     # Phase 2 — Create missing groups
     # --------------------------------------------------------------
 
-    # A site cut off from the others (cut_off=true, island mode, ADR 1165) may
-    # not create a group: NetBird assigns a created group's id, so two cut-off
-    # sites that each create one leave two groups of one name after the heal,
-    # as for a policy (F-591, netbird-acl-cutover.yml). The flag is the
-    # operator's statement; nothing here detects a cut. Nothing is written.
+    # Class 5 (design island-mode-multi-writer.md §3, ADR 1165): a group is
+    # created only at the hub, and only while the hub replicates with every
+    # other site: NetBird assigns a created group's id, so two sites that each
+    # create one leave two groups of one name, as for a policy (F-591,
+    # netbird-acl-cutover.yml). On a goatnet that declares a hub the play
+    # decides that by itself (tasks/netbird-class5-may-create.yml);
+    # cut_off=true is the operator's declared refusal on top. Nothing is
+    # written.
+    - name: "Class 5: may this site create NetBird state now"
+      ansible.builtin.include_tasks: tasks/netbird-class5-may-create.yml
+      when: missing_group_names | length > 0
+
     - name: "Cut-off mode: no group is created (GB-295)"
       ansible.builtin.assert:
         that:
           - missing_group_names | length == 0
         fail_msg: |
-          GB-295: '{{ target_site }}' runs cut off (cut_off=true), so this run may not create a group. It would have:
+          GB-295: {% if _c5_refuse | default(false) | bool %}{{ _c5_why }}{% else %}'{{ target_site }}' runs cut off (cut_off=true){% endif %}, so this run may not create a group. It would have:
           {% for n in missing_group_names | sort %}
             created group '{{ n }}' (NetBird assigns its id)
           {% endfor %}
           Nothing was written. A group is created at the hub after the heal:
           two cut-off sites that each create it leave two groups of one name.
-          Run it again without cut_off=true once this site reaches the hub, or
-          run it at the hub.
-      when: cut_off | default(false) | bool
+          Run it again at the hub once every site replicates again (and
+          without cut_off=true).
+      when: (cut_off | default(false) | bool) or (_c5_refuse | default(false) | bool)
 
     - name: "POST missing groups to mgmt-server"
       ansible.builtin.uri:

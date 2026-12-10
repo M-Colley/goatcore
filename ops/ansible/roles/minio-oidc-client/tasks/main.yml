@@ -2,6 +2,14 @@
 # Block 21H.3c — provision OAuth2 client for MinIO at operator-IdP
 # Hydra. Same pattern as grafana/openobserve-oidc-client.
 
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "minio-oidc-client | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: minio-oidc-client
+
 - name: Require MinIO OIDC client secret
   ansible.builtin.assert:
     that:

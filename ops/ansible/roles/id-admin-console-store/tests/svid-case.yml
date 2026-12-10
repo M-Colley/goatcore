@@ -1,0 +1,15 @@
+---
+# One case of render-test.yml's id_admin_console_svid_enabled check. set_fact,
+# because the console defaults arrive by include_vars, which task vars do not
+# override.
+- name: "svid case: mtls={{ idrt_case.mtls }} frontdoor={{ idrt_case.fd }} db_tls={{ idrt_case.tls }}"
+  ansible.builtin.set_fact:
+    id_admin_console_mtls_onboard_enabled: "{{ idrt_case.mtls }}"
+    id_admin_console_frontdoor_tls_enabled: "{{ idrt_case.fd }}"
+    id_admin_console_db_tls: "{{ idrt_case.tls }}"
+
+- name: "svid case: id_admin_console_svid_enabled is {{ idrt_case.want }}"
+  ansible.builtin.assert:
+    that:
+      - (id_admin_console_svid_enabled | bool) == idrt_case.want
+    fail_msg: "mtls={{ idrt_case.mtls }} frontdoor={{ idrt_case.fd }} db_tls={{ idrt_case.tls }}: id_admin_console_svid_enabled={{ id_admin_console_svid_enabled }}"

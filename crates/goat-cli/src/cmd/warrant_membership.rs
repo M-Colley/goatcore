@@ -41,7 +41,6 @@ use panoscope_core::netbird::{NbEvent, NbGroup, NbPeer, NbUser, NetbirdClient, S
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-
 /// Where the declarations live, relative to the repo root.
 pub const MEMBERSHIP_DIR: &str = "ops/warrant/membership";
 /// The operator doc for everything in this module.
@@ -609,7 +608,10 @@ fn parse_scope_file(text: &str, scope: &str) -> anyhow::Result<ScopeFile> {
         anyhow::anyhow!("{SCOPE_FILE} does not parse (version, scope, converge only): {e}")
     })?;
     if s.version != 1 {
-        anyhow::bail!("{SCOPE_FILE} version {} — this goat reads version 1", s.version);
+        anyhow::bail!(
+            "{SCOPE_FILE} version {} — this goat reads version 1",
+            s.version
+        );
     }
     if s.scope != scope {
         anyhow::bail!(
@@ -627,13 +629,13 @@ fn parse_baseline_file(
     let b: BaselineFile = serde_yaml::from_str(text)
         .map_err(|e| anyhow::anyhow!("{BASELINE_FILE} does not parse: {e}"))?;
     if b.version != 1 {
-        anyhow::bail!("{BASELINE_FILE} version {} — this goat reads version 1", b.version);
+        anyhow::bail!(
+            "{BASELINE_FILE} version {} — this goat reads version 1",
+            b.version
+        );
     }
     if b.scope != scope {
-        anyhow::bail!(
-            "{BASELINE_FILE} is for scope `{}`, not `{scope}`",
-            b.scope
-        );
+        anyhow::bail!("{BASELINE_FILE} is for scope `{}`, not `{scope}`", b.scope);
     }
     let prefix = format!("{}-", scope_prefix(scope));
     let mut people = b.people.unwrap_or_default();
@@ -738,7 +740,10 @@ pub fn load_decl(dir: &Path, scope: &str) -> anyhow::Result<MembershipDecl> {
     let mut sources: BTreeMap<String, PathBuf> = BTreeMap::new();
     for rel in files {
         let name = rel.file_name().and_then(|n| n.to_str()).unwrap_or("");
-        let top = rel.parent().map(|p| p.as_os_str().is_empty()).unwrap_or(true);
+        let top = rel
+            .parent()
+            .map(|p| p.as_os_str().is_empty())
+            .unwrap_or(true);
         if top && name == SCOPE_FILE {
             continue;
         }
@@ -766,8 +771,8 @@ pub fn load_decl(dir: &Path, scope: &str) -> anyhow::Result<MembershipDecl> {
             continue;
         }
         let p = dir.join(&rel);
-        let t =
-            std::fs::read_to_string(&p).map_err(|e| anyhow::anyhow!("read {}: {e}", p.display()))?;
+        let t = std::fs::read_to_string(&p)
+            .map_err(|e| anyhow::anyhow!("read {}: {e}", p.display()))?;
         let got = parse_fragment(&t, scope).map_err(|e| anyhow::anyhow!("{}: {e}", p.display()))?;
         for e in got {
             if let Some(first) = sources.get(&e.peer) {
@@ -2111,8 +2116,7 @@ pub fn resolve_baselines(
     peers
         .iter()
         .filter_map(|p| {
-            resolve_baseline(&p.name, scope, people, joins.get(&p.id))
-                .map(|b| (p.id.clone(), b))
+            resolve_baseline(&p.name, scope, people, joins.get(&p.id)).map(|b| (p.id.clone(), b))
         })
         .collect()
 }
@@ -3569,7 +3573,8 @@ mod tests {
             )]);
             let idx = ory_index("jonas@example.test", &[role]);
             let refusal =
-                quarantine_refusal(&p, &desired, "zagros", "ZAGROS", &people, None, Ok(&idx)).unwrap();
+                quarantine_refusal(&p, &desired, "zagros", "ZAGROS", &people, None, Ok(&idx))
+                    .unwrap();
             assert!(refusal.contains("sever the account"), "role {role}");
             assert!(
                 !refusal.contains("Privilege cannot be ruled out"),
@@ -3680,7 +3685,10 @@ mod tests {
         );
         let desired = set(&["ZAGROS-DEV-QUARANTINED"]);
         let ordinary = person_baseline("maintainer@example.test", &["ZAGROS-DEV-DEVELOPER"]);
-        let privileged = person_baseline("maintainer-smith@example.test", &["ZAGROS-DEV-PLATFORM-ADMIN"]);
+        let privileged = person_baseline(
+            "maintainer-smith@example.test",
+            &["ZAGROS-DEV-PLATFORM-ADMIN"],
+        );
         let people = BTreeMap::from([
             ("maintainer".to_string(), ordinary.clone()),
             ("maintainer-smith".to_string(), privileged),
@@ -3845,8 +3853,10 @@ mod tests {
             &["ZAGROS-DEV-DEVELOPER"],
         )];
         let mut idx = ory_index("target@example.test", &["DEVELOPER"]);
-        idx.by_email_hash
-            .insert(email_hash("maintainer@example.test"), vec![set(&["DEVELOPER"])]);
+        idx.by_email_hash.insert(
+            email_hash("maintainer@example.test"),
+            vec![set(&["DEVELOPER"])],
+        );
 
         let refusal = ory_identity_quarantine_refusal(
             "target@example.test",
@@ -3871,10 +3881,7 @@ mod tests {
             ),
             (
                 "maintainer-smith".to_string(),
-                person_baseline(
-                    "target@example.test",
-                    &["ZAGROS-DEV-PLATFORM-ADMIN"],
-                ),
+                person_baseline("target@example.test", &["ZAGROS-DEV-PLATFORM-ADMIN"]),
             ),
         ]);
         let peers = vec![peer(
@@ -3883,8 +3890,10 @@ mod tests {
             &["ZAGROS-DEV-DEVELOPER"],
         )];
         let mut idx = ory_index("target@example.test", &["DEVELOPER"]);
-        idx.by_email_hash
-            .insert(email_hash("maintainer@example.test"), vec![set(&["DEVELOPER"])]);
+        idx.by_email_hash.insert(
+            email_hash("maintainer@example.test"),
+            vec![set(&["DEVELOPER"])],
+        );
 
         let refusal = ory_identity_quarantine_refusal(
             "target@example.test",
@@ -4337,14 +4346,26 @@ mod tests {
         )
         .is_err());
         // _scope.yaml: wrong scope, entries in it, bad version
-        assert!(parse_scope_file("version: 1\nscope: zagros\nconverge: report\n", "zagros-dev").is_err());
+        assert!(parse_scope_file(
+            "version: 1\nscope: zagros\nconverge: report\n",
+            "zagros-dev"
+        )
+        .is_err());
         assert!(parse_scope_file(
             "version: 1\nscope: zagros-dev\nconverge: report\nentries: []\n",
             "zagros-dev"
         )
         .is_err());
-        assert!(parse_scope_file("version: 2\nscope: zagros-dev\nconverge: report\n", "zagros-dev").is_err());
-        assert!(parse_scope_file("version: 1\nscope: zagros-dev\nconverge: report\n", "zagros-dev").is_ok());
+        assert!(parse_scope_file(
+            "version: 2\nscope: zagros-dev\nconverge: report\n",
+            "zagros-dev"
+        )
+        .is_err());
+        assert!(parse_scope_file(
+            "version: 1\nscope: zagros-dev\nconverge: report\n",
+            "zagros-dev"
+        )
+        .is_ok());
     }
 
     /// Every scope directory shipped in the repo loads; their entries change
@@ -4354,7 +4375,9 @@ mod tests {
     #[test]
     fn shipped_declarations_load() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/warrant/membership");
-        let Ok(rd) = std::fs::read_dir(&root) else { return };
+        let Ok(rd) = std::fs::read_dir(&root) else {
+            return;
+        };
         for e in rd.flatten() {
             let p = e.path();
             if p.is_dir() {
@@ -4434,18 +4457,27 @@ mod tests {
         let (_t, dir) = scope_dir(&[
             ("_scope.yaml", SCOPE_REPORT),
             ("holds.yaml", &frag("peer-a", "    hold: quarantine\n")),
-            ("orgs/acme.yaml", &frag("peer-a", "    grant: [ZAGROS-DEV-P2P]\n")),
+            (
+                "orgs/acme.yaml",
+                &frag("peer-a", "    grant: [ZAGROS-DEV-P2P]\n"),
+            ),
         ]);
         let e = format!("{:#}", load_decl(&dir, "zagros-dev").unwrap_err());
-        assert!(e.contains("holds.yaml") && e.contains("orgs/acme.yaml"), "{e}");
+        assert!(
+            e.contains("holds.yaml") && e.contains("orgs/acme.yaml"),
+            "{e}"
+        );
     }
 
     #[test]
     fn single_file_layout_is_refused() {
         let t = tempfile::tempdir().unwrap();
         let file = t.path().join("zagros-dev.yaml");
-        std::fs::write(&file, "version: 1\nscope: zagros-dev\nconverge: report\nentries: []\n")
-            .unwrap();
+        std::fs::write(
+            &file,
+            "version: 1\nscope: zagros-dev\nconverge: report\nentries: []\n",
+        )
+        .unwrap();
         for p in [file.clone(), t.path().join("zagros-dev")] {
             let e = format!("{:#}", load_decl(&p, "zagros-dev").unwrap_err());
             assert!(e.contains("retired single-file layout"), "{e}");
@@ -4467,10 +4499,16 @@ mod tests {
         let e = format!("{:#}", load_decl(&dir, "zagros-dev").unwrap_err());
         assert!(e.contains("_notes.yaml"), "{e}");
         // _scope.yaml below the top is stray too.
-        let (_t, dir) = scope_dir(&[("_scope.yaml", SCOPE_REPORT), ("sub/_scope.yaml", SCOPE_REPORT)]);
+        let (_t, dir) = scope_dir(&[
+            ("_scope.yaml", SCOPE_REPORT),
+            ("sub/_scope.yaml", SCOPE_REPORT),
+        ]);
         assert!(load_decl(&dir, "zagros-dev").is_err());
         // A .yml fragment would be silently skipped: refused.
-        let (_t, dir) = scope_dir(&[("_scope.yaml", SCOPE_REPORT), ("people.yml", "version: 1\n")]);
+        let (_t, dir) = scope_dir(&[
+            ("_scope.yaml", SCOPE_REPORT),
+            ("people.yml", "version: 1\n"),
+        ]);
         assert!(load_decl(&dir, "zagros-dev").is_err());
         // No _scope.yaml.
         let (_t, dir) = scope_dir(&[("people.yaml", "version: 1\nentries: []\n")]);
@@ -4479,7 +4517,10 @@ mod tests {
         // A fragment carrying converge:.
         let (_t, dir) = scope_dir(&[
             ("_scope.yaml", SCOPE_REPORT),
-            ("people.yaml", "version: 1\nconverge: enforce\nentries: []\n"),
+            (
+                "people.yaml",
+                "version: 1\nconverge: enforce\nentries: []\n",
+            ),
         ]);
         assert!(load_decl(&dir, "zagros-dev").is_err());
         // A baseline for another scope, or naming an unmanaged group.
@@ -4487,7 +4528,10 @@ mod tests {
             "version: 1\nscope: zagros\npeople: {}\n",
             "version: 1\nscope: zagros-dev\npeople:\n  a:\n    device: [All]\n",
         ] {
-            let (_t, dir) = scope_dir(&[("_scope.yaml", SCOPE_REPORT), ("_baseline.generated.yaml", b)]);
+            let (_t, dir) = scope_dir(&[
+                ("_scope.yaml", SCOPE_REPORT),
+                ("_baseline.generated.yaml", b),
+            ]);
             assert!(load_decl(&dir, "zagros-dev").is_err(), "{b}");
         }
     }
@@ -4525,12 +4569,17 @@ mod tests {
     #[test]
     fn declared_baseline_wins_over_the_key() {
         let p = people();
-        let kj = join(Some("peer-alice-zagros-dev"), Some(&["ZAGROS-DEV-OBSERVER"]));
-        let b = resolve_baseline("peer-alice-zagros-dev-2026-09-01-laptop", S, &p, Some(&kj)).unwrap();
+        let kj = join(
+            Some("peer-alice-zagros-dev"),
+            Some(&["ZAGROS-DEV-OBSERVER"]),
+        );
+        let b =
+            resolve_baseline("peer-alice-zagros-dev-2026-09-01-laptop", S, &p, Some(&kj)).unwrap();
         assert_eq!(b.source, BaselineSource::Declared);
         assert_eq!(b.groups, set(&["ZAGROS-DEV-DEVELOPER"]));
         // Longest handle wins: alice-smith is not alice.
-        let b = resolve_baseline("peer-alice-smith-zagros-dev-2026-09-01-mac", S, &p, None).unwrap();
+        let b =
+            resolve_baseline("peer-alice-smith-zagros-dev-2026-09-01-mac", S, &p, None).unwrap();
         assert_eq!(b.groups, set(&["ZAGROS-DEV-P2P"]));
     }
 
@@ -4539,16 +4588,28 @@ mod tests {
         let p = people();
         // By the minting key's name.
         let kj = join(Some("peer-alice-zagros-dev-handset"), None);
-        let b = resolve_baseline("peer-alice-zagros-dev-2026-09-01-iPhone", S, &p, Some(&kj)).unwrap();
+        let b =
+            resolve_baseline("peer-alice-zagros-dev-2026-09-01-iPhone", S, &p, Some(&kj)).unwrap();
         assert_eq!(
             (b.source, b.groups),
             (BaselineSource::Declared, set(&["ZAGROS-DEV-OBSERVER"]))
         );
         // By the peer's own name.
-        let b = resolve_baseline("peer-alice-handset-zagros-dev-2026-09-01-iPhone", S, &p, None).unwrap();
+        let b = resolve_baseline(
+            "peer-alice-handset-zagros-dev-2026-09-01-iPhone",
+            S,
+            &p,
+            None,
+        )
+        .unwrap();
         assert_eq!(b.groups, set(&["ZAGROS-DEV-OBSERVER"]));
         // A declared person with an empty handset list: declared, empty.
-        let b = resolve_baseline("peer-alice-smith-zagros-dev-2026-09-01-iPhone", S, &p, Some(&kj));
+        let b = resolve_baseline(
+            "peer-alice-smith-zagros-dev-2026-09-01-iPhone",
+            S,
+            &p,
+            Some(&kj),
+        );
         assert_eq!(
             b,
             Some(Baseline {
@@ -4570,7 +4631,9 @@ mod tests {
         assert_eq!(b.source, BaselineSource::Key);
         // No key groups (deleted key: only a name survived) → none.
         let gone = join(Some("peer-bob-zagros-dev"), None);
-        assert!(resolve_baseline("peer-bob-zagros-dev-2026-09-01-mac", S, &p, Some(&gone)).is_none());
+        assert!(
+            resolve_baseline("peer-bob-zagros-dev-2026-09-01-mac", S, &p, Some(&gone)).is_none()
+        );
         assert!(resolve_baseline("peer-bob-zagros-dev-2026-09-01-mac", S, &p, None).is_none());
     }
 
@@ -4595,7 +4658,10 @@ mod tests {
             declared_handle("peer-maintainer-smith-jones-zagros-dev-2026-09-01-x", S, &p),
             None
         );
-        assert_eq!(declared_handle("peer-maintainer-smith-2026-09-01-x", S, &p), None);
+        assert_eq!(
+            declared_handle("peer-maintainer-smith-2026-09-01-x", S, &p),
+            None
+        );
         // ...but with a one-token org the grammar says it IS that person's.
         assert_eq!(
             declared_handle("peer-maintainer-smith-zagros-dev-2026-09-01-x", S, &p),
@@ -4609,9 +4675,18 @@ mod tests {
             Some("maintainer-smith")
         );
         // No hostname, and a bad date.
-        assert_eq!(declared_handle("peer-maintainer-zagros-dev-2026-09-01", S, &p), Some("maintainer"));
-        assert_eq!(declared_handle("peer-maintainer-zagros-dev-2026-09-0x-mac", S, &p), None);
-        assert_eq!(declared_handle("maintainer-zagros-dev-2026-09-01", S, &p), None);
+        assert_eq!(
+            declared_handle("peer-maintainer-zagros-dev-2026-09-01", S, &p),
+            Some("maintainer")
+        );
+        assert_eq!(
+            declared_handle("peer-maintainer-zagros-dev-2026-09-0x-mac", S, &p),
+            None
+        );
+        assert_eq!(
+            declared_handle("maintainer-zagros-dev-2026-09-01", S, &p),
+            None
+        );
     }
 
     #[test]
@@ -4619,7 +4694,10 @@ mod tests {
         let p = people();
         let kj = join(Some("k"), Some(&["ZAGROS-DEV-OBSERVER"]));
         // Minted for one scope, converged on another.
-        assert_eq!(declared_handle("peer-alice-zagros-2026-09-01-mac", S, &p), None);
+        assert_eq!(
+            declared_handle("peer-alice-zagros-2026-09-01-mac", S, &p),
+            None
+        );
         let b = resolve_baseline("peer-alice-zagros-2026-09-01-mac", S, &p, Some(&kj)).unwrap();
         assert_eq!(b.source, BaselineSource::Key);
         assert!(resolve_baseline("peer-alice-zagros-2026-09-01-mac", S, &p, None).is_none());
@@ -4633,13 +4711,31 @@ mod tests {
         let mut d = decl("report", " []");
         d.people = people();
         let peers = vec![
-            peer("a", "peer-alice-zagros-dev-2026-09-01-laptop", &["ZAGROS-DEV-DEVELOPER"]),
-            peer("b", "peer-bob-zagros-dev-2026-09-01-mac", &["ZAGROS-DEV-OBSERVER"]),
-            peer("c", "peer-carol-zagros-dev-2026-09-01-mac", &["ZAGROS-DEV-OBSERVER"]),
+            peer(
+                "a",
+                "peer-alice-zagros-dev-2026-09-01-laptop",
+                &["ZAGROS-DEV-DEVELOPER"],
+            ),
+            peer(
+                "b",
+                "peer-bob-zagros-dev-2026-09-01-mac",
+                &["ZAGROS-DEV-OBSERVER"],
+            ),
+            peer(
+                "c",
+                "peer-carol-zagros-dev-2026-09-01-mac",
+                &["ZAGROS-DEV-OBSERVER"],
+            ),
         ];
         let joins = BTreeMap::from([
-            ("a".to_string(), join(Some("ka"), Some(&["ZAGROS-DEV-OBSERVER"]))),
-            ("b".to_string(), join(Some("kb"), Some(&["ZAGROS-DEV-OBSERVER"]))),
+            (
+                "a".to_string(),
+                join(Some("ka"), Some(&["ZAGROS-DEV-OBSERVER"])),
+            ),
+            (
+                "b".to_string(),
+                join(Some("kb"), Some(&["ZAGROS-DEV-OBSERVER"])),
+            ),
         ]);
         let base = resolve_baselines("zagros-dev", &d.people, &peers, &joins);
         let plan = plan_membership(&d, P, &[], &peers, &base, &all_groups()).unwrap();
@@ -4651,7 +4747,10 @@ mod tests {
             BaselineSource::Key
         );
         let c = row(&plan, "peer-carol-zagros-dev-2026-09-01-mac");
-        assert_eq!((c.baseline_source, c.status), (BaselineSource::None, Status::Unknown));
+        assert_eq!(
+            (c.baseline_source, c.status),
+            (BaselineSource::None, Status::Unknown)
+        );
         assert_eq!(plan.baseline_declared(), 1);
         let v = serde_json::to_value(a).unwrap();
         assert_eq!(v["baseline_source"], "declared");
@@ -4718,7 +4817,10 @@ mod tests {
         assert_eq!(b["pb"].groups, Some(set(&["ZAGROS-DEV-OBSERVER"])));
         assert!(!b.contains_key("pc"));
         assert_eq!(b["pd"].groups, None);
-        assert!(is_handset("peer-d-zagros-dev-2026-09-01-iPhone", b.get("pd")));
+        assert!(is_handset(
+            "peer-d-zagros-dev-2026-09-01-iPhone",
+            b.get("pd")
+        ));
     }
 
     // -- governance ------------------------------------------------------------
@@ -4859,7 +4961,10 @@ mod tests {
             context_answer(Some("none"), Some("zagros"), "zagros", "zagros-dev"),
             None
         );
-        assert_eq!(context_answer(Some("none"), None, "zagros", "zagros-dev"), None);
+        assert_eq!(
+            context_answer(Some("none"), None, "zagros", "zagros-dev"),
+            None
+        );
         assert_eq!(
             context_answer(None, Some("zagros-dev"), "c", "zagros-dev"),
             None
@@ -4998,7 +5103,10 @@ mod tests {
         assert!(text.starts_with("version: 1\n"));
         let d = load_decl(&dir, "zagros-dev").unwrap();
         assert_eq!(d.entries().len(), 2);
-        assert_eq!(d.entries().iter().find(|e| e.peer == "peer-a"), Some(&merged));
+        assert_eq!(
+            d.entries().iter().find(|e| e.peer == "peer-a"),
+            Some(&merged)
+        );
         assert_eq!(d.entries().iter().find(|e| e.peer == "peer-b"), Some(&e2));
         // _scope.yaml untouched.
         assert!(std::fs::read_to_string(dir.join("_scope.yaml"))
@@ -5047,7 +5155,10 @@ mod tests {
             SERVICES_FILE
         );
         assert_eq!(
-            target_fragment(&EntryForm::Exact(set(&["ZAGROS-DEV-PROBATION-DEVELOPER"])), p),
+            target_fragment(
+                &EntryForm::Exact(set(&["ZAGROS-DEV-PROBATION-DEVELOPER"])),
+                p
+            ),
             HOLDS_FILE
         );
         assert_eq!(
@@ -5101,12 +5212,10 @@ mod tests {
         assert!(body.contains(
             "goat_warrant_membership_privileged_quarantine_blocked{scope=\"zagros-dev\"} 1\n"
         ));
-        assert!(body.contains(
-            "goat_warrant_membership_baseline_declared_total{scope=\"zagros-dev\"} 2\n"
-        ));
-        assert!(
-            body.contains("goat_warrant_membership_changes_applied_total{scope=\"zagros-dev\"} 2\n")
-        );
+        assert!(body
+            .contains("goat_warrant_membership_baseline_declared_total{scope=\"zagros-dev\"} 2\n"));
+        assert!(body
+            .contains("goat_warrant_membership_changes_applied_total{scope=\"zagros-dev\"} 2\n"));
         assert!(body.contains("goat_warrant_membership_match_total"));
         assert!(body.contains("goat_warrant_membership_paused{scope=\"zagros-dev\"} 0\n"));
     }
@@ -5169,7 +5278,10 @@ mod tests {
             // another scope's file
             (pause_json("zagros", "2026-09-23T11:00:00Z"), "zagros-dev"),
             // further out than any pause may run (hand-edited)
-            (pause_json("zagros-dev", "2030-01-01T00:00:00Z"), "zagros-dev"),
+            (
+                pause_json("zagros-dev", "2030-01-01T00:00:00Z"),
+                "zagros-dev",
+            ),
         ] {
             let st = pause_state(Some(&text), scope, now);
             assert!(matches!(st, PauseState::Malformed(_)), "{text}: {st:?}");
@@ -5221,7 +5333,10 @@ mod tests {
     fn pause_refuses_a_scope_that_is_not_a_plain_id() {
         let now = t("2026-09-23T10:00:00Z");
         for s in ["../etc", "ZAGROS", "a/b", ""] {
-            assert!(build_pause(s, "1h", "why", "maintainer", now).is_err(), "{s}");
+            assert!(
+                build_pause(s, "1h", "why", "maintainer", now).is_err(),
+                "{s}"
+            );
         }
     }
 

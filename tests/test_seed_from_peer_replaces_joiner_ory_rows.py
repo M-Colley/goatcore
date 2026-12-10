@@ -195,7 +195,9 @@ class AgainstPostgres(unittest.TestCase):
 
     def test_a_fresh_joiners_own_signing_key_does_not_survive_the_seed(self):
         item = next(d for d in seed_databases() if d["db"] == "hydra")
-        schema = "CREATE TABLE hydra_client (id text PRIMARY KEY);\nCREATE TABLE hydra_jwk (pk serial PRIMARY KEY, sid text, kid text);\n"
+        # The seed play installs the revocation guard first, so the ledger exists.
+        schema = ("CREATE TABLE hydra_client (id text PRIMARY KEY);\nCREATE TABLE hydra_jwk (pk serial PRIMARY KEY, sid text, kid text);\n"
+                  "CREATE TABLE goat_revocations (id text PRIMARY KEY);\n")
         self.assertEqual(self.psql(schema + "INSERT INTO hydra_jwk (sid, kid) VALUES ('hydra.openid.id-token', 'joiner-own');").returncode, 0)
         dump = "INSERT INTO public.hydra_jwk (pk, sid, kid) VALUES (101, 'hydra.openid.id-token', 'founder-1'), (102, 'hydra.jwt.access-token', 'founder-2');\n"
         r = self.psql(render(self._tmp.name, item, False) + dump + END.read_text())

@@ -1,0 +1,16 @@
+code: GB-622
+tool: ansible
+title: goat_admin is declared for replication while a site keeps the admin stores in their own databases
+what: "spock-mesh-peering wires the admin stores' shared database, goat_admin, into replication only on a goatnet whose every site keeps the admin stores there (admin_stores_shared_database true; ADR 1296 rollout step 5). Before it changes anything on a peer it reads that flag at this site and at every peer it wires, and stops when spock_mesh_databases names goat_admin and a site has the flag false or unset. Such a site has no goat_admin to subscribe to, and its stores' own databases refuse the spock extension (GB-538). The message names each such site."
+causes:
+  - "a goatnet on the stores' own databases (portal_registry, id_console_onboard, id_console_orgs) added goat_admin to spock_mesh_databases"
+  - "a site joined a goatnet born on goat_admin without admin_stores_shared_database: true in its group_vars"
+  - "admin_stores_shared_database is set in a file a peer does not read (a host's own vars at one site only)"
+fixes:
+  - "on a goatnet born on goat_admin, set admin_stores_shared_database: true in the group_vars of each site the message names, then run the play again"
+  - "on a goatnet whose sites keep the stores in their own databases, remove goat_admin from spock_mesh_databases; each site keeps its rows"
+  - "to move a site's stores into goat_admin, migrate it with ops/postgres/admin-stores-merge/drive.sh (RUNBOOK.md beside it) first"
+read: docs/adr/1296-admin-stores-share-one-database-one-schema-each.md
+exit: 2
+matches:
+  - "GB-622: "

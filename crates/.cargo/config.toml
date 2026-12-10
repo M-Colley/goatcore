@@ -1,0 +1,5 @@
+# Test threads get the main thread's 8 MiB stack. A unit test that builds
+# goatbuilder's whole command tree (clap derive) needs more than libtest's
+# 2 MiB default in a debug build. An RUST_MIN_STACK already set wins.
+[env]
+RUST_MIN_STACK = "8388608"

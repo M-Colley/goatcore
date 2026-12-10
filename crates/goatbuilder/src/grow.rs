@@ -218,7 +218,10 @@ pub fn grow_with(
         }
     }
 
+    // The hand-over's three steps, framed by the runner (goatbuilder-output-levels.md).
+    crate::runner::phase("1", "write the grown configuration", "");
     if already {
+        crate::runner::skipped(&format!("{TARGET} already holds the grown configuration"));
         checks.push(row(
             "wrote",
             format!("{TARGET} already holds the grown configuration; kept"),
@@ -226,10 +229,18 @@ pub fn grow_with(
     } else {
         write(
             &target,
-            &format!("{HEADER}{}", serde_yaml::to_string(&grown).map_err(|e| goat_errors::coded("GB-322", format!("could not write the grown config as YAML: {e}")))?),
+            &format!(
+                "{HEADER}{}",
+                serde_yaml::to_string(&grown).map_err(|e| goat_errors::coded(
+                    "GB-322",
+                    format!("could not write the grown config as YAML: {e}")
+                ))?
+            ),
         )?;
+        crate::runner::done(&format!("wrote {TARGET}"));
         checks.push(row("wrote", format!("wrote {TARGET}")));
     }
+    crate::runner::phase("2", "hand the rendered files over", "");
     let out = crate::runner::Cmd::new("python3")
         .arg(&renderer)
         .args(&render_args)
@@ -259,12 +270,14 @@ pub fn grow_with(
     {
         checks.push(row("handed over", line.trim().to_string()));
     }
+    crate::runner::phase("3", &format!("remove {LITE_FILE}"), "");
     std::fs::remove_file(&lite_path).map_err(|e| {
         goat_errors::coded(
             "GB-254",
             format!("cannot remove {}: {e}", lite_path.display()),
         )
     })?;
+    crate::runner::done(&format!("removed {LITE_FILE}"));
     checks.push(row(
         "removed",
         format!("removed {LITE_FILE}: no later run takes the lite path"),
@@ -692,6 +705,46 @@ mod tests {
             Some("GB-244")
         );
         assert!(!dir.join(TARGET).exists());
+    }
+
+    /// A goatlite checkout has no ops/goatbuilder/goatbuilder.yaml of its own, so
+    /// grow takes repo and components from the sources gen-config.py builds the
+    /// config from: ops/goatbuilder/project.yml's repo block and the components of
+    /// ops/pins/fleet-pins.yaml, in gen-config's shape.
+    #[test]
+    fn a_four_fact_goatlite_takes_repo_and_components_from_the_checkouts_sources() {
+        let dir = checkout();
+        let four = "schema: goatbuilder/v1\npreset: lite\nlite:\n  name: pasture\n  host: 192.0.2.50\n  ssh_user: ubuntu\n  admin: admin@example.org\n";
+        std::fs::write(dir.join(LITE_FILE), four).unwrap();
+        std::fs::create_dir_all(dir.join("ops/goatbuilder")).unwrap();
+        std::fs::create_dir_all(dir.join("ops/pins")).unwrap();
+        std::fs::write(
+            dir.join("ops/goatbuilder/project.yml"),
+            "repo:\n  source: example-org/pasture-release\n  image_namespace: ghcr.io/example-org\n",
+        )
+        .unwrap();
+        std::fs::write(
+            dir.join("ops/pins/fleet-pins.yaml"),
+            "components:\n  goat-zenoh:\n    image_workflow: .github/workflows/goat-zenoh.yml\n    var: goat_zenoh_image\n  goat-relay:\n    image_workflow: .github/workflows/goat-relay.yml\n    ledger_component: relay\n",
+        )
+        .unwrap();
+        grow(&dir, false).unwrap();
+        let grown = config::load_value(&dir.join(TARGET)).unwrap();
+        assert_eq!(
+            grown.pointer("/repo"),
+            Some(&serde_json::json!({
+                "source": "example-org/pasture-release",
+                "image_namespace": "ghcr.io/example-org",
+                "signing": "intent-sign"
+            }))
+        );
+        assert_eq!(
+            grown.pointer("/components"),
+            Some(&serde_json::json!({
+                "goat-relay": {"image_workflow": "goat-relay.yml", "declared_in": "ops/pins/fleet-pins.yaml", "ledger": "relay"},
+                "goat-zenoh": {"image_workflow": "goat-zenoh.yml", "declared_in": "ops/pins/fleet-pins.yaml", "var": "goat_zenoh_image"}
+            }))
+        );
     }
 
     /// A renderer that fails stops the run before goatlite.yaml is removed, so the

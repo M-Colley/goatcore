@@ -1,0 +1,12 @@
+# A goatlite with no route out: a LAN time server and no public NTS servers
+# (lite.time_sources, lite.nts_sources), as ops/vm-image/zero-saas/lab.sh writes it.
+schema: goatbuilder/v1
+preset: lite
+lite:
+  name: zagros
+  host: 192.0.2.10
+  ssh_user: ubuntu
+  admin: admin@example.org
+  disk_encryption: false
+  time_sources: [192.0.2.1]
+  nts_sources: []

@@ -133,10 +133,9 @@ pub(crate) async fn gather(ctx: &super::Ctx) -> anyhow::Result<Verdicts> {
     let router = router_endpoint(&ctx.profile)?;
     // A context without a portal key file still gets every other row;
     // the portal row then reads the endpoint itself (probe_portal_any).
-    let mut portal = ctx
-        .profile
-        .portal_client()
-        .unwrap_or_else(|_| panoscope_core::portal::PortalClient::new(String::new(), String::new()));
+    let mut portal = ctx.profile.portal_client().unwrap_or_else(|_| {
+        panoscope_core::portal::PortalClient::new(String::new(), String::new())
+    });
 
     // Name-resolution pass (ADR 1082): live DNS first, signed-snapshot
     // fallback second, per target. The outcome feeds (a) the `names`
@@ -202,7 +201,8 @@ pub(crate) async fn gather(ctx: &super::Ctx) -> anyhow::Result<Verdicts> {
     })
 }
 
-// --- WireGuard PQC (Rosenpass) state — read from the local netbird daemon ---
+// --- WireGuard PQC state (NetBird ML-KEM, ADR 1303, or Rosenpass) — read from
+// the local netbird daemon ---
 
 /// Budget for `netbird status --json` (local IPC round-trip).
 const PQC_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -226,7 +226,10 @@ async fn probe_pqc() -> Verdict {
         Err(_) => {
             return verdict_neutral(tr2!(
                 "status-pqc-unknown",
-                reason = format!("netbird status gave no answer in {}s", PQC_PROBE_TIMEOUT.as_secs())
+                reason = format!(
+                    "netbird status gave no answer in {}s",
+                    PQC_PROBE_TIMEOUT.as_secs()
+                )
             ))
         }
     };
@@ -235,6 +238,7 @@ async fn probe_pqc() -> Verdict {
             true,
             tr2!(
                 "status-pqc-on",
+                mechanism = p.mechanism.to_string(),
                 qr = p.qr_peers.to_string(),
                 connected = p.connected_peers.to_string()
             ),
@@ -250,16 +254,29 @@ async fn probe_pqc() -> Verdict {
 #[derive(Debug, PartialEq)]
 pub(crate) struct PqcState {
     pub(crate) on: bool,
+    /// `ML-KEM strict`, `ML-KEM permissive`, `Rosenpass` or `none`, NetBird's
+    /// own names for the mechanism (client/status/status.go, v0.85.0).
+    pub(crate) mechanism: &'static str,
     pub(crate) qr_peers: usize,
     pub(crate) connected_peers: usize,
 }
 
-/// Parse the PQC-relevant slice of `netbird status --json`: the global
-/// `quantumResistance` flag plus per-connected-peer counts. Pure for
-/// testability.
+/// Parse the PQC-relevant slice of `netbird status --json`: the local
+/// mechanism (`mlkemEnabled` / `mlkemStrict` from NetBird v0.85.0, else the
+/// Rosenpass flag `quantumResistance`) plus per-connected-peer counts. A
+/// peer's `quantumResistance` is true once its tunnel's post-quantum key is in
+/// place, by either mechanism. Pure for testability.
 pub(crate) fn parse_pqc(raw: &[u8]) -> Option<PqcState> {
     let v: serde_json::Value = serde_json::from_slice(raw).ok()?;
-    let on = v.get("quantumResistance")?.as_bool()?;
+    let rosenpass = v.get("quantumResistance")?.as_bool()?;
+    let flag = |k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+    let mechanism = match (flag("mlkemEnabled"), flag("mlkemStrict"), rosenpass) {
+        (true, true, _) => "ML-KEM strict",
+        (true, false, _) => "ML-KEM permissive",
+        (false, _, true) => "Rosenpass",
+        (false, _, false) => "none",
+    };
+    let on = mechanism != "none";
     let details = v
         .get("peers")
         .and_then(|p| p.get("details"))
@@ -287,6 +304,7 @@ pub(crate) fn parse_pqc(raw: &[u8]) -> Option<PqcState> {
     }
     Some(PqcState {
         on,
+        mechanism,
         qr_peers: qr,
         connected_peers: connected,
     })
@@ -407,7 +425,9 @@ async fn os_fronted(zone: &str, fwd_addr: &str) -> Option<bool> {
     if cfg!(target_os = "linux") {
         let out = timeout(
             Duration::from_secs(3),
-            tokio::process::Command::new("resolvectl").arg("status").output(),
+            tokio::process::Command::new("resolvectl")
+                .arg("status")
+                .output(),
         )
         .await
         .ok()?
@@ -639,13 +659,19 @@ pub(crate) async fn probe_ztol(router_locator: &str) -> Verdict {
 /// ZTOL probe with an optional pre-resolved address (the ADR 1082 fallback
 /// path: when mesh DNS is down and the snapshot answered, `addr` carries the
 /// snapshot-resolved IP; the summary keeps the hostname for display).
-pub(crate) async fn probe_ztol_at(router_locator: &str, addr: Option<std::net::SocketAddr>) -> Verdict {
+pub(crate) async fn probe_ztol_at(
+    router_locator: &str,
+    addr: Option<std::net::SocketAddr>,
+) -> Verdict {
     let (host, port) = match parse_zenoh_locator(router_locator) {
         Some(hp) => hp,
         None => {
             return verdict(
                 false,
-                tr2!("status-ztol-malformed", endpoint = router_locator.to_string()),
+                tr2!(
+                    "status-ztol-malformed",
+                    endpoint = router_locator.to_string()
+                ),
             )
         }
     };
@@ -658,7 +684,11 @@ pub(crate) async fn probe_ztol_at(router_locator: &str, addr: Option<std::net::S
     match timeout(TCP_PROBE_TIMEOUT, connect).await {
         Ok(Ok(_)) => verdict(
             true,
-            tr2!("status-ztol-tcp-ok", host = host.clone(), port = port.to_string()),
+            tr2!(
+                "status-ztol-tcp-ok",
+                host = host.clone(),
+                port = port.to_string()
+            ),
         ),
         Ok(Err(e)) => verdict(
             false,
@@ -687,12 +717,19 @@ pub(crate) async fn probe_ztol_at(router_locator: &str, addr: Option<std::net::S
 /// liveness verdict: `/api/health` takes no bearer token, so the probe
 /// runs without one and trusts the context's own CA roots beside the
 /// public ones, because a goatlite's portal certificate comes from the
-/// goatnet's own authority. Neutral only when the context names no portal.
+/// goatnet's own authority. Neutral when the context names no portal, and
+/// N/A when the context records that its site runs none (`portal_absent`,
+/// the reason the site's declarations give, which
+/// ops/scripts/create-founder-identity.sh reads from the endstate model: a
+/// joining site runs no portal until the goatnet opens a write class).
 async fn probe_portal_any(
     profile: &Profile,
     portal: &panoscope_core::portal::PortalClient,
     fallback: Option<(String, std::net::SocketAddr)>,
 ) -> Verdict {
+    if let Some(why) = profile.profile_field("portal_absent") {
+        return verdict_neutral(tr2!("status-portal-absent", why = why.clone()));
+    }
     if portal.is_enabled() {
         return probe_portal(portal).await;
     }
@@ -737,12 +774,7 @@ async fn probe_portal_keyless(
     let resp = match timeout(PORTAL_PROBE_TIMEOUT, http.get(&url).send()).await {
         Ok(Ok(r)) => r,
         Ok(Err(e)) => return Err(e.to_string()),
-        Err(_) => {
-            return Err(format!(
-                "timed out in {}s",
-                PORTAL_PROBE_TIMEOUT.as_secs()
-            ))
-        }
+        Err(_) => return Err(format!("timed out in {}s", PORTAL_PROBE_TIMEOUT.as_secs())),
     };
     if resp.status().is_success() {
         Ok(())
@@ -887,12 +919,23 @@ mod tests {
             "session not attempted (off mesh; see ztol)"
         );
         assert_eq!(
-            fl!(l, "status-ztol-unreachable", host = "h", port = "7447", ms = "1500"),
+            fl!(
+                l,
+                "status-ztol-unreachable",
+                host = "h",
+                port = "7447",
+                ms = "1500"
+            ),
             "off-mesh (router h:7447 unreachable in 1500ms)"
         );
         assert_eq!(fl!(l, "status-portal-ok"), "portal /api/health 2xx");
         assert_eq!(
-            fl!(l, "status-cert-valid", days_left = "30", not_after = "1779969600"),
+            fl!(
+                l,
+                "status-cert-valid",
+                days_left = "30",
+                not_after = "1779969600"
+            ),
             "cert valid; expires in 30d (unix=1779969600)"
         );
         assert_eq!(
@@ -911,7 +954,10 @@ mod tests {
             names: v(true),
             pqc: v(true),
             device: v(true),
-            session: verdict(false, tr2!("status-session-timeout", secs = "5".to_string())),
+            session: verdict(
+                false,
+                tr2!("status-session-timeout", secs = "5".to_string()),
+            ),
         };
         let s = serde_json::to_string(&all).unwrap();
         assert!(
@@ -946,13 +992,54 @@ mod tests {
         (url, h)
     }
 
+    /// A context whose site runs no portal by declaration (`portal_absent`)
+    /// reads N/A on the portal row, with the reason, and never fails the
+    /// exit code, even though its portal_endpoint answers 404.
+    #[tokio::test]
+    async fn a_portal_the_site_declares_absent_reads_not_applicable() {
+        let (url, _server) = one_shot("HTTP/1.1 404 Not Found").await;
+        let dir = tempfile::tempdir().unwrap();
+        let profile = Profile {
+            dir: dir.path().to_path_buf(),
+            context: "zagros-b".into(),
+        };
+        std::fs::create_dir_all(profile.context_dir()).unwrap();
+        let keyless = panoscope_core::portal::PortalClient::new(String::new(), String::new());
+        std::fs::write(
+            profile.profile_toml_path(),
+            format!("portal_endpoint = \"{url}\"\n"),
+        )
+        .unwrap();
+        let v = probe_portal_any(&profile, &keyless, None).await;
+        assert!(
+            !v.ok,
+            "without the declaration the 404 fails: {}",
+            v.summary
+        );
+        let (url, _server) = one_shot("HTTP/1.1 404 Not Found").await;
+        std::fs::write(
+            profile.profile_toml_path(),
+            format!("portal_endpoint = \"{url}\"\nportal_absent = \"declared, not yet built at this site (gate row I4)\"\n"),
+        )
+        .unwrap();
+        let v = probe_portal_any(&profile, &keyless, None).await;
+        assert!(v.ok && v.neutral, "{}", v.summary);
+        assert_eq!(
+            v.summary,
+            "portal N/A: this site runs no portal (declared, not yet built at this site (gate row I4))"
+        );
+    }
+
     #[tokio::test]
     async fn keyless_portal_probe_reads_health_without_a_bearer() {
         let (url, h) = one_shot("HTTP/1.1 200 OK").await;
         assert_eq!(probe_portal_keyless(&url, None, None).await, Ok(()));
         let head = h.await.unwrap();
         assert!(head.starts_with("GET /api/health "), "request: {head}");
-        assert!(!head.to_ascii_lowercase().contains("authorization"), "sent a bearer: {head}");
+        assert!(
+            !head.to_ascii_lowercase().contains("authorization"),
+            "sent a bearer: {head}"
+        );
     }
 
     #[tokio::test]
@@ -972,7 +1059,10 @@ mod tests {
         );
         let n = verdict_neutral(tr2!("status-portal-no-endpoint"));
         assert!(n.ok && n.neutral);
-        assert_eq!(n.summary, "portal not probed (this context names no portal)");
+        assert_eq!(
+            n.summary,
+            "portal not probed (this context names no portal)"
+        );
     }
 
     #[test]
@@ -1001,6 +1091,7 @@ mod tests {
         .to_string();
         let p = parse_pqc(raw.as_bytes()).unwrap();
         assert!(p.on);
+        assert_eq!(p.mechanism, "Rosenpass");
         assert_eq!((p.qr_peers, p.connected_peers), (1, 2));
 
         // Global off + no details still parses (state line says OFF).
@@ -1012,15 +1103,54 @@ mod tests {
     }
 
     #[test]
+    fn pqc_parse_names_the_ml_kem_mode() {
+        // NetBird v0.85.0 reports ML-KEM beside the Rosenpass flag; the
+        // status line names ML-KEM, strict before permissive.
+        let doc = |en: bool, st: bool| {
+            serde_json::json!({
+                "quantumResistance": false, "mlkemEnabled": en, "mlkemStrict": st,
+                "peers": {"details": [{"status": "Connected", "quantumResistance": true}]}
+            })
+            .to_string()
+        };
+        let p = parse_pqc(doc(true, true).as_bytes()).unwrap();
+        assert!(p.on);
+        assert_eq!(p.mechanism, "ML-KEM strict");
+        assert_eq!((p.qr_peers, p.connected_peers), (1, 1));
+        assert_eq!(
+            parse_pqc(doc(true, false).as_bytes()).unwrap().mechanism,
+            "ML-KEM permissive"
+        );
+        let off = parse_pqc(doc(false, false).as_bytes()).unwrap();
+        assert!(!off.on);
+        assert_eq!(off.mechanism, "none");
+    }
+
+    #[test]
     fn scutil_fronting_detection() {
         // Real shape from a live capture (browser gate).
         let fronted = "resolver #5\n  domain   : netbird.zagros.example\n  nameserver[0] : 127.0.0.1\n  port     : 53531\n  flags    : Supplemental\n";
-        assert!(scutil_zone_fronted(fronted, "netbird.zagros.example", "127.0.0.1", "53531"));
+        assert!(scutil_zone_fronted(
+            fronted,
+            "netbird.zagros.example",
+            "127.0.0.1",
+            "53531"
+        ));
         // Same zone pointed at the netbird proxy → not fronted.
         let direct = "resolver #5\n  domain   : netbird.zagros.example\n  nameserver[0] : 100.127.0.252\n  port     : 53\n";
-        assert!(!scutil_zone_fronted(direct, "netbird.zagros.example", "127.0.0.1", "53531"));
+        assert!(!scutil_zone_fronted(
+            direct,
+            "netbird.zagros.example",
+            "127.0.0.1",
+            "53531"
+        ));
         // The ip+port must be claimed by the ZONE's block, not another's.
         let split = "resolver #4\n  domain   : other.zone\n  nameserver[0] : 127.0.0.1\n  port     : 53531\nresolver #5\n  domain   : netbird.zagros.example\n  nameserver[0] : 100.127.0.252\n";
-        assert!(!scutil_zone_fronted(split, "netbird.zagros.example", "127.0.0.1", "53531"));
+        assert!(!scutil_zone_fronted(
+            split,
+            "netbird.zagros.example",
+            "127.0.0.1",
+            "53531"
+        ));
     }
 }

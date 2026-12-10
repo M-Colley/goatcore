@@ -1,0 +1,9 @@
+client_version	0.85.0
+peers	50
+rosenpass	off
+pq_mlkem	on
+uplink	2mbit
+phases_s	warm=300 churn=42000 quiet=900
+churn_every_s	60
+seed	1
+sample_s	30

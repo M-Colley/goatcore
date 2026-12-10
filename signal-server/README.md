@@ -100,6 +100,13 @@ docker run --rm -p 10000:10000 -p 9090:9090 \
   set ~1000 so a mesh-flap failover onto the relay leg doesn't feed the
   circuit breaker spurious deadline failures. The broadcast budget
   scales with it (`max(500ms, 2×timeout)`).
+- `SIGNAL_PEER_QUEUE_MESSAGES` / `SIGNAL_PEER_QUEUE_BYTES` — each
+  registered peer's outbound queue, in messages and in bytes. 0/unset =
+  128 messages and 256 KiB. A message that would pass either limit is
+  dropped and counted as `outbound_full`; a message larger than the byte
+  limit still goes into an empty queue. The defaults hold the burst a peer
+  receives on joining a mesh of about 80 peers with NetBird's ML-KEM key
+  in every offer (about 3.1 KB each, against about 0.8 KB without).
 - The negative cache records recipient-offline only when the federation
   broadcast was COMPLETE — every peer gave a definitive answer for that
   call. A breaker skip, RPC error, or timeout suppresses caching for

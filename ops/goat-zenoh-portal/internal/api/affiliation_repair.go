@@ -28,6 +28,8 @@ func (s *Server) repairMachineAffiliation(w http.ResponseWriter, r *http.Request
 		writeError(w, http.StatusBadRequest, "invalid_affiliation_repair", err.Error())
 	case errors.Is(err, registry.ErrAffiliationRepairStale):
 		writeError(w, http.StatusConflict, "affiliation_repair_stale", err.Error())
+	case errors.Is(err, registry.ErrNotOwnerSite):
+		writeError(w, http.StatusConflict, "not_owner_site", err.Error())
 	case err != nil:
 		writeError(w, http.StatusInternalServerError, "affiliation_repair_failed", err.Error())
 	default:

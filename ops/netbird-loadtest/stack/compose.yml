@@ -1,0 +1,75 @@
+# NetBird load-test stack: goat's management, signal and relay at the pinned
+# images, on one host, for ops/netbird-loadtest/stack/run.sh. Scratch only:
+# every value here is synthetic and generated per run by run.sh into .env.
+# Resource limits are the fleet defaults of ops/compose/mgmt-host/docker-compose.yml,
+# so the stack is measured under the limits a goatnet runs with.
+services:
+  postgres-a:
+    image: ${POSTGRES_SPOCK_IMAGE:?}
+    command: ["postgres", "-c", "config_file=/etc/postgresql/postgresql.conf"]
+    environment:
+      POSTGRES_PASSWORD: ${PG_SCRATCH_PASS:?}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -h 127.0.0.1"]
+      interval: 2s
+      retries: 60
+
+  signal-a:
+    image: ${SIGNAL_SERVER_IMAGE:?}
+    container_name: pqc-signal-a
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits: {cpus: "${SIGNAL_A_CPUS:-1.0}", memory: "${SIGNAL_A_MEMORY:-512M}"}
+    command:
+      - --node=pqcload-a
+      - --grpc-addr=:10000
+      - --metrics-addr=:9090
+      - --federation-peers=
+    environment:
+      - GODEBUG=multipathtcp=0
+    ports:
+      - "10000:10000"
+      - "127.0.0.1:9090:9090"
+
+  management-a:
+    image: ${NETBIRD_MGMT_IMAGE:?}
+    container_name: pqc-management-a
+    cap_drop: [ALL]
+    deploy:
+      resources:
+        limits: {cpus: "${MANAGEMENT_A_CPUS:-1.0}", memory: "${MANAGEMENT_A_MEMORY:-512M}"}
+    depends_on:
+      postgres-a: {condition: service_healthy}
+      signal-a: {condition: service_started}
+    environment:
+      NB_DISABLE_GEOLOCATION: "true"
+      NETBIRD_STORE_ENGINE_POSTGRES_DSN: "host=postgres-a user=postgres password=${PG_SCRATCH_PASS:?} dbname=netbird sslmode=disable client_encoding=UTF8"
+      NETBIRD_MIGRATION_MARKER: /opt/netbird-ha/migrations.allow
+      NB_PEER_UPDATE_INTERVAL_MS: "500"
+      NB_PEER_UPDATE_STARTUP_PERIOD_S: "90"
+    volumes:
+      - ./management.json:/etc/netbird/management.json:ro
+      - ./marker:/opt/netbird-ha:rw
+    ports:
+      - "8080:80"
+    command: ["management", "--log-file=console"]
+
+  relay:
+    image: ${NETBIRD_RELAY_IMAGE:?}
+    container_name: pqc-relay
+    environment:
+      NB_LOG_LEVEL: info
+      NB_LISTEN_ADDRESS: ":33080"
+      NB_EXPOSED_ADDRESS: "rel://${STACK_ADDR:?}:33080"
+      NB_AUTH_SECRET: ${RELAY_SCRATCH_AUTH:?}
+      GOMAXPROCS: "1"
+    ports:
+      - "33080:33080/tcp"
+      - "33080:33080/udp"
+
+  bootstrap:
+    image: ${MGMT_HOST_BOOTSTRAP_IMAGE:?}
+    profiles: ["bootstrap"]
+    environment:
+      PGDSN: "host=postgres-a user=postgres password=${PG_SCRATCH_PASS:?} dbname=netbird sslmode=disable client_encoding=UTF8"

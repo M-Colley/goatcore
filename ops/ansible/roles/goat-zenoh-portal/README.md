@@ -37,8 +37,16 @@ Zenoh trial fabric onto a single host. Per design at
 | `portal_zenoh_rest_url` | zenohd REST plugin URL | `http://zenohd:8000` |
 | `portal_acl_config_path` | live zenohd `config.json5` the portal edits in place | `/etc/goat-zenoh/config.json5` |
 | `portal_acl_container_name` | zenohd container — target of the opt-in SIGHUP | `goat-zenoh-router` |
+| `portal_router_rest_url` | the router's REST port on this host, polled at `/@/local/router` after the portal starts (`tasks/router-wait.yml`) | `http://127.0.0.1:{{ goat_zenoh_rest_port \| default(8000) }}` |
+| `portal_slot_reload_unit` | the slot-fragment reload unit the goat-zenoh role installs; with none on this host the role does not wait | `{{ zenoh_stack }}-slot-fragment-reload.service` |
+| `portal_router_wait_retries`, `portal_router_wait_delay` | how long the role waits for the recreated router to answer before it stops with GB-576 | `100`, `3` (300 s) |
+| `portal_slot_reload_script` | the reload script the goat-zenoh role installs; the role runs it with `--check` until the router has loaded the portal's fragment, and refuses with GB-640 first when the script does not offer `--check` (deploy the router, phase 9) | `/usr/local/sbin/{{ zenoh_stack }}-slot-fragment-reload` |
+| `portal_router_load_retries`, `portal_router_load_delay` | how long it waits for that load, longer than the reload's 300 s batch window | `40`, `10` (400 s) |
+| `portal_router_render_retries`, `portal_router_render_delay` | how long it waits for the portal's boot render of the slot fragment | `30`, `2` |
 | `portal_acl_docker_socket` | Docker Engine API socket for the opt-in router SIGHUP. Empty: no socket is mounted and no signal is sent. Set, it is mounted read-write and regrouped to the portal's gid, which makes the portal root on the host (GHSA-6828); zenohd 1.9 ignores SIGHUP, so leave it empty | `""` |
 | `portal_docker_host_socket`, `portal_docker_socket_group` | with `portal_acl_docker_socket` empty, a socket at this path that an earlier deploy left with the portal's gid (65532) is given back to this group, mode 0660 (`tasks/docker-socket.yml`) | `/var/run/docker.sock`, `docker` |
+| `portal_db_tls` (goat-zenoh-portal-store) | true: the registry and NetBird ledger connection strings use `sslmode=verify-full` and the portal's SVID; the `goat-zenoh-portal-spiffe-helper` sidecar writes it into `portal_svid_dir`, mounted read only as `/svid`, and the role waits for its three files before the portal starts (`tasks/db-tls.yml`). Needs `portal_store` postgres, this host's SPIRE agent socket and the spiffe-helper image pinned by digest. False removes the helper and its files | `false` |
+| `portal_svid_dir`, `portal_spire_socket_dir`, `portal_spire_uid` | the SVID directory on the host, the SPIRE agent's socket directory, and the user the helper runs as (the portal image's) | `/var/lib/goat-zenoh-portal-svid`, `/run/spire/sockets`, `65532` |
 | `portal_acl_storage_dir_prefix` | per-vendor rocksdb parent dir | `/var/lib/goat-zenoh/rocksdb` |
 | `portal_acl_reload_fake` | skip SIGHUP step (marker edits still run) | `false` |
 | `portal_ca_bundle_dir` | mounted ro into container | `/etc/<site_id>-ca` |
@@ -52,7 +60,7 @@ Zenoh trial fabric onto a single host. Per design at
 | `portal_site`, `portal_hub_site` | this site's Spock node name and the goatnet's hub, rendered as `GOAT_SITE` and `GOAT_HUB_SITE`; from `goatnet_site` (host_vars) and `goatnet_hub_site` (group_vars). The portal logs both at start. No `goatnet_site`: neither is rendered, single-site. A site without a hub fails the deploy | `""`, `""` |
 | `portal_slot_ranges` | each site's share of the slot pool, `site:lo-hi,...`, rendered as `PORTAL_SLOT_RANGES`; from `goatnet_slot_ranges` (group_vars), the same list at every site. Required when `goatnet_site` is set, on a goatnet of one site too: remove `goatnet_site` to run single-site, or declare its one range. The portal refuses a start whose list differs from the ranges its registry holds | `""` |
 | `portal_release_sets` | this goatnet's release sets, `[{set, prefix, members}]` in the shape of `ops/permissions/release-sets.yaml`; declared in the goatnet's `group_vars/<site>_hosts/data-access.yml`. Non-empty: the role renders the portal's registry from it (`templates/release-sets.yaml.j2`). Empty: the deploy fails unless `portal_release_sets_use_example` is true | `[]` |
-| `portal_release_sets_use_example` | with no `portal_release_sets`, install the example registry `ops/permissions/release-sets.yaml`; otherwise the deploy fails (`tasks/release-sets-guard.yml`) | true on the example goatnet (`site_id` zagros, zagros-*), else `false` |
+| `portal_release_sets_use_example` | with no `portal_release_sets`, install the example registry `ops/permissions/release-sets.yaml`; otherwise the deploy fails (`tasks/release-sets-guard.yml`), and phase 1's config preflight (`ops/scripts/standup-config-preflight.py`) refuses the goatnet first, GB-573 | true on the example goatnet (`site_id` zagros, zagros-*), else `false` |
 | `portal_release_sets_path` | where the registry lands on the host; `""` disables the Data-Access release reveal | `{{ portal_data_dir }}/release-sets.yaml` |
 | `portal_carriage_signer_key_pem`, `portal_carriage_signer_cert_pem` | the pod-carriage generation signer (ADR 1251): ECDSA P-256 key and its certificate, PEM. Supplied by the goatnet overlay from its own prefixed environment names (`<SITE>_PORTAL_CARRIAGE_SIGNER_KEY_PEM` / `_CERT_PEM` through `with-secrets`); the role reads no environment for them. Both set: written to `portal_carriage_dir` (key 0600), mounted read-only, `PORTAL_CARRIAGE_SIGNER_KEY/_CERT` set. Both empty: carriage unconfigured, one line says so (`tasks/carriage-signer.yml`) | `""` |
 | `portal_carriage_enabled` | refuse the deploy unless both signer PEMs are set | `false` |
@@ -102,7 +110,7 @@ Zenoh trial fabric onto a single host. Per design at
 
 ## What this role does NOT do
 
-- Deploy `zenohd` itself (Track A / `roles/zenoh/`).
+- Deploy `zenohd` itself (`roles/goat-zenoh/`).
 - Mint the goatnet's CA root or seed the age identity (an operator
   ceremony).
 - Provision a public DNS record. Trial fabric is mesh-only.

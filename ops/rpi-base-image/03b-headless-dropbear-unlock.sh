@@ -46,7 +46,7 @@ set -euo pipefail
 # =============================================================
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'
-BLUE='\033[0;34m'; CYAN='\033[0;36m'; WHITE='\033[1;37m'
+BLUE='\033[0;34m'; CYAN='\033[0;36m'
 BOLD='\033[1m'; NC='\033[0m'
 
 info()  { printf "${CYAN}>${NC} %s\n" "$*"; }
@@ -57,9 +57,7 @@ error() { printf "${RED}[error]${NC} %s\n" "$*" >&2; }
 
 banner() {
     echo ""
-    printf "${BLUE}${BOLD}  ┌──────────────────────────────────┐${NC}\n"
-    printf "${BLUE}${BOLD}  │  ${WHITE}ODT ${NC}${BLUE}${BOLD}│${NC} ${GREEN}%-24s${BLUE}${BOLD}  │${NC}\n" "$1"
-    printf "${BLUE}${BOLD}  └──────────────────────────────────┘${NC}\n\n"
+    printf "${BOLD}%s${NC}\n\n" "$1"
 }
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -188,7 +186,9 @@ check_component() {
     local name="$1"; shift
     local pat
     for pat in "$@"; do
-        if printf '%s\n' "$LIST" | grep -qE "$pat"; then
+        # A here-string, not a pipe: under pipefail, grep -q's early exit would
+        # kill the writer with SIGPIPE and fail a check whose match it found.
+        if grep -qE "$pat" <<< "$LIST"; then
             ok "present: ${name}"
             return 0
         fi

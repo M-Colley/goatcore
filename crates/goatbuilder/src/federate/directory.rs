@@ -112,7 +112,12 @@ pub struct Http(ureq::Agent);
 
 impl Http {
     pub fn new() -> Self {
-        Http(ureq::AgentBuilder::new().timeout_connect(Duration::from_secs(10)).timeout(Duration::from_secs(30)).build())
+        Http(
+            ureq::AgentBuilder::new()
+                .timeout_connect(Duration::from_secs(10))
+                .timeout(Duration::from_secs(30))
+                .build(),
+        )
     }
 }
 
@@ -132,8 +137,15 @@ impl Fetch for Http {
         let status = resp.status();
         let content_type = resp.header("content-type").unwrap_or("").to_string();
         let mut body = Vec::new();
-        resp.into_reader().take(1 << 20).read_to_end(&mut body).map_err(|e| format!("read {url}: {e}"))?;
-        Ok(Answer { status, content_type, body })
+        resp.into_reader()
+            .take(1 << 20)
+            .read_to_end(&mut body)
+            .map_err(|e| format!("read {url}: {e}"))?;
+        Ok(Answer {
+            status,
+            content_type,
+            body,
+        })
     }
 }
 
@@ -146,24 +158,38 @@ pub fn base_url(flag: Option<&str>) -> anyhow::Result<String> {
     };
     let u = raw.trim().trim_end_matches('/').to_string();
     if u.is_empty() {
-        return Err(goat_errors::coded("GB-370", format!("no directory URL: pass --url or set {URL_ENV}")).into());
+        return Err(goat_errors::coded(
+            "GB-370",
+            format!("no directory URL: pass --url or set {URL_ENV}"),
+        )
+        .into());
     }
     if !(u.starts_with("https://") || u.starts_with("http://")) || u.contains(char::is_whitespace) {
-        return Err(goat_errors::coded("GB-370", format!("the directory URL {u:?} is not an http(s) URL")).into());
+        return Err(goat_errors::coded(
+            "GB-370",
+            format!("the directory URL {u:?} is not an http(s) URL"),
+        )
+        .into());
     }
     Ok(u)
 }
 
 /// A sovereign id or counterparty as saltlick accepts it: [a-z0-9-], 2 to 16.
 fn valid_id(s: &str) -> bool {
-    (2..=16).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    (2..=16).contains(&s.len())
+        && s.bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
 }
 
 fn check_id(what: &str, s: &str) -> anyhow::Result<()> {
     if valid_id(s) {
         Ok(())
     } else {
-        Err(goat_errors::coded("GB-370", format!("{what} {s:?} is not a directory id: 2 to 16 of a-z, 0-9 and -")).into())
+        Err(goat_errors::coded(
+            "GB-370",
+            format!("{what} {s:?} is not a directory id: 2 to 16 of a-z, 0-9 and -"),
+        )
+        .into())
     }
 }
 
@@ -172,45 +198,100 @@ fn check_id(what: &str, s: &str) -> anyhow::Result<()> {
 /// answer at all, or something that is not saltlick, is GB-371.
 pub fn version(f: &dyn Fetch, base: &str) -> anyhow::Result<Version> {
     let url = format!("{base}/v1/version");
-    let a = f.get(&url).map_err(|e| goat_errors::coded("GB-371", format!("the directory at {base} did not answer: {e}")))?;
+    let a = f.get(&url).map_err(|e| {
+        goat_errors::coded(
+            "GB-371",
+            format!("the directory at {base} did not answer: {e}"),
+        )
+    })?;
     if a.status == 404 {
         // Older release: confirm it is a directory at all.
-        let h = f.get(&format!("{base}/healthz")).map_err(|e| goat_errors::coded("GB-371", format!("the directory at {base} did not answer: {e}")))?;
+        let h = f.get(&format!("{base}/healthz")).map_err(|e| {
+            goat_errors::coded(
+                "GB-371",
+                format!("the directory at {base} did not answer: {e}"),
+            )
+        })?;
         if h.status != 200 {
-            return Err(goat_errors::coded("GB-371", format!("{base} is not answering as a peering directory: /healthz gave HTTP {}", h.status)).into());
+            return Err(goat_errors::coded(
+                "GB-371",
+                format!(
+                    "{base} is not answering as a peering directory: /healthz gave HTTP {}",
+                    h.status
+                ),
+            )
+            .into());
         }
-        return Ok(Version { url: base.to_string(), release: None, routes: None });
+        return Ok(Version {
+            url: base.to_string(),
+            release: None,
+            routes: None,
+        });
     }
     if a.status != 200 {
-        return Err(goat_errors::coded("GB-371", format!("{url} answered HTTP {}", a.status)).into());
+        return Err(
+            goat_errors::coded("GB-371", format!("{url} answered HTTP {}", a.status)).into(),
+        );
     }
-    let v: serde_json::Value = serde_json::from_slice(&a.body).map_err(|e| goat_errors::coded("GB-371", format!("{url} is not JSON: {e}")))?;
-    let release = v.get("release").and_then(|r| r.as_str()).map(str::to_string);
-    let routes = v.get("routes").and_then(|r| r.as_array()).map(|a| a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect());
-    Ok(Version { url: base.to_string(), release, routes })
+    let v: serde_json::Value = serde_json::from_slice(&a.body)
+        .map_err(|e| goat_errors::coded("GB-371", format!("{url} is not JSON: {e}")))?;
+    let release = v
+        .get("release")
+        .and_then(|r| r.as_str())
+        .map(str::to_string);
+    let routes = v.get("routes").and_then(|r| r.as_array()).map(|a| {
+        a.iter()
+            .filter_map(|x| x.as_str().map(str::to_string))
+            .collect()
+    });
+    Ok(Version {
+        url: base.to_string(),
+        release,
+        routes,
+    })
 }
 
 /// Whether a concrete GET path matches a route pattern such as
 /// `GET /v1/parties/{sovereign_id}/packages/{counterparty}`.
 fn route_serves(pattern: &str, path: &str) -> bool {
-    let Some(p) = pattern.strip_prefix("GET ") else { return false };
+    let Some(p) = pattern.strip_prefix("GET ") else {
+        return false;
+    };
     let ps: Vec<&str> = p.trim_matches('/').split('/').collect();
     let xs: Vec<&str> = path.trim_matches('/').split('/').collect();
-    ps.len() == xs.len() && ps.iter().zip(&xs).all(|(a, b)| (a.starts_with('{') && a.ends_with('}')) || a == b)
+    ps.len() == xs.len()
+        && ps
+            .iter()
+            .zip(&xs)
+            .all(|(a, b)| (a.starts_with('{') && a.ends_with('}')) || a == b)
 }
 
 fn sha256_hex(b: &[u8]) -> String {
     use sha2::{Digest, Sha256};
-    Sha256::digest(b).iter().map(|x| format!("{x:02x}")).collect()
+    Sha256::digest(b)
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 /// GET one path and classify the answer.
 pub fn probe(f: &dyn Fetch, v: &Version, item: &str, path: &str) -> Probe {
-    let mut p = Probe { item: item.to_string(), path: path.to_string(), found: Found::Failed, status: None, detail: None, bytes: None, sha256: None };
+    let mut p = Probe {
+        item: item.to_string(),
+        path: path.to_string(),
+        found: Found::Failed,
+        status: None,
+        detail: None,
+        bytes: None,
+        sha256: None,
+    };
     if let Some(routes) = &v.routes {
         if !routes.iter().any(|r| route_serves(r, path)) {
             p.found = Found::RouteMissing;
-            p.detail = Some(format!("directory release {} does not serve this route", v.release.as_deref().unwrap_or("?")));
+            p.detail = Some(format!(
+                "directory release {} does not serve this route",
+                v.release.as_deref().unwrap_or("?")
+            ));
             return p;
         }
     }
@@ -226,7 +307,9 @@ pub fn probe(f: &dyn Fetch, v: &Version, item: &str, path: &str) -> Probe {
                 }
                 404 if a.content_type.starts_with("application/json") => {
                     p.found = Found::NotHosted;
-                    p.detail = serde_json::from_slice::<serde_json::Value>(&a.body).ok().and_then(|j| j.get("error").and_then(|e| e.as_str()).map(str::to_string));
+                    p.detail = serde_json::from_slice::<serde_json::Value>(&a.body)
+                        .ok()
+                        .and_then(|j| j.get("error").and_then(|e| e.as_str()).map(str::to_string));
                 }
                 404 => {
                     p.found = Found::RouteMissing;
@@ -250,7 +333,12 @@ pub struct CheckReport {
     pub ok: bool,
 }
 
-pub fn check(f: &dyn Fetch, base: &str, party: &str, counterparty: Option<&str>) -> anyhow::Result<CheckReport> {
+pub fn check(
+    f: &dyn Fetch,
+    base: &str,
+    party: &str,
+    counterparty: Option<&str>,
+) -> anyhow::Result<CheckReport> {
     check_id("party", party)?;
     if let Some(c) = counterparty {
         check_id("counterparty", c)?;
@@ -259,14 +347,35 @@ pub fn check(f: &dyn Fetch, base: &str, party: &str, counterparty: Option<&str>)
     let mut items = vec![
         probe(f, &v, "entry", &format!("/v1/parties/{party}")),
         probe(f, &v, "ca", &format!("/v1/parties/{party}/ca")),
-        probe(f, &v, "spiffe-bundle", &format!("/v1/parties/{party}/spiffe-bundle")),
+        probe(
+            f,
+            &v,
+            "spiffe-bundle",
+            &format!("/v1/parties/{party}/spiffe-bundle"),
+        ),
     ];
     match counterparty {
-        Some(c) => items.push(probe(f, &v, &format!("package for {c}"), &format!("/v1/parties/{party}/packages/{c}"))),
-        None => items.push(probe(f, &v, "package", &format!("/v1/parties/{party}/package"))),
+        Some(c) => items.push(probe(
+            f,
+            &v,
+            &format!("package for {c}"),
+            &format!("/v1/parties/{party}/packages/{c}"),
+        )),
+        None => items.push(probe(
+            f,
+            &v,
+            "package",
+            &format!("/v1/parties/{party}/package"),
+        )),
     }
     let ok = items.iter().all(|p| p.found == Found::Present);
-    Ok(CheckReport { directory: v, party: party.to_string(), counterparty: counterparty.map(str::to_string), items, ok })
+    Ok(CheckReport {
+        directory: v,
+        party: party.to_string(),
+        counterparty: counterparty.map(str::to_string),
+        items,
+        ok,
+    })
 }
 
 /// What a missing item means for the person reading, in one line.
@@ -282,7 +391,10 @@ fn remedy(p: &Probe) -> &'static str {
 fn release_line(v: &Version) -> String {
     match &v.release {
         Some(r) => format!("directory {} (release {r})", v.url),
-        None => format!("directory {} (release unknown: older than saltlick v0.6.0, which added /v1/version)", v.url),
+        None => format!(
+            "directory {} (release unknown: older than saltlick v0.6.0, which added /v1/version)",
+            v.url
+        ),
     }
 }
 
@@ -297,7 +409,14 @@ fn found_word(f: &Found) -> &'static str {
 
 pub fn render_check(r: &CheckReport) -> String {
     let mut s = release_line(&r.directory) + "\n";
-    s += &format!("party {}{}\n", r.party, r.counterparty.as_deref().map(|c| format!(", counterparty {c}")).unwrap_or_default());
+    s += &format!(
+        "party {}{}\n",
+        r.party,
+        r.counterparty
+            .as_deref()
+            .map(|c| format!(", counterparty {c}"))
+            .unwrap_or_default()
+    );
     for p in &r.items {
         s += &format!("  {:<22} {:<14} {}\n", p.item, found_word(&p.found), p.path);
         if p.found != Found::Present {
@@ -307,13 +426,20 @@ pub fn render_check(r: &CheckReport) -> String {
             s += &format!("  {:<22} {}\n", "", remedy(p));
         }
     }
-    s += if r.ok { "everything the peering reads is in the directory\n" } else { "something the peering reads is missing (above)\n" };
+    s += if r.ok {
+        "everything the peering reads is in the directory\n"
+    } else {
+        "something the peering reads is missing (above)\n"
+    };
     s
 }
 
 fn emit<T: Serialize>(value: &T, table: impl FnOnce() -> String, format: OutputFormat) {
     match format {
-        OutputFormat::Json => println!("{}", serde_json::to_string_pretty(value).unwrap_or_default()),
+        OutputFormat::Json => println!(
+            "{}",
+            serde_json::to_string_pretty(value).unwrap_or_default()
+        ),
         OutputFormat::Yaml => print!("{}", serde_yaml::to_string(value).unwrap_or_default()),
         OutputFormat::Table => print!("{}", table()),
     }
@@ -331,7 +457,10 @@ pub fn run(args: &DirectoryArgs, format: OutputFormat) -> anyhow::Result<Report>
         Ok(()) => Ok(r),
         Err(e) if e.downcast_ref::<Missing>().is_some() => {
             if matches!(format, OutputFormat::Table) {
-                let m = e.downcast_ref::<Missing>().map(|m| m.0.clone()).unwrap_or_default();
+                let m = e
+                    .downcast_ref::<Missing>()
+                    .map(|m| m.0.clone())
+                    .unwrap_or_default();
                 Err(goat_errors::coded("GB-372", m).into())
             } else {
                 r.ok = false;
@@ -358,24 +487,57 @@ pub fn run_with(f: &dyn Fetch, args: &DirectoryArgs, format: OutputFormat) -> an
     match &args.action {
         DirectoryAction::Ls => {
             let v = version(f, &base)?;
-            let a = f.get(&format!("{base}/v1/parties")).map_err(|e| goat_errors::coded("GB-371", format!("{base}/v1/parties: {e}")))?;
+            let a = f
+                .get(&format!("{base}/v1/parties"))
+                .map_err(|e| goat_errors::coded("GB-371", format!("{base}/v1/parties: {e}")))?;
             if a.status != 200 {
-                return Err(goat_errors::coded("GB-371", format!("{base}/v1/parties answered HTTP {}", a.status)).into());
+                return Err(goat_errors::coded(
+                    "GB-371",
+                    format!("{base}/v1/parties answered HTTP {}", a.status),
+                )
+                .into());
             }
-            let j: serde_json::Value = serde_json::from_slice(&a.body).map_err(|e| goat_errors::coded("GB-371", format!("{base}/v1/parties is not JSON: {e}")))?;
-            let parties = j.get("parties").cloned().unwrap_or(serde_json::Value::Array(vec![]));
+            let j: serde_json::Value = serde_json::from_slice(&a.body).map_err(|e| {
+                goat_errors::coded("GB-371", format!("{base}/v1/parties is not JSON: {e}"))
+            })?;
+            let parties = j
+                .get("parties")
+                .cloned()
+                .unwrap_or(serde_json::Value::Array(vec![]));
             let out = serde_json::json!({ "directory": v, "parties": parties });
-            emit(&out, || {
-                let mut s = release_line(&v) + "\n";
-                s += &format!("  {:<16} {:<22} {:<11} {:<8} hosted\n", "party", "spec", "expires", "expired");
-                for p in parties.as_array().into_iter().flatten() {
-                    let g = |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("-").to_string();
-                    let hosted: Vec<&str> = ["package", "ca", "spiffe_bundle"].into_iter().filter(|k| p.get(*k).is_some()).collect();
-                    let expired = p.get("expired").and_then(|x| x.as_bool()).map(|b| if b { "yes" } else { "no" }).unwrap_or("-");
-                    s += &format!("  {:<16} {:<22} {:<11} {:<8} {}\n", g("sovereign_id"), g("spec"), g("expires"), expired, hosted.join(","));
-                }
-                s
-            }, format);
+            emit(
+                &out,
+                || {
+                    let mut s = release_line(&v) + "\n";
+                    s += &format!(
+                        "  {:<16} {:<22} {:<11} {:<8} hosted\n",
+                        "party", "spec", "expires", "expired"
+                    );
+                    for p in parties.as_array().into_iter().flatten() {
+                        let g =
+                            |k: &str| p.get(k).and_then(|x| x.as_str()).unwrap_or("-").to_string();
+                        let hosted: Vec<&str> = ["package", "ca", "spiffe_bundle"]
+                            .into_iter()
+                            .filter(|k| p.get(*k).is_some())
+                            .collect();
+                        let expired = p
+                            .get("expired")
+                            .and_then(|x| x.as_bool())
+                            .map(|b| if b { "yes" } else { "no" })
+                            .unwrap_or("-");
+                        s += &format!(
+                            "  {:<16} {:<22} {:<11} {:<8} {}\n",
+                            g("sovereign_id"),
+                            g("spec"),
+                            g("expires"),
+                            expired,
+                            hosted.join(",")
+                        );
+                    }
+                    s
+                },
+                format,
+            );
             Ok(())
         }
         DirectoryAction::Show { party } => {
@@ -383,35 +545,74 @@ pub fn run_with(f: &dyn Fetch, args: &DirectoryArgs, format: OutputFormat) -> an
             let v = version(f, &base)?;
             let entry = probe(f, &v, "entry", &format!("/v1/parties/{party}"));
             if entry.found != Found::Present {
-                let r = CheckReport { directory: v, party: party.clone(), counterparty: None, items: vec![entry], ok: false };
+                let r = CheckReport {
+                    directory: v,
+                    party: party.clone(),
+                    counterparty: None,
+                    items: vec![entry],
+                    ok: false,
+                };
                 emit(&r, || render_check(&r), format);
                 return Err(Missing(format!("{party} has no entry in the directory")).into());
             }
             let items: Vec<Probe> = std::iter::once(entry)
-                .chain(["package", "ca", "spiffe-bundle"].iter().map(|k| probe(f, &v, k, &format!("/v1/parties/{party}/{k}"))))
+                .chain(
+                    ["package", "ca", "spiffe-bundle"]
+                        .iter()
+                        .map(|k| probe(f, &v, k, &format!("/v1/parties/{party}/{k}"))),
+                )
                 .collect();
-            let r = CheckReport { directory: v, party: party.clone(), counterparty: None, ok: true, items };
-            emit(&r, || {
-                let mut s = release_line(&r.directory) + "\n" + &format!("party {}\n", r.party);
-                for p in &r.items {
-                    match &p.sha256 {
-                        Some(h) => s += &format!("  {:<14} {:<7} bytes {:<6} sha256 {h}\n", p.item, "present", p.bytes.unwrap_or(0)),
-                        None => s += &format!("  {:<14} {}\n", p.item, found_word(&p.found)),
+            let r = CheckReport {
+                directory: v,
+                party: party.clone(),
+                counterparty: None,
+                ok: true,
+                items,
+            };
+            emit(
+                &r,
+                || {
+                    let mut s = release_line(&r.directory) + "\n" + &format!("party {}\n", r.party);
+                    for p in &r.items {
+                        match &p.sha256 {
+                            Some(h) => {
+                                s += &format!(
+                                    "  {:<14} {:<7} bytes {:<6} sha256 {h}\n",
+                                    p.item,
+                                    "present",
+                                    p.bytes.unwrap_or(0)
+                                )
+                            }
+                            None => s += &format!("  {:<14} {}\n", p.item, found_word(&p.found)),
+                        }
                     }
-                }
-                s += "  per-counterparty packages are not listed by the directory; check one with `check <party> --for <counterparty>`\n";
-                s
-            }, format);
+                    s += "  per-counterparty packages are not listed by the directory; check one with `check <party> --for <counterparty>`\n";
+                    s
+                },
+                format,
+            );
             Ok(())
         }
-        DirectoryAction::Check { party, counterparty } => {
+        DirectoryAction::Check {
+            party,
+            counterparty,
+        } => {
             let r = check(f, &base, party, counterparty.as_deref())?;
             emit(&r, || render_check(&r), format);
             if r.ok {
                 Ok(())
             } else {
-                let missing: Vec<String> = r.items.iter().filter(|p| p.found != Found::Present).map(|p| format!("{} ({})", p.item, found_word(&p.found).to_lowercase())).collect();
-                Err(Missing(format!("the directory lacks what the peering reads: {}", missing.join(", "))).into())
+                let missing: Vec<String> = r
+                    .items
+                    .iter()
+                    .filter(|p| p.found != Found::Present)
+                    .map(|p| format!("{} ({})", p.item, found_word(&p.found).to_lowercase()))
+                    .collect();
+                Err(Missing(format!(
+                    "the directory lacks what the peering reads: {}",
+                    missing.join(", ")
+                ))
+                .into())
             }
         }
     }
@@ -427,11 +628,29 @@ mod tests {
         fn get(&self, url: &str) -> Result<Answer, String> {
             let path = url.trim_start_matches("https://d.example");
             match self.0.get(path) {
-                Some((s, ct, b)) => Ok(Answer { status: *s, content_type: ct.to_string(), body: b.as_bytes().to_vec() }),
-                None if path.starts_with("/v1/parties/") && (path.ends_with("/ca") || path.contains("/packages/") || path.ends_with("/package") || path.ends_with("/spiffe-bundle") || path.matches('/').count() == 3) => {
-                    Ok(Answer { status: 404, content_type: "application/json".into(), body: br#"{"error":"not hosted"}"#.to_vec() })
+                Some((s, ct, b)) => Ok(Answer {
+                    status: *s,
+                    content_type: ct.to_string(),
+                    body: b.as_bytes().to_vec(),
+                }),
+                None if path.starts_with("/v1/parties/")
+                    && (path.ends_with("/ca")
+                        || path.contains("/packages/")
+                        || path.ends_with("/package")
+                        || path.ends_with("/spiffe-bundle")
+                        || path.matches('/').count() == 3) =>
+                {
+                    Ok(Answer {
+                        status: 404,
+                        content_type: "application/json".into(),
+                        body: br#"{"error":"not hosted"}"#.to_vec(),
+                    })
                 }
-                None => Ok(Answer { status: 404, content_type: "text/plain; charset=utf-8".into(), body: b"404 page not found\n".to_vec() }),
+                None => Ok(Answer {
+                    status: 404,
+                    content_type: "text/plain; charset=utf-8".into(),
+                    body: b"404 page not found\n".to_vec(),
+                }),
             }
         }
     }
@@ -452,7 +671,19 @@ mod tests {
 
     #[test]
     fn a_new_directory_tells_a_missing_file_from_a_present_one() {
-        let f = fake(true, &[("/v1/parties/xaa", 200, J, "{}"), ("/v1/parties/xaa/ca", 200, "application/pem-certificate-chain", "PEM"), ("/v1/parties/xaa/spiffe-bundle", 200, J, "{}")]);
+        let f = fake(
+            true,
+            &[
+                ("/v1/parties/xaa", 200, J, "{}"),
+                (
+                    "/v1/parties/xaa/ca",
+                    200,
+                    "application/pem-certificate-chain",
+                    "PEM",
+                ),
+                ("/v1/parties/xaa/spiffe-bundle", 200, J, "{}"),
+            ],
+        );
         let r = check(&f, "https://d.example", "xaa", Some("xbb")).unwrap();
         assert_eq!(r.directory.release.as_deref(), Some("v0.6.0"));
         let pkg = r.items.last().unwrap();
@@ -466,7 +697,10 @@ mod tests {
     fn an_old_directory_without_the_route_reads_route_missing() {
         // Before v0.5.0 there was no per-counterparty route: the router's plain 404.
         let mut f = fake(false, &[("/v1/parties/xaa", 200, J, "{}")]);
-        f.0.insert("/v1/parties/xaa/packages/xbb".into(), (404, "text/plain; charset=utf-8", "404 page not found\n"));
+        f.0.insert(
+            "/v1/parties/xaa/packages/xbb".into(),
+            (404, "text/plain; charset=utf-8", "404 page not found\n"),
+        );
         let r = check(&f, "https://d.example", "xaa", Some("xbb")).unwrap();
         assert_eq!(r.directory.release, None);
         assert_eq!(r.items.last().unwrap().found, Found::RouteMissing);
@@ -477,16 +711,28 @@ mod tests {
     fn a_route_absent_from_version_is_missing_without_a_request() {
         let f = fake(true, &[]);
         let v = version(&f, "https://d.example").unwrap();
-        assert_eq!(probe(&f, &v, "x", "/v1/parties/xaa/receipts").found, Found::RouteMissing);
-        assert!(route_serves("GET /v1/parties/{sovereign_id}/packages/{counterparty}", "/v1/parties/xaa/packages/xbb"));
-        assert!(!route_serves("GET /v1/parties/{sovereign_id}/packages/{counterparty}", "/v1/parties/xaa/package"));
+        assert_eq!(
+            probe(&f, &v, "x", "/v1/parties/xaa/receipts").found,
+            Found::RouteMissing
+        );
+        assert!(route_serves(
+            "GET /v1/parties/{sovereign_id}/packages/{counterparty}",
+            "/v1/parties/xaa/packages/xbb"
+        ));
+        assert!(!route_serves(
+            "GET /v1/parties/{sovereign_id}/packages/{counterparty}",
+            "/v1/parties/xaa/package"
+        ));
     }
 
     #[test]
     fn the_url_and_ids_are_checked_before_any_request() {
         assert!(base_url(Some("")).is_err());
         assert!(base_url(Some("directory.example")).is_err());
-        assert_eq!(base_url(Some("https://d.example/")).unwrap(), "https://d.example");
+        assert_eq!(
+            base_url(Some("https://d.example/")).unwrap(),
+            "https://d.example"
+        );
         assert!(check(&fake(true, &[]), "https://d.example", "X/../y", None).is_err());
         assert!(valid_id("can-jisr") && !valid_id("a") && !valid_id("UPPER"));
     }
@@ -495,6 +741,10 @@ mod tests {
     fn something_that_is_not_a_directory_is_gb_371() {
         let f = Fake(HashMap::new());
         let e = version(&f, "https://d.example").unwrap_err();
-        assert!(e.to_string().contains("not answering as a peering directory"), "{e}");
+        assert!(
+            e.to_string()
+                .contains("not answering as a peering directory"),
+            "{e}"
+        );
     }
 }

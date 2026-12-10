@@ -57,7 +57,11 @@ goatbuilder doctor --browser-tests         # also require the live rows' browser
 
 `--site` runs the static required-input scan over every play the site's
 standup reaches and lists each missing input at once, before any host is
-touched. It takes 6 to 13 seconds per site.
+touched. It takes 6 to 13 seconds per site. At a joining site
+(`goatnet_founder: false`), whose machines `join-node` builds, the scan reads
+`join-node`'s plan for the site's first core, the first host of its core group
+in the inventory, instead of standup's. A refusal `join-node` would make for
+that machine is the row's `FAIL`.
 
 **Success:** every row `ok`, exit 0. Each `FAIL` row carries a `fix:` line.
 
@@ -66,6 +70,9 @@ touched. It takes 6 to 13 seconds per site.
 | `config`, `repo` | the config validates; the source repository, image namespace and signing |
 | `tool:*` | git, gh, ansible-playbook, aws-vault, go (intent signing), ssh, image-digest, cosign, crane, op |
 | `python:deps` | PyYAML and jsonschema for the Python tools both avenues call |
+| `ansible:collections` | every collection `ops/ansible/requirements.yml` lists is installed for the `ansible-galaxy` in the same directory as the `ansible-playbook` on PATH; a miss prints the install line with that `ansible-galaxy`'s full path, since a second Ansible elsewhere on PATH can answer an install for itself |
+| `python:aws-ssm`, `tool:session-manager-plugin` | for the environments and sites checked (`--env`, `--site`, or all declared). `python:aws-ssm` appears when ansible connects over `aws_ssm`: an inventory under `ops/ansible/inventory/` already says so, or a site is an internet site (`dashboard_cert_delivery_mode: acme`, or a goatlite with `lite.internet`), whose standup writes its relay inventory with `generate-relays.sh`. It checks that boto3 and botocore import in the Python `ansible-playbook` runs on (`ops/ansible/requirements.txt` names them). `tool:session-manager-plugin` appears for that connection and for an `ssm` door (an environment's or a site's transport), which runs the plugin only; ansible then connects through the door over ssh. A refusal of either row cites [GB-616](../errors/GB-616.md), which names what to install |
+| `input:(environment)`, `input:(inventory)` | with `--site`, an environment variable a phase's command line reads (the fix says to export it, or to put its reference in the secrets posture and run under `ops/scripts/with-secrets`), and an inventory a phase passes that does not exist (the fix names the file and its generator) |
 | `checkout` | the checkout is `main` and current with origin; with `--offline`, nothing is fetched and it is judged against the cached origin, as the next `--offline` run's fresh-source check is (a fetch here would move that ref and make the run refuse, GB-064); or the tree is an assembled tree, which only its `.goat-assembled` marker says, and the row names what the marker records it was built from (goatcore, any public layers, the overlay). An assembled tree is on a detached HEAD by construction, so that is not a failure; the row fails when the marker cannot be read, says `goatcore_ref=local`, records a `-dirty` overlay commit, or names a goatcore commit that is not the tree's HEAD. A marker that names no overlay checkout with an `assemble.sh` passes with a note: `release` and `rc.sh` refuse that tree (GB-009), while a deploy finds the overlay through `GOAT_OVERLAY_DIR`. The marker is trusted the same way `rc.sh` and `release` trust it. A detached HEAD without the marker still fails (F-586) |
 | `secrets:*` | the store in force and whether it can serve |
 | `env:op-refs` | no incomplete `op://` reference anywhere in the shell |

@@ -104,8 +104,8 @@ printf 'commit %s\npasture %s\nmeadow %s\nstarted %s\n' "$COMMIT" "$H_pasture" "
 
 # The same digests run.sh pins.
 ZENOH_IMAGE="ghcr.io/usareur-af/zenoh-pqc@sha256:2331b1489a8e3503184267399b6765ece02e7b4fcefcaaff722bf2edc3ba0af0"
-SPIRE_IMAGE="$(python3 -c 'import sys, yaml; print(((yaml.safe_load(open(sys.argv[1])).get("components") or {}).get("spire") or {}).get("fleet") or "")' "$REPO/ops/pins/fleet-pins.yaml" 2>/dev/null || true)"
-[[ "$SPIRE_IMAGE" =~ ^ghcr\.io/spiffe/spire-server:[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]] || die "ops/pins/fleet-pins.yaml declares no digest-pinned SPIRE image (components.spire.fleet)"
+SPIRE_IMAGE="$(python3 -c 'import sys, yaml; print(str(((yaml.safe_load(open(sys.argv[1])).get("components") or {}).get("spire") or {}).get("fleet") or "").replace("{{ ghcr_org }}", "usareur-af"))' "$REPO/ops/pins/fleet-pins.yaml" 2>/dev/null || true)"
+[[ "$SPIRE_IMAGE" =~ ^ghcr\.io/(spiffe/spire-server|usareur-af/goat-spire-server-fips):[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]] || die "ops/pins/fleet-pins.yaml declares no digest-pinned SPIRE image (components.spire.fleet)"
 # The outbound republisher: the published image of record, components.goat-fed-republisher.
 REPUBLISHER_IMAGE="$(python3 -c 'import sys, yaml; print(str(((yaml.safe_load(open(sys.argv[1])).get("components") or {}).get("goat-fed-republisher") or {}).get("fleet") or "").replace("{{ ghcr_org }}", "usareur-af"))' "$REPO/ops/pins/fleet-pins.yaml" 2>/dev/null || true)"
 [[ "$REPUBLISHER_IMAGE" =~ @sha256:[0-9a-f]{64}$ ]] || die "ops/pins/fleet-pins.yaml declares no digest-pinned republisher image (components.goat-fed-republisher.fleet)"
@@ -135,7 +135,7 @@ done
 hx() {
   local s="$1" args cmd; shift
   args="$(printf '%q ' "$@")"
-  cmd="sudo env FED_ZENOH_IMAGE=$ZENOH_IMAGE FED_SPIRE_IMAGE=$SPIRE_IMAGE FED_REPUBLISHER_IMAGE=$REPUBLISHER_IMAGE bash /opt/fed-live/live-host.sh $args"
+  cmd="sudo env FED_DRIVER_SOURCE=\"\${SSH_CLIENT%% *}\" FED_ZENOH_IMAGE=$ZENOH_IMAGE FED_SPIRE_IMAGE=$SPIRE_IMAGE FED_REPUBLISHER_IMAGE=$REPUBLISHER_IMAGE bash /opt/fed-live/live-host.sh $args"
   if [ "$DRY" = 1 ]; then echo "DRY  [$s] live-host.sh $args" >&2; return 0; fi
   "$BIN/on-$s" "$cmd"
 }
@@ -319,6 +319,8 @@ accept_as() { # $1 scenario, $2 sovereign, $3 avenue
   hget "$s" "/var/lib/goat-federation/$them/agreement.json" > "$w/agreement.json"
   local env=(
     "FED_WORK=$w" "GOAT_AWS_MODE=none" "FED_ACCEPTANCE_STRICT=1" "FED_NO_DIRECTORY=1"
+    # The harness starts each core's responder itself.
+    "FED_ACCEPTANCE_RESPONDER=0"
     "FED_OURS_REST=http://127.0.0.1:${b}000" "FED_THEIRS_REST=http://127.0.0.1:${tb}000"
     "FED_EDGE_LOG_OURS=$BIN/on-$s sudo docker logs goat-zenoh-edge-$them"
     "FED_PROBE_THEIRS_REST=http://127.0.0.1:${tb}101"

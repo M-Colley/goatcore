@@ -78,4 +78,56 @@ jobs:
           GOOS: linux
           GOARCH: ${{ matrix.goarch }}
           CGO_ENABLED: '0'
+          # The Go Cryptographic Module v1.0.0 (CMVP certificate 5247); fips.go sets fips140=only.
+          GOFIPS140: v1.0.0-c2097c7c
         run: go build -trimpath -o /tmp/relay-probe-linux-${{ matrix.goarch }} .
+      - name: The binary carries the module
+        run: |
+          set -euo pipefail
+          go version -m /tmp/relay-probe-linux-${{ matrix.goarch }} | tee /tmp/buildinfo
+          grep -qx "	build	GOFIPS140=v1.0.0-c2097c7c" /tmp/buildinfo
+          grep -E '^	build	DefaultGODEBUG=' /tmp/buildinfo | grep -qE '(=|,)fips140=only(,|$)'
+
+  fips-probe:
+    # tests/probe.sh against relay-probe built as the goat-relay role builds it (GOFIPS140), then
+    # against the same program at c89182b72f, before it ran on the module, built without
+    # GOFIPS140: that negative control must fail exactly the checks in tests/negative-control.txt.
+    name: FIPS probe (module)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: ops/relay-probe
+    env:
+      CGO_ENABLED: "0"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 'stable'
+          cache-dependency-path: ops/relay-probe/go.sum
+      - name: Build as the goat-relay role does
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
+        run: go build -trimpath -o /tmp/relay-probe .
+      - name: Probe
+        run: bash tests/probe.sh /tmp/relay-probe
+      - name: Negative control, the program before the module (c89182b72f)
+        env:
+          BEFORE: c89182b72f278b0505df6fd33c2a768ec51379e7
+        run: |
+          set -euo pipefail
+          git fetch --no-tags --depth 1 origin "$BEFORE"
+          mkdir -p /tmp/before
+          git -C "$GITHUB_WORKSPACE" archive "$BEFORE" ops/relay-probe | tar -x -C /tmp/before
+          ( cd /tmp/before/ops/relay-probe && go build -o /tmp/relay-probe-before . )
+          set +e
+          bash tests/probe.sh /tmp/relay-probe-before | tee /tmp/negative.out
+          rc=${PIPESTATUS[0]}
+          set -e
+          test "$rc" -eq 1 || { echo "::error::the negative control exited $rc, want 1"; exit 1; }
+          # Each FAIL line without its evidence: everything from the first " (".
+          sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ (.*$//' > /tmp/negative.fails
+          diff -u tests/negative-control.txt /tmp/negative.fails

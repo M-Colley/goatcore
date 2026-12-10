@@ -107,7 +107,11 @@ pub fn run_compose(a: &ComposeArgs, out: &mut dyn Write) -> anyhow::Result<i32> 
     // The parties named: each must be one of the two packages' parties.
     let have = [p.sovereign_id.as_str(), q.sovereign_id.as_str()];
     if let Some(missing) = a.parties.iter().find(|w| !have.contains(&w.as_str())) {
-        let other: Vec<&str> = have.iter().copied().filter(|h| !a.parties.iter().any(|w| w == h)).collect();
+        let other: Vec<&str> = have
+            .iter()
+            .copied()
+            .filter(|h| !a.parties.iter().any(|w| w == h))
+            .collect();
         outcomes.push(FedOutcome::fail(
             "parties",
             format!(
@@ -211,13 +215,22 @@ pub fn run_compose(a: &ComposeArgs, out: &mut dyn Write) -> anyhow::Result<i32> 
 /// `--party`: at most two, distinct, each a plain sovereign id.
 fn check_parties(parties: &[String]) -> anyhow::Result<()> {
     if parties.len() > 2 {
-        anyhow::bail!("--party names the two parties of one agreement at most, not {}", parties.len());
+        anyhow::bail!(
+            "--party names the two parties of one agreement at most, not {}",
+            parties.len()
+        );
     }
     if parties.len() == 2 && parties[0] == parties[1] {
-        anyhow::bail!("--party {} is given twice: an agreement is between two parties", parties[0]);
+        anyhow::bail!(
+            "--party {} is given twice: an agreement is between two parties",
+            parties[0]
+        );
     }
     if let Some(bad) = parties.iter().find(|p| {
-        p.is_empty() || !p.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
+        p.is_empty()
+            || !p
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-'))
     }) {
         anyhow::bail!("--party '{bad}' is not a sovereign id");
     }
@@ -405,13 +418,18 @@ mod tests {
     }
 
     fn text(p: &str) -> String {
-        std::fs::read_to_string(vectors().join(p)).unwrap().trim().to_string()
+        std::fs::read_to_string(vectors().join(p))
+            .unwrap()
+            .trim()
+            .to_string()
     }
 
     /// `party`'s conformance package, given `sovereign_id` `as_id` and signed
     /// again with `party`'s committed test seed (worthless keys, public on purpose).
     fn package_as(party: &str, as_id: &str) -> Vec<u8> {
-        let bytes = std::fs::read(vectors().join(format!("compose-full/package-{party}.canonical.json"))).unwrap();
+        let bytes =
+            std::fs::read(vectors().join(format!("compose-full/package-{party}.canonical.json")))
+                .unwrap();
         let JVal::Obj(mut top) = parse_document(&bytes).unwrap().without_member("signature") else {
             panic!()
         };
@@ -461,7 +479,13 @@ mod tests {
             format!("xac={xab}"),
         ];
         let out = d.path().join("agreement.json");
-        Setup { _d: d, ours, theirs, out, keys }
+        Setup {
+            _d: d,
+            ours,
+            theirs,
+            out,
+            keys,
+        }
     }
 
     fn args(s: &Setup, parties: &[&str]) -> ComposeArgs {
@@ -487,23 +511,39 @@ mod tests {
     fn compose_takes_only_the_parties_it_is_given() {
         let s = setup("xab");
         let mut out = Vec::new();
-        assert_eq!(run_compose(&args(&s, &["xaa", "xab"]), &mut out).unwrap(), EXIT_OK, "{}", String::from_utf8_lossy(&out));
+        assert_eq!(
+            run_compose(&args(&s, &["xaa", "xab"]), &mut out).unwrap(),
+            EXIT_OK,
+            "{}",
+            String::from_utf8_lossy(&out)
+        );
         assert!(s.out.exists());
 
         let s = setup("xac");
         let mut out = Vec::new();
-        assert_eq!(run_compose(&args(&s, &[]), &mut out).unwrap(), EXIT_OK, "without --party, as before: {}", String::from_utf8_lossy(&out));
+        assert_eq!(
+            run_compose(&args(&s, &[]), &mut out).unwrap(),
+            EXIT_OK,
+            "without --party, as before: {}",
+            String::from_utf8_lossy(&out)
+        );
         let s = setup("xac");
         let mut out = Vec::new();
         let rc = run_compose(&args(&s, &["xaa", "xab"]), &mut out).unwrap();
         let said = String::from_utf8_lossy(&out);
         assert_eq!(rc, EXIT_FED_REFUSED, "{said}");
-        assert!(said.contains("GB-191") && said.contains("xac") && said.contains("xab"), "{said}");
+        assert!(
+            said.contains("GB-191") && said.contains("xac") && said.contains("xab"),
+            "{said}"
+        );
         assert!(!s.out.exists(), "an agreement was written: {said}");
         // One party named is enough to pin the counterparty.
         let s = setup("xac");
         let mut out = Vec::new();
-        assert_eq!(run_compose(&args(&s, &["xab"]), &mut out).unwrap(), EXIT_FED_REFUSED);
+        assert_eq!(
+            run_compose(&args(&s, &["xab"]), &mut out).unwrap(),
+            EXIT_FED_REFUSED
+        );
         assert!(!s.out.exists());
     }
 

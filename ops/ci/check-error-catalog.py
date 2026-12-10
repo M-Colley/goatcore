@@ -85,6 +85,10 @@ def check_entries(repo, data, problems):
         for k in ("causes", "fixes"):
             if not isinstance(e.get(k), list) or not e[k]:
                 problems.append(f"{where}: {k} must list at least one")
+        if "fixes_before_goatnet" in e and not (
+                isinstance(e["fixes_before_goatnet"], list) and e["fixes_before_goatnet"]
+                and all(isinstance(x, str) and x.strip() for x in e["fixes_before_goatnet"])):
+            problems.append(f"{where}: fixes_before_goatnet, when present, must list at least one fix")
         if e.get("read") and not os.path.exists(os.path.join(repo, str(e["read"]))):
             problems.append(f"{where}: read points at {e['read']}, which is not in the tree")
         if code.startswith(("E_", "GB-")) and not isinstance(e.get("exit"), int):
@@ -202,7 +206,13 @@ def render_page(e):
     out += [f"- {md_prose(c)}" for c in e.get("causes") or []]
     out += ["", "## What to do", "", "One line per step or alternative:", "", "```text"]
     out += [" ".join(str(x).split()) for x in e.get("fixes") or []]
-    out += ["```", "", "## Read more", "", f"- [`{e.get('read', '')}`](../../../{e.get('read', '')})",
+    out += ["```"]
+    if e.get("fixes_before_goatnet"):
+        out += ["", "### Before the goatnet exists", "",
+                "A standup step before the goatnet is made (phases 1 to 12) is told these instead:", "", "```text"]
+        out += [" ".join(str(x).split()) for x in e["fixes_before_goatnet"]]
+        out += ["```"]
+    out += ["", "## Read more", "", f"- [`{e.get('read', '')}`](../../../{e.get('read', '')})",
             "- [Every error code](../errors.md)",
             "- [How errors are interpreted](../../design/error-interpretation.md)"]
     if "exit" in e:
@@ -278,6 +288,13 @@ def self_test():
             problems = []
             check_entries(t, {"schema": "goat-errors/v1", "entries": [{**good["entries"][0], "retired": mark}]}, problems)
             assert (not problems) == ok, f"retired {mark!r}: {problems}"
+        for before, ok in ((["f0"], True), ([], False), ("f0", False), ([""], False)):
+            problems = []
+            check_entries(t, {"schema": "goat-errors/v1", "entries": [{**good["entries"][1], "fixes_before_goatnet": before}]}, problems)
+            assert (not problems) == ok, f"fixes_before_goatnet {before!r}: {problems}"
+        before_page = render_page({**good["entries"][1], "fixes_before_goatnet": ["ssh-add <key>"]})
+        assert "### Before the goatnet exists" in before_page and "ssh-add <key>" in before_page, before_page
+        assert "Before the goatnet" not in render_page(good["entries"][1]), "no section for an entry without them"
         write(os.path.join(t, page_path("GB-001")), "stale\n")
         assert run(t, write=False) == 1, "a stale code page must fail"
         write(os.path.join(t, page_path("GB-001")), page)

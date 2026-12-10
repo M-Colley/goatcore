@@ -120,16 +120,21 @@
   when: budget_notify_metrics_out | length > 0
   block:
     - name: budget-notify | ensure node-exporter textfile dir
-      ansible.builtin.file:
-        path: "{{ budget_notify_textfile_dir }}"
-        state: directory
-        mode: "0755"
+      ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+      vars:
+        textfile_dir_path: "{{ budget_notify_textfile_dir }}"
 
     - name: budget-notify | systemd OnFailure unit (records a crashed run)
       ansible.builtin.template:
         src: budget-notify-failure.service.j2
         dest: /etc/systemd/system/budget-notify-failure.service
         mode: "0644"
+
+- name: budget-notify | where the portal registry is (goat-zenoh-portal-store's defaults)
+  ansible.builtin.include_role:
+    name: goat-zenoh-portal-store
+    tasks_from: location.yml
+    public: true
 
 - name: budget-notify | systemd service
   ansible.builtin.template:

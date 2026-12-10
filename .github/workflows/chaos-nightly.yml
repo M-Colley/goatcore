@@ -1,0 +1,251 @@
+name: chaos-nightly
+
+# ADR 1322: the partition harness (ops/postgres/spock/tests/partition-harness,
+# ADR 1165 D5) every night on main, under each fault class of
+# ops/postgres/spock/tests/lib/faults.sh: none (the night's baseline), loss
+# (10% loss and 50 ms +/- 20 ms delay between the two site databases), skew
+# (site B's database 120 s behind) and kill (site B's database killed with
+# SIGKILL and started again between the island writes and the heal). Each
+# class runs the harness's three shards, so every scenario runs once per
+# class. Report-only: no required check and not in ci-result; each job writes
+# its results and convergence times to the job summary and uploads them. A job
+# fails when a scenario fails in a way partition-harness/chaos-known.tsv does
+# not list for its fault, or when a scenario it was to run has no result.
+# Axis 2 (job fabric): trashgoat, goat's own chaos publisher (goatstuff), run
+# headless against a fabric the job starts (ops/chaos/trashgoat/fabric.sh): one
+# scenario file per scenario under ops/chaos/trashgoat/scenarios/, each checked
+# against its invariants by runner.py; the job fails on a failure that
+# scenarios/known.tsv does not list.
+# Job revoke (ADR 1322 section 5, step 2): the partition-revoke suite
+# (ops/postgres/spock/tests/partition-revoke, the revocation guard) under each
+# fault class, with the guard installed: every revocation made at one site
+# while the sites are cut survives on both after the heal. A failure fails the
+# job; there is no known-failure list for it.
+# Job planted (ADR 1322 section 5, step 3): the run must catch a planted
+# defect. The harness runs scenarios/kratos-c2-platform-admin-grant-hub-only.sh
+# (TM-state-5, ADR 1205 D10: only the hub makes a platform admin) with
+# HARNESS_PLANT=skip-hub-check, the hub check answering yes for every node.
+# The job passes only when that scenario fails on its PLATFORM-ADMIN checks
+# (site A applied site B's grant) and its steps hit no harness error.
+# CI only: it starts its own containers and never reaches a goatnet.
+
+on:
+  schedule:
+    - cron: '17 2 * * *'
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/chaos-nightly.yml'
+      - 'ops/postgres/spock/tests/lib/faults.sh'
+      - 'ops/postgres/spock/tests/lib/test-faults.sh'
+      - 'ops/postgres/spock/tests/partition-harness/chaos-summary.sh'
+      - 'ops/postgres/spock/tests/partition-harness/chaos-known.tsv'
+      - 'ops/postgres/spock/tests/partition-harness/test-chaos-summary.sh'
+      - 'ops/chaos/trashgoat/**'
+      - 'ops/postgres/spock/tests/partition-revoke/run.sh'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  chaos:
+    name: chaos (${{ matrix.fault }}, ${{ matrix.shard }} of 3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [none, loss, skew, kill]
+        shard: [0, 1, 2]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # ansible-core runs the ory role's and a Hydra client role's real tasks in
+      # the class 5 refusal scenarios (*-off-hub-refused), as partition-harness.yml.
+      - name: Install PyYAML and ansible-core
+        run: python3 -I -m pip install pyyaml==6.0.2 ansible-core==2.20.11
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      - name: The job's verdict reads the known failures as listed (no containers)
+        if: matrix.shard == 0
+        run: bash ops/postgres/spock/tests/partition-harness/test-chaos-summary.sh
+      - name: Each fault takes effect and the sites still replicate (faults.sh)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: bash ops/postgres/spock/tests/lib/test-faults.sh
+      # The harness's own exit status is printed; the next step decides the job
+      # from the results, against the failures known under this fault.
+      - name: Partition harness under the fault
+        id: harness
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_SHARD: ${{ matrix.shard }}/3
+          HARNESS_FAULT: ${{ matrix.fault }}
+          HARNESS_CONVERGE_BOUND: '120'
+          RESULTS: ${{ runner.temp }}/chaos/results.tsv
+          HARNESS_CONVERGE: ${{ runner.temp }}/chaos/converge.tsv
+          HARNESS_FAILS: ${{ runner.temp }}/chaos/fails.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/chaos"
+          HARNESS_LIST=1 ops/postgres/spock/tests/partition-harness/run.sh > "$RUNNER_TEMP/chaos/scenarios.txt"
+          rc=0
+          ops/postgres/spock/tests/partition-harness/run.sh || rc=$?
+          echo "partition harness exited $rc; the verdict is the next step's"
+      - name: Results to the job summary, and the verdict
+        env:
+          FAULT: ${{ matrix.fault }}
+          SHARD: ${{ matrix.shard }}
+        run: bash ops/postgres/spock/tests/partition-harness/chaos-summary.sh "$RUNNER_TEMP/chaos" "$FAULT" "$SHARD" >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-${{ matrix.fault }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/chaos/
+          if-no-files-found: warn
+          retention-days: 30
+
+  fabric:
+    name: chaos (trashgoat fabric scenarios)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # eclipse-zenoh at the router's own version (zenohd 1.10.2).
+      - name: Install eclipse-zenoh and pytest
+        run: python3 -I -m pip install eclipse-zenoh==1.10.2 pytest==9.0.3
+      - name: The runner's checks and scenario files (no containers)
+        run: python3 -m pytest -q ops/chaos/trashgoat/test_runner.py
+      - name: The fabric (router with storage, trashgoat, audit subscriber)
+        run: |
+          mkdir -p "$RUNNER_TEMP/fabric"
+          FABRIC_AUDIT_DIR="$RUNNER_TEMP/fabric/audit" bash ops/chaos/trashgoat/fabric.sh up
+      # The runner's exit status is printed; the summary step decides the job.
+      - name: trashgoat scenarios
+        run: |
+          rc=0
+          python3 ops/chaos/trashgoat/runner.py --out "$RUNNER_TEMP/fabric" --audit-dir "$RUNNER_TEMP/fabric/audit" || rc=$?
+          echo "$rc" > "$RUNNER_TEMP/fabric/exit"
+          echo "runner exited $rc; the verdict is the next step's"
+      - name: Results to the job summary, and the verdict
+        run: |
+          cat "$RUNNER_TEMP/fabric/summary.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$(cat "$RUNNER_TEMP/fabric/exit")"
+      - name: The fabric's logs
+        if: always()
+        run: bash ops/chaos/trashgoat/fabric.sh logs "$RUNNER_TEMP/fabric"
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-fabric
+          path: ${{ runner.temp }}/fabric/
+          if-no-files-found: warn
+          retention-days: 30
+
+  revoke:
+    name: chaos (partition-revoke, ${{ matrix.fault }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [none, loss, skew, kill]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # The suite's exit status is the verdict; the summary line records it.
+      - name: Partition revoke under the fault, guard installed
+        env:
+          IMAGE: postgres-spock:harness
+          GUARD: '1'
+          REVOKE_FAULT: ${{ matrix.fault }}
+          FAULT: ${{ matrix.fault }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/revoke"
+          rc=0
+          ops/postgres/spock/tests/partition-revoke/run.sh > "$RUNNER_TEMP/revoke/run.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/revoke/run.log"
+          if [ "$rc" -eq 0 ]; then verdict=pass; else verdict="FAIL (exit $rc)"; fi
+          echo "partition-revoke, guard on, fault $FAULT: $verdict" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-revoke-${{ matrix.fault }}
+          path: ${{ runner.temp }}/revoke/
+          if-no-files-found: warn
+          retention-days: 30
+
+  planted:
+    name: chaos (planted defect, admission without the hub check)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML and ansible-core
+        run: python3 -I -m pip install pyyaml==6.0.2 ansible-core==2.20.11
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # The harness exits non-zero when the scenario fails, as it must here;
+      # the verdict is the scenario's line in RESULTS.
+      - name: The hub-only scenario with the hub check planted away
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_PLANT: skip-hub-check
+          RESULTS: ${{ runner.temp }}/planted/results.tsv
+          HARNESS_FAILS: ${{ runner.temp }}/planted/fails.tsv
+        run: |
+          mkdir -p "$RUNNER_TEMP/planted"
+          rc=0
+          ops/postgres/spock/tests/partition-harness/run.sh kratos-c2-platform-admin-grant-hub-only || rc=$?
+          echo "partition harness exited $rc"
+          st="$(awk -F'\t' '$1 == "kratos-c2-platform-admin-grant-hub-only" { print $2 }' "$RESULTS")"
+          touch "$HARNESS_FAILS"
+          # Caught means the planted failure itself: site A applied a PLATFORM-ADMIN
+          # grant that site B made. A scenario that failed for another reason, its
+          # steps exiting on an error (a container, a timeout, a fixture), is not.
+          d10="$(grep -c "a: [XW]'s groups when B's [A-Z]* arrives: got '[^']*PLATFORM-ADMIN" "$HARNESS_FAILS" || true)"
+          other="$(grep -c 'harness error' "$HARNESS_FAILS" || true)"
+          if [ "$st" = FAIL ] && [ "$d10" -gt 0 ] && [ "$other" -eq 0 ]; then
+            echo "planted defect (admission without the hub check): caught, site A applied site B's PLATFORM-ADMIN grant ($d10 check(s))" >> "$GITHUB_STEP_SUMMARY"
+            sed 's/^/    /' "$HARNESS_FAILS" >> "$GITHUB_STEP_SUMMARY"
+          elif [ "$st" = FAIL ]; then
+            echo "planted defect (admission without the hub check): the hub-only scenario failed for another reason (PLATFORM-ADMIN checks failed: $d10, harness errors: $other)" >> "$GITHUB_STEP_SUMMARY"
+            sed 's/^/    /' "$HARNESS_FAILS" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          else
+            echo "planted defect (admission without the hub check): NOT caught, the hub-only scenario reported '${st:-no result}'" >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+      - name: Upload the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-planted
+          path: ${{ runner.temp }}/planted/
+          if-no-files-found: warn
+          retention-days: 30

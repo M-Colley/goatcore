@@ -100,6 +100,7 @@ See docs/adr/1005-monorepo-separation-map.md and CONTRIBUTING.md
 - [ ] PR title follows Conventional Commits.
 - [ ] Used `git commit <path>` form for staging (not `git add` + `git commit`) — concurrent-staging window bypassed (ADR 1015 §D Row 12).
 - [ ] CI is green (or I have a tracked plan to fix what's red).
+- [ ] Reviewed available CodeQL and Code Quality results for the latest commit and resolved findings covered by active merge rules.
 - [ ] CODEOWNERS auto-requested reviewers — I haven't bypassed.
 
 ## Security-sensitive?
@@ -118,6 +119,18 @@ approvals. Confirm:
 
 - [ ] Not security-sensitive — single review is fine.
 - [ ] Security-sensitive — two approvals required, both reviewers acknowledged the change rationale.
+
+## Held on a person
+
+<!--
+If this PR may merge only after a person acts, name it on its own line, one
+line per hold. ops/scripts/daily-review.sh lists it with its age and asks
+after 24 hours; a hold on an ADR clears when the ADR is Accepted on main.
+  Held on: ADR <n> accepted
+  Held on: environment approval for <environment>
+  Held on: warrant widening for <what>
+Delete this section when nothing holds the merge.
+-->
 
 ## Notes for reviewers
 

@@ -523,12 +523,20 @@ a `build-matrix` job (parallel to `unit` + `integration`). Each cell:
 on the measure package (catches build-tag mismatches that runtime
 builds would miss), uploads the binary + `.sha256` sidecar as a
 workflow artifact, annotates the run summary with the binary's
-SHA-256. A `checksums` aggregator job downloads all six artifacts
-and emits a sorted `SHA256SUMS` manifest (also a workflow artifact).
-On a pushed `snitch-v<semver>` tag the `release` job (gated by
+SHA-256. Each binary is built under its release name,
+`snitch-<os>-<arch>[.exe]`, so the sidecar and `SHA256SUMS` name the
+downloaded file. An `sbom` job reads each binary's SPDX 2.3 SBOM from
+the module list Go embeds and checks it lists the main module and the
+standard library. A `checksums` job writes a sorted `SHA256SUMS`
+(also a workflow artifact); on a tag or a `workflow_dispatch` run only
+(ADR 1318), it also signs `SHA256SUMS` and each binary with keyless
+cosign, attests SLSA provenance and each SBOM, and verifies each
+signature and attestation. On a pushed `snitch-v<semver>` tag the
+`release` job (gated by
 `if: startsWith(github.ref, 'refs/tags/snitch-v')`, scoped
-`contents: write` permission) attaches the same six binaries plus the
-manifest to a GitHub Release. The container image at
+`contents: write` permission) attaches the six binaries, their
+sidecars, `SHA256SUMS`, the signatures, `snitch.intoto.jsonl` and
+`snitch.spdx.intoto.jsonl` to a GitHub Release. The container image at
 [`ops/snitch/Dockerfile`](../../ops/snitch/Dockerfile) remains the
 canonical fleet-pull source — workflow artifacts are the pre-image
 regression catch + per-commit binary trail; releases are the durable

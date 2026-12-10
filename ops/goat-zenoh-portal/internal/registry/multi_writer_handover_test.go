@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 const (
@@ -30,6 +31,7 @@ func TestHandOverEndsKeysAnotherSiteMintedUnderTheOldRound(t *testing.T) {
 	if err := r.EnsureSlotRanges(ctx, ranges); err != nil {
 		t.Fatal(err)
 	}
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}
@@ -52,6 +54,7 @@ func TestHandOverEndsKeysAnotherSiteMintedUnderTheOldRound(t *testing.T) {
 	}
 
 	// Away from the owner, the slot's org is neither rekeyed nor relinked.
+	registrytest.RecordSite(t, r.DB(), "site_b")
 	if err := r.SetSite(ctx, "site_b"); err != nil {
 		t.Fatal(err)
 	}
@@ -63,6 +66,7 @@ func TestHandOverEndsKeysAnotherSiteMintedUnderTheOldRound(t *testing.T) {
 	}
 
 	// The owner hands the slot over.
+	registrytest.RecordSite(t, r.DB(), "site_a")
 	if err := r.SetSite(ctx, "site_a"); err != nil {
 		t.Fatal(err)
 	}

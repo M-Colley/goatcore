@@ -52,18 +52,19 @@
       ]
     },
     "declares": {
-      "description": "What a machine of the type must declare in its host_vars, besides platform_family. tap: the network tap's mode, source, ports and management interface (design section 3.8). sensors: a Billie node's billie_sensors, each sensor's kid, listener, transport, port, bind address, source network and, optionally, its link's interface and address (design section 3.4); none is a node with no sensor.",
+      "description": "What a machine of the type must declare in its host_vars, besides platform_family. tap: the network tap's mode, source, ports and management interface (design section 3.8). sensors: a Billie node's billie_sensors, each sensor's kid, listener, transport, port, bind address, source network and, optionally, its link's interface and address (design section 3.4); none is a node with no sensor. decode-and-send: a goatrope machine's goatrope_extra_toml, the [[send]] and [[decode]] tables of goatrope's declaration, at least one, and no [relay], [tap] or key before its first table.",
       "type": "array",
       "uniqueItems": true,
       "items": {
         "enum": [
           "tap",
-          "sensors"
+          "sensors",
+          "decode-and-send"
         ]
       }
     },
     "checks": {
-      "description": "What doctor --target --live reads on each machine of the type and holds to its rule. automatic-updates: the machine installs security updates by itself (unattended-upgrades enabled, its apt timers on, APT::Periodic asking for both). billie: every kid a declared sensor (billie_sensors) names running, a running kid no sensor names reported as a warning, and the platform's own billie verify passing. simple-boundary: the sender and the boundary monitor running, the receiver file root's alone, the monitor on the mesh address only, and the declared encryption stage's tunnel up. first-bite: first-bite's release is in place, its settings capture on the declared first_bite_interface, which is on the machine, and decode with the installed dictionary when one is declared, and its service is running. vendor-bridges: for each bridge the machine's vendor_bridges names, an installed version under /opt/vendor-bridges that is the version of its release in place, its configuration files root's with group vendor-bridges and mode 640, and its service enabled and running as vendor-bridges.",
+      "description": "What doctor --target --live reads on each machine of the type and holds to its rule. automatic-updates: the machine installs security updates by itself (unattended-upgrades enabled, its apt timers on, APT::Periodic asking for both). billie: every kid a declared sensor (billie_sensors) names running, a running kid no sensor names reported as a warning, and the platform's own billie verify passing. simple-boundary: the sender and the boundary monitor running, the receiver file root's alone, the monitor on the mesh address only, and the declared encryption stage's tunnel up. first-bite: first-bite's release is in place, its settings capture on the declared first_bite_interface, which is on the machine, and decode with the installed dictionary when one is declared, and its service is running. scapegoat: the release in place is the one the play last installed (/opt/scapegoat/goat-release), the installed program carries that release's version, /etc/scapegoat/scapegoat.toml is there and not empty, and scapegoat.service is running. vendor-bridges: for each bridge the machine's vendor_bridges names, an installed version under /opt/vendor-bridges that is the version of its release in place, its configuration files root's with group vendor-bridges and mode 640, and its service enabled and running as vendor-bridges.",
       "type": "array",
       "uniqueItems": true,
       "items": {
@@ -71,6 +72,7 @@
           "automatic-updates",
           "billie",
           "first-bite",
+          "scapegoat",
           "simple-boundary",
           "vendor-bridges"
         ]
@@ -141,6 +143,15 @@
         "$ref": "#/definitions/name"
       }
     },
+    "carries": {
+      "description": "Components of ops/pins/fleet-pins.yaml whose pins the type's own phases read (a builtin or a play installs them, such as the network-jump machine's SPIRE agent): the type's group carries their pins. Neither join-node nor `goatbuilder deploy` puts them on a machine as components.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/name"
+      }
+    },
     "source": {
       "description": "The repository the type's plays from: source are in, pinned by a full commit or by a tag and the SSH key that signs it (design section 3.10). A run fetches it with the person's own git access and holds the kept copy to it; the loader checks the URL holds no credential and that exactly one of commit and tag pins it.",
       "type": "object",
@@ -192,7 +203,8 @@
     "when": {
       "enum": [
         "founder",
-        "joiner"
+        "joiner",
+        "standby"
       ]
     },
     "play": {

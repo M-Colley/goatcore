@@ -99,8 +99,12 @@ def read_refs(directory):
     without printing it."""
     refs = {}
     for path in sorted(directory.glob("*.refs")) if directory.is_dir() else []:
-        if path.is_symlink() or not path.is_file():
+        # A link is followed, as with-secrets and direnv follow it; what it names
+        # must still be a regular file.
+        if not path.is_file():
             raise Failure(f"{path.name}: a reference file must be a regular file")
+        if Path(os.path.realpath(path)).suffix != ".refs":
+            raise Failure(f"{path.name}: a link must name a .refs file; nothing printed")
         for line in path.read_text().splitlines():
             if not line.strip() or line.lstrip().startswith("#"):
                 continue
@@ -111,10 +115,31 @@ def read_refs(directory):
     return refs
 
 
+def resolved(target):
+    """The file a reference path names once every link is followed; a file not yet
+    written lands in the folder its parent link names. A link that names nothing, or
+    loops, is refused; so is one whose file is not a .refs file."""
+    try:
+        if target.is_symlink() or target.exists():
+            real = target.resolve(strict=True)
+        else:
+            real = target.parent.resolve(strict=True) / target.name
+    except FileNotFoundError:
+        raise Failure("the reference directory must already exist, and a linked reference file must name one")
+    except (OSError, RuntimeError):
+        raise Failure(f"{target.name}: a link loops; nothing written") from None
+    if real.suffix != ".refs":
+        raise Failure(f"{target.name}: a link must name a .refs file; nothing written")
+    return real
+
+
 def append_refs(target, site, founder, pairs):
-    """Append NAME=reference lines to target atomically, under the generator's lock."""
-    if not target.parent.is_dir() or target.parent.is_symlink():
-        raise Failure("the reference directory must already exist and must not be a symlink")
+    """Append NAME=reference lines to target atomically, under the generator's lock.
+    A linked folder or file is written through: the file it names is replaced, and
+    the link stays."""
+    target = resolved(target)
+    if not target.parent.is_dir():
+        raise Failure("the reference directory must already exist")
     lock = target.with_name(target.name + ".lock")
     try:
         lock.mkdir(mode=0o700)

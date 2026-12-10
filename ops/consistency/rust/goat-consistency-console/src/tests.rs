@@ -27,11 +27,17 @@ use std::path::Path;
 const NOW_MS: i64 = 1_785_801_600_000;
 
 fn consistency_dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).parent().and_then(|p| p.parent()).unwrap().to_path_buf()
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .and_then(|p| p.parent())
+        .unwrap()
+        .to_path_buf()
 }
 
 fn testdata_generation(stem: &str) -> Value {
-    let path = consistency_dir().join("testdata/generations").join(format!("{stem}.intent.json"));
+    let path = consistency_dir()
+        .join("testdata/generations")
+        .join(format!("{stem}.intent.json"));
     serde_json::from_str(&std::fs::read_to_string(&path).expect("corpus fixture")).unwrap()
 }
 
@@ -89,8 +95,16 @@ fn envelope_from(intent: &Value, nodes: &[ObservedNode], site: &str, now_ms: i64
                     why: r.why.clone(),
                     observed: r.observed.clone(),
                     expected: r.expected.clone(),
-                    remediation_kind: r.remediation.as_ref().map(|x| x.kind.clone()).unwrap_or_default(),
-                    remediation: r.remediation.as_ref().map(|x| x.pointer.clone()).unwrap_or_default(),
+                    remediation_kind: r
+                        .remediation
+                        .as_ref()
+                        .map(|x| x.kind.clone())
+                        .unwrap_or_default(),
+                    remediation: r
+                        .remediation
+                        .as_ref()
+                        .map(|x| x.pointer.clone())
+                        .unwrap_or_default(),
                     remediation_refuses: r.remediation.as_ref().map(|x| x.refuses).unwrap_or(false),
                     coverage: r.coverage.clone(),
                 })
@@ -157,7 +171,11 @@ fn verified_committed_intent_for(goatnet: &str) -> (Option<Value>, String) {
     let path = consistency_dir().join(format!("intent/{goatnet}/intent.json"));
     let pubkeys = consistency_dir().join("../enrollment/public-keys");
     let out = goat_consistency::verify::load_verified(&path, &pubkeys);
-    assert!(out.0.is_some(), "the committed {goatnet} artifact must verify: {}", out.1);
+    assert!(
+        out.0.is_some(),
+        "the committed {goatnet} artifact must verify: {}",
+        out.1
+    );
     out
 }
 
@@ -171,14 +189,23 @@ fn verified_committed_intent() -> (Option<Value>, String) {
 
 #[test]
 fn an_absent_rollup_renders_nothing_heard_never_healthy() {
-    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../intent")
+        .is_dir()
+    {
         return; // reads this deployment's own artifacts; a public clone has none
     }
     let fx = Fixture::new();
     let page = fx.render("zagros-sandbox");
     assert!(page.contains("nothing heard"), "absence is an answer");
-    assert!(page.contains("chip-unmetered"), "absence of signal is unmetered");
-    assert!(page.contains("silently denied"), "the silent-denial hypothesis is named");
+    assert!(
+        page.contains("chip-unmetered"),
+        "absence of signal is unmetered"
+    );
+    assert!(
+        page.contains("silently denied"),
+        "the silent-denial hypothesis is named"
+    );
     assert!(
         !page.contains("chip chip-green"),
         "an empty console must not render a green chip anywhere (the stylesheet may define one)"
@@ -190,13 +217,24 @@ fn a_stale_rollup_reads_as_history_not_as_the_current_state() {
     let mut fx = Fixture::new();
     let intent = testdata_generation("accountable-tail");
     let current = intent["content_hash"].as_str().unwrap().to_string();
-    let env = envelope_from(&intent, &[observed("zagros-a", "zagros_hosts", &current)], "zagros-sandbox", NOW_MS - 3_600_000);
+    let env = envelope_from(
+        &intent,
+        &[observed("zagros-a", "zagros_hosts", &current)],
+        "zagros-sandbox",
+        NOW_MS - 3_600_000,
+    );
     fx.latest.rollups.insert(
         "zagros-sandbox".into(),
-        StoredEnvelope { env, received_unix_ms: NOW_MS - 3_600_000 },
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS - 3_600_000,
+        },
     );
     let page = fx.render("zagros-sandbox");
-    assert!(page.contains("stale — last heard"), "an hour-old reading says its age");
+    assert!(
+        page.contains("stale — last heard"),
+        "an hour-old reading says its age"
+    );
     assert!(
         page.contains("shown as\nhistory, not as the current state")
             || page.contains("history, not as the current state"),
@@ -206,7 +244,10 @@ fn a_stale_rollup_reads_as_history_not_as_the_current_state() {
 
 #[test]
 fn an_unverified_intent_refuses_on_the_page_and_renders_no_repo_grid() {
-    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../intent")
+        .is_dir()
+    {
         return; // reads this deployment's own artifacts; a public clone has none
     }
     // Tamper the committed artifact in a scratch dir and read it through the
@@ -245,7 +286,10 @@ fn an_unverified_intent_refuses_on_the_page_and_renders_no_repo_grid() {
 
 #[test]
 fn the_verified_committed_artifact_renders_the_repo_grid() {
-    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../intent")
+        .is_dir()
+    {
         return; // reads this deployment's own artifacts; a public clone has none
     }
     let mut fx = Fixture::new();
@@ -260,7 +304,10 @@ fn the_verified_committed_artifact_renders_the_repo_grid() {
     // the cell says the state in one dimmed word (the chip and the row's own
     // disclosure carry the declaredness; drift-page-grid vocabulary dedup).
     assert!(page.contains(r#"<span class="gval mono"><span class="dim">absent</span></span>"#));
-    assert!(!page.contains("absent (declared)"), "no wrapping parenthetical in a cell");
+    assert!(
+        !page.contains("absent (declared)"),
+        "no wrapping parenthetical in a cell"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -271,24 +318,50 @@ fn the_verified_committed_artifact_renders_the_repo_grid() {
 fn remediation_renders_verbatim_with_a_copy_affordance() {
     let mut fx = Fixture::new();
     let intent = testdata_generation("accountable-tail");
-    let prior = intent["history"][0]["content_hash"].as_str().unwrap().to_string();
-    let env = envelope_from(&intent, &[observed("zagros-a", "zagros_hosts", &prior)], "zagros-sandbox", NOW_MS);
+    let prior = intent["history"][0]["content_hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let env = envelope_from(
+        &intent,
+        &[observed("zagros-a", "zagros_hosts", &prior)],
+        "zagros-sandbox",
+        NOW_MS,
+    );
 
     // The exact pointer the library emitted, before any rendering.
     let emitted = match &env.detail {
         Some(EnvDetail::Consistency(d)) => d.nodes[0].rows[0].remediation.clone(),
         None => unreachable!(),
     };
-    assert!(emitted.contains("refresh.yml"), "fixture sanity: a SKEW row carries the reconverge play");
+    assert!(
+        emitted.contains("refresh.yml"),
+        "fixture sanity: a SKEW row carries the reconverge play"
+    );
 
-    fx.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env, received_unix_ms: NOW_MS });
+    fx.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS,
+        },
+    );
     let page = fx.render("zagros-sandbox");
     assert!(
-        page.contains(&format!(r#"<code class="rem-ptr">{}</code>"#, render::esc(&emitted))),
+        page.contains(&format!(
+            r#"<code class="rem-ptr">{}</code>"#,
+            render::esc(&emitted)
+        )),
         "the pointer is rendered VERBATIM, unshortened and unparameterized"
     );
-    assert!(page.contains(r#"onclick="cp(this)""#), "one click copies the exact command");
-    assert!(page.contains("chip-amber"), "SKEW renders amber with its grade name");
+    assert!(
+        page.contains(r#"onclick="cp(this)""#),
+        "one click copies the exact command"
+    );
+    assert!(
+        page.contains("chip-amber"),
+        "SKEW renders amber with its grade name"
+    );
     assert!(page.contains("SKEW"));
 }
 
@@ -301,8 +374,19 @@ fn unset_siblings_hide_links_and_set_siblings_emit_contract_params() {
     let mut fx = Fixture::new();
     let intent = testdata_generation("accountable-tail");
     let current = intent["content_hash"].as_str().unwrap().to_string();
-    let env = envelope_from(&intent, &[observed("zagros-a", "zagros_hosts", &current)], "zagros-sandbox", NOW_MS);
-    fx.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env, received_unix_ms: NOW_MS });
+    let env = envelope_from(
+        &intent,
+        &[observed("zagros-a", "zagros_hosts", &current)],
+        "zagros-sandbox",
+        NOW_MS,
+    );
+    fx.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS,
+        },
+    );
 
     // Unset: hidden, not dead.
     let page = fx.render("zagros-sandbox");
@@ -314,7 +398,9 @@ fn unset_siblings_hide_links_and_set_siblings_emit_contract_params() {
     fx.siblings.stethoscope = Some("https://stethoscope.zagros.example".into());
     let page = fx.render("zagros-sandbox");
     assert!(
-        page.contains("https://stethoscope.zagros.example/?domain=consistency&amp;site=zagros-sandbox"),
+        page.contains(
+            "https://stethoscope.zagros.example/?domain=consistency&amp;site=zagros-sandbox"
+        ),
         "the env-health hop: domain= + site="
     );
     assert!(
@@ -325,13 +411,20 @@ fn unset_siblings_hide_links_and_set_siblings_emit_contract_params() {
 
 #[test]
 fn site_param_is_consumed_and_unknown_params_are_ignored_silently() {
-    assert_eq!(site_param(Some("site=zagros-sandbox")), Some("zagros-sandbox".into()));
+    assert_eq!(
+        site_param(Some("site=zagros-sandbox")),
+        Some("zagros-sandbox".into())
+    );
     assert_eq!(
         site_param(Some("domain=consistency&site=zagros%2Dsandbox&mystery=1")),
         Some("zagros-sandbox".into()),
         "site= decodes; domain= and unknown params are ignored, the URL stays shareable"
     );
-    assert_eq!(site_param(Some("key=ops%2Ffoo")), None, "key= is not consumed (§7.7)");
+    assert_eq!(
+        site_param(Some("key=ops%2Ffoo")),
+        None,
+        "key= is not consumed (§7.7)"
+    );
     assert_eq!(site_param(None), None);
 }
 
@@ -342,22 +435,48 @@ fn site_param_is_consumed_and_unknown_params_are_ignored_silently() {
 #[test]
 fn ingest_trusts_the_key_for_identity_not_the_payload() {
     let mut latest = Latest::default();
-    let report = ConsistencyReportV1 { host_id: "liar".into(), ..Default::default() };
-    ingest(&mut latest, "ops/consistency/report/zagros-a", &report.encode_to_vec(), NOW_MS);
+    let report = ConsistencyReportV1 {
+        host_id: "liar".into(),
+        ..Default::default()
+    };
+    ingest(
+        &mut latest,
+        "ops/consistency/report/zagros-a",
+        &report.encode_to_vec(),
+        NOW_MS,
+    );
     assert!(latest.reports.contains_key("zagros-a"));
     assert_eq!(latest.reports["zagros-a"].report.host_id, "zagros-a");
     assert!(!latest.reports.contains_key("liar"));
 
-    let env = EnvHealthV1 { scope: "spoofed-scope".into(), ..Default::default() };
-    ingest(&mut latest, "ops/consistency/health/zagros-sandbox", &env.encode_to_vec(), NOW_MS);
+    let env = EnvHealthV1 {
+        scope: "spoofed-scope".into(),
+        ..Default::default()
+    };
+    ingest(
+        &mut latest,
+        "ops/consistency/health/zagros-sandbox",
+        &env.encode_to_vec(),
+        NOW_MS,
+    );
     assert!(latest.rollups.contains_key("zagros-sandbox"));
     assert_eq!(latest.rollups["zagros-sandbox"].env.scope, "zagros-sandbox");
 
     // Garbage is dropped, never partially believed.
-    ingest(&mut latest, "ops/consistency/health/zagros-sandbox", b"\xff\xfe not proto", NOW_MS);
+    ingest(
+        &mut latest,
+        "ops/consistency/health/zagros-sandbox",
+        b"\xff\xfe not proto",
+        NOW_MS,
+    );
     assert_eq!(latest.rollups["zagros-sandbox"].env.scope, "zagros-sandbox");
     // A non-leaf key is ignored rather than guessed at.
-    ingest(&mut latest, "ops/consistency/health/a/b", &EnvHealthV1::default().encode_to_vec(), NOW_MS);
+    ingest(
+        &mut latest,
+        "ops/consistency/health/a/b",
+        &EnvHealthV1::default().encode_to_vec(),
+        NOW_MS,
+    );
     assert!(!latest.rollups.contains_key("a"));
 }
 
@@ -373,15 +492,29 @@ fn ingest_trusts_the_key_for_identity_not_the_payload() {
 /// state, which is the strongest form of the claim).
 #[test]
 fn c1_island_the_own_goatnet_renders_completely_from_local_facts() {
-    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../intent")
+        .is_dir()
+    {
         return; // reads this deployment's own artifacts; a public clone has none
     }
     let mut fx = Fixture::new();
     fx.intent = verified_committed_intent();
     let intent = fx.intent.0.clone().unwrap();
     let current = intent["content_hash"].as_str().unwrap().to_string();
-    let env = envelope_from(&intent, &[observed("zagros-a", "zagros_hosts", &current)], "zagros-sandbox", NOW_MS);
-    fx.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env, received_unix_ms: NOW_MS });
+    let env = envelope_from(
+        &intent,
+        &[observed("zagros-a", "zagros_hosts", &current)],
+        "zagros-sandbox",
+        NOW_MS,
+    );
+    fx.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS,
+        },
+    );
 
     let page = fx.render("zagros-sandbox");
     // The full altitude stack renders: band grounding, node grid, repo grid.
@@ -439,14 +572,19 @@ async fn peer_pair() -> (zenoh::Session, zenoh::Session) {
     connect_cfg
         .insert_json5("scouting/multicast/enabled", "false")
         .unwrap();
-    let connector = zenoh::open(connect_cfg).await.expect("open connecting peer");
+    let connector = zenoh::open(connect_cfg)
+        .await
+        .expect("open connecting peer");
 
     (listener, connector)
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn live_fire_a_published_rollup_renders_zagross_grid_over_a_real_zenoh_wire() {
-    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../intent")
+        .is_dir()
+    {
         return; // reads this deployment's own artifacts; a public clone has none
     }
     use zenoh::qos::{CongestionControl, Priority};
@@ -494,7 +632,10 @@ async fn live_fire_a_published_rollup_renders_zagross_grid_over_a_real_zenoh_wir
         .await
         .expect("an envelope should arrive within 10s")
         .expect("subscriber recv");
-    assert_eq!(sample.key_expr().as_str(), "ops/consistency/health/zagros-sandbox");
+    assert_eq!(
+        sample.key_expr().as_str(),
+        "ops/consistency/health/zagros-sandbox"
+    );
 
     let mut latest = Latest::default();
     ingest(
@@ -503,7 +644,10 @@ async fn live_fire_a_published_rollup_renders_zagross_grid_over_a_real_zenoh_wir
         sample.payload().to_bytes().as_ref(),
         NOW_MS,
     );
-    assert!(latest.rollups.contains_key("zagros-sandbox"), "the wire-crossed envelope decoded");
+    assert!(
+        latest.rollups.contains_key("zagros-sandbox"),
+        "the wire-crossed envelope decoded"
+    );
 
     // The denominator is DERIVED from the committed artifact, never hard-coded:
     // a count the committed artifact owns and this test does not. One observed
@@ -537,12 +681,21 @@ async fn live_fire_a_published_rollup_renders_zagross_grid_over_a_real_zenoh_wir
         "a grounded match renders a green chip element"
     );
     let expected_counts = format!("1 of {declared} observed");
-    assert!(page.contains(&expected_counts) || page.contains(&format!("components 1 of {declared}")),
+    assert!(
+        page.contains(&expected_counts) || page.contains(&format!("components 1 of {declared}")),
         "counts with denominators — the ledger coverage gap stays a number (wanted '{}'): {}",
         expected_counts,
-        &page[page.find("components").unwrap_or(0)..page.find("components").map(|i| (i + 120).min(page.len())).unwrap_or(0)]);
+        &page[page.find("components").unwrap_or(0)
+            ..page
+                .find("components")
+                .map(|i| (i + 120).min(page.len()))
+                .unwrap_or(0)]
+    );
     assert!(page.contains("portal"), "the joined component row renders");
-    assert!(!page.contains("nothing heard on"), "a heard rollup is not rendered as absent");
+    assert!(
+        !page.contains("nothing heard on"),
+        "a heard rollup is not rendered as absent"
+    );
 
     let _ = meter_side.close().await;
     let _ = console_side.close().await;
@@ -590,7 +743,9 @@ fn aggregate_page(goatnets: &[GoatnetInput], grammar: &Grammar) -> String {
 /// The §7.4 band table's slice of the page — the goatnet-level verdict row
 /// set, where the reachability honesty rules bind hardest.
 fn band_of(page: &str) -> &str {
-    let start = page.find("<h2>goatnet band").expect("the aggregate page has a band");
+    let start = page
+        .find("<h2>goatnet band")
+        .expect("the aggregate page has a band");
     let end = start + page[start..].find("</table>").expect("the band is a table");
     &page[start..end]
 }
@@ -620,7 +775,10 @@ fn grounded_node(host: &str, member: &str, hash: &str) -> ObservedNode {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn live_fire_two_goatnets_two_fabrics_render_the_band_and_both_grids() {
-    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../intent")
+        .is_dir()
+    {
         return; // reads this deployment's own artifacts; a public clone has none
     }
     use zenoh::qos::{CongestionControl, Priority};
@@ -632,8 +790,14 @@ async fn live_fire_two_goatnets_two_fabrics_render_the_band_and_both_grids() {
 
     let (zagros_console, zagros_meter) = peer_pair().await;
     let (prod_console, prod_meter) = peer_pair().await;
-    let sub_zagros = zagros_console.declare_subscriber(HEALTH_SELECTOR).await.expect("sub zagros");
-    let sub_prod = prod_console.declare_subscriber(HEALTH_SELECTOR).await.expect("sub prod");
+    let sub_zagros = zagros_console
+        .declare_subscriber(HEALTH_SELECTOR)
+        .await
+        .expect("sub zagros");
+    let sub_prod = prod_console
+        .declare_subscriber(HEALTH_SELECTOR)
+        .await
+        .expect("sub prod");
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
 
     let (zagros_intent, _) = verified_committed_intent_for("zagros");
@@ -651,19 +815,29 @@ async fn live_fire_two_goatnets_two_fabrics_render_the_band_and_both_grids() {
     );
     let env_prod = envelope_from(
         &prod_intent,
-        &[grounded_node("mgmt-zagros-prod-01-orin", "zagros_prod_hosts", &prod_hash)],
+        &[grounded_node(
+            "mgmt-zagros-prod-01-orin",
+            "zagros_prod_hosts",
+            &prod_hash,
+        )],
         "zagros-prod",
         now_ms,
     );
 
     zagros_meter
-        .put("ops/consistency/health/zagros-sandbox", env_zagros.encode_to_vec())
+        .put(
+            "ops/consistency/health/zagros-sandbox",
+            env_zagros.encode_to_vec(),
+        )
         .congestion_control(CongestionControl::Block)
         .priority(Priority::InteractiveHigh)
         .await
         .expect("put zagros envelope");
     prod_meter
-        .put("ops/consistency/health/zagros-prod", env_prod.encode_to_vec())
+        .put(
+            "ops/consistency/health/zagros-prod",
+            env_prod.encode_to_vec(),
+        )
         .congestion_control(CongestionControl::Block)
         .priority(Priority::InteractiveHigh)
         .await
@@ -673,12 +847,20 @@ async fn live_fire_two_goatnets_two_fabrics_render_the_band_and_both_grids() {
     // into each goatnet's OWN slot — the aggregator never merges fabrics.
     let mut latest_zagros = Latest::default();
     let mut latest_prod = Latest::default();
-    for (sub, latest) in [(&sub_zagros, &mut latest_zagros), (&sub_prod, &mut latest_prod)] {
+    for (sub, latest) in [
+        (&sub_zagros, &mut latest_zagros),
+        (&sub_prod, &mut latest_prod),
+    ] {
         let sample = tokio::time::timeout(std::time::Duration::from_secs(10), sub.recv_async())
             .await
             .expect("an envelope should arrive within 10s")
             .expect("subscriber recv");
-        ingest(latest, sample.key_expr().as_str(), sample.payload().to_bytes().as_ref(), now_ms);
+        ingest(
+            latest,
+            sample.key_expr().as_str(),
+            sample.payload().to_bytes().as_ref(),
+            now_ms,
+        );
     }
     assert!(latest_zagros.rollups.contains_key("zagros-sandbox"));
     assert!(latest_prod.rollups.contains_key("zagros-prod"));
@@ -721,15 +903,23 @@ async fn live_fire_two_goatnets_two_fabrics_render_the_band_and_both_grids() {
 
     // The band: one row per goatnet, each anchoring its own grid stack.
     assert!(page.contains("goatnet band"));
-    assert!(page.contains(r##"href="#gn-zagros""##), "zagros's band row links its grid");
-    assert!(page.contains(r##"href="#gn-zagros-prod""##), "zagros-prod's band row links its grid");
+    assert!(
+        page.contains(r##"href="#gn-zagros""##),
+        "zagros's band row links its grid"
+    );
+    assert!(
+        page.contains(r##"href="#gn-zagros-prod""##),
+        "zagros-prod's band row links its grid"
+    );
     assert!(page.contains(r#"id="gn-zagros""#) && page.contains(r#"id="gn-zagros-prod""#));
     // Both goatnets on the current generation: a grounded green match verdict
     // per band row, and only per band row — two.
     eprintln!("BAND<<<{}>>>END", band_of(&page));
     // The grade chip renders the plain label with the grammar term on hover.
     assert_eq!(
-        band_of(&page).matches(r#"chip chip-green chip-grade" title="grammar grade: match"#).count(),
+        band_of(&page)
+            .matches(r#"chip chip-green chip-grade" title="grammar grade: match"#)
+            .count(),
         2,
         "one grounded verdict per goatnet"
     );
@@ -742,16 +932,36 @@ async fn live_fire_two_goatnets_two_fabrics_render_the_band_and_both_grids() {
     assert!(page.contains("zagros_hosts") && page.contains("zagros_prod_hosts"));
     // Grounding per row: n over expected, serial, oldest generation age.
     let band = band_of(&page);
-    let zagros_members = views[0].view.intent.0.as_ref().unwrap()["members"].as_array().unwrap().len();
-    let prod_members = views[1].view.intent.0.as_ref().unwrap()["members"].as_array().unwrap().len();
-    assert!(band.contains(&format!("1 of {zagros_members}")), "zagros reports 1 of its {zagros_members} members");
-    assert!(band.contains(&format!("1 of {prod_members}")), "zagros-prod reports 1 of its {prod_members} member(s)");
+    let zagros_members = views[0].view.intent.0.as_ref().unwrap()["members"]
+        .as_array()
+        .unwrap()
+        .len();
+    let prod_members = views[1].view.intent.0.as_ref().unwrap()["members"]
+        .as_array()
+        .unwrap()
+        .len();
     assert!(
-        band.contains(&format!("serial {}", views[0].view.intent.0.as_ref().unwrap()["serial"]))
-            && band.contains(&format!("serial {}", views[1].view.intent.0.as_ref().unwrap()["serial"])),
+        band.contains(&format!("1 of {zagros_members}")),
+        "zagros reports 1 of its {zagros_members} members"
+    );
+    assert!(
+        band.contains(&format!("1 of {prod_members}")),
+        "zagros-prod reports 1 of its {prod_members} member(s)"
+    );
+    assert!(
+        band.contains(&format!(
+            "serial {}",
+            views[0].view.intent.0.as_ref().unwrap()["serial"]
+        )) && band.contains(&format!(
+            "serial {}",
+            views[1].view.intent.0.as_ref().unwrap()["serial"]
+        )),
         "each row carries its goatnet's current serial"
     );
-    assert!(!band.contains(">—<"), "both fresh rows state a real oldest-generation age");
+    assert!(
+        !band.contains(">—<"),
+        "both fresh rows state a real oldest-generation age"
+    );
 
     let _ = zagros_meter.close().await;
     let _ = prod_meter.close().await;
@@ -773,7 +983,12 @@ fn an_unreachable_goatnet_renders_indeterminate_with_age_never_green_never_absen
     fresh.rollups.insert(
         "site-fresh".into(),
         StoredEnvelope {
-            env: envelope_from(&intent, &[observed("n1", "zagros_hosts", &current)], "site-fresh", NOW_MS),
+            env: envelope_from(
+                &intent,
+                &[observed("n1", "zagros_hosts", &current)],
+                "site-fresh",
+                NOW_MS,
+            ),
             received_unix_ms: NOW_MS,
         },
     );
@@ -782,7 +997,12 @@ fn an_unreachable_goatnet_renders_indeterminate_with_age_never_green_never_absen
     stale.rollups.insert(
         "site-stale".into(),
         StoredEnvelope {
-            env: envelope_from(&intent, &[observed("n2", "zagros_hosts", &current)], "site-stale", NOW_MS - 3_600_000),
+            env: envelope_from(
+                &intent,
+                &[observed("n2", "zagros_hosts", &current)],
+                "site-stale",
+                NOW_MS - 3_600_000,
+            ),
             received_unix_ms: NOW_MS - 3_600_000,
         },
     );
@@ -808,7 +1028,8 @@ fn an_unreachable_goatnet_renders_indeterminate_with_age_never_green_never_absen
     assert!(page.contains("never green, never omitted"));
     // Stale: silence stated WITH THE AGE of the last reading, grammar on hover.
     assert!(page.contains("silent — last heard 1h ago"));
-    assert!(page.contains("grammar grade: indeterminate — the reading is older than the staleness window"));
+    assert!(page
+        .contains("grammar grade: indeterminate — the reading is older than the staleness window"));
 
     // Never green: the goatnet-level verdict for an unreachable goatnet is
     // never a green chip. (Below the band, a stale grid may still show its
@@ -823,7 +1044,10 @@ fn an_unreachable_goatnet_renders_indeterminate_with_age_never_green_never_absen
         "exactly one green band verdict — the fresh goatnet's; unheard and stale are never green"
     );
     let page_dark = aggregate_page(
-        &[("bravo", "site-silent", &silent, &iv), ("charlie", "site-stale", &stale, &iv)],
+        &[
+            ("bravo", "site-silent", &silent, &iv),
+            ("charlie", "site-stale", &stale, &iv),
+        ],
         &g,
     );
     assert!(
@@ -837,7 +1061,10 @@ fn an_unreachable_goatnet_renders_indeterminate_with_age_never_green_never_absen
 /// grid render untouched, and the page never fails whole.
 #[test]
 fn one_goatnets_tampered_intent_refuses_its_own_grid_only() {
-    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../intent")
+        .is_dir()
+    {
         return; // reads this deployment's own artifacts; a public clone has none
     }
     let g = grammar();
@@ -850,7 +1077,12 @@ fn one_goatnets_tampered_intent_refuses_its_own_grid_only() {
     latest_zagros.rollups.insert(
         "zagros-sandbox".into(),
         StoredEnvelope {
-            env: envelope_from(&zagros_intent, &[observed("zagros-a", "zagros_hosts", &zagros_hash)], "zagros-sandbox", NOW_MS),
+            env: envelope_from(
+                &zagros_intent,
+                &[observed("zagros-a", "zagros_hosts", &zagros_hash)],
+                "zagros-sandbox",
+                NOW_MS,
+            ),
             received_unix_ms: NOW_MS,
         },
     );
@@ -865,23 +1097,40 @@ fn one_goatnets_tampered_intent_refuses_its_own_grid_only() {
     let tampered_path = dir.join("intent.json");
     std::fs::write(
         &tampered_path,
-        std::fs::read_to_string(&committed)
-            .unwrap()
-            .replace("\"goatnet\": \"zagros_prod\"", "\"goatnet\": \"somebody-elses\""),
+        std::fs::read_to_string(&committed).unwrap().replace(
+            "\"goatnet\": \"zagros_prod\"",
+            "\"goatnet\": \"somebody-elses\"",
+        ),
     )
     .unwrap();
-    std::fs::copy(committed.with_file_name("intent.json.sig"), tampered_path.with_file_name("intent.json.sig")).unwrap();
+    std::fs::copy(
+        committed.with_file_name("intent.json.sig"),
+        tampered_path.with_file_name("intent.json.sig"),
+    )
+    .unwrap();
     let prod_v = goat_consistency::verify::load_verified(&tampered_path, &pubkeys);
     assert!(prod_v.0.is_none(), "the tamper must refuse");
 
     let (prod_meter_intent_opt, _) = verified_committed_intent_for("zagros_prod");
     let prod_meter_intent = prod_meter_intent_opt.unwrap();
-    let prod_hash = prod_meter_intent["content_hash"].as_str().unwrap().to_string();
+    let prod_hash = prod_meter_intent["content_hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let mut latest_prod = Latest::default();
     latest_prod.rollups.insert(
         "zagros-prod".into(),
         StoredEnvelope {
-            env: envelope_from(&prod_meter_intent, &[observed("mgmt-zagros-prod-01-orin", "zagros_prod_hosts", &prod_hash)], "zagros-prod", NOW_MS),
+            env: envelope_from(
+                &prod_meter_intent,
+                &[observed(
+                    "mgmt-zagros-prod-01-orin",
+                    "zagros_prod_hosts",
+                    &prod_hash,
+                )],
+                "zagros-prod",
+                NOW_MS,
+            ),
             received_unix_ms: NOW_MS,
         },
     );
@@ -931,9 +1180,15 @@ fn killing_the_aggregator_is_a_no_op_by_construction() {
     ] {
         // Non-test source only: a #[cfg(test)] module may build fixtures.
         let src = whole.split("#[cfg(test)]").next().unwrap();
-        assert!(!src.contains("declare_publisher"), "{name} must declare no publisher");
+        assert!(
+            !src.contains("declare_publisher"),
+            "{name} must declare no publisher"
+        );
         assert!(!src.contains(".put("), "{name} must publish nothing");
-        assert!(!src.contains("fs::write") && !src.contains("File::create"), "{name} must write no file");
+        assert!(
+            !src.contains("fs::write") && !src.contains("File::create"),
+            "{name} must write no file"
+        );
     }
 
     let g = grammar();
@@ -943,17 +1198,28 @@ fn killing_the_aggregator_is_a_no_op_by_construction() {
     latest.rollups.insert(
         "site-a".into(),
         StoredEnvelope {
-            env: envelope_from(&intent, &[observed("n1", "zagros_hosts", &current)], "site-a", NOW_MS),
+            env: envelope_from(
+                &intent,
+                &[observed("n1", "zagros_hosts", &current)],
+                "site-a",
+                NOW_MS,
+            ),
             received_unix_ms: NOW_MS,
         },
     );
     let iv = (Some(intent.clone()), String::new());
     let silent = Latest::default();
-    let inputs = [("alpha", "site-a", &latest, &iv), ("bravo", "site-b", &silent, &iv)];
+    let inputs = [
+        ("alpha", "site-a", &latest, &iv),
+        ("bravo", "site-b", &silent, &iv),
+    ];
     // Rendering twice changes nothing and depends on nothing but the inputs.
     let once = aggregate_page(&inputs, &g);
     let twice = aggregate_page(&inputs, &g);
-    assert_eq!(once, twice, "the aggregate render is a pure function of its inputs");
+    assert_eq!(
+        once, twice,
+        "the aggregate render is a pure function of its inputs"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1016,25 +1282,45 @@ fn the_drift_panel_answers_the_platform_admin_question_above_the_fold() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
 
     // The panel exists and sits ABOVE the band; the full grids sit behind a
     // drill-down, rendered in full but collapsed.
-    let drift_pos = page.find("<h2>cross-env drift").expect("the drift panel renders");
+    let drift_pos = page
+        .find("<h2>cross-env drift")
+        .expect("the drift panel renders");
     let band_pos = page.find("<h2>goatnet band").expect("the band renders");
-    assert!(drift_pos < band_pos, "the drift question is answered above the fold");
-    assert!(page.contains(r#"<details class="goatnet""#), "full grids are a drill-down");
-    assert!(page.contains("committed-intent grid"), "collapsed is presentation, not omission");
+    assert!(
+        drift_pos < band_pos,
+        "the drift question is answered above the fold"
+    );
+    assert!(
+        page.contains(r#"<details class="goatnet""#),
+        "full grids are a drill-down"
+    );
+    assert!(
+        page.contains("committed-intent grid"),
+        "collapsed is presentation, not omission"
+    );
 
     // Summary line first: ONE coherent reading — the denominator once, each
     // category once, admin words (the grammar term stays on the rows).
     assert!(page.contains("4 rows compared across alpha + bravo"));
-    assert!(page.contains("1 undeclared drift"), "the drift signal, in admin words");
+    assert!(
+        page.contains("1 undeclared drift"),
+        "the drift signal, in admin words"
+    );
     assert!(page.contains("1 declared difference"));
     assert!(page.contains("1 match"));
-    assert!(page.contains("1 not comparable"), "present-in-one-only is an answer, not a blank");
+    assert!(
+        page.contains("1 not comparable"),
+        "present-in-one-only is an answer, not a blank"
+    );
 
     // Every verdict still carries its library-generated why, verbatim —
     // behind the expansion and on the title attribute (conclusion-first).
@@ -1050,15 +1336,23 @@ fn a_refused_intent_makes_the_drift_panel_say_not_comparable_never_less() {
     let g = grammar();
     let (a, _) = drift_fixture_intents();
     let iv_a = (Some(a), String::new());
-    let iv_b: (Option<Value>, String) =
-        (None, "intent.json FAILED signature verification (test fixture)".into());
+    let iv_b: (Option<Value>, String) = (
+        None,
+        "intent.json FAILED signature verification (test fixture)".into(),
+    );
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
-    assert!(page.contains("cross-env drift"), "the panel is present even when not comparable");
+    assert!(
+        page.contains("cross-env drift"),
+        "the panel is present even when not comparable"
+    );
     assert!(page.contains("not comparable"));
     assert!(page.contains("1 of 2 configured goatnet(s) verified"));
     assert!(
@@ -1070,8 +1364,13 @@ fn a_refused_intent_makes_the_drift_panel_say_not_comparable_never_less() {
 /// The drift panel's own section of the page — assertions about the drift
 /// TABLE must not accidentally match the per-goatnet grids behind it.
 fn drift_section(page: &str) -> &str {
-    let start = page.find("<h2>cross-env drift").expect("the drift panel renders");
-    let end = page[start..].find("</section>").map(|i| start + i).unwrap_or(page.len());
+    let start = page
+        .find("<h2>cross-env drift")
+        .expect("the drift panel renders");
+    let end = page[start..]
+        .find("</section>")
+        .map(|i| start + i)
+        .unwrap_or(page.len());
     &page[start..end]
 }
 
@@ -1089,7 +1388,10 @@ fn drift_rows_sort_priority_first_and_match_rows_collapse_compact() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -1101,15 +1403,27 @@ fn drift_rows_sort_priority_first_and_match_rows_collapse_compact() {
             .find(&format!(r#"title="component {name}""#))
             .unwrap_or_else(|| panic!("{name} row renders"))
     };
-    assert!(pos("drifted-image") < pos("only-in-alpha"), "SKEW sorts before indeterminate");
-    assert!(pos("only-in-alpha") < pos("declared-split"), "indeterminate sorts before declared");
-    assert!(pos("declared-split") < pos("same-image"), "declared sorts before match");
+    assert!(
+        pos("drifted-image") < pos("only-in-alpha"),
+        "SKEW sorts before indeterminate"
+    );
+    assert!(
+        pos("only-in-alpha") < pos("declared-split"),
+        "indeterminate sorts before declared"
+    );
+    assert!(
+        pos("declared-split") < pos("same-image"),
+        "declared sorts before match"
+    );
 
     // why/remediation are OUT of the column tracks: no such headers exist —
     // each non-match row carries its bound explanation block INSIDE the row
     // block instead, under the subject column.
     assert!(!drift.contains(">why<"), "why is not a grid column");
-    assert!(!drift.contains(">remediation<"), "remediation is not a grid column");
+    assert!(
+        !drift.contains(">remediation<"),
+        "remediation is not a grid column"
+    );
     assert_eq!(
         drift.matches(r#"<div class="gdetail">"#).count(),
         3,
@@ -1118,7 +1432,10 @@ fn drift_rows_sort_priority_first_and_match_rows_collapse_compact() {
     // Density tiers (drift-page-grid): the SKEW and indeterminate rows render
     // EXPANDED with their severity edge; the declared row is ONE line whose
     // explanation sits behind the row's own disclosure.
-    assert_eq!(drift.matches(r#"<div class="grow has-detail sev-"#).count(), 2);
+    assert_eq!(
+        drift.matches(r#"<div class="grow has-detail sev-"#).count(),
+        2
+    );
     assert!(drift.contains(r#"<div class="grow has-detail sev-amber">"#));
     assert_eq!(
         drift.matches(r#"<details class="grow gdecl sev-"#).count(),
@@ -1133,12 +1450,18 @@ fn drift_rows_sort_priority_first_and_match_rows_collapse_compact() {
     let m_end = m_start + drift[m_start..].find("</div></div>").unwrap();
     let match_row = &drift[m_start..m_end];
     assert!(!match_row.contains("why"), "a match needs no explanation");
-    assert!(!match_row.contains("rem-ptr"), "a match carries no remediation");
+    assert!(
+        !match_row.contains("rem-ptr"),
+        "a match carries no remediation"
+    );
 
     // The env column headers are a sticky row with explicit tracks — the
     // grid template names the env-column count.
     assert!(drift.contains(r#"<div class="grid" style="--envn:2">"#));
-    assert!(drift.contains(r#"<div class="ghead">"#), "the header row renders (sticky via CSS)");
+    assert!(
+        drift.contains(r#"<div class="ghead">"#),
+        "the header row renders (sticky via CSS)"
+    );
 }
 
 /// Drift-page usability: when every env's cell is IDENTICAL the value renders
@@ -1152,7 +1475,10 @@ fn identical_values_across_envs_render_once_not_per_column() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -1176,7 +1502,10 @@ fn identical_values_across_envs_render_once_not_per_column() {
         !drift.contains(r#"<span class="gh gh-env mono" title="bravo">"#),
         "no env-only phantom column"
     );
-    assert!(!drift.contains("no column"), "no filler cells anywhere in the drift table");
+    assert!(
+        !drift.contains("no column"),
+        "no filler cells anywhere in the drift table"
+    );
     assert!(
         drift.contains("unset: not governed in bravo&#39;s intent artifact"),
         "the absence still renders as its own statement, in bravo's member column"
@@ -1209,7 +1538,10 @@ fn template_braces_render_as_subdued_tokens_display_only() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -1233,21 +1565,46 @@ fn template_braces_render_as_subdued_tokens_display_only() {
 fn node_grid_nonmatch_rows_explain_full_width_below_the_row() {
     let mut fx = Fixture::new();
     let intent = testdata_generation("accountable-tail");
-    let prior = intent["history"][0]["content_hash"].as_str().unwrap().to_string();
-    let env = envelope_from(&intent, &[observed("zagros-a", "zagros_hosts", &prior)], "zagros-sandbox", NOW_MS);
-    fx.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env, received_unix_ms: NOW_MS });
+    let prior = intent["history"][0]["content_hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let env = envelope_from(
+        &intent,
+        &[observed("zagros-a", "zagros_hosts", &prior)],
+        "zagros-sandbox",
+        NOW_MS,
+    );
+    fx.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS,
+        },
+    );
     let page = fx.render("zagros-sandbox");
 
-    let node_start = page.find(r#"<article class="node">"#).expect("the node grid renders");
+    let node_start = page
+        .find(r#"<article class="node">"#)
+        .expect("the node grid renders");
     let node_end = node_start + page[node_start..].find("</article>").unwrap();
     let node = &page[node_start..node_end];
-    assert!(!node.contains("<th>why</th>"), "why is not a node-grid column");
-    assert!(!node.contains("<th>remediation"), "remediation is not a node-grid column");
+    assert!(
+        !node.contains("<th>why</th>"),
+        "why is not a node-grid column"
+    );
+    assert!(
+        !node.contains("<th>remediation"),
+        "remediation is not a node-grid column"
+    );
     assert!(
         node.contains(r#"<tr class="rowdetail sev-amber"><td colspan="4">"#),
         "the SKEW row's why + pointer span the node table's full width"
     );
-    assert!(node.contains("rem-ptr"), "the verbatim pointer still renders, copyable");
+    assert!(
+        node.contains("rem-ptr"),
+        "the verbatim pointer still renders, copyable"
+    );
 }
 
 /// Build the API inputs the handler builds, over the same fixture shape the
@@ -1287,7 +1644,10 @@ fn api_env<'a>(
 /// real router's ACL, or the hosted fence.
 #[tokio::test(flavor = "multi_thread")]
 async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section() {
-    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../intent")
+        .is_dir()
+    {
         return; // reads this deployment's own artifacts; a public clone has none
     }
     use zenoh::qos::{CongestionControl, Priority};
@@ -1295,8 +1655,14 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
     let now_ms = now_unix_ms();
     let (zagros_console, zagros_meter) = peer_pair().await;
     let (prod_console, prod_meter) = peer_pair().await;
-    let sub_zagros = zagros_console.declare_subscriber(HEALTH_SELECTOR).await.expect("sub zagros");
-    let sub_prod = prod_console.declare_subscriber(HEALTH_SELECTOR).await.expect("sub prod");
+    let sub_zagros = zagros_console
+        .declare_subscriber(HEALTH_SELECTOR)
+        .await
+        .expect("sub zagros");
+    let sub_prod = prod_console
+        .declare_subscriber(HEALTH_SELECTOR)
+        .await
+        .expect("sub prod");
     tokio::time::sleep(std::time::Duration::from_millis(400)).await;
 
     let (zagros_intent, _) = verified_committed_intent_for("zagros");
@@ -1313,8 +1679,13 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
     zagros_meter
         .put(
             "ops/consistency/health/zagros-sandbox",
-            envelope_from(&zagros_intent, &[grounded_node("zagros-a", "zagros_hosts", &zagros_hash)], "zagros-sandbox", now_ms)
-                .encode_to_vec(),
+            envelope_from(
+                &zagros_intent,
+                &[grounded_node("zagros-a", "zagros_hosts", &zagros_hash)],
+                "zagros-sandbox",
+                now_ms,
+            )
+            .encode_to_vec(),
         )
         .congestion_control(CongestionControl::Block)
         .priority(Priority::InteractiveHigh)
@@ -1323,8 +1694,17 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
     prod_meter
         .put(
             "ops/consistency/health/zagros-prod",
-            envelope_from(&prod_intent, &[grounded_node("mgmt-zagros-prod-01-orin", "zagros_prod_hosts", &prod_hash)], "zagros-prod", now_ms)
-                .encode_to_vec(),
+            envelope_from(
+                &prod_intent,
+                &[grounded_node(
+                    "mgmt-zagros-prod-01-orin",
+                    "zagros_prod_hosts",
+                    &prod_hash,
+                )],
+                "zagros-prod",
+                now_ms,
+            )
+            .encode_to_vec(),
         )
         .congestion_control(CongestionControl::Block)
         .priority(Priority::InteractiveHigh)
@@ -1333,12 +1713,20 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
 
     let mut latest_zagros = Latest::default();
     let mut latest_prod = Latest::default();
-    for (sub, latest) in [(&sub_zagros, &mut latest_zagros), (&sub_prod, &mut latest_prod)] {
+    for (sub, latest) in [
+        (&sub_zagros, &mut latest_zagros),
+        (&sub_prod, &mut latest_prod),
+    ] {
         let sample = tokio::time::timeout(std::time::Duration::from_secs(10), sub.recv_async())
             .await
             .expect("an envelope should arrive within 10s")
             .expect("subscriber recv");
-        ingest(latest, sample.key_expr().as_str(), sample.payload().to_bytes().as_ref(), now_ms);
+        ingest(
+            latest,
+            sample.key_expr().as_str(),
+            sample.payload().to_bytes().as_ref(),
+            now_ms,
+        );
     }
 
     let g = grammar();
@@ -1347,8 +1735,26 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
     let iv_zagros = (Some(zagros_intent), String::new());
     let iv_prod = (Some(prod_intent), String::new());
     let envs = [
-        api_env("zagros", "tls/127.0.0.1:17447", "zagros-sandbox", &latest_zagros, &iv_zagros, &g, &siblings, now_ms),
-        api_env("zagros-prod", "tls/127.0.0.1:27447", "zagros-prod", &latest_prod, &iv_prod, &g, &siblings, now_ms),
+        api_env(
+            "zagros",
+            "tls/127.0.0.1:17447",
+            "zagros-sandbox",
+            &latest_zagros,
+            &iv_zagros,
+            &g,
+            &siblings,
+            now_ms,
+        ),
+        api_env(
+            "zagros-prod",
+            "tls/127.0.0.1:27447",
+            "zagros-prod",
+            &latest_prod,
+            &iv_prod,
+            &g,
+            &siblings,
+            now_ms,
+        ),
     ];
     let doc = api::aggregate_doc(&envs, "aggregate", "test", now_ms);
 
@@ -1367,7 +1773,10 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
     assert!(zagros["reachability"]["last_heard_age_s"].is_i64());
     assert_eq!(zagros["intent"]["verified"], true);
     assert_eq!(zagros["intent"]["serial"], zagros_serial);
-    assert!(zagros["intent"]["content_hash"].as_str().unwrap().starts_with("sha256:"));
+    assert!(zagros["intent"]["content_hash"]
+        .as_str()
+        .unwrap()
+        .starts_with("sha256:"));
 
     // Convergence: counts with denominators, the shared worst-grounded
     // collapse, and nodes whose every graded row carries its why.
@@ -1381,12 +1790,17 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
     assert!(nodes[0]["generation"]["serial"].is_number());
     for row in nodes[0]["rows"].as_array().unwrap() {
         assert!(row["grade"].is_string() && !row["grade"].as_str().unwrap().is_empty());
-        assert!(row["why"].is_string() && !row["why"].as_str().unwrap().is_empty(),
-            "every graded row carries its why: {row}");
+        assert!(
+            row["why"].is_string() && !row["why"].as_str().unwrap().is_empty(),
+            "every graded row carries its why: {row}"
+        );
     }
     assert_eq!(gns[1]["goatnet"], "zagros-prod");
     assert_eq!(gns[1]["reachability"]["state"], "live");
-    assert_eq!(gns[1]["convergence"]["counts"]["nodes_expected"], prod_expected as u64);
+    assert_eq!(
+        gns[1]["convergence"]["counts"]["nodes_expected"],
+        prod_expected as u64
+    );
 
     // The cross-env section: the same library report, counts summing to the
     // denominator, cells verbatim from the artifacts.
@@ -1394,7 +1808,10 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
     assert_eq!(ce["comparable"], true);
     let compared = ce["summary"]["rows_compared"].as_u64().unwrap();
     let by_grade = ce["summary"]["by_grade"].as_object().unwrap();
-    assert_eq!(by_grade.values().map(|v| v.as_u64().unwrap()).sum::<u64>(), compared);
+    assert_eq!(
+        by_grade.values().map(|v| v.as_u64().unwrap()).sum::<u64>(),
+        compared
+    );
     assert!(ce["summary"]["undeclared_drift"].is_u64());
     let rows = ce["rows"].as_array().unwrap();
     assert_eq!(rows.len() as u64, compared);
@@ -1404,9 +1821,14 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
     }
     // Column identity is goatnet:member — a cell of one goatnet and one of
     // another both appear on the shared subjects.
-    let portal = rows.iter().find(|r| r["name"] == "zenoh-router").expect("both artifacts govern the router");
+    let portal = rows
+        .iter()
+        .find(|r| r["name"] == "zenoh-router")
+        .expect("both artifacts govern the router");
     assert!(portal["cells"].get("zagros:zagros_hosts").is_some());
-    assert!(portal["cells"].get("zagros-prod:zagros_prod_hosts").is_some());
+    assert!(portal["cells"]
+        .get("zagros-prod:zagros_prod_hosts")
+        .is_some());
 
     let _ = zagros_meter.close().await;
     let _ = prod_meter.close().await;
@@ -1419,7 +1841,10 @@ async fn live_fire_the_aggregate_api_carries_both_goatnets_and_the_drift_section
 /// age, stale with the age of its last reading — never green, never omitted.
 #[test]
 fn the_api_states_unreachability_with_age_never_omits_a_goatnet() {
-    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+    if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../intent")
+        .is_dir()
+    {
         return; // reads this deployment's own artifacts; a public clone has none
     }
     let g = grammar();
@@ -1433,14 +1858,37 @@ fn the_api_states_unreachability_with_age_never_omits_a_goatnet() {
     stale.rollups.insert(
         "site-stale".into(),
         StoredEnvelope {
-            env: envelope_from(&intent, &[observed("n2", "zagros_hosts", &current)], "site-stale", NOW_MS - 3_600_000),
+            env: envelope_from(
+                &intent,
+                &[observed("n2", "zagros_hosts", &current)],
+                "site-stale",
+                NOW_MS - 3_600_000,
+            ),
             received_unix_ms: NOW_MS - 3_600_000,
         },
     );
 
     let envs = [
-        api_env("bravo", "tcp/1:1", "site-silent", &silent, &iv, &g, &siblings, NOW_MS),
-        api_env("charlie", "tcp/1:2", "site-stale", &stale, &iv, &g, &siblings, NOW_MS),
+        api_env(
+            "bravo",
+            "tcp/1:1",
+            "site-silent",
+            &silent,
+            &iv,
+            &g,
+            &siblings,
+            NOW_MS,
+        ),
+        api_env(
+            "charlie",
+            "tcp/1:2",
+            "site-stale",
+            &stale,
+            &iv,
+            &g,
+            &siblings,
+            NOW_MS,
+        ),
     ];
     let doc = api::aggregate_doc(&envs, "aggregate", "test", NOW_MS);
     let gns = doc["goatnets"].as_array().unwrap();
@@ -1448,10 +1896,22 @@ fn the_api_states_unreachability_with_age_never_omits_a_goatnet() {
 
     let never = &gns[0];
     assert_eq!(never["reachability"]["state"], "never-heard");
-    assert!(never["reachability"]["last_heard_age_s"].is_null(), "no fabricated age");
-    assert!(never["reachability"]["note"].as_str().unwrap().contains("silently denied"));
-    assert!(never["convergence"].is_null(), "no convergence is fabricated");
-    assert_eq!(never["intent"]["verified"], true, "the repo-side facts still carry");
+    assert!(
+        never["reachability"]["last_heard_age_s"].is_null(),
+        "no fabricated age"
+    );
+    assert!(never["reachability"]["note"]
+        .as_str()
+        .unwrap()
+        .contains("silently denied"));
+    assert!(
+        never["convergence"].is_null(),
+        "no convergence is fabricated"
+    );
+    assert_eq!(
+        never["intent"]["verified"], true,
+        "the repo-side facts still carry"
+    );
 
     let stale_gn = &gns[1];
     assert_eq!(stale_gn["reachability"]["state"], "stale");
@@ -1461,10 +1921,22 @@ fn the_api_states_unreachability_with_age_never_omits_a_goatnet() {
     assert_eq!(stale_gn["convergence"]["counts"]["nodes_reporting"], 1);
 
     // One goatnet alone: cross_env says not comparable, with the reason.
-    let one = [api_env("bravo", "tcp/1:1", "site-silent", &silent, &iv, &g, &siblings, NOW_MS)];
+    let one = [api_env(
+        "bravo",
+        "tcp/1:1",
+        "site-silent",
+        &silent,
+        &iv,
+        &g,
+        &siblings,
+        NOW_MS,
+    )];
     let doc = api::aggregate_doc(&one, "single", "test", NOW_MS);
     assert_eq!(doc["cross_env"]["comparable"], false);
-    assert!(doc["cross_env"]["note"].as_str().unwrap().contains("at least two"));
+    assert!(doc["cross_env"]["note"]
+        .as_str()
+        .unwrap()
+        .contains("at least two"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1513,7 +1985,14 @@ fn tagged_drift_intents() -> (Value, Value) {
 /// A raw per-node report carrying one confirmed deploy-ledger tip — what the
 /// aggregator hears on `ops/consistency/report/<host>` and the only grounded
 /// per-component provenance the console holds.
-fn report_with_tip(host: &str, component: &str, r#ref: &str, prior: &str, ts: i64, reconciled: &str) -> StoredReport {
+fn report_with_tip(
+    host: &str,
+    component: &str,
+    r#ref: &str,
+    prior: &str,
+    ts: i64,
+    reconciled: &str,
+) -> StoredReport {
     StoredReport {
         report: ConsistencyReportV1 {
             host_id: host.into(),
@@ -1542,19 +2021,33 @@ fn the_drift_summary_counts_each_row_once_and_speaks_admin_language() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
 
     // The old shape is GONE: no chip that repeats the SKEW row under a second
     // vocabulary, no denominator on one category only.
-    assert!(!drift.contains("UNDECLARED DRIFT"), "no shouting duplicate of the SKEW count");
-    assert!(!drift.contains("of 4 rows"), "the denominator is stated once, up front");
-    assert!(!drift.contains("1 SKEW"), "the summary speaks admin words, not the grammar term");
+    assert!(
+        !drift.contains("UNDECLARED DRIFT"),
+        "no shouting duplicate of the SKEW count"
+    );
+    assert!(
+        !drift.contains("of 4 rows"),
+        "the denominator is stated once, up front"
+    );
+    assert!(
+        !drift.contains("1 SKEW"),
+        "the summary speaks admin words, not the grammar term"
+    );
 
     // Each category exactly once, one denominator: 4 rows = 1 + 1 + 1 + 1.
-    let summary_start = drift.find(r#"<p class="drift-summary">"#).expect("summary renders");
+    let summary_start = drift
+        .find(r#"<p class="drift-summary">"#)
+        .expect("summary renders");
     let summary_end = summary_start + drift[summary_start..].find("</p>").unwrap();
     let summary = &drift[summary_start..summary_end];
     assert!(summary.contains("4 rows compared across alpha + bravo:"));
@@ -1566,12 +2059,18 @@ fn the_drift_summary_counts_each_row_once_and_speaks_admin_language() {
 
     // The grammar term is not lost: every chip carries it on hover — the row
     // chip renders the plain words ("undeclared drift"), never a bare term.
-    assert!(!drift.contains(">SKEW<"), "no bare grammar term in the visible flow");
+    assert!(
+        !drift.contains(">SKEW<"),
+        "no bare grammar term in the visible flow"
+    );
     assert!(
         drift.contains(r#"chip-grade" title="grammar grade: SKEW — an undeclared difference — THE drift signal">undeclared drift</span>"#),
         "the row chip speaks plain words with the grammar term on hover"
     );
-    assert!(summary.contains("grammar grade: SKEW"), "the summary chip names its grammar grade on hover");
+    assert!(
+        summary.contains("grammar grade: SKEW"),
+        "the summary chip names its grammar grade on hover"
+    );
 }
 
 #[test]
@@ -1586,7 +2085,10 @@ fn zero_drift_states_no_undeclared_drift_rather_than_omitting_the_category() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -1610,21 +2112,33 @@ fn digests_and_verbatim_refs_render_behind_expansion_not_by_default() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
 
     // Default cell = the version identity a human compares: the tag.
-    assert!(drift.contains("<summary>sha-e68a6ae</summary>"), "alpha's cell leads with its tag");
-    assert!(drift.contains("<summary>sha-a7e524c</summary>"), "bravo's cell leads with its tag");
+    assert!(
+        drift.contains("<summary>sha-e68a6ae</summary>"),
+        "alpha's cell leads with its tag"
+    );
+    assert!(
+        drift.contains("<summary>sha-a7e524c</summary>"),
+        "bravo's cell leads with its tag"
+    );
     // The verbatim templated ref + full digest sit behind the expansion.
     assert!(
         drift.contains(&format!(r#"<code class="ref-full">ghcr.io/<span class="tmpl" title="verbatim in the artifact: {{{{ ghcr_org }}}}">&lt;ghcr_org&gt;</span>/app:sha-e68a6ae@sha256:{DIG_A}</code>"#)),
         "the machine ref is one click away, verbatim (tokens subdued)"
     );
     // No cell renders a raw ref in the default flow.
-    assert!(!drift.contains(r#"<span class="gval mono">ghcr"#), "no default cell starts with a raw ref");
+    assert!(
+        !drift.contains(r#"<span class="gval mono">ghcr"#),
+        "no default cell starts with a raw ref"
+    );
 
     // The why enumeration (behind the conclusion's expansion) shortens
     // machine-length digests; the verbatim sentence stays on the title.
@@ -1632,10 +2146,14 @@ fn digests_and_verbatim_refs_render_behind_expansion_not_by_default() {
         drift.contains(&format!("@sha256:{}…", &DIG_A[..12])),
         "the why enumeration carries the shortened digest"
     );
-    let why_start =
-        drift.find(r#"<div class="why-full" title="#).expect("the why carries its verbatim title");
+    let why_start = drift
+        .find(r#"<div class="why-full" title="#)
+        .expect("the why carries its verbatim title");
     let why_end = why_start + drift[why_start..].find("</div>").unwrap();
-    assert!(drift[why_start..why_end].contains(DIG_A), "the verbatim why is on the title attribute");
+    assert!(
+        drift[why_start..why_end].contains(DIG_A),
+        "the verbatim why is on the title attribute"
+    );
 
     // API UNCHANGED: the machine surface still serves the exact bytes.
     let siblings = Siblings::default();
@@ -1643,8 +2161,12 @@ fn digests_and_verbatim_refs_render_behind_expansion_not_by_default() {
     let iv_a2 = (Some(a2), String::new());
     let iv_b2 = (Some(b2), String::new());
     let envs = [
-        api_env("alpha", "tcp/1:1", "site-a", &silent_a, &iv_a2, &g, &siblings, NOW_MS),
-        api_env("bravo", "tcp/1:2", "site-b", &silent_b, &iv_b2, &g, &siblings, NOW_MS),
+        api_env(
+            "alpha", "tcp/1:1", "site-a", &silent_a, &iv_a2, &g, &siblings, NOW_MS,
+        ),
+        api_env(
+            "bravo", "tcp/1:2", "site-b", &silent_b, &iv_b2, &g, &siblings, NOW_MS,
+        ),
     ];
     let doc = api::aggregate_doc(&envs, "aggregate", "test", NOW_MS);
     let cells = &doc["cross_env"]["rows"][0]["cells"];
@@ -1668,7 +2190,10 @@ fn a_digest_only_ref_defaults_to_the_shortened_digest_its_only_identity() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -1703,7 +2228,10 @@ fn drift_distance_states_direction_only_when_a_ledger_moved_off_the_other_versio
     );
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &latest_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &latest_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -1725,15 +2253,32 @@ fn drift_distance_dates_without_direction_disclaim_ordering() {
     let mut latest_a = Latest::default();
     latest_a.reports.insert(
         "a1".into(),
-        report_with_tip("a1", "app", &format!("ghcr.io/o/app@sha256:{DIG_A}"), &format!("ghcr.io/o/app@sha256:{DIG_C}"), TS_AUG7_MS, "confirmed"),
+        report_with_tip(
+            "a1",
+            "app",
+            &format!("ghcr.io/o/app@sha256:{DIG_A}"),
+            &format!("ghcr.io/o/app@sha256:{DIG_C}"),
+            TS_AUG7_MS,
+            "confirmed",
+        ),
     );
     let mut latest_b = Latest::default();
     latest_b.reports.insert(
         "b1".into(),
-        report_with_tip("b1", "app", &format!("ghcr.io/o/app@sha256:{DIG_B}"), "", TS_JUL30_MS, "confirmed"),
+        report_with_tip(
+            "b1",
+            "app",
+            &format!("ghcr.io/o/app@sha256:{DIG_B}"),
+            "",
+            TS_JUL30_MS,
+            "confirmed",
+        ),
     );
     let page = aggregate_page(
-        &[("alpha", "site-a", &latest_a, &iv_a), ("bravo", "site-b", &latest_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &latest_a, &iv_a),
+            ("bravo", "site-b", &latest_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -1743,7 +2288,10 @@ fn drift_distance_dates_without_direction_disclaim_ordering() {
         drift.contains("a deploy date alone does not order versions"),
         "dates without a prior_ref linkage carry the honest caveat"
     );
-    assert!(!drift.contains("ahead since"), "no direction is invented from dates");
+    assert!(
+        !drift.contains("ahead since"),
+        "no direction is invented from dates"
+    );
 }
 
 #[test]
@@ -1757,11 +2305,16 @@ fn drift_distance_is_never_fabricated_without_confirmed_ledger_provenance() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
-    assert!(drift.contains("versions differ — how far is not statable: no confirmed deploy-ledger record heard"));
+    assert!(drift.contains(
+        "versions differ — how far is not statable: no confirmed deploy-ledger record heard"
+    ));
     assert!(!drift.contains("ahead since") && !drift.contains("deployed its value"));
 
     // An UNRECONCILED tip is an optimistic row (§5.2) — it grounds nothing,
@@ -1769,16 +2322,29 @@ fn drift_distance_is_never_fabricated_without_confirmed_ledger_provenance() {
     let mut latest_a = Latest::default();
     latest_a.reports.insert(
         "a1".into(),
-        report_with_tip("a1", "app", &format!("ghcr.io/o/app@sha256:{DIG_A}"), &format!("ghcr.io/o/app@sha256:{DIG_B}"), TS_AUG7_MS, "unreconciled"),
+        report_with_tip(
+            "a1",
+            "app",
+            &format!("ghcr.io/o/app@sha256:{DIG_A}"),
+            &format!("ghcr.io/o/app@sha256:{DIG_B}"),
+            TS_AUG7_MS,
+            "unreconciled",
+        ),
     );
     let iv_a2 = (Some(a), String::new());
     let iv_b2 = (Some(b), String::new());
     let page = aggregate_page(
-        &[("alpha", "site-a", &latest_a, &iv_a2), ("bravo", "site-b", &silent_b, &iv_b2)],
+        &[
+            ("alpha", "site-a", &latest_a, &iv_a2),
+            ("bravo", "site-b", &silent_b, &iv_b2),
+        ],
         &g,
     );
     let drift = drift_section(&page);
-    assert!(drift.contains("how far is not statable"), "an unreconciled tip is not evidence");
+    assert!(
+        drift.contains("how far is not statable"),
+        "an unreconciled tip is not evidence"
+    );
 }
 
 #[test]
@@ -1795,7 +2361,10 @@ fn drift_distance_renders_only_on_differing_component_rows() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -1821,7 +2390,10 @@ fn remediation_pointers_carry_the_grammars_action_safety_label() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -1838,15 +2410,32 @@ fn remediation_pointers_carry_the_grammars_action_safety_label() {
     // engineering-baseline §2.2 idempotent re-run guarantee, said visibly.
     let mut fx = Fixture::new();
     let intent = testdata_generation("accountable-tail");
-    let prior = intent["history"][0]["content_hash"].as_str().unwrap().to_string();
-    let env = envelope_from(&intent, &[observed("zagros-a", "zagros_hosts", &prior)], "zagros-sandbox", NOW_MS);
-    fx.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env, received_unix_ms: NOW_MS });
+    let prior = intent["history"][0]["content_hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let env = envelope_from(
+        &intent,
+        &[observed("zagros-a", "zagros_hosts", &prior)],
+        "zagros-sandbox",
+        NOW_MS,
+    );
+    fx.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS,
+        },
+    );
     let page = fx.render("zagros-sandbox");
     assert!(
         page.contains(r#"<span class="rem-safety safety-safe" title="safe: an idempotent re-run — the engineering-baseline §2.2 re-run-without-fear guarantee">safe</span>"#),
         "the reconverge pointer is labelled safe — the §2.2 re-run guarantee on hover"
     );
-    assert!(page.contains("re-run the env&#39;s refresh play"), "one short action phrase");
+    assert!(
+        page.contains("re-run the env&#39;s refresh play"),
+        "one short action phrase"
+    );
 }
 
 #[test]
@@ -1913,7 +2502,13 @@ fn refusing_kinds_say_why_they_refuse_and_unknown_kinds_get_no_invented_label() 
         })),
     };
     let mut fx = Fixture::new();
-    fx.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env, received_unix_ms: NOW_MS });
+    fx.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS,
+        },
+    );
     let page = fx.render("zagros-sandbox");
 
     // rollback: a non-refusing caution chip, explanation on hover, one phrase.
@@ -1928,9 +2523,16 @@ fn refusing_kinds_say_why_they_refuse_and_unknown_kinds_get_no_invented_label() 
     // Exactly one non-refusing known kind (rollback) carries a safety chip;
     // the unknown kind carries none and no invented phrase — its pointer
     // renders in the long form, verbatim and visible.
-    assert_eq!(page.matches(r#"class="rem-safety"#).count(), 1, "no invented label for an unknown kind");
+    assert_eq!(
+        page.matches(r#"class="rem-safety"#).count(),
+        1,
+        "no invented label for an unknown kind"
+    );
     assert!(page.contains(r#"<span class="rem-kind">mystery-kind</span>"#));
-    assert!(page.contains("pointer for odd"), "the unknown kind's pointer still renders verbatim");
+    assert!(
+        page.contains("pointer for odd"),
+        "the unknown kind's pointer still renders verbatim"
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -1952,8 +2554,14 @@ fn every_grammar_grade_has_a_human_first_form_with_the_term_on_hover() {
         let (label, title) = render::grade_human(grade);
         assert!(!label.is_empty(), "{grade} renders a label");
         let prefix = format!("grammar grade: {grade} — ");
-        assert!(title.starts_with(&prefix), "{grade}'s hover names the grammar term: {title}");
-        assert!(title.len() > prefix.len(), "{grade}'s hover explains, not just names");
+        assert!(
+            title.starts_with(&prefix),
+            "{grade}'s hover names the grammar term: {title}"
+        );
+        assert!(
+            title.len() > prefix.len(),
+            "{grade}'s hover explains, not just names"
+        );
         assert!(
             !title.contains("not a grade this console"),
             "grammar grade '{grade}' fell through to the unknown-grade fallback — give it a human form"
@@ -2032,7 +2640,10 @@ fn why_lines_lead_with_the_conclusion_and_keep_the_enumeration_behind_expansion(
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -2056,16 +2667,24 @@ fn why_lines_lead_with_the_conclusion_and_keep_the_enumeration_behind_expansion(
     );
     // The status word appears ONCE per row — on the chip; no sentence
     // re-states it as a prefix.
-    assert!(!drift.contains("<summary>declared"), "no 'declared:' sentence prefix anywhere");
+    assert!(
+        !drift.contains("<summary>declared"),
+        "no 'declared:' sentence prefix anywhere"
+    );
     // Undeclared drift: plain words.
     assert!(drift.contains("<summary>the values differ, and nothing declares why</summary>"));
     // Present-in-one-only: not comparable, with the library's own detail.
-    assert!(drift.contains("<summary>not comparable — not governed in bravo&#39;s intent artifact</summary>"));
+    assert!(drift.contains(
+        "<summary>not comparable — not governed in bravo&#39;s intent artifact</summary>"
+    ));
 
     // The env=value enumeration renders ONLY behind the expansion: every
     // library sentence lives in a .why-full box, and no <summary> carries one.
     assert!(drift.contains(r#"<div class="why-full" title="#));
-    assert!(drift.contains("bravo:bravo_hosts=absent"), "the enumeration is present, expanded");
+    assert!(
+        drift.contains("bravo:bravo_hosts=absent"),
+        "the enumeration is present, expanded"
+    );
     for (start, _) in drift.match_indices("<summary>") {
         let end = start + drift[start..].find("</summary>").unwrap();
         let summary = &drift[start..end];
@@ -2079,12 +2698,27 @@ fn why_lines_lead_with_the_conclusion_and_keep_the_enumeration_behind_expansion(
     // library clause: build one SKEW node row and check the summary.
     let mut fx = Fixture::new();
     let intent = testdata_generation("accountable-tail");
-    let prior = intent["history"][0]["content_hash"].as_str().unwrap().to_string();
-    let env = envelope_from(&intent, &[observed("zagros-a", "zagros_hosts", &prior)], "zagros-sandbox", NOW_MS);
-    fx.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env, received_unix_ms: NOW_MS });
+    let prior = intent["history"][0]["content_hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let env = envelope_from(
+        &intent,
+        &[observed("zagros-a", "zagros_hosts", &prior)],
+        "zagros-sandbox",
+        NOW_MS,
+    );
+    fx.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS,
+        },
+    );
     let node_page = fx.render("zagros-sandbox");
     assert!(
-        node_page.contains("<summary>observed and expected differ, and nothing declares why</summary>"),
+        node_page
+            .contains("<summary>observed and expected differ, and nothing declares why</summary>"),
         "the node grid's why leads with the plain clause"
     );
 }
@@ -2098,7 +2732,10 @@ fn remediation_defaults_to_label_and_phrase_with_the_exact_command_behind_expans
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
@@ -2109,15 +2746,26 @@ fn remediation_defaults_to_label_and_phrase_with_the_exact_command_behind_expans
     // code element only ever appears after an "exact command" summary.
     for (i, _) in drift.match_indices(r#"<code class="rem-ptr">"#) {
         let before = &drift[..i];
-        let last_summary = before.rfind(r#"<details class="rem-more"><summary>exact command</summary>"#);
+        let last_summary =
+            before.rfind(r#"<details class="rem-more"><summary>exact command</summary>"#);
         assert!(
-            last_summary.is_some() && before[last_summary.unwrap()..].matches("</details>").count() == 0,
+            last_summary.is_some()
+                && before[last_summary.unwrap()..]
+                    .matches("</details>")
+                    .count()
+                    == 0,
             "a verbatim pointer rendered outside the exact-command expansion"
         );
     }
     // The pointer is still verbatim and copyable once expanded.
-    assert!(drift.contains("deviations:"), "the declare pointer text is present, verbatim");
-    assert!(drift.contains(r#"onclick="cp(this)""#), "one click copies the exact command");
+    assert!(
+        drift.contains("deviations:"),
+        "the declare pointer text is present, verbatim"
+    );
+    assert!(
+        drift.contains(r#"onclick="cp(this)""#),
+        "one click copies the exact command"
+    );
 }
 
 /// The drift-table section flow: problems → declared → matches, each group
@@ -2131,14 +2779,21 @@ fn the_drift_table_groups_problems_then_declared_then_matches() {
     let silent_a = Latest::default();
     let silent_b = Latest::default();
     let page = aggregate_page(
-        &[("alpha", "site-a", &silent_a, &iv_a), ("bravo", "site-b", &silent_b, &iv_b)],
+        &[
+            ("alpha", "site-a", &silent_a, &iv_a),
+            ("bravo", "site-b", &silent_b, &iv_b),
+        ],
         &g,
     );
     let drift = drift_section(&page);
     // app=SKEW + only-in-alpha=indeterminate; console + fork-split declared;
     // zenoh-router + postgres-spock match.
-    let p = drift.find("needs attention (2)").expect("problems group head");
-    let d = drift.find("declared differences (2)").expect("declared group head");
+    let p = drift
+        .find("needs attention (2)")
+        .expect("problems group head");
+    let d = drift
+        .find("declared differences (2)")
+        .expect("declared group head");
     let m = drift.find("matches (2)").expect("matches group head");
     assert!(p < d && d < m, "problems → declared → matches");
 }
@@ -2254,7 +2909,8 @@ fn production_fixture_intents() -> (Value, Value) {
         ]
     });
 
-    let prod_c = |v: &str| serde_json::json!({"zagros_prod_hosts": {"state": "resolved", "value": v}});
+    let prod_c =
+        |v: &str| serde_json::json!({"zagros_prod_hosts": {"state": "resolved", "value": v}});
     let mut idc_prod = prod_c(IDC);
     idc_prod["zagros_prod_hosts"]["declared"] =
         serde_json::json!({"reason": R_IDC_HOTFIX, "scope": "zagros_prod_hosts"});
@@ -2317,7 +2973,10 @@ fn the_visual_fixture_is_production_shaped_and_pins_the_column_count() {
     // round-4 subject — is the fixture intents' above).
     let tail = testdata_generation("accountable-tail");
     let current = tail["content_hash"].as_str().unwrap().to_string();
-    let prior = tail["history"][0]["content_hash"].as_str().unwrap().to_string();
+    let prior = tail["history"][0]["content_hash"]
+        .as_str()
+        .unwrap()
+        .to_string();
     let mut latest_zagros = Latest::default();
     latest_zagros.rollups.insert(
         "zagros-sandbox".into(),
@@ -2337,7 +2996,11 @@ fn the_visual_fixture_is_production_shaped_and_pins_the_column_count() {
         StoredEnvelope {
             env: envelope_from(
                 &tail,
-                &[observed("mgmt-zagros-prod-01-orin", "zagros_prod_hosts", &current)],
+                &[observed(
+                    "mgmt-zagros-prod-01-orin",
+                    "zagros_prod_hosts",
+                    &current,
+                )],
                 "zagros-prod",
                 NOW_MS,
             ),
@@ -2361,7 +3024,11 @@ fn the_visual_fixture_is_production_shaped_and_pins_the_column_count() {
         3,
         "the fixture must carry the live page's 3 member columns"
     );
-    for col in ["zagros-prod:zagros_prod_hosts", "zagros:zagros_b_hosts", "zagros:zagros_hosts"] {
+    for col in [
+        "zagros-prod:zagros_prod_hosts",
+        "zagros:zagros_b_hosts",
+        "zagros:zagros_hosts",
+    ] {
         assert!(
             drift.contains(&format!(r#"title="{col}""#)),
             "column {col} is present with its full identity on hover"
@@ -2378,8 +3045,14 @@ fn the_visual_fixture_is_production_shaped_and_pins_the_column_count() {
 
     // Density tiers at this shape: exactly the 2 drift rows render expanded;
     // all 9 declared rows are one-line disclosures (≈9 lines, not ~36).
-    assert_eq!(drift.matches(r#"<div class="grow has-detail sev-"#).count(), 2);
-    assert_eq!(drift.matches(r#"<details class="grow gdecl sev-"#).count(), 9);
+    assert_eq!(
+        drift.matches(r#"<div class="grow has-detail sev-"#).count(),
+        2
+    );
+    assert_eq!(
+        drift.matches(r#"<details class="grow gdecl sev-"#).count(),
+        9
+    );
     // The real skews, named in plain words — who differs, no invented status.
     assert!(drift.contains("zagros-prod differs from the rest, and nothing declares why"));
 
@@ -2387,8 +3060,14 @@ fn the_visual_fixture_is_production_shaped_and_pins_the_column_count() {
     // disclosure + the sentence's expansion), and the declared-absent
     // conclusion names who lacks the thing with the declarer's own lead.
     assert!(drift.contains("zagros/zagros-b doesn&#39;t run portal — Admin mutation surfaces"));
-    assert!(drift.contains("ADR 1084 §D3"), "the ADR reference survives verbatim");
-    assert!(drift.contains("Dormant-deferred"), "the capability reasons render");
+    assert!(
+        drift.contains("ADR 1084 §D3"),
+        "the ADR reference survives verbatim"
+    );
+    assert!(
+        drift.contains("Dormant-deferred"),
+        "the capability reasons render"
+    );
     // Vocabulary dedup at this shape: an absent cell is a single dimmed word.
     assert!(page.contains(r#"<span class="gval mono"><span class="dim">absent</span></span>"#));
     assert!(!page.contains("absent (declared)"));
@@ -2427,13 +3106,21 @@ fn the_drift_panel_names_the_generation_each_verdict_was_computed_for() {
     let (a, b) = drift_fixture_intents();
     let (iv_a, iv_b) = ((Some(a), String::new()), (Some(b), String::new()));
     let (sa, sb) = (Latest::default(), Latest::default());
-    let page =
-        aggregate_page(&[("alpha", "site-a", &sa, &iv_a), ("bravo", "site-b", &sb, &iv_b)], &g);
+    let page = aggregate_page(
+        &[
+            ("alpha", "site-a", &sa, &iv_a),
+            ("bravo", "site-b", &sb, &iv_b),
+        ],
+        &g,
+    );
 
     // The serial is named per env, beside its age — the observedGeneration
     // idea. A reader can tell this page apart from one rendered off a
     // different generation.
-    assert!(page.contains("alpha serial 3"), "each env's generation is named: {page}");
+    assert!(
+        page.contains("alpha serial 3"),
+        "each env's generation is named: {page}"
+    );
     assert!(page.contains("bravo serial 9"));
     assert!(page.contains("computed for"), "the line says what it is");
 
@@ -2462,15 +3149,29 @@ fn an_expired_declaration_stops_covering_its_row_on_the_page() {
         "scope": "alpha_hosts",
         "until": "2026-07-01",
     });
-    let (iv_a, iv_b) = ((Some(a.clone()), String::new()), (Some(b.clone()), String::new()));
+    let (iv_a, iv_b) = (
+        (Some(a.clone()), String::new()),
+        (Some(b.clone()), String::new()),
+    );
     let (sa, sb) = (Latest::default(), Latest::default());
-    let page =
-        aggregate_page(&[("alpha", "site-a", &sa, &iv_a), ("bravo", "site-b", &sb, &iv_b)], &g);
+    let page = aggregate_page(
+        &[
+            ("alpha", "site-a", &sa, &iv_a),
+            ("bravo", "site-b", &sb, &iv_b),
+        ],
+        &g,
+    );
 
     // It has left the declared bucket and joined the drift signal — the whole
     // point of `until:`, which was rendered but never compared to a clock.
-    assert!(page.contains("2 undeclared drift"), "the expired row is drift now: {page}");
-    assert!(!page.contains("1 declared difference"), "and no longer declared");
+    assert!(
+        page.contains("2 undeclared drift"),
+        "the expired row is drift now: {page}"
+    );
+    assert!(
+        !page.contains("1 declared difference"),
+        "and no longer declared"
+    );
     // The page says WHY it moved, naming the column and the date — a row that
     // silently went amber would be worse than one that never expired.
     assert!(page.contains("EXPIRED"));
@@ -2481,8 +3182,13 @@ fn an_expired_declaration_stops_covering_its_row_on_the_page() {
     a2["components"][2]["members"]["alpha_hosts"]["declared"]["until"] =
         serde_json::json!("2026-12-31");
     let iv_a2 = (Some(a2), String::new());
-    let later =
-        aggregate_page(&[("alpha", "site-a", &sa, &iv_a2), ("bravo", "site-b", &sb, &iv_b)], &g);
+    let later = aggregate_page(
+        &[
+            ("alpha", "site-a", &sa, &iv_a2),
+            ("bravo", "site-b", &sb, &iv_b),
+        ],
+        &g,
+    );
     assert!(later.contains("1 declared difference"));
     assert!(!later.contains("EXPIRED"));
 }
@@ -2495,20 +3201,30 @@ fn the_cross_env_api_carries_the_generations_it_was_computed_for() {
     let (iv_a, iv_b) = ((Some(a), String::new()), (Some(b), String::new()));
     let (sa, sb) = (Latest::default(), Latest::default());
     let envs = [
-        api_env("alpha", "tcp/1:1", "site-a", &sa, &iv_a, &g, &siblings, NOW_MS),
-        api_env("bravo", "tcp/1:2", "site-b", &sb, &iv_b, &g, &siblings, NOW_MS),
+        api_env(
+            "alpha", "tcp/1:1", "site-a", &sa, &iv_a, &g, &siblings, NOW_MS,
+        ),
+        api_env(
+            "bravo", "tcp/1:2", "site-b", &sb, &iv_b, &g, &siblings, NOW_MS,
+        ),
     ];
     let doc = api::cross_env_doc(&envs, NOW_MS);
 
     assert_eq!(doc["comparable"], true);
     assert_eq!(doc["dated_for"], "2026-08-04");
-    let obs = doc["observed_generations"].as_array().expect("machine-shaped, not page-only");
+    let obs = doc["observed_generations"]
+        .as_array()
+        .expect("machine-shaped, not page-only");
     assert_eq!(obs.len(), 2);
     assert_eq!(obs[0]["env"], "alpha");
     assert_eq!(obs[0]["serial"], 3);
     assert_eq!(obs[0]["content_hash"], "sha256:af1");
     assert_eq!(obs[0]["generated_at"], "2026-08-01T00:00:00Z");
-    assert_eq!(obs[0]["age_s"], 3 * 86_400, "age is stated in the API too, never implied");
+    assert_eq!(
+        obs[0]["age_s"],
+        3 * 86_400,
+        "age is stated in the API too, never implied"
+    );
     assert_eq!(obs[1]["serial"], 9);
 }
 
@@ -2540,23 +3256,40 @@ fn coverage_gaps_render_as_rows_with_their_state_named() {
         "zagros-sandbox",
         NOW_MS,
     );
-    fx.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env, received_unix_ms: NOW_MS });
+    fx.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS,
+        },
+    );
     let page = fx.render("zagros-sandbox");
 
-    let node_start = page.find(r#"<article class="node">"#).expect("the node grid renders");
+    let node_start = page
+        .find(r#"<article class="node">"#)
+        .expect("the node grid renders");
     let node_end = node_start + page[node_start..].find("</article>").unwrap();
     let node = &page[node_start..node_end];
 
     // The state is NAMED on the row, in the grammar's own word — not implied
     // by a missing row, which is what it replaced.
-    assert!(node.contains("cov-badge"), "coverage rows carry a badge: {node}");
-    assert!(node.contains(">silent<"), "a ledger-covered component nobody reported");
+    assert!(
+        node.contains("cov-badge"),
+        "coverage rows carry a badge: {node}"
+    );
+    assert!(
+        node.contains(">silent<"),
+        "a ledger-covered component nobody reported"
+    );
     assert!(
         node.contains(">no-instrument<"),
         "and a component nothing can ever observe is a DIFFERENT state, not the same absence"
     );
     // The count is stated beside the other denominators.
-    assert!(node.contains("coverage gap(s)"), "the count rides the grounding line");
+    assert!(
+        node.contains("coverage gap(s)"),
+        "the count rides the grounding line"
+    );
     // And the pointer is the coverage one, rendered verbatim like every other.
     assert!(node.contains("rem-ptr"));
 }
@@ -2567,7 +3300,11 @@ fn a_coverage_badge_never_appears_on_a_real_comparison_and_zero_is_stated() {
     // comparisons, and badging the ordinary case makes the exception invisible
     // again — which is the failure mode, not a style preference.
     assert_eq!(render::coverage_badge_for_test("observed"), "");
-    assert_eq!(render::coverage_badge_for_test(""), "", "an older publisher's empty value is not a state");
+    assert_eq!(
+        render::coverage_badge_for_test(""),
+        "",
+        "an older publisher's empty value is not a state"
+    );
     assert!(render::coverage_badge_for_test("silent").contains("silent"));
     // An unknown state renders VERBATIM rather than being swallowed: what a
     // publisher says is a fact about the publisher.
@@ -2596,19 +3333,37 @@ fn a_governed_member_no_node_claims_is_named_on_the_page_not_left_to_subtraction
         "zagros-sandbox",
         NOW_MS,
     );
-    fx.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env, received_unix_ms: NOW_MS });
+    fx.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env,
+            received_unix_ms: NOW_MS,
+        },
+    );
     let page = fx.render("zagros-sandbox");
 
-    assert!(page.contains("governed and unreported"), "the state is named: {page}");
-    assert!(page.contains("zagros_b_hosts"), "and the MEMBER is named, not just counted");
+    assert!(
+        page.contains("governed and unreported"),
+        "the state is named: {page}"
+    );
+    assert!(
+        page.contains("zagros_b_hosts"),
+        "and the MEMBER is named, not just counted"
+    );
     assert!(
         page.contains("NO node claimed"),
         "and it is distinguished from a slow node — nothing reports for it at all"
     );
     // The pointer is the grammar's `enrol`, printed verbatim — the state
     // declared one and nothing emitted it until this landed.
-    assert!(page.contains("rem-ptr"), "the coverage state carries its pointer");
-    assert!(page.contains("no node claims member"), "and it is the grammar's words: {page}");
+    assert!(
+        page.contains("rem-ptr"),
+        "the coverage state carries its pointer"
+    );
+    assert!(
+        page.contains("no node claims member"),
+        "and it is the grammar's words: {page}"
+    );
 
     // With every member reporting, the line does not render at all: a
     // permanent zero-state banner is noise that teaches the eye to skip it.
@@ -2616,9 +3371,22 @@ fn a_governed_member_no_node_claims_is_named_on_the_page_not_left_to_subtraction
     let mut both = testdata_generation("accountable-tail");
     both["members"] = serde_json::json!(["zagros_hosts"]);
     let cur2 = both["content_hash"].as_str().unwrap().to_string();
-    let env2 = envelope_from(&both, &[observed("zagros-a", "zagros_hosts", &cur2)], "zagros-sandbox", NOW_MS);
-    fx2.latest.rollups.insert("zagros-sandbox".into(), StoredEnvelope { env: env2, received_unix_ms: NOW_MS });
-    assert!(!fx2.render("zagros-sandbox").contains("governed and unreported"));
+    let env2 = envelope_from(
+        &both,
+        &[observed("zagros-a", "zagros_hosts", &cur2)],
+        "zagros-sandbox",
+        NOW_MS,
+    );
+    fx2.latest.rollups.insert(
+        "zagros-sandbox".into(),
+        StoredEnvelope {
+            env: env2,
+            received_unix_ms: NOW_MS,
+        },
+    );
+    assert!(!fx2
+        .render("zagros-sandbox")
+        .contains("governed and unreported"));
 }
 
 // ---------------------------------------------------------------------------
@@ -2640,20 +3408,35 @@ fn the_site_page_links_to_the_cross_env_page_and_hides_the_link_when_unset() {
         ..Default::default()
     };
     let v = render::View {
-        chosen_site: "zagros-sandbox", latest: &latest, intent: &iv, siblings: &siblings,
-        grammar: &g, now_ms: NOW_MS, stale_after_ms: 900_000, version: "test",
+        chosen_site: "zagros-sandbox",
+        latest: &latest,
+        intent: &iv,
+        siblings: &siblings,
+        grammar: &g,
+        now_ms: NOW_MS,
+        stale_after_ms: 900_000,
+        version: "test",
     };
     let page = render::render_page(&v);
-    assert!(page.contains("https://consistency.zagros-prod.goat.example"), "the link renders");
+    assert!(
+        page.contains("https://consistency.zagros-prod.goat.example"),
+        "the link renders"
+    );
     assert!(page.contains("cross-env drift"), "and says what it is");
 
     // Hidden, never dead — the §7.7 rule. An unset sibling must not emit an
     // empty href that 404s the operator.
     let none = Siblings::default();
-    let v2 = render::View { siblings: &none, ..v };
+    let v2 = render::View {
+        siblings: &none,
+        ..v
+    };
     let page2 = render::render_page(&v2);
     assert!(!page2.contains("cross-env drift &rarr;"));
-    assert!(!page2.contains("href=\"\""), "an unset sibling must hide, not emit a dangling href");
+    assert!(
+        !page2.contains("href=\"\""),
+        "an unset sibling must hide, not emit a dangling href"
+    );
 }
 
 #[test]
@@ -2662,14 +3445,22 @@ fn the_cross_env_page_links_back_to_each_site_console_and_says_why() {
     let (a, b) = drift_fixture_intents();
     let (iv_a, iv_b) = ((Some(a), String::new()), (Some(b), String::new()));
     let (sa, sb) = (Latest::default(), Latest::default());
-    let page =
-        aggregate_page(&[("alpha", "site-a", &sa, &iv_a), ("bravo", "site-b", &sb, &iv_b)], &g);
+    let page = aggregate_page(
+        &[
+            ("alpha", "site-a", &sa, &iv_a),
+            ("bravo", "site-b", &sb, &iv_b),
+        ],
+        &g,
+    );
     // aggregate_page's fixture sets console_url on the first goatnet only.
     assert!(page.contains("https://consistency.zagros.netbird.zagros.example"));
     assert!(page.contains("site console"), "the link is labelled");
     // The REASON is on the link, because "why click through to a subset of
     // this page" is the obvious question and the answer is island mode.
-    assert!(page.contains("island mode"), "the link says why it exists: {page}");
+    assert!(
+        page.contains("island mode"),
+        "the link says why it exists: {page}"
+    );
     // The goatnet with no console_url gets no link — one per configured URL,
     // not one per goatnet.
     assert_eq!(page.matches("site console &#8599;").count(), 1);

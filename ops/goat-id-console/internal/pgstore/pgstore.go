@@ -229,19 +229,31 @@ func RefuseSiteLessOnReplicated(ctx context.Context, db *sqlx.DB, minVersion int
 	if v < minVersion {
 		return nil
 	}
-	var replicated bool
-	if err := db.GetContext(ctx, &replicated, `SELECT to_regclass('spock.replication_set_table') IS NOT NULL`); err != nil {
-		return fmt.Errorf("look for Spock: %w", err)
-	}
-	if replicated {
-		if err := db.GetContext(ctx, &replicated, `SELECT EXISTS (
-			SELECT 1 FROM spock.replication_set_table
-			 WHERE set_reloid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1)))`, table); err != nil {
-			return fmt.Errorf("read the Spock replication sets: %w", err)
-		}
+	replicated, err := Replicated(ctx, db, table)
+	if err != nil {
+		return err
 	}
 	if !replicated {
 		return nil
 	}
 	return fmt.Errorf("the %s is at schema version %d, which carries owner_site, and its tables replicate, but this console has no site: set GOAT_SITE and GOAT_HUB_SITE (docs/design/island-mode-multi-writer.md §9.1 P5)", store, v)
+}
+
+// Replicated reports whether table, in the connection's current schema, is in
+// a Spock replication set. A database without Spock replicates nothing.
+func Replicated(ctx context.Context, q sqlx.QueryerContext, table string) (bool, error) {
+	var spock bool
+	if err := sqlx.GetContext(ctx, q, &spock, `SELECT to_regclass('spock.replication_set_table') IS NOT NULL`); err != nil {
+		return false, fmt.Errorf("look for Spock: %w", err)
+	}
+	if !spock {
+		return false, nil
+	}
+	var replicated bool
+	if err := sqlx.GetContext(ctx, q, &replicated, `SELECT EXISTS (
+		SELECT 1 FROM spock.replication_set_table
+		 WHERE set_reloid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1)))`, table); err != nil {
+		return false, fmt.Errorf("read the Spock replication sets: %w", err)
+	}
+	return replicated, nil
 }

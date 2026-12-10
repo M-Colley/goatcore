@@ -1,0 +1,12 @@
+[Unit]
+Description=Check the founder's tunnels to its goatnet's host sites
+Documentation=https://github.com/usareur-af/goatcore/blob/main/docs/design/live-state-guard-scheduling.md
+
+[Timer]
+OnCalendar={{ site_tunnel_watch_oncalendar }}
+# Spread across hosts and away from the host's other timers.
+RandomizedDelaySec=300
+Persistent=true
+
+[Install]
+WantedBy=timers.target

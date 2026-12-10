@@ -33,7 +33,7 @@ lan_coredns_group: "{{ ansible_user }}"
 
 # CoreDNS image. Same as mesh-coredns — official CNCF, Docker Hub verified
 # publisher. An overlay may set a hardened catalogue image here (ADR 1220).
-lan_coredns_image: "coredns/coredns:1.15.0"
+lan_coredns_image: "coredns/coredns:1.15.0@sha256:0a9d8c8ddf34347eb59aad9a8784f0710de88d6d112726d11d271f9bc6daca26"
 
 # Container name. Distinct from mesh-coredns's "mesh-dns" — both could
 # theoretically run on the same host (they wouldn't in practice but the

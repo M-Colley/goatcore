@@ -64,6 +64,12 @@ goat_zenoh_edge_install_certs: false
 # (tasks/edge-keys.yml, with goat_zenoh_edge_key_cns naming each leaf's common name),
 # and only their requests leave it.
 goat_zenoh_edge_key_cns: {}
+# Phase 12 of a two-driver peering (the edge driver's run passes it): the leaves are
+# installed beside the keys the edge made in phase 2. No key is read on the driver or
+# copied; each key is checked on the edge (a regular file of mode 0600, and the key of
+# the certificate phase 8 signed from its request). Off, the role installs both keys
+# from goat_zenoh_edge_cert_src_dir, as for one driver.
+goat_zenoh_edge_keys_on_edge: false
 # The per-peering directory on the edge. Each peering has its own: several
 # peerings on one edge never share or overwrite files. goatbuilder federate
 # allocate renders this same value for an edge group with the switch on. It is
@@ -76,6 +82,11 @@ goat_zenoh_edge_cert_dir: "/etc/goat-zenoh-edge-{{ goat_zenoh_edge_partner_id }}
 goat_zenoh_edge_cert_src_dir: "{{ fed_work | default('') }}/pki"
 goat_zenoh_edge_partner_ca_src: "{{ fed_work | default('') }}/theirs-ca.pem"
 goat_zenoh_edge_agreement_src: "{{ fed_work | default('') }}/agreement.json"
+# The partner's CAs this peering distrusted (goatbuilder federate rotate <partner>
+# ca distrust), which phase 12 passes from the CA rotation record: left out of the
+# partner CA file and refused in it, in install mode (files/check-peering-certs.py
+# --distrusted) and in mount mode (tasks/distrusted-check.yml).
+goat_zenoh_edge_distrusted_cas: []
 # Our CA's certificate, where phase 8 places it beside the leaves. Read only when
 # goat_zenoh_edge_our_ca_path is <cert_dir>/our-ca.pem: the file must be named
 # our-ca.pem and hold exactly one certificate and nothing else (a private key is
@@ -84,6 +95,10 @@ goat_zenoh_edge_our_ca_src: "{{ goat_zenoh_edge_cert_src_dir }}/our-ca.pem"
 # Empty: read from the agreement. Set it only to pin the value as well; a value
 # that differs from the agreement is refused.
 goat_zenoh_edge_partner_ca_fingerprint: ""
+# Where tasks/leaf-readback.yml (peering-leaf-readback.yml) writes, on the
+# controller, the leaves the running edge presents: one JSON file per host, read
+# by goatbuilder federate rotate <partner> ca retire.
+goat_zenoh_edge_leaf_readback_out: "{{ fed_readback_dir | default((fed_work | default('')) ~ '/readback') }}/edge-{{ inventory_hostname }}.json"
 # Refuse a leaf or the partner CA with less remaining lifetime than this, in
 # seconds (0: refuse only an expired one).
 goat_zenoh_edge_cert_min_valid_seconds: 0
@@ -184,7 +199,23 @@ goat_zenoh_edge_key_bundle_key_exprs: []
 # --- runtime ----------------------------------------------------------------
 # Digest-pinned, like every other image here (ADR 0703). No floating tag.
 goat_zenoh_edge_image: ""
+
+# ADR 1305 decision 5 step 3: true starts the edge with
+# GOAT_ZENOH_KX_PQ_ONLY=true, so the partner-facing listener and the inward
+# dial to our core use SecP256r1MLKEM768 and no other key-exchange group; a
+# partner router that does not offer it is refused. Turn it on for an edge only
+# after that partner's routers offer SecP256r1MLKEM768 and our core accepts it
+# (docs/design/validated-encryption-every-hop.md §7.2). Needs the zenoh-pqc-fips
+# image; the play refuses an edge whose boot marker does not read
+# "SecP256r1MLKEM768 only key exchange". Off, the compose file renders exactly
+# as without this setting.
+goat_zenoh_edge_kx_pq_only: false
 goat_zenoh_edge_stack: "goat-zenoh-edge-{{ goat_zenoh_edge_partner_id }}"
+
+# What the running edge container started with: its start time and each mounted file's
+# sha256 (tasks/mounted-files-restart.yml). Beside the stack's compose file, so it goes
+# with the stack.
+goat_zenoh_edge_started_with_record: "/opt/{{ goat_zenoh_edge_stack }}/started-with.json"
 
 # --- Ingress rate + size limits on the partner link (ADR 1157 P2) -----------
 # A partner link is the one place where load arrives that we do not control and
@@ -250,7 +281,14 @@ goat_zenoh_edge_acl_trace: false
 # Image-independent: whatever syntax an image accepts, a deployed edge that has
 # not reached the core is reported instead of running silently.
 goat_zenoh_edge_verify_inward_link: true
+# Once our core answers a TLS handshake on its port, how long the edge has to dial it.
 goat_zenoh_edge_inward_settle_seconds: 8
+# How long the check waits for our core to answer at all. A core router
+# restarted in the same run listens only after it has loaded its storages: about a
+# minute for a goatlite core with a thousand storages. A core that never answers is
+# refused as such, not as an edge fault.
+goat_zenoh_edge_inward_wait_seconds: 300
+goat_zenoh_edge_inward_poll_seconds: 2
 
 # HOW THE EDGE TRUSTS TWO AUTHORITIES AT ONCE.
 #

@@ -95,8 +95,17 @@ jobs:
         id: img
         run: ops/postgres/spock/ci-image.sh load postgres-spock-test:contribs
       - name: Build postgres-spock-test:contribs
+        id: build
+        continue-on-error: true
         if: steps.img.outputs.pulled != 'true'
         run: docker build -t postgres-spock-test:contribs ops/postgres/spock
+      # The build did not finish (an outside package source down): when only
+      # conf/ or init/ changed, the published image with this change's conf/ and
+      # init/ (ci-image.sh overlay, its image id in the log); a change to the
+      # Dockerfile or build/ fails here, by name.
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock-test:contribs
       - name: Save image to artifact
         run: docker save postgres-spock-test:contribs -o /tmp/postgres-spock-test.tar
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

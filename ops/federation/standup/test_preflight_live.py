@@ -157,6 +157,108 @@ class CorePorts(unittest.TestCase):
         self.assertEqual(r.outcome, live.PASS, r)
 
 
+
+# Our SPIRE server's container, as `docker ps` lists it: a goatlite's server deployed
+# with spire_federation_enabled: false publishes its admin port alone (GB-638).
+SPIRE_ADMIN_ONLY = "spire-server\t127.0.0.1:8083->8081/tcp\n"
+SPIRE_ADMIN_SS = 'tcp LISTEN 0 4096 127.0.0.1:8083 0.0.0.0:* users:(("docker-proxy",pid=71,fd=8))\n'
+SPIRE_PUBLISHED = "spire-server\t127.0.0.1:8083->8081/tcp, 192.0.2.20:8444->8443/tcp\n"
+SPIRE_PUBLISHED_SS = SPIRE_ADMIN_SS + 'tcp LISTEN 0 4096 192.0.2.20:8444 0.0.0.0:* users:(("docker-proxy",pid=72,fd=8))\n'
+
+
+def write_spire_peering(repo, edge_group="xab_edge", server_host="core-1", server_addr="192.0.2.20"):
+    """What `goatbuilder federate allocate` writes for a rendered peering whose
+    phase 13 federates SPIRE, and roles/spire's publish port default."""
+    gv = Path(repo) / "ops/ansible/group_vars" / edge_group
+    gv.mkdir(parents=True, exist_ok=True)
+    (gv / "peering-values.yml").write_text(f'peering_spire_server_host: "{server_host}"\n')
+    (gv / "peering-deployment.yml").write_text(f'peering_spire_enabled: true\npeering_spire_server_addr: "{server_addr}"\n')
+    d = Path(repo) / "ops/ansible/roles/spire/defaults"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "main.yml").write_text('spire_federation_bundle_host_port: "8444"\n')
+    d = Path(repo) / "ops/ansible/roles/goat-peering-spire/defaults"
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "main.yml").write_text("peering_spire_enabled: false\npeering_spire_container: spire-server\n"
+                                "peering_spire_server_bundle_port: \"{{ spire_federation_bundle_host_port | default('8444') }}\"\n")
+
+
+class SpireBundle(unittest.TestCase):
+    """GB-638 (C4 round 3, stop S8): phase 13 forwards the partner's bundle refreshes
+    to our SPIRE server's published bundle endpoint, and phase 14's spire/refresh
+    fails on both sides when nothing publishes it. Phase 1 reads it first."""
+
+    def setUp(self):
+        self.t = tempfile.TemporaryDirectory()
+        self.repo = Path(self.t.name)
+        write_spire_peering(self.repo)
+        self.inputs = live.spire_bundle_inputs(self.repo, "xab_edge")
+
+    def tearDown(self):
+        self.t.cleanup()
+
+    def test_inputs_are_read_where_phase_13_reads_them(self):
+        self.assertEqual(self.inputs, {"enabled": True, "server_host": "core-1", "server_addr": "192.0.2.20",
+                                       "port": "8444",
+                                       "port_from": "roles/spire default spire_federation_bundle_host_port",
+                                       "container": "spire-server"})
+
+    def test_a_server_that_publishes_no_bundle_endpoint_is_refused_with_the_lines_and_the_deploy(self):
+        gv = self.repo / "ops/ansible/group_vars/zagros_hosts"
+        gv.mkdir(parents=True)
+        (gv / "spire.yml").write_text("spire_federation_enabled: false\n")
+        facts = {"core-1": host(ss=SPIRE_ADMIN_SS, containers=SPIRE_ADMIN_ONLY, name="core-1")}
+        r = live.check_spire_bundle(facts, self.inputs, ["core-1"], "zagros", "zagros_hosts",
+                                    live.spire_site_settings(self.repo, "zagros_hosts"))
+        self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-638"), r)
+        self.assertIn("192.0.2.20:8444", r.detail)
+        self.assertIn("nothing listens there", r.detail)
+        self.assertIn("ops/ansible/group_vars/zagros_hosts/spire.yml sets spire_federation_enabled: false", r.detail)
+        for line in ("ops/ansible/group_vars/zagros_hosts/spire.yml",
+                     "  spire_federation_enabled: true\n",
+                     "  spire_federation_publish_bundle_endpoint: true\n",
+                     '  spire_federation_bundle_host_bind: "{{ mesh_ip_a }}"\n',
+                     '  spire_federation_bundle_host_port: "8444"\n',
+                     "goatbuilder standup zagros --site zagros --from 9 --to 9"):
+            self.assertIn(line, r.fix)
+
+    def test_the_published_bundle_endpoint_passes(self):
+        facts = {"core-1": host(ss=SPIRE_PUBLISHED_SS, containers=SPIRE_PUBLISHED, name="core-1")}
+        r = live.check_spire_bundle(facts, self.inputs, ["core-1"])
+        self.assertEqual(r.outcome, live.PASS, r)
+        self.assertIn("spire-server", r.detail)
+
+    def test_a_server_on_the_host_network_listening_there_passes(self):
+        ss = 'tcp LISTEN 0 4096 192.0.2.20:8444 0.0.0.0:* users:(("spire-server",pid=81,fd=9))\n'
+        facts = {"core-1": host(ss=ss, pids="81 /spire-server\n", containers="spire-server\t\n", name="core-1")}
+        r = live.check_spire_bundle(facts, self.inputs, ["core-1"])
+        self.assertEqual(r.outcome, live.PASS, r)
+
+    def test_the_bundle_endpoint_on_another_address_is_refused(self):
+        containers = "spire-server\t192.0.2.99:8444->8443/tcp\n"
+        facts = {"core-1": host(containers=containers, name="core-1")}
+        r = live.check_spire_bundle(facts, self.inputs, ["core-1"])
+        self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-638"), r)
+        self.assertIn("publishes it elsewhere", r.detail)
+
+    def test_the_port_held_by_something_else_is_refused(self):
+        ss = 'tcp LISTEN 0 4096 0.0.0.0:8444 0.0.0.0:* users:(("nginx",pid=9,fd=6))\n'
+        r = live.check_spire_bundle({"core-1": host(ss=ss, name="core-1")}, self.inputs, ["core-1"])
+        self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-638"), r)
+        self.assertIn("held by something else", r.detail)
+
+    def test_no_spire_federation_in_phase_13_is_not_applicable(self):
+        r = live.check_spire_bundle({}, dict(self.inputs, enabled=False), ["core-1"])
+        self.assertEqual(r.outcome, live.NA)
+
+    def test_no_server_host_is_blocked(self):
+        r = live.check_spire_bundle({}, dict(self.inputs, server_host=""), ["core-1"])
+        self.assertEqual((r.outcome, r.code), (live.BLOCKED, "GB-130"))
+
+    def test_no_probe_answer_is_a_failure_not_a_pass(self):
+        r = live.check_spire_bundle({}, self.inputs, ["core-1"])
+        self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-133"))
+
+
 class PortInputs(unittest.TestCase):
     def test_env_then_group_vars_then_role_default(self):
         with tempfile.TemporaryDirectory() as t:
@@ -246,6 +348,19 @@ class SlotAnchors(unittest.TestCase):
         self.assertEqual(argv[argv.index("--registry-store") + 1], "postgres")
         self.assertEqual(argv[argv.index("--pg-ssh") + 1], "mgmt-1")
         self.assertNotIn("--db", argv)
+
+    def test_postgres_registry_schema_flag(self):
+        # A registry in goat_admin (admin_stores_shared_database, ADR 1296)
+        # reaches sync-slot-anchors with its database and schema; one in its
+        # own database gives no --pg-schema, the command as before.
+        argv = live.slot_check_command(self.t.name, "zagros", {"store": "postgres", "pg_ssh": "mgmt-1",
+                                                                "pg_db": "goat_admin", "pg_schema": "portal_registry"})
+        self.assertEqual(argv[argv.index("--pg-db") + 1], "goat_admin")
+        self.assertEqual(argv[argv.index("--pg-schema") + 1], "portal_registry")
+        argv = live.slot_check_command(self.t.name, "zagros", {"store": "postgres", "pg_ssh": "mgmt-1",
+                                                                "pg_db": "", "pg_schema": ""})
+        self.assertNotIn("--pg-schema", argv)
+        self.assertNotIn("--pg-db", argv)
 
     def test_no_lazy_storage_is_not_applicable(self):
         fake, calls = self.runner(0)
@@ -449,16 +564,138 @@ class SigningCA(unittest.TestCase):
                 return 0, self.key.read_bytes(), b""
             return real(argv, **kw)
         with tempfile.NamedTemporaryFile() as enc, tempfile.NamedTemporaryFile() as ident:
-            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, runner)
+            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, runner, from_age="1")
             self.assertEqual(r.outcome, live.PASS, r)
-            r = live.check_signing_ca(str(self.cert), "", enc.name, "/nonexistent/keys.txt", runner)
+            r = live.check_signing_ca(str(self.cert), "", enc.name, "/nonexistent/keys.txt", runner, from_age="1")
             self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-141"))
 
         def failing(argv, **kw):
             return (1, b"", b"no identity matched") if argv[0] == "age" else real(argv, **kw)
         with tempfile.NamedTemporaryFile() as enc, tempfile.NamedTemporaryFile() as ident:
-            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, failing)
+            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, failing, from_age="1")
             self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-141"))
+
+    def test_an_age_encrypted_key_named_as_a_plain_key_says_where_to_name_it(self):
+        # C4 round 3 stop S2: FED_CA_KEY pointed at ca.key.age was read as a
+        # plain key ("not a private key openssl can read"). Named that way it
+        # is refused with the place an age-encrypted key is named instead, by
+        # its name or its header, and never decrypted.
+        real = live.run
+        asked = []
+
+        def runner(argv, **kw):
+            if argv[0] == "age":
+                asked.append(argv)
+            return real(argv, **kw)
+        with tempfile.TemporaryDirectory() as t:
+            by_name = Path(t) / "ca.key.age"
+            by_name.write_bytes(b"age-encryption.org/v1\n-> X25519 x\n")
+            armored = Path(t) / "ca-key"
+            armored.write_bytes(b"-----BEGIN AGE ENCRYPTED FILE-----\nYWdl\n-----END AGE ENCRYPTED FILE-----\n")
+            for key in (by_name, armored):
+                for from_age in ("", "1"):
+                    r = live.check_signing_ca(str(self.cert), str(key), "", "", runner, from_age=from_age)
+                    self.assertEqual((r.outcome, r.code), (live.FAIL, "GB-141"), r)
+                    self.assertIn("encrypted with age", r.detail)
+                    self.assertNotIn("openssl can read", r.detail)
+                    self.assertIn("FED_CA_KEY_AGE", r.fix)
+                    self.assertIn("secrets.federation.ca_key", r.fix)
+                    self.assertIn("goat_federation_ca_key_from_age: true", r.fix)
+        self.assertEqual(asked, [])
+        # A plain PEM key is still read as one.
+        self.assertEqual(live.check_signing_ca(str(self.cert), str(self.key), "", "").outcome, live.PASS)
+
+    def test_age_key_without_the_opt_in_is_not_opened(self):
+        # Phase 8 opens the age-encrypted key only with the opt-in; without
+        # it, plan names the opt-in and never decrypts.
+        real = live.run
+        asked = []
+
+        def runner(argv, **kw):
+            if argv[0] == "age":
+                asked.append(argv)
+                return 0, self.key.read_bytes(), b""
+            return real(argv, **kw)
+        with tempfile.NamedTemporaryFile() as enc, tempfile.NamedTemporaryFile() as ident:
+            for not_in in ("", "0", "true"):
+                r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, runner, from_age=not_in)
+                self.assertEqual((r.outcome, r.code), (live.BLOCKED, "GB-130"), not_in)
+                self.assertIn(enc.name, r.detail)
+                self.assertIn("goat_federation_ca_key_from_age: true", r.fix)
+                self.assertIn("FED_CA_KEY_FROM_AGE=1", r.fix)
+            # The default is phase 8's: not opted in.
+            r = live.check_signing_ca(str(self.cert), "", enc.name, ident.name, runner)
+            self.assertEqual((r.outcome, r.code), (live.BLOCKED, "GB-130"))
+        self.assertEqual(asked, [])
+        # A key file still wins, with or without the opt-in.
+        r = live.check_signing_ca(str(self.cert), str(self.key), "/nonexistent/ca.key.age", "", runner)
+        self.assertEqual(r.outcome, live.PASS, r)
+
+
+class LoadedByPath(unittest.TestCase):
+    """join-node's clock check (ops/scripts/join-node-clock-check.py) loads
+    preflight_live.py by path, from a checkout that may carry only that file,
+    with another working directory and sys.path. It must load there, and
+    check_signing_ca must read phase 8's rule from preflight_live.py's own
+    directory."""
+
+    def load(self, folder):
+        cwd = os.getcwd()
+        saved_path = list(sys.path)
+        try:
+            os.chdir(tempfile.gettempdir())
+            sys.path[:] = [p for p in sys.path if Path(p or ".").resolve() != HERE]
+            sys.modules.pop("ca_key_source", None)
+            spec = importlib.util.spec_from_file_location("preflight_live_by_path", folder / "preflight_live.py")
+            mod = importlib.util.module_from_spec(spec)
+            sys.modules[spec.name] = mod
+            spec.loader.exec_module(mod)
+            return mod
+        finally:
+            os.chdir(cwd)
+            sys.path[:] = saved_path
+            sys.modules.pop("preflight_live_by_path", None)
+
+    def test_preflight_live_alone_loads_for_the_clock_check(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            (d / "preflight_live.py").write_text((HERE / "preflight_live.py").read_text())
+            mod = self.load(d)
+            self.assertTrue(callable(mod.check_signing_ca))
+            self.assertNotIn(str(d), sys.path)
+
+    @unittest.skipUnless(subprocess.run(["which", "openssl"], capture_output=True).returncode == 0, "no openssl")
+    def test_check_signing_ca_reads_the_rule_beside_it(self):
+        with tempfile.TemporaryDirectory() as t:
+            d = Path(t)
+            for f in ("preflight_live.py", "ca_key_source.py"):
+                (d / f).write_text((HERE / f).read_text())
+            mod = self.load(d)
+            key, cert = d / "ca-key.pem", d / "ca.pem"
+            openssl("req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:P-256", "-nodes",
+                    "-keyout", str(key), "-out", str(cert), "-days", "2", "-subj", "/CN=zagros test CA",
+                    "-addext", "basicConstraints=critical,CA:TRUE")
+            with tempfile.NamedTemporaryFile() as enc:
+                r = mod.check_signing_ca(str(cert), "", enc.name, "", from_age="")
+                self.assertEqual((r.outcome, r.code), (mod.BLOCKED, "GB-130"), r)
+                self.assertIn("FED_CA_KEY_FROM_AGE=1", r.fix)
+
+
+class CaKeyInput(unittest.TestCase):
+    """preflight.py's inputs row reads the same rule as check_signing_ca and
+    phase 8: an age-encrypted key without the opt-in is a missing key."""
+
+    def test_the_inputs_row(self):
+        pf = load_preflight()
+        self.assertIsNone(pf.ca_key_missing({"FED_CA_KEY": "/k.pem"}, "zagros_edge"))
+        self.assertIsNone(pf.ca_key_missing({"FED_CA_KEY_AGE": "/k.age", "FED_CA_KEY_FROM_AGE": "1"}, "zagros_edge"))
+        name, where = pf.ca_key_missing({"FED_CA_KEY_AGE": "/k.age"}, "zagros_edge")
+        self.assertIn("FED_CA_KEY_FROM_AGE", name)
+        self.assertIn("/k.age", where)
+        self.assertIn("goat_federation_ca_key_from_age: true", where)
+        self.assertIn("group_vars/zagros_edge/", where)
+        name, where = pf.ca_key_missing({}, "zagros_edge")
+        self.assertEqual(name, "FED_CA_KEY or FED_CA_KEY_AGE")
 
 
 def chrony(refid="C0000201", name="192.0.2.123", stratum=3, offset="0.001234567", leap="Normal"):
@@ -651,6 +888,27 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(by["ingress-stores"]["outcome"], "PASS")
         self.assertIn("NOT READY", out)
 
+    def test_a_spire_server_with_no_bundle_endpoint_stops_phase_one(self):
+        # C4 round 3, stop S8: phase 13 would wire a forward to nothing, and phase 14's
+        # spire/refresh would fail on both sides.
+        write_spire_peering(self.repo)
+        rc, out, by = self.run_main({"edge-1": host(),
+                                     "core-1": host(ss=SPIRE_ADMIN_SS, containers=SPIRE_ADMIN_ONLY, name="core-1")})
+        self.assertEqual(rc, 1, out)
+        self.assertEqual((by["spire-bundle"]["outcome"], by["spire-bundle"]["code"]), ("FAIL", "GB-638"), out)
+        self.assertIn("goatbuilder standup zagros --site zagros --from 9 --to 9", out)
+        self.assertIn("NOT READY", out)
+
+    def test_a_published_bundle_endpoint_passes_phase_one(self):
+        write_spire_peering(self.repo)
+        rc, out, by = self.run_main({"edge-1": host(),
+                                     "core-1": host(ss=SPIRE_PUBLISHED_SS, containers=SPIRE_PUBLISHED, name="core-1")})
+        self.assertEqual(by["spire-bundle"]["outcome"], "PASS", out)
+
+    def test_no_spire_federation_is_not_applicable(self):
+        rc, out, by = self.run_main({"edge-1": host(), "core-1": host(name="core-1")})
+        self.assertEqual(by["spire-bundle"]["outcome"], "NOT APPLICABLE", out)
+
     def test_missing_ca_is_listed_once_and_blocks_its_check(self):
         rc, out, by = self.run_main({"edge-1": host(), "core-1": host(name="core-1")})
         self.assertEqual(by["inputs"]["outcome"], "FAIL")
@@ -791,8 +1049,8 @@ class Sides(unittest.TestCase):
         # An edge input that would block the edge's ports check is not the core's to need.
         env = {"FED_WG_LISTEN_PORT": "70000", "FED_CORE_SAN": "core-1"}
         rc, out, ids, by, seen, result = self.run_side("core", {"core-1": host(name="core-1")}, env)
-        self.assertEqual(ids, ["inputs", "core-ports", "clock", "slot-anchors", "core-router", "ingress-stores",
-                               "signing-ca"], out)
+        self.assertEqual(ids, ["inputs", "core-ports", "clock", "spire-bundle", "slot-anchors", "core-router",
+                               "ingress-stores", "signing-ca"], out)
         self.assertNotIn("FED_WG_LISTEN_PORT", by["inputs"]["detail"], out)
         self.assertEqual(by["core-ports"]["outcome"], "PASS", out)
         self.assertEqual(by["clock"]["outcome"], "PASS", out)
@@ -928,7 +1186,9 @@ class CheckList(unittest.TestCase):
             self.assertIn(f'"{code}"', rs, code)
 
     def test_every_code_is_in_the_catalog(self):
-        cat = (REPO / "ops/errors/catalog.yaml").read_text()
+        # catalog.yaml and one file per code under catalog.d/ (ADR 1281).
+        cat = "\n".join(p.read_text() for p in [REPO / "ops/errors/catalog.yaml",
+                                                 *sorted((REPO / "ops/errors/catalog.d").glob("*.yaml"))])
         src = (HERE / "preflight_live.py").read_text() + (HERE / "preflight.py").read_text()
         import re
         for code in sorted(set(re.findall(r'"(GB-\d{3})"', src))):

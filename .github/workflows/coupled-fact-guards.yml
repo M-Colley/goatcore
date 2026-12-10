@@ -80,12 +80,18 @@ on:
       - 'ops/ci/check-deadman-sources.py'
       - 'ops/ci/check-fence-client-registered.py'
       - 'ops/ci/check-fence-cookie-secret-length.py'
+      - 'ops/ci/check-logship-dictionary.sh'
+      - 'ops/logging/goat-logship/dictionary.yaml'
+      - 'ops/ci/check-shared-traefik-middlewares-agree.sh'
+      - 'ops/ci/check-per-partner-trust-isolation.sh'
       - 'ops/ansible/roles/*/tasks/**'
       - 'ops/ansible/roles/*/templates/**'
       - 'ops/ansible/roles/rollback-ledger/**'
       - 'ops/ansible/roles/*/meta/**'
       - 'ops/ansible/roles/*/handlers/**'
       - 'ops/ci/check-rollback-coverage.sh'
+      - 'ops/ci/rollback-coverage-argv.py'
+      - 'ops/ci/test-rollback-coverage.sh'
       - 'ops/ci/rollback-coverage-allowlist.txt'
       - 'ops/ansible/roles/goat-get/meta/**'
       - 'ops/ansible/roles/goat-docs/meta/**'
@@ -126,6 +132,7 @@ on:
       - 'tests/test_newsite_secrets.py'
       - 'tests/test_join_site_secrets.py'
       - 'tests/test_scaffold_reference_address.py'
+      - 'tests/test_scaffold_joiner_values.py'
       - 'tests/test_traefik_acme_dns_resolvers.py'
       - 'tests/newsite-secrets.bats'
       - '.github/workflows/**'
@@ -208,6 +215,7 @@ jobs:
           python3 tests/test_newsite_secrets.py
           python3 tests/test_join_site_secrets.py
           python3 tests/test_scaffold_reference_address.py
+          python3 tests/test_scaffold_joiner_values.py
           python3 tests/test_traefik_acme_dns_resolvers.py
       - name: "self-test: every guard proves RED on a broken fixture first (P6)"
         run: |
@@ -246,6 +254,12 @@ jobs:
         run: python3 ops/ci/check-fence-cookie-secret-length.py
       - name: no certificate request names a host its wildcard covers (#2149)
         run: python3 ops/ci/check-acme-san-requests.py
+      - name: every dictionary_id the log collector emits is a dictionary row (ADR 1078)
+        run: bash ops/ci/check-logship-dictionary.sh
+      - name: the middlewares both Traefik config paths define are identical
+        run: bash ops/ci/check-shared-traefik-middlewares-agree.sh
+      - name: each federated edge trust file carries one partner's authority
+        run: bash ops/ci/check-per-partner-trust-isolation.sh
       # The full render (every mgmt host's real group_vars through
       # render-alertmanager.yml) needs goatnets in inventory/mgmt-hosts.ini;
       # this repository carries none, so it runs in an environment repository's
@@ -333,6 +347,9 @@ jobs:
       # without it fails here, on its own pull request.
       - name: every deploying role carries the rollback ledger
         run: bash ops/ci/check-rollback-coverage.sh
+
+      - name: the rollback coverage check sees a role whose deploy command is a YAML list
+        run: bash ops/ci/test-rollback-coverage.sh
 
       # A serving surface (goat-get, goat-docs) is versioned by role vars, not by
       # its image: the ledger row records what the host serves, and both avenues

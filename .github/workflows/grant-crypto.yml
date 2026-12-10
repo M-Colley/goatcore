@@ -16,6 +16,9 @@ on:
     paths:
       - 'ops/grant-crypto/**'
       - '.golangci.yml'
+      - 'vendor/zenoh-link-tls/**'
+      - 'vendor/rustls/**'
+      - 'vendor/rustls-webpki/**'
       - '.github/workflows/grant-crypto.yml'
       - 'tests/rustcrypto_wire_interop.sh'
       - 'ops/goat-zenoh-portal/internal/certmint/**'
@@ -47,7 +50,7 @@ jobs:
         working-directory: ops/grant-crypto
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: '1.26.11'
           cache-dependency-path: ops/grant-crypto/go.sum
@@ -60,6 +63,38 @@ jobs:
           args: --config=${{ github.workspace }}/.golangci.yml
       - name: go test (envelope crypto — round-trip + tamper/wrong-key/wrong-generation + wrap/unwrap + bundle + E0 end-to-end)
         run: go test -v -race -count=1 ./...
+
+  go-fips140:
+    name: go reference in the Go Cryptographic Module (GOFIPS140, fips140=only)
+    # Row 3 of docs/design/validated-encryption-every-hop.md for the Go
+    # reference: built against the Go Cryptographic Module v1.0.0 (CMVP 5247,
+    # GOFIPS140=v1.0.0-c2097c7c) and run with GODEBUG=fips140=only, so any call
+    # outside the module's approved services fails. TestFIPS140Module proves
+    # the module is enabled and enforced in the test process and that suite v1
+    # runs inside it; suite v2 tests skip there because the module refuses
+    # X25519, and run in the second step under fips140=on.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: ops/grant-crypto
+    env:
+      GOFIPS140: v1.0.0-c2097c7c
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/setup-go-main-cache
+        with:
+          go-version: '1.26.11'
+          cache-dependency-path: ops/grant-crypto/go.sum
+      - name: go test, fips140=only (module probe, suite v1, conformance vectors)
+        env:
+          GODEBUG: fips140=only
+          GRANT_CRYPTO_EXPECT_FIPS140: '1'
+        run: go test -v -count=1 ./...
+      - name: go test, fips140=on (suite v2, whose X25519 is outside the module)
+        env:
+          GODEBUG: fips140=on
+        run: go test -v -count=1 ./...
 
   portal-mint-conformance:
     name: portal mint → recipient conformance
@@ -76,7 +111,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt-failover
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: '1.26.11'
           cache-dependency-path: |
@@ -103,7 +138,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version: '1.26.11'
           cache-dependency-path: ops/grant-crypto/go.sum
@@ -129,8 +164,9 @@ jobs:
         working-directory: ops/grant-crypto/sdk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.100.0
           components: rustfmt, clippy
       - run: cargo fmt --check
       - run: cargo clippy --locked --all-targets -- -D warnings
@@ -157,7 +193,7 @@ jobs:
         working-directory: ops/grant-crypto/sdk
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: '1.88.0'
       - name: Locked conformance tests at the declared minimum
@@ -181,8 +217,9 @@ jobs:
         working-directory: ops/grant-crypto/keyd
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.100.0
           components: rustfmt, clippy
       - name: fmt + clippy (keyd service crate)
         run: |
@@ -190,6 +227,50 @@ jobs:
           cargo clippy --locked -p grant-keyd --all-targets -- -D warnings
       - name: cargo test (keyd — resolver/recipient/daemon units + live-router transport + e2e)
         run: cargo test --locked -p grant-keyd -- --nocapture
+
+  rust-fips:
+    name: rust core + keyd in the AWS-LC FIPS module (fips feature)
+    # The `fips` feature runs grant-crypto's cryptography in the AWS-LC FIPS 140-3
+    # validated module (aws-lc-fips-sys =0.13.11, AWS-LC FIPS 3.1.0; version of
+    # record ops/upstream/deps/aws-lc-fips.yaml). The module build needs cmake,
+    # Perl, clang and Go, so this job runs in the builder the data router FIPS
+    # image uses (rust:1.97.1-bookworm, Go 1.24). It runs the whole core suite
+    # with the feature on (the conformance vectors and X-Wing known-answer tests
+    # included), the module probes (core tests/fips_module.rs and the
+    # service-indicator test in src/backend.rs: FIPS mode on, every primitive an
+    # approved service), and grant-keyd's suite with tests/fips.rs and
+    # tests/fips_tls.rs (the TLS provider zenoh's links build from: FIPS,
+    # SecP256r1MLKEM768 only).
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    container:
+      image: rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97
+    env:
+      CARGO_INCREMENTAL: '0'
+      CARGO_PROFILE_DEV_DEBUG: '0'
+      CARGO_PROFILE_TEST_DEBUG: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.24.13'
+          cache: false
+      - name: Install the module build dependencies (cmake, Perl, clang)
+        timeout-minutes: 8
+        run: |
+          apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 update
+          apt-get install -y --no-install-recommends cmake perl clang libclang-dev
+          rustup component add clippy
+      - name: core — clippy + cargo test --features fips (conformance vectors, module probes)
+        working-directory: ops/grant-crypto/sdk
+        run: |
+          cargo clippy --locked -p grant-crypto --all-targets --features fips -- -D warnings
+          cargo test --locked -p grant-crypto --features fips
+      - name: grant-keyd — clippy + cargo test --features fips
+        working-directory: ops/grant-crypto/keyd
+        run: |
+          cargo clippy --locked -p grant-keyd --all-targets --features fips -- -D warnings
+          cargo test --locked -p grant-keyd --features fips
 
   # ---- SDK bindings (ADR 1106 Phase 2) ----------------------------------------
   # Each binding's merge gate: the shared decrypt-direction conformance vectors run
@@ -202,7 +283,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version: '1.26.11'
@@ -227,7 +310,9 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
       - name: build the C ABI cdylib
         working-directory: ops/grant-crypto/sdk
         run: cargo build --locked -p grant-crypto-capi
@@ -246,8 +331,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: 1.100.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: '20'
       - name: build the C ABI cdylib

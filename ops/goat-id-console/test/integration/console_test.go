@@ -181,12 +181,19 @@ func TestIntegration_OryGroupMirrorRealKratosV131(t *testing.T) {
 	t.Cleanup(func() { _ = cli.DeleteIdentity(context.Background(), created.ID) })
 
 	script := filepath.Join("..", "..", "..", "scripts", "ory-group-mirror.sh")
+	// The mirror writes only at the hub, and this test's site is the hub: the
+	// stand-in docker answers the hub-record read as the hub.
+	hubRecord, err := filepath.Abs(filepath.Join("..", "..", "..", "ansible", "tests", "hub-record"))
+	if err != nil {
+		t.Fatalf("hub-record stand-in path: %v", err)
+	}
 	for _, args := range [][]string{
 		{"add", "MIRROR-SOURCE", "MIRROR-TARGET"},
 		{"remove", "MIRROR-TARGET", "MIRROR-SOURCE"},
 	} {
 		cmd := exec.Command("bash", append([]string{script}, args...)...)
-		cmd.Env = append(os.Environ(), "APPLY=1", "KRATOS_ADMIN="+adminURL)
+		cmd.Env = append(os.Environ(), "APPLY=1", "KRATOS_ADMIN="+adminURL, "HUB_RECORD=hub",
+			"PATH="+hubRecord+string(os.PathListSeparator)+os.Getenv("PATH"))
 		output, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("ory-group-mirror.sh %s: %v\n%s", strings.Join(args, " "), err, output)

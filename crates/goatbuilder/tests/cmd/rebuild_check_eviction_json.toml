@@ -1,0 +1,11 @@
+# rebuild-check --json prints one canonical goat-root-of-trust/v1 object, and still refuses (GB-673).
+bin.name = "goatbuilder"
+args = ["rebuild-check", "-C", "tests/fixtures/rebuild-check", "zagros", "--mode", "eviction", "--compromised-since", "2026-01-01T00:00:00Z", "--scope", "zagros", "--release-dir", "tests/fixtures/offline/goatbuilder-v0.18.9", "--version", "0.18.9", "--bundle", "tests/fixtures/rebuild-check/absent-offline-bundle.tar", "--json"]
+status.code = 1
+stdout = """
+{"env":"zagros","mode":"eviction","passed":false,"rows":[{"outcome":"FAIL","reason":"GB-647: refused: tests/fixtures/rebuild-check/absent-offline-bundle.tar cannot be read (No such file or directory (os error 2)) (check: bundle)","what":"release"},{"outcome":"NOT BUILT","reason":"each image's provenance and SBOM checked before use (ADR 1318): not built; digests are pinned","what":"images"},{"outcome":"NOT BUILT","reason":"every overlay commit since the last reviewed baseline checked with git verify-commit against the overlay's allowed signers: not built","what":"configuration commits"},{"outcome":"FAIL","reason":"no signed token statement (--token-statement <file>, goat-rebuild-token/v1) from: ana, ben","what":"extract signer and approvers"},{"outcome":"FAIL","reason":"no custody record given (--ca-custody <file>, a goat-rebuild-custody/v1 record signed by its custodian)","what":"offline CA"},{"outcome":"FAIL","reason":"no workstation record given (--workstation <file>, a goat-rebuild-workstation/v1 record signed by its operator)","what":"administrative workstation"}],"schema":"goat-root-of-trust/v1"}
+"""
+stderr = """
+goatbuilder: an eviction rebuild's root-of-trust check did not pass: 6 of 6 rows did not pass: release (FAIL), images (NOT BUILT), configuration commits (NOT BUILT), extract signer and approvers (FAIL), offline CA (FAIL), administrative workstation (FAIL). An eviction rebuild starts only when every row passes (ADR 1319 decision 8)
+  (GB-673 — goatbuilder explain GB-673)
+"""

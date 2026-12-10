@@ -7,7 +7,6 @@ given, and stand-ins for ip, ss, netbird and docker play a machine that keeps
 the rule and ones that break it. Standard library + PyYAML."""
 import importlib.util
 import os
-import subprocess
 import tempfile
 import unittest
 

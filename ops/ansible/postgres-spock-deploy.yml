@@ -1,0 +1,37 @@
+---
+# postgres-spock — move a goatnet's site hosts to the pinned postgres-spock
+# image: `-e target=<group>` like every fleet-standard deploy play
+# (deploy-component.sh postgres-spock --goatnet <goatnet>). A rollback is this
+# play with the earlier image (goatbuilder rollback / rollback.sh, fleet-pins
+# rollback_via: play), so it moves in the same order and is verified the same.
+#
+# The first play plans: from each host's own pg_is_in_recovery() and the pin's
+# limits against the site primary's, it puts each host in wave 1 or 2
+# (standbys first when the pin raises or keeps the standby-sensitive limits,
+# the primary first when it lowers them) and refuses a host whose turn has not
+# come and is not in this run. Then each wave, one host at a time; each host is
+# verified before the next, and any_errors_fatal stops the run at the first
+# host that fails.
+
+- name: postgres-spock | plan the order
+  hosts: "{{ target | mandatory }}"
+  gather_facts: false
+  any_errors_fatal: true
+  roles:
+    - postgres-spock-plan
+
+- name: postgres-spock | wave 1
+  hosts: pgs_wave_1
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: false
+  roles:
+    - postgres-spock-image
+
+- name: postgres-spock | wave 2
+  hosts: pgs_wave_2
+  serial: 1
+  any_errors_fatal: true
+  gather_facts: false
+  roles:
+    - postgres-spock-image

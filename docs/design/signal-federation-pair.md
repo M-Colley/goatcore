@@ -85,9 +85,8 @@ assert: it is standing by and forwards nothing.
 
 `goatbuilder join-node <env> --site <joiner> --node <n> --class core` plans it in
 phase 13, after the founder-side mirror and the joiner's second Spock wiring.
-`goatbuilder standup <env> --site <joiner>` plans the same rows in phase 9,
-after its Spock wiring (phase 6) and its mesh enrolment (phase 8), before the
-data router.
+`goatbuilder standup` refuses a joining site (GB-611), so join-node is the one
+planner of these rows.
 The token is enforced before any public path reaches a node.
 
 | # | Kind | Command (from `ops/ansible`) | Proves |

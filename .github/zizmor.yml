@@ -1,0 +1,14 @@
+# zizmor configuration (.github/workflows/workflow-lint.yml runs zizmor at
+# medium severity and above). A rule disabled here is accepted for the whole
+# repository, with the reason beside it; a single accepted finding is marked
+# where it occurs with `# zizmor: ignore[<rule>] <reason>`.
+rules:
+  # actions/checkout leaves the job's token in .git/config. The runner is
+  # ephemeral, and no upload-artifact step uploads the checkout root or .git
+  # (zizmor raises this to high when one does, and that stays a failure).
+  artipacked:
+    disable: true
+  # Every `secrets: inherit` calls ./.github/workflows/_image-build.yml, a
+  # reusable workflow in this repository under the same review and rules.
+  secrets-inherit:
+    disable: true

@@ -34,14 +34,10 @@ ops/ansible/roles/minio/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/node-exporter/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/ntp-health-pub/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/obs-host/templates/docker-compose.yml.j2   # 2026-09-06 seed
-ops/ansible/roles/obs-traefik/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/ollama/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/onboard-intake-collector/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/onboard-runner/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/openobserve/templates/docker-compose.yml.j2   # 2026-09-06 seed
-ops/ansible/roles/operator-idp-hydra/templates/docker-compose.yml.j2   # 2026-09-06 seed
-ops/ansible/roles/operator-idp-kratos/templates/docker-compose.yml.j2   # 2026-09-06 seed
-ops/ansible/roles/operator-idp-postgres/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/otel-collector/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/panoscope/templates/docker-compose.yml.j2   # 2026-09-06 seed
 ops/ansible/roles/surface-visit/templates/docker-compose.yml.j2   # 2026-09-06 seed

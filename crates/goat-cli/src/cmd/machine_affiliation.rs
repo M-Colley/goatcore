@@ -226,9 +226,9 @@ mod tests {
                 status: reqwest::StatusCode::from_u16(status).unwrap(),
                 code: None,
                 message: "fixture reason".into(),
-            path: String::new(),
-            retry_after: None,
-        };
+                path: String::new(),
+                retry_after: None,
+            };
             let message = map_repair_error(error).to_string();
             assert!(message.contains(expected), "{message}");
             assert!(message.contains("fixture reason"), "{message}");

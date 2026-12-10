@@ -112,7 +112,11 @@ goatbuilder --yes join-node <env> --site <site> --node <node> --class core --res
 
 The dry run prints the eight steps and each command, and runs nothing. The
 run takes steps 1 and 2 and stops at step 3, `export`, with GB-388 when the
-site holds rows the founder lacks. It names the export file
+site holds rows the founder lacks. Step 1 also deletes and names each copy
+marker a reseed left (`goat_reseed_copy`, in a database with the
+platform-admin guard); the one it keeps is the marker of the subscription
+from the founder this rebuild copies through, while that copy is under way,
+and this rebuild's step 6 deletes it. It names the export file
 (`<state_dir>/join-node-<site>-<node>-reseed.export.json`, mode 0600; it holds
 row contents) and its digest.
 
@@ -144,9 +148,28 @@ The run starts at step 3 and goes on:
 | 3 `export` | compares again and writes the export | the digest is not the one given (GB-388), a client is connected (GB-389) |
 | 4 `size` | sums the tables to copy against the site's slot cap | the copy is more than a quarter of the cap (GB-347; `--size-fraction` in the script avenue) |
 | 5 `reseed` | checks the export still matches, pauses the site's other subscriptions, drops and creates again each lost subscription of the site and the founder's lost subscription from it, makes, on the site and at the founder, a copy role that cannot log in and holds only what the copy needs (on the site: the replication-origin functions, `SET` on `session_replication_role`, `INSERT` on the copied tables and on `spock.progress`; at the founder: `SELECT` on the copied tables), makes the subscription's role on that side a member of it unless that role is a superuser, truncates the tables in the plan once, in repair mode (not replicated), and copies each one again from the founder. A copy role an earlier run of the site left is dropped first, and named | the rows only the site holds changed since the export, or the truncate would empty a table the export did not name (GB-388; step 3 runs again), a client is connected (GB-389), a copied table has a trigger that fires in replica mode (`ENABLE ALWAYS` or `ENABLE REPLICA`) and the site's copy role is not a superuser, or row-level security that applies to the copy's role on either side (GB-485; nothing is truncated) |
-| 6 `synced` | waits for every table to be copied and every subscription to replicate, both ways, then drops the copy roles step 5 made | a table is not copied in time, or a slot on the site is lost during the copy (GB-348; a copy role that is not there is named, and step 5 makes it again; a subscription from the founder left disabled is named, and step 5 resumes the copy) |
-| 7 `replay` | writes each `replay` row back on the site, parents first, one statement per row | a row could not be written (GB-391) |
+| 6 `synced` | waits for every table to be copied and every subscription to replicate, both ways, then deletes the copy marker step 5 wrote, drops the copy roles step 5 made, and compares the site's platform admins with the hub's when the founder is the hub | a table is not copied in time, or a slot on the site is lost during the copy (GB-348; a copy role that is not there is named, and step 5 makes it again; a subscription from the founder left disabled is named, and step 5 resumes the copy); an identity holds `PLATFORM-ADMIN` on the site and not at the hub (GB-349, each named: remove the group at the site, or grant it at the hub, and run again) |
+| 7 `replay` | writes each `replay` row back on the site, parents first, one statement per row, over the table owner's own connection (`-U <owner>` in place of `-U postgres` in `--node-psql`), so the table's triggers and constraints run as its owner | a row could not be written (GB-391) |
 | 8 `converged` | compares every table on the site and the founder, by row count and digest | a table still differs after the wait (GB-349) |
+
+No name or value the script reads from a database enters its SQL text: each goes
+to psql as a variable and is used as `:'name'` or `:"name"`. Every session the
+script opens starts with `SET ROLE NONE`, `standard_conforming_strings = on` and
+`restrict_nonsystem_relation_kind = 'view, foreign-table'`, and in a database
+postgres does not own with `search_path = pg_catalog, pg_temp`; a server older than
+Postgres 16.4 stops the first step (GB-498). Each read of a table's rows takes the
+table's lock, then checks in the same transaction that the name still means the
+plain table first looked up, with the same owner, and that every column type is
+defined in pg_catalog; otherwise the step stops before reading it (GB-499). A
+table's row count and digest are read with `COPY <table> TO STDOUT`: the count is
+the number of lines, and the digest an md5 over each line's md5, sorted, both
+taken by the script; the node and the founder are compared by the same
+script, so both peers run the same release. The rows compared by key (in `export`, and in `replay`'s check
+of what is present) are read over the table owner's own connection, as `replay`
+writes them. Before
+it reads a database's tables, it checks in the catalog that the database carries
+no database-wide `role` or `session_authorization` setting, and stops when one
+does (GB-511).
 
 A refusal stops the run at its step. Fix the cause and run the same command
 again: it starts at the step that refused. Steps that passed are not taken
@@ -175,11 +198,31 @@ to empty it too, losing those rows (the export cannot be taken
 again once a database was truncated).
 
 When GB-485 refuses a trigger in a database whose guards must fire during the
-copy (the revocation and hub-authority guards on Kratos), the copy needs a
-superuser as the site's role: change the role in the site's interface
-connection string for the founder's subscription to a superuser, run the
-reseed again, and once step 6 has passed, put the replication role back in
-that connection string, so no superuser password stays in it.
+copy (the revocation and hub-authority guards on Kratos), run step 5 again with
+`--copy-as owner`. The copy then runs as the site's own superuser (the role
+`--node-psql` connects as), not through Spock's table copy: inside the copy
+marker, with `application_name` `<subscription>_copy` and the subscription's
+replication origin set, so the guards take the copied rows as the founder's,
+and every table of the database is deleted and streamed in from the founder in
+one transaction, never written to disk. A copy that fails, or whose connection
+drops, keeps nothing; run the step again. No connection string changes and no
+role is given anything. Step 6 then deletes the marker as before. Test:
+`ops/postgres/spock/tests/owner-copy/run.sh`.
+
+Where the founder and the site both run the change journal (ADR 1290,
+`ops/ansible/roles/change-journal`), step 5 first applies the founder's journal
+on the site from the site's watermark, and only then compares each table with
+the founder: a table the journal brought to the founder's rows is not truncated
+or copied, and the rest are copied as above (a table the founder's journal does
+not track, one the site changed itself, or one whose delete markers the founder
+pruned). Its output names both. Step 6 applies the journal once more, for what
+the founder wrote while the subscription took its slot. Nothing is written at
+the founder but `cj.settle()`. `--catch-up copy` turns this off. Test:
+`ops/postgres/spock/tests/journal-catch-up/run.sh`.
+
+A subscription that reads `replicating` while tables it is copying stay
+unfinished is reported by spock-drift-watch
+(`spock_table_sync_pending_tables`) and alerts as `SpockTableCopyStuck`.
 
 ### 4. If step 7 hands rows back
 
@@ -193,7 +236,15 @@ also keeps the `review` rows from step 3 for the record.
 
 ### 5. Start the writers and confirm
 
+Start nothing until every table is copied. A service started on a table that
+is still being copied writes its own first rows there, and they replicate to
+every site: an empty Hydra creates its own network and signing keys. The check
+below refuses (GB-348) while any table an enabled subscription copies is not
+finished, or, given the journal, while the synced step has not passed; start
+the services only when it exits 0.
+
 ```bash
+python3 ops/scripts/spock-reseed.py writers --node-psql "<the node's psql command>" --journal <the reseed journal>
 cd /opt/mgmt-host
 sudo docker compose -f docker-compose.yml -f docker-compose.ory.yml -f docker-compose.obs.yml \
   -f docker-compose.admit-audit.yml start postgres-exporter admit-audit hydra kratos management-a

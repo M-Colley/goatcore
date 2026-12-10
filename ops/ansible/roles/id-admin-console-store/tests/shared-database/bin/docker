@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Stand-in docker for tests/shared-database/run.sh.
+#   docker exec [-i] [-u U] [--env-file F] [-e VAR=VALUE] <container> ...  runs
+#     in the test's Postgres container (SHARED_TEST_PG); the env file is dropped
+#     (the container's local socket trusts its bootstrap role);
+#   docker image inspect <image>  prints SHARED_TEST_IMAGE_LABELS (the gate's
+#     read of the image's store label).
+# Anything else fails.
+set -u
+case "${1:-}" in
+  exec)
+    shift
+    args=()
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        -i) args+=(-i); shift ;;
+        -u) args+=(-u "$2"); shift 2 ;;
+        --env-file) shift 2 ;;
+        -e) args+=(-e "$2"); shift 2 ;;
+        *) break ;;
+      esac
+    done
+    shift # the container the role names
+    exec "$SHARED_TEST_DOCKER" exec "${args[@]}" "$SHARED_TEST_PG" "$@"
+    ;;
+  image)
+    [[ "${2:-}" == inspect ]] || { echo "stand-in docker: not image ${2:-}" >&2; exit 2; }
+    echo "$SHARED_TEST_IMAGE_LABELS"
+    ;;
+  *) echo "stand-in docker: not $1" >&2; exit 2 ;;
+esac

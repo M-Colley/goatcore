@@ -97,30 +97,38 @@ class ThenNetworkTap(unittest.TestCase):
         self.assertFalse((ROOT / "ops/ansible/host_vars").exists())
         b = self.leg()
         line = b[b.rindex("\n", 0, b.index("cat > host_vars/$TP.yml")) + 1:b.index("\n", b.index("cat > host_vars/$TP.yml"))]
-        cmd = re.search(r'on_laptop "(.*)" <<EOF', line).group(1)
-        start = b.index("\n", b.index("cat > host_vars/$TP.yml")) + 1
-        body = b[start:b.index("\nEOF", start)] + "\n"
+        cmd = re.search(r'on_laptop "(.*)" < <\(tap_decl\)', line).group(1)
+        body = self.vm_tap_decl()
         with tempfile.TemporaryDirectory() as home:
             ans = Path(home, "goatcore/ops/ansible")
             (ans / "inventory").mkdir(parents=True)
             (ans / "inventory/mgmt-hosts.ini").write_text("[zagros_hosts]\n")
             env = {"HOME": home, "PATH": "/usr/bin:/bin", "TPG": "zagros_network_tap_hosts",
-                   "TP": "zagros-network-tap-1", "TP_ADDR": "10.88.0.9", "NET": "zagros", "NB_VERSION": "0.0.0"}
+                   "TP": "zagros-network-tap-1", "TP_ADDR": "10.88.0.9", "NET": "zagros", "NB_VERSION": "0.0.0",
+                   "TP_USER": "ubuntu", "TP_FAMILY": "host-class"}
             p = subprocess.run(["bash", "-c", cmd], input=body, env=env, capture_output=True, text=True, timeout=60)
             self.assertEqual(p.returncode, 0, p.stderr)
             self.assertEqual(yaml.safe_load((ans / "host_vars/zagros-network-tap-1.yml").read_text())["tap"]["mode"], "listen")
 
+    def vm_tap_decl(self):
+        # The VM's declaration: tap_decl with no real machine (--node-address).
+        start = self.src.index("\ntap_decl() {") + 1
+        p = sh("REAL=\n" + self.src[start:self.src.index("\n}\n", start) + 3] + "tap_decl\n")
+        self.assertEqual(p.returncode, 0, p.stderr)
+        return p.stdout
+
     def test_the_taps_declaration_is_listen_on_its_two_links_with_its_watchdog(self):
         b = self.leg()
-        start = b.index("\n", b.index("cat > host_vars/$TP.yml")) + 1
-        hv = yaml.safe_load(b[start:b.index("\nEOF", start)])
+        self.assertIn('cat > host_vars/$TP.yml" < <(tap_decl)', b)
+        hv = yaml.safe_load(self.vm_tap_decl())
         self.assertEqual(hv["tap"], {"mode": "listen", "source": "bypass-relay", "ports": ["tap0", "tap1"], "management": "lan0"})
         self.assertEqual(hv["goatrope_record"]["ports"], ["tap0", "tap1"])
         self.assertEqual(hv["tap_watchdog_module"], "i6300esb")
         # A host-class amd64 VM: the network-tap type accepts the family.
         types = yaml.safe_load((ROOT / "ops/goatbuilder/targets/network-tap.yaml").read_text())
         self.assertIn("host-class", types["families"])
-        self.assertIn("platform_family: host-class", b)
+        self.assertIn("platform_family: $TP_FAMILY", b)
+        self.assertIn("REAL_FAMILY=host-class; TP_FAMILY=host-class; NJ_FAMILY=host-class", self.src)
         # The seed names lan0 the LAN interface, which carries management.
         self.assertIn("set-name: lan0", self.src)
 
@@ -128,7 +136,7 @@ class ThenNetworkTap(unittest.TestCase):
         start = self.src.index("TP_NET=()")
         block = self.src[start:self.src.index("\nfi\n", start)]
         with tempfile.TemporaryDirectory() as d:
-            script = (f'set -eu\n. {ROOT}/ops/e2e/vm/vm.sh\nR={d}; THEN=network-tap; VM_IMAGE=img; TP_N=8; TP_FAREND=23410\n'
+            script = (f'set -eu\n. {ROOT}/ops/e2e/vm/vm.sh\nR={d}; THEN=network-tap; REAL=; VM_IMAGE=img; TP_N=8; TP_FAREND=23410\n'
                       f'mkdir -p $R/seed-tp; printf "version: 2\\nethernets:\\n  lan:\\n    set-name: lan0\\n" > $R/seed-tp/network-config\n'
                       'qemu-img() { :; }; seed() { :; }; xorriso() { :; }\n' + block + '\nfi\nprintf "%s\\n" "${TP_NET[@]}"\n')
             p = sh(script)
@@ -218,6 +226,9 @@ class ThenNetworkTap(unittest.TestCase):
             gb = Path(d, "bin/goatbuilder")
             gb.write_text("#!/bin/sh\nprintf '%s' " + repr(rows).replace("\\n", "\n") + "\n")
             gb.chmod(0o755)
+            # bash -lc reads the system profile, which may set PATH afresh; the login
+            # profile in HOME puts the stand-in first again, as a laptop's profile does.
+            Path(d, ".bash_profile").write_text(f"PATH={d}/bin:$PATH\n")
             script = (f'NET=zagros; TP=zagros-network-tap-1; FOUNDER_STEP_TIMEOUT=60\n'
                       f'on_laptop() {{ HOME={d} PATH={d}/bin:/usr/bin:/bin bash -c "$*"; }}\n'
                       f'run() {{ on_laptop "bash -lc \'cd ~/goatcore && timeout $FOUNDER_STEP_TIMEOUT $2\'"; }}\n'

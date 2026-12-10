@@ -30,12 +30,12 @@
 {{else}}
   <table class="invites">
     <thead>
-      <tr><th>Token</th><th>Preset groups</th><th>Bound to</th><th>Status</th><th>TTL</th><th>Created by</th><th>Created</th><th>Used by</th><th></th></tr>
+      <tr><th>Invite</th><th>Preset groups</th><th>Bound to</th><th>Status</th><th>TTL</th><th>Created by</th><th>Created</th><th>Used by</th><th></th></tr>
     </thead>
     <tbody>
       {{range .Invites}}
         <tr>
-          <td><code>{{.TokenPrefix}}…</code></td>
+          <td><code>{{.ID}}</code></td>
           <td class="groups-list">{{range .PresetGroups}}<span class="group {{.}}">{{.}}</span>{{end}}</td>
           <td>{{if .Email}}{{.Email}}{{else}}<span class="muted">anyone with the link</span>{{end}}</td>
           <td><span class="status-badge {{.Status}}">{{.Status}}</span></td>
@@ -45,7 +45,7 @@
           <td>{{.UsedByEmail}}</td>
           <td>
             {{if eq .Status "active"}}
-              <form method="post" action="/invites/{{.Token}}/revoke?idp={{$.IdP.Key}}" class="inline"
+              <form method="post" action="/invites/{{.ID}}/revoke?idp={{$.IdP.Key}}" class="inline"
                     onsubmit="return confirm('Revoke this invite?');">
                 <input type="hidden" name="csrf" value="{{$.CSRFToken}}">
                 <button type="submit" class="danger">Revoke</button>

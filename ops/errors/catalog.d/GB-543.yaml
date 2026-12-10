@@ -1,0 +1,15 @@
+code: GB-543
+tool: goatbuilder
+title: an environment that declares a peering has no docker compose on this machine
+what: "`goatbuilder doctor` runs `docker compose version` on the machine that runs goatbuilder for each environment that declares a peering in goatbuilder.yaml `peerings:`. `goatbuilder federate` phase 12 deploys the edge with docker compose from this machine, and `federate plan` refuses without it (GB-146). The docker command is missing, it has no compose plugin, or the plugin printed no version."
+causes:
+  - "the docker compose plugin is not installed on this machine (it is a separate package from the docker client)"
+  - "docker is not installed on this machine; phases 1 and 3 also need it (GB-138)"
+fixes:
+  - "Debian/Ubuntu: apt install docker-compose-plugin"
+  - "macOS: install Docker Desktop, or brew install docker-compose and link it into ~/.docker/cli-plugins"
+  - "then: docker compose version"
+read: docs/operations/federation-between-two-standing-goatnets.md
+exit: 1
+matches:
+  - "GB-543 "

@@ -80,13 +80,19 @@ async fn resolve(profile: &Profile, args: ResolveArgs) -> anyhow::Result<()> {
                 NameSource::IpLiteral => "ip-literal".to_string(),
                 NameSource::Live => "live (mesh DNS answered)".to_string(),
                 NameSource::SelfClaim { age_secs } => {
-                    format!("SELF-CLAIM, age {} (signed by the name's own anchor)", crate::names::age_human(age_secs))
+                    format!(
+                        "SELF-CLAIM, age {} (signed by the name's own anchor)",
+                        crate::names::age_human(age_secs)
+                    )
                 }
                 NameSource::Snapshot(m) => {
                     format!("signed snapshot serial {}, age {}", m.serial, m.age_human())
                 }
                 NameSource::Observed { age_secs } => {
-                    format!("NONCANONICAL observed record, age {}", crate::names::age_human(age_secs))
+                    format!(
+                        "NONCANONICAL observed record, age {}",
+                        crate::names::age_human(age_secs)
+                    )
                 }
             };
             println!("{} → {} via {}", args.name, r.addr.ip(), src);
@@ -102,7 +108,10 @@ async fn resolve(profile: &Profile, args: ResolveArgs) -> anyhow::Result<()> {
 async fn publish_claim(profile: &Profile, args: PublishClaimArgs) -> anyhow::Result<()> {
     // Verifiers refuse a ttl past the cap, so a longer one is never minted.
     if args.ttl > MAX_CLAIM_TTL_SECS {
-        anyhow::bail!("--ttl {} exceeds the {MAX_CLAIM_TTL_SECS}s maximum a verifier accepts", args.ttl);
+        anyhow::bail!(
+            "--ttl {} exceeds the {MAX_CLAIM_TTL_SECS}s maximum a verifier accepts",
+            args.ttl
+        );
     }
     // Identity: the anchor comes from THIS context's leaf — the same
     // extraction rule verifiers apply, so a claim we can't verify is a
@@ -111,8 +120,9 @@ async fn publish_claim(profile: &Profile, args: PublishClaimArgs) -> anyhow::Res
     // the same path-naming ProfileMissing/ProfileDenied every other command
     // gets, instead of a bare `No such file or directory`.
     let cert_pem = profile.read_classified(&profile.cert_path())?.into_bytes();
-    let anchor = crate::names::leaf_identity_from_pem(&cert_pem)
-        .ok_or_else(|| anyhow::anyhow!("context cert carries no goat identity (CN anchor / URI-SAN org=/vendor=)"))?;
+    let anchor = crate::names::leaf_identity_from_pem(&cert_pem).ok_or_else(|| {
+        anyhow::anyhow!("context cert carries no goat identity (CN anchor / URI-SAN org=/vendor=)")
+    })?;
 
     // Name + IP default to this device's mesh peer identity, zone-shaped
     // against the verified snapshot (the name consumers will ask for).
@@ -124,10 +134,12 @@ async fn publish_claim(profile: &Profile, args: PublishClaimArgs) -> anyhow::Res
     let name = match args.name {
         Some(n) => n,
         None => {
-            let zone = crate::names::verified_zone(profile)
-                .ok_or_else(|| anyhow::anyhow!("no verified snapshot to derive the zone from — pass --name"))?;
-            let peer = nb_name
-                .ok_or_else(|| anyhow::anyhow!("netbird daemon reported no peer name — pass --name"))?;
+            let zone = crate::names::verified_zone(profile).ok_or_else(|| {
+                anyhow::anyhow!("no verified snapshot to derive the zone from — pass --name")
+            })?;
+            let peer = nb_name.ok_or_else(|| {
+                anyhow::anyhow!("netbird daemon reported no peer name — pass --name")
+            })?;
             format!("{peer}.{zone}")
         }
     };
@@ -167,7 +179,10 @@ async fn publish_claim(profile: &Profile, args: PublishClaimArgs) -> anyhow::Res
         .map_err(|e| anyhow::anyhow!("publish {key}: {e}"))?;
     // Give the router a beat to route before the session drops.
     tokio::time::sleep(std::time::Duration::from_millis(300)).await;
-    session.close().await.map_err(|e| anyhow::anyhow!("close: {e}"))?;
+    session
+        .close()
+        .await
+        .map_err(|e| anyhow::anyhow!("close: {e}"))?;
     println!("published to {key}");
     Ok(())
 }
@@ -181,7 +196,11 @@ async fn collect(profile: &Profile, args: CollectArgs) -> anyhow::Result<()> {
     println!(
         "collecting ops/names/claim/** → {} ({})",
         args.out.display(),
-        if args.listen == 0 { "follow".to_string() } else { format!("{}s window", args.listen) }
+        if args.listen == 0 {
+            "follow".to_string()
+        } else {
+            format!("{}s window", args.listen)
+        }
     );
     let mut merged = load_existing(&args.out);
     let deadline = (args.listen > 0)
@@ -202,7 +221,10 @@ async fn collect(profile: &Profile, args: CollectArgs) -> anyhow::Result<()> {
                 if let Some((claim_name, issued)) = envelope_key(&env) {
                     upsert(&mut merged, env, &claim_name, issued);
                     write_atomic(&args.out, &merged)?;
-                    println!("claim for {claim_name} (issued_at {issued}) — {} held", merged.len());
+                    println!(
+                        "claim for {claim_name} (issued_at {issued}) — {} held",
+                        merged.len()
+                    );
                 }
             }
             Err(e) => eprintln!("ignored non-envelope payload on {}: {e}", sample.key_expr()),
@@ -230,7 +252,10 @@ fn upsert(merged: &mut Vec<ClaimEnvelope>, env: ClaimEnvelope, name: &str, issue
         Some((n, i)) => !(n == name && i <= issued),
         None => false, // drop unparseable strays
     });
-    if !merged.iter().any(|e| matches!(envelope_key(e), Some((n, i)) if n == name && i > issued)) {
+    if !merged
+        .iter()
+        .any(|e| matches!(envelope_key(e), Some((n, i)) if n == name && i > issued))
+    {
         merged.push(env);
     }
 }
@@ -296,8 +321,9 @@ fn sign_artifact(pem: &str, artifact: &[u8]) -> anyhow::Result<Vec<u8>> {
         }
     }
     use p256::elliptic_curve::SecretKey;
-    let sk: SecretKey<p256::NistP256> = SecretKey::from_sec1_pem(pem)
-        .map_err(|e| anyhow::anyhow!("context key is not Ed25519 PKCS#8, P-256 PKCS#8, or SEC1 EC PEM: {e}"))?;
+    let sk: SecretKey<p256::NistP256> = SecretKey::from_sec1_pem(pem).map_err(|e| {
+        anyhow::anyhow!("context key is not Ed25519 PKCS#8, P-256 PKCS#8, or SEC1 EC PEM: {e}")
+    })?;
     let k = p256::ecdsa::SigningKey::from(sk);
     let sig: p256::ecdsa::Signature = k.sign(artifact);
     Ok(sig.to_der().to_bytes().to_vec())
@@ -330,10 +356,14 @@ mod tests {
         let mut merged = vec![env_for("a.example", 100), env_for("b.example", 100)];
         upsert(&mut merged, env_for("a.example", 200), "a.example", 200);
         assert_eq!(merged.len(), 2);
-        assert!(merged.iter().any(|e| envelope_key(e) == Some(("a.example".into(), 200))));
+        assert!(merged
+            .iter()
+            .any(|e| envelope_key(e) == Some(("a.example".into(), 200))));
         // A stale duplicate never displaces a fresher held claim.
         upsert(&mut merged, env_for("a.example", 150), "a.example", 150);
-        assert!(merged.iter().any(|e| envelope_key(e) == Some(("a.example".into(), 200))));
+        assert!(merged
+            .iter()
+            .any(|e| envelope_key(e) == Some(("a.example".into(), 200))));
         assert_eq!(merged.len(), 2);
     }
 }

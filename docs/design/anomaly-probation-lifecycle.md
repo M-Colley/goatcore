@@ -1,6 +1,6 @@
 # Anomaly probation lifecycle
 
-**Status:** **Phase 1 built in code** — the portal probation list (`internal/registry/probation.go` + `internal/api/access_probation.go`, operator-gated `GET/POST /api/access/probation` + `/{id}/decide`) and the `goat access probation` list/hold/decide surface, with store + handler + CLI tests. Repair/purge dispatch to the existing onboard/revoke paths (unchanged). Deploy + entering the live stray cohort remain operator-gated. Decision: [ADR 1068](../adr/1068-anomaly-probation-lifecycle.md).
+**Status:** **Phase 1 built in code** — the portal probation list (`internal/registry/probation.go` + `internal/api/access_probation.go`, operator-gated `GET/POST /api/access/probation` + `/{id}/decide`) and the `goat access probation` list/hold/decide surface, with store + handler + CLI tests. Repair/purge dispatch to the existing onboard/revoke paths (unchanged). Kind `peer` is built in the portal (code and tests), not deployed: site-local entries opened and closed from a peer-health reading, see "Generalization". Deploy + entering the live stray cohort remain operator-gated. Decision: [ADR 1068](../adr/1068-anomaly-probation-lifecycle.md).
 **Related:** [`data-access-cop.md`](data-access-cop.md) ([ADR 1026](../adr/1026-data-access-common-operating-picture.md)) · `credential-revocation-and-offboarding.md` ([ADR 1031](../adr/1031-credential-revocation-mesh-first-offboarding.md)) · [`operator-onboard-intake.md`](operator-onboard-intake.md) ([ADR 1061](../adr/1061-operator-onboard-intake-system.md)) · F-207 · F-234
 
 ## BLUF
@@ -45,12 +45,12 @@ A stray has no manifest, so there is nowhere on the *thing itself* to record "on
 | field | meaning |
 |---|---|
 | `ref` | stable reference to the entity (for an identity: the Ory id / anchor / the same key the COP reconciles on) |
-| `kind` | what sort of anomaly — `identity` first; `topic` / `peer` / `inbound` reserved |
+| `kind` | what sort of anomaly — `identity` and `peer` built; `topic` / `inbound` reserved |
 | `reason` | why it was held (e.g. `stray:unregistered-key`, the COP recon reason) |
 | `detected_at` | when it was first surfaced |
 | `held_at` / `held_by` | when it entered probation and which operator |
 | `cure_by` | the deadline that bounds the hold |
-| `disposition` | `probation` → `repaired` / `purged`, with the deciding operator + note |
+| `disposition` | `probation` → `repaired` / `purged`, with the deciding operator + note; a `peer` entry exits as `cured` (read clean) or `closed` (by hand), never `purged` |
 
 **Why a separate list, not a `status: probation` manifest** ([ADR 1068](../adr/1068-anomaly-probation-lifecycle.md) §Alternatives): (1) the declared registry is the source of truth for things we have *decided belong* — undecided maybes don't go there, separated only by a flag; (2) a manifest describes an *identity*, but probation must hold non-identity anomalies too, and a uniform list can. (Note: writing a manifest is *not* itself the problem — it grants no access, since a stray already has its own; the reasons are registry-cleanliness and generality.)
 
@@ -76,10 +76,10 @@ The list is a **read-model + operator workflow**, in no enforcement path — the
 **v1 = the identity/stray domain** — the concrete, present need, and the reference implementation. `kind` is in the schema from the start so the same list holds future anomaly types without a re-model:
 
 - **topic** — a live topic with no declared producer (the F-177 silent-denial inverse).
-- **peer** — a mesh peer that maps to no declared owner, and a fault observed on a peer we do not own (a clock ahead of the limit, a trust root the router no longer presents). Detector, owner notice and automatic close: [`peer-fault-handling.md`](peer-fault-handling.md) (ADR 1232), not built.
+- **peer** — a mesh peer that maps to no declared owner, and a fault observed on a peer we do not own (a clock ahead of the limit, a trust root the router no longer presents). [`peer-fault-handling.md`](peer-fault-handling.md) (ADR 1232) stages 4 and 5. **Built for the fault case in the portal (code and tests), not deployed:** `registry/probation_peer.go` and `api/access_probation_peer.go`. A `peer` entry is site-local: it lives in `probation_peer` (schema version 29, in no replication set) under an id of its own, never in the replicated `probation` table, and the probation list shows it beside the identity entries. Unlike the identity kind, a `peer` entry is entered automatically: a peer-health reading graded `peer_at_fault` opens it, a clean reading for the close period closes it as `cured`, and a returning fault reopens the same entry. Automatic entry is safe here because a probation entry changes no access, and a peer entry can never be purged: `decide` and `hold` refuse kind `peer`. The deadline is a per-kind policy default (7 days for `peer`, 14 for `identity`), operator-overridable per entry; past it the entry is flagged escalated. The feeder that posts readings is not built, escalation pages nothing, and nothing sends notices. The unowned-mesh-peer case is not built.
 - **inbound** — an origin-attributed quarantined blob (composes with the data-plane quarantine, ADR 1020, which is a *namespace* mechanism at a different layer — probation is the *entity-disposition* workflow over it).
 
-Only the identity detectors + exits are built in v1; other kinds are schema-reserved, not implemented, and each needs its own detector + repair/purge mapping before it lights up.
+The identity detectors + exits are built in v1, and the `peer` fault case after it; the other kinds are schema-reserved, not implemented, and each needs its own detector + repair/purge mapping before it lights up.
 
 ## Phased build
 
@@ -89,6 +89,6 @@ Only the identity detectors + exits are built in v1; other kinds are schema-rese
 
 ## Open questions
 
-- **Deadline length + who sets it.** A per-entry `cure_by` (operator-set at hold time, default e.g. 14 days) vs a policy default per `kind`. Lean: policy default, operator-overridable.
+- **Deadline length + who sets it.** A per-entry `cure_by` (operator-set at hold time, default e.g. 14 days) vs a policy default per `kind`. Lean: policy default, operator-overridable. Kind `peer` implements the lean (7 days, `PORTAL_PEER_PROBATION_CURE_WINDOW`, override by `POST /api/access/probation/peer/{id}/cure-by`); the identity kind still takes 14 days or the value given at hold.
 - **Auto-enter vs operator-initiated.** v1 is operator-initiated (safer — no auto-quarantine of a mis-flagged anomaly). Auto-enter is phase 3, once the false-positive rate under real load is known.
 - **List home.** Portal store (queryable, same place as the registry + reconciliation) vs a committed ledger (git-auditable, offline-readable). Lean: portal store for the live workflow, with the audit trail carried by F-207 `OperatorActionV1` on each hold/decide (so the *decisions* are durably recorded even though the *working list* is portal-side).

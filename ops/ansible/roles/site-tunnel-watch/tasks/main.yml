@@ -1,0 +1,143 @@
+---
+# site-tunnel-watch. Gate false (or no peers declared) = TEARDOWN, per the
+# live-state-guard contract: a role that only skips its install leaves a timer
+# running that nothing in the repo admits exists.
+
+- name: site-tunnel-watch | teardown when disabled or nothing to watch
+  when: not (site_tunnel_watch_enabled | bool) or (site_tunnel_watch_peers | length == 0)
+  become: true
+  block:
+    - name: site-tunnel-watch | stop + disable the timer
+      ansible.builtin.systemd:
+        name: "{{ item }}"
+        state: stopped
+        enabled: false
+        daemon_reload: true
+      loop:
+        - site-tunnel-watch.timer
+        - site-tunnel-watch.service
+      failed_when: false
+
+    - name: site-tunnel-watch | remove units, script, env
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - /etc/systemd/system/site-tunnel-watch.timer
+        - /etc/systemd/system/site-tunnel-watch.service
+        - /usr/local/bin/site-tunnel-watch.sh
+        - /etc/goat/site-tunnel-watch.env
+
+    # node_exporter serves a stale .prom forever, which reads as healthy.
+    - name: site-tunnel-watch | remove the stale metric file
+      ansible.builtin.file:
+        path: "{{ site_tunnel_watch_textfile_dir }}/site_tunnel_watch.prom"
+        state: absent
+      when: site_tunnel_watch_textfile_dir | length > 0
+
+    - name: site-tunnel-watch | say why nothing is installed
+      ansible.builtin.debug:
+        msg: >-
+          site-tunnel-watch not installed: {{ 'disabled' if not (site_tunnel_watch_enabled | bool)
+          else 'site_tunnel_watch_peers is empty (this goatnet declares no other host-site machine to watch)' }}.
+
+- name: site-tunnel-watch | install
+  when: site_tunnel_watch_enabled | bool and site_tunnel_watch_peers | length > 0
+  become: true
+  block:
+    - name: site-tunnel-watch | textfile dir must be declared
+      ansible.builtin.assert:
+        that:
+          - site_tunnel_watch_textfile_dir | length > 0
+        fail_msg: >-
+          site_tunnel_watch_textfile_dir is unset. node_exporter's textfile
+          directory differs per goatnet, and a wrong one is written to and
+          scraped by nothing. Set it in group_vars.
+
+    - name: site-tunnel-watch | ensure dirs
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: directory
+        mode: "0755"
+      loop:
+        - /etc/goat
+        - "{{ site_tunnel_watch_state_dir }}"
+
+    - name: site-tunnel-watch | node-exporter textfile directory
+      ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+      vars:
+        textfile_dir_path: "{{ site_tunnel_watch_textfile_dir }}"
+
+    - name: site-tunnel-watch | install the script
+      ansible.builtin.copy:
+        src: site-tunnel-watch.sh
+        dest: /usr/local/bin/site-tunnel-watch.sh
+        mode: "0755"
+
+    - name: site-tunnel-watch | render env
+      diff: false
+      ansible.builtin.template:
+        src: site-tunnel-watch.env.j2
+        dest: /etc/goat/site-tunnel-watch.env
+        mode: "0644"
+      notify: restart site-tunnel-watch timer
+
+    - name: site-tunnel-watch | render units
+      ansible.builtin.template:
+        src: "{{ item }}.j2"
+        dest: "/etc/systemd/system/{{ item }}"
+        mode: "0644"
+      loop:
+        - site-tunnel-watch.service
+        - site-tunnel-watch.timer
+      notify: restart site-tunnel-watch timer
+
+    - name: site-tunnel-watch | is there a prometheus rules dir to alert from?
+      ansible.builtin.stat:
+        path: "{{ site_tunnel_watch_rules_dir }}"
+      register: stw_rules_dir
+
+    - name: site-tunnel-watch | install alert rules
+      ansible.builtin.copy:
+        src: site-tunnel-watch.rules.yml
+        dest: "{{ site_tunnel_watch_rules_dir }}/site-tunnel-watch.yml"
+        owner: root
+        group: root
+        mode: "0644"
+      when: stw_rules_dir.stat.exists | default(false)
+      notify: reload prometheus for site-tunnel-watch
+
+    # A metric nobody is told about is the failure this guard exists to end.
+    - name: site-tunnel-watch | fail when there is nowhere to alert from
+      ansible.builtin.fail:
+        msg: >-
+          {{ site_tunnel_watch_rules_dir }} does not exist on this host, so the
+          metrics would be written and nothing would page on a lost host site.
+          Point site_tunnel_watch_rules_dir at this goatnet's prometheus rules
+          directory.
+      when: not (stw_rules_dir.stat.exists | default(false))
+
+    - name: site-tunnel-watch | enable the timer
+      ansible.builtin.systemd:
+        name: site-tunnel-watch.timer
+        enabled: true
+        state: started
+        daemon_reload: true
+
+    # The first run goes through the unit, confinement included, so a unit
+    # that cannot read netbird status fails here and not at its first timer.
+    # The unit succeeds on 0 and 1 (a peer without a tunnel: the guard
+    # working); 2 (netbird status unreadable) fails it.
+    - name: site-tunnel-watch | first run, through the unit
+      ansible.builtin.command: systemctl start site-tunnel-watch.service
+      changed_when: false
+
+    - name: site-tunnel-watch | first-run report
+      ansible.builtin.command:
+        argv: [cat, "{{ site_tunnel_watch_state_dir }}/last-run.txt"]
+      register: stw_first
+      changed_when: false
+
+    - name: site-tunnel-watch | first-run verdict
+      ansible.builtin.debug:
+        msg: "{{ stw_first.stdout_lines }}"

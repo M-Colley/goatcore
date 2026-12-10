@@ -1,0 +1,8 @@
+# Goes into ops/ansible/inventory/doors.yaml: the goatnet's entry under its top-level map.
+# Re-thread the name zagros and the documentation address 192.0.2.10 for your site.
+  zagros:
+    type: direct
+    host: 192.0.2.10
+    user: ubuntu
+    mgmt:
+      - {name: mgmt-zagros-01, router_role: A, group: zagros_door_hosts, gv_group: zagros_hosts, landed: true}

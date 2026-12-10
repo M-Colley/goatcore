@@ -122,6 +122,18 @@ class TaskLookups(unittest.TestCase):
         self.assertIsNone(ev("unknown | bool", s, r))
         self.assertIsNone(ev("a or e", s, r))
 
+    def test_a_switch_that_aliases_another_variable_is_decided_through_it(self):
+        # The portal's replay switch is audit-subscriber's, by alias: a site that
+        # leaves replay off is not asked for the replay read secret.
+        ev = load().eval_when
+        r = {"portal_replay_enabled": "{{ audit_subscriber_replay_enabled | default(false) }}"}
+        self.assertFalse(ev("portal_replay_enabled | bool", {}, r))
+        self.assertTrue(ev("portal_replay_enabled | bool", {"audit_subscriber_replay_enabled": True}, r))
+        self.assertFalse(ev("portal_replay_enabled | bool", {"audit_subscriber_replay_enabled": "false"}, r))
+        self.assertIsNone(ev("portal_replay_enabled | bool", {"audit_subscriber_replay_enabled": "{{ x }}y"}, r))
+        self.assertIsNone(ev("portal_replay_enabled | bool", {}, {"portal_replay_enabled": "{{ other }}"}))
+        self.assertIsNone(ev("a | bool", {}, {"a": "{{ b }}", "b": "{{ a }}"}))
+
 
 class RealAuditSubscriber(unittest.TestCase):
     """The real audit-subscriber play and role on a synthetic goatnet in durable-write

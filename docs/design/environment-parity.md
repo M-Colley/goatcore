@@ -122,8 +122,8 @@ components:
   them. A rung that has not opted in refuses the candidate's value deviation.
 - **A member group of a target type carries the type's components** (built;
   ADR 1257 decision 2). When a member group is the group of a target type that
-  declares components (its `services:`, its `may_run:` and its phases'
-  `component:`, in
+  declares components (its `services:`, its `may_run:`, its `carries:` and its
+  phases' `component:`, in
   `ops/goatbuilder/targets/` or the overlay's), its `pins.yml` names exactly
   those components and no other: a goat-processors machine's group carries
   `goat_processors_runner_release` and none of the core set. An opt-in
@@ -137,7 +137,10 @@ components:
   of it may also run, put there by `goatbuilder deploy` and never by
   `join-node`: the network tap lists first-bite, so a tap's group carries
   `first_bite_release` beside `goatrope_release`
-  (`crates/goatbuilder/tests/tap_may_run_first_bite.rs`).
+  (`crates/goatbuilder/tests/tap_may_run_first_bite.rs`). A type's `carries:`
+  names components whose pins its own phases read: network-jump's group carries
+  the two SPIRE images and herd-connector's and no other
+  (`crates/goatbuilder/tests/network_jump_carries_its_images.rs`).
   `goatbuilder diff`, `verify`, `status` and `deploy` read which groups carry a
   component from these files, so each expects the type's components on its
   machines and nothing else. Both avenues render the same bytes
@@ -190,6 +193,17 @@ components:
 - **Rollout facts live on the same row.** `owns_state`, `rollback`,
   `restore_from` and `coupled_with` are declared per component here, and the
   rollout preflight reads them.
+- **Pins carry what their roles read.** A first-party row (one with an
+  `image_workflow`) names the commit its pinned image was built from,
+  `source_commit`, and a row whose pin moves must name it. A role that reads a
+  change in an image declares the first commit with that change in
+  `ops/ansible/roles/<role>/meta/image-needs.yml`, beside the task that reads
+  it. `ops/ci/check-pin-source-commits.py` refuses a pin whose source commit
+  does not contain every commit its roles need, naming the role, the task and
+  both commits. A deployment's own pin is outside this tree, so a role whose
+  need would otherwise fail with the image's usage text also checks at deploy
+  time: the portal store asks the image for `install-sql --schema-version` and
+  stops with GB-586 when it prints none.
 
 What this buys: a fleet-wide bump is a one-line reviewable diff that cannot miss
 an environment; split and floating pins become schema errors or declared
@@ -374,7 +388,10 @@ day.
   Every seed refuses an already registered Spock node before it changes anything.
   A seed on a node already seeded whose seed tables all still equal the
   founder's (the comparison of `spock-seed-current-check.yml`) loads nothing, so
-  a resumed join-node passes it; one that differs is refused, as before. It is a retry
+  a resumed join-node passes it; one that differs is refused, as before,
+  unless it differs only by rows a third site's subscription wrote at the
+  founder (their commit origin is a Spock node other than the joiner's), which
+  never reach the joiner: those pass with a warning naming the node. It is a retry
   before federation, not a detach-and-rejoin procedure. Regression coverage:
   `ops/postgres/spock/tests/seed-retry/test_seed_retry.py`.
 - A new terraform tree has `allowed_account_ids` on every provider block before
@@ -445,6 +462,7 @@ day.
 | Mechanism | Where | Status |
 |---|---|---|
 | Fleet pin table, generator, `--check` | `ops/pins/fleet-pins.yaml`, `ops/pins/generate-pins.py` | Built |
+| Pinned images carry the commits their roles need | `source_commit` in `ops/pins/fleet-pins.yaml`, `roles/<role>/meta/image-needs.yml`, `ops/ci/check-pin-source-commits.py` | Built. `source_commit` is on the rows a need names and on rows whose pin has moved since; the other first-party rows are not built |
 | Self-extending guards | `ops/ci/check-env-coverage.sh`, `ops/ci/check-site-config-bleed.sh` | Built. The bleed check's reusable workflow for an environment repository's CI (`.github/workflows/_site-config-bleed.yml`) is built; an environment repository calling it is not built |
 | Service-config parity gate | `ops/ci/check-service-config-parity.py` + waivers ratchet | Built |
 | Stage 1 intent report | `ops/pins/report.py`, `ops/scripts/parity-report.sh`, `ops/pins/parity-capabilities.yaml` | Built |

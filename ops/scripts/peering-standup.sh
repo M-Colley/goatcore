@@ -454,7 +454,7 @@ if [ -n "$TRANSPORT_PLAY" ]; then
   step 11 A "open the $TRANSPORT transport" \
     "$(play "$TRANSPORT_PLAY")"
 else
-  step 11 GATE "open the transport — REFUSED, no play for '${TRANSPORT:-unknown}'" \
+  step 11 GATE "open the transport — REFUSED, no play for '${TRANSPORT:-unknown}' (GB-553)" \
     "echo \"    The agreement selected transport '${TRANSPORT:-<unreadable>}' and this repository\";
      echo \"    has no play that stands one up: wireguard is peering-wg.yml, ipsec-fips is peering-edge.yml.\";
      echo \"\";
@@ -474,8 +474,12 @@ fi
 #      reports `local_subscribed 1` and `edge_linked 1` with one `release -> wire`
 #      line per offered set.
 # ---------------------------------------------------------------------------
+#      Both plays defer their restarts (goat_peering_restart_together); the
+#      republisher's run, limited to the edge and our core, restarts both in one
+#      task at its end, so a CA stage stops the flow once.
+TOGETHER="-e goat_peering_restart_together=true"
 step 12 A "deploy the sovereign edge router and the outbound republisher" \
-  "$(play peering-zenoh-edge.yml) && $(play peering-republisher.yml "$CORE_GROUP")"
+  "$(play "$TOGETHER peering-zenoh-edge.yml") && $(play "$TOGETHER peering-republisher.yml" "$EDGE_GROUP:$CORE_GROUP")"
 
 # ---------------------------------------------------------------------------
 # Phase 13 — ADR 1157 STEP 2. Each side federates the other's SPIRE trust domain:

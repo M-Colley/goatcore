@@ -75,6 +75,27 @@ impl PortalCertValidator {
         self.validate_at(pem, member_id, UnixTime::now())
     }
 
+    /// [`Self::validate`] at a given time (Unix seconds): a hybrid key package
+    /// signed by a portal leaf is checked at its issue time and at receipt.
+    pub fn validate_at_unix(
+        &self,
+        pem: &str,
+        member_id: &str,
+        unix_secs: u64,
+    ) -> Result<PublicKey, ServiceError> {
+        self.validate_at(
+            pem,
+            member_id,
+            UnixTime::since_unix_epoch(std::time::Duration::from_secs(unix_secs)),
+        )
+    }
+
+    /// The identity a portal-minted member's leaf carries, and the `member` a
+    /// hybrid key package signed by that leaf names: `<prefix><member-id>`.
+    pub fn identity(&self, member_id: &str) -> String {
+        format!("{}{}", self.uri_prefix, member_id)
+    }
+
     fn validate_at(
         &self,
         pem: &str,
@@ -125,7 +146,7 @@ impl PortalCertValidator {
                 "CN {cn:?} != member id {member_id:?} (anchor binding)"
             )));
         }
-        let expected_uri = format!("{}{}", self.uri_prefix, member_id);
+        let expected_uri = self.identity(member_id);
         let uri = single_prefixed_uri(&leaf, &self.uri_prefix)?;
         if uri != expected_uri {
             return Err(crypto(format!(
@@ -360,6 +381,7 @@ mod tests {
 
     struct Ca {
         cert: rcgen::Certificate,
+        params: CertificateParams,
         key: KeyPair,
     }
     /// The offline-CA root: Ed25519, like ca-init's dev/prod ceremonies.
@@ -368,7 +390,11 @@ mod tests {
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let cert = p.self_signed(&key).unwrap();
-        Ca { cert, key }
+        Ca {
+            cert,
+            params: p,
+            key,
+        }
     }
 
     /// A portal-shaped leaf: CN = anchor, URI-SAN = PREFIX+anchor, DNS-SAN,
@@ -388,7 +414,7 @@ mod tests {
     fn portal_leaf(ca: &Ca, anchor: &str) -> String {
         let key = KeyPair::generate().unwrap(); // ECDSA-P256, rcgen's default
         leaf_params(anchor)
-            .signed_by(&key, &ca.cert, &ca.key)
+            .signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
             .unwrap()
             .pem()
     }
@@ -432,7 +458,9 @@ mod tests {
         let mut dn = DistinguishedName::new();
         dn.push(DnType::CommonName, cn);
         p.distinguished_name = dn;
-        p.signed_by(&key, &ca.cert, &ca.key).unwrap().pem()
+        p.signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+            .unwrap()
+            .pem()
     }
 
     #[test]
@@ -471,7 +499,10 @@ mod tests {
         p.subject_alt_names = vec![SanType::URI(
             format!("{PREFIX}other-org").try_into().unwrap(),
         )];
-        let leaf = p.signed_by(&key, &ca.cert, &ca.key).unwrap().pem();
+        let leaf = p
+            .signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+            .unwrap()
+            .pem();
         assert!(validator(&ca).validate(&leaf, "acme").is_err());
     }
 
@@ -480,7 +511,7 @@ mod tests {
         let ca = root();
         let key = KeyPair::generate_for(&rcgen::PKCS_ED25519).unwrap();
         let leaf = leaf_params("acme")
-            .signed_by(&key, &ca.cert, &ca.key)
+            .signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
             .unwrap()
             .pem();
         let err = validator(&ca).validate(&leaf, "acme").unwrap_err();
@@ -497,11 +528,13 @@ mod tests {
         let int_key = KeyPair::generate().unwrap();
         let mut int_p = CertificateParams::new(vec![]).unwrap();
         int_p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
-        let intermediate = int_p.signed_by(&int_key, &ca.cert, &ca.key).unwrap();
+        let intermediate = int_p
+            .signed_by(&int_key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+            .unwrap();
 
         let leaf_key = KeyPair::generate().unwrap();
         let leaf = leaf_params("acme")
-            .signed_by(&leaf_key, &intermediate, &int_key)
+            .signed_by(&leaf_key, &rcgen::Issuer::from_params(&int_p, &int_key))
             .unwrap();
 
         let pem = format!("{}{}", leaf.pem(), intermediate.pem());

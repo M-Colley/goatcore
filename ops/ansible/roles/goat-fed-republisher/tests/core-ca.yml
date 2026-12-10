@@ -1,0 +1,14 @@
+---
+# Runs tasks/core-ca.yml on localhost against files test-core-ca.sh writes. The restart
+# handler is a stand-in that records each restart, so the test can count them.
+- name: goat-fed-republisher our CA file, and when a change to it restarts the republisher
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  handlers:
+    - name: Restart goat fed republisher
+      ansible.builtin.shell: "echo restart >> {{ restart_log | quote }}"
+      changed_when: true
+  tasks:
+    - name: Place our CA file
+      ansible.builtin.include_tasks: ../tasks/core-ca.yml

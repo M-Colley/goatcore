@@ -41,6 +41,7 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 from collections import defaultdict
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -70,7 +71,11 @@ SKIP_DIRS = {".git", "node_modules", "vendor", "target", "dist", "build",
              # A frozen copy of another tree (a byte-for-byte record kept beside
              # the tree it was taken from) reads nothing here: counting it lists
              # every variable twice, and only where the copy has been unpacked.
-             "frozen"}
+             "frozen",
+             # An example site (group_vars/_examples, ops/scripts/example-site.py)
+             # is no inventory group: no play reads it, so its variables are no
+             # deployment's and this file would list a synthetic goatnet's.
+             "_examples"}
 
 PATTERNS = [
     # (compiled regex, capture group index, source label)
@@ -189,7 +194,28 @@ def split_families(names):
     return families, singles, sorted(env_prefixes)
 
 
+# Variables a person supplies, with where the value comes from: a new goatnet's
+# operator reads this file to learn what to set, and these have no other source.
+SOURCES = {
+    "OWNER_EMAIL": "the goatnet's first administrator's email address, the person who "
+                   "signs in at standup phase 11; a grown goatnet may declare it as "
+                   "deploy.owner in ops/goatbuilder/goatbuilder.yaml instead",
+    "PLATFORM_ADMIN_SSH_PUBKEYS": "the platform administrators' SSH public keys, one per "
+                                  "line: the people who SSH into the hosts. goatbuilder "
+                                  "secrets init writes yours from ~/.ssh/*.pub",
+}
+
+# Variables a standup phase reads in a form the scan does not see: phase 5's command
+# line expands a bare "$OWNER_EMAIL" (crates/goatbuilder/src/standup.rs,
+# ops/scripts/goat-standup.sh), and phase 1 refuses the run without it.
+ALSO_READ = {
+    "OWNER_EMAIL": {"crates/goatbuilder/src/standup.rs", "ops/scripts/goat-standup.sh"},
+}
+
+
 def render(found):
+    for n, files in ALSO_READ.items():
+        found.setdefault(n, {"sources": set(), "files": set()})["files"].update(files)
     names = sorted(found)
     families, singles, env_prefixes = split_families(names)
 
@@ -269,6 +295,10 @@ def render(found):
             where = sorted(meta["files"])[:2]
             mark = "  # SECRET" if SECRETISH.search(n) else ""
             a(f"# {', '.join(where)}" + (" …" if len(meta["files"]) > 2 else ""))
+            if n in SOURCES:
+                note = SOURCES[n]
+                for line in textwrap.wrap(note, 66):
+                    a("# source: " + line)
             a(f"export {n}=\"\"{mark}")
             a("")
 

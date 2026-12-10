@@ -74,6 +74,7 @@ pub(crate) const GOATNET_KEYS: &[&str] = &[
     "netbird_token_env",
     "netbird_site_prefix",
     "netbird_rosenpass",
+    "netbird_pq_mlkem",
     "ory_auth_url",
     "ory_ssh_host",
     "ory_ssh_user",

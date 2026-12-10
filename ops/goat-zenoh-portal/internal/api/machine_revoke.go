@@ -60,8 +60,11 @@ type machineRevokeResponse struct {
 	// leaf (GHSA-rr3p): live, pending_router_reload, unknown or none.
 	FabricRevocation string `json:"fabric_revocation"`
 	FabricNote       string `json:"fabric_note"`
-	QuotaRemaining   int64  `json:"quota_remaining"`
-	Note             string `json:"note"`
+	// NetbirdSubject says whether the machine is in NetBird's revocation
+	// ledger (rule X5): recorded, already_recorded or not_configured.
+	NetbirdSubject string `json:"netbird_subject"`
+	QuotaRemaining int64  `json:"quota_remaining"`
+	Note           string `json:"note"`
 }
 
 // machineRevoke retires one enrolled machine. Gate mirrors the re-mint
@@ -139,13 +142,33 @@ func (s *Server) machineRevoke(w http.ResponseWriter, r *http.Request) {
 		resp.MeshNote = fmt.Sprintf("mesh NOT cut: this portal holds no netbird mgmt credential, so it never minted this machine's key either. Delete the peer named %q and any setup key named %q by hand — until you do, the machine is retired in the registry and still on the mesh.", handle, "machine-"+handle)
 	}
 
+	// --- then NetBird's ledger (rule X5) ---------------------------------
+	// The cut above reached only the keys and peers this site lists. The
+	// ledger row reaches every site and cuts there what this site never saw
+	// (a key minted for the machine at a site cut off from this one), and
+	// makes each site refuse a new key for it.
+	if s.ledgerEnabled() {
+		n, lerr := s.nbLedger.RecordMachine(r.Context(), handle, actorOf(r))
+		if lerr != nil {
+			writeError(w, http.StatusBadGateway, "netbird_subject",
+				fmt.Sprintf("recording %q in NetBird's revocation ledger failed: %v. The registry row, slot and cert are untouched; retry, since the mesh cut and the record are both safe to repeat. Until it is recorded, a key or peer made for %q at another site while the sites were cut off survives the heal.", handle, lerr, handle))
+			return
+		}
+		resp.NetbirdSubject = "recorded"
+		if n == 0 {
+			resp.NetbirdSubject = "already_recorded"
+		}
+	} else {
+		resp.NetbirdSubject = "not_configured"
+	}
+
 	// --- then the registry ----------------------------------------------
 	// Audit before the destructive part so the row is reconstructible from the
 	// audit trail even after the vendor row is gone (the deleteOrRetireTopic
 	// discipline).
 	_ = s.reg.LogAuditEvent(r.Context(), actorOf(r), "machine-revoke", handle,
-		fmt.Sprintf(`{"anchor":%q,"custodian":%q,"node_class":%q,"mesh_cut":%t,"peers_deleted":%q,"keys_deleted":%q,"keys_already_spent":%q}`,
-			anchor, custodian, nodeClass, resp.MeshCut,
+		fmt.Sprintf(`{"anchor":%q,"custodian":%q,"node_class":%q,"mesh_cut":%t,"netbird_subject":%q,"peers_deleted":%q,"keys_deleted":%q,"keys_already_spent":%q}`,
+			anchor, custodian, nodeClass, resp.MeshCut, resp.NetbirdSubject,
 			strings.Join(resp.PeersDeleted, ","), strings.Join(resp.KeysDeleted, ","), strings.Join(resp.KeysAlreadySpent, ",")))
 
 	if derr := s.reg.DeleteVendor(r.Context(), anchor); derr != nil && !errors.Is(derr, registry.ErrNotFound) {

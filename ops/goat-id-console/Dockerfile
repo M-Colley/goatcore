@@ -6,6 +6,15 @@
 # Per ADR 0860: this is the admin tenant of the IdP plane and runs behind
 # an oauth2-proxy sidecar with --allowed-group=ADMINS (same role pattern
 # as oauth2-proxy-dashboard).
+#
+# Cryptography (ADR 1302; docs/design/validated-encryption-every-hop.md row 8):
+#   GOFIPS140=v1.0.0-c2097c7c  links the frozen, validated module snapshot that
+#                              ships with the Go toolchain (lib/fips140/):
+#                              Go Cryptographic Module v1.0.0, CMVP certificate 5247.
+#   GODEBUG=fips140=only       runs the module in approved mode and makes any
+#                              non-approved algorithm fail loudly.
+# The console logs the module state at start ("goat FIPS");
+# tests/fips-probe.sh reads it from the running image.
 
 # Base images are build arguments named for their role; the defaults are
 # the public images in ops/base-images/ (docs/design/base-images.md).
@@ -27,12 +36,15 @@ COPY web/templates/ ./web/templates/
 COPY web/static/ ./web/static/
 
 ARG VERSION=0.1.0
-ENV CGO_ENABLED=0
+ENV CGO_ENABLED=0 \
+    GOFIPS140=v1.0.0-c2097c7c
+RUN test "$(cat "$(go env GOROOT)/lib/fips140/certified.txt")" = "$GOFIPS140"
 RUN go build \
     -trimpath \
     -ldflags="-s -w -X main.version=${VERSION}" \
     -o /goat-id-console \
-    ./cmd/console
+    ./cmd/console \
+ && go version -m /goat-id-console | grep -qx "	build	GOFIPS140=$GOFIPS140"
 # store-migrate ships beside the server: the SQLite -> Postgres cutover and the
 # Postgres -> SQLite rollback run it from this image (ADR 1165 step A,
 # ops/ansible/id-console-postgres-cutover.yml), so the copy is always made by
@@ -41,7 +53,8 @@ RUN go build \
     -trimpath \
     -ldflags="-s -w" \
     -o /store-migrate \
-    ./cmd/store-migrate
+    ./cmd/store-migrate \
+ && go version -m /store-migrate | grep -qx "	build	GOFIPS140=$GOFIPS140"
 
 # Default canonical permissions YAML — the runtime image bundles a baseline
 # copy under /etc/goat-id-console/group-permissions.yml so the binary boots
@@ -56,6 +69,9 @@ FROM ${BASE_RUNTIME_STATIC}
 # reads whichever key id_admin_console_store_label names.
 LABEL org.usareur-af.goat-id-console.store="postgres"
 LABEL goat.id-console.store="postgres"
+LABEL io.goat.fips140.module="Go Cryptographic Module v1.0.0-c2097c7c" \
+      io.goat.fips140.cmvp="5247"
+ENV GODEBUG=fips140=only
 USER 65532:65532
 COPY --from=build /goat-id-console /usr/local/bin/goat-id-console
 COPY --from=build /store-migrate /usr/local/bin/store-migrate

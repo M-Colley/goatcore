@@ -101,8 +101,7 @@ impl AuditTail {
                 "audit metadata requires {}; direct S3 access is gated",
                 missing.join(", ")
             );
-            let url = Url::parse(&cfg.portal_url)
-                .context("parse audit portal URL")?;
+            let url = Url::parse(&cfg.portal_url).context("parse audit portal URL")?;
             anyhow::ensure!(
                 url.scheme() == "https" || (cfg!(test) && url.host_str() == Some("127.0.0.1")),
                 "audit portal requires HTTPS"
@@ -219,10 +218,15 @@ fn event_vendor_matches(event: &AuditEvent, vendor: &str) -> bool {
 
 fn publications_only(events: Vec<AuditEvent>) -> Result<Vec<AuditEvent>> {
     anyhow::ensure!(
-        events.iter().all(|event| matches!(event.sample_kind.as_str(), "put" | "delete")),
+        events
+            .iter()
+            .all(|event| matches!(event.sample_kind.as_str(), "put" | "delete")),
         "audit history contains unknown operation kinds; publication history is incomplete"
     );
-    Ok(events.into_iter().filter(|event| event.sample_kind == "put").collect())
+    Ok(events
+        .into_iter()
+        .filter(|event| event.sample_kind == "put")
+        .collect())
 }
 
 /// One presigned object `fetch_presigned_events` could not read.
@@ -381,9 +385,18 @@ mod tests {
 
     #[test]
     fn publication_history_excludes_deletes_and_refuses_unknown_kinds() {
-        let put = AuditEvent { sample_kind: "put".into(), ..Default::default() };
-        let delete = AuditEvent { sample_kind: "delete".into(), ..Default::default() };
-        assert_eq!(publications_only(vec![put.clone(), delete]).unwrap(), vec![put.clone()]);
+        let put = AuditEvent {
+            sample_kind: "put".into(),
+            ..Default::default()
+        };
+        let delete = AuditEvent {
+            sample_kind: "delete".into(),
+            ..Default::default()
+        };
+        assert_eq!(
+            publications_only(vec![put.clone(), delete]).unwrap(),
+            vec![put.clone()]
+        );
         assert!(publications_only(vec![put, AuditEvent::default()]).is_err());
         assert!(publications_only(vec![AuditEvent::default()]).is_err());
         assert!(publications_only(vec![]).unwrap().is_empty());
@@ -392,7 +405,11 @@ mod tests {
     #[test]
     fn vendor_filter_keeps_slot_pool_keys() {
         let anchor = "0123456789abcdef0123456789abcdef";
-        let event = AuditEvent { vendor: anchor.into(), key_expr: format!("{anchor}/vendor/topic"), ..Default::default() };
+        let event = AuditEvent {
+            vendor: anchor.into(),
+            key_expr: format!("{anchor}/vendor/topic"),
+            ..Default::default()
+        };
         assert!(event_vendor_matches(&event, "vendor"));
         assert!(event_vendor_matches(&event, anchor));
         assert!(!event_vendor_matches(&event, "foreign"));

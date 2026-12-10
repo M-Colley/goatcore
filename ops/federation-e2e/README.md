@@ -55,8 +55,15 @@ agreement. `--keep` leaves the hosts as the last scenario left them.
   `28000` and up for meadow. `FED_LIVE_PORT_BASE_PASTURE` and `FED_LIVE_PORT_BASE_MEADOW`
   move them, for example to `38` and `48`.
 - **Docker.** `prereqs` keeps a Docker and compose plugin that the host already runs (Docker's own
-  packages, as the host baseline's `docker-engine` role installs them), and installs Ubuntu's
-  `docker.io`, which conflicts with them, only on a host with none.
+  packages, as the host baseline's `docker-engine` role installs them). On a host with none it
+  installs those packages as the role does: the role's list, from Docker's repository, under the
+  key digest the role pins. An Ubuntu `docker.io` left by an earlier run is removed first: it
+  conflicts with Docker's packages, which the baseline installs when the host later joins a
+  goatnet.
+- **Reset.** `reset`, at the start of each scenario and at the end of a run without `--keep`,
+  takes off what a run put on the host: the bundle sockets and proxies under any partner's name
+  (`goat-peering-bundle-*`), the core address unit and its interface `fed-core0`, the zenoh,
+  SPIRE, probe and republisher containers, the WireGuard link and the peering's nftables tables.
 
 ### One host per sovereign departs from the runbook
 

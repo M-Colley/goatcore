@@ -171,7 +171,7 @@ func TestPruneExpiredBundles_sweepsReclaimedSlotOrphan(t *testing.T) {
 	if err := reg.MarkBundle(ctx, slot.SlotID, "t1", p); err != nil {
 		t.Fatal(err)
 	}
-	if err := reg.StampSlotCert(ctx, slot.SlotID, "t1", p); err != nil {
+	if err := reg.StampSlotCert(ctx, slot.SlotID, p); err != nil {
 		t.Fatal(err)
 	}
 	if err := reg.DeleteVendor(ctx, slot.SlotID); err != nil {

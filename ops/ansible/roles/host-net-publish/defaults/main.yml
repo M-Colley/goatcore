@@ -55,7 +55,8 @@ host_net_iperf3_port: 5201
 
 # This host's report name — MUST appear in the ingest's host_net_allowed_names.
 host_net_name: "{{ inventory_hostname }}"
-host_net_goatnet: ""   # REQUIRED, the goatnet name
+# REQUIRED, the goatnet name; by default the goatnet's goatnet_name (group_vars).
+host_net_goatnet: "{{ goatnet_name | default('') }}"
 
 # Comma-separated ingest bases. The CLOUD ingest first (reachable when the
 # site/mesh is down — the point); a local ingest optionally after.

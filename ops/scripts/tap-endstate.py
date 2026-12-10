@@ -204,6 +204,7 @@ def packet_sockets():
         try:
             index[int(text(p))] = os.path.basename(os.path.dirname(p))
         except (OSError, ValueError):
+            # An interface that went away, or whose index does not parse, is left out of the map.
             pass
     owners = {}
     for fd in glob.glob("/proc/[0-9]*/fd/*"):
@@ -212,6 +213,7 @@ def packet_sockets():
             if m:
                 owners[m.group(1)] = text("/proc/%s/comm" % fd.split("/")[2])
         except OSError:
+            # A descriptor that closed, or that this user may not read, names no owner.
             pass
     out = set()
     for r in rows:

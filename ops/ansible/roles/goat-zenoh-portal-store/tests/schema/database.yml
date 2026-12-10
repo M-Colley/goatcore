@@ -1,0 +1,26 @@
+---
+# Runs tasks/registry-database.yml on localhost: the registry database and its
+# owner, by portal_store_install_sql; with it off, then the hub record, as
+# tasks/postgres-db.yml does. The stand-in docker in bin/ sends its
+# psql to the test's Postgres container and drops the env file (run.sh).
+- name: goat-zenoh-portal-store | registry database
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    portal_pg_env: {path: /nonexistent/postgres.env}
+    portal_db_container: postgres-a
+    portal_db_name: portal_registry
+    portal_db_user: portal
+    portal_db_owner: portal_registry_owner
+    goatnet_hub_site: site_a
+    goatnet_site: site_a
+    portal_hub_installer_sql: "{{ playbook_dir }}/../../../../../goat-zenoh-portal/installer/hub.sql"
+    # The role's own default, unless the run names it.
+    portal_store_install_sql: "{{ (lookup('ansible.builtin.file', playbook_dir ~ '/../../defaults/main.yml') | from_yaml).portal_store_install_sql }}"
+  tasks:
+    - name: The registry database
+      ansible.builtin.include_tasks: ../../tasks/registry-database.yml
+    - name: The hub record
+      ansible.builtin.include_tasks: ../../tasks/hub-record.yml
+      when: not (portal_store_install_sql | bool)

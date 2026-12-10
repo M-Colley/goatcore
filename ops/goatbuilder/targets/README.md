@@ -33,17 +33,21 @@ marker is a checkout, so it is not a control against someone who edits the tree.
 | `site` | the group_vars key that declares the machine (`declared_by`), the key that says why a site has none (`absent_reason`), and where `standup` builds it: `phase-14`, or `obs-legs` (obs alone) |
 | `converges_as` | the type runs another type's phases, in the same group |
 | `encryption` | the minimum encryption scope a machine of the type requires (`root`). Each family the type accepts must have a model that delivers it (GB-425, below). `doctor --target` names it from the checkout as UNKNOWN; `--live` reads the root of each network tap and each small computer instead |
-| `declares` | what a machine of the type declares in its host_vars besides its family: `tap` or `sensors` (below) |
+| `declares` | what a machine of the type declares in its host_vars besides its family: `tap`, `sensors` or `decode-and-send` (below) |
 | `inputs` | values of the site's configuration a machine of the type needs before it is changed: each `var` (an Ansible variable), the values in `refuse` that are a role's placeholder, and `why`, what to set. Each is read where Ansible reads it for the machine, as `platform_family` is (below); a templated value is taken as set. One unset or refused is refused before any phase (GB-414): by `join-node`, a dry run too, and by a `standup` run that reaches phase 14. `join-node` prints each as a `declared` row, and `doctor --target` as an `input` row. `kind: list` takes a YAML list in host_vars or group_vars: an empty one is the role's default and refused, and so is a value that is not a list; the row counts its entries. network-jump needs `herd_connector_image`; obs needs `obs_scrape_targets` (a list), which `standup`'s obs leg does not ask for before its run, since on an internet site the core's mesh addresses it names exist only from phase 10 |
-| `mesh_groups` | the NetBird groups a machine of the type joins, as suffixes of the taxonomy prefix of the account it enrols into (`<PREFIX>-<SUFFIX>`, `ops/ansible/netbird_acl_taxonomy.yml`). `join-node` phase 10 mints the node's setup key with exactly these, read by name from the NetBird database, and refuses before any key exists unless each is there once. Without it a type takes the founder peer's groups (the site's INFRA group) only when it is `core` or `phone`; any other is refused (GB-430). Only a node-class tier whose reach its own ADR bounds may be declared, and only by the type that ADR names: today `BREAKGLASS`, by the breakglass type alone (ADR 1114 §2), or the substrate tier for the one type a decision puts there, `INFRA` for obs alone (ADR 1275), or the gear class a decision names for one type, `FUSION` for goat-processors alone (ADR 1275 2d), or a class a decision makes for one type, `SIMPLE-BOUNDARY` for simple-boundary alone, `TAP` for network-tap alone and `VENDOR-GATEWAY` for vendor-gateway alone (ADR 1275 2a, 2b and 2f, none delegable), or `FIRST-BITE` for first-bite alone (ADR 1284, not delegable), or `PEERING-EDGE` for federation-boundary alone (ADR 1219), which the membership declaration places and no key carries: phase 10 enrols such a machine with no group and waits until it is placed in exactly the declared groups (GB-456; ADR 1275 Decision 4); no other type may declare any of them, an overlay's included, and only where the site's taxonomy has the group and a rule of its rule intents declares PLATFORM-ADMIN reaching it, one way (ADR 1114 §2: `action: accept`, `protocol: all` or `tcp` with port 22, `bidirectional: false`; a drop rule, a mention as a source only, a rule whose ports leave out 22, a bidirectional rule and a qualified name such as `HOST:BREAKGLASS` do not count); a core or phone type declares none; otherwise the run is refused at its first phase (GB-431). `NETWORK-JUMP`, by the network-jump type alone ([ADR 1280](../../../docs/adr/1280-a-network-jump-machine-joins-network-jump-alone-and-nothing-reaches-it.md)), is held to the opposite check: the site's taxonomy has the group and no rule of its rule intents lets a peer reach it (ADR 1131 §2: reachable by nothing; a rule naming it as a destination, whatever its action, protocol or ports, or as a source of a rule that is bidirectional or leaves `bidirectional` out, refuses the run, GB-431), and its type is `reach: declared`, so join-node finishes it off the mesh |
+| `mesh_groups` | the NetBird groups a machine of the type joins, as suffixes of the taxonomy prefix of the account it enrols into (`<PREFIX>-<SUFFIX>`, `ops/ansible/netbird_acl_taxonomy.yml`). `join-node` phase 10 mints the node's setup key with exactly these, read by name from the NetBird database, and refuses before any key exists unless each is there once. Without it a type takes the founder peer's groups (the site's INFRA group) only when it is `core` or `phone`; any other is refused (GB-430). Only a node-class tier whose reach its own ADR bounds may be declared, and only by the type that ADR names: today `BREAKGLASS`, by the breakglass type alone (ADR 1114 §2), or the substrate tier for the one type a decision puts there, `INFRA` for obs alone (ADR 1275), or the gear class a decision names for one type, `FUSION` for goat-processors alone (ADR 1275 2d), or a class a decision makes for one type, `SIMPLE-BOUNDARY` for simple-boundary alone, `TAP` for network-tap and goatrope alone and `VENDOR-GATEWAY` for vendor-gateway alone (ADR 1275 2a, 2b and 2f, none delegable), or `FIRST-BITE` for first-bite alone (ADR 1284, not delegable), or `SCAPEGOAT` for scapegoat alone (ADR 1300, not delegable), or `PEERING-EDGE` for federation-boundary alone (ADR 1219), which the membership declaration places and no key carries: phase 10 enrols such a machine with no group and waits until it is placed in exactly the declared groups (GB-456; ADR 1275 Decision 4); no other type may declare any of them, an overlay's included, and only where the site's taxonomy has the group and a rule of its rule intents declares PLATFORM-ADMIN reaching it, one way (ADR 1114 §2: `action: accept`, `protocol: all` or `tcp` with port 22, `bidirectional: false`; a drop rule, a mention as a source only, a rule whose ports leave out 22, a bidirectional rule and a qualified name such as `HOST:BREAKGLASS` do not count); a core or phone type declares none; otherwise the run is refused at its first phase (GB-431). `NETWORK-JUMP`, by the network-jump type alone ([ADR 1280](../../../docs/adr/1280-a-network-jump-machine-joins-network-jump-alone-and-nothing-reaches-it.md)), is held to the opposite check: the site's taxonomy has the group and no rule of its rule intents lets a peer reach it (ADR 1131 §2: reachable by nothing; a rule naming it as a destination, whatever its action, protocol or ports, or as a source of a rule that is bidirectional or leaves `bidirectional` out, refuses the run, GB-431), and its type is `reach: declared`, so join-node finishes it off the mesh |
 | `services` | the components of `ops/pins/fleet-pins.yaml` a machine of the type runs. After the phases, `join-node` phase 13 deploys each to the one machine (`deploy --group <group> --node <machine>`), and `doctor --target --live` reads each back. One with no component, group, pin or play is refused before any phase (GB-384); one the pins declare `absent` for the group is skipped. For a type `standup` builds in phase 14, phase 14 deploys each to the type's machines at the site after its plays (`deploy --group <group>`), and refuses one it cannot have before any phase. One whose rollout needs an acknowledgement (ADR 1211) takes the verb's `--ack <name>`; a run without it is refused before any phase (GB-421). Not for a type built in `obs-legs` |
 | `may_run` | components of `ops/pins/fleet-pins.yaml` a machine of the type may also run, put on it by `goatbuilder deploy --component <c> --group <group>` and never by `join-node` (a tap that runs first-bite, design section 3.8). The type's group carries their pins beside its own components' |
+| `carries` | components of `ops/pins/fleet-pins.yaml` whose pins the type's own phases read, because a builtin or a play installs them (network-jump's SPIRE agent reads `spire_server_image` and `spire_agent_image`; its play installs herd-connector). The type's group carries their pins beside its other components', and neither `join-node` nor `goatbuilder deploy` puts them on a machine as components |
 | `checks` | what `doctor --target --live` reads on each machine of the type and holds to its rule: `automatic-updates`, the machine installs security updates by itself (the `unattended-upgrades` package installed and its service enabled, the `apt-daily` and `apt-daily-upgrade` timers on, and `APT::Periodic` asking for both); `billie`, every kid a declared sensor names running (`billie-kid-<kid>.service` active), a running kid no sensor names reported as a warning, and the platform's own `billie verify` passing; `first-bite`, first-bite is installed and capturing as its machine declares (its release in place under `/opt/goat/releases/first-bite/current`, `/etc/first-bite/first-bite.env` capturing on the declared `first_bite_interface`, which is on the machine, and decoding with the installed dictionary when `first_bite_dictionary` is set, and the `first-bite` service active and running); `simple-boundary`, the sender and the boundary monitor running, the receiver file root's alone, the monitor on the mesh address only, and the declared encryption stage's tunnel up (a WireGuard handshake in the last 180 s at stage 1, an installed IPsec child SA at stage 2); `vendor-bridges`, for each bridge the machine's `vendor_bridges` names, an installed version under `/opt/vendor-bridges` that is the version of its release in place, its configuration files `root:vendor-bridges` mode 640, and its service enabled and running as `vendor-bridges` (a machine whose `vendor_bridges` names none fails, GB-469). A fact that cannot be read is UNKNOWN, never a pass. Without `--live` the row says it is not checked |
 | `source` | the repository its plays `from: source` are in: `repository` (a git URL with no credential in it), and either `commit` (40 hexadecimal characters) or `tag` with `signer` (the SSH public key that signs the tag). A run of `join-node` or `standup` fetches it before its first phase, below |
 | `phases` | what `join-node` phase 13 runs, in order |
 
 A phase entry is one of four kinds. `when: founder` or `when: joiner` limits
-it to that kind of site.
+it to that kind of site. `when: standby`, allowed only in a type of the core
+group, marks an entry run only for a joining site's second core (its
+`router_role: B` host beside the site's one A host), in place of every other
+entry.
 
 - **Plays:** `label`, and `plays:`, each with `play`, `args`, and `from` when the
   play is not in this repository (`overlay`, `source`, or `owner/repository`).
@@ -139,7 +143,7 @@ reachable Ubuntu host:
 | `name`, `arch` | the model's name, and `amd64`, `arm64` or `unknown` |
 | `firmware`, `boot_media` | one line each: the firmware settings or boot chain, and what the OS is installed from and onto |
 | `os` | `image`, one line; `ubuntu`, each release and its state on the model (`measured`, `built`, `designed`, `not built`, `not supported`, `unknown`). `24.04` and `26.04` are always stated |
-| `encryption` | `scope`, what the preparation encrypts: `root`, `data` (a data volume, not the root), `none` or `unknown`; `unlock` and `recovery`, how the disk opens at boot and when that fails (`tpm2`, `tang`, `yubikey-hmac`, `usb-key`, `console-passphrase`, `ssh-passphrase`, `cloud-kms`, `phone-unlock`, `unknown`) |
+| `encryption` | `scope`, what the preparation encrypts: `root`, `data` (a data volume, not the root), `none` or `unknown`; `unlock` and `recovery`, how the disk opens at boot and when that fails (`tpm2`, `tang`, `yubikey-hmac`, `fido2`, `usb-key`, `console-passphrase`, `ssh-passphrase`, `cloud-kms`, `phone-unlock`, `unknown`) |
 | `extras` | what the model needs beyond the image, one line each: a kernel module, a library, a configuration |
 | `builder` | the golden-path builder, a path in this repository, or `none: ` and the reason |
 | `directions` | written directions, a path in this repository, where there are any |
@@ -192,6 +196,46 @@ A pin that is not a release pin, or a `goatrope` that is not a release
 component, is refused before any phase (GB-381), never skipped. No site declares a tap, so `standup`
 builds none.
 
+## A goatrope machine
+
+`goatrope.yaml` is a network tap that also runs goatrope's decode-and-send
+role. It declares its `tap:` as a network tap does (GB-380), the input
+`goatrope_record`, the recording goatrope's play is written from (GB-414 when
+unset or empty), and its decode-and-send in `goatrope_extra_toml` (below,
+GB-605); a machine that only records the link is a `network-tap`. Phase 13 is the network tap's:
+`network-tap-machine.yml`, then the release component `goatrope` where the
+pins have one for the type's group, else a declared skip. A goatnet that opts
+in to goatrope carries its pin on this type's group too. The type declares no
+NetBird group, so `join-node` refuses its enrolment (GB-430). goatrope's relay
+role is not part of the type.
+
+### Its decode-and-send
+
+A machine of a type that `declares: [decode-and-send]` (`goatrope.yaml`) is a
+tap that also sends or decodes what it records. Beside its `tap:`, its host_vars
+hold the rest of goatrope's declaration as TOML: one or more `[[send]]` or
+`[[decode]]` tables (goatrope's `examples/send.toml`). goatrope's play writes
+`schema`, `[tap]` and `[tap.record]` from `tap:` and `goatrope_record:` and
+appends this text after them, unread.
+
+```yaml
+goatrope_extra_toml: |
+  [[send]]
+  name = "feed-a"
+  port = "eth1"
+  match = { protocol = "udp", dst_port = 5000 }
+  to = ["udp://192.0.2.20:5000"]
+```
+
+`join-node` and `doctor --target` print the machine's roles
+(`decode-and-send: send feed-a on eth1 to 1 destination`) and refuse, before any
+phase (GB-605): no `goatrope_extra_toml`, or one with no `[[send]]` or
+`[[decode]]` (a machine that only records is a network-tap); `[relay]`, which is
+not built in goatbuilder; `schema`, `[tap]` or a key before the first table,
+which would land in `[tap.record]`; a table goatrope's declaration does not
+have; TOML that does not parse, or a templated value. goatrope checks each
+entry's own keys when it starts. As with `tap`, one host_vars file sets it.
+
 ## An octo-pod
 
 `octo-pod.yaml` names the release component `octo-pod`, as the tap names
@@ -215,6 +259,15 @@ no octo-pod row; a deployment with pods declares it in its own:
 ```
 
 The package's name carries its version, so a new pin moves `files` with it.
+
+## A scapegoat
+
+`scapegoat.yaml` names the release component `scapegoat`, as the tap names
+goatrope. Where the pins have no pin of it for the machine's group, phase 13
+is a declared skip that says which pin is missing, and the machine speaks to
+no sensor. A machine of it joins `SCAPEGOAT` alone (ADR 1300), so a site
+whose taxonomy or rule intents lack that class refuses the run at its first
+phase (GB-431).
 
 ## A first-bite
 
@@ -249,7 +302,7 @@ instead of signing its checksums file, so its row says `bundle: attestation`:
       signer: https://github.com/USAREUR-AF/first-bite/.github/workflows/release.yml
 ```
 
-The public pins have no first-bite row; a deployment with a decoder declares it.
+The public pins carry this row at `v1.1.0`, opt-in: a goatnet runs it only when its row lists `first-bite` under `opt_in:`.
 
 ## A Billie node
 

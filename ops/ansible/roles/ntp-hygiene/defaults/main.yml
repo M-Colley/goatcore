@@ -32,13 +32,24 @@ chrony_max_offset_ms: 500       # alerting threshold (>500ms for 2m -> warn)
 chrony_max_drift_ppm: 50        # alerting threshold (>50 ppm for 10m -> warn)
 chrony_preflight_offset_ms: 200 # preflight gate — stricter than alerting
 chrony_preflight_min_sources: 1 # must have >=1 selected source before we proceed
+# tasks/settle.yml: how long to wait for chrony to select a source (30 x 2 s).
+chrony_settle_retries: 30
+chrony_settle_delay: 2
 chrony_smoketest_offset_s: 0.1  # post-deploy smoke-test ceiling
+# The smoke test reads the exporter until it reports the offset: up to this
+# many scrapes, this many seconds apart (the exporter omits the offset line
+# from some scrapes).
+chrony_smoketest_scrape_attempts: 10
+chrony_smoketest_scrape_delay_s: 3
 
 # -- chrony_exporter ---------------------------------------------------------
 # Upstream: github.com/SuperQ/chrony_exporter — pinned binary install.
-# Bumping the version: update both fields; the role re-downloads
-# idempotently on checksum mismatch.
+# Bumping the version: update the version and the digest of each architecture's
+# tarball (the release's sha256sums.txt); the download fails on any other bytes.
 chrony_exporter_version: "0.13.3"
+chrony_exporter_sha256:
+  amd64: "cbb0d93b718bd62f4b13726771df94ed80c3f8a67a5813d3fbaefbcae514b33b"
+  arm64: "82941ba87e6477415ba5df336d4f88d943fe78f1a12c8d4af3eac157d543a741"
 # Bind all interfaces so the Prometheus container (in the docker
 # bridge network, connecting via host-gateway → 172.17.0.1) can reach
 # us. EC2 SG / host firewall blocks external 9123. The old 127.0.0.1
@@ -64,6 +75,10 @@ chrony_exporter_collectors:
   - sourcestats
   - serverstats
 chrony_exporter_install_dir: "/usr/local/bin"
+# Where the release tarball is downloaded. Outside /tmp: a site bundle places it
+# here before the role runs, and a reboot or a tmpfs /tmp would empty it first
+# (docs/design/site-bundle.md).
+chrony_exporter_download_dir: "/var/cache/ntp-hygiene"
 # Run the exporter AS the chrony daemon's own user so chronyd's RPC
 # authorization (which checks effective UID, not just group
 # membership) accepts it unconditionally. Ubuntu/Debian chrony

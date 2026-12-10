@@ -10,7 +10,6 @@ template in them. A task that removes packages (`state: absent`) installs nothin
 and is not read. The one install a static list cannot name is listed below with
 its reason."""
 import glob
-import os
 import re
 import unittest
 from pathlib import Path

@@ -1,0 +1,13 @@
+code: GB-501
+tool: goatbuilder
+title: a secret the join-node run looks up is not set
+what: 'join-node phase 0 reads the secrets the run''s plays look up before any phase changes anything: the site''s own and every existing peer site''s <SITE>_REPLICATOR_PASS (the peer''s half of the Spock wiring runs on the peer, with the peer''s password), the variable the site''s cloudflare_api_token reads, and the node''s LUKS passphrase variable when the site encrypts. One of them is empty in this environment, or holds a reference (op://, bw://) that was never resolved. Nothing was changed on any host.'
+causes:
+- the reference is missing from the checkout's .envrc.local.d/*.refs (a peer site's replicator password is the one most often missed)
+- goatbuilder was run outside ops/scripts/with-secrets, so references stayed unresolved
+fixes:
+- 'add the reference to .envrc.local.d/<name>.refs, then: ops/scripts/with-secrets goatbuilder join-node <env> --site <site> --node <node> --class <class> --address <address>'
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+- 'GB-501: '

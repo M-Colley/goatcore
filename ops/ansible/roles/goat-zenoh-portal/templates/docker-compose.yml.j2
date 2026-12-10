@@ -138,6 +138,12 @@ services:
       - "{{ portal_audit_s3_ca_bundle }}:/storage-ca/ca.crt:ro"
 {% endif %}
       - "{{ portal_data_dir }}:{{ portal_data_dir }}"
+{% if portal_db_tls | default(false) | bool %}
+      # The portal's SVID, written by goat-zenoh-portal-spiffe-helper below: its
+      # database connections present the certificate and verify postgres-a
+      # against the bundle (portal_db_tls, goat-zenoh-portal-store).
+      - "{{ portal_svid_dir }}:/svid:ro"
+{% endif %}
 {% if _portal_carriage_configured | default(false) | bool %}
       # ADR 1251 carriage signer: read-only over the data-dir mount.
       - "{{ portal_carriage_dir }}:{{ portal_carriage_dir }}:ro"
@@ -263,6 +269,43 @@ services:
 {% endif %}
 {% endif %}
 
+{% if portal_db_tls | default(false) | bool %}
+  # Fetches and rotates the portal's X509-SVID from the SPIRE agent's Workload
+  # API and writes certificate, key and bundle into portal_svid_dir, which the
+  # portal reads as /svid. The SPIRE registration entry's selector matches this
+  # service's compose label
+  # (docker:label:com.docker.compose.service:goat-zenoh-portal-spiffe-helper).
+  # Runs as the portal's user so the 0600 key it writes is readable by the
+  # portal. It talks only to the agent's Unix socket, so it has no network.
+  goat-zenoh-portal-spiffe-helper:
+    container_name: goat-zenoh-portal-spiffe-helper
+    image: "{{ portal_spiffe_helper_image | default(fabric_health_spiffe_helper_image) }}"
+    restart: unless-stopped
+    user: "{{ portal_spire_uid }}:{{ portal_spire_uid }}"
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    network_mode: none
+    deploy:
+      resources:
+        limits:
+          cpus: "{{ portal_spiffe_helper_cpus_limit }}"
+          memory: "{{ portal_spiffe_helper_memory_limit }}"
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    volumes:
+      - "{{ portal_spire_socket_dir }}:/run/spire/sockets:ro"
+      - "{{ portal_data_dir }}/goat-zenoh-portal-spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro"
+      - "{{ portal_svid_dir }}:/svid"
+    labels:
+      - "traefik.enable=false"
+    logging:
+      driver: json-file
+      options:
+        max-size: "1m"
+        max-file: "2"
+
+{% endif %}
 {% if portal_problem_pages_enabled | default(false) %}
   # The constant problem pages Traefik substitutes for its plain-text 429
   # (traefik-portal.yml.j2). Same image, a different process: no registry, no

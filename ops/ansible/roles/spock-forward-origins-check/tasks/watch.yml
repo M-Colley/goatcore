@@ -6,12 +6,9 @@
 # (ops/compose/mgmt-host/monitoring/rules/spock-forward-origins.yml) reads it.
 
 - name: "spock-forward-origins | ensure node-exporter's textfile directory exists"
-  ansible.builtin.file:
-    path: "{{ spock_forward_origins_metrics_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+  ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ spock_forward_origins_metrics_dir }}"
 
 - name: "spock-forward-origins | install the script"
   ansible.builtin.copy:

@@ -26,6 +26,15 @@ The blessed, first-class peering is **our routers federating with our routers** 
 
 **This tier works only if all schemas live in Zenoh.** See the prerequisite below — today they do not, for real vendors.
 
+**Who declares a joining site's link.** Both sites declare it, in their own group_vars (`<site>_hosts/zenoh.yml`). Each lists the other router's mesh address in `goat_zenoh_connect_endpoints`, by reference to the `mesh_ip_a` that phase 8 records: `tls/{{ hostvars['<other host>'].mesh_ip_a }}:7447`. The link rides the mesh ([ADR 0844](../adr/0844-zenoh-deployment-topology-and-acl-v1.md)). The founder needs its own list for the `router-peer` subject: without it, its router denies the joining site's dial. Once `join-node` has recorded the joining site's mesh address, the founder's router is redeployed (`zenoh-deploy.yml -e target=<founder>_hosts`) to take the new entry. [Tutorial 2](../tutorials/02-first-federated-node.md), "Before the real run" step 1, has the operator write both.
+
+| Part | Status |
+|---|---|
+| `join-node` phase 0 refuses a joining site that declares no `goat_zenoh_connect_endpoints`, naming both routers' mesh addresses by reference (GB-602) | built: `ops/scripts/join-readiness.py`, tested in `ops/scripts/test_join_readiness.py` |
+| Phase 0 refuses a dialled site that declares no list of its own (GB-508), with the dial written as an address or as a reference to the other host's `mesh_ip_a` | built: the same files |
+| The VM harness declares both entries as the tutorial does, and redeploys the founder's router after the joining site's phase 12 | built: `ops/e2e/vm/founder.sh` |
+| `join-node` derives both entries from the founder's and the joining site's addresses, with no operator step | designed, not built |
+
 ### Tier 2 — everything else: quarantine, do not discard
 
 A peering from any entity that is **not** part of our trust domain (a partner router, a vendor's own aggregator relaying third parties, anything we did not onboard end-to-end) is **accepted but quarantined**, never admitted to a first-class namespace and never silently dropped. Discarding it loses signal we may want; admitting it raw is the bug above. Quarantine makes the provenance explicit and the data isolated, retained, and inspectable on our terms.

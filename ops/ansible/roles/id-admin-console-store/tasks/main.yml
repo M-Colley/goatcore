@@ -8,15 +8,38 @@
 #    recreate. A routine console deploy without it skips this step; the cutover
 #    playbook always runs it.
 # 3. On that new host, the marker that says its rows are in Postgres.
+#
+# With admin_stores_shared_database (ADR 1296), before step 2 the two old
+# databases must hold nothing their schemas in admin_stores_database lack
+# (GB-593) and that database is made ready; after it, on every deploy, the two
+# schemas are the login's and the login may connect. Step 2 then makes no old
+# database.
 
 - name: id-admin-console-store | gate
   ansible.builtin.include_tasks: gate.yml
+
+- name: id-admin-console-store | the admin stores' shared database (ADR 1296)
+  ansible.builtin.include_tasks: ../../../tasks/admin-stores-shared-database.yml
+  vars:
+    asd_container: "{{ id_admin_console_db_container }}"
+    asd_stores:
+      - {database: "{{ id_admin_console_onboard_db_name }}", schema: "{{ id_admin_console_onboard_db_schema }}"}
+      - {database: "{{ id_admin_console_org_db_name }}", schema: "{{ id_admin_console_org_db_schema }}"}
+  when:
+    - id_admin_console_store == 'postgres'
+    - admin_stores_shared_database | default(false) | bool
 
 - name: id-admin-console-store | provision the Postgres databases
   ansible.builtin.include_tasks: postgres-db.yml
   when:
     - id_admin_console_store == 'postgres'
     - (idac_host_store == '') or (postgres_superuser_password | default('') | length > 0)
+
+- name: id-admin-console-store | the console's schemas in the shared database
+  ansible.builtin.include_tasks: shared-schemas.yml
+  when:
+    - id_admin_console_store == 'postgres'
+    - admin_stores_shared_database | default(false) | bool
 
 - name: id-admin-console-store | record that this new host's console store is Postgres
   ansible.builtin.copy:

@@ -1,0 +1,12 @@
+goatnets: {}
+components:
+  core:
+    image: example.org/core@sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+ÿgoatnets:
+  lite1:
+    members: [lite1_hosts]
+components:
+  core:
+    deviations:
+      lite1_hosts:
+        image: example.org/core@sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc

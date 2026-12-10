@@ -1,0 +1,14 @@
+code: GB-669
+tool: goatbuilder
+title: the NetBird management is too old to hold an ML-KEM floor
+what: netbird-pq-mlkem-floor.yml read the management account and its settings carry no `pq_mlkem_mode`, so the management predates NetBird v0.85.0 and cannot set the floor its goatnet's `pq_mlkem_enabled` or `pq_mlkem_strict` asks for. Nothing was written.
+causes:
+- the goatnet's management still runs a NetBird release older than v0.85.0
+- the play reached a different management than the goatnet's (`public_mgmt_fqdn`)
+fixes:
+- upgrade the management to v0.85.0 or later (ADR 1303 step 3), then run the play again
+- check `public_mgmt_fqdn` in the site's group_vars
+read: docs/design/netbird-upgrade-and-mlkem.md
+exit: 2
+matches:
+- "GB-669: "

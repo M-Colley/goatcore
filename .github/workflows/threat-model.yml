@@ -1,0 +1,34 @@
+name: threat-model
+
+# ADR 1312: docs/security/threat-model.md has a row for every component pinned
+# in ops/pins/fleet-pins.yaml and every hop group in
+# docs/design/validated-encryption-every-hop.md section 8.2, and each threat
+# cites a control and a test that exist. ops/ci/check-threat-model.py refuses
+# a missing row, a stale one, and a citation whose file has moved.
+#
+# No path filter: a cited control or test can move in any path, and the check
+# must go red in the pull request that moves it (ADR 1312 D4, D6). It reads
+# three files and takes under a second.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: every pinned component and hop group has a threat-model row, and every threat cites its control and test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: the check's own tests, then the check
+        run: |
+          python3 ops/ci/check-threat-model.py --self-test
+          python3 ops/ci/check-threat-model.py

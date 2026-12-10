@@ -1,0 +1,13 @@
+code: GB-603
+tool: goatbuilder
+title: the node's platform-admin guard has no copy marker, so a copy from the hub would strip every platform admin
+what: "`goatbuilder join-node ... --reseed` (`spock-reseed.py reseed`) copies a node's tables again from its founder, which is the goatnet's hub. In this database the node runs the platform-admin guard (the goat_platform_admin_ceiling trigger) but has no public.goat_reseed_copy, the table where a rebuild names its copy so the guard lets the hub's platform admins through. The guard would read the copy as coming from no known site and remove PLATFORM-ADMIN from every identity it carries, logging each in goat_ceiling_refused. The step stopped before it paused, marked or truncated anything in this database; the refusal says what an earlier run had already changed."
+causes:
+- "the hub-authority SQL installed at the node predates the copy marker: the ory-narrow-repset role has not run there since the marker was added"
+fixes:
+- "run the ory-narrow-repset role against the node's site, which installs the current hub-authority SQL and creates public.goat_reseed_copy, then run the reseed step again"
+- "a copy that already ran without the marker removed the hub's platform admins at the node: after the install, repair those rows from the hub (compare goat_ceiling_refused at the node); a copy again without the marker would remove them again"
+read: docs/design/island-mode-multi-writer.md
+exit: 1
+matches:
+- 'GB-603: '

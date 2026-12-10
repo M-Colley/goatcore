@@ -3,6 +3,8 @@
 #   - goatbuilder/       build, release, deploy, standup
 #   - goat-federation/   federation package v1: the library behind the federation verbs
 #   - goat-errors/       the error catalog every message is interpreted from
+#   - goat-pull/         the pull converger's contract, shared with its on-host agent
+#   - goat-pull-agent/   the pull converger's on-host agent
 #   - goat-selfupdate/   release self-update
 #   - goat-fun/          the easter eggs
 #   - panoscope-core/    portal client + audit-tail reader, shared with the
@@ -20,6 +22,8 @@ members = [
     "goat-federation",
     "goatbuilder",
     "goat-errors",
+    "goat-pull",
+    "goat-pull-agent",
     "goat-fun",
     "goat-selfupdate",
 ]

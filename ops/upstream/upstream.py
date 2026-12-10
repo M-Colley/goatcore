@@ -11,7 +11,9 @@ on top of upstream. Every subcommand reads only the manifest:
   upstream.py list                         dependencies, versions, patch counts
   upstream.py check [NAME ...]             every place agrees with the manifest
   upstream.py bump NAME VERSION [--set fact=value ...] [--dry-run]
-                                           rewrite every place to VERSION
+                    [--fast-path ADVISORY] [--published YYYY-MM-DD]
+                                           rewrite every place to VERSION, once
+                                           the release is MIN_AGE_DAYS old
   upstream.py patches NAME --src DIR       which carried patches still apply to
                                            an upstream checkout, which are in it
   upstream.py watch [NAME ...] [--json]    newer upstream releases, keyword hits
@@ -39,17 +41,37 @@ Rule kinds (key `kind`):
   gomod   every go.mod: `MODULE vX` must be vVERSION (`replace` lines included).
   forbid  every file matching `glob`: `pattern` must not occur (a retired
           image, a tag without a digest).
+  vendored  one patched copy of the published crate `crate`, at `copy`: its
+          [package] version equals the fact named by `fact` (a new version is
+          a new copy, so bump never edits it); every [patch.crates-io] entry
+          for the crate points at it, and no second vendor/<crate> exists;
+          every Cargo.lock matching `include` carries the crate at that version
+          from the copy (a path package has no `source` line).
 
-Repo-wide kinds (cargo, pip, npm, gomod, regex, forbid) take `exclude` and
+Repo-wide kinds (cargo, pip, npm, gomod, regex, forbid, vendored) take `exclude` and
 `include` path globs to scope them.
 
 A line carrying `upstream-pin: allow` (or the older `zenoh-pin-lint: allow`)
 is skipped by every rule.
+
+Minimum age (ADR 1324 decision 6). `bump` refuses a release published upstream
+less than MIN_AGE_DAYS (7) days ago. It reads the publish date from the
+upstream GitHub release of the version (tag `v<VERSION>` or `<VERSION>`), or
+from --published when upstream publishes no GitHub release for it. When the
+bump sets `source_ref`, the commit must be the release tag's commit or an
+ancestor of it: a commit that exists only in a fork is refused. The one
+exception to the age is --fast-path ADVISORY, an advisory id (GHSA-..., CVE-...)
+for an urgent security fix that cannot be backported; it is recorded in the
+manifest and reviewed with the change. `bump` writes an `adoption` record
+(version, published, adopted, fast_path) into the manifest, and `check` refuses
+a manifest whose record names another version or a younger release with no
+fast path.
 """
 
 from __future__ import annotations
 
 import argparse
+import datetime
 import fnmatch
 import json
 import os
@@ -68,6 +90,12 @@ except ImportError:  # pragma: no cover
     sys.exit("upstream.py needs PyYAML (pip install pyyaml)")
 
 ALLOW_MARKERS = ("upstream-pin: allow", "zenoh-pin-lint: allow")
+MIN_AGE_DAYS = 7
+# The versions of record when the minimum age began (ADR 1324). A manifest at one of
+# these versions may lack an adoption record; any other version needs the record
+# bump writes. Delete a line when its dependency is next bumped.
+PRE_GATE = {"aws-lc-fips": "0.13.11", "netbird": "0.85.0", "ory": "1.3.1", "zenoh": "1.10.2"}
+ADVISORY = re.compile(r"^(GHSA(-[23456789cfghjmpqrvwx]{4}){3}|CVE-\d{4}-\d{4,}|RUSTSEC-\d{4}-\d{4}|GO-\d{4}-\d{4,})$")
 SKIP_DIRS = {".git", "node_modules", "target", ".venv", "__pycache__", ".claude"}
 DEPS_DIR = Path("ops/upstream/deps")
 
@@ -295,8 +323,68 @@ def rule_forbid(root, m, r, rep):
                 rep.failures.append(Hit(str(rel), i, line.strip()[:120], "absent", r.get("what", "forbidden")))
 
 
+PATCH_SECTION = re.compile(r'^\s*\[patch\.crates-io\]\s*$')
+TABLE = re.compile(r'^\s*\[')
+
+
+def rule_vendored(root, m, r, rep):
+    """One patched copy of a published crate, at `path`, taken through [patch.crates-io]."""
+    crate, canon = r["crate"], (root / r["copy"]).resolve()
+    if any(fnmatch.fnmatch(r["copy"], e) or fnmatch.fnmatch(r["copy"] + "/Cargo.toml", e)
+           for e in r.get("exclude", [])):
+        return
+    want = str(m["facts"][r["fact"]])
+    toml = Path(r["copy"]) / "Cargo.toml"
+    if not (root / toml).exists():
+        rep.failures.append(Hit(str(toml), 0, "missing", "exists", f"vendored {crate}: the copy is gone"))
+        return
+    # the [package] table: everything before the first other table
+    pkg = re.split(r'(?m)^\[(?!package\])', (root / toml).read_text(errors="replace"))[0]
+    name = re.search(r'(?m)^name = "([^"]+)"', pkg)
+    ver = re.search(r'(?m)^version = "([^"]+)"', pkg)
+    if not name or name.group(1) != crate:
+        rep.failures.append(Hit(str(toml), 0, name.group(1) if name else "none", crate,
+                                f"vendored {crate}: [package] name"))
+    found = ver.group(1) if ver else "none"
+    # `want` is not the bare fact, so bump never edits the copy's version: a new
+    # hold means a new copy, never a rewritten version line.
+    hit = Hit(str(toml), 0, found, f"{want} (re-vendor to move)", f"vendored {crate} version")
+    (rep.matched if found == want else rep.failures).append(hit)
+    for rel in walk(root, ["Cargo.toml"], r.get("exclude", [])):
+        if (root / rel).parent.resolve() == canon:
+            continue
+        if rel.parent.name == crate and rel.parent.parent.name == "vendor":
+            rep.failures.append(Hit(str(rel), 0, "a second copy", r["copy"],
+                                    f"vendored {crate}: keep one copy, at {r['copy']}"))
+        in_patch = False
+        for i, line in lines(root, rel):
+            if TABLE.match(line):
+                in_patch = bool(PATCH_SECTION.match(line))
+                continue
+            mt = CARGO_DEP.match(line)
+            if not in_patch or not mt or mt.group(1) != crate:
+                continue
+            pm = re.search(r'path\s*=\s*"([^"]+)"', mt.group(2))
+            target = ((root / rel).parent / pm.group(1)).resolve() if pm else None
+            hit = Hit(str(rel), i, pm.group(1) if pm else mt.group(2).strip(), r["copy"],
+                      f"vendored {crate}: [patch.crates-io] must point at the copy")
+            (rep.matched if target == canon else rep.failures).append(hit)
+    for rel in walk(root, ["Cargo.lock"], r.get("exclude", []), r.get("include") or ["-"]):
+        blocks = [b for b in (root / rel).read_text(errors="replace").split("[[package]]")[1:]
+                  if re.search(rf'(?m)^name = "{re.escape(crate)}"$', b)]
+        if not blocks:
+            rep.failures.append(Hit(str(rel), 0, "absent", want, f"vendored {crate}: the lock file does not carry it"))
+        for b in blocks:
+            v = re.search(r'(?m)^version = "([^"]+)"', b)
+            src = re.search(r'(?m)^source = "([^"]+)"', b)
+            found = f"{v.group(1) if v else '?'} from {src.group(1) if src else r['copy']}"
+            hit = Hit(str(rel), 0, found, f"{want} from {r['copy']}",
+                      f"vendored {crate} in the lock file (a path package has no source)")
+            (rep.matched if v and v.group(1) == want and not src else rep.failures).append(hit)
+
+
 RULES = {"text": rule_text, "regex": rule_regex, "cargo": rule_cargo, "pip": rule_pip, "npm": rule_npm,
-         "gomod": rule_gomod, "forbid": rule_forbid}
+         "gomod": rule_gomod, "forbid": rule_forbid, "vendored": rule_vendored}
 
 
 def check_patches(root, m, rep):
@@ -326,7 +414,39 @@ def run_check(root: Path, m: dict) -> Report:
             continue
         RULES[kind](root, m, r, rep)
     check_patches(root, m, rep)
+    check_adoption(m, rep)
     return rep
+
+
+def check_adoption(m: dict, rep: Report) -> None:
+    """The manifest's `adoption` record, when present, is for its version and kept the minimum age."""
+    a = m.get("adoption")
+    path = m["_path"]
+    if a is None:
+        if PRE_GATE.get(m["name"]) != m["version"]:
+            rep.failures.append(Hit(path, 0, "no adoption record", "a record written by bump",
+                                    "adoption record (bump writes it; only the versions in PRE_GATE predate it)"))
+        return
+    if not isinstance(a, dict):
+        rep.failures.append(Hit(path, 0, repr(a), "a mapping", "adoption record"))
+        return
+    if str(a.get("version")) != m["version"]:
+        rep.failures.append(Hit(path, 0, str(a.get("version")), m["version"],
+                                "adoption record is for another version (bump writes it)"))
+        return
+    try:
+        pub = datetime.date.fromisoformat(str(a.get("published")))
+        adopted = datetime.date.fromisoformat(str(a.get("adopted")))
+    except ValueError:
+        rep.failures.append(Hit(path, 0, f"{a.get('published')}/{a.get('adopted')}", "YYYY-MM-DD",
+                                "adoption dates"))
+        return
+    fast = a.get("fast_path")
+    if fast is not None and not ADVISORY.match(str(fast)):
+        rep.failures.append(Hit(path, 0, str(fast), "GHSA-... or CVE-...", "adoption fast_path advisory id"))
+    elif fast is None and (adopted - pub).days < MIN_AGE_DAYS:
+        rep.failures.append(Hit(path, 0, f"{(adopted - pub).days} days", f">= {MIN_AGE_DAYS} days",
+                                "adoption age (or a fast_path advisory)"))
 
 
 # --------------------------------------------------------------------------
@@ -371,10 +491,104 @@ def set_manifest_value(text: str, key: str, value: str, top: bool) -> str:
     return new
 
 
+def utc_today() -> datetime.date:
+    """Today in UTC, the calendar GitHub's published_at dates are in."""
+    return datetime.datetime.now(datetime.timezone.utc).date()
+
+
+def set_adoption(text: str, record: dict) -> str:
+    """Replace or add the top-level `adoption:` block, just after `version:`."""
+    block = "adoption:\n" + "".join(
+        f'  {k}: "{v}"\n' for k, v in record.items() if v is not None)
+    text = re.sub(r"(?m)^adoption:\n(?:[ \t]+.*\n)*", "", text)
+    new, n = re.subn(r'(?m)^(version:\s*"[^"]*".*\n)', lambda mo: mo.group(1) + block, text, count=1)
+    if n != 1:
+        raise SystemExit("could not place the adoption record after `version:` in the manifest")
+    return new
+
+
+def release_of(up: dict, version: str) -> dict | None:
+    """The upstream GitHub release of `version`: {tag, published (date), sha} or None."""
+    repo = up.get("github")
+    if not repo:
+        return None
+    for tag in (f"v{version}", version):
+        try:
+            r = gh_get(f"/repos/{repo}/releases/tags/{tag}")
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                continue
+            raise
+        if r.get("draft") or not r.get("published_at"):
+            continue
+        return {"tag": tag, "published": datetime.date.fromisoformat(r["published_at"][:10])}
+    return None
+
+
+def ref_in_tag(repo: str, tag: str, sha: str) -> str:
+    """'identical' or 'behind' when `sha` is the tag's commit or an ancestor of it."""
+    c = gh_get(f"/repos/{repo}/compare/{tag}...{sha}")
+    return c.get("status", "unknown")
+
+
+def adoption_gate(m: dict, new: str, sets: dict, args, today: datetime.date) -> dict | None:
+    """Refuse a release younger than MIN_AGE_DAYS (unless fast-pathed) or a fork-only source_ref.
+
+    Returns the adoption record to write, or None after printing why the bump is refused.
+    """
+    up = m.get("upstream", {})
+    fast = getattr(args, "fast_path", None)
+    if fast and not ADVISORY.match(fast):
+        print(f"--fast-path takes an advisory id (GHSA-..., CVE-..., RUSTSEC-..., GO-...), not {fast!r}")
+        return None
+    rel = None
+    by_hand = getattr(args, "published", None)
+    try:
+        rel = release_of(up, new)
+    except urllib.error.URLError as e:
+        print(f"could not read the upstream release of {new} ({e}); retry when upstream answers")
+        return None
+    if rel is not None:
+        published = rel["published"]
+        if by_hand and datetime.date.fromisoformat(by_hand) != published:
+            print(f"--published {by_hand} disagrees with the upstream GitHub release of {new}, "
+                  f"published {published}; drop --published")
+            return None
+        by_hand = None
+    elif by_hand:
+        published = datetime.date.fromisoformat(by_hand)
+    else:
+        print(f"no upstream GitHub release found for {new}; pass --published YYYY-MM-DD, "
+              "the date upstream published it, read from its registry (recorded in the manifest)")
+        return None
+    age = (today - published).days
+    if age < MIN_AGE_DAYS and not fast:
+        print(f"{m['name']} {new} was published {published} ({age} day(s) ago); the minimum age is "
+              f"{MIN_AGE_DAYS} days (ADR 1324). Bump on or after {published + datetime.timedelta(MIN_AGE_DAYS)}, "
+              "backport the fix onto the current version, or pass --fast-path <advisory id>")
+        return None
+    if "source_ref" in sets and up.get("github"):
+        if rel is None:
+            print("source_ref is set but the release tag is unknown, so its reachability cannot be "
+                  "checked; bump without --published once upstream publishes the release")
+            return None
+        status = ref_in_tag(up["github"], rel["tag"], sets["source_ref"])
+        if status not in ("identical", "behind"):
+            print(f"source_ref {sets['source_ref']} is not {rel['tag']}'s commit or an ancestor of it "
+                  f"in {up['github']} (compare status {status!r}); a commit outside the release is refused")
+            return None
+    return {"version": new, "published": published.isoformat(),
+            "published_from": "--published, by hand" if by_hand else "upstream GitHub release",
+            "adopted": today.isoformat(), "fast_path": fast}
+
+
 def cmd_bump(root, args):
     m = load_manifest(root, args.name)
     old, new = m["version"], args.version.lstrip("v")
     sets = dict(s.split("=", 1) for s in args.set or [])
+    adoption = adoption_gate(m, new, sets, args, utc_today())
+    if adoption is None:
+        return 1
     if "series" in m["facts"] and "series" not in sets:
         sets["series"] = ".".join(new.split(".")[:2])
     unknown = set(sets) - set(m["facts"])
@@ -412,6 +626,7 @@ def cmd_bump(root, args):
         changed.append((path, len(es)))
     mtext = (root / m["_path"]).read_text()
     mtext = set_manifest_value(mtext, "version", new, top=True)
+    mtext = set_adoption(mtext, adoption)
     for k, v in sets.items():
         mtext = set_manifest_value(mtext, k, v, top=False)
     if not args.dry_run:
@@ -419,6 +634,9 @@ def cmd_bump(root, args):
     for path, n in changed:
         print(f"  {'would rewrite' if args.dry_run else 'rewrote'} {path} ({n} place(s))")
     print(f"{args.name}: {old} -> {new} in {len(changed)} file(s)" + (" (dry run)" if args.dry_run else ""))
+    print(f"  upstream published {adoption['published']}"
+          + (f"; FAST PATH for {adoption['fast_path']}, recorded in the manifest for review"
+             if adoption["fast_path"] else ""))
     stale = [p for p in m["patches"] if p.get("fixed_in") and vkey(p["fixed_in"]) <= vkey(new)]
     for p in stale:
         print(f"  DROP patch {p['file']}: upstream #{p.get('upstream_pr')} shipped in {p['fixed_in']}; "
@@ -448,6 +666,9 @@ def cmd_patches(root, args):
         f = p.get("file")
         if not f:
             print(f"  {p.get('id', '?')}: no patch file (tracked only)")
+            continue
+        if (root / f).is_dir():
+            print(f"  {f}: a vendored copy, not a patch to {src.name} (its README says when to drop it)")
             continue
         fwd = subprocess.run(["git", "-C", str(src), "apply", "--check", str(root / f)],
                              capture_output=True, text=True)
@@ -588,6 +809,14 @@ def cmd_watch(root, args):
 # self-test: every rule kind must go red on a broken fixture
 
 def cmd_self_test(root, args):
+    PRE_GATE["foo"] = "1.2.0"  # the fixture starts at a version that predates the record
+    try:
+        return _self_test()
+    finally:
+        PRE_GATE.pop("foo", None)
+
+
+def _self_test():
     with tempfile.TemporaryDirectory() as td:
         t = Path(td)
         (t / DEPS_DIR).mkdir(parents=True)
@@ -599,7 +828,11 @@ def cmd_self_test(root, args):
         (t / "a/go.mod").write_text("require example.com/foo v1.1.0\n")
         (t / "a/Dockerfile").write_text("ARG FOO=1.1.0\nFROM foo:1.2.0@sha256:bbb\nFROM retired/foo:1\n")
         (t / "a/x.patch").write_text("")
-        man = {"name": "foo", "version": "1.2.0", "facts": {"digest": "sha256:aaa"},
+        (t / "a/vendor/foo").mkdir(parents=True)
+        (t / "a/vendor/foo/Cargo.toml").write_text('[package]\nname = "foo"\nversion = "1.1.0"\n')
+        with (t / "a/Cargo.toml").open("a") as f:
+            f.write('[patch.crates-io]\nfoo = { path = "../elsewhere/foo" }\n')
+        man = {"name": "foo", "version": "1.2.0", "facts": {"digest": "sha256:aaa", "foo_hold": "1.2.0"},
                "patch_dirs": ["a"],
                "rules": [{"kind": "cargo", "crate": "foo(-ext)?"},
                          {"kind": "pip", "package": "pyfoo"},
@@ -607,11 +840,13 @@ def cmd_self_test(root, args):
                          {"kind": "gomod", "module": "example.com/foo"},
                          {"kind": "text", "path": "a/Dockerfile", "pattern": r"ARG FOO=(?P<version>\S+)"},
                          {"kind": "text", "path": "a/Dockerfile", "pattern": r"foo:(?P<v>[^@]+)@(?P<digest>sha256:\w+)"},
-                         {"kind": "forbid", "glob": "Dockerfile", "pattern": r"retired/foo:"}]}
+                         {"kind": "forbid", "glob": "Dockerfile", "pattern": r"retired/foo:"},
+                         {"kind": "vendored", "crate": "foo", "copy": "a/vendor/foo", "fact": "foo_hold",
+                          "include": ["a/Cargo.lock"]}]}
         (t / DEPS_DIR / "foo.yaml").write_text(yaml.safe_dump(man))
         rep = run_check(t, load_manifest(t, "foo"))
         kinds = {h.what.split(" ")[0] for h in rep.failures}
-        want = {"foo", "pip", "npm", "go", "version", "digest", "forbidden", "patch"}
+        want = {"foo", "pip", "npm", "go", "version", "digest", "forbidden", "patch", "vendored"}
         got = {w for w in want if any(h.what.startswith(w) for h in rep.failures)}
         missing = want - got
         if missing:
@@ -633,6 +868,7 @@ def cmd_self_test(root, args):
         (t / "a/package.json").write_text('{"dependencies": {"@x/foo": "1.2.0"}}\n')
         (t / "a/go.mod").write_text("require example.com/foo v1.2.0\n")
         (t / "a/Dockerfile").write_text("ARG FOO=1.2.0\nFROM foo:1.2.0@sha256:aaa\n")
+        (t / "a/vendor/foo/Cargo.toml").write_text('[package]\nname = "foo"\nversion = "1.2.0"\n')
         man["patches"] = [{"file": "a/x.patch", "finding": "F-0", "upstream_pr": 1, "fixed_in": "1.3.0"}]
         (t / DEPS_DIR / "foo.yaml").write_text(yaml.safe_dump(man, default_style=None).replace(
             "version: 1.2.0", 'version: "1.2.0"').replace("digest: sha256:aaa", 'digest: "sha256:aaa"'))
@@ -640,8 +876,19 @@ def cmd_self_test(root, args):
             print("[self-test FAIL] clean fixture does not pass:",
                   [(h.path, h.what) for h in run_check(t, load_manifest(t, "foo")).failures])
             return 1
+        young = (utc_today() - datetime.timedelta(days=MIN_AGE_DAYS - 1)).isoformat()
+        old_enough = (utc_today() - datetime.timedelta(days=MIN_AGE_DAYS)).isoformat()
         ns = argparse.Namespace(name="foo", version="1.3.0", set=["digest=sha256:ccc"], dry_run=False,
-                                force=False, lockfiles=False)
+                                force=False, lockfiles=False, fast_path=None, published=young)
+        before = (t / DEPS_DIR / "foo.yaml").read_text()
+        if cmd_bump(t, ns) == 0 or (t / DEPS_DIR / "foo.yaml").read_text() != before:
+            print("[self-test FAIL] bump took a release younger than the minimum age")
+            return 1
+        ns.fast_path = "not-an-advisory"
+        if cmd_bump(t, ns) == 0:
+            print("[self-test FAIL] bump took a fast path with no advisory id")
+            return 1
+        ns.fast_path, ns.published = None, old_enough
         cmd_bump(t, ns)
         after = run_check(t, load_manifest(t, "foo"))
         if after.failures or "=1.3.0" not in (t / "a/Cargo.toml").read_text() \
@@ -649,7 +896,29 @@ def cmd_self_test(root, args):
             print("[self-test FAIL] bump did not leave a clean tree:",
                   [(h.path, h.what, h.found) for h in after.failures])
             return 1
-    print("[self-test ok] every rule kind fails its broken fixture; bump leaves a clean tree")
+        mf = t / DEPS_DIR / "foo.yaml"
+        bumped = mf.read_text()
+        if load_manifest(t, "foo").get("adoption", {}).get("version") != "1.3.0":
+            print("[self-test FAIL] bump wrote no adoption record")
+            return 1
+        mf.write_text(bumped.replace(f'published: "{old_enough}"', f'published: "{young}"'))
+        if not any(h.what.startswith("adoption age") for h in run_check(t, load_manifest(t, "foo")).failures):
+            print("[self-test FAIL] check took an adoption record younger than the minimum age")
+            return 1
+        mf.write_text(re.sub(r"(?m)^adoption:\n(?:[ \t]+.*\n)*", "", bumped))
+        if not any(h.what.startswith("adoption record (bump") for h in run_check(t, load_manifest(t, "foo")).failures):
+            print("[self-test FAIL] check took a manifest past its pre-gate version with no adoption record")
+            return 1
+        if "published_from" not in bumped:
+            print("[self-test FAIL] the adoption record does not say where the publish date came from")
+            return 1
+        mf.write_text(bumped.replace('version: "1.3.0"', 'version: "1.4.0"', 1))
+        if not any(h.what.startswith("adoption record is for another") for h in
+                   run_check(t, load_manifest(t, "foo")).failures):
+            print("[self-test FAIL] check took a version changed by hand past its adoption record")
+            return 1
+    print("[self-test ok] every rule kind fails its broken fixture; bump leaves a clean tree; "
+          "the minimum age and the adoption record are enforced")
     return 0
 
 
@@ -663,6 +932,10 @@ def main(argv=None):
     b.add_argument("--set", action="append", metavar="FACT=VALUE")
     b.add_argument("--dry-run", action="store_true"); b.add_argument("--force", action="store_true")
     b.add_argument("--lockfiles", action="store_true", help="run the manifest's lock-file commands")
+    b.add_argument("--fast-path", metavar="ADVISORY",
+                   help="adopt a release younger than the minimum age for this advisory id (reviewed)")
+    b.add_argument("--published", metavar="YYYY-MM-DD",
+                   help="upstream publish date, when upstream has no GitHub release for the version")
     p = sub.add_parser("patches"); p.add_argument("name"); p.add_argument("--src", required=True)
     w = sub.add_parser("watch"); w.add_argument("names", nargs="*"); w.add_argument("--json", action="store_true")
     sub.add_parser("self-test")

@@ -161,6 +161,12 @@ cat /var/lib/node_exporter/textfile/spock_ace_drift.prom \
 ```
 
 **Pass criteria:** every `spock_ace_drift_rows` line ends in `0`. Any non-zero value indicates row-level divergence on that table-pair.
+A `spock_ace_drift_readable` line ending in `0` is a table-pair that was not compared:
+its entry has a `where` and a peer's drift-watch user is a superuser, or a peer's
+drift-watch user is a member of a superuser role (GB-544 in
+`journalctl -u spock-drift-watch`). Set a login that is neither as that database's
+peer user, or drop the `where` where the user is a superuser, and run again
+before reading the pass criteria for that table.
 
 **Fallback path (drift-watch cron not yet installed):**
 
@@ -212,7 +218,11 @@ Resolution: identify the missing migration via `\dx` extension list compare + `\
 
 ## 6. 30-minute observation window
 
-**Only after §1–§5 pass:** start a 30-minute observation timer. During the window:
+**Only after §1–§5 pass:** start a 30-minute observation timer.
+
+Where `goat_admin` replicates, the window passes only once the observability role has run with or after the id-admin-console deploy ([`ops/postgres/admin-stores-merge/RUNBOOK.md` §4](../../ops/postgres/admin-stores-merge/RUNBOOK.md#4-switch-and-roll-back-if-needed)).
+
+During the window:
 
 - No new alerts from `SpockSubscriptionNotReplicating`, `SpockMeshSubscriptionsMissing`, `SpockSlotInactive`, `SpockSlotInvalidated`, `SpockSlotWALNearLimit`, `SpockSlotWALSenderLag`, `SpockConflictLogged`, `SpockACEDriftDetected`.
 - Drift-watch cron emits a fresh successful-run timestamp at least once.

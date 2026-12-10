@@ -46,7 +46,7 @@ There is intentionally no mapping to Grafana's "Editor" role — operator IdP gr
 
 ## Sequencing
 
-This role runs AFTER operator-idp-hydra is reachable on Orin-C (Phase 7c). Orchestrator wires it into Phase 7e (after obs-traefik 7d) so the route → backend chain is complete before any operator can hit the OIDC flow.
+This role runs after the Hydra it registers the client at is reachable; `obs.yml` and `grafana-oidc-client-at-hub.yml` order it.
 
 ## Tests
 

@@ -86,17 +86,21 @@ pub enum ClientCmd {
     /// self-service, no admin token (you're just reconfiguring your own
     /// host). Writes the Zenoh kx-mode state file (F-259 Tier 1 kill-switch:
     /// new goat/zenoh processes latch it; restart long-running surfaces),
-    /// then flips Rosenpass (ADR 0602): `on` runs `netbird down` then re-ups
-    /// with the Rosenpass flags; `off` re-ups with `--enable-rosenpass=false`
-    /// (a bare re-up persists the prior setting, so the disable must be
-    /// explicit). Briefly bounces the tunnel; reads back the verified `netbird
-    /// status` line. To toggle OTHER peers, use `goat admin pqc --peer|--fleet`.
+    /// then flips NetBird's ML-KEM pre-shared key (ADR 1303): `netbird down`,
+    /// then `netbird up` with every flag explicit (`on` = `--enable-pq-mlkem`,
+    /// `strict` adds `--pq-mlkem-strict`, `off` = `--enable-pq-mlkem=false`;
+    /// Rosenpass always `--enable-rosenpass=false`), because a bare re-up
+    /// persists the prior setting. `on` and `strict` need a NetBird client of
+    /// v0.85.0 or later. Briefly bounces the tunnel; reads back the verified
+    /// `netbird status` line. To toggle OTHER peers, use `goat admin pqc
+    /// --peer|--fleet`.
     Pqc(PqcArgs),
 }
 
 #[derive(Args, Debug)]
 pub struct PqcArgs {
-    /// `on` (enable Rosenpass) or `off` (revert to classical WireGuard).
+    /// `on` (ML-KEM permissive), `strict` (ML-KEM strict) or `off` (classical
+    /// WireGuard).
     pub state: super::admin::PqcState,
     /// netbird binary for the local toggle (PATH lookup or absolute).
     #[arg(long, env = "GOAT_NETBIRD_BIN", default_value = "netbird")]
@@ -532,23 +536,32 @@ pub async fn run(_ctx: &super::Ctx, op: ClientCmd) -> anyhow::Result<()> {
     }
 }
 
-/// `goat client pqc <on|off>` — toggle Rosenpass (post-quantum) key
-/// exchange for THIS host.
+/// `goat client pqc <on|strict|off>` — NetBird's ML-KEM post-quantum key
+/// (ADR 1303) for THIS host.
 ///
 /// Dual-actuator, daemon-first: goat-client devices run the inner mesh
 /// *embedded* inside goat-clientd, which the standalone `netbird` CLI
 /// cannot reach — so when a goat-clientd socket is present that is the
-/// mesh the operator means, and we drive it via the `setRosenpass` RPC
-/// (which persists the intent + reconnects the inner mesh daemon-side).
-/// With no daemon socket the host is a plain standalone-netbird peer, and
-/// we fall back to the netbird-CLI down->up dance in `admin::pqc_local`.
+/// mesh the operator means. goat-clientd's RPC drives Rosenpass only
+/// (`setRosenpass`), so there `off` clears Rosenpass and `on` / `strict` are
+/// refused, changing nothing: ML-KEM replaces Rosenpass and must not be
+/// stood in for by it. With no daemon socket the host is a plain
+/// standalone-netbird peer, and we run the netbird-CLI down->up dance in
+/// `admin::pqc_local`.
 async fn pqc(a: PqcArgs) -> anyhow::Result<()> {
     if let Ok(sock) = resolve_socket(None) {
         if sock.exists() {
-            let enabled = matches!(a.state, super::admin::PqcState::On);
-            // Enable permissively (a peer never strands itself against
-            // not-yet-enabled peers during rollout); disabling clears both.
-            let permissive = enabled;
+            if a.state != super::admin::PqcState::Off {
+                anyhow::bail!(
+                    "goat-clientd at {} drives Rosenpass only, and `pqc {}` is NetBird ML-KEM \
+                     (ADR 1303): nothing was changed. A goat-client release that drives ML-KEM \
+                     is needed for this device.",
+                    sock.display(),
+                    a.state.label()
+                );
+            }
+            let enabled = false;
+            let permissive = false;
             if a.dry_run {
                 if a.json {
                     println!(

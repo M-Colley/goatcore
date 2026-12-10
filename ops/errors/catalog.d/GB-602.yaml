@@ -1,0 +1,13 @@
+code: GB-602
+tool: goatbuilder
+title: a joining site's Zenoh router dials no other router
+what: A joining site declares no goat_zenoh_connect_endpoints, so the goat-zenoh role renders its data router with a listener and no connect block. The router never reaches the founder's router, and no sample published at either site crosses to the other. join-node phase 0 stops before phase 1. Nothing was changed.
+causes:
+- "the joining site's group_vars were copied from the founder's, which declares no router to dial (a single-site goatnet needs none)"
+fixes:
+- "in group_vars/<joiner>_hosts/zenoh.yml name the founder router's mesh address: goat_zenoh_connect_endpoints: [\"tls/{{ hostvars['<founder host>'].mesh_ip_a }}:7447\"]"
+- "in group_vars/<founder>_hosts/zenoh.yml name the joiner's the same way (GB-508), then run join-node again; once it has recorded the joiner's mesh address (phase 8), redeploy the founder's router with zenoh-deploy.yml -e target=<founder>_hosts -l <founder host>"
+read: docs/tutorials/02-first-federated-node.md
+exit: 1
+matches:
+- 'GB-602: '

@@ -76,30 +76,16 @@
   ansible.builtin.import_playbook: zenoh-deploy.yml
 
 # ---------------------------------------------------------------- Phase 12 --
-# The LAN service surface, parameterised instead of copied.
+# The LAN service surface, parameterised instead of copied. The site's LAN DNS
+# first (lan-coredns-deploy.yml, which join-node also runs on its own at a
+# joining site): every service name below resolves through it.
+- name: "site-services: LAN DNS"
+  ansible.builtin.import_playbook: lan-coredns-deploy.yml
+
 - name: "site-services: LAN service surface"
   hosts: "{{ target | mandatory }}"
   gather_facts: true
   roles:
-    # Authoritative DNS for the goatnet's mesh zone. Every service name below
-    # resolves through this, so it precedes the things that publish names.
-    - role: lan-coredns
-      tags: [lan-dns]
-      vars:
-        # Set here rather than in each goatnet's group_vars because the role
-        # needs them and NO goatnet defines them — they were set inline in each
-        # site's own bootstrap playbook, which is precisely the per-site copy
-        # this file replaces. Derived from facts + site_id so they are correct
-        # for any goatnet without being restated per goatnet.
-        #
-        # bind_ip must be the LAN address, NOT the mesh or wg-cp0 one: this
-        # server answers for hosts on the local segment.
-        # The role's own default is a hardcoded single-site directory. Point it at this site's.
-        lan_coredns_zone_dir: "{{ playbook_dir }}/../dns/{{ site_id }}"
-        lan_coredns_bind_ip: "{{ lan_bind_ip | default(ansible_default_ipv4.address) }}"
-        lan_coredns_zone_name: "{{ lan_dns_zone | default(site_id ~ '.lan') }}"
-        lan_coredns_smoke_test_name: "{{ 'mgmt-' ~ site_id ~ '-01.' ~ (lan_dns_zone | default(site_id ~ '.lan')) }}"
-        lan_coredns_smoke_test_expect: "{{ lan_bind_ip | default(ansible_default_ipv4.address) }}"
     # TLS routes serving the site's own certificates for every web name.
     #
     # Skipped when traefik_services is empty, which is how site-bootstrap's

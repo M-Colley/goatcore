@@ -94,16 +94,17 @@ Router and backend come from the same upstream release tag, so the plugin ABI is
 
 ### Which role deploys a goatnet's router
 
-Two Ansible roles can start a `zenohd`. Only one deploys a goatnet's router:
+One Ansible role deploys a goatnet's router (status: built):
 
 | Role | Container | Transport / authz | Deployed by | Scope |
 |---|---|---|---|---|
 | `roles/goat-zenoh` | `{{ zenoh_stack }}-router` | mTLS, offline-CA root, slot-pool ACL, mesh-IP bind | `zenoh-deploy.yml -e target=<site>_hosts` (standup phase 9) | **every goatnet** |
-| `roles/zenoh` | `zenoh-router` | plain TCP on `0.0.0.0:7447`, no mTLS, no ACL | lab bootstrap plays only | a lab, never a goatnet |
 
-**Standing rule for a new goatnet:** the router comes from `zenoh-deploy.yml` after the phase-5 certificates exist. Do not wire `roles/zenoh` into any goatnet playbook, and do not reintroduce `zenoh_enabled`: on a goatnet host the two roles collide on `:7447`. `site-bootstrap.yml` fails closed if a site still carries `zenoh_enabled`, and points at `zenoh-deploy.yml`.
+**Standing rule for a new goatnet:** the router comes from `zenoh-deploy.yml` after the phase-5 certificates exist. Do not reintroduce `zenoh_enabled`: it gated a plain-TCP lab router (no mTLS, no ACL, published on `0.0.0.0:7447`) whose role is no longer in the tree. `site-bootstrap.yml` fails closed if a site still carries `zenoh_enabled`, and points at `zenoh-deploy.yml`.
 
 **Redeploy hazard.** Re-running `zenoh-deploy.yml` re-renders `config.json5`. On a goatnet whose live ACL is hybrid (an Ansible seed plus runtime rules appended by the portal), a full re-render would drop the runtime rules; the role's pre-flight fails closed on that case (`roles/goat-zenoh/tasks/acl-migrate.yml`), and an image-only bump is the surgical path.
+
+**The `zenoh-admit` tag.** Status: built (tags in `roles/goat-zenoh/tasks/main.yml` and on the fact refresh in `zenoh-deploy.yml`; listed with their classes in `crates/goatbuilder/src/federate/admit_role.rs` `ADMIT_TASKS`, which a unit test holds equal to the tasks Ansible runs under the tag: it follows includes and imports in every spelling, imported playbooks, a role's main file in each name Ansible reads and meta dependencies from the meta file, looks for an include in the role's tasks folder first and an import beside its file first, and inherits tags as ansible-core 2.20 does; every handler a tagged task notifies, by name or `listen`, must be one of the role's two restart handlers; two more tests check that walk against what Ansible ran on files using each form; and a file holding a YAML anchor, alias, merge key or explicit key, in block or flow style, or a role imported with `handlers_from`, fails it). `zenoh-deploy.yml --tags zenoh-admit` runs only the role's read-only pre-flight checks and fact tasks, the delivery of the router leaf certificate and key, the slot-pool render of `config.json5`, the render of the compose file, and a task that notifies the restart when `goat_zenoh_admit_restart=true` is passed (no other run sets it, and goatbuilder refuses an inventory that sets it), with the restart handlers they notify. The rollback-ledger dependency is outside it, so an admission writes no ledger row. goatbuilder's admission of a partner on a slot-pool core runs this subset and nothing else, for its dry runs and its restart ([`goatbuilder.md`](goatbuilder.md), "A slot-pool core of the goat-zenoh role keeps no org fragment"). No task that touches the CA bundle or a trust root carries the tag, so an admission never delivers trust roots; they reach the bundle only through a run of the whole role. A run without tags is unchanged.
 
 **Started means loaded (built).** After `docker compose up`, the role waits until the router's REST plugin answers `/@/local/router`, the path the acceptance row `zenoh-router-answers` reads, with each try bounded and the tries covering several minutes. It does not wait on `/@/local/router/config`: that path answers for the first seconds after a start and then nothing until the storage manager has spawned every storage, about 45-60 s for the thousand slot storages of a joining site's first router. A wait on it passed while the router was still loading, and the next phase found the router silent. The restart a config change notifies is a handler that runs at the end of the play, after that wait; a second handler, right after it, waits the same way for the recreated router, so the play ends only once the router that keeps running answers. Before it, the play could end on a freshly recreated router still loading. The role does not flush handlers early, which would also promote the rollback-ledger row before the role's later tasks (ADR 1060). The container's healthcheck still reads `/config`, so `healthy` can precede loaded.
 
@@ -179,9 +180,11 @@ For "all entities currently in this cell", the publisher MAY emit a sibling topi
 
 ### Deployment topology + ACL contract
 
-**Zenoh inside NetBird.** Peers on the same site LAN ride the same substrate: they join the NetBird mesh and reach the routers through it, with the same identity, encryption and ACL stack. Zenoh is the primary substrate by design, not the only one: peers may use direct TCP / HTTP / gRPC / vendor-native protocols over the same mesh when a case justifies it.
+**Zenoh inside NetBird.** Every connection between a goatnet's machines travels inside a NetBird tunnel ([ADR 1326](../adr/1326-every-connection-between-machines-rides-netbird-and-the-site-management-links-are-the-named-exception.md); its decision 6 is the data router's). Peers on the same site LAN ride the same substrate: they join the NetBird mesh and reach the routers through it, with the same identity, encryption and ACL stack. A device that must connect on the local network, and cannot join the mesh itself, connects to an octo-pod or a tactical pod, never directly to the core's router: the octo-pod (its own repository, `ops/goatbuilder/targets/octo-pod.yaml`) takes in local feeds and publishes north to the router over the mesh only (its firewall admits the fabric port on the mesh interface alone), and a tactical pod is a site with its own router, which peers with the core's router over the mesh ([ADR 1122](../adr/1122-scale-envelope-systems-vs-peers-pod-tier.md) decision 2, [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md)). Zenoh is the primary substrate by design, not the only one: peers may use direct TCP / HTTP / gRPC / vendor-native protocols over the same mesh when a case justifies it.
 
-**One logical Zenoh mesh** across a goatnet's routers. Routers live on management hosts, and each router binds **one interface — the host's NetBird mesh IP**. Router-to-router federation and all publisher/subscriber traffic ride the mesh. Two planes stay separate: the **control plane on wg-cp0** (management API, signal federation, replication, peer-key attestation — [ADR 0313](../adr/0313-silent-control-plane-outer-wg-wrap.md)), and the **data plane on the NetBird mesh** (Zenoh and peer-to-peer application traffic).
+**One logical Zenoh mesh** across a goatnet's routers. Routers live on management hosts. Built: the data router listens on its NetBird address and on loopback (the `goat-zenoh` role, `ops/ansible/roles/goat-zenoh/defaults/main.yml`, "Network bind"). Its NetBird address is `goat_zenoh_listen_host`, read from the `wt0` address in facts or set by `zenoh_listen_host_override`; `goat_zenoh_listen_loopback` switches the loopback listener, and the role's pre-flight requires a NetBird IPv4 address (`ops/ansible/roles/goat-zenoh/tasks/main.yml`, `tests/test_zenoh_router_listens_on_mesh_and_loopback.py`). At boot the router waits for its address to appear before it starts (`goat-zenoh-mesh-boot.service`). A LAN goatlite also listens on `goatlite_host` (`goat_zenoh_listen_lan_host`), where its goat contexts dial the one box, beside its mesh address `mesh_ip_a`, which a peer site's router dials (`ops/scripts/goatlite-render.py`, `tests/test_goatlite_router_listens_where_its_peer_dials.py`); built, not measured on a joined LAN site. ADR 1328 names this LAN listener as the exception for a LAN-only goatlite until it joins its mesh. Router-to-router federation and all publisher/subscriber traffic ride the mesh. Two planes stay separate: the **control plane on wg-cp0** (management API, signal federation, replication, peer-key attestation — [ADR 0313](../adr/0313-silent-control-plane-outer-wg-wrap.md)), and the **data plane on the NetBird mesh** (Zenoh and peer-to-peer application traffic).
+
+**Core-pair replication is not on wg-cp0.** Replication between a site's two core machines runs on the site's management LAN with its own mutual TLS, outside NetBird and outside wg-cp0 ([node-topologies-and-replication-mechanisms.md](node-topologies-and-replication-mechanisms.md#links-between-a-sites-machines), ADR 1326; designed).
 
 **Authority model.** Only command-echelon identities publish on `task/…` and `cmd/effector/…`; sensors are deny-by-default there. **No cross-site command authority:** command at site A publishes only `task/A/…` and `cmd/effector/A/…`.
 
@@ -446,6 +449,27 @@ A router is configured with one JSON5 file — version-controlled, diffable, ren
 ```
 
 The ACL is read at start only: a change takes effect on router restart, not on SIGHUP.
+
+### One link per session
+
+**Status:** built. The router runs one link per session: `transport/unicast/max_links: 1` in `roles/goat-zenoh/templates/config.json5.j2`, which is Zenoh's own default.
+
+A higher cap does not serve the one case it could seem to. `goat` pins the session ZID of most commands to the slot anchor in the operator's certificate ([ADR 1041](../adr/1041-zenoh-router-zid-pinning-and-source-provenance.md), as `open_session_for` in `crates/goat-cli/src/cmd/pubsub.rs` applies it), so a second session under that ZID, or one whose earlier link the router has not reclaimed yet, is refused with `MAX_LINKS`. A second session with a ZID the router already holds is refused at either value, because a `goat` client opens one link and never negotiates more. `goat-cli` already handles it on its own side: the pinned commands retry a refused open six times, 500 ms apart (`MAX_LINKS_RETRIES` in `crates/goat-cli/src/cmd/pubsub.rs`), and the commands that hold a session open (`goat sub`, `goat top`, `goat blob`, the read-only views) take a random ZID.
+
+Measured on Zenoh 1.10.2 over TCP on one host: a router and its clients in one process, and for the last two rows a client in its own process, killed, the silent link made by a relay that stops forwarding without closing:
+
+| Case | Router at 1 | Router at 50 |
+|---|---|---|
+| A second session with the ZID of one that is open | refused | refused |
+| A session reopened right after a clean close, same ZID | opens (1.3 ms) | opens (1.5 ms) |
+| Two routers that each list the other under `connect` | one session; a put reaches the other in 0.2 s | the same |
+| One of those routers restarted | reconnects; a put reaches it in 0.2 s | the same |
+| A client process killed (`kill -9`), then a session opened with its ZID | opens (2.3 ms): the kernel closes the socket, so the router drops the link at once | opens (2.4 ms) |
+| A client whose link goes silent without closing, then a session opened with its ZID | refused until the router's lease ends (5 s, `transport/link/tx/lease`); opens after 8.1 s | opens after 8.1 s |
+
+The last row is the case a lingering link makes, and the cap does not shorten it: the lease does. The pinned commands' retry budget (3 s) is shorter than that wait at either value, so after a silent drop a pinned command run at once reports the refusal.
+
+The template states the one-link rule and where the pinned-ZID case is handled, and the role's render check (`roles/goat-zenoh/tests/render-check.py`) asserts that `max_links` renders once, as 1.
 
 ---
 

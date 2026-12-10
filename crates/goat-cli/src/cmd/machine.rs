@@ -10,8 +10,7 @@ use crate::output::{with_spinner, OutputContext};
 use clap::Subcommand;
 use panoscope_core::portal::{
     MachineBulkEnrollResult, MachineBulkEnrollSpec, MachineBulkSpec, MachineEnrollSpec,
-    MachineReceiveSpec,
-    MachineGrantSpec, MachineListItem, NewTopic, PortalClient, PortalError,
+    MachineGrantSpec, MachineListItem, MachineReceiveSpec, NewTopic, PortalClient, PortalError,
 };
 
 #[derive(Subcommand, Debug)]
@@ -255,9 +254,7 @@ pub async fn run(ctx: &super::Ctx, op: MachineCmd) -> anyhow::Result<()> {
             exercise,
             json,
         } => mesh_key(out, &portal, machine, exercise, json).await,
-        MachineCmd::Revoke { machine, yes, json } => {
-            revoke(out, &portal, machine, yes, json).await
-        }
+        MachineCmd::Revoke { machine, yes, json } => revoke(out, &portal, machine, yes, json).await,
         MachineCmd::Ls { custodian, json } => list(out, &portal, custodian, json).await,
         MachineCmd::Ssh { op } => super::machine_ssh::run(ctx, &portal, op).await,
         MachineCmd::Grant {
@@ -278,7 +275,17 @@ pub async fn run(ctx: &super::Ctx, op: MachineCmd) -> anyhow::Result<()> {
             } else {
                 None
             };
-            grant(out, &portal, custodian, quota, affiliation, site, net_admin, json).await
+            grant(
+                out,
+                &portal,
+                custodian,
+                quota,
+                affiliation,
+                site,
+                net_admin,
+                json,
+            )
+            .await
         }
     }
 }
@@ -290,9 +297,13 @@ async fn list(
     custodian: Option<String>,
     json: bool,
 ) -> anyhow::Result<()> {
-    let res = with_spinner(out, "listing machines", portal.list_machines(custodian.as_deref()))
-        .await
-        .map_err(map_enroll_err)?;
+    let res = with_spinner(
+        out,
+        "listing machines",
+        portal.list_machines(custodian.as_deref()),
+    )
+    .await
+    .map_err(map_enroll_err)?;
     if json {
         println!("{}", serde_json::to_string(&res).unwrap_or_default());
         return Ok(());
@@ -313,7 +324,10 @@ async fn list(
         );
     }
     if let Some(q) = &res.quota {
-        println!("— quota: {}/{} used, {} remaining", q.used, q.quota, q.remaining);
+        println!(
+            "— quota: {}/{} used, {} remaining",
+            q.used, q.quota, q.remaining
+        );
     }
     Ok(())
 }
@@ -438,10 +452,7 @@ mod grant_err_tests {
 
     #[test]
     fn seeding_400_points_at_the_spelling_guard_not_the_missing_flag() {
-        let e = map_grant_err(
-            PortalError::status(StatusCode::BAD_REQUEST),
-            true,
-        );
+        let e = map_grant_err(PortalError::status(StatusCode::BAD_REQUEST), true);
         let msg = e.to_string();
         assert!(msg.contains("goat machine ls"), "{msg}");
         assert!(!msg.contains("pass --affiliation"), "{msg}");
@@ -449,10 +460,7 @@ mod grant_err_tests {
 
     #[test]
     fn quota_only_400_still_asks_for_the_affiliation() {
-        let e = map_grant_err(
-            PortalError::status(StatusCode::BAD_REQUEST),
-            false,
-        );
+        let e = map_grant_err(PortalError::status(StatusCode::BAD_REQUEST), false);
         assert!(e.to_string().contains("--affiliation"), "{e}");
     }
 }
@@ -730,7 +738,10 @@ async fn revoke(
         println!("  mesh     NOT CUT — {}", res.mesh_note);
     }
     if res.quota_remaining >= 0 {
-        println!("  quota    {} remaining for {}", res.quota_remaining, res.custodian);
+        println!(
+            "  quota    {} remaining for {}",
+            res.quota_remaining, res.custodian
+        );
     }
     Ok(())
 }
@@ -785,8 +796,10 @@ fn map_revoke_err(e: PortalError) -> anyhow::Error {
 /// Pure half of the handle→anchor resolution, split out so the ambiguity
 /// refusal is unit-testable without a portal.
 fn resolve_handle_to_anchor(machines: &[MachineListItem], handle: &str) -> anyhow::Result<String> {
-    let matches: Vec<&MachineListItem> =
-        machines.iter().filter(|m| m.system_handle == handle).collect();
+    let matches: Vec<&MachineListItem> = machines
+        .iter()
+        .filter(|m| m.system_handle == handle)
+        .collect();
     match matches.len() {
         0 => anyhow::bail!(
             "no enrolled machine with handle {handle:?} — `goat machine ls` shows the \
@@ -796,7 +809,11 @@ fn resolve_handle_to_anchor(machines: &[MachineListItem], handle: &str) -> anyho
         n => anyhow::bail!(
             "handle {handle:?} matches {n} machines (custodians: {}) — ambiguous; pass \
              the 32-hex slot anchor instead (`goat machine ls` shows both)",
-            matches.iter().map(|m| m.custodian.as_str()).collect::<Vec<_>>().join(", ")
+            matches
+                .iter()
+                .map(|m| m.custodian.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         ),
     }
 }
@@ -890,7 +907,10 @@ async fn enroll_bulk(
         for e in &res.entries {
             let detail = match &e.result {
                 Some(r) if r.keyless || (r.api_key.is_empty() && r.bundle_url.is_empty()) => {
-                    format!("keyless source, slot {} (no key or certificate minted)", r.slot_id)
+                    format!(
+                        "keyless source, slot {} (no key or certificate minted)",
+                        r.slot_id
+                    )
                 }
                 Some(r) if !r.mesh_setup_key.is_empty() => format!("mesh key {}", r.mesh_setup_key),
                 Some(r) if !r.mesh_note.is_empty() => format!("no mesh key — {}", r.mesh_note),
@@ -945,9 +965,19 @@ async fn enroll_bulk(
 fn carriage_request_line(c: &serde_json::Value) -> String {
     let f = |k: &str| c.get(k).and_then(serde_json::Value::as_str).unwrap_or("");
     if f("error_code").is_empty() && f("error").is_empty() {
-        format!("carriage: pod {}  {} {}", f("pod_slot"), f("state"), f("rule_id"))
+        format!(
+            "carriage: pod {}  {} {}",
+            f("pod_slot"),
+            f("state"),
+            f("rule_id")
+        )
     } else {
-        format!("carriage: pod {}  refused {}: {}", f("pod_slot"), f("error_code"), f("error"))
+        format!(
+            "carriage: pod {}  refused {}: {}",
+            f("pod_slot"),
+            f("error_code"),
+            f("error")
+        )
     }
 }
 
@@ -1092,7 +1122,10 @@ fn read_bulk_entries(path: &str) -> anyhow::Result<Vec<BulkEntry>> {
 /// path covers both formats.
 #[cfg(test)]
 fn parse_bulk_specs(raw: &str) -> anyhow::Result<Vec<MachineBulkSpec>> {
-    Ok(parse_bulk_entries(raw)?.into_iter().map(|e| e.spec).collect())
+    Ok(parse_bulk_entries(raw)?
+        .into_iter()
+        .map(|e| e.spec)
+        .collect())
 }
 
 fn parse_bulk_entries(raw: &str) -> anyhow::Result<Vec<BulkEntry>> {
@@ -1183,8 +1216,7 @@ fn check_carriage_fields(s: &mut MachineBulkSpec) -> anyhow::Result<()> {
     let h = s.machine_handle.clone();
     let slots = |v: &mut Option<Vec<String>>, what: &str| -> anyhow::Result<()> {
         for x in v.iter_mut().flatten() {
-            *x = super::carriage::slot(x, what)
-                .map_err(|e| anyhow::anyhow!("machine {h}: {e}"))?;
+            *x = super::carriage::slot(x, what).map_err(|e| anyhow::anyhow!("machine {h}: {e}"))?;
         }
         Ok(())
     };
@@ -1233,16 +1265,26 @@ mod tests {
 
     #[test]
     fn resolve_handle_unique_match() {
-        let ms = vec![item("fra-sensor-01", "aa", "alice"), item("fra-eff-01", "bb", "bob")];
-        assert_eq!(resolve_handle_to_anchor(&ms, "fra-sensor-01").unwrap(), "aa");
+        let ms = vec![
+            item("fra-sensor-01", "aa", "alice"),
+            item("fra-eff-01", "bb", "bob"),
+        ];
+        assert_eq!(
+            resolve_handle_to_anchor(&ms, "fra-sensor-01").unwrap(),
+            "aa"
+        );
     }
 
     #[test]
     fn resolve_handle_refuses_unknown_and_ambiguous() {
         let ms = vec![item("dup", "aa", "alice"), item("dup", "bb", "bob")];
-        let missing = resolve_handle_to_anchor(&ms, "nope").unwrap_err().to_string();
+        let missing = resolve_handle_to_anchor(&ms, "nope")
+            .unwrap_err()
+            .to_string();
         assert!(missing.contains("no enrolled machine"), "{missing}");
-        let ambiguous = resolve_handle_to_anchor(&ms, "dup").unwrap_err().to_string();
+        let ambiguous = resolve_handle_to_anchor(&ms, "dup")
+            .unwrap_err()
+            .to_string();
         assert!(ambiguous.contains("ambiguous"), "{ambiguous}");
         assert!(ambiguous.contains("alice, bob"), "{ambiguous}");
     }
@@ -1264,7 +1306,10 @@ mod tests {
         let msg = map_enroll_err(body_err(400, "workload KID has no mesh mapping")).to_string();
         assert!(msg.contains("enrollment refused (400)"), "{msg}");
         assert!(msg.contains("ADR 1116"), "{msg}");
-        assert!(msg.contains("server: workload KID has no mesh mapping"), "{msg}");
+        assert!(
+            msg.contains("server: workload KID has no mesh mapping"),
+            "{msg}"
+        );
     }
 
     fn coded_err(status: u16, code: &str, message: &str) -> PortalError {
@@ -1308,7 +1353,10 @@ mod tests {
     fn map_grant_err_with_body_composes_server_line() {
         let msg = map_grant_err(body_err(400, "custodian has no affiliation"), false).to_string();
         assert!(msg.contains("--affiliation"), "{msg}");
-        assert!(msg.contains("server: custodian has no affiliation"), "{msg}");
+        assert!(
+            msg.contains("server: custodian has no affiliation"),
+            "{msg}"
+        );
     }
 
     #[test]
@@ -1407,7 +1455,10 @@ mod tests {
         assert_eq!(entries[0].spec.node_class, "KID");
         assert!(entries[1].topics.is_empty());
         let wire = serde_json::to_value(&entries[0].spec).unwrap();
-        assert!(wire.get("topics").is_none(), "topics must not reach the enroll request");
+        assert!(
+            wire.get("topics").is_none(),
+            "topics must not reach the enroll request"
+        );
         assert!(parse_bulk_entries(
             "- {machine_handle: a, node_class: kid, autonomy: manual, topics: [{key: '', format: json}]}\n"
         )
@@ -1501,14 +1552,21 @@ mod tests {
         // partial receive block, a bad pod slot.
         assert!(carriage_flags("m", true, vec![], None, None, None, vec![]).is_err());
         assert!(carriage_flags("m", false, vec![a.clone()], None, None, None, vec![]).is_err());
-        assert!(carriage_flags("m", true, vec![a], Some("udp".into()), None, None, vec![]).is_err());
-        assert!(carriage_flags("m", false, vec![], None, None, None, vec!["pod-1".into()]).is_err());
+        assert!(
+            carriage_flags("m", true, vec![a], Some("udp".into()), None, None, vec![]).is_err()
+        );
+        assert!(
+            carriage_flags("m", false, vec![], None, None, None, vec!["pod-1".into()]).is_err()
+        );
     }
 
     #[test]
     fn carriage_request_lines_show_rule_or_refusal() {
         let ok = serde_json::json!({"pod_slot": "bb", "rule_id": "cr_1", "state": "proposed"});
-        assert_eq!(carriage_request_line(&ok), "carriage: pod bb  proposed cr_1");
+        assert_eq!(
+            carriage_request_line(&ok),
+            "carriage: pod bb  proposed cr_1"
+        );
         let no = serde_json::json!({"pod_slot": "bb", "error_code": "pod_not_registered",
                                     "error": "pod is not registered"});
         assert!(carriage_request_line(&no).contains("refused pod_not_registered"));
@@ -1529,10 +1587,13 @@ mod tests {
     #[test]
     fn revoke_err_405_names_the_undeployed_endpoint_not_a_bad_machine() {
         let msg = map_revoke_err(PortalError::status(reqwest::StatusCode::METHOD_NOT_ALLOWED))
-        .to_string();
+            .to_string();
         assert!(msg.contains("no machine-revoke endpoint"), "{msg}");
         assert!(msg.contains("Nothing was changed"), "{msg}");
-        assert!(msg.contains("/api/vendors/"), "names the interim door: {msg}");
+        assert!(
+            msg.contains("/api/vendors/"),
+            "names the interim door: {msg}"
+        );
     }
 
     // 502 means the mesh cut failed, and the load-bearing fact is that the
@@ -1540,8 +1601,7 @@ mod tests {
     // they think is half-cut.
     #[test]
     fn revoke_err_502_says_nothing_was_changed() {
-        let msg = map_revoke_err(PortalError::status(reqwest::StatusCode::BAD_GATEWAY))
-        .to_string();
+        let msg = map_revoke_err(PortalError::status(reqwest::StatusCode::BAD_GATEWAY)).to_string();
         assert!(msg.contains("NOTHING was changed"), "{msg}");
         assert!(msg.contains("Retry"), "{msg}");
     }

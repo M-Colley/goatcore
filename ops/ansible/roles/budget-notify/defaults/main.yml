@@ -26,11 +26,16 @@ budget_notify_registry_db: /opt/goat-zenoh-portal/registry.db
 # Which store the portal registry is on (ADR 1165 step A). Follows the goatnet's
 # portal_store; on postgres the notifier reads the slots table through
 # `docker exec <container> psql` (local socket, read-only session) and
-# budget_notify_registry_db is unused.
-budget_notify_registry_store: "{{ portal_store | default('sqlite') }}"
-budget_notify_pg_container: "{{ portal_db_container | default('postgres-a') }}"
-budget_notify_pg_db: "{{ portal_db_name | default('portal_registry') }}"
-budget_notify_pg_user: "{{ portal_db_user | default('portal') }}"
+# budget_notify_registry_db is unused. The container, database, schema and
+# login are goat-zenoh-portal-store's own (tasks/main.yml loads its defaults),
+# so they follow admin_stores_shared_database (ADR 1296): the portal_registry
+# database and public while it is false, goat_admin and schema portal_registry
+# while it is true.
+budget_notify_registry_store: "{{ portal_store }}"
+budget_notify_pg_container: "{{ portal_db_container }}"
+budget_notify_pg_db: "{{ portal_db_database }}"
+budget_notify_pg_schema: "{{ portal_db_tables_schema }}"
+budget_notify_pg_user: "{{ portal_db_user }}"
 
 # handle -> email projection, rendered from the operator manifests
 # (ops/operators/<env>/*.yml) — registry-projection interim, the same pattern

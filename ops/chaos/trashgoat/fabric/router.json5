@@ -1,0 +1,23 @@
+// The nightly chaos run's fabric router (ADR 1322 decision 3): one goat Zenoh
+// router, plain tcp inside the job's Docker network, with a RocksDB storage
+// for trashgoat/** in the volume fabric.sh mounts at /var/zenoh. CI only;
+// a goatnet's router config is the goat-zenoh role's, not this.
+{
+  mode: "router",
+  listen: { endpoints: ["tcp/0.0.0.0:7447"] },
+  scouting: { multicast: { enabled: false }, gossip: { enabled: false } },
+  plugins_loading: { enabled: true, search_dirs: ["/"] },
+  plugins: {
+    storage_manager: {
+      // The FIPS router image bakes its matched RocksDB backend here.
+      backend_search_dirs: ["/opt/zenoh/plugins-baked"],
+      volumes: { rocksdb: {} },
+      storages: {
+        trashgoat: {
+          key_expr: "trashgoat/**",
+          volume: { id: "rocksdb", dir: "trashgoat", create_db: true, on_closure: "do_nothing" },
+        },
+      },
+    },
+  },
+}

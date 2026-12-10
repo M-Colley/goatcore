@@ -51,6 +51,13 @@ func (s *Server) handleInviteAcceptSubmit(w http.ResponseWriter, r *http.Request
 		s.candidateError(w, r, 400, "Enter your email address on the invitation form and submit again.")
 		return
 	}
+	// Take the invite before the identity exists (inventory C39): a token
+	// that another accept took first creates no second identity. The taken
+	// row is the one the identity is built from.
+	if inv, err = s.Invites.MarkUsed(token, email); err != nil {
+		s.candidateError(w, r, 400, "This invitation is unavailable or has expired. Please ask your sponsor for a new invite.")
+		return
+	}
 	idp, ok := s.Cfg.IdP(inv.IdPKey)
 	if !ok {
 		slog.ErrorContext(r.Context(), "invite identity provider unavailable", "idp", inv.IdPKey)
@@ -69,20 +76,14 @@ func (s *Server) handleInviteAcceptSubmit(w http.ResponseWriter, r *http.Request
 	identity, err := cli.CreateIdentity(r.Context(), createReq)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "invite identity creation failed", "err", err)
-		s.candidateError(w, r, 502, "We could not confirm that your account was created. Please contact your sponsor before submitting again.")
+		s.candidateError(w, r, 502, "We could not confirm that your account was created. This invitation is now used: please contact your sponsor.")
 		return
 	}
-	rl, err := cli.MintRecoveryLink(r.Context(), identity.ID)
+	rl, err := s.mintRecoveryRecorded(r.Context(), cli, identity.ID, "<invite-redemption>", mintReasonInvite)
 	if err != nil {
 		slog.ErrorContext(r.Context(), "invite recovery link failed", "err", err)
 		s.candidateError(w, r, 502, "Your account was created, but we could not provide its setup link. Please ask your sponsor for a recovery link.")
 		return
-	}
-	if err := s.Invites.MarkUsed(token, email); err != nil {
-		// The Kratos identity was created; the invite couldn't be marked used.
-		// Log but don't fail the user — they have their identity. Operator
-		// will see the audit trail.
-		slog.Error("mark used after accept", slog.String("token_prefix", token[:8]), slog.String("err", err.Error()))
 	}
 
 	tokPrefix := token
@@ -92,7 +93,7 @@ func (s *Server) handleInviteAcceptSubmit(w http.ResponseWriter, r *http.Request
 	// We emit using a synthesized actor distinguished by a literal value
 	// so the audit shows "invite redemption" without lying that an admin did it.
 	systemActor := Actor{Email: "<invite-redemption>", AAL: "n/a", SourceIP: firstSet(r.Header.Get("X-Real-IP"), r.Header.Get("X-Forwarded-For"), r.RemoteAddr)}
-	s.emitAuditWithInviteToken(r, systemActor, "accept_invite", tokPrefix, idp.Key, nil, map[string]interface{}{"email": email, "groups": inv.PresetGroups}, false, "ok", "")
+	s.emitAuditWithInviteToken(r, systemActor, "accept_invite", tokPrefix, idp.Key, nil, map[string]interface{}{"email": email, "groups": inv.PresetGroups, "invite_id": inv.ID}, false, "ok", "")
 	s.emitAudit(r, systemActor, "create_identity", identity, idp.Key, nil, map[string]interface{}{"email": email, "groups": inv.PresetGroups, "via": "invite", "email_verified": bound}, false, "ok", "")
 	s.emitAudit(r, systemActor, "mint_recovery_link", identity, idp.Key, nil, nil, false, "ok", "")
 

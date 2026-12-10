@@ -8,7 +8,6 @@ endpoint) on a loopback port. Skipped, and saying so, when ansible-playbook is
 not on PATH.
 """
 from http.server import ThreadingHTTPServer
-import json
 import os
 from pathlib import Path
 import shutil
@@ -24,6 +23,11 @@ import yaml
 
 from test_dashboard_client_at_hub import Hydra as AdminHydra, writes
 
+# The hub-only gate each Hydra client writer runs first (roles/ory/tasks/hub-only.yml)
+# reads the site's hub record through docker, with become; a stand-in answers as
+# the hub, and a pass-through become keeps it on PATH.
+HUB_RECORD_PATH = f"{Path(__file__).resolve().parents[1] / 'hub-record'}{os.pathsep}{os.environ.get('PATH', '')}"
+HUB_RECORD_SUDO = str(Path(__file__).resolve().parents[1] / 'hub-record' / 'sudo')
 ANSIBLE = Path(__file__).resolve().parents[2]
 SECRET = "s" * 40
 URL = "https://dashboard.zagros.zagros.example.org"
@@ -40,7 +44,8 @@ class Hydra(AdminHydra):
 
     def do_POST(self):
         if self.path != "/oauth2/token":
-            return super().do_POST()
+            super().do_POST()
+            return
         form = {k: v[0] for k, v in parse_qs(self.rfile.read(int(self.headers["Content-Length"])).decode()).items()}
         auth = self.headers.get("Authorization", "")
         if auth.startswith("Basic "):
@@ -51,10 +56,12 @@ class Hydra(AdminHydra):
         AdminHydra.seen.append(("TOKEN", self.path, {"client_id": cid, "how": how}))
         if Hydra.token_status and Hydra.token_status_times != 0:
             Hydra.token_status_times -= 1
-            return self._reply(Hydra.token_status, b'{"error":"server_error"}')
+            self._reply(Hydra.token_status, b'{"error":"server_error"}')
+            return
         c = AdminHydra.clients.get(cid, {})
         if c.get("token_endpoint_auth_method", "client_secret_basic") != how or c.get("client_secret") != secret:
-            return self._reply(401, b'{"error":"invalid_client"}')
+            self._reply(401, b'{"error":"invalid_client"}')
+            return
         self._reply(400, b'{"error":"invalid_grant"}')
 
 
@@ -94,7 +101,7 @@ class ConfidentialClientSecret(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / "play.yml").write_text(yaml.safe_dump(play))
             (Path(tmp) / "extra.yml").write_text(yaml.safe_dump(extra))
-            env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False",
+            env = dict(os.environ, PATH=HUB_RECORD_PATH, ANSIBLE_BECOME_EXE=HUB_RECORD_SUDO, ANSIBLE_NOCOLOR="1", ANSIBLE_LOCALHOST_WARNING="False",
                        ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"))
             p = subprocess.run(["ansible-playbook", "-i", "localhost,", str(Path(tmp) / "play.yml"),
                                 "-e", f"@{Path(tmp) / 'extra.yml'}"],

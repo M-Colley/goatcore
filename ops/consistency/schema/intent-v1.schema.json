@@ -53,7 +53,7 @@
     },
     "ca_id": {
       "type": ["string", "null"],
-      "description": "The per-goatnet offline CA that CF-5 will sign this artifact with, resolved from the group_vars key named by `ca_id_var:` in fleet-pins.yaml. Null when no key is declared, when nothing resolves, or when two members resolve it to DIFFERENT values — the last of which is a real finding and is left null rather than guessed."
+      "description": "The per-goatnet offline CA that CF-5 will sign this artifact with, resolved from the group_vars key named by `ca_id_var:` in fleet-pins.yaml, else from `goat_ca_id`. Null when nothing resolves, or when two members resolve it to DIFFERENT values — the last of which is a real finding and is left null rather than guessed."
     },
     "content_hash": {
       "type": "string",
@@ -62,7 +62,7 @@
     },
     "sources": {
       "type": "object",
-      "description": "Repo-relative path -> sha256 of the exact bytes of every input file this generation was rendered from. Part of the hashed body, so an input edit is a new generation even when no resolved value moved.",
+      "description": "Repo-relative path -> sha256 of every input file this generation was rendered from. A pin table (ops/pins/fleet-pins.yaml, ops/pins/lite-pins.yaml) is hashed as the canonical JSON of this goatnet's own part of it: its `goatnets:` row, every component definition, and only the deviations scoped to the goatnet or its members, so another goatnet's rows leave this generation and its signature current. Every other file is hashed as its exact bytes. Part of the hashed body, so an edit to this goatnet's inputs is a new generation even when no resolved value moved.",
       "additionalProperties": {
         "type": "string",
         "pattern": "^sha256:[0-9a-f]{64}$"

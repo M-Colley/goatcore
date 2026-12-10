@@ -32,13 +32,12 @@ on:
   # bypasses this guard entirely. That is a real gap and it is 's, not
   # something a paths filter or a trigger change can close.
   # Publishers keep push: on purpose — the merge commit is the artifact.
+  # No path filter: cargo-deny-result reports on every pull request and on the
+  # queue's commit; the changes job decides whether the scans run, and a
+  # skipped scan counts as passed (docs/design/ci-discipline.md, "One result
+  # per workflow family").
   pull_request:
-    paths:
-      - 'Cargo.toml'
-      - 'Cargo.lock'
-      - 'deny.toml'
-      - '**/Cargo.toml'
-      - '.github/workflows/cargo-deny.yml'
+  merge_group:
 
 concurrency:
   group: cargo-deny-${{ github.ref }}
@@ -48,8 +47,33 @@ permissions:
   contents: read
 
 jobs:
+  changes:
+    name: Which cargo-deny scans this change needs
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      run: ${{ steps.decide.outputs.run }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - id: decide
+        env:
+          EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
+          PATHS: |
+            Cargo.toml
+            Cargo.lock
+            deny.toml
+            **/Cargo.toml
+            .github/workflows/cargo-deny.yml
+            ops/ci/changed-paths.py
+        run: python3 ops/ci/changed-paths.py
+
   cargo-deny:
     name: cargo-deny (root workspace)
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -72,6 +96,8 @@ jobs:
   # trigger on the same Cargo.toml/lock changes, so the install cost profile matches.
   cargo-deny-grant-crypto:
     name: cargo-deny (ops/grant-crypto sdk + keyd)
+    needs: changes
+    if: needs.changes.outputs.run == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -86,3 +112,20 @@ jobs:
         run: cargo-deny --manifest-path ops/grant-crypto/sdk/Cargo.toml --config deny.toml check licenses bans sources
       - name: Run cargo-deny against the grant-keyd workspace with the root policy
         run: cargo-deny --manifest-path ops/grant-crypto/keyd/Cargo.toml --config deny.toml check licenses bans sources
+
+  cargo-deny-result:
+    name: cargo-deny-result
+    if: always()
+    needs: [changes, cargo-deny, cargo-deny-grant-crypto]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Every scan passed or was not needed
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          echo "$RESULTS" | python3 -c '
+          import json, sys
+          bad = {k: v["result"] for k, v in json.load(sys.stdin).items() if v["result"] not in ("success", "skipped")}
+          print(bad or "every job passed or was not needed")
+          sys.exit(1 if bad else 0)'

@@ -80,8 +80,13 @@ Rules that keep the checks honest:
   round-trip script is streamed over that ssh with `bash -s`; nothing is copied to a host.
   With `FED_SSH_KNOWN_HOSTS` (a known_hosts file holding the cores' host keys) ssh verifies
   each host's identity and refuses an unknown or changed key; unset, it runs without checking,
-  as before, and the bundle records which (`inputs.ssh_host_keys_verified`). The responders are
-  started by whoever runs the drill. The probe sessions are too, unless a launcher is named
+  as before, and the bundle records which (`inputs.ssh_host_keys_verified`). Each run starts
+  our responder (`roundtrip/responder.py`, answering the partner's probes) on our core, over the
+  same ssh, streamed with `roundtrip/responder-start.sh`: one process per partner, kept when one
+  started from the same `responder.py` is running, replaced when not, and left running for the
+  partner's phase 14 (built; tests `test_roundtrip.py`, `test_acceptance.py`). It needs both
+  directions; `FED_ACCEPTANCE_RESPONDER=0` leaves it to a drill that starts its own, as the
+  federation e2e harness does. The probe sessions are too, unless a launcher is named
   (§2.4).
 
 Tier 1 (each phase's own end state) belongs to the phases.
@@ -239,8 +244,8 @@ edge host itself (`FED_PL_LOCAL=1`). It serves as a drill's launcher (`FED_PROBE
 partner's edge host with the partner's identities) or as a side's own (`FED_PROBE_LAUNCHER_OURS`,
 §6.4, on our edge host with our identities); which, is only where it runs and which certificates
 `FED_PL_DIR` holds. It carries no identity and mints nothing. Each probe is a zenoh client in a
-container whose image is the edge host's `zenoh_router_image` from its `pins.yml`
-(`FED_PL_PINS`), pinned by digest (X-PROBE-002 otherwise); its zenoh config is
+container whose image is `FED_PL_IMAGE`, else the edge host's `zenoh_router_image` from its
+`pins.yml` (`FED_PL_PINS`), pinned by digest (X-PROBE-002 otherwise); its zenoh config is
 `ops/federation/standup/probe.json5`. Its files live under `/run/goat-probe` (tmpfs, so a key
 does not outlive a reboot), the key mode 0600 in a folder of mode 0700. Its REST port binds to
 one address (`FED_PL_REST_IP`; 0.0.0.0 is refused), because whoever reaches that port writes as
@@ -799,6 +804,19 @@ federation test environment's bilateral unit gives each side its own launcher an
 combined verdicts to be PASS (`federation-e2e-environment.md`, "The partner's half of
 acceptance"). **Not measured:** that unit has not been run on this change, and no two real
 environments have run it (goatbuilder 1.0 gate rows B2 and B9).
+
+**goatbuilder gives a side its own launcher: built, not measured.** In a session
+(`federate test --bilateral`, or `FED_ACCEPTANCE_SESSION`) where the operator gave no launcher and
+no probe, phase 14 starts with `FED_PROBE_LAUNCHER_OURS=ops/federation/standup/probe-identities.sh`
+and the values it and `probe-launcher.sh` read, each derived from the deployment
+(`crates/goatbuilder/src/federate/probe_env.rs`): the agreement, our outward leaf and the
+partner's CA certificate in the working directory, our edge host and its address, the partner's
+link address phase 9 rendered, our edge's image, and our CA's issued-certificates record beside
+its state. The partner's core's name crosses in neither the package nor the agreement, so it is
+declared (`goat_federation_partner_core_cn`), never guessed. A value nothing gives stops phase 14
+before acceptance.sh starts (GB-623), naming it and where it is read. Tested on the federate
+tests' stand-in world (`crates/goatbuilder/tests/federate_probe_launcher.rs`); no two real
+environments have run it.
 
 In a session, each side holds only its own core, edge and SPIRE server. Before this, two groups
 of rows could not pass that way, so a combined verdict stayed open (exit 3) even when everything

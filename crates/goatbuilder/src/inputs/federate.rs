@@ -161,6 +161,19 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Result<Vec<Input>> {
             "<peering>_core (the core the republisher play is limited to)",
         ),
     ));
+    v.push(Input::new(
+        "republisher_limit",
+        format!("{edge_group}:{}_core", o.with),
+        Source::derived(
+            "edge_group and core_group (above)",
+            "<edge_group>:<core_group> (phase 12's republisher run, whose last play restarts the edge and the republisher together)",
+        ),
+    ));
+    v.push(Input::new(
+        "goat_peering_restart_together",
+        "true",
+        Source::default("phase 12's two plays owe their restarts; the republisher run's last play restarts both in one task".to_string()),
+    ));
     match o.r#as {
         Some(a) => v.push(Input::new("as", a, Source::arg("--as"))),
         None => {
@@ -337,6 +350,8 @@ const PATH_INPUTS: &[&str] = &[
     "FED_CA_CERT",
     "FED_CA_KEY",
     "FED_CA_KEY_AGE",
+    "FED_CA_ROTATION_RECORD",
+    "FED_NEXT_CA_CERT",
     "FED_AGE_IDENTITY",
     "FED_DECLARATION",
     "SSL_CERT_FILE",
@@ -388,6 +403,13 @@ fn classify(repo: &Path, d: &Decl, edge_group: &str, source: &str) -> Source {
             d.path.clone(),
             yaml_line(&d.text, &[Seg::Key("deploy"), Seg::Key("aws_profile")]),
             "deploy.aws_profile",
+        );
+    }
+    if source.starts_with("goatbuilder.yaml deploy.cloud") {
+        return Source::file(
+            d.path.clone(),
+            yaml_line(&d.text, &[Seg::Key("deploy"), Seg::Key("cloud")]),
+            "deploy.cloud",
         );
     }
     if source.starts_with("the allocated core group") {

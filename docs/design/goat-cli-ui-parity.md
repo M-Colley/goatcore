@@ -188,7 +188,7 @@ The `goat admin` commands and the console call the same APIs (`/api/onboard/*`, 
 | `admin org tree\|register\|set-parent\|update\|alias\|merge\|unmerge` | **ABSENT** | Org-registry stewardship (ADR 1112) is CLI-only beyond the review-gate slice. Owned by goat#1907 |
 | `admin members move` | **ABSENT (designed)** | Console mesh-membership lane is explicitly planned in id-admin-console.md — same engine, `surface: portal`. Dormancy release is owned by goat#1044; the general lane is owned by goat#1908 |
 | `admin peer ls\|cut` | SIBLING(netbird-dashboard) | Mesh roster + peer delete exist there; the CLI adds the selector safety + audit |
-| `admin pqc on\|off` | CLI-ONLY | SSH actuation that bounces the target's tunnel; the durable fleet path is the `rosenpass_enabled` group_var |
+| `admin pqc on\|strict\|off` | CLI-ONLY | SSH actuation that bounces the target's tunnel; the durable fleet path is the `pq_mlkem_enabled` / `pq_mlkem_strict` group_vars and the management floor |
 | `admin client onboard` | CLI-ONLY | Offline-CA bundle mint — CA material never touches a server |
 | `admin operator onboard` | CLI-ONLY | Shells an ansible playbook; infra provisioning, not a web action |
 | `admin platform-admin status\|grant\|revoke` | CLI-ONLY | Makes/unmakes a platform admin across every plane at once — ory, mesh, operator-key, sponsorship, and via ansible the ssh-key union + 1Password team (ADR 1182, [platform-admin-lifecycle.md](platform-admin-lifecycle.md)). Shells ansible and touches 1Password, so like `admin operator onboard` it is not a single web action; `status` is read-only |

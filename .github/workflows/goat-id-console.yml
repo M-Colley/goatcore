@@ -60,7 +60,7 @@ jobs:
           --health-retries 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+      - uses: ./.github/actions/setup-go-main-cache
         with:
           go-version-file: ops/goat-id-console/go.mod
           cache-dependency-path: ops/goat-id-console/go.sum
@@ -115,7 +115,7 @@ jobs:
         run: |
           docker exec "${{ job.services.postgres.id }}" psql -U postgres -c "ALTER SYSTEM SET max_connections = 500"
           docker restart "${{ job.services.postgres.id }}"
-          for i in $(seq 1 30); do
+          for _ in $(seq 1 30); do
             docker exec "${{ job.services.postgres.id }}" pg_isready -U postgres && break
             sleep 2
           done

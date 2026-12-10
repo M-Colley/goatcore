@@ -2334,7 +2334,9 @@ mod tests {
 
     #[test]
     fn repo_404_maps_to_scope_hint() {
-        let err = map_repo_err(PortalError::NotFound { path: String::new() });
+        let err = map_repo_err(PortalError::NotFound {
+            path: String::new(),
+        });
         assert!(err.to_string().contains("proposal not found"));
     }
 
@@ -2347,7 +2349,9 @@ mod tests {
     #[test]
     fn onboard_endpoint_hint_present_on_fallback_repo_access() {
         let portal = PortalClient::new("https://portal.example".to_string(), "k".to_string());
-        let base = map_repo_err(PortalError::NotFound { path: String::new() });
+        let base = map_repo_err(PortalError::NotFound {
+            path: String::new(),
+        });
         let err = crate::cmd::vendor::append_onboard_hint(&portal, base);
         let rendered = err.to_string();
         assert!(rendered.contains("proposal not found"));
@@ -2358,7 +2362,9 @@ mod tests {
     fn onboard_endpoint_hint_absent_when_configured_repo_access() {
         let portal = PortalClient::new("https://portal.example".to_string(), "k".to_string())
             .with_onboard_endpoint("https://onboard.example");
-        let base = map_repo_err(PortalError::NotFound { path: String::new() });
+        let base = map_repo_err(PortalError::NotFound {
+            path: String::new(),
+        });
         let err = crate::cmd::vendor::append_onboard_hint(&portal, base);
         let rendered = err.to_string();
         assert!(rendered.contains("proposal not found"));

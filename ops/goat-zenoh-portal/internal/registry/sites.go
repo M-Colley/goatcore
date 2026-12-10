@@ -23,7 +23,9 @@ const (
 	sqlstateNotOwnerSite = "GP001"
 	sqlstateAlreadyDone  = "GP002"
 	sqlstateStale        = "GP003"
+	sqlstateRestamped    = "GP004"
 	sqlstateNoData       = "P0002"
+	sqlstateCardinality  = "21000" // portal_org_id_held: more than one org holds the prefix
 )
 
 // ErrNotOwnerSite is a write refused because another site owns the record.
@@ -46,7 +48,7 @@ func (e siteError) Is(target error) bool { return target == e.sentinel }
 
 // mapSiteError turns the schema functions' SQLSTATEs into the registry's
 // errors: GP001 is ErrNotOwnerSite, GP002 ErrAlreadyDone, GP003
-// ErrStaleGeneration, P0002 ErrNotFound.
+// ErrStaleGeneration, GP004 ErrSlotRestamped, P0002 ErrNotFound.
 // Any other error is returned unchanged.
 func mapSiteError(err error) error {
 	var pgErr *pgconn.PgError
@@ -64,8 +66,12 @@ func mapSiteError(err error) error {
 		return siteError{sentinel: ErrAlreadyDone, msg: msg}
 	case sqlstateStale:
 		return siteError{sentinel: ErrStaleGeneration, msg: msg}
+	case sqlstateRestamped:
+		return siteError{sentinel: ErrSlotRestamped, msg: msg}
 	case sqlstateNoData:
 		return siteError{sentinel: ErrNotFound, msg: msg}
+	case sqlstateCardinality:
+		return siteError{sentinel: ErrOrgPrefixQueued, msg: msg}
 	}
 	return err
 }
@@ -74,13 +80,42 @@ func mapSiteError(err error) error {
 // records one: every owner check would pass, at every site.
 var ErrSiteNameCleared = errors.New("this registry records a site name and none was given")
 
+// ErrSiteNotInstalled refuses a start whose GOAT_SITE is not the name the
+// installer records at this site (goat_installer.site, schema version 13), or
+// where the installer records the goatnet's hub but no name for this site.
+var ErrSiteNotInstalled = errors.New("GOAT_SITE is not the site name the installer records in this database")
+
 // SetSite records the name of the site this portal runs at (design §9.1 P5),
 // read from GOAT_SITE at start. The name is local to this site's database.
 // An empty name is a portal at one site only: every owner check passes. A
 // name once recorded is never cleared: an empty name at such a registry is
-// ErrSiteNameCleared.
+// ErrSiteNameCleared. Where the installer records this site's name, a
+// different name is ErrSiteNotInstalled; so is any name where the installer
+// records the hub but no site name.
 func (r *Registry) SetSite(ctx context.Context, site string) error {
 	site = strings.TrimSpace(site)
+	var rec struct {
+		Installed sql.NullString `db:"installed"`
+		Only      bool           `db:"only"`
+		Hub       bool           `db:"hub"`
+	}
+	if err := r.db.GetContext(ctx, &rec, `SELECT portal_installer_site() AS installed, portal_site_from_installer_only() AS only, portal_hub_site() IS NOT NULL AS hub`); err != nil {
+		return fmt.Errorf("read the installer's site name: %w", err)
+	}
+	switch {
+	case rec.Installed.Valid && rec.Installed.String != site:
+		return fmt.Errorf("%w: GOAT_SITE=%q, the installer records %q; set GOAT_SITE=%s, or run the goat-zenoh-portal-store role with goatnet_site set to this site's name",
+			ErrSiteNotInstalled, site, rec.Installed.String, rec.Installed.String)
+	case !rec.Installed.Valid && rec.Only:
+		return fmt.Errorf("%w: the installer records the goatnet's hub here but no name for this site; run the goat-zenoh-portal-store role with goatnet_site set to this site's name",
+			ErrSiteNotInstalled)
+	case rec.Hub && !rec.Only:
+		// The installer's record of the hub, without the installer's site
+		// reader: a record from before registry version 13, or a reader
+		// the installer did not make.
+		return fmt.Errorf("%w: the installer records the goatnet's hub here but not this site's name in registry version 13's form; run the goat-zenoh-portal-store role with goatnet_site set to this site's name",
+			ErrSiteNotInstalled)
+	}
 	if site == "" {
 		cur, err := r.Site(ctx)
 		if err != nil {
@@ -235,7 +270,8 @@ var ErrSlotRangesChanged = errors.New("the declared slot ranges differ from the 
 // same everywhere and each slot has one owner. A different list is
 // ErrSlotRangesChanged; changing the ranges is a change made at the hub after
 // heal (design §3, class 5), never by restarting one site with another list.
-// An empty declared list checks nothing.
+// An empty declared list checks nothing. A portal with a site name uses
+// ApplySlotRanges, which writes ranges only at the hub.
 func (r *Registry) EnsureSlotRanges(ctx context.Context, ranges []SlotRange) error {
 	if len(ranges) == 0 {
 		return nil
@@ -263,6 +299,138 @@ func (r *Registry) EnsureSlotRanges(ctx context.Context, ranges []SlotRange) err
 			`INSERT INTO slot_ranges (site, lo, hi) VALUES ($1, $2, $3) ON CONFLICT (site, lo) DO NOTHING`,
 			sr.Site, sr.Lo, sr.Hi); err != nil {
 			return fmt.Errorf("slot range %s:%d-%d: %w", sr.Site, sr.Lo, sr.Hi, err)
+		}
+	}
+	return nil
+}
+
+// ErrHubUnset is a portal with a site and a hub whose database names no hub:
+// the installer has recorded none (installer/hub.sql).
+var ErrHubUnset = errors.New("the database names no hub (the installer has recorded none)")
+
+// ErrHubMismatch is a portal whose GOAT_HUB_SITE is not the hub its database
+// names (the installer's record).
+var ErrHubMismatch = errors.New("GOAT_HUB_SITE is not the hub the database names")
+
+// ErrSlotRangesOverlap is a range the hub was asked to write that overlaps
+// one the registry holds.
+var ErrSlotRangesOverlap = errors.New("slot range overlaps one the registry holds")
+
+// AtHub reports whether this registry is at the goatnet's hub, as the store's
+// own hub-only checks decide it (portal_at_hub(), schema version 7): a
+// registry with no site is at the hub; one with a site is at the hub only when
+// the installer's record names this site as the hub and every site records
+// that hub. A command that writes for the whole goatnet (inventory class 5)
+// asks this before it writes, and nothing the caller passes changes it.
+func (r *Registry) AtHub(ctx context.Context) (bool, error) {
+	var at bool
+	err := r.reader().GetContext(ctx, &at, `SELECT portal_at_hub()`)
+	return at, err
+}
+
+// HubSite returns the hub the database names (the installer's record,
+// installer/hub.sql), or "".
+func (r *Registry) HubSite(ctx context.Context) (string, error) {
+	var s string
+	err := r.reader().GetContext(ctx, &s, `SELECT coalesce(portal_hub_site(), '')`)
+	return s, err
+}
+
+// RequireHub checks, at start, that the hub this portal was given
+// (GOAT_HUB_SITE) is the hub its database names. The registry's own checks
+// (slot_ranges written at the hub only) read the installer's record, and
+// the owner checks read GOAT_HUB_SITE, so the two must agree. An empty hub is
+// a single-site portal and needs no setting.
+func (r *Registry) RequireHub(ctx context.Context, hub string) error {
+	hub = strings.TrimSpace(hub)
+	if hub == "" {
+		return nil
+	}
+	db, err := r.HubSite(ctx)
+	if err != nil {
+		return fmt.Errorf("read the hub: %w", err)
+	}
+	if db == "" {
+		return fmt.Errorf("%w: GOAT_HUB_SITE is %s; run the goat-zenoh-portal-store role with goatnet_hub_site set, which records the hub in this database", ErrHubUnset, hub)
+	}
+	if db != hub {
+		return fmt.Errorf("%w: GOAT_HUB_SITE is %s and the database records hub %s; set one goatnet_hub_site for the goatnet and run the goat-zenoh-portal-store role", ErrHubMismatch, hub, db)
+	}
+	return nil
+}
+
+func rangeList(rs []SlotRange) string {
+	parts := make([]string, 0, len(rs))
+	for _, sr := range rs {
+		parts = append(parts, fmt.Sprintf("%s:%d-%d", sr.Site, sr.Lo, sr.Hi))
+	}
+	sort.Strings(parts)
+	if len(parts) == 0 {
+		return "none"
+	}
+	return strings.Join(parts, ",")
+}
+
+// ApplySlotRanges records this portal's declared ranges at start. Ranges are
+// written only at the hub (design island-mode-multi-writer.md §5.2):
+//   - a single-site portal (no site) is EnsureSlotRanges;
+//   - at the hub (site == hub) every range the registry holds must be
+//     declared (ErrSlotRangesChanged otherwise: a range is never removed by a
+//     restart), and each declared range not held is written, unless it
+//     overlaps one held (ErrSlotRangesOverlap);
+//   - at any other site nothing is written: the declared list must be exactly
+//     the hub's (ErrSlotRangesChanged names both), and a site whose registry
+//     has not received the hub's ranges yet does not start.
+//
+// The database enforces the same: slot_ranges refuses a local write away from
+// the hub (ErrNotOwnerSite) and any overlap.
+func (r *Registry) ApplySlotRanges(ctx context.Context, ranges []SlotRange, site, hub string) error {
+	site, hub = strings.TrimSpace(site), strings.TrimSpace(hub)
+	if site == "" {
+		return r.EnsureSlotRanges(ctx, ranges)
+	}
+	held, err := r.SlotRanges(ctx)
+	if err != nil {
+		return fmt.Errorf("read slot ranges: %w", err)
+	}
+	if site != hub {
+		if rangeList(held) != rangeList(ranges) {
+			why := ""
+			if len(held) == 0 {
+				why = "; the hub's ranges have not reached this site yet"
+			}
+			return fmt.Errorf("%w: this site (%s) declares %s, the hub (%s) wrote %s%s; declare the hub's list here",
+				ErrSlotRangesChanged, site, rangeList(ranges), hub, rangeList(held), why)
+		}
+		return nil
+	}
+	declared := map[SlotRange]bool{}
+	for _, c := range ranges {
+		declared[c] = true
+	}
+	for _, h := range held {
+		if !declared[h] {
+			return fmt.Errorf("%w: the registry holds %s:%d-%d and PORTAL_SLOT_RANGES (%s) leaves it out; a range is never removed by a restart",
+				ErrSlotRangesChanged, h.Site, h.Lo, h.Hi, rangeList(ranges))
+		}
+	}
+	for _, c := range ranges {
+		for _, h := range held {
+			if c != h && c.Lo <= h.Hi && h.Lo <= c.Hi {
+				return fmt.Errorf("%w: %s:%d-%d overlaps %s:%d-%d; change PORTAL_SLOT_RANGES at the hub",
+					ErrSlotRangesOverlap, c.Site, c.Lo, c.Hi, h.Site, h.Lo, h.Hi)
+			}
+		}
+	}
+	for _, sr := range ranges {
+		if _, err := r.db.ExecContext(ctx,
+			`INSERT INTO slot_ranges (site, lo, hi) VALUES ($1, $2, $3) ON CONFLICT (site, lo) DO NOTHING`,
+			sr.Site, sr.Lo, sr.Hi); err != nil {
+			var pgErr *pgconn.PgError
+			if errors.As(err, &pgErr) && (pgErr.Code == "23P01" || pgErr.Code == "23514") {
+				return fmt.Errorf("%w: %s:%d-%d: %s", ErrSlotRangesOverlap, sr.Site, sr.Lo, sr.Hi, pgErr.Message)
+			}
+			return fmt.Errorf("slot range %s:%d-%d: %w", sr.Site, sr.Lo, sr.Hi, mapSiteError(err))
 		}
 	}
 	return nil

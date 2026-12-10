@@ -25,7 +25,13 @@ fn bound_refuses_a_pipe_in_one_line_and_exits_zero() {
 
 #[test]
 fn bound_is_hidden_from_help() {
-    let out = test_home::isolate(&mut Command::new(env!("CARGO_BIN_EXE_goatbuilder"))).arg("--help").output().expect("run --help");
+    let out = test_home::isolate(&mut Command::new(env!("CARGO_BIN_EXE_goatbuilder")))
+        .arg("--help")
+        .output()
+        .expect("run --help");
     let help = String::from_utf8_lossy(&out.stdout);
-    assert!(!help.lines().any(|l| l.trim_start().starts_with("bound")), "{help}");
+    assert!(
+        !help.lines().any(|l| l.trim_start().starts_with("bound")),
+        "{help}"
+    );
 }

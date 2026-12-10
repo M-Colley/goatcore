@@ -79,16 +79,17 @@ admission audit, its own Zenoh router and the node-scoped health publishers.
 
 **What a phone node replicates: decided.** A full joiner holds a copy of the
 goatnet's control-plane databases, and every replicating site keeps a
-replication slot for it. Operator decision, 2026-11-15 (gate group D, D2): a
+replication slot for it. Decided 2026-11-15 (gate group D, D2): a
 phone stays a full `core` joiner for goatbuilder 1.0. How long it may be off
 before a slot is invalidated, what it sees when it returns, and how it is
 seeded again are measured on lab containers, and the re-seed is built as
 `goatbuilder join-node ... --reseed`, its helper measured on the same containers
 ([goatbuilder-hardware-measurement.md](goatbuilder-hardware-measurement.md),
 "How long a phone may be off"). A goatnet's own WAL rate, which sets the
-budget, is measured during gate row H8's week, in the same section. A lighter profile, a mesh peer with its own
-router and local services that is not a replication member, is a later class
-value: [phone-peer-profile.md](phone-peer-profile.md), designed, not built.
+budget, is measured during gate row H8's week, in the same section. A lighter kind, a mesh peer with its own
+router and local services that is not a replication member, is its own type,
+`--class phone-peer`: [phone-peer-profile.md](phone-peer-profile.md), built as
+a plan, not measured.
 
 ## Staying up
 

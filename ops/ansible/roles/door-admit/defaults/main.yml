@@ -6,17 +6,41 @@
 # which signs the person in and passes their ID token; door-admit decides from the
 # token's organization (`aff.id`), groups and e-mail, against rules expanded at deploy
 # time from the org registry (ops/door-admit/expand_rule.py), then forwards to the
-# service's mesh address. A container on the mgmt network is the mgmt host's own
-# trust (the same shape as every other sidecar there).
+# service's address.
+#
+# Encryption (ADR 1302; docs/design/validated-encryption-every-hop.md row 14): the
+# program is ops/door-admit, a Go build on the Go Cryptographic Module run with
+# GODEBUG=fips140=only. Its listener (:8443) is mutual TLS and admits only the
+# door's oauth2-proxy by SPIFFE ID (spiffe://<trust domain>/oauth2-proxy-ext-<name>).
+# Its own SVID comes from a spiffe-helper sidecar, registered as
+# door-admit-<name> through roles/spire/tasks/entry.yml.
 #
 # Deployed by ops/ansible/external-service.yml for a declaration with `door: admit`;
 # not run on its own.
 door_admit_name: ""            # the service name; container door-admit-<name>
-door_admit_upstream: ""        # http://<mesh ip>:<port>, the declaration's backend_url
+door_admit_upstream: ""        # http(s)://<host>:<port>, the declaration's backend_url
+# For an https upstream: the DNS name and SPIFFE ID its SVID must carry.
+door_admit_upstream_server_name: ""
+door_admit_upstream_spiffe_id: ""
 door_admit_rules: {}           # the expanded rule document (service, rule_text, contact, admit)
 door_admit_state: present      # present | absent
-# The same pinned Python image relay-metrics-ingest runs; the script needs only the standard library.
-door_admit_image: "python:3.12-alpine@sha256:6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df"
+# The door-admit image published by .github/workflows/door-admit-image.yml, by digest.
+door_admit_image: "ghcr.io/{{ ghcr_org }}/door-admit:sha-a9ab513@sha256:6b90e626f86c0750467234a1b20c3317c96dda93cbeb0985ed2ce4a90857ebcc"
+# The goatnet's switch for both ends of the hop (the oauth2-proxy-surface role reads
+# the same variable): true, the door's oauth2-proxy-ext reaches door-admit over mutual
+# TLS on :8443; false, over plain HTTP on :8080, and door-admit has no :8443 listener.
+door_admit_mtls: false
+# Plain HTTP on :8080 also while door_admit_mtls is true: set it for the one run that
+# turns door_admit_mtls on, so the sign-in still reaches :8080 while it restarts, then
+# unset it. The plain-off step removes it.
+door_admit_plain_fallback: false
 door_admit_root: "/opt/mgmt-host"
 door_admit_network: "mgmt"
 door_admit_memory_limit: "64m"
+# spiffe-helper sidecar (the fabric-health pattern). It runs as the door-admit
+# image's UID, so the 0600 SVID key it writes is readable by door-admit. Its image is
+# the digest-pinned fabric_health_spiffe_helper_image from the goatnet's SPIRE
+# group_vars unless door_admit_spiffe_helper_image is set.
+door_admit_spire_socket_dir: "/run/spire/sockets"
+door_admit_spire_uid: 65532
+door_admit_spiffe_helper_memory_limit: "512M"  # the floor fabric-health sets for its helper

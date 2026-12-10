@@ -18,6 +18,7 @@ import shlex
 import shutil
 import ssl
 import subprocess
+import time
 import socket
 import sys
 from dataclasses import dataclass, field
@@ -27,6 +28,7 @@ FAIL = "FAIL"
 UNKNOWN = "UNKNOWN"          # could not determine — never treat as green
 SKIPPED = "SKIPPED"          # dependency unmet
 NA = "N/A"                   # not applicable to this env
+WARN = "WARN"                # a `severity: warn` row that failed: recorded, not a gate failure
 
 
 @dataclass
@@ -648,9 +650,22 @@ def _json(text):
 # `clients_from_containers: true` takes the clients from the running fences
 # themselves (each container's *CLIENT_ID env whose issuer is this one), so the
 # row follows what is deployed instead of a list that drifts from it.
+# Under the site's end-state model (run-acceptance --endstate) the probe is
+# also given `expected_clients`, the clients of the services present and built
+# at the site, and `gap_clients`, those declared and not yet built. When no
+# container names a client: some expected is FAIL, naming them; none expected
+# and some in a gap is SKIPPED with the gap; none at all is N/A. Without a
+# model, none found is FAIL.
 # Writes nothing durable: steps 2-3 create login requests Hydra and Kratos
 # expire unused; the evidence says so.
 # --------------------------------------------------------------------------
+# A *CLIENT_ID env that is a cloud credential, never a client of a goatnet
+# issuer: AZURE_CLIENT_ID is the Entra application ID of a service principal
+# (a DNS-01 solver for Azure DNS carries one). Counted, it fails the row with
+# "Hydra has no such client" on every site that holds one.
+_NOT_OIDC_CLIENT_ID = ("AZURE_CLIENT_ID",)
+
+
 def _fence_clients(host, issuer):
     fmt = "{{.Name}}{{range .Config.Env}}|{{.}}{{end}}"
     cmd = f"for c in $(docker ps -q); do docker inspect --format '{fmt}' $c; done"
@@ -665,7 +680,7 @@ def _fence_clients(host, issuer):
         if iss and iss.rstrip("/") != issuer:
             continue  # this fence trusts another issuer
         for k, v in kv.items():
-            if k.endswith("CLIENT_ID") and v:
+            if k.endswith("CLIENT_ID") and v and k not in _NOT_OIDC_CLIENT_ID:
                 clients.setdefault(v, []).append(name.lstrip("/"))
     return clients, ""
 
@@ -742,7 +757,16 @@ def oidc_flow(params) -> Verdict:
             if found is None:
                 unknowns.append(why)
             elif not found:
-                fails.append(f"no running container on {host} names a client of {issuer}")
+                none = f"no running container on {host} names a client of {issuer}"
+                expected = params.get("expected_clients")
+                if "expected_clients" not in params:
+                    fails.append(none)
+                elif expected:
+                    fails.append(f"{none}; the site's end-state model expects {', '.join(expected)}")
+                elif not clients and params.get("gap_clients"):
+                    return Verdict(SKIPPED, f"{none}; the site's fenced surfaces are " + "; ".join(sorted(set(params["gap_clients"].values()))), "oidc-flow")
+                elif not clients:
+                    return Verdict(NA, f"{none}, and the site's end-state model marks no fenced surface (no service with an OIDC client) present here", "oidc-flow")
             else:
                 for c, users in found.items():
                     clients.setdefault(c, []).extend(users)
@@ -1434,9 +1458,14 @@ def goat_cli(params) -> Verdict:
         if locus:
             return Verdict(UNKNOWN, f"{code or 'rc=' + str(out.returncode)}{where}: the probe cannot "
                            f"speak for the goatnet — {err.splitlines()[-1][:90] if err else ''}", "goat-cli")
-        last = next((l for l in reversed(err.splitlines()) if l.startswith("error")), err[-120:])
+        last = next((l for l in reversed(err.splitlines()) if l.startswith("error")), "")
+        # Without an error line, the verb's own first FAIL line says what failed
+        # (`goatbuilder diff` prints one per component), whole: the head of its
+        # output is often its passing rows.
+        failed = next((l.strip() for l in (out.stdout + "\n" + err).splitlines()
+                       if l.lstrip().startswith("FAIL")), "")
         return Verdict(FAIL, f"rc={out.returncode}{' ' + code if code else ''}{where}: "
-                       f"{last[:110] or out.stdout.strip()[:110]}", "goat-cli")
+                       f"{last[:110] or failed or err[-120:][:110] or out.stdout.strip()[:110]}", "goat-cli")
     stdout = out.stdout.strip()
     # unknown_jq: an answer that cannot tell the goatnet's state either way
     # (an empty presence set is an idle goatnet or a silently denied query,
@@ -1453,6 +1482,15 @@ def goat_cli(params) -> Verdict:
         jq = subprocess.run(["jq", "-e", params["expect_jq"]], input=stdout,
                             capture_output=True, text=True)
         if jq.returncode != 0:
+            # reread_after_s: a beat sampled soon after a restart can be the one
+            # before the publisher's first green; the row reads it once more
+            # after that many seconds, and the second answer decides.
+            wait = int(params.get("reread_after_s") or 0)
+            if wait > 0:
+                time.sleep(wait)
+                again = goat_cli({k: v for k, v in params.items() if k != "reread_after_s"})
+                return Verdict(again.status, f"{again.evidence} (read again after {wait}s; "
+                               f"first: {stdout[:60]})", "goat-cli")
             return Verdict(FAIL, f"{params['expect_jq']} is false on: {stdout[:110]}", "goat-cli")
     return Verdict(PASS, f"ok{where}: {stdout[:110]}", "goat-cli")
 

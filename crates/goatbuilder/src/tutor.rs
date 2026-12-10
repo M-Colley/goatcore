@@ -292,20 +292,50 @@ pub fn init(repo: &Path) {
 
 fn names(repo: &Path) -> (String, String, String) {
     let v = crate::config::load_value(&repo.join("ops/goatbuilder/goatbuilder.yaml")).ok();
-    let str_at = |p: &str| v.as_ref().and_then(|v| v.pointer(p)).and_then(|x| x.as_str()).map(String::from);
-    let goatnet = str_at("/promotion/path/0/environment").or_else(|| str_at("/environments/0/name")).unwrap_or_else(|| "<goatnet>".into());
+    let str_at = |p: &str| {
+        v.as_ref()
+            .and_then(|v| v.pointer(p))
+            .and_then(|x| x.as_str())
+            .map(String::from)
+    };
+    let goatnet = str_at("/promotion/path/0/environment")
+        .or_else(|| str_at("/environments/0/name"))
+        .unwrap_or_else(|| "<goatnet>".into());
     let site = v
         .as_ref()
-        .and_then(|v| v.get("environments")?.as_array()?.iter().find(|e| e.get("name").and_then(|n| n.as_str()) == Some(goatnet.as_str())).cloned())
-        .and_then(|e| e.pointer("/sites/0/name").and_then(|n| n.as_str()).map(String::from))
+        .and_then(|v| {
+            v.get("environments")?
+                .as_array()?
+                .iter()
+                .find(|e| e.get("name").and_then(|n| n.as_str()) == Some(goatnet.as_str()))
+                .cloned()
+        })
+        .and_then(|e| {
+            e.pointer("/sites/0/name")
+                .and_then(|n| n.as_str())
+                .map(String::from)
+        })
         .unwrap_or_else(|| goatnet.replace('_', "-"));
     let component = v
         .as_ref()
         .and_then(|v| v.get("components")?.as_object().cloned())
         .and_then(|c| {
             c.into_iter()
-                .map(|(name, spec)| (spec.get("ledger").and_then(|l| l.as_str()).unwrap_or(&name).to_string(), name))
-                .find(|(ledger, name)| repo.join("ops/ansible/roles").join(ledger).is_dir() && repo.join(format!("ops/ansible/{name}-deploy.yml")).is_file())
+                .map(|(name, spec)| {
+                    (
+                        spec.get("ledger")
+                            .and_then(|l| l.as_str())
+                            .unwrap_or(&name)
+                            .to_string(),
+                        name,
+                    )
+                })
+                .find(|(ledger, name)| {
+                    repo.join("ops/ansible/roles").join(ledger).is_dir()
+                        && repo
+                            .join(format!("ops/ansible/{name}-deploy.yml"))
+                            .is_file()
+                })
                 .map(|(_, name)| name)
         })
         .unwrap_or_else(|| "<component>".into());
@@ -317,8 +347,14 @@ fn with_names(text: &str, ws: &str) -> String {
     // A unit test runs no main, so it reads the repository it is built in.
     #[cfg(test)]
     let _ = NAMES.set(names(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")));
-    let (g, site, c) = NAMES.get().map(|(g, s, c)| (g.as_str(), s.as_str(), c.as_str())).unwrap_or(("<goatnet>", "<site>", "<component>"));
-    text.replace("{ws}", ws).replace("{goatnet}", g).replace("{site}", site).replace("{component}", c)
+    let (g, site, c) = NAMES
+        .get()
+        .map(|(g, s, c)| (g.as_str(), s.as_str(), c.as_str()))
+        .unwrap_or(("<goatnet>", "<site>", "<component>"));
+    text.replace("{ws}", ws)
+        .replace("{goatnet}", g)
+        .replace("{site}", site)
+        .replace("{component}", c)
 }
 
 /// One logged run.
@@ -352,7 +388,9 @@ pub fn default_workspace() -> PathBuf {
 /// `~/.goatbuilder/tutor`: where the tutor lives when nobody names a workspace,
 /// and where a run logs itself without the learner exporting anything.
 fn home_workspace() -> PathBuf {
-    let home = std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("."));
+    let home = std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("."));
     home.join(".goatbuilder/tutor")
 }
 
@@ -390,7 +428,13 @@ pub fn log_run(cli: &Cli, report: &Result<Report>) -> Option<String> {
         open.then_some(home)
     })?;
     let (exit, rows) = match report {
-        Ok(r) => (r.exit, r.checks.iter().map(|c| format!("{} {}", c.name, c.detail)).collect()),
+        Ok(r) => (
+            r.exit,
+            r.checks
+                .iter()
+                .map(|c| format!("{} {}", c.name, c.detail))
+                .collect(),
+        ),
         Err(e) => {
             let mut rows = vec![format!("error {e:#}")];
             if let Some(c) = e.downcast_ref::<goat_errors::Coded>() {
@@ -418,7 +462,9 @@ pub fn log_run(cli: &Cli, report: &Result<Report>) -> Option<String> {
     }
     // A next-step hint: stderr, a terminal, a person reading a table, and
     // GOAT_NO_FUN unset (the Three Rules of goat delight).
-    if !matches!(cli.output, OutputFormat::Table) || !fun_on(std::io::IsTerminal::is_terminal(&std::io::stderr())) {
+    if !matches!(cli.output, OutputFormat::Table)
+        || !fun_on(std::io::IsTerminal::is_terminal(&std::io::stderr()))
+    {
         return None;
     }
     let color = crate::output::want_color(cli.color);
@@ -429,7 +475,11 @@ pub fn log_run(cli: &Cli, report: &Result<Report>) -> Option<String> {
     // but only when the run itself named the tutor's workspace. Otherwise this
     // is an operator at work on their own goatnet, whose failed command has
     // nothing to do with a lesson, and saying so on every failure is noise.
-    step_done(&ws, color).or_else(|| (exit != 0 && named.is_some()).then(|| where_you_are(&ws, color)).flatten())
+    step_done(&ws, color).or_else(|| {
+        (exit != 0 && named.is_some())
+            .then(|| where_you_are(&ws, color))
+            .flatten()
+    })
 }
 
 /// The line to print when the run just logged ticked a step of the lesson
@@ -446,7 +496,10 @@ fn append_run(ws: &Path, line: &str) {
     const KEEP: usize = 200; // a run can be a kilobyte, so a trim leaves room
     let path = ws.join("log.jsonl");
     private(ws, true);
-    if std::fs::metadata(&path).map(|m| m.len() > CAP).unwrap_or(false) {
+    if std::fs::metadata(&path)
+        .map(|m| m.len() > CAP)
+        .unwrap_or(false)
+    {
         // The newest runs are the ones the next page reads.
         if let Ok(text) = std::fs::read_to_string(&path) {
             let lines: Vec<&str> = text.lines().collect();
@@ -491,7 +544,9 @@ fn where_you_are(ws: &Path, color: bool) -> Option<String> {
     let n = (1..=LESSONS.len()).find(|k| !progress.done.contains(k))?;
     let line = crate::i18n::prose_args(
         "tutor-where",
-        format!("That command is not part of lesson {n}. Run `goatbuilder tutor` to see where you are."),
+        format!(
+            "That command is not part of lesson {n}. Run `goatbuilder tutor` to see where you are."
+        ),
         &[("n", n.to_string())],
     );
     Some(ink(&format!("\n{}", fill(&line, "", "").trim_end()), color))
@@ -500,7 +555,11 @@ fn where_you_are(ws: &Path, color: bool) -> Option<String> {
 fn step_done(ws: &Path, color: bool) -> Option<String> {
     use crate::i18n::prose_args;
     let progress = load(ws);
-    let n = *progress.opened.keys().filter(|k| !progress.done.contains(k)).max()?;
+    let n = *progress
+        .opened
+        .keys()
+        .filter(|k| !progress.done.contains(k))
+        .max()?;
     let l = LESSONS.get(n.checked_sub(1)?)?;
     let runs = read_runs(ws);
     let since = progress.opened[&n].min(runs.len());
@@ -531,14 +590,25 @@ fn step_done(ws: &Path, color: bool) -> Option<String> {
     };
     // Wrapped before the mark is coloured, so colour codes never count as width.
     let page = fill(&text, &format!("{DONE} Tutor: "), "");
-    let page = if color { page.replacen(DONE, &format!("{GREEN}{DONE}{RESET}"), 1) } else { page };
+    let page = if color {
+        page.replacen(DONE, &format!("{GREEN}{DONE}{RESET}"), 1)
+    } else {
+        page
+    };
     let mut out = format!("\n{}", page.trim_end());
     // The next step's command, so the learner keeps going without leaving the flow.
     if let Some(next) = l.expects.get(after).filter(|_| after < total) {
         let label = crate::i18n::prose(&format!("tutor-l{n}-s{}", after + 1), next.label);
         let command = shell_wrap(&with_names(next.command, &ws.display().to_string()), "    ");
-        out.push_str(&format!("\n\n{}\n\n", fill(&format!("{label}:"), "", "").trim_end()));
-        out.push_str(&if color { format!("{BOLD}{}{RESET}", command.trim_end()) } else { command.trim_end().to_string() });
+        out.push_str(&format!(
+            "\n\n{}\n\n",
+            fill(&format!("{label}:"), "", "").trim_end()
+        ));
+        out.push_str(&if color {
+            format!("{BOLD}{}{RESET}", command.trim_end())
+        } else {
+            command.trim_end().to_string()
+        });
     }
     Some(ink(&out, color))
 }
@@ -554,9 +624,24 @@ fn read_runs(ws: &Path) -> Vec<Run> {
 fn ran_on(run: &Run, on: On, ws: &Path) -> bool {
     let ws = canon(ws);
     match on {
-        On::Fixture(name) => run.mock.as_deref().map(|m| Path::new(m) == ws.join(name)).unwrap_or(false),
-        On::Skeleton => run.repo.as_deref().map(|r| Path::new(r) == ws.join("repo")).unwrap_or(false),
-        On::Repo => run.mock.is_none() && run.repo.as_deref().map(|r| !Path::new(r).starts_with(&ws)).unwrap_or(true),
+        On::Fixture(name) => run
+            .mock
+            .as_deref()
+            .map(|m| Path::new(m) == ws.join(name))
+            .unwrap_or(false),
+        On::Skeleton => run
+            .repo
+            .as_deref()
+            .map(|r| Path::new(r) == ws.join("repo"))
+            .unwrap_or(false),
+        On::Repo => {
+            run.mock.is_none()
+                && run
+                    .repo
+                    .as_deref()
+                    .map(|r| !Path::new(r).starts_with(&ws))
+                    .unwrap_or(true)
+        }
     }
 }
 
@@ -567,13 +652,29 @@ fn miss(run: &Run, e: &Expect, ws: &Path) -> Option<String> {
     }
     if !ran_on(run, e.on, ws) {
         return Some(match e.on {
-            On::Fixture(n) => format!("it did not run on the tutor's copy (--mock {}/{n})", ws.display()),
-            On::Skeleton => format!("it did not run on the skeleton copy (-C {}/repo)", ws.display()),
-            On::Repo => "it ran inside the tutor's workspace; this step runs on your checkout".into(),
+            On::Fixture(n) => format!(
+                "it did not run on the tutor's copy (--mock {}/{n})",
+                ws.display()
+            ),
+            On::Skeleton => format!(
+                "it did not run on the skeleton copy (-C {}/repo)",
+                ws.display()
+            ),
+            On::Repo => {
+                "it ran inside the tutor's workspace; this step runs on your checkout".into()
+            }
         });
     }
     if !e.exits.contains(&run.exit) {
-        return Some(format!("it exited {}, the lesson expects {}", run.exit, e.exits.iter().map(|x| x.to_string()).collect::<Vec<_>>().join(" or ")));
+        return Some(format!(
+            "it exited {}, the lesson expects {}",
+            run.exit,
+            e.exits
+                .iter()
+                .map(|x| x.to_string())
+                .collect::<Vec<_>>()
+                .join(" or ")
+        ));
     }
     let all = run.rows.join("\n");
     if let Some(c) = e.contains.iter().find(|c| !all.contains(*c)) {
@@ -592,7 +693,9 @@ pub fn evaluate(lesson: &Lesson, runs: &[Run], ws: &Path) -> (usize, Option<Stri
     let mut close_miss: Option<String> = None;
     let mut verb_miss: Option<String> = None;
     for run in runs {
-        let Some(e) = lesson.expects.get(met) else { break };
+        let Some(e) = lesson.expects.get(met) else {
+            break;
+        };
         let verb_matches = run.args.iter().any(|a| a == e.words[0]);
         let all_words = e.words.iter().all(|w| run.args.iter().any(|a| a == w));
         match miss(run, e, ws) {
@@ -601,10 +704,15 @@ pub fn evaluate(lesson: &Lesson, runs: &[Run], ws: &Path) -> (usize, Option<Stri
                 close_miss = None;
                 verb_miss = None;
             }
-            Some(_) if (met + 1..lesson.expects.len()).any(|j| miss(run, &lesson.expects[j], ws).is_none()) => {
+            Some(_)
+                if (met + 1..lesson.expects.len())
+                    .any(|j| miss(run, &lesson.expects[j], ws).is_none()) =>
+            {
                 // A later step done early: steps count in order, so say so
                 // rather than leaving the reader to wonder why it did not tick.
-                let j = (met + 1..lesson.expects.len()).find(|&j| miss(run, &lesson.expects[j], ws).is_none()).unwrap_or(met);
+                let j = (met + 1..lesson.expects.len())
+                    .find(|&j| miss(run, &lesson.expects[j], ws).is_none())
+                    .unwrap_or(met);
                 close_miss = Some(format!(
                     "you ran step {} before step {}. Steps count in order: do step {} first, then run step {} again",
                     j + 1,
@@ -614,8 +722,19 @@ pub fn evaluate(lesson: &Lesson, runs: &[Run], ws: &Path) -> (usize, Option<Stri
                 ));
             }
             Some(why) => {
-                let refusal = run.rows.iter().find(|r| r.contains("REFUSE") || r.contains("refused") || r.starts_with("error ")).map(|r| format!(" It said: {}.", r.chars().take(200).collect::<String>())).unwrap_or_default();
-                let text = format!("you ran `goatbuilder {}`: {why}.{refusal} {}", run.args.join(" "), with_names(e.hint, &ws.display().to_string()));
+                let refusal = run
+                    .rows
+                    .iter()
+                    .find(|r| {
+                        r.contains("REFUSE") || r.contains("refused") || r.starts_with("error ")
+                    })
+                    .map(|r| format!(" It said: {}.", r.chars().take(200).collect::<String>()))
+                    .unwrap_or_default();
+                let text = format!(
+                    "you ran `goatbuilder {}`: {why}.{refusal} {}",
+                    run.args.join(" "),
+                    with_names(e.hint, &ws.display().to_string())
+                );
                 if all_words {
                     close_miss = Some(text);
                 } else if verb_matches {
@@ -630,7 +749,9 @@ pub fn evaluate(lesson: &Lesson, runs: &[Run], ws: &Path) -> (usize, Option<Stri
 fn available(lesson: &Lesson, repo: &Path) -> std::result::Result<(), String> {
     if let Some(v) = lesson.needs_verb {
         if Cli::command().find_subcommand(v).is_none() {
-            return Err(format!("needs the `{v}` verb, which this build does not have"));
+            return Err(format!(
+                "needs the `{v}` verb, which this build does not have"
+            ));
         }
     }
     if let Some(p) = lesson.needs_path {
@@ -642,14 +763,26 @@ fn available(lesson: &Lesson, repo: &Path) -> std::result::Result<(), String> {
 }
 
 fn copy_dir(from: &Path, to: &Path) -> Result<()> {
-    std::fs::create_dir_all(to).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(to)).display())))?;
-    for e in std::fs::read_dir(from).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", from.display())))? {
+    std::fs::create_dir_all(to).map_err(|e| {
+        goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", std::path::Path::new(&(to)).display()),
+        )
+    })?;
+    for e in std::fs::read_dir(from)
+        .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", from.display())))?
+    {
         let e = e.map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", from.display())))?;
         let dst = to.join(e.file_name());
-        if e.file_type().map_err(|err| goat_errors::coded("GB-254", format!("{}: {err}", e.path().display())))?.is_dir() {
+        if e.file_type()
+            .map_err(|err| goat_errors::coded("GB-254", format!("{}: {err}", e.path().display())))?
+            .is_dir()
+        {
             copy_dir(&e.path(), &dst)?;
         } else {
-            std::fs::copy(e.path(), &dst).map_err(|err| goat_errors::coded("GB-254", format!("{}: {err}", e.path().display())))?;
+            std::fs::copy(e.path(), &dst).map_err(|err| {
+                goat_errors::coded("GB-254", format!("{}: {err}", e.path().display()))
+            })?;
         }
     }
     Ok(())
@@ -658,17 +791,65 @@ fn copy_dir(from: &Path, to: &Path) -> Result<()> {
 /// A fresh workspace: the marker, a copy of each fixture, and a skeleton of the
 /// repository with one generated pins.yml edited by hand (lesson 8's drift).
 fn setup(repo: &Path, ws: &Path) -> Result<()> {
-    std::fs::create_dir_all(ws).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(ws)).display())))?;
-    std::fs::write(ws.join(MARKER), "goatbuilder tutor workspace. Safe to delete; `goatbuilder tutor --reset` recreates it.\n").map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(ws.join(MARKER))).display())))?;
-    copy_dir(&repo.join("ops/goatbuilder/fixtures/tutor"), &ws.join("fixture"))?;
-    for (src, dst) in [("ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder", "zagros-1"), ("ops/goatbuilder/fixtures/goatnet-from-scratch/02-first-federated-node", "zagros-2"), ("ops/goatbuilder/fixtures/goatnet-from-scratch/03-boundary-node", "zagros-3")] {
+    std::fs::create_dir_all(ws).map_err(|e| {
+        goat_errors::coded(
+            "GB-254",
+            format!("{}: {e}", std::path::Path::new(&(ws)).display()),
+        )
+    })?;
+    std::fs::write(
+        ws.join(MARKER),
+        "goatbuilder tutor workspace. Safe to delete; `goatbuilder tutor --reset` recreates it.\n",
+    )
+    .map_err(|e| {
+        goat_errors::coded(
+            "GB-254",
+            format!(
+                "{}: {e}",
+                std::path::Path::new(&(ws.join(MARKER))).display()
+            ),
+        )
+    })?;
+    copy_dir(
+        &repo.join("ops/goatbuilder/fixtures/tutor"),
+        &ws.join("fixture"),
+    )?;
+    for (src, dst) in [
+        (
+            "ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder",
+            "zagros-1",
+        ),
+        (
+            "ops/goatbuilder/fixtures/goatnet-from-scratch/02-first-federated-node",
+            "zagros-2",
+        ),
+        (
+            "ops/goatbuilder/fixtures/goatnet-from-scratch/03-boundary-node",
+            "zagros-3",
+        ),
+    ] {
         if repo.join(src).is_dir() {
             copy_dir(&repo.join(src), &ws.join(dst))?;
         }
     }
-    std::fs::create_dir_all(ws.join("federate")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(ws.join("federate"))).display())))?;
+    std::fs::create_dir_all(ws.join("federate")).map_err(|e| {
+        goat_errors::coded(
+            "GB-254",
+            format!(
+                "{}: {e}",
+                std::path::Path::new(&(ws.join("federate"))).display()
+            ),
+        )
+    })?;
     let sk = ws.join("repo");
-    for d in ["ops/pins", "ops/ansible/group_vars", "ops/consistency/schema", "ops/consistency/intent", "ops/enrollment/public-keys", "ops/goatbuilder/schema"] {
+    for d in [
+        "ops/pins",
+        "ops/ansible/group_vars",
+        "ops/consistency/schema",
+        "ops/consistency/intent",
+        "ops/enrollment/public-keys",
+        "ops/goatbuilder/schema",
+    ] {
         if repo.join(d).is_dir() {
             copy_dir(&repo.join(d), &sk.join(d))?;
         }
@@ -677,16 +858,31 @@ fn setup(repo: &Path, ws: &Path) -> Result<()> {
     // own; a public clone carries none (it is a deployment's file), so the
     // skeleton takes the worked example's, and lesson 1 works from any clone.
     let own = repo.join("ops/goatbuilder/goatbuilder.yaml");
-    let example = repo.join("ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder/goatbuilder.yaml");
+    let example =
+        repo.join("ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder/goatbuilder.yaml");
     if let Some(src) = [own, example].into_iter().find(|p| p.is_file()) {
-        std::fs::create_dir_all(sk.join("ops/goatbuilder")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(sk.join("ops/goatbuilder"))).display())))?;
-        std::fs::copy(&src, sk.join("ops/goatbuilder/goatbuilder.yaml")).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", src.display())))?;
+        std::fs::create_dir_all(sk.join("ops/goatbuilder")).map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!(
+                    "{}: {e}",
+                    std::path::Path::new(&(sk.join("ops/goatbuilder"))).display()
+                ),
+            )
+        })?;
+        std::fs::copy(&src, sk.join("ops/goatbuilder/goatbuilder.yaml"))
+            .map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", src.display())))?;
     }
     if let Ok(rd) = std::fs::read_dir(repo.join("ops/ansible/roles")) {
         for role in rd.flatten() {
             let defaults = role.path().join("defaults");
             if defaults.is_dir() {
-                copy_dir(&defaults, &sk.join("ops/ansible/roles").join(role.file_name()).join("defaults"))?;
+                copy_dir(
+                    &defaults,
+                    &sk.join("ops/ansible/roles")
+                        .join(role.file_name())
+                        .join("defaults"),
+                )?;
             }
         }
     }
@@ -698,15 +894,42 @@ fn setup(repo: &Path, ws: &Path) -> Result<()> {
 /// a hand edit `pins --check` must find.
 fn inject_drift(repo: &Path, ws: &Path) -> Result<()> {
     let sk = ws.join("repo");
-    copy_dir(&repo.join("ops/ansible/group_vars"), &sk.join("ops/ansible/group_vars"))?;
-    copy_dir(&repo.join("ops/consistency/intent"), &sk.join("ops/consistency/intent"))?;
-    let mut gv: Vec<PathBuf> = std::fs::read_dir(sk.join("ops/ansible/group_vars")).map(|r| r.flatten().map(|e| e.path().join("pins.yml")).filter(|p| p.is_file()).collect()).unwrap_or_default();
+    copy_dir(
+        &repo.join("ops/ansible/group_vars"),
+        &sk.join("ops/ansible/group_vars"),
+    )?;
+    copy_dir(
+        &repo.join("ops/consistency/intent"),
+        &sk.join("ops/consistency/intent"),
+    )?;
+    let mut gv: Vec<PathBuf> = std::fs::read_dir(sk.join("ops/ansible/group_vars"))
+        .map(|r| {
+            r.flatten()
+                .map(|e| e.path().join("pins.yml"))
+                .filter(|p| p.is_file())
+                .collect()
+        })
+        .unwrap_or_default();
     gv.sort();
-    if let Some(p) = gv.into_iter().find(|p| std::fs::read_to_string(p).map(|t| t.contains("@sha256:")).unwrap_or(false)) {
-        let t = std::fs::read_to_string(&p).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&p)).display())))?;
+    if let Some(p) = gv.into_iter().find(|p| {
+        std::fs::read_to_string(p)
+            .map(|t| t.contains("@sha256:"))
+            .unwrap_or(false)
+    }) {
+        let t = std::fs::read_to_string(&p).map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", std::path::Path::new(&(&p)).display()),
+            )
+        })?;
         let i = t.find("@sha256:").expect("checked") + 8;
         let swapped = if &t[i..i + 1] == "0" { "1" } else { "0" };
-        std::fs::write(&p, format!("{}{}{}", &t[..i], swapped, &t[i + 1..])).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&p)).display())))?;
+        std::fs::write(&p, format!("{}{}{}", &t[..i], swapped, &t[i + 1..])).map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", std::path::Path::new(&(&p)).display()),
+            )
+        })?;
     }
     Ok(())
 }
@@ -717,14 +940,25 @@ fn prepare(n: usize, repo: &Path, ws: &Path) -> Result<()> {
     let fresh = |src: &str, dst: &str| -> Result<()> {
         let d = ws.join(dst);
         if d.exists() {
-            std::fs::remove_dir_all(&d).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(&d)).display())))?;
+            std::fs::remove_dir_all(&d).map_err(|e| {
+                goat_errors::coded(
+                    "GB-254",
+                    format!("{}: {e}", std::path::Path::new(&(&d)).display()),
+                )
+            })?;
         }
         copy_dir(&repo.join(src), &d)
     };
     match LESSONS[n - 1].title {
         t if t.starts_with("Pins:") => inject_drift(repo, ws),
-        t if t.starts_with("Tutorial 1:") => fresh("ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder", "zagros-1"),
-        t if t.starts_with("Tutorial 2:") => fresh("ops/goatbuilder/fixtures/goatnet-from-scratch/02-first-federated-node", "zagros-2"),
+        t if t.starts_with("Tutorial 1:") => fresh(
+            "ops/goatbuilder/fixtures/goatnet-from-scratch/01-founder",
+            "zagros-1",
+        ),
+        t if t.starts_with("Tutorial 2:") => fresh(
+            "ops/goatbuilder/fixtures/goatnet-from-scratch/02-first-federated-node",
+            "zagros-2",
+        ),
         _ => Ok(()),
     }
 }
@@ -741,16 +975,37 @@ fn open(n: usize, progress: &mut Progress, runs: usize, repo: &Path, ws: &Path) 
 }
 
 fn load(ws: &Path) -> Progress {
-    std::fs::read_to_string(ws.join("progress.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default()
+    std::fs::read_to_string(ws.join("progress.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str(&t).ok())
+        .unwrap_or_default()
 }
 
 fn save(ws: &Path, p: &Progress) -> Result<()> {
-    std::fs::write(ws.join("progress.json"), serde_json::to_string_pretty(p).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(ws.join("progress.json"))).display())))?;
+    std::fs::write(
+        ws.join("progress.json"),
+        serde_json::to_string_pretty(p)
+            .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?,
+    )
+    .map_err(|e| {
+        goat_errors::coded(
+            "GB-254",
+            format!(
+                "{}: {e}",
+                std::path::Path::new(&(ws.join("progress.json"))).display()
+            ),
+        )
+    })?;
     Ok(())
 }
 
 fn row(name: String, ok: bool, detail: String) -> Check {
-    Check { name, ok, detail, fix: None }
+    Check {
+        name,
+        ok,
+        detail,
+        fix: None,
+    }
 }
 
 /// The printed lesson page's fixed lines, as Fluent entries with their
@@ -821,7 +1076,12 @@ fn fun_on(stream_is_terminal: bool) -> bool {
 /// the tutor you are. The goat on the welcome is a flourish (fun_on); the
 /// welcome and the progress line always print.
 fn status(n: usize, done: usize, color: bool) -> String {
-    status_for(n, done, color, fun_on(std::io::IsTerminal::is_terminal(&std::io::stdout())))
+    status_for(
+        n,
+        done,
+        color,
+        fun_on(std::io::IsTerminal::is_terminal(&std::io::stdout())),
+    )
 }
 
 fn status_for(n: usize, done: usize, color: bool, fun: bool) -> String {
@@ -835,14 +1095,26 @@ fn status_for(n: usize, done: usize, color: bool, fun: bool) -> String {
         // Two spaces: the goat is a wide glyph, and one space reads as none.
         let goat = if fun { "\u{1f410}  " } else { "" };
         let welcome = prose("tutor-welcome", "Welcome to GOATBUILDER Tutor");
-        let welcome = if color { format!("{BOLD}{welcome}{RESET}") } else { welcome };
+        let welcome = if color {
+            format!("{BOLD}{welcome}{RESET}")
+        } else {
+            welcome
+        };
         s.push_str(&format!("{goat}{welcome}\n\n"));
     }
     let filled = "\u{2588}".repeat(done);
     let empty = "\u{2591}".repeat(total - done);
-    let bar = if color { format!("{GREEN}{filled}{RESET}{empty}") } else { format!("{filled}{empty}") };
+    let bar = if color {
+        format!("{GREEN}{filled}{RESET}{empty}")
+    } else {
+        format!("{filled}{empty}")
+    };
     let label = prose("tutor-bar-progress", "Progress");
-    let count = prose_args("tutor-bar-done", format!("{done} of {total} lessons done"), &[("done", done.to_string()), ("total", total.to_string())]);
+    let count = prose_args(
+        "tutor-bar-done",
+        format!("{done} of {total} lessons done"),
+        &[("done", done.to_string()), ("total", total.to_string())],
+    );
     s.push_str(&format!("{label}: {bar}  {count}\n"));
     s
 }
@@ -1058,40 +1330,68 @@ fn ink(s: &str, color: bool) -> String {
     out
 }
 
-fn render(n: usize, l: &Lesson, ws: &Path, met: usize, why: Option<&str>, color: bool, done: usize) -> String {
+fn render(
+    n: usize,
+    l: &Lesson,
+    ws: &Path,
+    met: usize,
+    why: Option<&str>,
+    color: bool,
+    done: usize,
+) -> String {
     use crate::i18n::{prose, prose_args};
     let ws_s = ws.display().to_string();
     let t = title(n, l);
     let heading = prose_args(
         "tutor-heading",
         format!("Lesson {n} of {} · {}", LESSONS.len(), l.title),
-        &[("n", n.to_string()), ("total", LESSONS.len().to_string()), ("title", t)],
+        &[
+            ("n", n.to_string()),
+            ("total", LESSONS.len().to_string()),
+            ("title", t),
+        ],
     );
     let rule = "─".repeat(heading.chars().count().min(WIDTH));
-    let head = if color { format!("{BOLD}{heading}{RESET}") } else { heading };
+    let head = if color {
+        format!("{BOLD}{heading}{RESET}")
+    } else {
+        heading
+    };
     let mut s = format!("\n{}\n{head}\n{rule}\n\n", status(n, done, color));
     s.push_str(&layout(&prose(&format!("tutor-l{n}-text"), l.text)));
     if let Some(p) = l.prereq {
-        let line = prose_args("tutor-prereq", format!("Before you start: {p}"), &[("prereq", p.to_string())]);
+        let line = prose_args(
+            "tutor-prereq",
+            format!("Before you start: {p}"),
+            &[("prereq", p.to_string())],
+        );
         s.push('\n');
         s.push_str(&fill(&line, "", ""));
     }
     // Commands are never wrapped, so each stays one line to copy.
     let cmd = |c: &str, pad: &str| {
         let c = shell_wrap(&with_names(c, &ws_s), pad);
-        if color { format!("{BOLD}{c}{RESET}") } else { c }
+        if color {
+            format!("{BOLD}{c}{RESET}")
+        } else {
+            c
+        }
     };
     // A run is recorded only where $GOATBUILDER_TUTOR names this workspace
     // (log_run). A new terminal does not have it, and nothing else would say
     // so: the steps would just never tick. Every page says it when it is missing.
     // A run logs itself to the learner's own workspace with no export; only a
     // workspace somewhere else needs one, and the page below says so.
-    let recording = std::env::var_os("GOATBUILDER_TUTOR").is_some_and(|v| Path::new(&v) == ws) || canon(ws) == canon(&home_workspace());
+    let recording = std::env::var_os("GOATBUILDER_TUTOR").is_some_and(|v| Path::new(&v) == ws)
+        || canon(ws) == canon(&home_workspace());
     let reading = met == l.expects.len();
     if reading {
         // A finished lesson is here to read: nothing to set up or record.
     } else if !l.setup.is_empty() {
-        s.push_str(&format!("\n{}\n", prose("tutor-setup", "First, run this once in this terminal:")));
+        s.push_str(&format!(
+            "\n{}\n",
+            prose("tutor-setup", "First, run this once in this terminal:")
+        ));
         for c in l.setup {
             s.push_str(&cmd(c, "  "));
         }
@@ -1120,7 +1420,11 @@ fn render(n: usize, l: &Lesson, ws: &Path, met: usize, why: Option<&str>, color:
         // The mark is coloured after wrapping, so colour codes never count as width.
         let step = fill(&format!("{label}:"), &first, &pad);
         let step = if color {
-            step.replacen(mark, &format!("{}{mark}{RESET}", if k < met { GREEN } else { RED }), 1)
+            step.replacen(
+                mark,
+                &format!("{}{mark}{RESET}", if k < met { GREEN } else { RED }),
+                1,
+            )
         } else {
             step
         };
@@ -1129,7 +1433,15 @@ fn render(n: usize, l: &Lesson, ws: &Path, met: usize, why: Option<&str>, color:
         s.push_str(&cmd(e.command, &pad));
         if k == met {
             if let Some(w) = why {
-                s.push_str(&fill(&prose_args("tutor-not-yet", format!("Not yet: {w}"), &[("why", w.to_string())]), &pad, &pad));
+                s.push_str(&fill(
+                    &prose_args(
+                        "tutor-not-yet",
+                        format!("Not yet: {w}"),
+                        &[("why", w.to_string())],
+                    ),
+                    &pad,
+                    &pad,
+                ));
             }
         }
     }
@@ -1154,14 +1466,26 @@ fn list_page(report: &Report, color: bool) -> String {
             // 62 characters of title, then the state. A translated title can
             // put a multi-byte character across byte 62, which splitting by
             // byte would panic on.
-            let cut = c.detail.char_indices().nth(62).map_or(c.detail.len(), |(i, _)| i);
+            let cut = c
+                .detail
+                .char_indices()
+                .nth(62)
+                .map_or(c.detail.len(), |(i, _)| i);
             let (title, state) = c.detail.split_at(cut);
             (num, title.trim_end().to_string(), state.trim().to_string())
         })
         .collect();
-    let width = parsed.iter().map(|(_, t, _)| t.chars().count()).max().unwrap_or(5);
+    let width = parsed
+        .iter()
+        .map(|(_, t, _)| t.chars().count())
+        .max()
+        .unwrap_or(5);
     let head = format!("{:>2}  {:<width$}  STATE", "#", "LESSON");
-    let mut out = if color { format!("{BOLD}{head}{RESET}") } else { head };
+    let mut out = if color {
+        format!("{BOLD}{head}{RESET}")
+    } else {
+        head
+    };
     for (num, title, state) in &parsed {
         let shown = match (color, state.as_str()) {
             (true, "done") => format!("{GREEN}{state}{RESET}"),
@@ -1173,15 +1497,39 @@ fn list_page(report: &Report, color: bool) -> String {
     out
 }
 
-pub fn run(repo: &Path, ws: &Path, lesson: Option<u32>, list: bool, reset: bool, output: OutputFormat, color: bool) -> Result<Report> {
+pub fn run(
+    repo: &Path,
+    ws: &Path,
+    lesson: Option<u32>,
+    list: bool,
+    reset: bool,
+    output: OutputFormat,
+    color: bool,
+) -> Result<Report> {
     if reset && ws.exists() {
         if !ws.join(MARKER).is_file() {
-            return Err(goat_errors::coded("GB-040", format!("{} is not a tutor workspace (no {MARKER}); refusing to delete it", ws.display())).into());
+            return Err(goat_errors::coded(
+                "GB-040",
+                format!(
+                    "{} is not a tutor workspace (no {MARKER}); refusing to delete it",
+                    ws.display()
+                ),
+            )
+            .into());
         }
-        std::fs::remove_dir_all(ws).map_err(|e| goat_errors::coded("GB-254", format!("{}: {e}", std::path::Path::new(&(ws)).display())))?;
+        std::fs::remove_dir_all(ws).map_err(|e| {
+            goat_errors::coded(
+                "GB-254",
+                format!("{}: {e}", std::path::Path::new(&(ws)).display()),
+            )
+        })?;
     }
     if !ws.join(MARKER).is_file() {
-        if ws.exists() && std::fs::read_dir(ws).map(|mut r| r.next().is_some()).unwrap_or(false) {
+        if ws.exists()
+            && std::fs::read_dir(ws)
+                .map(|mut r| r.next().is_some())
+                .unwrap_or(false)
+        {
             return Err(goat_errors::coded("GB-040", format!("{} exists and is not a tutor workspace; pass --workspace <an empty or new directory>", ws.display())).into());
         }
         setup(repo, ws)?;
@@ -1192,7 +1540,10 @@ pub fn run(repo: &Path, ws: &Path, lesson: Option<u32>, list: bool, reset: bool,
 
     // Open lessons are judged against the runs logged since they were opened;
     // a lesson whose runs satisfy it is marked done here.
-    let next_open = |p: &Progress| (1..=LESSONS.len()).find(|n| !p.done.contains(n) && available(&LESSONS[n - 1], repo).is_ok());
+    let next_open = |p: &Progress| {
+        (1..=LESSONS.len())
+            .find(|n| !p.done.contains(n) && available(&LESSONS[n - 1], repo).is_ok())
+    };
 
     if list {
         let next = next_open(&progress);
@@ -1205,12 +1556,23 @@ pub fn run(repo: &Path, ws: &Path, lesson: Option<u32>, list: bool, reset: bool,
                 Ok(()) if Some(n) == next => "next".into(),
                 Ok(()) => "locked".into(),
             };
-            checks.push(row(format!("lesson {n}"), true, format!("{:<62} {state}", title(n, l))));
+            checks.push(row(
+                format!("lesson {n}"),
+                true,
+                format!("{:<62} {state}", title(n, l)),
+            ));
         }
         let mut report = Report::new("tutor", checks, EXIT_OK);
         if table {
             let path = ws.display().to_string();
-            println!("{}\n", crate::i18n::prose_args("tutor-workspace", format!("Workspace: {path}"), &[("path", path.clone())]));
+            println!(
+                "{}\n",
+                crate::i18n::prose_args(
+                    "tutor-workspace",
+                    format!("Workspace: {path}"),
+                    &[("path", path.clone())]
+                )
+            );
             println!("{}", list_page(&report, color));
             println!("\n{}", ink(&fill(&crate::i18n::prose("tutor-other-lessons", "To read a lesson again: `goatbuilder tutor --lesson 1`. To see them all: `goatbuilder tutor --list`."), "", ""), color).trim_end());
             report.printed = true; // the rows stay for -o json
@@ -1229,23 +1591,62 @@ pub fn run(repo: &Path, ws: &Path, lesson: Option<u32>, list: bool, reset: bool,
                         crate::i18n::prose("tutor-all-done-reset", "Every lesson is done. `goatbuilder tutor --reset` starts over; the tutorials go further: docs/tutorials/.")
                     );
                 }
-                return Ok(Report::new("tutor", vec![row("tutor".into(), true, format!("all {} lessons done", progress.done.len()))], EXIT_OK));
+                return Ok(Report::new(
+                    "tutor",
+                    vec![row(
+                        "tutor".into(),
+                        true,
+                        format!("all {} lessons done", progress.done.len()),
+                    )],
+                    EXIT_OK,
+                ));
             }
         },
     };
     let Some(l) = LESSONS.get(n.wrapping_sub(1)) else {
-        return Err(goat_errors::coded("GB-041", format!("there is no lesson {n}; there are {} (goatbuilder tutor --list)", LESSONS.len())).into());
+        return Err(goat_errors::coded(
+            "GB-041",
+            format!(
+                "there is no lesson {n}; there are {} (goatbuilder tutor --list)",
+                LESSONS.len()
+            ),
+        )
+        .into());
     };
     if let Err(why) = available(l, repo) {
         if table {
-            println!("{}", render(n, l, ws, 0, Some(&format!("this lesson {why}; `goatbuilder tutor` moves on without it.")), color, progress.done.len()));
+            println!(
+                "{}",
+                render(
+                    n,
+                    l,
+                    ws,
+                    0,
+                    Some(&format!(
+                        "this lesson {why}; `goatbuilder tutor` moves on without it."
+                    )),
+                    color,
+                    progress.done.len()
+                )
+            );
         }
-        return Ok(Report::new("tutor", vec![row(format!("lesson {n}"), false, why)], EXIT_REFUSED));
-    }
-    if let Some(blocking) = (1..n).find(|k| !progress.done.contains(k) && available(&LESSONS[k - 1], repo).is_ok()) {
         return Ok(Report::new(
             "tutor",
-            vec![Check { name: format!("lesson {n}"), ok: false, detail: format!("locked: lesson {blocking} is not done yet"), fix: Some(format!("goatbuilder tutor {blocking}")) }],
+            vec![row(format!("lesson {n}"), false, why)],
+            EXIT_REFUSED,
+        ));
+    }
+    if let Some(blocking) =
+        (1..n).find(|k| !progress.done.contains(k) && available(&LESSONS[k - 1], repo).is_ok())
+    {
+        return Ok(Report::new(
+            "tutor",
+            vec![Check {
+                name: format!("lesson {n}"),
+                ok: false,
+                detail: format!("locked: lesson {blocking} is not done yet"),
+                fix: Some(format!("goatbuilder tutor {blocking}")),
+            }],
             EXIT_REFUSED,
         ));
     }
@@ -1254,9 +1655,17 @@ pub fn run(repo: &Path, ws: &Path, lesson: Option<u32>, list: bool, reset: bool,
     if lesson.is_some() && progress.done.contains(&n) {
         let mut checks = Vec::new();
         if table {
-            println!("{}", render(n, l, ws, l.expects.len(), None, color, progress.done.len()));
+            println!(
+                "{}",
+                render(n, l, ws, l.expects.len(), None, color, progress.done.len())
+            );
         } else {
-            checks = l.expects.iter().enumerate().map(|(i, e)| row(format!("lesson {n}/{}", i + 1), true, e.label.to_string())).collect();
+            checks = l
+                .expects
+                .iter()
+                .enumerate()
+                .map(|(i, e)| row(format!("lesson {n}/{}", i + 1), true, e.label.to_string()))
+                .collect();
             checks.push(row(format!("lesson {n}"), true, "done".into()));
         }
         return Ok(Report::new("tutor", checks, EXIT_OK));
@@ -1267,7 +1676,13 @@ pub fn run(repo: &Path, ws: &Path, lesson: Option<u32>, list: bool, reset: bool,
         .expects
         .iter()
         .enumerate()
-        .map(|(i, e)| row(format!("lesson {n}/{}", i + 1), i < met, e.label.to_string()))
+        .map(|(i, e)| {
+            row(
+                format!("lesson {n}/{}", i + 1),
+                i < met,
+                e.label.to_string(),
+            )
+        })
         .collect();
     if met == l.expects.len() {
         if !progress.done.contains(&n) {
@@ -1282,14 +1697,27 @@ pub fn run(repo: &Path, ws: &Path, lesson: Option<u32>, list: bool, reset: bool,
         if table {
             println!(
                 "\n{}",
-                crate::i18n::prose_args("tutor-lesson-done", format!("Lesson {n} done: {}.", l.title), &[("n", n.to_string()), ("title", title(n, l))])
+                crate::i18n::prose_args(
+                    "tutor-lesson-done",
+                    format!("Lesson {n} done: {}.", l.title),
+                    &[("n", n.to_string()), ("title", title(n, l))]
+                )
             );
             match next {
                 Some(m) => {
                     open(m, &mut progress, runs.len(), repo, ws)?;
-                    println!("{}", render(m, &LESSONS[m - 1], ws, 0, None, color, progress.done.len()));
+                    println!(
+                        "{}",
+                        render(m, &LESSONS[m - 1], ws, 0, None, color, progress.done.len())
+                    );
                 }
-                None => println!("{}", crate::i18n::prose("tutor-all-done", "Every lesson is done. The tutorials go further: docs/tutorials/.")),
+                None => println!(
+                    "{}",
+                    crate::i18n::prose(
+                        "tutor-all-done",
+                        "Every lesson is done. The tutorials go further: docs/tutorials/."
+                    )
+                ),
             }
         }
         checks.push(row(format!("lesson {n}"), true, "done".into()));
@@ -1299,7 +1727,10 @@ pub fn run(repo: &Path, ws: &Path, lesson: Option<u32>, list: bool, reset: bool,
         return Ok(Report::new("tutor", checks, EXIT_OK));
     }
     if table {
-        println!("{}", render(n, l, ws, met, why.as_deref(), color, progress.done.len()));
+        println!(
+            "{}",
+            render(n, l, ws, met, why.as_deref(), color, progress.done.len())
+        );
         // The page above says where the lesson stands, so a table under it
         // would only repeat it: no rows prints no table. A program reading
         // -o json still gets one row per step (below).
@@ -1307,9 +1738,17 @@ pub fn run(repo: &Path, ws: &Path, lesson: Option<u32>, list: bool, reset: bool,
     } else {
         // For a program reading -o json: the commands to type, as typed.
         let ws_s = ws.display().to_string();
-        let typed = l.setup.iter().copied().chain(l.expects.iter().map(|e| e.command));
+        let typed = l
+            .setup
+            .iter()
+            .copied()
+            .chain(l.expects.iter().map(|e| e.command));
         for (i, c) in typed.enumerate() {
-            checks.push(row(format!("lesson {n}/type {}", i + 1), true, with_names(c, &ws_s)));
+            checks.push(row(
+                format!("lesson {n}/type {}", i + 1),
+                true,
+                with_names(c, &ws_s),
+            ));
         }
         if let Some(w) = &why {
             checks.push(row(format!("lesson {n}/not yet"), true, w.clone()));
@@ -1339,8 +1778,21 @@ mod tests {
         let (met, why) = evaluate(l, &[r[0].clone(), r[1].clone(), r[3].clone()], &ws());
         assert_eq!(met, 2);
         let why = why.expect("a reason");
-        assert!(why.contains("you ran step 4 before step 3") && why.contains("do step 3 first"), "{why}");
-        let (met, _) = evaluate(l, &[r[0].clone(), r[1].clone(), r[3].clone(), r[2].clone(), r[3].clone()], &ws());
+        assert!(
+            why.contains("you ran step 4 before step 3") && why.contains("do step 3 first"),
+            "{why}"
+        );
+        let (met, _) = evaluate(
+            l,
+            &[
+                r[0].clone(),
+                r[1].clone(),
+                r[3].clone(),
+                r[2].clone(),
+                r[3].clone(),
+            ],
+            &ws(),
+        );
         assert_eq!(met, 4, "step 4 run again after step 3 counts");
     }
 
@@ -1363,31 +1815,64 @@ mod tests {
         // log_run records resolved paths (on macOS /tmp is /private/tmp).
         let (from, to) = (ws().display().to_string(), w.display().to_string());
         let real = |mut r: Run| {
-            r.mock = r.mock.map(|m| canon(Path::new(&m.replacen(&from, &to, 1))).display().to_string());
-            r.repo = r.repo.map(|m| canon(Path::new(&m.replacen(&from, &to, 1))).display().to_string());
+            r.mock = r.mock.map(|m| {
+                canon(Path::new(&m.replacen(&from, &to, 1)))
+                    .display()
+                    .to_string()
+            });
+            r.repo = r.repo.map(|m| {
+                canon(Path::new(&m.replacen(&from, &to, 1)))
+                    .display()
+                    .to_string()
+            });
             r
         };
-        let log = |runs: &[Run]| std::fs::write(w.join("log.jsonl"), runs.iter().map(|r| serde_json::to_string(r).unwrap() + "\n").collect::<String>()).unwrap();
+        let log = |runs: &[Run]| {
+            std::fs::write(
+                w.join("log.jsonl"),
+                runs.iter()
+                    .map(|r| serde_json::to_string(r).unwrap() + "\n")
+                    .collect::<String>(),
+            )
+            .unwrap()
+        };
         let first = real(happy(&l.expects[0]));
         log(std::slice::from_ref(&first));
         let said = step_done(&w, false).expect("the first step ticked");
-        assert!(said.contains(&format!("{DONE} Tutor: Step 1 of {} done", l.expects.len())), "{said}");
+        assert!(
+            said.contains(&format!("{DONE} Tutor: Step 1 of {} done", l.expects.len())),
+            "{said}"
+        );
         // The next step's own instruction and command, ready to run.
         assert!(said.contains(&format!("{}:", l.expects[1].label)), "{said}");
         let next = with_names(l.expects[1].command, &w.display().to_string());
-        let flat = said.replace(" \\\n", " ").split_whitespace().collect::<Vec<_>>().join(" ");
-        assert!(flat.contains(&next.split_whitespace().collect::<Vec<_>>().join(" ")), "{said}");
+        let flat = said
+            .replace(" \\\n", " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ");
+        assert!(
+            flat.contains(&next.split_whitespace().collect::<Vec<_>>().join(" ")),
+            "{said}"
+        );
         let mut all: Vec<Run> = l.expects.iter().map(|e| real(happy(e))).collect();
         log(&all);
         let said = step_done(&w, false).expect("the last step ticked");
-        assert!(said.contains("Lesson 3 is complete") && said.contains("lesson 4"), "{said}");
+        assert!(
+            said.contains("Lesson 3 is complete") && said.contains("lesson 4"),
+            "{said}"
+        );
         assert!(said.contains("goatbuilder tutor --lesson 3"), "{said}");
         assert!(said.lines().all(|l| l.chars().count() <= WIDTH), "{said}");
         assert!(!said.contains('`'), "backticks never print: {said}");
         let again = all.last().unwrap().clone();
         all.push(again);
         log(&all);
-        assert_eq!(step_done(&w, false), None, "a repeat that ticks nothing says nothing");
+        assert_eq!(
+            step_done(&w, false),
+            None,
+            "a repeat that ticks nothing says nothing"
+        );
         // The log is the learner's own: nobody else on the machine reads the
         // commands they typed or what every check said.
         append_run(&w, "{\"args\":[\"first\"]}");
@@ -1395,7 +1880,11 @@ mod tests {
         {
             use std::os::unix::fs::PermissionsExt;
             let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o777;
-            assert_eq!(mode(&w.join("log.jsonl")), 0o600, "the log is the learner's own");
+            assert_eq!(
+                mode(&w.join("log.jsonl")),
+                0o600,
+                "the log is the learner's own"
+            );
             assert_eq!(mode(&w), 0o700, "so is the workspace");
         }
         // It is a teaching aid, not an audit trail, so it stops growing.
@@ -1406,12 +1895,26 @@ mod tests {
         // 300 runs of four kilobytes each is over a megabyte written; what is
         // kept is bounded, and what is kept is the newest.
         let text = std::fs::read_to_string(w.join("log.jsonl")).unwrap();
-        assert!(text.len() < 1 << 21, "capped, not endless: {} bytes", text.len());
-        assert!(text.lines().count() < 300, "{} lines for 300 runs", text.lines().count());
-        assert!(text.lines().last().unwrap().contains("xxx"), "the newest run is the one kept");
+        assert!(
+            text.len() < 1 << 21,
+            "capped, not endless: {} bytes",
+            text.len()
+        );
+        assert!(
+            text.lines().count() < 300,
+            "{} lines for 300 runs",
+            text.lines().count()
+        );
+        assert!(
+            text.lines().last().unwrap().contains("xxx"),
+            "the newest run is the one kept"
+        );
         // A learner whose command failed is told which lesson is open.
         let lost = where_you_are(&w, false).expect("a lesson is open");
-        assert!(lost.contains("not part of lesson 1") && lost.contains("goatbuilder tutor"), "{lost}");
+        assert!(
+            lost.contains("not part of lesson 1") && lost.contains("goatbuilder tutor"),
+            "{lost}"
+        );
         let _ = std::fs::remove_dir_all(&w);
     }
 
@@ -1420,7 +1923,11 @@ mod tests {
         // 62 characters of title, with a multi-byte character straddling byte 62.
         let title = "\u{e9}".repeat(40) + "abcdefghijklmnopqrstuv";
         assert_eq!(title.chars().count(), 62);
-        let r = Report::new("tutor", vec![row("lesson 1".into(), true, format!("{title} done"))], crate::EXIT_OK);
+        let r = Report::new(
+            "tutor",
+            vec![row("lesson 1".into(), true, format!("{title} done"))],
+            crate::EXIT_OK,
+        );
         let page = list_page(&r, false);
         assert!(page.contains("done"), "{page}");
         assert!(page.contains(&title), "the whole title: {page}");
@@ -1437,23 +1944,59 @@ mod tests {
         }
         let shells: Vec<&str> = ["bash", "zsh"]
             .into_iter()
-            .filter(|sh| std::process::Command::new(sh).arg("-c").arg("true").output().map(|o| o.status.success()).unwrap_or(false))
+            .filter(|sh| {
+                std::process::Command::new(sh)
+                    .arg("-c")
+                    .arg("true")
+                    .output()
+                    .map(|o| o.status.success())
+                    .unwrap_or(false)
+            })
             .collect();
-        assert!(shells.contains(&"bash"), "bash is needed to check the lessons");
+        assert!(
+            shells.contains(&"bash"),
+            "bash is needed to check the lessons"
+        );
         for (i, l) in LESSONS.iter().enumerate() {
-            for c in l.setup.iter().copied().chain(l.expects.iter().map(|e| e.command)) {
+            for c in l
+                .setup
+                .iter()
+                .copied()
+                .chain(l.expects.iter().map(|e| e.command))
+            {
                 let c = with_names(c, "/tmp/goatbuilder-tutor-unit");
-                assert!(!c.contains('<') && !c.contains('>'), "lesson {}: a placeholder or redirect in a command: {c}", i + 1);
-                assert!(!c.trim_start().starts_with('#'), "lesson {}: a comment is not a command: {c}", i + 1);
+                assert!(
+                    !c.contains('<') && !c.contains('>'),
+                    "lesson {}: a placeholder or redirect in a command: {c}",
+                    i + 1
+                );
+                assert!(
+                    !c.trim_start().starts_with('#'),
+                    "lesson {}: a comment is not a command: {c}",
+                    i + 1
+                );
                 // As written, and as printed (wrapped with " \\" at the page width).
                 let wrapped = shell_wrap(&c, "       ");
                 for form in [c.as_str(), wrapped.as_str()] {
                     for sh in &shells {
-                        let out = std::process::Command::new(sh).args(["-n", "-c", form]).output().expect("run the shell");
-                        assert!(out.status.success(), "lesson {}: {sh} cannot parse `{form}`: {}", i + 1, String::from_utf8_lossy(&out.stderr));
+                        let out = std::process::Command::new(sh)
+                            .args(["-n", "-c", form])
+                            .output()
+                            .expect("run the shell");
+                        assert!(
+                            out.status.success(),
+                            "lesson {}: {sh} cannot parse `{form}`: {}",
+                            i + 1,
+                            String::from_utf8_lossy(&out.stderr)
+                        );
                     }
                 }
-                assert_eq!(shell_words(wrapped.replace(" \\\n", " ").trim()).join(" "), shell_words(&c).join(" "), "lesson {}: wrapping changed the command", i + 1);
+                assert_eq!(
+                    shell_words(wrapped.replace(" \\\n", " ").trim()).join(" "),
+                    shell_words(&c).join(" "),
+                    "lesson {}: wrapping changed the command",
+                    i + 1
+                );
             }
         }
     }
@@ -1462,15 +2005,29 @@ mod tests {
     /// which stays whole on one line so it can be copied.
     #[test]
     fn paragraphs_and_lists_keep_their_breaks() {
-        assert_eq!(layout("One.\n\nTwo.\n\n- a\n- b\n\nThree."), "One.\n\nTwo.\n\n  - a\n  - b\n\nThree.\n");
+        assert_eq!(
+            layout("One.\n\nTwo.\n\n- a\n- b\n\nThree."),
+            "One.\n\nTwo.\n\n  - a\n  - b\n\nThree.\n"
+        );
     }
 
     /// Nobody has to export anything for the default workspace, and a workspace
     /// somewhere else says plainly that runs are not being recorded yet.
     #[test]
     fn the_default_workspace_needs_no_export_and_a_custom_one_says_so() {
-        assert!(LESSONS[0].setup.is_empty(), "lesson 1 asks for no setup command");
-        let elsewhere = render(1, &LESSONS[0], Path::new("/no/such/workspace"), 0, None, false, 0);
+        assert!(
+            LESSONS[0].setup.is_empty(),
+            "lesson 1 asks for no setup command"
+        );
+        let elsewhere = render(
+            1,
+            &LESSONS[0],
+            Path::new("/no/such/workspace"),
+            0,
+            None,
+            false,
+            0,
+        );
         assert!(elsewhere.contains("not recording"), "{elsewhere}");
         let own = render(1, &LESSONS[0], &home_workspace(), 0, None, false, 0);
         assert!(!own.contains("not recording"), "{own}");
@@ -1481,13 +2038,25 @@ mod tests {
     #[test]
     fn the_first_page_welcomes_and_carries_the_only_goat() {
         let first = status_for(1, 0, false, true);
-        assert!(first.starts_with("\u{1f410}  Welcome to GOATBUILDER Tutor\n\n"), "{first:?}");
+        assert!(
+            first.starts_with("\u{1f410}  Welcome to GOATBUILDER Tutor\n\n"),
+            "{first:?}"
+        );
         assert_eq!(first.matches('\u{1f410}').count(), 1, "{first:?}");
         let later = status_for(2, 1, false, true);
-        assert!(!later.contains("Welcome") && later.contains("1 of 18 lessons done"), "{later:?}");
-        assert!(!later.contains('\u{1f410}'), "the progress line carries no goat: {later:?}");
+        assert!(
+            !later.contains("Welcome") && later.contains("1 of 18 lessons done"),
+            "{later:?}"
+        );
+        assert!(
+            !later.contains('\u{1f410}'),
+            "the progress line carries no goat: {later:?}"
+        );
         let off = status_for(1, 0, false, false);
-        assert!(!off.contains('\u{1f410}') && off.contains("Welcome to GOATBUILDER Tutor"), "{off:?}");
+        assert!(
+            !off.contains('\u{1f410}') && off.contains("Welcome to GOATBUILDER Tutor"),
+            "{off:?}"
+        );
     }
 
     #[test]
@@ -1495,14 +2064,32 @@ mod tests {
         for (i, l) in LESSONS.iter().enumerate() {
             let page = render(i + 1, l, &ws(), 0, Some("a reason long enough that it has to wrap onto a second line of the page to fit inside the width"), false, 0);
             let w = ws().display().to_string();
-            let cmds: Vec<String> = l.setup.iter().copied().chain(l.expects.iter().map(|e| e.command)).map(|c| with_names(c, &w)).collect();
+            let cmds: Vec<String> = l
+                .setup
+                .iter()
+                .copied()
+                .chain(l.expects.iter().map(|e| e.command))
+                .map(|c| with_names(c, &w))
+                .collect();
             for line in page.lines() {
                 // A single word longer than the page (a long path) cannot wrap.
-                if !line.trim().contains(' ') || cmds.iter().any(|c| line.trim_start() == c && !c.contains(' ')) {
+                if !line.trim().contains(' ')
+                    || cmds
+                        .iter()
+                        .any(|c| line.trim_start() == c && !c.contains(' '))
+                {
                     continue;
                 }
-                assert!(line.chars().count() <= WIDTH, "lesson {}: a line wider than {WIDTH}: {line:?}", i + 1);
-                assert!(!line.contains('`'), "lesson {}: a backtick printed: {line:?}", i + 1);
+                assert!(
+                    line.chars().count() <= WIDTH,
+                    "lesson {}: a line wider than {WIDTH}: {line:?}",
+                    i + 1
+                );
+                assert!(
+                    !line.contains('`'),
+                    "lesson {}: a backtick printed: {line:?}",
+                    i + 1
+                );
             }
         }
     }
@@ -1516,16 +2103,42 @@ mod tests {
             let fresh = render(i + 1, l, &ws(), 0, None, false, 0);
             // The lesson prose may explain what FAIL means; the step list must not use it.
             let steps = &fresh[fresh.find("Do these steps").expect("the steps heading")..];
-            assert!(!steps.contains("FAIL"), "lesson {}: an untried step must not say FAIL:\n{steps}", i + 1);
+            assert!(
+                !steps.contains("FAIL"),
+                "lesson {}: an untried step must not say FAIL:\n{steps}",
+                i + 1
+            );
             for (k, e) in l.expects.iter().enumerate() {
-                assert!(fresh.contains(&format!("  {TODO} {}. {}", k + 1, e.label)), "lesson {}: step `{}` missing as not done", i + 1, e.label);
-                let joined = fresh.split(" \\\n").map(str::trim_start).collect::<Vec<_>>().join(" ");
-                assert!(joined.contains(&with_names(e.command, &ws().display().to_string())), "lesson {}: step `{}` must show its command", i + 1, e.label);
+                assert!(
+                    fresh.contains(&format!("  {TODO} {}. {}", k + 1, e.label)),
+                    "lesson {}: step `{}` missing as not done",
+                    i + 1,
+                    e.label
+                );
+                let joined = fresh
+                    .split(" \\\n")
+                    .map(str::trim_start)
+                    .collect::<Vec<_>>()
+                    .join(" ");
+                assert!(
+                    joined.contains(&with_names(e.command, &ws().display().to_string())),
+                    "lesson {}: step `{}` must show its command",
+                    i + 1,
+                    e.label
+                );
             }
             if l.expects.len() > 1 {
                 let half = render(i + 1, l, &ws(), 1, None, false, 0);
-                assert!(half.contains(&format!("  {DONE} 1. {}", l.expects[0].label)), "lesson {}: a met step shows the check mark", i + 1);
-                assert!(half.contains(&format!("  {TODO} 2. {}", l.expects[1].label)), "lesson {}: the next step stays not done", i + 1);
+                assert!(
+                    half.contains(&format!("  {DONE} 1. {}", l.expects[0].label)),
+                    "lesson {}: a met step shows the check mark",
+                    i + 1
+                );
+                assert!(
+                    half.contains(&format!("  {TODO} 2. {}", l.expects[1].label)),
+                    "lesson {}: the next step stays not done",
+                    i + 1
+                );
             }
         }
     }
@@ -1542,7 +2155,13 @@ mod tests {
         if e.words == ["pins"] {
             args.retain(|a| a != "--check");
         }
-        Run { args, mock, repo, exit: e.exits[0], rows: e.contains.iter().map(|c| format!("row {c}")).collect() }
+        Run {
+            args,
+            mock,
+            repo,
+            exit: e.exits[0],
+            rows: e.contains.iter().map(|c| format!("row {c}")).collect(),
+        }
     }
 
     /// Every lesson's happy path: one satisfying run per expectation, in order,
@@ -1552,7 +2171,14 @@ mod tests {
         for (i, l) in LESSONS.iter().enumerate() {
             let runs: Vec<Run> = l.expects.iter().map(happy).collect();
             let (met, why) = evaluate(l, &runs, &ws());
-            assert_eq!(met, l.expects.len(), "lesson {} ({}): {:?}", i + 1, l.title, why);
+            assert_eq!(
+                met,
+                l.expects.len(),
+                "lesson {} ({}): {:?}",
+                i + 1,
+                l.title,
+                why
+            );
         }
     }
 
@@ -1588,7 +2214,10 @@ mod tests {
         let l = &LESSONS[2];
         let runs = vec![happy(&l.expects[1]), happy(&l.expects[0])];
         let (met, _) = evaluate(l, &runs, &ws());
-        assert_eq!(met, 1, "the deploy before the plan does not count; the plan does");
+        assert_eq!(
+            met, 1,
+            "the deploy before the plan does not count; the plan does"
+        );
     }
 
     /// The lessons that need a verb this build lacks are reported, not run.

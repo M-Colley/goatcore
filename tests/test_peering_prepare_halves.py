@@ -64,6 +64,8 @@ class PreparePlayHalves(unittest.TestCase):
             "fed_work": str(work),
             "ansible_become": False,
             "ansible_python_interpreter": shutil.which("python3"),
+            # The peering plays require the host firewall baseline on an edge (GB-279).
+            "goat_host_firewall_baseline": True,
         }
         if iface is not None:
             extra["peering_wg_interface"] = iface
@@ -161,6 +163,7 @@ class PreparePlayHalves(unittest.TestCase):
         (here / "roles/goat-peering-wg/tasks").mkdir(parents=True)
         shutil.copy(PLAY, here / PLAY.name)
         (here / "roles/goat-peering-spire").symlink_to(REPO / "ops/ansible/roles/goat-peering-spire")
+        (here / "roles/goat-host-firewall").symlink_to(REPO / "ops/ansible/roles/goat-host-firewall")
         (here / "roles/goat-peering-wg/tasks/prepare.yml").write_text(
             "---\n- name: stand-in prepare\n  ansible.builtin.debug:\n    msg: stand-in goat-peering-wg prepare ran\n")
         result = self.tmp / "edge" / "handoff/2/edge.json"
@@ -189,6 +192,7 @@ class PreparePlayHalves(unittest.TestCase):
         shutil.copy(PLAY, here / PLAY.name)
         shutil.copy(REPO / "ops/ansible/roles/goat-peering-wg/defaults/main.yml", here / "roles/goat-peering-wg/defaults/main.yml")
         (here / "roles/goat-peering-spire").symlink_to(REPO / "ops/ansible/roles/goat-peering-spire")
+        (here / "roles/goat-host-firewall").symlink_to(REPO / "ops/ansible/roles/goat-host-firewall")
         (here / "roles/goat-peering-wg/tasks/prepare.yml").write_text(
             "---\n- name: stand-in prepare\n  ansible.builtin.debug:\n    msg: stand-in goat-peering-wg prepare ran\n")
         result = self.tmp / "edge" / "handoff/2/edge.json"
@@ -230,6 +234,24 @@ class EdgeKeyDefaults(unittest.TestCase):
                           ("goat_zenoh_edge_cert_group", "_ze_keys_group"),
                           ("goat_zenoh_edge_install_certs", "_ze_keys_install")):
             self.assertEqual(render(task["vars"][mine]).lower(), render(defaults[var]).lower(), var)
+
+
+    def test_the_edge_half_names_the_peering_before_phase_9_renders_the_partner(self):
+        """Phase 2 runs before phase 9 renders goat_zenoh_edge_partner_id for the edge
+        group, so the edge's keys and its .peering file go to the peering goatbuilder
+        names (peering_prepare_peering): the directory phase 12's edge play reads."""
+        import jinja2
+        import yaml
+        play = yaml.safe_load(PLAY.read_text())[0]
+        task = next(t for t in play["tasks"] if "edge-keys.yml" in str(t.get("ansible.builtin.include_tasks", "")))
+        env = jinja2.Environment(autoescape=True)
+        ctx = {"peering_prepare_peering": "xab"}
+        render = lambda text: env.from_string(str(text)).render(**ctx)  # noqa: E731
+        self.assertEqual(render(task["vars"]["_ze_keys_partner"]), "xab")
+        self.assertEqual(render(task["vars"]["_ze_keys_dir"]), "/etc/goat-zenoh-edge-xab/tls")
+        # A rendered partner, when there is one, is what the edge uses.
+        ctx["goat_zenoh_edge_partner_id"] = "xab"
+        self.assertEqual(render(task["vars"]["_ze_keys_dir"]), "/etc/goat-zenoh-edge-xab/tls")
 
 
 if __name__ == "__main__":

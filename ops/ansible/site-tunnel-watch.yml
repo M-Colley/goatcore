@@ -1,0 +1,25 @@
+---
+# Deploy site-tunnel-watch to a goatnet's founder: it pages when the founder
+# has had no NetBird tunnel to a declared host-site machine for an hour.
+# Contract: docs/design/live-state-guard-scheduling.md §4.
+#
+# Why: a joiner host site can stay up, connected to management and signal,
+# and still be unreachable from its founder after an outage (the tunnel does
+# not re-form when the two are homed on signals that do not federate, or when
+# the joiner's relay path is broken). Replication stops and its slots on the
+# founder age out; nothing on either side looks down from where it stands.
+#
+# Inputs (group_vars of the founder's site): site_tunnel_watch_peers (the
+# other host-site machines' NetBird peer names) and
+# site_tunnel_watch_textfile_dir. Its own play: a refresh that bumps a pin must
+# not fail on a goatnet that has not declared the textfile directory.
+#
+# Run over the env door (ADR 1117):
+#   cd ops/ansible && ../scripts/ansible-preflight.sh \
+#     -i inventory/mgmt-hosts.ini -i inventory/doors-groupvars.ini \
+#     site-tunnel-watch.yml -e target=<site>_hosts
+- name: site-tunnel-watch
+  hosts: "{{ target | mandatory }}"
+  gather_facts: false
+  roles:
+    - site-tunnel-watch

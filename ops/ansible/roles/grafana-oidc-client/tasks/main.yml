@@ -3,6 +3,14 @@
 # Hydra. ADR 0842. Idempotent GET-then-POST-or-PUT pattern (mirrors
 # netbird-dashboard 21D.1.c, with F-077 + F-078 mitigations baked in).
 
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "grafana-oidc-client | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: grafana-oidc-client
+
 - name: Require Grafana OIDC client secret
   ansible.builtin.assert:
     that:
@@ -56,10 +64,15 @@
       # default is already JWT (set at the issuer level in the hydra
       # role), but explicit-per-client is belt-and-braces.
       access_token_strategy: jwt
-      # Token lifespans inherit Hydra's defaults (8h/7d/1h per
-      # operator-idp-hydra defaults).
+      # Token lifespans inherit Hydra's defaults.
       audience:
         - "{{ grafana_oidc_client_id }}"
+  no_log: true
+
+- name: Add the client's metadata when one is set
+  ansible.builtin.set_fact:
+    grafana_client_config: "{{ grafana_client_config | combine({'metadata': grafana_oidc_client_metadata}) }}"
+  when: grafana_oidc_client_metadata | length > 0
   no_log: true
 
 - name: Create Grafana OAuth2 client (POST when not present)
@@ -133,7 +146,8 @@
          or (_cur.token_endpoint_auth_method | default('')) != _want.token_endpoint_auth_method
          or (_cur.skip_consent | default(false)) != true
          or (_cur.access_token_strategy | default('opaque')) != 'jwt'
-         or ((_cur.metadata | default({}, true)).goat_secret_sha256 is defined) }}
+         or ((_cur.metadata | default({}, true)).goat_secret_sha256 is defined)
+         or ((grafana_oidc_client_metadata | length > 0) and (_cur.metadata | default({}, true)) != grafana_oidc_client_metadata) }}
     # held: Hydra took this run's secret; re-minted: it refused it;
     # unchecked: the client signs in by a method the check cannot use, and
     # the field drift above rewrites it; unknown: any other answer.

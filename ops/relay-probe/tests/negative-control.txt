@@ -1,0 +1,4 @@
+module: build setting GOFIPS140=v1.0.0-c2097c7c
+module: the binary's default GODEBUG carries fips140=only
+module: the running relay-probe runs the module in FIPS mode, enforced
+module: relay-probe refuses to start with GODEBUG=fips140=off

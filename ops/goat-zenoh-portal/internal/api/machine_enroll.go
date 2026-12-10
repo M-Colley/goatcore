@@ -250,6 +250,9 @@ func (s *Server) mintMeshKey(ctx context.Context, keyName, nodeClass, exercisePr
 		if terr != nil || ttl <= 0 {
 			ttl = 24 * time.Hour
 		}
+		if mf := s.refuseRevokedMachine(ctx, keyName); mf != nil {
+			return nil, "", "", mf
+		}
 		sk, kerr := s.nbKeys.MintScoped(ctx, keyName, exercisePrefix, meshGroups, ttl)
 		if kerr != nil {
 			return nil, "", "", &mintFailure{http.StatusBadGateway, "mesh_key_mint",
@@ -295,6 +298,9 @@ func (s *Server) enrollOne(ctx context.Context, actor, custodian string, grant *
 		if errors.Is(err, registry.ErrQuotaExhausted) {
 			return nil, &mintFailure{http.StatusConflict, "quota_exhausted",
 				fmt.Sprintf("custodian %q has no remaining machine quota", custodian)}
+		}
+		if errors.Is(err, registry.ErrNotOwnerSite) || errors.Is(err, registry.ErrSlotRestamped) {
+			return nil, &mintFailure{http.StatusConflict, "not_owner_site", err.Error()}
 		}
 		if errors.Is(err, registry.ErrAffiliationVariant) {
 			// The enrollment inherited the grant's spelling and sent nothing of
@@ -357,7 +363,7 @@ func (s *Server) enrollOne(ctx context.Context, actor, custodian string, grant *
 	if err := s.reg.MarkBundle(ctx, anchor, res.BundleToken, res.TarballPath); err != nil {
 		return nil, &mintFailure{http.StatusInternalServerError, "mark_bundle", err.Error()}
 	}
-	if err := s.reg.StampSlotCertAt(ctx, anchor, res.BundleToken, res.TarballPath, slot.Generation, ""); err != nil {
+	if err := s.reg.StampSlotCertAt(ctx, anchor, res.TarballPath, slot.Generation, ""); err != nil {
 		return nil, &mintFailure{http.StatusInternalServerError, "stamp_slot", err.Error()}
 	}
 

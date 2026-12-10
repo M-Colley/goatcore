@@ -6,7 +6,8 @@
   ansible.builtin.debug:
     msg: >-
       declared store={{ id_admin_console_store }};
-      databases {{ id_admin_console_onboard_db_name }}, {{ id_admin_console_org_db_name }}
+      databases {{ (admin_stores_database ~ ' schemas ') if (admin_stores_shared_database | default(false) | bool) else ''
+      }}{{ id_admin_console_onboard_db_name }}, {{ id_admin_console_org_db_name }}
       on {{ id_admin_console_db_container }} owned by {{ id_admin_console_db_user }};
       password from {{ id_admin_console_db_password_env }};
       archive root {{ id_admin_console_sqlite_archive_root }}

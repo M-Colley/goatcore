@@ -238,7 +238,7 @@ per-goatnet; the last five are team-wide or per-store.
 | 9 | Collaboration Kanidm | chat, files, Outline | account **deleted** by `onboard-runner -collab revoke` |
 | 10 | Public-door Kanidm | the public front door directory | account expiry set |
 | 11 | 1Password | the team's shared secrets | group removal |
-| 11b | Team credential store (OpenBao) | sessions in the self-hosted store, where the operator's host is pointed at one (`BAO_ADDR`) | `ops/secrets/openbao/revoke-person` ends every token of the person's store identity (`--openbao-user`), then a dry run reads back zero; the next sign-in is already stopped by plane 9's Kanidm groups ([ADR 1203](../adr/1203-self-hosted-credential-store-openbao.md)) |
+| 11b | Team credential store (OpenBao) | sessions in the self-hosted store, where the operator's host is pointed at one (`BAO_ADDR`) | `ops/secrets/openbao/revoke-person` ends every token of the person's store identity (`--openbao-user`), then a dry run reads back zero; the next sign-in is already stopped by plane 9's Kanidm groups ([ADR 1212](../adr/1212-team-secrets-never-decryptable-on-the-server.md), which keeps the store's Kanidm sign-in) |
 | 12 | GitHub | org membership, team membership, per-repo grants, pending org and repository invitations | manifest-bound login; org, collaborator, and invitation APIs |
 
 **Order is part of the design.** Credentials that work without a login go

@@ -61,12 +61,12 @@ fi
 checked=0
 skipped=0
 
-render() {  # render <group> <outfile>
-  python3 - "$1" "$2" "$TEMPLATE" "$DEFAULTS" "$GROUP_VARS" <<'PY'
-import os, sys, glob, yaml
+render() {  # render <group> <outfile> [<variant overrides as JSON>]
+  python3 - "$1" "$2" "$TEMPLATE" "$DEFAULTS" "$GROUP_VARS" "${3:-}" <<'PY'
+import json, os, sys, glob, yaml
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 
-group, out, template, defaults, gvroot = sys.argv[1:6]
+group, out, template, defaults, gvroot, overrides = sys.argv[1:7]
 
 ctx = {}
 with open(defaults) as fh:
@@ -79,6 +79,8 @@ for path in sorted(glob.glob(os.path.join(gvroot, group, "*.yml"))):
             continue          # a goatnet's unrelated file, not ours to police
     if isinstance(loaded, dict):
         ctx.update(loaded)
+
+ctx.update(json.loads(overrides or "{}"))
 
 if "site_id" not in ctx:
     sys.exit(3)               # not a goatnet with an identity plane
@@ -126,23 +128,30 @@ with open(out, "w") as fh:
 PY
 }
 
+# Each goatnet is rendered as its group_vars say, and again with passkeys as
+# the first factor and passwords off (ADR 1319 decision 11), so a goatnet that
+# turns ory_kratos_passwordless on renders a config Kratos accepts.
+VARIANTS="as-declared:{} passwordless:{\"ory_kratos_passwordless\":true,\"ory_kratos_password_enabled\":false}"
+
 while read -r group; do
   [ -n "$group" ] || continue
-  out="$WORK/kratos.$group.yaml"
+  for variant in $VARIANTS; do
+  vname="${variant%%:*}"; vjson="${variant#*:}"
+  out="$WORK/kratos.$group.$vname.yaml"
   set +e
-  render "$group" "$out"; rc=$?
+  render "$group" "$out" "$vjson"; rc=$?
   set -e
   case $rc in
     0) : ;;
     3) continue ;;                                  # no identity plane here
-    4) echo "skip [$group] no site_dns_zone — Class A, must be passed with -e (see role defaults)"
+    4) echo "skip [$group $vname] no site_dns_zone — Class A, must be passed with -e (see role defaults)"
        skipped=$((skipped + 1)); continue ;;
-    *) echo "FAIL [$group] template did not render (exit $rc)"; fail=1; continue ;;
+    *) echo "FAIL [$group $vname] template did not render (exit $rc)"; fail=1; continue ;;
   esac
 
   # YAML well-formedness first — a clearer message than Kratos's.
   if ! python3 -c 'import sys,yaml; yaml.safe_load(open(sys.argv[1]))' "$out" 2>"$WORK/yamlerr"; then
-    echo "FAIL [$group] rendered kratos.yaml is not valid YAML:"; sed 's/^/    /' "$WORK/yamlerr"; fail=1; continue
+    echo "FAIL [$group $vname] rendered kratos.yaml is not valid YAML:"; sed 's/^/    /' "$WORK/yamlerr"; fail=1; continue
   fi
 
   # Kratos's own schema is the authority.
@@ -157,16 +166,17 @@ while read -r group; do
       -e SECRETS_COOKIE=ci-placeholder-cookie-secret-32c \
       -e SECRETS_CIPHER=ci-placeholder-cipher-secret-32c \
       -e DSN=postgres://ci:ci@127.0.0.1:1/ci \
-      "$KRATOS_IMAGE" serve -c /etc/config/kratos.yaml >"$WORK/out.$group" 2>&1 || true
+      "$KRATOS_IMAGE" serve -c /etc/config/kratos.yaml >"$WORK/out.$group.$vname" 2>&1 || true
 
-  if grep -qE 'configuration contains values or keys which are invalid|additionalProperties .* not allowed' "$WORK/out.$group"; then
-    echo "FAIL [$group] Kratos rejected the rendered config:"
-    grep -E 'additionalProperties|I\[#/|\^--' "$WORK/out.$group" | head -6 | sed 's/^/    /'
+  if grep -qE 'configuration contains values or keys which are invalid|additionalProperties .* not allowed' "$WORK/out.$group.$vname"; then
+    echo "FAIL [$group $vname] Kratos rejected the rendered config:"
+    grep -E 'additionalProperties|I\[#/|\^--' "$WORK/out.$group.$vname" | head -6 | sed 's/^/    /'
     fail=1
   else
-    echo "ok   [$group] rendered config accepted by ${KRATOS_IMAGE##*:}"
+    echo "ok   [$group $vname] rendered config accepted by ${KRATOS_IMAGE##*:}"
   fi
   checked=$((checked + 1))
+  done
 done < "$WORK/groups"
 
 # A guard that validated nothing must not report success. Without this, a

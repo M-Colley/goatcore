@@ -1,14 +1,22 @@
 # Run on the observer, before any storage/configuration mutation. Post-deploy
 # verification must also prove the Prometheus container's own network path.
+# MinIO's jobs follow prometheus.yml.j2: with storage TLS the scrape goes to
+# minio_service_host over HTTPS and verifies the storage CA, so the check does
+# too. Plain HTTP to the mesh address would be refused by a TLS-only MinIO.
 - name: obs-host | fetch required metric endpoints from this observer
   ansible.builtin.uri:
-    url: "http://{{ item.addr }}{{ item.metrics_path | default('/metrics') }}"
+    url: >-
+      {{ ('https://' ~ minio_service_host ~ ':' ~ (minio_api_port | default(9000) | string))
+         if obs_scrape_storage_tls else ('http://' ~ item.addr) }}{{ item.metrics_path | default('/metrics') }}
+    ca_path: "{{ (minio_client_ca_path | default('/etc/goat/storage-ca/ca.crt')) if obs_scrape_storage_tls else omit }}"
     return_content: true
     status_code: 200
     timeout: 10
     follow_redirects: none
     use_proxy: false
   loop: "{{ obs_scrape_targets | selectattr('required_metrics', 'defined') | list }}"
+  vars:
+    obs_scrape_storage_tls: "{{ (minio_tls_enabled | default(false) | bool) and item.job | default('') in ['minio', 'minio-bucket'] }}"
   register: obs_required_scrapes
   changed_when: false
   check_mode: false  # Read-only HTTP checks must also run during --check.
