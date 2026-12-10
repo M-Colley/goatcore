@@ -11,6 +11,11 @@ name: ansible-syntax-check
 #      own minimal test playbook + asserts the role plays cleanly under
 #      ansible-playbook --syntax-check.
 #
+#   3. onboard-runner disabled teardown — runs the production teardown task
+#      against a disposable Docker project and structured warning fixtures.
+#      A missing Linux, Docker, Compose or compiler prerequisite fails the
+#      job rather than skipping it.
+#
 # Together: every role that ships a tests/syntax-check.sh has CI gating
 # its YAML + Jinja2 + variable-shape integrity. The static register-lint
 # catches the F-075 class on every role regardless of fixture coverage.
@@ -200,6 +205,26 @@ jobs:
 
   # The peering, Spock mesh and portal-store role tests: their own job, so
   # neither job comes near its time limit. Same set-up as per-role-syntax-check.
+  onboard-runner-disabled-teardown:
+    name: onboard-runner disabled teardown lifecycle
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install the tested Ansible toolchain (the community.docker floor)
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible-venv"
+          "$RUNNER_TEMP/ansible-venv/bin/python" -m pip install 'ansible-core==2.20.11'
+          echo "$RUNNER_TEMP/ansible-venv/bin" >> "$GITHUB_PATH"
+          PATH="$RUNNER_TEMP/ansible-venv/bin:$PATH" ops/ci/ansible-galaxy-install.sh 'community.docker:==4.8.9'
+          "$RUNNER_TEMP/ansible-venv/bin/ansible-galaxy" collection list community.docker
+
+      - name: Exercise disabled teardown and its structured warning results
+        run: >-
+          python3 ops/ansible/roles/onboard-runner/tests/test_disabled_teardown.py
+          --require-prerequisites
+
   peering-role-tests:
     runs-on: ubuntu-24.04
     # Two steps take about 8 minutes each (the edge certificate test and the
