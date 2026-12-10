@@ -66,9 +66,13 @@ docker run --rm -p 10000:10000 -p 9090:9090 \
   and `/healthz`.
 - `--federation-peers` — comma-separated list of peer signal-server
   addresses for cross-site federation. Empty = standalone.
-- `--max-inflight` (default `1000`) — maximum concurrent in-flight gRPC
-  handlers (unary + stream combined). Excess returns
-  `codes.ResourceExhausted`. Set to 0 for unlimited.
+- `--max-inflight` (default `1000`) — maximum concurrent unary gRPC
+  handlers (`Send`, `Forward`, `PresenceUpdate`). Excess returns
+  `codes.ResourceExhausted`. Streams use `--max-streams`. Set to 0 for
+  unlimited (also lifts the default `--max-streams` cap).
+- `--max-streams` (default `8192`) — maximum concurrent streaming gRPC
+  handlers (`ConnectStream`). Excess returns `codes.ResourceExhausted`.
+  Set to a negative value for unlimited.
 - `--federation-circuit-consecutive-failures` (default `5`) —
   consecutive `Forward` failures to a single federation peer that trip
   its breaker open.
