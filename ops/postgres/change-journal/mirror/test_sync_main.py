@@ -24,5 +24,17 @@ class ApiArgs(unittest.TestCase):
         self.assertEqual(sync_main.api_args("p"), ["gh", "api", "-X", "GET", "p"])
 
 
+class SameFiles(unittest.TestCase):
+    def test_equal_maps(self):
+        self.assertTrue(sync_main.same_files({"a": "1", "b": "2"}, {"b": "2", "a": "1"}))
+
+    def test_changed_content(self):
+        self.assertFalse(sync_main.same_files({"a": "1"}, {"a": "9"}))
+
+    def test_added_or_removed_path(self):
+        self.assertFalse(sync_main.same_files({"a": "1"}, {"a": "1", "b": "2"}))
+        self.assertFalse(sync_main.same_files({"a": "1", "b": "2"}, {"a": "1"}))
+
+
 if __name__ == "__main__":
     unittest.main()

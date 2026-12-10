@@ -20,7 +20,15 @@ goatcore's ADR 1290.
 reads the public goatcore and writes this repository with a short-lived
 installation token of the GitHub App `goat-change-journal-mirror`, installed on
 this repository only. The App's ID is the repository variable `MIRROR_APP_ID`
-and its private key the repository secret `MIRROR_APP_PRIVATE_KEY`.
+and its private key the repository secret `MIRROR_APP_PRIVATE_KEY`. The App
+needs three repository permissions, each Read and write: Contents, Pull requests
+(the sync to `main` is a pull request) and Workflows (the tree carries this
+workflow).
+
+The mirror's files carry goatcore's contents but not its file modes: the commit
+API the workflow writes through cannot set the executable bit, so run
+`install.sh`, `tests/run.sh` and `mirror/bootstrap.sh` with `bash` from a mirror
+checkout. The sync compares contents path by path, never tree hashes.
 
 ## The App's key
 

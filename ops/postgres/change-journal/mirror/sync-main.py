@@ -94,6 +94,15 @@ def tree_files(ref: str) -> dict[str, str]:
     return out
 
 
+def same_files(have: dict[str, str], want: dict[str, str]) -> bool:
+    """The same paths with the same contents. File modes are not compared: the
+    commit API this workflow writes through cannot set the executable bit, so a
+    tree it wrote never hashes like goatcore's split (install.sh, tests/run.sh and
+    mirror/bootstrap.sh are 100755 there). Comparing tree hashes made every run
+    rebuild the sync branch, which closed its open pull request unmerged."""
+    return have == want
+
+
 def file_changes(main_ref: str, split_ref: str) -> dict:
     have, want = tree_files(main_ref), tree_files(split_ref)
     additions = [{"path": p, "contents": base64.b64encode(subprocess.run(["git", "cat-file", "blob", sha], capture_output=True, check=True).stdout).decode()}
@@ -135,8 +144,8 @@ def main() -> int:
     hdr = ["-c", f"http.extraheader=AUTHORIZATION: basic {auth}"]
     git(*hdr, "fetch", "--quiet", "--no-tags", remote, "+refs/heads/main:refs/mirror/main")
     main_head = git("rev-parse", "refs/mirror/main").strip()
-    split_tree = git("rev-parse", f"{a.split}^{{tree}}").strip()
-    if git("rev-parse", "refs/mirror/main^{tree}").strip() == split_tree:
+    split_files = tree_files(a.split)
+    if same_files(tree_files("refs/mirror/main"), split_files):
         print("main already carries the split's tree; nothing to do")
         return 0
 
@@ -145,7 +154,7 @@ def main() -> int:
     if pr:
         git(*hdr, "fetch", "--quiet", "--no-tags", remote, f"+refs/heads/{BRANCH}:refs/mirror/sync")
         sync_head = git("rev-parse", "refs/mirror/sync").strip()
-        if git("rev-parse", "refs/mirror/sync^{tree}").strip() == split_tree:
+        if same_files(tree_files("refs/mirror/sync"), split_files):
             st = graphql("query($o:String!,$n:String!,$num:Int!){repository(owner:$o,name:$n){pullRequest(number:$num){mergeStateStatus}}}",
                          {"o": owner, "n": name, "num": pr["number"]})["repository"]["pullRequest"]["mergeStateStatus"]
             if st == "CLEAN":
