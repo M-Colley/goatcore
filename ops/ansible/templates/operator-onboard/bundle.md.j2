@@ -62,7 +62,7 @@ Note: iOS/Android have one active VPN slot. Disable any other VPN profile before
 curl -fsSL https://pkgs.netbird.io/install.sh | sudo bash
 sudo netbird up \
   --management-url {{ netbird_site_url_map.get(site, 'https://netbird.' ~ site ~ '.net') }} \
-  --setup-key {{ _key.key | default('<KEY>') }}{{ ' \\\n  --enable-rosenpass --rosenpass-permissive' if (rosenpass_enabled | bool) else '' }}
+  --setup-key {{ _key.key | default('<KEY>') }}{{ ' \\\n  --enable-rosenpass --rosenpass-permissive' if (rosenpass_enabled | bool) else '' }}{{ (' \\\n  ' ~ pq_mlkem_up_flags) if (pq_mlkem_up_flags | default('')) else '' }}
 netbird status
 ```
 
@@ -72,7 +72,7 @@ If you're already on another NetBird mesh on the same computer, use a named prof
 netbird profile add {{ site }}
 sudo netbird up --profile {{ site }} \
   --management-url {{ netbird_site_url_map.get(site, 'https://netbird.' ~ site ~ '.net') }} \
-  --setup-key {{ _key.key | default('<KEY>') }}{{ ' \\\n  --enable-rosenpass --rosenpass-permissive' if (rosenpass_enabled | bool) else '' }}
+  --setup-key {{ _key.key | default('<KEY>') }}{{ ' \\\n  --enable-rosenpass --rosenpass-permissive' if (rosenpass_enabled | bool) else '' }}{{ (' \\\n  ' ~ pq_mlkem_up_flags) if (pq_mlkem_up_flags | default('')) else '' }}
 ```
 
 Note: the macOS tray GUI is broken for self-hosted profiles. Use CLI for profile management; tray is read-only status display.
@@ -89,7 +89,7 @@ After install, configure the self-hosted management URL + setup key via the CLI 
 ```powershell
 netbird up `
   --management-url {{ netbird_site_url_map.get(site, 'https://netbird.' ~ site ~ '.net') }} `
-  --setup-key {{ _key.key | default('<KEY>') }}{{ ' `\n  --enable-rosenpass --rosenpass-permissive' if (rosenpass_enabled | bool) else '' }}
+  --setup-key {{ _key.key | default('<KEY>') }}{{ ' `\n  --enable-rosenpass --rosenpass-permissive' if (rosenpass_enabled | bool) else '' }}{{ (' `\n  ' ~ pq_mlkem_up_flags) if (pq_mlkem_up_flags | default('')) else '' }}
 netbird status
 ```
 

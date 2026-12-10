@@ -289,6 +289,16 @@ type InnerMeshSetup struct {
 	// RosenpassPermissive keeps connectivity to not-yet-enabled peers
 	// during rollout. Only meaningful when RosenpassEnabled is true.
 	RosenpassPermissive bool `cbor:"rosenpass_permissive,omitempty"`
+
+	// PqMlkemEnabled is the per-goatnet NetBird ML-KEM policy (ADR 1303),
+	// stamped at mint from the `pq_mlkem_enabled` group_var: the goat-client
+	// counterpart of `netbird up --enable-pq-mlkem`. ML-KEM replaces Rosenpass;
+	// a bundle never carries both.
+	PqMlkemEnabled bool `cbor:"pq_mlkem_enabled,omitempty"`
+
+	// PqMlkemStrict is `pq_mlkem_strict`: `--pq-mlkem-strict`, peer traffic
+	// waits for the derived key. Stamped only with PqMlkemEnabled.
+	PqMlkemStrict bool `cbor:"pq_mlkem_strict,omitempty"`
 }
 
 // HasInnerMesh reports whether the bundle carries enough information

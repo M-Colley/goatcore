@@ -5186,6 +5186,10 @@ pub(crate) struct NbEnvConfig {
     /// (`id_admin_console_notify_rosenpass`) and the ansible
     /// `rosenpass_enabled` group_var. Per-goatnet, default off.
     rosenpass: bool,
+    /// NetBird's hybrid ML-KEM mode (ADR 1303), from the goatnet's
+    /// `netbird_pq_mlkem`: the rendered join command appends its flags.
+    /// Absent or unparseable is off.
+    pq_mlkem: crate::profile::PqMlkemMode,
 }
 
 /// NetBird config for `env`, from the context whose profile names that goatnet.
@@ -5206,6 +5210,9 @@ pub(crate) fn native_netbird_config_for(
         site_prefix: leak_or(g.netbird_site_prefix, ""),
         // Absent or unparseable is off: a transport is never turned on by omission.
         rosenpass: g.netbird_rosenpass.unwrap_or(false),
+        pq_mlkem: g
+            .netbird_pq_mlkem
+            .unwrap_or(crate::profile::PqMlkemMode::Off),
     })
 }
 
@@ -5400,6 +5407,9 @@ struct NbProvision {
     /// Append the Rosenpass PQC flags to the rendered join command
     /// (from the goatnet's `NbEnvConfig.rosenpass`).
     rosenpass: bool,
+    /// The goatnet's ML-KEM mode; its flags go on the rendered join command
+    /// (from `NbEnvConfig.pq_mlkem`).
+    pq_mlkem: crate::profile::PqMlkemMode,
     /// The OBSERVER-only setup key for the person's phones/tablets (ADR 1175);
     /// `None` when the manifest's `netbird.handset_limit` is 0 or absent.
     handset_key: Option<String>,
@@ -5435,6 +5445,33 @@ fn render_netbird_section(nb: Option<&NbProvision>) -> String {
     } else {
         ("", "")
     };
+    // NetBird's hybrid ML-KEM pre-shared key (ADR 1303). Strict blocks traffic to
+    // a peer that cannot derive the key; permissive falls back to X25519.
+    let pq_flags: String = nb
+        .pq_mlkem
+        .up_flags()
+        .iter()
+        .map(|f| format!(" {f}"))
+        .collect();
+    let pq_flags = if pq_flags.is_empty() {
+        pq_flags
+    } else {
+        format!(" \\\n        {pq_flags}")
+    };
+    let pq_note = match nb.pq_mlkem {
+        crate::profile::PqMlkemMode::Off => "",
+        crate::profile::PqMlkemMode::Permissive => {
+            "This goatnet turns on NetBird's ML-KEM post-quantum key in permissive \
+             mode: the join command above carries `--enable-pq-mlkem`. A link to a \
+             peer without the key stays on X25519.\n\n"
+        }
+        crate::profile::PqMlkemMode::Strict => {
+            "This goatnet runs NetBird's ML-KEM post-quantum key in strict mode: the \
+             join command above carries `--enable-pq-mlkem --pq-mlkem-strict`, and \
+             this peer passes traffic to another peer only once their shared \
+             post-quantum key is in place.\n\n"
+        }
+    };
     format!(
         "\n## NetBird mesh access\n\
          \n\
@@ -5452,10 +5489,10 @@ fn render_netbird_section(nb: Option<&NbProvision>) -> String {
          ### Join the mesh\n\
          \n\
          ```bash\n\
-         sudo netbird up --management-url {mgmt_url} --setup-key {key}{rp_flags}\n\
+         sudo netbird up --management-url {mgmt_url} --setup-key {key}{rp_flags}{pq_flags}\n\
          ```\n\
          \n\
-         {rp_note}{handset}",
+         {rp_note}{pq_note}{handset}",
         key = nb.setup_key,
         mgmt_url = nb.mgmt_url,
         groups = groups,
@@ -5463,6 +5500,8 @@ fn render_netbird_section(nb: Option<&NbProvision>) -> String {
         usage_limit = nb.usage_limit,
         rp_flags = rp_flags,
         rp_note = rp_note,
+        pq_flags = pq_flags,
+        pq_note = pq_note,
         handset = render_handset_subsection(nb),
     )
 }
@@ -5780,6 +5819,7 @@ async fn provision_netbird_native(
         usage_limit,
         group_full_names: full_names,
         rosenpass: cfg.rosenpass,
+        pq_mlkem: cfg.pq_mlkem,
         handset_key,
         handset_key_name,
         minted,
@@ -13217,6 +13257,58 @@ ory_ssh_user = "operator"
     }
 
     #[test]
+    fn pq_mlkem_is_off_unless_the_goatnet_names_a_mode() {
+        use crate::profile::PqMlkemMode;
+        let base = "netbird_mgmt_url = \"https://x\"\nnetbird_token_env = \"T\"\n";
+        for (extra, mode) in [
+            ("", PqMlkemMode::Off),
+            ("netbird_pq_mlkem = \"true\"\n", PqMlkemMode::Off),
+            ("netbird_pq_mlkem = \"off\"\n", PqMlkemMode::Off),
+            (
+                "netbird_pq_mlkem = \"permissive\"\n",
+                PqMlkemMode::Permissive,
+            ),
+            ("netbird_pq_mlkem = \"strict\"\n", PqMlkemMode::Strict),
+        ] {
+            let (_td, p) = profile_with(&format!("{base}{extra}"));
+            assert_eq!(
+                native_netbird_config_for(Some("zagros"), &p)
+                    .unwrap()
+                    .pq_mlkem,
+                mode,
+                "{extra:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn netbird_section_carries_the_pq_mlkem_flags_of_its_mode() {
+        use crate::profile::PqMlkemMode;
+        let nb = |pq_mlkem| NbProvision {
+            setup_key: "K".into(),
+            mgmt_url: "https://netbird.zagros.example".into(),
+            key_name: "k".into(),
+            expires_days: 30,
+            usage_limit: 1,
+            group_full_names: Vec::new(),
+            rosenpass: false,
+            pq_mlkem,
+            handset_key: None,
+            handset_key_name: None,
+            minted: Vec::new(),
+        };
+        let off = render_netbird_section(Some(&nb(PqMlkemMode::Off)));
+        assert!(!off.contains("pq-mlkem"));
+        let permissive = render_netbird_section(Some(&nb(PqMlkemMode::Permissive)));
+        assert!(permissive.contains("--setup-key K \\\n         --enable-pq-mlkem\n"));
+        assert!(!permissive.contains("--pq-mlkem-strict"));
+        assert!(permissive.contains("permissive mode"));
+        let strict = render_netbird_section(Some(&nb(PqMlkemMode::Strict)));
+        assert!(strict.contains("--setup-key K \\\n         --enable-pq-mlkem --pq-mlkem-strict\n"));
+        assert!(strict.contains("strict mode"));
+    }
+
+    #[test]
     fn audit_goatnet_never_names_a_goatnet_nobody_chose() {
         let (_td, p) = profile_with("portal_endpoint = \"http://portal:8090\"\n");
         assert_eq!(
@@ -13317,6 +13409,7 @@ ory_ssh_user = "operator"
             usage_limit: 5,
             group_full_names: vec!["ZAGROS-OPERATOR".into(), "ZAGROS-VENDOR".into()],
             rosenpass: true,
+            pq_mlkem: crate::profile::PqMlkemMode::Off,
             handset_key: None,
             handset_key_name: None,
             minted: Vec::new(),
@@ -13474,6 +13567,7 @@ ory_ssh_user = "operator"
             usage_limit: 1,
             group_full_names: vec![],
             rosenpass: false,
+            pq_mlkem: crate::profile::PqMlkemMode::Off,
             handset_key: None,
             handset_key_name: None,
             minted: Vec::new(),
@@ -13755,6 +13849,7 @@ ory_ssh_user = "operator"
             usage_limit: 1,
             group_full_names: vec!["ZAGROS-OBSERVER".into()],
             rosenpass: true,
+            pq_mlkem: crate::profile::PqMlkemMode::Off,
             handset_key: None,
             handset_key_name: None,
             minted: Vec::new(),
@@ -14906,6 +15001,7 @@ mod handset_key_tests {
             usage_limit: 5,
             group_full_names: vec!["ZAGROS-PLATFORM-ADMIN".into()],
             rosenpass: true,
+            pq_mlkem: crate::profile::PqMlkemMode::Off,
             handset_key: None,
             handset_key_name: None,
             minted: Vec::new(),

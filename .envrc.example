@@ -2607,6 +2607,9 @@ export NETBIRD_MGMT_URL=""
 # ops/netbird/entrypoint.sh
 export NETBIRD_MIGRATION_MARKER=""
 
+# ops/onboard-runner/docker-entrypoint.sh
+export NETBIRD_PQ_MLKEM=""
+
 # ops/netbird-loadtest/stack/compose.yml
 export NETBIRD_RELAY_IMAGE=""
 
@@ -3008,6 +3011,9 @@ export POSTGRES_INITDB_ARGS=""
 
 # ops/compose/mgmt-host/docker-compose.phase2.yml, ops/compose/mgmt-host/docker-compose.yml …
 export POSTGRES_SPOCK_IMAGE=""
+
+# ops/preflight-enrollment.sh
+export PQ_MLKEM=""
 
 # ops/relay/relay-nameserver-group.sh
 export PREFIX=""

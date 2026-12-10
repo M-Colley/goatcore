@@ -138,6 +138,10 @@ func main() {
 	// pass -inner-mesh-rosenpass-permissive=false for a fully-enabled fleet.
 	innerMeshEnableRosenpass := flag.Bool("inner-mesh-enable-rosenpass", false, "Block 76 v0.2. Optional. Enable Rosenpass PQC on the inner mesh. Requires --inner-mesh-mgmt-url + --inner-mesh-setup-key.")
 	innerMeshRosenpassPermissive := flag.Bool("inner-mesh-rosenpass-permissive", true, "Block 76 v0.2. Optional. When enabling Rosenpass, keep accepting plain WireGuard from not-yet-enabled peers (rollout-safe). Only meaningful with --inner-mesh-enable-rosenpass.")
+	// NetBird ML-KEM (ADR 1303), from the pq_mlkem_enabled / pq_mlkem_strict
+	// group_vars. Strict implies enabled. Never together with Rosenpass.
+	innerMeshEnablePqMlkem := flag.Bool("inner-mesh-enable-pq-mlkem", false, "ADR 1303. Optional. Turn on NetBird's hybrid ML-KEM pre-shared key on the inner mesh (permissive). Requires --inner-mesh-mgmt-url + --inner-mesh-setup-key; refused with --inner-mesh-enable-rosenpass.")
+	innerMeshPqMlkemStrict := flag.Bool("inner-mesh-pq-mlkem-strict", false, "ADR 1303. Optional. ML-KEM in strict mode: peer traffic waits for the derived key. Implies --inner-mesh-enable-pq-mlkem.")
 
 	// Block 80F — when set, embeds the PEM-bundled mTLS client cert
 	// + key (leaf cert, then any intermediate chain, then the
@@ -205,6 +209,8 @@ func main() {
 		InnerMeshPSKB64:              *innerMeshPSKB64,
 		InnerMeshEnableRosenpass:     *innerMeshEnableRosenpass,
 		InnerMeshRosenpassPermissive: *innerMeshRosenpassPermissive,
+		InnerMeshEnablePqMlkem:       *innerMeshEnablePqMlkem,
+		InnerMeshPqMlkemStrict:       *innerMeshPqMlkemStrict,
 		MobileCertPath:               *mobileCertPath,
 		GoatCLIPortalEndpoint:        *goatCLIPortalEndpoint,
 		GoatCLIPortalTokenPath:       *goatCLIPortalTokenPath,
@@ -282,6 +288,10 @@ type runArgs struct {
 	// enabling). Mint-time Rosenpass (PQC) policy for the inner mesh.
 	InnerMeshEnableRosenpass     bool
 	InnerMeshRosenpassPermissive bool
+	// InnerMeshEnablePqMlkem / InnerMeshPqMlkemStrict stamp the ML-KEM
+	// policy (ADR 1303); strict implies enabled.
+	InnerMeshEnablePqMlkem bool
+	InnerMeshPqMlkemStrict bool
 	// Block 80F — path to PEM-bundled mTLS client cert + key.
 	MobileCertPath string
 	// ADR 1019 — goat-cli operator-profile material. All six optional;
@@ -737,7 +747,9 @@ func buildInnerMeshSetup(args runArgs) (bundle.InnerMeshSetup, error) {
 		args.InnerMeshSetupKey != "" ||
 		args.InnerMeshAdminToken != "" ||
 		args.InnerMeshPSKB64 != "" ||
-		args.InnerMeshEnableRosenpass
+		args.InnerMeshEnableRosenpass ||
+		args.InnerMeshEnablePqMlkem ||
+		args.InnerMeshPqMlkemStrict
 	// Note: InnerMeshRosenpassPermissive defaults true, so it is NOT part of
 	// anySet — it is a modifier that only takes effect when Rosenpass is
 	// enabled (and the mesh setup is otherwise present).
@@ -753,6 +765,10 @@ func buildInnerMeshSetup(args runArgs) (bundle.InnerMeshSetup, error) {
 	if !strings.HasPrefix(args.InnerMeshMgmtURL, "https://") {
 		return bundle.InnerMeshSetup{}, fmt.Errorf("--inner-mesh-mgmt-url must be https; got %q", args.InnerMeshMgmtURL)
 	}
+	pqMlkem := args.InnerMeshEnablePqMlkem || args.InnerMeshPqMlkemStrict
+	if pqMlkem && args.InnerMeshEnableRosenpass {
+		return bundle.InnerMeshSetup{}, errors.New("--inner-mesh-enable-pq-mlkem and --inner-mesh-enable-rosenpass cannot both be set: ML-KEM replaces Rosenpass (ADR 1303)")
+	}
 	setup := bundle.InnerMeshSetup{
 		ManagementURL:    args.InnerMeshMgmtURL,
 		SetupKey:         args.InnerMeshSetupKey,
@@ -763,6 +779,10 @@ func buildInnerMeshSetup(args runArgs) (bundle.InnerMeshSetup, error) {
 		// Permissive is only meaningful when Rosenpass is on; stamp it only
 		// then so a non-PQC bundle stays clean (CBOR omitempty drops false).
 		setup.RosenpassPermissive = args.InnerMeshRosenpassPermissive
+	}
+	if pqMlkem {
+		setup.PqMlkemEnabled = true
+		setup.PqMlkemStrict = args.InnerMeshPqMlkemStrict
 	}
 	if args.InnerMeshPSKB64 != "" {
 		psk, err := base64.StdEncoding.DecodeString(args.InnerMeshPSKB64)

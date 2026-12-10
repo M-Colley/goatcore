@@ -39,6 +39,19 @@ source_repo: "{{ lookup('env', 'GOAT_SOURCE_REPO') or 'USAREUR-AF/goatcore' }}"
 rosenpass_enabled: false
 rosenpass_up_flags: "{{ '--enable-rosenpass --rosenpass-permissive' if (rosenpass_enabled | bool) else '' }}"
 
+# NetBird's hybrid X25519 + ML-KEM-1024 pre-shared key (ADR 1303), the mesh's
+# post-quantum mechanism in place of Rosenpass. Every enrollment surface that reads
+# rosenpass_enabled reads these two: pq_mlkem_enabled hands new peers
+# `--enable-pq-mlkem` (permissive: a pair whose other end lacks the key stays on
+# X25519); pq_mlkem_strict adds `--pq-mlkem-strict` (peer traffic waits for the
+# derived key) and implies pq_mlkem_enabled. Off by default: merging changes no
+# goatnet. Only a goatnet with pq_mlkem_strict and the per-peer probe passing
+# claims post-quantum protection (ADR 1303 decisions 4 and 5). Rosenpass and ML-KEM
+# are never on together; mesh-enroll-host.yml refuses that combination.
+pq_mlkem_enabled: false
+pq_mlkem_strict: false
+pq_mlkem_up_flags: "{{ '--enable-pq-mlkem --pq-mlkem-strict' if (pq_mlkem_strict | bool) else ('--enable-pq-mlkem' if (pq_mlkem_enabled | bool) else '') }}"
+
 # Held-member browser explainer (ADR 1089). Deployment is a deliberate second
 # step after a compatible goat-id-console is healthy. The Traefik play refuses
 # activation on warrant-enforced scopes, whose holds live in warrant rather

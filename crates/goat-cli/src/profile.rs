@@ -513,6 +513,38 @@ impl Profile {
     }
 }
 
+/// A goatnet's NetBird ML-KEM mode (ADR 1303), the value of `netbird_pq_mlkem`
+/// in its goatnet.toml, derived from the `pq_mlkem_enabled` and `pq_mlkem_strict`
+/// group_vars. Each NetBird client runs the stricter of its own flag and the
+/// management account's floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PqMlkemMode {
+    Off,
+    Permissive,
+    Strict,
+}
+
+impl PqMlkemMode {
+    /// `off`, `permissive` or `strict`; anything else is `None`.
+    pub fn parse(v: &str) -> Option<Self> {
+        match v.trim() {
+            "off" => Some(Self::Off),
+            "permissive" => Some(Self::Permissive),
+            "strict" => Some(Self::Strict),
+            _ => None,
+        }
+    }
+
+    /// The `netbird up` flags for this mode: none when off.
+    pub fn up_flags(self) -> &'static [&'static str] {
+        match self {
+            Self::Off => &[],
+            Self::Permissive => &["--enable-pq-mlkem"],
+            Self::Strict => &["--enable-pq-mlkem", "--pq-mlkem-strict"],
+        }
+    }
+}
+
 /// Tiny TOML field extractor — same shape as cmd::doctor::parse_endpoints.
 /// Kept here so subcommand modules don't each re-implement it.
 /// Per-goatnet service endpoints the native onboard needs, read from the active
@@ -541,6 +573,10 @@ pub struct GoatnetEndpoints {
     /// value alone rather than guessing; turning a transport ON by omission is
     /// the one mistake this must not make.
     pub netbird_rosenpass: Option<bool>,
+    /// NetBird's hybrid ML-KEM mode (ADR 1303) — mirrors `pq_mlkem_enabled` and
+    /// `pq_mlkem_strict` as one of `off`, `permissive` or `strict`. Absent or
+    /// unparseable = `None`, and no ML-KEM flag is added.
+    pub netbird_pq_mlkem: Option<PqMlkemMode>,
     /// Ory public auth URL for this goatnet.
     pub ory_auth_url: Option<String>,
     /// SSH delegate for the site's Kratos admin API, and the account to use.
@@ -668,6 +704,7 @@ impl Profile {
                 "false" | "0" | "no" => Some(false),
                 _ => None, // an unparseable value must not silently mean false
             }),
+            netbird_pq_mlkem: g("netbird_pq_mlkem").and_then(|v| PqMlkemMode::parse(&v)),
             ory_auth_url: g("ory_auth_url"),
             ory_ssh_host: g("ory_ssh_host"),
             ory_ssh_user: g("ory_ssh_user"),

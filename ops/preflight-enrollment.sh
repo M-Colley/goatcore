@@ -176,9 +176,29 @@ echo "ready to enroll — run:"
 # Intra-mesh PQC (Rosenpass, ADR 0602): append the flags when the goatnet has
 # it enabled. Default off — set ROSENPASS_ENABLED=1 (mirrors the ansible
 # rosenpass_enabled group_var) to have this printed command PQ-secure the peer.
+# NetBird ML-KEM (ADR 1303), which replaces Rosenpass: PQ_MLKEM=permissive or
+# strict (mirrors the pq_mlkem_enabled / pq_mlkem_strict group_vars) appends its
+# flags; unset or off adds none.
+case "${PQ_MLKEM:-off}" in
+    off) pq_flags="" ;;
+    permissive) pq_flags="--enable-pq-mlkem" ;;
+    strict) pq_flags="--enable-pq-mlkem --pq-mlkem-strict" ;;
+    *) echo "PQ_MLKEM must be off, permissive or strict; got '${PQ_MLKEM}'" >&2; exit 1 ;;
+esac
+rosenpass_on=0
 if [[ "${ROSENPASS_ENABLED:-0}" == "1" || "${ROSENPASS_ENABLED:-}" == "true" ]]; then
+    rosenpass_on=1
+fi
+if [[ ${rosenpass_on} -eq 1 && -n "${pq_flags}" ]]; then
+    echo "ROSENPASS_ENABLED and PQ_MLKEM are both on; ML-KEM replaces Rosenpass (ADR 1303)" >&2
+    exit 1
+fi
+if [[ ${rosenpass_on} -eq 1 ]]; then
     echo "  sudo netbird up --management-url ${MGMT_URL} --setup-key \$NETBIRD_SETUP_KEY \\"
     echo "    --enable-rosenpass --rosenpass-permissive"
+elif [[ -n "${pq_flags}" ]]; then
+    echo "  sudo netbird up --management-url ${MGMT_URL} --setup-key \$NETBIRD_SETUP_KEY \\"
+    echo "    ${pq_flags}"
 else
     echo "  sudo netbird up --management-url ${MGMT_URL} --setup-key \$NETBIRD_SETUP_KEY"
 fi

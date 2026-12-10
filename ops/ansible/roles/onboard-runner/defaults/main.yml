@@ -278,6 +278,9 @@ onboard_runner_netbird_site_prefix: "{{ (join_founder_site | default(site_id, tr
 # Absent/unparseable is NOT false — goat leaves the table's value alone rather
 # than turning an intra-mesh transport on or off by omission.
 onboard_runner_netbird_rosenpass: "{{ rosenpass_enabled | default('') }}"
+# NetBird ML-KEM mode (ADR 1303): off, permissive or strict, from pq_mlkem_enabled
+# and pq_mlkem_strict. Empty when neither is set: goat then adds no ML-KEM flag.
+onboard_runner_netbird_pq_mlkem: "{{ '' if (pq_mlkem_enabled is not defined and pq_mlkem_strict is not defined) else ('strict' if (pq_mlkem_strict | default(false) | bool) else ('permissive' if (pq_mlkem_enabled | default(false) | bool) else 'off')) }}"
 onboard_runner_ory_auth_url: "https://auth.{{ site_id }}.{{ site_dns_zone }}"
 onboard_runner_ory_ssh_host: "{{ mesh_ip_a | default('', true) }}"
 onboard_runner_ory_ssh_user: "{{ ansible_user | default('', true) }}"

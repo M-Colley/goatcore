@@ -277,3 +277,56 @@ const keyOnlyPEM = `-----BEGIN PRIVATE KEY-----
 MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgxxxxxxxxxxxxxxxx
 -----END PRIVATE KEY-----
 `
+
+// TestBuildInnerMeshSetup_PqMlkem: permissive stamps enabled only; strict
+// stamps both and implies enabled; off leaves both zero so CBOR omits them.
+func TestBuildInnerMeshSetup_PqMlkem(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		enable, strict          bool
+		wantEnabled, wantStrict bool
+	}{
+		{"off", false, false, false, false},
+		{"permissive", true, false, true, false},
+		{"strict", true, true, true, true},
+		{"strict alone implies enabled", false, true, true, true},
+	} {
+		got, err := buildInnerMeshSetup(runArgs{
+			InnerMeshMgmtURL:       "https://mgmt.example.internal",
+			InnerMeshSetupKey:      "abcd-efgh-ijkl",
+			InnerMeshEnablePqMlkem: tc.enable,
+			InnerMeshPqMlkemStrict: tc.strict,
+		})
+		if err != nil {
+			t.Fatalf("%s: buildInnerMeshSetup: %v", tc.name, err)
+		}
+		if got.PqMlkemEnabled != tc.wantEnabled || got.PqMlkemStrict != tc.wantStrict {
+			t.Errorf("%s: enabled=%t strict=%t, want %t/%t", tc.name, got.PqMlkemEnabled, got.PqMlkemStrict, tc.wantEnabled, tc.wantStrict)
+		}
+		if got.RosenpassEnabled {
+			t.Errorf("%s: ML-KEM stamped Rosenpass", tc.name)
+		}
+	}
+}
+
+// TestBuildInnerMeshSetup_PqMlkemRefusesRosenpass: ML-KEM replaces Rosenpass,
+// so a mint asking for both is refused, not resolved by picking one.
+func TestBuildInnerMeshSetup_PqMlkemRefusesRosenpass(t *testing.T) {
+	_, err := buildInnerMeshSetup(runArgs{
+		InnerMeshMgmtURL:         "https://mgmt.example.internal",
+		InnerMeshSetupKey:        "abcd-efgh-ijkl",
+		InnerMeshEnableRosenpass: true,
+		InnerMeshEnablePqMlkem:   true,
+	})
+	if err == nil {
+		t.Fatal("want an error for Rosenpass and ML-KEM together")
+	}
+}
+
+// TestBuildInnerMeshSetup_PqMlkemRequiresMgmt: ML-KEM alone, with no
+// management URL, fails rather than dropping the intent.
+func TestBuildInnerMeshSetup_PqMlkemRequiresMgmt(t *testing.T) {
+	if _, err := buildInnerMeshSetup(runArgs{InnerMeshPqMlkemStrict: true}); err == nil {
+		t.Fatal("want an error for --inner-mesh-pq-mlkem-strict without --inner-mesh-mgmt-url")
+	}
+}

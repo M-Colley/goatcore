@@ -483,6 +483,9 @@ goat_get_goatnet_facts:
   netbird_token_env: "{{ (site_id | upper | replace('-', '_')) ~ '_NB_API_TOKEN' }}"
   netbird_site_prefix: "{{ site_id | upper }}"
   netbird_rosenpass: "{{ rosenpass_enabled | default('') | string | lower }}"
+  # NetBird ML-KEM mode (ADR 1303): off, permissive or strict, from pq_mlkem_enabled
+  # and pq_mlkem_strict; empty when neither is set, which leaves the key out.
+  netbird_pq_mlkem: "{{ '' if (pq_mlkem_enabled is not defined and pq_mlkem_strict is not defined) else ('strict' if (pq_mlkem_strict | default(false) | bool) else ('permissive' if (pq_mlkem_enabled | default(false) | bool) else 'off')) }}"
   ory_auth_url: "https://auth.{{ site_id }}.{{ site_dns_zone }}"
   ory_ssh_host: "{{ mesh_ip_a | default('', true) }}"
   ory_ssh_user: "{{ ansible_user | default('', true) }}"
