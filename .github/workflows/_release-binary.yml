@@ -170,7 +170,7 @@ jobs:
         working-directory: crates
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
         with:
           targets: ${{ matrix.rust_target }}
       # No build cache: what this job builds is published, so it is built
@@ -393,7 +393,7 @@ jobs:
             *.tar.gz) ;;
             *) echo "::error::docs_script is set, so docs_asset must name a .tar.gz (got '${DOCS_ASSET}')"; exit 1 ;;
           esac
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       # No build cache: what this job builds is published, so it is built
       # from a clean target directory, never a restored cache (cache poisoning).
       - name: cargo build --release --locked -p ${{ inputs.package }} (the book carries this binary's --help)

@@ -46,7 +46,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Install Rust toolchain (1.100.0 + clippy)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
         with:
           components: clippy
 
@@ -129,7 +129,7 @@ jobs:
       - uses: ./.github/actions/apt-failover
 
       - name: Install Rust toolchain (1.100.0, target x86_64-pc-windows-gnu)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
         with:
           targets: x86_64-pc-windows-gnu
 

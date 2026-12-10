@@ -237,7 +237,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The Rust every workflow pins (ADR 0707): a floating `stable` can turn this
       # job red on an unchanged tree, and the release builds use the same one.
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
         with:
           components: rustfmt, clippy
       # Saved from main only: a pull request's or the queue's copy (1.07 GB)

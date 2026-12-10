@@ -158,7 +158,7 @@ jobs:
           # tag reachable from HEAD.
           fetch-depth: 0
       - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       # Restored and never saved, as in goatbuilder-pr.yml: goatbuilder-cache.yml
       # saves both caches from main.
       - name: Restore the cargo registry + git deps
@@ -230,7 +230,7 @@ jobs:
       - name: buf breaking (WIRE_JSON) against the last goat-cli release (ADR 1315, gate 5)
         run: BUF="$RUNNER_TEMP/buf" bash ops/ci/check-event-protos.sh
       - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       # Restored and never saved: goat-cli-pr.yml saves both caches.
       - name: Restore the cargo registry + git deps
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

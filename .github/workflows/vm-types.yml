@@ -92,7 +92,7 @@ jobs:
           ops/ci/ansible-collections.sh install
           if [ -e /dev/kvm ]; then sudo chmod 0666 /dev/kvm; fi
       - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       - name: Cache cargo registry + build target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -166,7 +166,7 @@ jobs:
           [ -n "$image" ] || { echo "::error::ops/federation-e2e/live.sh pins no zenoh image by digest"; exit 1; }
           for n in 1 2 3; do timeout -k 10 300 docker pull -q "$image" && break; [ "$n" = 3 ] && exit 1; sleep $((n * 15)); done
       - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       - name: Cache cargo registry + build target
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -225,7 +225,7 @@ jobs:
           python3 -m pip install --quiet --retries 5 --timeout 30 pyyaml jsonschema jmespath 'ansible-core>=2.16,<2.21'
           ops/ci/ansible-collections.sh install
       - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       - name: Build goatbuilder
         working-directory: crates
         run: cargo build -p goatbuilder

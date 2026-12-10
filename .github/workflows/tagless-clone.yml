@@ -44,7 +44,7 @@ jobs:
           echo "shallow, $tags tags"
           test "$tags" -eq 0
       - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
       # Restored and never saved: goatbuilder-cache.yml saves both from main.
       - name: Restore the cargo registry + git deps
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
