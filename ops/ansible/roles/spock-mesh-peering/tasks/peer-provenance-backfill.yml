@@ -1,0 +1,200 @@
+---
+# spock-mesh-peering / peer-provenance-backfill.yml: give each mesh peer this
+# site enrolled before goat_peer_provenance existed its row (ADR 1237,
+# docs/design/phoenix-provenance.md §3). Included from per-database.yml for the
+# netbird database, after the repset is curated, so the rows replicate.
+#
+# The source is this site's NetBird activity store, the netbird_events
+# database, which does not replicate and so holds only this site's events. A
+# peer gets a row when a peer-added event names it (activity 0
+# PeerAddedByUser, 1 PeerAddedWithSetupKey; NetBird
+# management/server/activity/codes.go), it still exists, and it has no row.
+# The row names this site and the event's time. A peer no event places gets no
+# row and belongs to no site's extract.
+#
+# A row written here replicates to every peer, so the backfill, and the
+# record trigger netbird.sql creates disabled, wait until every peer's netbird
+# database has the table: a site applying a row for a table it lacks stops its
+# subscription. Until then neither writes and the next run of this role does it. A site whose activity store is not the
+# netbird_events database places no peer. Idempotent: a peer that has a row is
+# skipped.
+
+- name: "spock-mesh | [netbird] peer provenance: every peer has goat_peer_provenance"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - netbird
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - SELECT pg_catalog.to_regclass('public.goat_peer_provenance') IS NOT NULL;
+  register: spock_mesh_peer_provenance_at_peers
+  changed_when: false
+  delegate_to: "{{ item.inventory_hostname }}"
+  loop: "{{ spock_mesh_target_peers }}"
+  loop_control:
+    label: "[netbird] goat_peer_provenance on {{ item.inventory_hostname }}"
+
+# netbird.sql creates goat_peer_provenance_record disabled: its rows replicate,
+# so it starts writing only once every peer has the table. Enabled (origin
+# only, so Spock's apply still does not fire it) it stays enabled across
+# re-runs of netbird.sql. A peer enrolled while it was off is placed below.
+- name: "spock-mesh | [netbird] peer provenance: the record trigger's state"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - netbird
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - >-
+        SELECT tgenabled FROM pg_catalog.pg_trigger
+         WHERE tgname = 'goat_peer_provenance_record' AND tgrelid = 'public.peers'::pg_catalog.regclass;
+  register: spock_mesh_peer_provenance_trigger
+  changed_when: false
+
+- name: "spock-mesh | [netbird] peer provenance: turn the record trigger on"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - netbird
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - ALTER TABLE public.peers ENABLE TRIGGER goat_peer_provenance_record;
+  when:
+    - (spock_mesh_peer_provenance_trigger.stdout | trim) == 'D'
+    - spock_mesh_peer_provenance_at_peers.results | rejectattr('stdout', 'equalto', 't') | list | length == 0
+
+- name: "spock-mesh | [netbird] peer provenance: this site keeps NetBird's activity in netbird_events"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - netbird
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_database WHERE datname = 'netbird_events');
+  register: spock_mesh_peer_provenance_events_db
+  changed_when: false
+
+- name: "spock-mesh | [netbird] peer provenance: the peers this site's activity store says it enrolled"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - netbird_events
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - >-
+        SELECT coalesce(pg_catalog.json_agg(pg_catalog.json_build_object(
+                 'peer_id', e.target_id, 'account_id', e.account_id, 'at', e.at)), '[]'::json)
+          FROM (SELECT target_id, account_id, pg_catalog.min("timestamp") AS at
+                  FROM public.events
+                 WHERE activity IN (0, 1) AND target_id <> ''
+                 GROUP BY target_id, account_id) e;
+  register: spock_mesh_peer_provenance_events
+  changed_when: false
+  when:
+    - spock_mesh_peer_provenance_at_peers.results | rejectattr('stdout', 'equalto', 't') | list | length == 0
+    - (spock_mesh_peer_provenance_events_db.stdout | trim) == 't'
+
+- name: "spock-mesh | [netbird] peer provenance: write a row for each placed peer that has none"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - netbird
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tA
+    stdin: |
+      WITH placed AS (
+        SELECT r.peer_id, r.account_id, r.at
+          FROM pg_catalog.json_to_recordset($goat_rows${{ spock_mesh_peer_provenance_events.stdout | trim }}$goat_rows$::json)
+               AS r(peer_id text, account_id text, at timestamptz)
+          JOIN public.peers p ON p.id = r.peer_id AND p.account_id = r.account_id
+      ), written AS (
+        INSERT INTO public.goat_peer_provenance (peer_id, account_id, created_site, created_at)
+        SELECT placed.peer_id, placed.account_id, public.goat_local_site(), placed.at
+          FROM placed
+         WHERE public.goat_local_site() IS NOT NULL
+        ON CONFLICT (peer_id) DO NOTHING
+        RETURNING 1
+      )
+      SELECT pg_catalog.count(*) FROM written;
+  register: spock_mesh_peer_provenance_written
+  changed_when: (spock_mesh_peer_provenance_written.stdout | trim) != '0'
+  when: spock_mesh_peer_provenance_events is not skipped
+
+- name: "spock-mesh | [netbird] peer provenance: nothing was backfilled, and why"
+  ansible.builtin.debug:
+    msg: >-
+      {% if (spock_mesh_peer_provenance_events_db.stdout | trim) != 't' %}This site has no netbird_events
+      database, so no activity places its existing peers: they get no provenance row, and each returns
+      after a rebuild by enrolling again (ADR 1237 D4).{% else %}goat_peer_provenance is not yet at
+      {{ spock_mesh_peer_provenance_at_peers.results | rejectattr('stdout', 'equalto', 't')
+      | map(attribute='item.inventory_hostname') | join(', ') }}: the record trigger stays off and the
+      backfill of this site's peers waits for the next run of spock-mesh-peering here, after those
+      sites have run it.{% endif %}
+  when: spock_mesh_peer_provenance_events is skipped

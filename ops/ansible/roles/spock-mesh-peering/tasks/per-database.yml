@@ -303,10 +303,11 @@
     - spock_mesh_hub_authority | bool
     - spock_db.name in spock_mesh_hub_authority_sql
 
-# Counters on shared rows (inventory rule X15). goat_network_serial_served
-# and goat_setup_key_used are repset members, so they are created before the
+# Counters on shared rows (inventory rule X15) and each peer's enrolling site
+# (ADR 1237). goat_network_serial_served, goat_setup_key_used and
+# goat_peer_provenance are repset members, so they are created before the
 # repset is curated. Idempotent.
-- name: "spock-mesh | [{{ spock_db.name }}] install the network serial floor and the setup-key usage count"
+- name: "spock-mesh | [{{ spock_db.name }}] install the network serial floor, the setup-key usage count and peer provenance"
   # psql-search-path: only netbird — the triggers resolve names through the database's own path; postgres owns the database (checked above)
   ansible.builtin.command:
     argv:
@@ -326,7 +327,7 @@
       - -q
     stdin: "{{ lookup('ansible.builtin.file', spock_mesh_network_serial_sql[spock_db.name]) }}"
   register: spock_mesh_network_serial_install
-  # The install locks accounts and setup_keys, and may lose a lock wait or a
+  # The install locks accounts, setup_keys and peers, and may lose a lock wait or a
   # deadlock to a running NetBird or Spock apply transaction: retried.
   retries: 3
   delay: 5
@@ -375,6 +376,16 @@
   loop_control:
     loop_var: spock_repset_table
     label: "{{ spock_repset_table.0.name }} += {{ spock_repset_table.1 }}"
+
+# Each mesh peer this site enrolled before goat_peer_provenance existed gets
+# its row, once every peer has the table (ADR 1237). After curation, so the
+# rows replicate.
+- name: "spock-mesh | [{{ spock_db.name }}] backfill this site's peer provenance"
+  ansible.builtin.include_tasks: peer-provenance-backfill.yml
+  when:
+    - spock_mesh_network_serial | bool
+    - spock_db.name == 'netbird'
+    - spock_db.name in spock_mesh_network_serial_sql
 
 # Remote-side preconditions FIRST: sub_create validates the provider at
 # create time — it dials the provider DSN and resolves node + requested

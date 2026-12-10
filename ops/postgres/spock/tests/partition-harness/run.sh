@@ -356,6 +356,12 @@ for s in a b; do
   [[ "$live" == "{hydra.consent}" ]] \
     || { echo "::error::site $s: staged hydra revocation kinds not live: $live"; exit 1; }
 done
+# Both sites now hold goat_peer_provenance, so the record trigger netbird.sql
+# creates disabled goes on, as spock-mesh-peering's peer-provenance-backfill.yml
+# turns it on once every peer has the table.
+for s in a b; do
+  q "$s" netbird "ALTER TABLE public.peers ENABLE TRIGGER goat_peer_provenance_record;" >/dev/null
+done
 admin_stores_wire
 ts_wait_replicating "${DBS[@]}"
 echo "  replicating: ${DBS[*]}"

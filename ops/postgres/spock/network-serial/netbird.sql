@@ -31,11 +31,22 @@
 --                 whose uses at every site together are above its usage_limit,
 --                 for the resolution queue, as value_collisions does for the
 --                 console and portal stores.
+--   e. PROVENANCE - goat_peer_provenance(peer_id, account_id, created_site,
+--                 created_at) records the site where each mesh peer
+--                 enrolled, which NetBird's peers row does not
+--                 (phoenix-provenance.md §3). An origin-only AFTER INSERT
+--                 trigger on peers writes it at the enrolling site; Spock's
+--                 apply does not fire it, so no other site writes the row.
+--                 It is created disabled and enabled by spock-mesh-peering
+--                 once every peer site has the table.
+--                 Keyed by the peer's own id, so rows never conflict. In the
+--                 netbird_mgmt set. A row is never updated (a trigger enabled
+--                 ALWAYS refuses it); a deleted peer's row stays.
 --
 -- A site is its Spock node name. Before this database has a Spock node no
 -- served or usage row is written: nothing replicates yet.
 --
--- Requires the accounts and setup_keys tables (NetBird's AutoMigrate).
+-- Requires the accounts, setup_keys and peers tables (NetBird's AutoMigrate).
 -- Idempotent: safe to re-run.
 
 BEGIN;
@@ -131,6 +142,53 @@ END $$;
 DROP TRIGGER IF EXISTS goat_setup_key_used_record ON public.setup_keys;
 CREATE TRIGGER goat_setup_key_used_record AFTER UPDATE ON public.setup_keys
   FOR EACH ROW EXECUTE FUNCTION goat_setup_key_used_record();
+
+-- (e) The site where each mesh peer enrolled. Origin-only: Spock's apply
+-- does not fire it. Nothing is written before this database has a node.
+CREATE TABLE IF NOT EXISTS public.goat_peer_provenance (
+    peer_id      text        PRIMARY KEY,
+    account_id   text        NOT NULL,
+    created_site text        NOT NULL,
+    created_at   timestamptz NOT NULL DEFAULT now()
+);
+
+CREATE OR REPLACE FUNCTION goat_peer_provenance_record() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  me text := goat_local_site();
+BEGIN
+  IF me IS NOT NULL THEN
+    INSERT INTO public.goat_peer_provenance (peer_id, account_id, created_site)
+    VALUES (NEW.id, NEW.account_id, me)
+    ON CONFLICT (peer_id) DO NOTHING;
+  END IF;
+  RETURN NULL;
+END $$;
+-- Created disabled, once: a row written here replicates, and a site applying a
+-- row for a table it lacks stops its subscription. spock-mesh-peering's
+-- peer-provenance-backfill.yml enables it (origin-only) once every peer's
+-- netbird database has the table, then places the peers enrolled meanwhile.
+-- A re-run of this file keeps the trigger as it is.
+DO $do$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger
+                  WHERE tgname = 'goat_peer_provenance_record'
+                    AND tgrelid = 'public.peers'::regclass) THEN
+    CREATE TRIGGER goat_peer_provenance_record AFTER INSERT ON public.peers
+      FOR EACH ROW EXECUTE FUNCTION goat_peer_provenance_record();
+    ALTER TABLE public.peers DISABLE TRIGGER goat_peer_provenance_record;
+  END IF;
+END $do$;
+
+CREATE OR REPLACE FUNCTION goat_peer_provenance_immutable() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  RAISE EXCEPTION 'goat_peer_provenance is never updated: a peer keeps the site it enrolled at (peer %)', OLD.peer_id;
+END $$;
+DROP TRIGGER IF EXISTS goat_peer_provenance_immutable ON public.goat_peer_provenance;
+CREATE TRIGGER goat_peer_provenance_immutable BEFORE UPDATE ON public.goat_peer_provenance
+  FOR EACH ROW EXECUTE FUNCTION goat_peer_provenance_immutable();
+ALTER TABLE public.goat_peer_provenance ENABLE ALWAYS TRIGGER goat_peer_provenance_immutable;
 
 -- The resolution queue's input for the NetBird store, in the shape of the
 -- console's and the portal's: a key with a usage limit whose enrolments at

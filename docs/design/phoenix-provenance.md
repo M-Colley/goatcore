@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** No part of this document is in code. It designs the provenance records that [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md) (Proposed) lists under its consequences ("Identities need provenance"); building waits for that ADR to be accepted |
+| Status | **Built in part.** §3, the site a mesh peer enrolled at, is built: `goat_peer_provenance` and its triggers in `ops/postgres/spock/network-serial/netbird.sql`, a `netbird_mgmt` member installed by `spock-mesh-peering`, the backfill in `ops/ansible/roles/spock-mesh-peering/tasks/peer-provenance-backfill.yml`, unit cases in `ops/postgres/spock/tests/network-serial/peer-provenance.sh` and the harness scenario `netbird-c1-peer-provenance-both-sides`. §2, §4 and §5 are designed, not built. It designs the provenance records that [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md) lists under its consequences ("Identities need provenance") |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
 | Companions | [`phoenix-architecture.md`](phoenix-architecture.md); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (the write classes every new write below must fit) |
 | Audience | Whoever builds the records below, whoever designs `goatbuilder extract` and `goatbuilder import`, and the reviewer of the island-mode classes they use |
@@ -17,8 +17,8 @@ The facts the checks read (ADR 1237 D4 indicators), by kind:
 
 | Fact | People | Machines: portal slot | Machines: mesh peer |
 |---|---|---|---|
-| Owner site | built: `metadata_admin.owner_site`, stamped at insert (`ops/postgres/spock/hub-authority/kratos.sql:396`) | built: the site whose `slot_ranges` row holds `slots.idx` | **not recorded**: §3 |
-| Site that created it | **not recorded**: §2 | **not recorded**: §5 | **not recorded**: §3 |
+| Owner site | built: `metadata_admin.owner_site`, stamped at insert (`ops/postgres/spock/hub-authority/kratos.sql:396`) | built: the site whose `slot_ranges` row holds `slots.idx` | built: `goat_peer_provenance.created_site` (§3) |
+| Site that created it | **not recorded**: §2 | **not recorded**: §5 | built: `goat_peer_provenance.created_site` (§3) |
 | Sponsor | built: `onboard_proposals.sponsor` (`ops/goat-id-console/internal/onboardstore/schema.sql:23`) | built: `slots.enrolled_by` | built: `peers.user_id` |
 | Last activity | **at the hub only**: §4 | n/a | built: `peers.peer_status_last_seen`, replicated |
 | Certificate or key | built: passkey public keys in `identity_credentials` | built: `slot_leaves.serial` (`ops/goat-zenoh-portal/internal/registry/leaves.go:46`) | built: `peers.key` |
@@ -95,7 +95,11 @@ which machines belong to which site.
   a plain trigger, not `ENABLE ALWAYS`, so it fires only at the site where NetBird inserted the peer and
   not when Spock applies that insert elsewhere. It follows `goat_setup_key_used_record`, the trigger that already counts a site's enrolments from a key
   (`ops/postgres/spock/network-serial/netbird.sql:118`), and goes in the same file. `spock-mesh-peering`
-  installs that file (`ops/ansible/roles/spock-mesh-peering/defaults/main.yml:426`).
+  installs that file (`ops/ansible/roles/spock-mesh-peering/defaults/main.yml:426`). The file creates
+  the trigger disabled, and only when it does not exist yet. `peer-provenance-backfill.yml` enables it
+  once every peer's `netbird` database has the table, because the rows replicate and a site that applies
+  a row for a table it lacks stops its subscription. A peer enrolled while it is off is placed by the
+  backfill below.
 - **Kept:** an `ENABLE ALWAYS` trigger refuses any `UPDATE` of the table, as
   `goat_hub_directives_immutable` does for the hub's ledger (`ops/postgres/spock/hub-authority/netbird.sql:44`).
   A deleted peer's row stays; the extract joins on `peers`, so it is never read.
@@ -109,6 +113,8 @@ which machines belong to which site.
   activity store, which is not replicated and so holds only that site's events: every peer-added event
   whose peer still exists (`PeerAddedWithSetupKey` or `PeerAddedByUser`, the peer's id as the event's target) gets a row with that site's name. A peer the backfill cannot place has no row,
   belongs to no site's extract, and returns after a rebuild by enrolling again (ADR 1237 D4).
+  The backfill, like the trigger, writes only once every peer's `netbird` database has the table; until
+  then the next run of `spock-mesh-peering` at that site writes it. A site with no `netbird_events` database places no peer.
 
 ## 4. A person's last activity at each site
 

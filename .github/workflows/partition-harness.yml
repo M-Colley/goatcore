@@ -146,6 +146,11 @@ jobs:
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/hub-authority/unit.sh
+      - name: Mesh peer provenance unit cases (ADR 1237)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: bash ops/postgres/spock/tests/network-serial/peer-provenance.sh
       - name: Join authorization unit cases (ADR 1205 D9, ADR 1309)
         if: matrix.shard == 0
         env:

@@ -241,6 +241,9 @@ spock_mesh_netbird_mgmt_tables:
   # below. Each site writes only its own rows, so they never conflict.
   - goat_network_serial_served
   - goat_setup_key_used
+  # Not a NetBird table: the site each mesh peer enrolled at (ADR 1237,
+  # phoenix-provenance.md §3), one row per peer written at that site only.
+  - goat_peer_provenance
 
 # Island mode, design 9.1 P3 (ADR 1165): the portal registry and the id
 # console's two stores, each in its own replication set. The example is the
@@ -418,7 +421,8 @@ spock_mesh_hub_authority_sql:
 # Counters on shared rows (inventory rule X15). accounts.network_serial never
 # goes down at a site and every site ends on the highest any site served;
 # value_collisions lists a setup key enrolled above its usage_limit across
-# sites. Its two tables are netbird_mgmt members, so the file is installed
+# sites; goat_peer_provenance records the site each mesh peer enrolled at.
+# Its three tables are netbird_mgmt members, so the file is installed
 # before the repset is curated. Shared with the partition harness. Keyed by
 # database name.
 spock_mesh_network_serial: true
