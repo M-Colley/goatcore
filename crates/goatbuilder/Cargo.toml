@@ -72,7 +72,7 @@ trycmd = "0.15"
 # the fixtures (tests/flows.rs).
 tempfile = "3"
 # update/signature.rs: a certificate no trusted CA issued.
-rcgen = "0.13"
+rcgen = "0.14"
 # tests/support/sigstore.rs: certificate validity windows for the stand-in Sigstore.
 time = "0.3"
 # federate/state.rs and federate/rotation.rs: the model-based property tests of the run journal

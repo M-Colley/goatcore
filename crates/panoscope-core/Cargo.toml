@@ -56,7 +56,7 @@ http = "1"
 flate2 = "1"
 # Self-signed certificate for the in-memory TLS handshakes that prove the
 # key-exchange order in `tls` (ADR 1305). Same major as goat-cli's.
-rcgen = "0.13"
+rcgen = "0.14"
 
 [lints.rust]
 unsafe_code = "forbid"

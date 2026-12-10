@@ -8,6 +8,7 @@
 #![allow(dead_code)]
 
 use base64::Engine as _;
+use rcgen::PublicKeyData;
 use sha2::{Digest, Sha256};
 
 fn b64(b: &[u8]) -> String {
@@ -70,6 +71,7 @@ pub struct Sigstore {
     root: rcgen::Certificate,
     root_key: rcgen::KeyPair,
     inter: rcgen::Certificate,
+    inter_params: rcgen::CertificateParams,
     inter_key: rcgen::KeyPair,
     log_key: rcgen::KeyPair,
     ct_key: rcgen::KeyPair,
@@ -166,10 +168,15 @@ fn ca(name: &str) -> rcgen::CertificateParams {
 impl Sigstore {
     pub fn new() -> Self {
         let root_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
-        let root = ca("stand-in-root").self_signed(&root_key).unwrap();
+        let root_params = ca("stand-in-root");
+        let root = root_params.self_signed(&root_key).unwrap();
         let inter_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P384_SHA384).unwrap();
-        let inter = ca("stand-in-intermediate")
-            .signed_by(&inter_key, &root, &root_key)
+        let inter_params = ca("stand-in-intermediate");
+        let inter = inter_params
+            .signed_by(
+                &inter_key,
+                &rcgen::Issuer::from_params(&root_params, &root_key),
+            )
             .unwrap();
         let log_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let ct_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
@@ -177,6 +184,7 @@ impl Sigstore {
             root,
             root_key,
             inter,
+            inter_params,
             inter_key,
             log_key,
             ct_key,
@@ -192,7 +200,7 @@ impl Sigstore {
 
     /// The trusted_root.json naming this CA and log key.
     pub fn trusted_root(&self) -> String {
-        let spki = self.log_key.public_key_der();
+        let spki = self.log_key.subject_public_key_info();
         let details = if self.log_key.is_compatible(&rcgen::PKCS_ED25519) {
             "PKIX_ED25519"
         } else {
@@ -214,11 +222,11 @@ impl Sigstore {
                 "baseUrl": "https://ctfe.example.org",
                 "hashAlgorithm": "SHA2_256",
                 "publicKey": {
-                    "rawBytes": b64(&self.ct_key.public_key_der()),
+                    "rawBytes": b64(&self.ct_key.subject_public_key_info()),
                     "keyDetails": "PKIX_ECDSA_P256_SHA_256",
                     "validFor": {"start": "2020-01-01T00:00:00Z"}
                 },
-                "logId": {"keyId": b64(&Sha256::digest(self.ct_key.public_key_der()))}
+                "logId": {"keyId": b64(&Sha256::digest(self.ct_key.subject_public_key_info()))}
             }],
             "certificateAuthorities": [{
                 "subject": {"organization": "sigstore.example.org", "commonName": "stand-in"},
@@ -255,7 +263,7 @@ impl Sigstore {
             w.tag
         );
         p.subject_alt_names = vec![rcgen::SanType::URI(
-            rcgen::Ia5String::try_from(reusable).unwrap(),
+            rcgen::string::Ia5String::try_from(reusable).unwrap(),
         )];
         if !leaf.no_code_signing {
             p.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::CodeSigning];
@@ -492,7 +500,10 @@ impl Sigstore {
             .unwrap();
         let pre = self
             .leaf_params(w, leaf, now)
-            .signed_by(&key, &self.inter, &self.inter_key)
+            .signed_by(
+                &key,
+                &rcgen::Issuer::from_params(&self.inter_params, &self.inter_key),
+            )
             .unwrap();
         std::thread::sleep(leaf.pause);
         let mut p = self.leaf_params(w, leaf, now);
@@ -522,10 +533,18 @@ impl Sigstore {
         }
         let other = self
             .leaf_params(w, Leaf::default(), now)
-            .signed_by(&key, &self.inter, &self.inter_key)
+            .signed_by(
+                &key,
+                &rcgen::Issuer::from_params(&self.inter_params, &self.inter_key),
+            )
             .unwrap();
         let entry_of_another = leaf.entry_of_another;
-        let leaf = p.signed_by(&key, &self.inter, &self.inter_key).unwrap();
+        let leaf = p
+            .signed_by(
+                &key,
+                &rcgen::Issuer::from_params(&self.inter_params, &self.inter_key),
+            )
+            .unwrap();
         let pem = leaf.pem();
         let entry_pem = if entry_of_another {
             other.pem()
@@ -585,7 +604,10 @@ impl Sigstore {
         let body = body.to_string();
         let body = b64(body.as_bytes());
         let time = time::OffsetDateTime::now_utc().unix_timestamp();
-        let log_id = format!("{:x}", Sha256::digest(self.log_key.public_key_der()));
+        let log_id = format!(
+            "{:x}",
+            Sha256::digest(self.log_key.subject_public_key_info())
+        );
         let canon = format!(
             "{{\"body\":\"{body}\",\"integratedTime\":{time},\"logID\":\"{log_id}\",\"logIndex\":7}}"
         );
@@ -604,7 +626,7 @@ impl Sigstore {
 
 /// A log key's id, base64.
 fn p_id(k: &rcgen::KeyPair) -> String {
-    b64(&Sha256::digest(k.public_key_der()))
+    b64(&Sha256::digest(k.subject_public_key_info()))
 }
 
 fn der_len(n: usize) -> Vec<u8> {
@@ -632,7 +654,7 @@ fn sct_list(log: &rcgen::KeyPair, issuer: &[u8], tbs: &[u8]) -> Vec<u8> {
     signed.extend([0u8, 0u8]);
     let sig = sign(log, &signed);
     let mut sct = vec![0u8];
-    sct.extend(Sha256::digest(log.public_key_der()));
+    sct.extend(Sha256::digest(log.subject_public_key_info()));
     sct.extend(ts.to_be_bytes());
     sct.extend([0u8, 0u8]);
     sct.extend([4u8, 3u8]);

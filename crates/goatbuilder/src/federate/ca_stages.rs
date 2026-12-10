@@ -2456,7 +2456,9 @@ mod tests {
         let mut lp = rcgen::CertificateParams::new(vec!["fed.xaa.xab.01".into()]).unwrap();
         lp.distinguished_name
             .push(rcgen::DnType::CommonName, "fed.xaa.xab.01");
-        let leaf = lp.signed_by(&leaf_key, &ca, &key).unwrap();
+        let leaf = lp
+            .signed_by(&leaf_key, &rcgen::Issuer::from_params(&p, &key))
+            .unwrap();
         (ca.pem(), leaf.pem())
     }
 

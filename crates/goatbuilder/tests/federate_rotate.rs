@@ -1348,12 +1348,12 @@ fn profile_deriving(a: &Announce, cn: &str, ca_cert: &str, ca_key: &str) {
     let mut ip = rcgen::CertificateParams::new(vec![]).unwrap();
     ip.distinguished_name.push(rcgen::DnType::CommonName, cn);
     ip.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-    let issuer = ip.self_signed(&key).unwrap();
+    let issuer = rcgen::Issuer::from_params(&ip, &key);
     let leaf_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let mut p = rcgen::CertificateParams::new(vec!["operator.xaa.example.org".into()]).unwrap();
     p.distinguished_name
         .push(rcgen::DnType::CommonName, "operator");
-    let leaf = p.signed_by(&leaf_key, &issuer, &key).unwrap().pem();
+    let leaf = p.signed_by(&leaf_key, &issuer).unwrap().pem();
     let ctx = a.w.profile.join("contexts/default");
     std::fs::create_dir_all(&ctx).unwrap();
     std::fs::write(ctx.join("ca-roots.pem"), ca_cert).unwrap();
@@ -1405,12 +1405,12 @@ fn leaf_signed_by(cn: &str, ca_key: &str) -> String {
     let mut ip = rcgen::CertificateParams::new(vec![]).unwrap();
     ip.distinguished_name.push(rcgen::DnType::CommonName, cn);
     ip.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
-    let issuer = ip.self_signed(&key).unwrap();
+    let issuer = rcgen::Issuer::from_params(&ip, &key);
     let leaf_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let mut p = rcgen::CertificateParams::new(vec!["fed.xaa.xab.01".into()]).unwrap();
     p.distinguished_name
         .push(rcgen::DnType::CommonName, "fed.xaa.xab.01");
-    p.signed_by(&leaf_key, &issuer, &key).unwrap().pem()
+    p.signed_by(&leaf_key, &issuer).unwrap().pem()
 }
 
 /// The switched world with the profile deriving our next CA, phase 14 passed

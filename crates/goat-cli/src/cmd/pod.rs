@@ -1026,13 +1026,17 @@ mod tests {
             p.distinguished_name.push(DnType::CommonName, name);
             p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
             let k = KeyPair::generate().unwrap();
-            (p.self_signed(&k).unwrap(), k)
+            (p.self_signed(&k).unwrap(), k, p)
         };
-        let leaf = |cn: &str, issuer: &(rcgen::Certificate, KeyPair)| {
+        let leaf = |cn: &str, issuer: &(rcgen::Certificate, KeyPair, CertificateParams)| {
             let mut p = CertificateParams::new(Vec::<String>::new()).unwrap();
             p.distinguished_name.push(DnType::CommonName, cn);
             let k = KeyPair::generate().unwrap();
-            (p.signed_by(&k, &issuer.0, &issuer.1).unwrap(), k)
+            (
+                p.signed_by(&k, &rcgen::Issuer::from_params(&issuer.2, &issuer.1))
+                    .unwrap(),
+                k,
+            )
         };
         let goatnet = ca("test goatnet CA");
         let other = ca("another CA");

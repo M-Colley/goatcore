@@ -328,7 +328,7 @@ mod tests {
         use std::sync::Arc;
         let ck = rcgen::generate_simple_self_signed(vec!["localhost".into()]).unwrap();
         let cert = CertificateDer::from(ck.cert.der().to_vec());
-        let key = PrivateKeyDer::try_from(ck.key_pair.serialize_der()).unwrap();
+        let key = PrivateKeyDer::try_from(ck.signing_key.serialize_der()).unwrap();
         let mut roots = rustls::RootCertStore::empty();
         roots.add(cert.clone()).unwrap();
         let scfg = rustls::ServerConfig::builder_with_provider(Arc::new(server))

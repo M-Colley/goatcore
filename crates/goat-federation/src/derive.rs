@@ -2122,7 +2122,7 @@ plugins {
         let mut params = rcgen::CertificateParams::new(vec![]).unwrap();
         params.subject_alt_names = uris
             .iter()
-            .map(|u| rcgen::SanType::URI(rcgen::Ia5String::try_from(*u).unwrap()))
+            .map(|u| rcgen::SanType::URI(rcgen::string::Ia5String::try_from(*u).unwrap()))
             .collect();
         let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let cert = params.self_signed(&key).unwrap();

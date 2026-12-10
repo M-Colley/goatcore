@@ -156,7 +156,7 @@ insta = { version = "1", features = ["json", "yaml"] }
 tempfile = "3"
 # Self-claims tests mint real X.509 leaf certs (signed by a test CA) so
 # verify_claim's chain checks run against genuine DER, not hand-rolled TBS.
-rcgen = "0.13"
+rcgen = "0.14"
 # Phase C — tests construct PortalError::Http { status: StatusCode::... }
 # to exercise the map_portal_err code path. reqwest is already a
 # transitive dep via panoscope-core; this dev-only entry exposes it

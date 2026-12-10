@@ -31,5 +31,5 @@ x509-parser = { version = "0.16", features = ["verify"] }
 [dev-dependencies]
 # The trust-anchor tests mint real X.509 chains so the signature checks run
 # against genuine DER.
-rcgen = "0.13"
+rcgen = "0.14"
 tempfile = "3"

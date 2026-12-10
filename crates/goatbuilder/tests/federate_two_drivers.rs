@@ -3117,13 +3117,17 @@ fn ipsec_pki() -> &'static IpsecPki {
         };
         let authority = |cn: &str, ca: bool| {
             let key = rcgen::KeyPair::generate().unwrap();
-            let c = params(cn, ca).self_signed(&key).unwrap();
-            (c, key)
+            let p = params(cn, ca);
+            let c = p.self_signed(&key).unwrap();
+            (c, key, p)
         };
-        let leaf = |cn: &str, by: &(rcgen::Certificate, rcgen::KeyPair)| {
-            let key = rcgen::KeyPair::generate().unwrap();
-            params(cn, false).signed_by(&key, &by.0, &by.1).unwrap()
-        };
+        let leaf =
+            |cn: &str, by: &(rcgen::Certificate, rcgen::KeyPair, rcgen::CertificateParams)| {
+                let key = rcgen::KeyPair::generate().unwrap();
+                params(cn, false)
+                    .signed_by(&key, &rcgen::Issuer::from_params(&by.2, &by.1))
+                    .unwrap()
+            };
         let ours = authority("xaa peering xab IPsec CA", true);
         let other = authority("xaa peering xac IPsec CA", true);
         let plain = authority("xaa peering xab IPsec CA", false);
