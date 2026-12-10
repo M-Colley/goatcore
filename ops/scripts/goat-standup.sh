@@ -1939,11 +1939,14 @@ fi
 #      staged first when the router endpoint is tls/.
 #      Uses the per-uuid-slot-pool onboarder (the slot-pool synth-vendors deploy play)
 #      that mints a slot anchor + cert per synth peer via the portal — the model
-#      every modern goatnet uses. (A flat-vendor goatnet uses
-#      zenoh-synth-vendors-deploy.yml instead.) Needs PORTAL_OPERATOR_API_KEY.
+#      every modern goatnet uses. It runs only where the site's group_vars set
+#      portal_identity_model: per-uuid-slot-pool (the play refuses any other
+#      model); elsewhere the step says so in one line and skips. A per-vendor
+#      goatnet runs zenoh-synth-vendors-deploy.yml with
+#      bootstrap-notional-portal.sh by hand. Needs PORTAL_OPERATOR_API_KEY.
 
 step 12 A "notional pub/sub (synthetic vendors — opt-in via synth_vendors_enabled)" \
-  "cd '$REPO/ops/ansible' && { [ ! -e group_vars/${GROUP}/synth-vendors.yml ] || [ -r group_vars/${GROUP}/synth-vendors.yml ] || { echo 'cannot read group_vars/${GROUP}/synth-vendors.yml' >&2; false; }; } && if grep -qE '^[[:space:]]*synth_vendors_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/${GROUP}/synth-vendors.yml 2>/dev/null; then $ANSIBLE_PRE ${INV[*]} zenoh-synth-vendors-slot-pool-deploy.yml -e target=$GROUP; else echo 'synth_vendors_enabled not true for ${GROUP} — notional pub/sub not requested, skipping'; fi"
+  "cd '$REPO/ops/ansible' && { [ ! -e group_vars/${GROUP}/synth-vendors.yml ] || [ -r group_vars/${GROUP}/synth-vendors.yml ] || { echo 'cannot read group_vars/${GROUP}/synth-vendors.yml' >&2; false; }; } && if grep -qE '^[[:space:]]*synth_vendors_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/${GROUP}/synth-vendors.yml 2>/dev/null && grep -qsE '^[[:space:]]*portal_identity_model:[[:space:]]*.?per-uuid-slot-pool.?[[:space:]]*(#.*)?$' group_vars/${GROUP}/*.yml; then $ANSIBLE_PRE ${INV[*]} zenoh-synth-vendors-slot-pool-deploy.yml -e target=$GROUP; else echo 'synth_vendors_enabled not true for ${GROUP}, or its portal_identity_model is not per-uuid-slot-pool (the slot-pool synth play onboards into a slot pool only, and a per-vendor goatnet runs its synth path by hand) — skipping'; fi"
 
 # Phase 12. the dead-man watcher, on the goatnet's relay-health box. The obs
 #      hosts send their always-firing Watchdog to a receiver OFF the site

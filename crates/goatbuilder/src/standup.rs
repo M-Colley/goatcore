@@ -1599,7 +1599,7 @@ fn plan(repo: &Path, s: &Site, o: &Options, resume: &str) -> Vec<Event> {
         row12(&mut ev, "id-admin console (single-homed admin surface; opt-in via id_admin_console_enabled)", absent("id-admin-console"), format!("cd '{r}/ops/ansible' && if grep -qE '^[[:space:]]*id_admin_console_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/{g}/*.yml 2>/dev/null; then {fc} && {pre} {inv} id-admin-console-deploy.yml -e target={g} -l {lim}; else echo 'id_admin_console_enabled not true for {g} — console not requested, skipping'; fi"));
         row12(&mut ev, "isitup status page (opt-in via isitup_enabled)", absent("isitup"), format!("cd '{r}/ops/ansible' && if grep -qE '^[[:space:]]*isitup_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/{g}/*.yml 2>/dev/null; then {fc} && {pre} {inv} isitup-deploy.yml -e target={g} -l {lim}; else echo 'isitup_enabled not true for {g} — status page not requested, skipping'; fi"));
     }
-    ev.push(p(12, "A", "notional pub/sub (synthetic vendors — opt-in via synth_vendors_enabled)".into(), format!("cd '{r}/ops/ansible' && {{ [ ! -e group_vars/{g}/synth-vendors.yml ] || [ -r group_vars/{g}/synth-vendors.yml ] || {{ echo 'cannot read group_vars/{g}/synth-vendors.yml' >&2; false; }}; }} && if grep -qE '^[[:space:]]*synth_vendors_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/{g}/synth-vendors.yml 2>/dev/null; then {pre} {inv} zenoh-synth-vendors-slot-pool-deploy.yml -e target={g}; else echo 'synth_vendors_enabled not true for {g} — notional pub/sub not requested, skipping'; fi")));
+    ev.push(p(12, "A", "notional pub/sub (synthetic vendors — opt-in via synth_vendors_enabled)".into(), format!("cd '{r}/ops/ansible' && {{ [ ! -e group_vars/{g}/synth-vendors.yml ] || [ -r group_vars/{g}/synth-vendors.yml ] || {{ echo 'cannot read group_vars/{g}/synth-vendors.yml' >&2; false; }}; }} && if grep -qE '^[[:space:]]*synth_vendors_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/{g}/synth-vendors.yml 2>/dev/null && grep -qsE '^[[:space:]]*portal_identity_model:[[:space:]]*.?per-uuid-slot-pool.?[[:space:]]*(#.*)?$' group_vars/{g}/*.yml; then {pre} {inv} zenoh-synth-vendors-slot-pool-deploy.yml -e target={g}; else echo 'synth_vendors_enabled not true for {g}, or its portal_identity_model is not per-uuid-slot-pool (the slot-pool synth play onboards into a slot pool only, and a per-vendor goatnet runs its synth path by hand) — skipping'; fi")));
     if internet && !s.joiner {
         ev.push(p(12, "A", "[internet] dead-man watcher on the goatnet's relay-health box (only where its group declares deadman_watch_enabled)".into(), format!("cd '{r}/ops/ansible' && if [ -f inventory/{site}-relay-health.ini ]; then {pre} -i inventory/{site}-relay-health.ini deadman-watch-deploy.yml -e target={rh}; else echo 'no inventory/{site}-relay-health.ini — this goatnet declares no relay-health box; skipping'; fi")));
     }
@@ -9482,6 +9482,90 @@ mod tests {
                 line.2
             );
             assert!(!line.2.contains("|| echo"), "{}", line.2);
+        }
+    }
+
+    /// The slot-pool synth play onboards each peer into a portal's slot pool and
+    /// refuses any other portal model, so the step runs it only where the site's
+    /// group_vars set `portal_identity_model: per-uuid-slot-pool`; on a
+    /// per-vendor goatnet with synth on it says so in one line and skips, and the
+    /// step succeeds. The planned command runs for real here, the play replaced
+    /// by a stand-in that records its run.
+    #[test]
+    fn the_synth_step_runs_the_slot_pool_play_only_on_a_slot_pool_portal() {
+        let o = Options {
+            ack: "",
+            env: "e",
+            site: "zagros",
+            profile: None,
+            from: 1,
+            to: 14,
+            skip_obs: false,
+            obs_only: false,
+            dry_run: true,
+            parallel: false,
+            graph: GraphView::Main,
+            bundle: None,
+            check: false,
+        };
+        let lines = phase_lines(&test_site(false), &o);
+        let cmd = lines
+            .iter()
+            .find(|l| l.2.contains("synth-vendors-slot-pool-deploy.yml"))
+            .expect("the synth step is planned")
+            .2
+            .clone();
+        let body = cmd
+            .split_once(" && ")
+            .expect("the step starts with its cd")
+            .1
+            .to_string();
+        for (model, runs) in [
+            ("per-uuid-slot-pool", true),
+            ("per-vendor", false),
+            ("", false),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let gv = dir.path().join("group_vars/zagros_hosts");
+            std::fs::create_dir_all(&gv).unwrap();
+            std::fs::write(
+                gv.join("synth-vendors.yml"),
+                "synth_vendors_enabled: true\n",
+            )
+            .unwrap();
+            let vars = if model.is_empty() {
+                "site_id: zagros\n".to_string()
+            } else {
+                format!("site_id: zagros\nportal_identity_model: {model}\n")
+            };
+            std::fs::write(gv.join("vars.yml"), vars).unwrap();
+            let ran = dir.path().join("ran");
+            let script = body.replacen(
+                "PRE INV",
+                &format!("echo played >> '{}'; true", ran.display()),
+                1,
+            );
+            let out = std::process::Command::new("bash")
+                .args(["-euo", "pipefail", "-c", &script])
+                .current_dir(dir.path())
+                .output()
+                .unwrap();
+            let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+            assert!(
+                out.status.success(),
+                "{model:?}: the step succeeds: {stdout}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert_eq!(
+                ran.exists(),
+                runs,
+                "{model:?}: the slot-pool play runs only on a slot-pool portal: {stdout}"
+            );
+            assert_eq!(
+                stdout.contains("or its portal_identity_model is not per-uuid-slot-pool"),
+                !runs,
+                "{model:?}: {stdout}"
+            );
         }
     }
 

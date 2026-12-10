@@ -1023,7 +1023,9 @@ phases:
     grant-keyd,
     the id-admin console and isitup when the site's vars.yml enables them
     (on the founder mgmt host; not on a goatlite),
-    and the opt-in synthetic vendors.
+    and the opt-in synthetic vendors
+    (onboarded into the portal's slot pool where the site's portal_identity_model is per-uuid-slot-pool;
+    on any other portal model the step says so in one line and skips).
     A gate checks every input those plays read before they run.
     Last,
     where the goatnet declares assay_probe_enabled,

@@ -62,8 +62,8 @@ PLAYS_OUTSIDE_THIS_TREE = {
         "the driver refuses the obs leg and names --skip-obs",
         '[ ! -f "$REPO/ops/ansible/utility-host-bootstrap.yml" ]'),
     "zenoh-synth-vendors-slot-pool-deploy.yml": (
-        "opt-in; the step fails when synth_vendors_enabled is true",
-        "group_vars/${GROUP}/synth-vendors.yml 2>/dev/null; then"),
+        "opt-in; the step fails when synth_vendors_enabled is true and the portal is per-uuid-slot-pool",
+        "group_vars/${GROUP}/*.yml; then $ANSIBLE_PRE ${INV[*]} zenoh-synth-vendors-slot-pool-deploy.yml"),
     "herd-connector-deploy.yml": (
         "ships in goatstuff; phase 14 fails when has_network_jump_node is true",
         "rescue_phase has_network_jump_node"),

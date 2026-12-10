@@ -49,8 +49,10 @@ const MAX_COMMAND_ROWS: usize = 33;
 /// the same check: one `&&`, no new step or prompt. 67 since phase 2 runs
 /// mgmt-host-luks.yml again after the baseline, whose reboot locks the
 /// goatlite's passphrase-unlocked docker-data volume: one `&&`, no new step or
-/// prompt.
-const MAX_COMMAND_SEPARATORS: usize = 67;
+/// prompt. 68 since the synthetic vendors step runs its slot-pool play only on
+/// a slot-pool portal, because the play refuses any other model: one `&&`, no
+/// new step or prompt.
+const MAX_COMMAND_SEPARATORS: usize = 68;
 const MAX_TUTORIAL_SECTIONS: usize = 7;
 const MAX_TUTORIAL_HEADINGS: usize = 18;
 const MAX_TUTORIAL_BLOCKS: usize = 36;
