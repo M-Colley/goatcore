@@ -90,6 +90,7 @@ jobs:
             crates/goat-cli/src/health_wire.rs   # the structs gate 5 compares
             crates/goat-cli/src/cmd/audit.rs
             ops/consistency/rust/goat-consistency-wire/src/**
+            ops/consistency/grammar.yaml   # goat-consistency's grammar.rs; goat-consistency is a goatbuilder dev-dependency (fuzz replay)
             signal-server/proto/**
             buf.yaml
             ops/ci/check-signal-protos.sh

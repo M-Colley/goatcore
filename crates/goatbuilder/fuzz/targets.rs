@@ -7,6 +7,10 @@
 use goatbuilder::ini_inventory::{
     host_pattern_covers, in_ini_vars, ini_group_values, ini_groups, ini_host_values, ini_section,
 };
+use goatbuilder::intent::{
+    canonical_json, content_hash, parse_committed, render_intent, self_consistent, HISTORY_DEPTH,
+    UNHASHED,
+};
 use goatbuilder::pins_table::{
     opted_out, parse_yaml, table_from_values, Table, OPTED_KEY, SCHEMA_REFUSED,
 };
@@ -16,7 +20,7 @@ use goatbuilder::release_pin::{
 };
 use goatbuilder::signature::sigstore_bundle::{self, Inclusion};
 use goatbuilder::signature::{attestation, Component};
-use serde_json::Value;
+use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 /// The release pin and signer checks (`src/release_pin.rs`). The input is the
@@ -226,6 +230,154 @@ pub fn pins_table(data: &[u8]) {
                 "goatnet {gn:?} and opt-in component {cname:?}: opted in is not the goatnet naming it"
             );
         }
+    }
+}
+
+/// The clock the `intent` target renders with: the first render, then a later one.
+const RENDERED_AT: &str = "2026-01-01T00:00:00Z";
+const RENDERED_LATER: &str = "2026-01-02T00:00:00Z";
+
+/// The intent artifact (`src/intent.rs`). The input is a committed
+/// `intent.json`'s text. Asserts:
+///  - the canonical bytes, the content hash and the self-consistency answer
+///    agree with the second implementation, goat-consistency's `intent`
+///    module, which every reader of the artifact uses;
+///  - the input's body (without the generation identity and the history)
+///    renders over the input as a document whose bytes are its canonical JSON,
+///    whose content hash is its own, and whose serial is at least 1, or 0 when
+///    the committed serial has no successor in an i64 (the schema refuses 0);
+///  - when those bytes read back exactly, rendering the same body over them at
+///    a later time gives the same bytes: serial and generated_at move only
+///    when the body changes;
+///  - a changed body moves the serial by one (to 0 from i64::MAX), takes the later time, carries
+///    the previous generation's identity first in its history, and keeps at
+///    most `HISTORY_DEPTH` predecessors.
+pub fn intent(data: &[u8]) {
+    let committed = parse_committed(&String::from_utf8_lossy(data));
+    let input = Value::Object(committed.clone());
+    let sorted = sorted_keys(&input);
+    assert_eq!(
+        canonical_json(&input),
+        goat_consistency::intent::canonical_json(&sorted),
+        "the two implementations write different canonical bytes"
+    );
+    assert_eq!(
+        content_hash(&committed),
+        goat_consistency::intent::content_hash(&sorted),
+        "the two implementations compute different content hashes"
+    );
+    let (claimed, computed) = self_consistent(&committed);
+    assert_eq!(
+        claimed == computed,
+        goat_consistency::intent::self_consistent(&sorted),
+        "the two implementations disagree on whether the input is self-consistent"
+    );
+
+    let body: Map<String, Value> = committed
+        .iter()
+        .filter(|(k, _)| !UNHASHED.contains(&k.as_str()) && k.as_str() != "history")
+        .map(|(k, v)| (k.clone(), v.clone()))
+        .collect();
+    let (text, doc) = render_intent(&body, &committed, Some(RENDERED_AT));
+    assert_eq!(
+        text,
+        canonical_json(&Value::Object(doc.clone())),
+        "the rendered bytes are not the document's canonical JSON"
+    );
+    let (claimed, computed) = self_consistent(&doc);
+    assert_eq!(
+        claimed, computed,
+        "a rendered intent is not self-consistent"
+    );
+    assert!(
+        goat_consistency::intent::self_consistent(&sorted_keys(&Value::Object(doc.clone()))),
+        "goat-consistency refuses a rendered intent"
+    );
+    let serial = doc
+        .get("serial")
+        .and_then(Value::as_i64)
+        .expect("a rendered intent has an integer serial");
+    if serial < 1 {
+        assert_eq!(
+            (serial, committed.get("serial")),
+            (0, Some(&json!(i64::MAX))),
+            "a rendered intent has serial {serial}"
+        );
+        return;
+    }
+
+    let back = parse_committed(&text);
+    assert!(
+        same_json(
+            &Value::Object(back.clone()),
+            &sorted_keys(&Value::Object(doc.clone()))
+        ),
+        "a rendered intent does not read back as itself"
+    );
+    if back != doc {
+        return;
+    }
+    let (again, _) = render_intent(&body, &back, Some(RENDERED_LATER));
+    assert_eq!(
+        again, text,
+        "rendering an unchanged body again changed the bytes"
+    );
+
+    let mut key = String::from("fuzz-changed");
+    while body.contains_key(&key) {
+        key.push('+');
+    }
+    let mut changed = body.clone();
+    changed.insert(key, json!(true));
+    let (_, next) = render_intent(&changed, &back, Some(RENDERED_LATER));
+    assert_eq!(
+        next.get("serial"),
+        Some(&json!(serial.checked_add(1).unwrap_or(0))),
+        "a changed body did not move the serial by one"
+    );
+    assert_eq!(
+        next.get("generated_at"),
+        Some(&json!(RENDERED_LATER)),
+        "a changed body did not take the render time"
+    );
+    let history = next
+        .get("history")
+        .and_then(Value::as_array)
+        .expect("a rendered intent has a history list");
+    assert!(
+        history.len() <= HISTORY_DEPTH,
+        "a changed body keeps {} predecessors",
+        history.len()
+    );
+    assert_eq!(
+        history.first(),
+        Some(&json!({
+            "serial": doc["serial"],
+            "content_hash": doc["content_hash"],
+            "generated_at": doc["generated_at"],
+        })),
+        "the previous generation is not first in the history"
+    );
+}
+
+/// `v` with every object's keys inserted in sorted order. goat-consistency
+/// relies on serde_json's sorted map; this crate builds serde_json with
+/// `preserve_order` (as goatbuilder does), which in one build applies to
+/// goat-consistency too, so its input is handed over already sorted, as its
+/// own build would hold it.
+fn sorted_keys(v: &Value) -> Value {
+    match v {
+        Value::Object(m) => {
+            let mut keys: Vec<&String> = m.keys().collect();
+            keys.sort();
+            Value::Object(
+                keys.into_iter()
+                    .map(|k| (k.clone(), sorted_keys(&m[k])))
+                    .collect(),
+            )
+        }
+        Value::Array(a) => Value::Array(a.iter().map(sorted_keys).collect()),
+        other => other.clone(),
     }
 }
 
@@ -801,6 +953,7 @@ pub const TARGETS: &[(&str, Target)] = &[
     ("attestation_statement", attestation_statement),
     ("host_pattern", host_pattern),
     ("inclusion_proof", inclusion_proof),
+    ("intent", intent),
     ("inventory_ini", inventory_ini),
     ("pins_table", pins_table),
     ("pins_yaml", pins_yaml),

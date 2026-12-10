@@ -33,7 +33,6 @@ use std::path::{Path, PathBuf};
 
 use anyhow::Result;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 
 use crate::{Check, Report, EXIT_REFUSED};
 
@@ -48,12 +47,15 @@ pub use goatbuilder::pins_table::{
 // the fuzz crate links them (src/release_pin.rs).
 pub use goatbuilder::release_pin::{is_digest, is_release_ref, is_release_signer};
 pub(crate) use goatbuilder::release_pin::{pin_repository_is_signers, signer_repository};
+// The intent artifact as text, its canonical form, hash, read and render,
+// lives in the library target, so the fuzz crate links it (src/intent.rs).
+pub use goatbuilder::intent::{
+    canonical_json, parse_committed, render_intent, self_consistent, sha256_of,
+};
 
 pub const GENERATED_BASENAME: &str = "pins.yml";
 const INTENT_FORMAT: &str = "goat-intent-v1";
 const TTL_SECONDS: i64 = 2_592_000;
-const UNHASHED: [&str; 3] = ["serial", "generated_at", "content_hash"];
-const HISTORY_DEPTH: usize = 10;
 const ARTIFACT_TYPES: [&str; 7] = [
     "image",
     "config",
@@ -1334,60 +1336,6 @@ pub fn render_pins(member: &str, goatnet: &str, t: &Table) -> String {
 
 // --- rendering 2: IntentV1 (intent.py) ---------------------------------------------
 
-/// THE serialization contract: keys sorted, two-space indent, UTF-8, one
-/// trailing newline — CF-5 signs SHA-256 over these exact bytes.
-pub fn canonical_json(v: &Value) -> String {
-    let mut out = String::new();
-    write_canonical(v, 0, &mut out);
-    out.push('\n');
-    out
-}
-
-fn write_canonical(v: &Value, depth: usize, out: &mut String) {
-    let pad = |n: usize| "  ".repeat(n);
-    match v {
-        Value::Object(m) if !m.is_empty() => {
-            let mut keys: Vec<&String> = m.keys().collect();
-            keys.sort();
-            out.push_str("{\n");
-            for (i, k) in keys.iter().enumerate() {
-                out.push_str(&pad(depth + 1));
-                out.push_str(&serde_json::to_string(k).unwrap_or_default());
-                out.push_str(": ");
-                write_canonical(&m[*k], depth + 1, out);
-                if i + 1 < keys.len() {
-                    out.push(',');
-                }
-                out.push('\n');
-            }
-            out.push_str(&pad(depth));
-            out.push('}');
-        }
-        Value::Object(_) => out.push_str("{}"),
-        Value::Array(a) if !a.is_empty() => {
-            out.push_str("[\n");
-            for (i, x) in a.iter().enumerate() {
-                out.push_str(&pad(depth + 1));
-                write_canonical(x, depth + 1, out);
-                if i + 1 < a.len() {
-                    out.push(',');
-                }
-                out.push('\n');
-            }
-            out.push_str(&pad(depth));
-            out.push(']');
-        }
-        Value::Array(_) => out.push_str("[]"),
-        other => out.push_str(&serde_json::to_string(other).unwrap_or_default()),
-    }
-}
-
-pub fn sha256_of(data: &[u8]) -> String {
-    let mut h = Sha256::new();
-    h.update(data);
-    format!("sha256:{:x}", h.finalize())
-}
-
 pub fn sha256_of_file(path: &Path) -> Result<String> {
     Ok(sha256_of(&std::fs::read(path).map_err(|e| {
         anyhow::Error::from(goat_errors::coded(
@@ -1395,15 +1343,6 @@ pub fn sha256_of_file(path: &Path) -> Result<String> {
             format!("{}: {e}", path.display()),
         ))
     })?))
-}
-
-pub fn content_hash(body: &Map<String, Value>) -> String {
-    let trimmed: Map<String, Value> = body
-        .iter()
-        .filter(|(k, _)| !UNHASHED.contains(&k.as_str()))
-        .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    sha256_of(canonical_json(&Value::Object(trimmed)).as_bytes())
 }
 
 fn declared_block(scope: &str, dev: &Value) -> Value {
@@ -1749,96 +1688,8 @@ fn slice_hash(path: &Path, goatnet: &str, scopes: &BTreeSet<String>) -> Result<S
 /// The committed artifact, or {} when there isn't a usable one.
 pub fn read_committed(path: &Path) -> Map<String, Value> {
     std::fs::read_to_string(path)
-        .ok()
-        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
-        .and_then(|v| v.as_object().cloned())
+        .map(|t| parse_committed(&t))
         .unwrap_or_default()
-}
-
-fn has_identity(doc: &Map<String, Value>) -> bool {
-    doc.get("serial")
-        .and_then(|s| s.as_i64())
-        .map(|s| s >= 1)
-        .unwrap_or(false)
-        && doc
-            .get("content_hash")
-            .and_then(|c| c.as_str())
-            .map(|c| !c.is_empty())
-            .unwrap_or(false)
-        && doc
-            .get("generated_at")
-            .and_then(|c| c.as_str())
-            .map(|c| !c.is_empty())
-            .unwrap_or(false)
-}
-
-fn identity(doc: &Map<String, Value>) -> Value {
-    json!({"serial": doc["serial"], "content_hash": doc["content_hash"], "generated_at": doc["generated_at"]})
-}
-
-fn history_of(doc: &Map<String, Value>) -> Vec<Value> {
-    doc.get("history")
-        .and_then(|h| h.as_array())
-        .map(|a| a.iter().filter(|x| x.is_object()).cloned().collect())
-        .unwrap_or_default()
-}
-
-fn succeed(committed: &Map<String, Value>) -> Vec<Value> {
-    let mut tail = history_of(committed);
-    if has_identity(committed) {
-        tail.insert(0, identity(committed));
-    }
-    tail.truncate(HISTORY_DEPTH);
-    tail
-}
-
-/// Attach the history tail and the generation identity. `serial` and
-/// `generated_at` move ONLY when the body changes.
-pub fn render_intent(
-    body: &Map<String, Value>,
-    committed: &Map<String, Value>,
-    now: Option<&str>,
-) -> (String, Map<String, Value>) {
-    let mut keep = body.clone();
-    keep.insert("history".into(), Value::Array(history_of(committed)));
-    let mut digest = content_hash(&keep);
-    let serial = committed
-        .get("serial")
-        .and_then(|s| s.as_i64())
-        .filter(|s| *s >= 1);
-    let generated_at = committed
-        .get("generated_at")
-        .and_then(|s| s.as_str())
-        .filter(|s| !s.is_empty())
-        .map(String::from);
-    let unchanged = committed.get("content_hash").and_then(|c| c.as_str()) == Some(digest.as_str())
-        && serial.is_some()
-        && generated_at.is_some();
-    let (mut doc, serial, generated_at) = if unchanged {
-        (keep, serial.unwrap(), generated_at.unwrap())
-    } else {
-        let mut doc = body.clone();
-        doc.insert("history".into(), Value::Array(succeed(committed)));
-        digest = content_hash(&doc);
-        let serial = serial.map(|s| s + 1).unwrap_or(1);
-        let stamp = now
-            .map(String::from)
-            .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m-%dT%H:%M:%SZ").to_string());
-        (doc, serial, stamp)
-    };
-    doc.insert("serial".into(), json!(serial));
-    doc.insert("generated_at".into(), Value::String(generated_at));
-    doc.insert("content_hash".into(), Value::String(digest.clone()));
-    (canonical_json(&Value::Object(doc.clone())), doc)
-}
-
-pub fn self_consistent(doc: &Map<String, Value>) -> (String, String) {
-    (
-        doc.get("content_hash")
-            .map(py_str)
-            .unwrap_or_else(|| "None".into()),
-        content_hash(doc),
-    )
 }
 
 pub fn validate_schema(p: &Paths, doc: &Map<String, Value>, where_: &str) -> Result<()> {
@@ -2380,6 +2231,7 @@ pub fn render_all(repo: &Path) -> Result<Rendered> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use goatbuilder::intent::content_hash;
     use goatbuilder::pins_table::apply_opt_in;
 
     fn over_table(devs: Value, fleet: Value) -> (Table, Vec<(String, String)>) {
@@ -3596,6 +3448,7 @@ mod lite_tests {
     //! The lite sidecar's merge rules (ADR 1213) — the same cases as
     //! ops/consistency/python/tests/test_lite_sidecar.py, same words.
     use super::*;
+    use goatbuilder::intent::content_hash;
 
     const D: &str = "@sha256:0000000000000000000000000000000000000000000000000000000000000000";
 

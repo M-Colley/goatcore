@@ -21,6 +21,9 @@ goat-errors = { path = "../../goat-errors" }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.10"
 base64 = "0.22"
+# The second implementation of the intent's canonical form and hash, for the
+# `intent` target's differential check.
+goat-consistency = { path = "../../../ops/consistency/rust/goat-consistency" }
 
 [workspace]
 members = ["."]
@@ -42,6 +45,13 @@ bench = false
 [[bin]]
 name = "pins_table"
 path = "fuzz_targets/pins_table.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "intent"
+path = "fuzz_targets/intent.rs"
 test = false
 doc = false
 bench = false

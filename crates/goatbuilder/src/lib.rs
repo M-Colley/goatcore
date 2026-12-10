@@ -5,6 +5,7 @@
 //! re-exports it, so a caller names it as before.
 
 pub mod ini_inventory;
+pub mod intent;
 pub mod pins_table;
 pub mod provenance_claim;
 pub mod release_pin;

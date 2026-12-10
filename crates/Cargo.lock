@@ -1927,6 +1927,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "goat-consistency"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "p256",
+ "serde",
+ "serde_json",
+ "serde_yaml",
+ "sha2 0.10.9",
+]
+
+[[package]]
 name = "goat-errors"
 version = "0.1.0"
 dependencies = [
@@ -2028,6 +2041,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "ed25519-dalek",
+ "goat-consistency",
  "goat-errors",
  "goat-federation",
  "goat-fun",

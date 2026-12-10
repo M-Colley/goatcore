@@ -80,4 +80,7 @@ time = "0.3"
 proptest = "1.5"
 # pull.rs: the on-host agent ticks against the directories `Pull` reads.
 goat-pull-agent = { path = "../goat-pull-agent" }
+# tests/fuzz_corpus_replay.rs: the `intent` target checks the intent's canonical
+# form and hash against this second implementation (fuzz/targets.rs).
+goat-consistency = { path = "../../ops/consistency/rust/goat-consistency" }
 
