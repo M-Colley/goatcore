@@ -189,7 +189,7 @@ An accepted zizmor finding carries its reason where it is accepted. A rule accep
 
 `.github/workflows/dependency-review.yml` fails a pull request that adds a dependency with a high or critical advisory. It runs when a manifest, a lock file or a workflow changes. Built.
 
-`.github/dependabot.yml` proposes updates weekly for actions, base images, every Cargo workspace with a `Cargo.lock`, every Go module, every npm `package.json` and every Python `requirements*.txt` or `pyproject.toml`, each after a seven-day cooldown. Zenoh's crates and its Python and TypeScript clients, and `aws-lc-fips-sys`, are left to `ops/upstream/upstream.py`. Built.
+`.github/dependabot.yml` proposes updates weekly for actions, base images, every Cargo workspace with a `Cargo.lock`, every Go module, every npm `package.json` and every Python `requirements*.txt` or `pyproject.toml`, each after a seven-day cooldown. Zenoh's crates and its Python and TypeScript clients, and `aws-lc-fips-sys`, are left to `ops/upstream/upstream.py`. The three workspaces that build with aws-lc-rs `fips` (`ops/grant-crypto/keyd`, `ops/grant-crypto/sdk`, `ops/zenoh/pqc-image/fips-probe`) have a cargo entry of their own that also leaves `aws-lc-rs`, `rustls` and `rustls-webpki` to `upstream.py bump aws-lc-fips`: the pin of record (`ops/upstream/deps/aws-lc-fips.yaml`) moves them as one set, and a grouped bump of `aws-lc-rs` alone resolves an `aws-lc-fips-sys` no certificate names. Built.
 
 Before you push a workflow change, run the same tools on your checkout, and Scorecard:
 

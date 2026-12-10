@@ -114,13 +114,10 @@ updates:
       - /ops/consistency/rust
       - /ops/consistency/rust/goat-consistency/fuzz
       - /ops/federation/republisher
-      - /ops/grant-crypto/keyd
-      - /ops/grant-crypto/sdk
       - /ops/provenance
       - /ops/relay-auth-probe
       - /ops/zenoh-ingress-gateway
       - /ops/zenoh/pqc-image/bench
-      - /ops/zenoh/pqc-image/fips-probe
       - /ops/zenoh/prov-bench
     schedule:
       interval: weekly
@@ -139,6 +136,35 @@ updates:
       # one exact `=VERSION` pin. Dependabot never proposes them.
       - dependency-name: "zenoh*"
       - dependency-name: "aws-lc-fips-sys"
+
+  # The workspaces that build with aws-lc-rs `fips`, on the pin of record in
+  # ops/upstream/deps/aws-lc-fips.yaml. aws-lc-rs moves with aws-lc-fips-sys as
+  # a pair (each aws-lc-rs release raises its aws-lc-fips-sys floor), and rustls
+  # and rustls-webpki there are the patched hold copies under vendor/; all four
+  # move only through `upstream.py bump aws-lc-fips`. Every other crate in these
+  # workspaces is proposed as above.
+  - package-ecosystem: cargo
+    directories:
+      - /ops/grant-crypto/keyd
+      - /ops/grant-crypto/sdk
+      - /ops/zenoh/pqc-image/fips-probe
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      cargo-fips-hold-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "zenoh*"
+      - dependency-name: "aws-lc-fips-sys"
+      - dependency-name: "aws-lc-rs"
+      - dependency-name: "rustls"
+      - dependency-name: "rustls-webpki"
 
   - package-ecosystem: gomod
     directories:
