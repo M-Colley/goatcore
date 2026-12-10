@@ -7,7 +7,8 @@ Provenance and one SBOM per platform are built for the 19 images `_image-build.y
 images built by their own workflow, from each image's next build on `main` or a tag. Every pin of a
 built image names the commit it was built from, or carries `exempt` with a reason and an owner;
 `check-pin-source-commits.py` enforces that in goatcore and, run from the assembled goatcore tree, in an
-overlay (section 6). Nothing checks either attestation before use. Decision: [ADR 1318](../adr/1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md),
+overlay (section 6). An hourly job reports each pin that a newer attested build on `main` has passed
+(section 6). Nothing checks either attestation before use. Decision: [ADR 1318](../adr/1318-every-binary-and-image-carries-a-signed-sbom-and-provenance-checked-before-use.md),
 which amends [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) decision 5.
 Release 1.2.
 
@@ -280,6 +281,33 @@ fixes it. The overlay's own workflow runs this once its goatcore ref includes PR
 carries its own `source_commit` beside its `value` (ADR 1318 decision 7), and the check holds it to the
 row's rules. Designed: the check reads deviations in its own follow-up change after PR-C3b.
 
+**A newer build that is not pinned.** `ops/ci/check-built-vs-pinned.py` runs every hour from
+`.github/workflows/built-vs-pinned.yml` (built). For each row whose image this repository builds and
+that pins an image, it takes the image workflow's successful runs on `main`, newest first; reads the
+image's `sha-<short>` tag for each run from the registry; and takes the first index digest that this
+repository holds an attestation for as the newest attested build. The pin is current only when its digest
+is that build's digest. Its `source_commit` is the pin's own claim about which commit it was built from, so
+it never makes a pin current: it describes the difference and dates it. When `source_commit` is an ancestor
+of the build's commit, the commits between that touch the workflow's `on.push.paths` are what the pin
+lacks. The row is flagged when the build has gone unpinned for 24 hours, or 2 hours when one of those
+commits marks a security property (a Conventional Commit scope `sec` or `security`, or ADR 1302 or ADR
+1305 named in its message). The age runs from the oldest listed run on `main` that carries the first
+such commit, or from the build's run when there is none.
+
+| State | Where it shows |
+|---|---|
+| pinned digest is the newest attested build's | job summary |
+| pinned digest differs, inside its 24 h or 2 h window | job summary, with what `source_commit` says: commits between, a rebuild with no path change, a commit ahead of the build or off `main`'s line to it, or none named |
+| pinned digest differs, past its window | job summary and the tracking issue, with pinned and newest digest and commit, and the commits between |
+| `source_commit` names the newest build's commit but the digest is another image | flagged at once: job summary and the tracking issue |
+| no attested build among the listed runs | job summary |
+
+The job keeps one issue, found by its title: opened (or reopened) and rewritten while any row is flagged,
+closed when none is. It runs on no pull request and fails only when it cannot read the pins file, the
+API or the registry. A run makes one API call per image workflow and one per attestation lookup, plus at
+most three for the issue; registry reads use the job's token and do not count against the API limit.
+Its tests are `tests/test_built_vs_pinned.py`.
+
 ## 7. Order of work
 
 | PR | Change | Files | Status |
@@ -293,6 +321,7 @@ row's rules. Designed: the check reads deviations in its own follow-up change af
 | PR-C2 | the same in the 7 workflows that build their own image, through the composite action `attest-image`, which `_image-build.yml` uses too | `.github/actions/attest-image/action.yml`, `_image-build.yml`, `mgmt-host-bootstrap`, `netbird-mgmt`, `ory-consent`, `postgres-spock`, `signal-server`, `zenoh-pqc`, `zenoh-pqc-fips` workflows | built |
 | PR-C3 | the 3 pins built from commits this repository does not have, rebuilt on `main` and re-pinned, `netbird-mgmt` filled from its build run (section 6); the `source_commit` rule in `check-pin-source-commits.py` | `ops/pins/fleet-pins.yaml`, `ops/ansible/roles/goat-relay/defaults/main.yml`, `ops/ci/check-pin-source-commits.py`, `.github/workflows/ansible-syntax-check.yml` | built |
 | PR-C3b | `exempt` and the overlay run (`--root`, `--repository`, `--upstream-pins`) in `check-pin-source-commits.py`; ADR 1318 decisions 6 and 7 cover deviation values and `exempt` | `ops/ci/check-pin-source-commits.py`, `tests/test_pin_source_commits.py`, `docs/adr/1318-…`, this design | built |
+| Built vs pinned | the hourly comparison of each pin with its image's newest attested build on `main`, and its one tracking issue (section 6) | `ops/ci/check-built-vs-pinned.py`, `.github/workflows/built-vs-pinned.yml`, `tests/test_built_vs_pinned.py` | built |
 | Deviations | the check holds each deviation value's `source_commit` to its row's rules (section 6) | `ops/ci/check-pin-source-commits.py`, `tests/test_pin_source_commits.py` | designed |
 | PR-D | the verifier accepts the SBOM predicate; `update`, `verify-release`, E4 and `deploy` require both | `crates/goatbuilder/src/update/attestation.rs`, `update/signature.rs`, the deploy preflight, `ops/errors/catalog.d/` | designed |
 | PR-E | the CI check of section 6 | `ops/ci/check-release-attestations.py`, `.github/workflows/docs-guards.yml` or its own workflow | designed |
@@ -330,3 +359,10 @@ Measured for PR-B2 (relay job `hop-admin-sbom-b2-probe-1`, `main` at `1be0cabd`;
 | `cargo auditable build --release --locked -p grant-crypto-capi`, linux/amd64 | the shared library carries `.dep-v0`, and `syft` lists 81 crates (`cargo tree -p grant-crypto-capi -e normal`: 75); the static library carries none, and `syft` lists 0 |
 | `syft scan file:` on the C ABI tarball (both libraries, header, `INSTALL.txt`) | the same 81 crates, read from the shared library inside it |
 | `syft scan file:` on the source tarball as the workflow builds it (`git archive`, re-rooted to `grant-crypto/`) | 121 crates from `sdk/Cargo.lock`, 1 Go module from `sdk/bindings/go/go.mod`, 2 npm packages from `sdk/bindings/ts/package-lock.json` |
+
+Measured for built-vs-pinned (`check-built-vs-pinned.py` without `--issue`, digest comparison, `main` at `e4809ab2`):
+
+| What | Result |
+|---|---|
+| rows read | 22 rows whose image goatcore builds: 3 pin no image, 2 pinned to the newest attested build (`goat-relay`, `oauth2-proxy-surface-upstream-mtls`), 1 with no attested build among its listed runs (`mgmt-host-bootstrap`), 2 inside their window (`ory-kratos`, `ory-hydra`), 14 past it, 11 of those carrying a security-marked commit |
+| cost of one run | 35 API calls (the image workflows' runs and the attestation lookups) and 57 registry reads |
