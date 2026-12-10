@@ -1,0 +1,51 @@
+# Advisories that do not apply to the lock file in this directory.
+# Read by osv-scanner and by the OpenSSF Scorecard Vulnerabilities check.
+# One entry per advisory: the ID and the reason it does not apply.
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0374"
+reason = "Unmaintained-crate notice for basic-toml: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0141"
+reason = "Unmaintained-crate notice for bincode: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "Unmaintained-crate notice for chrono: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+reason = "curve25519-dalek 4.1.3 compiles its AVX-512 backend on the nightly compiler cargo-fuzz needs, but this lock file builds only fuzz harnesses, run by hand with cargo-fuzz; no release, image or CI job builds from it, and the shipped workspace builds on the pinned stable toolchain, where the backend is not compiled."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0542"
+reason = "Unmaintained-crate notice for humantime: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0002"
+reason = "lru 0.12.5 comes in through ratatui's layout cache, which never calls LruCache::iter_mut; lru 0.16.4 is outside the affected range."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0253"
+reason = "Neither user of lru, ratatui's layout cache and zenoh-ext's advanced subscriber, calls LruCache::pop, and their keys (Rect and Layout, entity ids) are plain data whose Drop cannot panic."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0041"
+reason = "lz4_flex 0.10.0 comes in through zenoh-transport, which requires =0.10.0; it decompresses only when both ends enable transport compression, and no goat Zenoh configuration sets transport/link/compression, so it stays off."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0436"
+reason = "Unmaintained-crate notice for paste: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2023-0071"
+reason = "rsa 0.9.10 comes in through zenoh-transport, which makes an RSA key only for public-key authentication or when its own transport/unicast/max_links is above 1; every binary built from this lock file builds its Zenoh config in code and sets neither, and no fixed 0.9 release exists."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2025-0134"
+reason = "Unmaintained-crate notice for rustls-pemfile: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2024-0449"
+reason = "Unmaintained-crate notice for unsafe-libyaml: the advisory reports no vulnerability and names no fixed version."

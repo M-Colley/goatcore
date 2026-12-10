@@ -77,6 +77,8 @@ When a dependency you add or update has a published advisory:
    reason = "Unmaintained-crate notice for rustls-pemfile: the advisory reports no vulnerability and names no fixed version."
    ```
 
+   An advisory whose fix exists but was published less than seven days ago (the cooldown in `.github/dependabot.yml`) gets an entry with `ignoreUntil` set to the day the cooldown ends, so the advisory counts again from that day if the update has not landed.
+
 3. **Keep `.github/workflows/rust-audit.yml` consistent.** That workflow runs `cargo audit` on each Rust lock file in its matrix and fails on a vulnerability it is not told to ignore. An advisory that `cargo audit` fails on needs an `--ignore <id>` in the matrix row for that lock file, with the reason in the comment above it, as well as the `osv-scanner.toml` entry. An unmaintained-crate notice does not fail `cargo audit` and needs only the `osv-scanner.toml` entry.
 
 Scorecard and `osv-scanner` read the `osv-scanner.toml` in each lock file's own directory. An entry in the file at the repository root covers the root `Cargo.lock` only. A new `Cargo.lock` therefore gets its own `osv-scanner.toml` when it carries an advisory that stays.
@@ -85,13 +87,17 @@ Scorecard and `osv-scanner` read the `osv-scanner.toml` in each lock file's own 
 |---|---|
 | `osv-scanner.toml` | `Cargo.lock` (the relay workspace) |
 | `crates/osv-scanner.toml` | `crates/Cargo.lock` |
+| `crates/goat-cli/fuzz/osv-scanner.toml` | `crates/goat-cli/fuzz/Cargo.lock` |
+| `crates/goatbuilder/fuzz/osv-scanner.toml` | `crates/goatbuilder/fuzz/Cargo.lock` |
 | `ops/consistency/rust/osv-scanner.toml` | `ops/consistency/rust/Cargo.lock` |
+| `ops/consistency/rust/goat-consistency/fuzz/osv-scanner.toml` | `ops/consistency/rust/goat-consistency/fuzz/Cargo.lock` |
 | `ops/federation/republisher/osv-scanner.toml` | `ops/federation/republisher/Cargo.lock` |
 | `ops/grant-crypto/keyd/osv-scanner.toml` | `ops/grant-crypto/keyd/Cargo.lock` |
 | `ops/grant-crypto/sdk/osv-scanner.toml` | `ops/grant-crypto/sdk/Cargo.lock` |
 | `ops/provenance/osv-scanner.toml` | `ops/provenance/Cargo.lock` |
 | `ops/zenoh-ingress-gateway/osv-scanner.toml` | `ops/zenoh-ingress-gateway/Cargo.lock` |
 | `ops/zenoh/pqc-image/fips-probe/osv-scanner.toml` | `ops/zenoh/pqc-image/fips-probe/Cargo.lock` |
+| `ops/zenoh/prov-bench/osv-scanner.toml` | `ops/zenoh/prov-bench/Cargo.lock` |
 
 Check the result before you push:
 

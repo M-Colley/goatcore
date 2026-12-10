@@ -41,3 +41,23 @@ reason = "rustls here is the patched copy at vendor/rustls, which carries the up
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0382"
 reason = "rustls-webpki here is the patched copy at vendor/rustls-webpki, which carries the upstream fix (bb7dcc8d); a scanner reading only the version number reports 0.103.13 as affected."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "Unmaintained-crate notice for chrono: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0620"
+reason = "curve25519-dalek 4.1.3 compiles its AVX-512 backend only on a nightly compiler (its build.rs sets cfg nightly and backend/mod.rs gates the backend on it); this workspace builds with the pinned stable toolchain."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0542"
+reason = "Unmaintained-crate notice for humantime: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0041"
+reason = "lz4_flex 0.10.0 comes in through zenoh-transport, which requires =0.10.0; it decompresses only when both ends enable transport compression, and no goat Zenoh configuration sets transport/link/compression, so it stays off."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2023-0071"
+reason = "rsa 0.9.10 comes in through zenoh-transport, which makes an RSA key only for public-key authentication or when its own transport/unicast/max_links is above 1; every binary built from this lock file builds its Zenoh config in code and sets neither, and no fixed 0.9 release exists."

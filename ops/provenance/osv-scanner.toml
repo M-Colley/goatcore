@@ -45,3 +45,11 @@ reason = "Unmaintained-crate notice for basic-toml: the advisory reports no vuln
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0620"
 reason = "The affected AVX-512 backend of curve25519-dalek 4.1.3 is compiled only by a nightly toolchain, and the workspace is built with a pinned stable one."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0543"
+reason = "Unmaintained-crate notice for chrono: the advisory reports no vulnerability and names no fixed version."
+
+[[IgnoredVulns]]
+id = "RUSTSEC-2026-0542"
+reason = "Unmaintained-crate notice for humantime: the advisory reports no vulnerability and names no fixed version."
