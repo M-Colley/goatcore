@@ -4,6 +4,7 @@
 docs/adr/1018-augmented-design-driven-development.md
 docs/adr/1296-admin-stores-share-one-database-one-schema-each.md
 docs/design/cgnat-validation-env.md
+docs/design/consistency-foundation.md
 docs/design/env-doors.md
 docs/design/environment-parity.md
 docs/design/federation-two-drivers.md
