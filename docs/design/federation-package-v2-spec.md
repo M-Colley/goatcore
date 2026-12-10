@@ -116,10 +116,13 @@ They follow §10's conventions:
 - canonical files carry no trailing newline;
 - a refusal is asserted by the rule that fired, not only that one did.
 
-## 7. What a later v2 adds
+## 7. What v3 adds
 
-ADR 1230 proposes v2 for the listener and ingress fields as well. The lineage gets one new version
-carrying both, not two (ADR 1242 decision 3). If those fields are accepted before any release has
-emitted v2, they join this grammar and its vectors; once a release has emitted v2, a change to it
-needs v3. Nothing here constrains those fields: they are members of `transport_offer` and of the
-agreement's `transport`, which this document does not change.
+v2 is closed to new members: phase 3 has emitted it since #899, which every goatbuilder release from
+v0.9.0 through v0.18.3 contains, and once a release has emitted v2 a change to it needs v3 (ADR
+1242 decision 3). The listener and ingress fields that ADR 1230 decides therefore go in package
+v3, not here. [`federation-package-v3-spec.md`](federation-package-v3-spec.md) defines v3 as this
+version with `transport_offer.endpoint` replaced by `listener_path`, `dial_target` and
+`ingress_policy`, and the agreement's `transport` carrying the selected listener's values; v3
+keeps `identity.ca_fingerprint_next` as written here. This document, its grammar and its vectors
+do not change for v3.
