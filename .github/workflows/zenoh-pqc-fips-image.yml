@@ -17,7 +17,9 @@ name: zenoh-pqc-fips-image
 #     with a client certificate accepted; ChaCha20, X25519-only and
 #     certificate-less handshakes refused; SecP256r1MLKEM768 negotiated), AND
 #     fips-probe --serve seeing the running zenohd's outbound client present
-#     its certificate and offer SecP256r1MLKEM768 first; then the same with
+#     its certificate and offer SecP256r1MLKEM768 first, AND fips-probe
+#     --serve-after-classical seeing its next dial after a P-256-only answer
+#     lead with SecP256r1MLKEM768 again; then the same with
 #     GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305 decision 5 step 3: SecP256r1MLKEM768
 #     alone, other groups refused), and a bad value of it refused at start.
 #

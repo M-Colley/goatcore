@@ -241,7 +241,11 @@ authoritative and shows the certificates issued**:
   with any client that offers it first; the outbound router-to-router client
   offers it first. Measured by fips-probe: router to router on loopback at
   image build, and against the booted router in the CI smoke, `--connect`
-  (its listener) and `--serve` (its outbound client). The non-FIPS image
+  (its listener) and `--serve` (its outbound client). `--serve-after-classical`
+  answers one outbound dial with P-256 alone and checks that the next dial
+  leads with the same hybrid key share: zenohd builds a new rustls
+  ClientConfig per dial (`zenoh-link-tls` `new_link`, and the QUIC link's),
+  so no group carries from one dial into the next. The non-FIPS image
   accepts it next after X25519MLKEM768.
 - **The claim package is written** (2026-07-16):
   `../compliance/zenoh-fips-pqc-claim.md`

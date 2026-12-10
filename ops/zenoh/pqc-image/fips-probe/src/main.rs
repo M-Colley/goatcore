@@ -37,6 +37,16 @@
 //!   SecP256r1MLKEM768, fips=true, with no HelloRetryRequest. Every run
 //!   reports the groups the router offered; with `--pq-only` it must have
 //!   offered SecP256r1MLKEM768 and nothing else.
+//! - `fips-probe --serve-after-classical <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem>`:
+//!   takes the next two dials of the booted zenohd's outbound client. The
+//!   first is answered by a server that accepts P-256 alone, so the
+//!   handshake ends on P-256; the second dial's ClientHello must lead with
+//!   the same post-quantum hybrid key share the first did (SecP256r1MLKEM768
+//!   on this image, X25519MLKEM768 on zenoh-pqc). A client that kept one session
+//!   store across dials would carry only the P-256 share remembered from the
+//!   first (the key-exchange hint of RUSTSEC-2026-0349); zenohd builds a new
+//!   rustls ClientConfig, and so a new store, for every dial, and this mode
+//!   holds it to that.
 //!
 //! The two live modes print one line per check in the shared probe format
 //! (`PASS  <part>: <what> (<evidence>)` or `FAIL  <part>: <what>`), then
@@ -66,6 +76,12 @@ use rustls::{
 const P256_MLKEM: &str = "secp256r1MLKEM768";
 /// The group today's routers and goat clients offer first; still accepted.
 const X25519_MLKEM: &str = "X25519MLKEM768";
+/// TLS NamedGroup code points, as a ClientHello's key_share extension
+/// carries them.
+const P256_MLKEM_CODE: u16 = 0x11eb;
+const P256_CODE: u16 = 0x0017;
+/// SecP256r1MLKEM768, X25519MLKEM768, SecP384r1MLKEM1024.
+const HYBRID_CODES: [u16; 3] = [0x11eb, 0x11ec, 0x11ed];
 
 /// The data router's provider: the same construction as
 /// `patches/zenohd-fips-aws-lc-fips.patch` — rustls's FIPS provider with
@@ -90,6 +106,14 @@ fn router_pq_only_provider() -> CryptoProvider {
 /// provider as shipped, X25519MLKEM768 first, no SecP256r1MLKEM768.
 fn x25519_first_provider() -> CryptoProvider {
     rustls::crypto::default_fips_provider()
+}
+
+/// A server that accepts P-256 alone: answers a dial with a classical key
+/// exchange.
+fn p256_only_provider() -> CryptoProvider {
+    let mut p = rustls::crypto::default_fips_provider();
+    p.kx_groups = vec![kx_group::SECP256R1];
+    p
 }
 
 /// A server that accepts every FIPS group, so the group it negotiates is the
@@ -339,6 +363,122 @@ fn roots_from_pem(path: &str) -> RootCertStore {
     roots
 }
 
+/// The key_share groups of one TLS ClientHello record, in the client's
+/// order. `record` starts at the TLS record header.
+fn key_share_groups(record: &[u8]) -> Result<Vec<u16>, String> {
+    struct Cur<'a>(&'a [u8]);
+    impl<'a> Cur<'a> {
+        fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
+            if self.0.len() < n {
+                return Err("ClientHello truncated".into());
+            }
+            let (a, b) = self.0.split_at(n);
+            self.0 = b;
+            Ok(a)
+        }
+        fn u8(&mut self) -> Result<usize, String> {
+            Ok(self.take(1)?[0] as usize)
+        }
+        fn u16(&mut self) -> Result<usize, String> {
+            let b = self.take(2)?;
+            Ok(u16::from_be_bytes([b[0], b[1]]) as usize)
+        }
+    }
+    let mut c = Cur(record);
+    if c.u8()? != 0x16 {
+        return Err("not a handshake record".into());
+    }
+    c.take(2)?;
+    let len = c.u16()?;
+    let mut h = Cur(c.take(len)?);
+    if h.u8()? != 0x01 {
+        return Err("not a ClientHello".into());
+    }
+    h.take(3)?;
+    h.take(2 + 32)?; // legacy_version, random
+    let n = h.u8()?;
+    h.take(n)?; // legacy_session_id
+    let n = h.u16()?;
+    h.take(n)?; // cipher_suites
+    let n = h.u8()?;
+    h.take(n)?; // legacy_compression_methods
+    let n = h.u16()?;
+    let mut ext = Cur(h.take(n)?);
+    while !ext.0.is_empty() {
+        let typ = ext.u16()?;
+        let n = ext.u16()?;
+        let body = ext.take(n)?;
+        if typ == 0x0033 {
+            let mut ks = Cur(body);
+            let n = ks.u16()?;
+            let mut shares = Cur(ks.take(n)?);
+            let mut groups = Vec::new();
+            while !shares.0.is_empty() {
+                groups.push(shares.u16()? as u16);
+                let n = shares.u16()?;
+                shares.take(n)?;
+            }
+            return Ok(groups);
+        }
+    }
+    Err("ClientHello has no key_share extension".into())
+}
+
+/// Read one TLS record (the client's first flight: its ClientHello).
+fn read_record(sock: &mut TcpStream) -> Result<Vec<u8>, String> {
+    use std::io::Read;
+    let mut rec = vec![0u8; 5];
+    sock.read_exact(&mut rec)
+        .map_err(|e| format!("read: {e}"))?;
+    let len = u16::from_be_bytes([rec[3], rec[4]]) as usize;
+    rec.resize(5 + len, 0);
+    sock.read_exact(&mut rec[5..])
+        .map_err(|e| format!("read: {e}"))?;
+    Ok(rec)
+}
+
+/// The ClientHello a client would send next to "localhost", without a
+/// network: its key_share groups.
+fn next_key_shares(cfg: &ClientConfig) -> Vec<u16> {
+    let name = ServerName::try_from("localhost").unwrap();
+    let mut conn = ClientConnection::new(Arc::new(cfg.clone()), name).unwrap();
+    let mut out = Vec::new();
+    conn.write_tls(&mut out).unwrap();
+    key_share_groups(&out).expect("parse ClientHello")
+}
+
+fn group_names(codes: &[u16]) -> Vec<String> {
+    codes
+        .iter()
+        .map(|c| format!("{:?}", rustls::NamedGroup::from(*c)))
+        .collect()
+}
+
+/// Drive a server handshake over `sock` until it ends; the error that ended
+/// it, if any.
+fn drive_server(conn: &mut ServerConnection, sock: &mut TcpStream) -> Option<String> {
+    while conn.is_handshaking() {
+        if conn.wants_read() {
+            match conn.read_tls(sock) {
+                Ok(0) => return Some("connection closed during the handshake".to_string()),
+                Ok(_) => {
+                    if let Err(e) = conn.process_new_packets() {
+                        let _ = conn.write_tls(sock);
+                        return Some(tls_error(&e));
+                    }
+                }
+                Err(e) => return Some(format!("read: {e}")),
+            }
+        }
+        while conn.wants_write() {
+            if let Err(e) = conn.write_tls(sock) {
+                return Some(format!("write: {e}"));
+            }
+        }
+    }
+    None
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
 
@@ -396,8 +536,11 @@ fn main() {
     match args.get(1).map(String::as_str) {
         Some("--connect") if live => connect(&args[2], &args[3], &args[4], &args[5], &args[6], pq),
         Some("--serve") if live => serve(&args[2], &args[3], &args[4], &args[5], &args[6], pq),
+        Some("--serve-after-classical") if args.len() == 7 => {
+            serve_after_classical(&args[2], &args[3], &args[4], &args[5], &args[6])
+        }
         Some(_) => {
-            eprintln!("usage: fips-probe [--connect <host:port> <sni> <ca.pem> <client.pem> <client.key> [--pq-only] | --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem> [--pq-only]]");
+            eprintln!("usage: fips-probe [--connect <host:port> <sni> <ca.pem> <client.pem> <client.key> [--pq-only] | --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem> [--pq-only] | --serve-after-classical <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem>]");
             std::process::exit(2);
         }
         None => loopback_suite(),
@@ -668,6 +811,110 @@ fn serve(
     r.finish("fips-probe --serve")
 }
 
+/// Live mode, hop 5 after a classical answer: the next two dials of the
+/// booted router's outbound client. Dial 1 meets a server that accepts P-256
+/// alone and requires the router's connect_certificate; its handshake must
+/// end on P-256. Dial 2's ClientHello must lead with the hybrid key share
+/// dial 1 led with: the router did not carry the group of dial 1 into
+/// dial 2. Used against both router images.
+fn serve_after_classical(
+    port: &str,
+    chain_path: &str,
+    key_pem: &str,
+    ca: &str,
+    expect_client_pem: &str,
+) -> ! {
+    let certs = certs_from_pem(chain_path);
+    let key = PrivateKeyDer::from_pem_file(key_pem).expect("read key pem");
+    let expected = certs_from_pem(expect_client_pem);
+    let provider = Arc::new(p256_only_provider());
+    let verifier =
+        WebPkiClientVerifier::builder_with_provider(Arc::new(roots_from_pem(ca)), provider.clone())
+            .build()
+            .expect("client verifier");
+    let mut cfg = ServerConfig::builder_with_provider(provider)
+        .with_protocol_versions(&[&rustls::version::TLS13])
+        .unwrap()
+        .with_client_cert_verifier(verifier)
+        .with_single_cert(certs, key)
+        .expect("server certificate");
+    // No tickets: the only state dial 1 can leave in a client is the group.
+    cfg.send_tls13_tickets = 0;
+    assert!(cfg.fips(), "server config must be fips");
+
+    let listener = TcpListener::bind(format!("0.0.0.0:{port}")).expect("bind");
+    println!("serving two dials on :{port}: P-256 only, then reading the next ClientHello");
+    std::thread::spawn(|| {
+        std::thread::sleep(Duration::from_secs(60));
+        println!("FAIL  hint: the dialling router made no two dials within 60 s");
+        println!("fips-probe --serve-after-classical: 1 part(s) failed");
+        std::process::exit(1);
+    });
+    let mut r = Report::default();
+
+    let (mut sock, peer) = listener.accept().expect("accept");
+    let first = read_record(&mut sock);
+    let mut conn = ServerConnection::new(Arc::new(cfg)).unwrap();
+    let ended = match &first {
+        Ok(rec) => {
+            let mut rd: &[u8] = rec;
+            match conn.read_tls(&mut rd).map_err(|e| format!("read: {e}")) {
+                Ok(_) => match conn.process_new_packets() {
+                    Ok(_) => drive_server(&mut conn, &mut sock),
+                    Err(e) => Some(tls_error(&e)),
+                },
+                Err(e) => Some(e),
+            }
+        }
+        Err(e) => Some(e.clone()),
+    };
+    let offered1 = first
+        .as_deref()
+        .ok()
+        .and_then(|rec| key_share_groups(rec).ok())
+        .unwrap_or_default();
+    let n = negotiated(&conn);
+    let presented = conn
+        .peer_certificates()
+        .map(<[_]>::to_vec)
+        .unwrap_or_default();
+    r.check(
+        ended.is_none() && n.group == "secp256r1" && presented.first() == expected.first(),
+        "hint",
+        "dial 1: the router's handshake with a P-256-only server ends on P-256, with its connect_certificate",
+        &format!(
+            "{peer}; key shares {:?}; {}{}",
+            group_names(&offered1),
+            n.line(),
+            ended.map(|e| format!("; ended: {e}")).unwrap_or_default()
+        ),
+    );
+    drop(conn);
+    drop(sock);
+
+    let (mut sock, peer) = listener.accept().expect("accept");
+    match read_record(&mut sock).and_then(|rec| key_share_groups(&rec)) {
+        Ok(groups) => r.check(
+            offered1.first().is_some_and(|g| HYBRID_CODES.contains(g))
+                && groups.first() == offered1.first(),
+            "hint",
+            "dial 2: the router's next ClientHello leads with the same hybrid key share as dial 1",
+            &format!(
+                "{peer}; dial 1 key shares {:?}, dial 2 key shares {:?}",
+                group_names(&offered1),
+                group_names(&groups)
+            ),
+        ),
+        Err(e) => r.check(
+            false,
+            "hint",
+            "dial 2: read the router's next ClientHello",
+            &e,
+        ),
+    }
+    r.finish("fips-probe --serve-after-classical")
+}
+
 /// Answers every handshake with one certificate and records the groups the
 /// client offered (its supported_groups), which a negotiated group alone
 /// does not show.
@@ -781,5 +1028,41 @@ fn loopback_suite() {
         }
     }
 
-    println!("fips-probe: loopback {P256_MLKEM} fips=true router<->router; X25519MLKEM768 and P-256 clients still accepted; step 3 accepts {P256_MLKEM} alone");
+    // A dial answered with P-256 alone, then the next ClientHello. The
+    // router's outbound client offers SecP256r1MLKEM768 first, with its
+    // P-256 component beside it.
+    let fresh = next_key_shares(&client_config(router_provider(), roots.clone()));
+    println!(
+        "router client first ClientHello key shares: {:?}",
+        group_names(&fresh)
+    );
+    assert_eq!(fresh.first(), Some(&P256_MLKEM_CODE));
+    // Control, what --serve-after-classical detects: a client that keeps
+    // ONE ClientConfig (one session store) across dials remembers P-256 from
+    // a P-256-only server and leads its next ClientHello with it. rustls
+    // records this after the server's Finished, so an authenticated
+    // classical server is enough (RUSTSEC-2026-0349 is the case where it
+    // was recorded before authentication).
+    let shared = client_config(router_provider(), roots.clone());
+    let n = loopback(
+        server_config(p256_only_provider(), &cert, &key),
+        shared.clone(),
+    );
+    assert_eq!(n.group, "secp256r1", "a P-256-only server ends on P-256");
+    let reused = next_key_shares(&shared);
+    println!(
+        "same ClientConfig after a P-256-only server: key shares {:?}",
+        group_names(&reused)
+    );
+    assert_eq!(
+        reused,
+        [P256_CODE],
+        "control: a reused ClientConfig carries only the remembered P-256 share"
+    );
+    // What zenohd does: a new ClientConfig per dial carries
+    // SecP256r1MLKEM768 first again.
+    let redial = next_key_shares(&client_config(router_provider(), roots.clone()));
+    assert_eq!(redial.first(), Some(&P256_MLKEM_CODE));
+
+    println!("fips-probe: loopback {P256_MLKEM} fips=true router<->router; X25519MLKEM768 and P-256 clients still accepted; step 3 accepts {P256_MLKEM} alone; a new ClientConfig per dial leads with {P256_MLKEM} after a P-256 answer, a reused one does not");
 }

@@ -21,7 +21,13 @@
 #   - fips-probe --serve, dialled by the running zenohd's outbound client
 #     through its `connect` endpoint (hop 5, router to router): zenohd
 #     presents its connect_certificate, verified against the trust root, and
-#     offers SecP256r1MLKEM768 first, with no HelloRetryRequest.
+#     offers SecP256r1MLKEM768 first, with no HelloRetryRequest,
+#   - fips-probe --serve-after-classical, the router's next two dials: the
+#     first answered by a server that accepts P-256 alone (the handshake ends
+#     on P-256), the second's ClientHello must lead with the same
+#     SecP256r1MLKEM768 key share again. zenohd builds a new rustls
+#     ClientConfig per dial, so nothing from dial 1 carries into dial 2; this
+#     holds a later zenohd to that.
 # It then boots the image a second time with GOAT_ZENOH_KX_PQ_ONLY=true
 # (ADR 1305 decision 5 step 3) and fails unless the boot marker names
 # "SecP256r1MLKEM768 only", the listener makes the approved handshake on
@@ -50,7 +56,7 @@ WORK=$(mktemp -d)
 NAME=zenoh-pqc-fips-smoke-$$
 
 cleanup() {
-  docker rm -f "$NAME" "$NAME-serve" "$NAME-bad" >/dev/null 2>&1 || true
+  docker rm -f "$NAME" "$NAME-serve" "$NAME-hint" "$NAME-bad" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -166,6 +172,18 @@ boot() {
   SERVE_RC=$(docker wait "$NAME-serve")
   docker logs "$NAME-serve" 2>&1
   [ "$SERVE_RC" = 0 ] || FAILED=$((FAILED + 1))
+
+  # Hop 5 after a classical answer, steps 1 and 2 only (the step 3 router
+  # offers no P-256): the router keeps redialling its connect endpoint, and
+  # the next two dials meet a P-256-only server, then a ClientHello reader.
+  if [ -z "$PQ" ]; then
+    docker rm -f "$NAME-hint" >/dev/null 2>&1 || true
+    docker run -d --name "$NAME-hint" --network host -v "$WORK/certs:/certs:ro" \
+      "$PROBE_IMAGE" --serve-after-classical 7448 /certs/peer.pem /certs/peer.key /certs/ca.pem /certs/inward.pem
+    HINT_RC=$(docker wait "$NAME-hint")
+    docker logs "$NAME-hint" 2>&1
+    [ "$HINT_RC" = 0 ] || FAILED=$((FAILED + 1))
+  fi
 }
 
 boot ""
@@ -192,4 +210,4 @@ if [ "$FAILED" -ne 0 ]; then
   echo "smoke-fips: $FAILED part(s) failed"
   exit 1
 fi
-echo "smoke-fips: every part passed ($IMAGE: FIPS marker, plugin ABI, rest, mutual TLS in and out, SecP256r1MLKEM768 in and out, step 3 switch)"
+echo "smoke-fips: every part passed ($IMAGE: FIPS marker, plugin ABI, rest, mutual TLS in and out, SecP256r1MLKEM768 in and out, SecP256r1MLKEM768 again after a P-256 answer, step 3 switch)"
