@@ -1,10 +1,9 @@
 //! The pull converger, stage 1 (docs/design/goatbuilder-pull-converger-stages.md).
 //!
 //! Stage 1 is the contract the two halves of pull share, and goatbuilder's half
-//! over it. It builds on ADR 1109 D6 and D7 as proposed (ADR 1109 is Proposed;
-//! its acceptance is the maintainer's): a machine fetches its goatnet's IntentV1
-//! and its detached signature under the goatnet's offline CA, and there is no
-//! second signed index.
+//! over it. It builds on ADR 1109 D6 and D7 (Accepted): a machine fetches its
+//! goatnet's IntentV1 and its detached signature under the goatnet's offline
+//! CA, and there is no second signed index.
 //!
 //! - [`accept`]: the rule a machine applies to a fetched intent. The signature
 //!   is checked over the raw bytes before anything in the document is read; a

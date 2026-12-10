@@ -66,9 +66,9 @@ would be made from: `goatbuilder pins` renders `ops/consistency/intent/<goatnet>
 `diff` does and grades them as `verify` does. GB-026, its earlier refusal, is retired. Its read
 path is the same `read_record` a pull converger needs.
 
-**The decisions behind both are proposed, not accepted.** [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md)
+**The decisions behind both are accepted.** [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md)
 (convergence is pulled) and [ADR 1198](../adr/1198-goatbuilder-config-driven-deploy-release-cli.md)
-(goatbuilder, with "push/pull-agnostic by construction, adopted per class") are both **Proposed**
+(goatbuilder, with "push/pull-agnostic by construction, adopted per class") are both **Accepted**
 in `docs/adr/INDEX.md`.
 
 ## What the push converger assumes that pull changes
@@ -158,9 +158,8 @@ This adds gate rows: a pull converger built, conformance passed, measured on har
 
 The configuration field and its values are already in the schema and do not change. The verbs
 do not change. Gate row C3 (`status` on real hosts) is needed by both. The ADRs behind pull
-(1109) and behind goatbuilder's converger interface (1198) stay proposed until one of them is
-accepted; neither option needs a new ADR to proceed, and either one is recorded by changing the
-D row of the gate.
+(1109) and behind goatbuilder's converger interface (1198) are both accepted; neither option
+needs a new ADR to proceed, and either one is recorded by changing the D row of the gate.
 
 ## The question
 
