@@ -84,7 +84,9 @@ jobs:
         timeout-minutes: 5
         run: |
           set -o pipefail   # a failed command before `| tee` fails the step
-          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          # Retries=0: this step runs only under failover, where a retry of an item the
+          # offline cache refused never completes (docs/design/ci-apt-failover.md).
+          apt_opts=(-o Acquire::Retries=0 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
           sudo apt-get "${apt_opts[@]}" update 2>&1 | tee "$RUNNER_TEMP/apt.log"
           # --reinstall: a package the runner image already has is still fetched.
           sudo apt-get "${apt_opts[@]}" install -y --reinstall --no-install-recommends jq ripgrep 2>&1 | tee -a "$RUNNER_TEMP/apt.log"
@@ -99,7 +101,7 @@ jobs:
           read -r -a holes <<< "$APT_FAILOVER_ADD_HOSTS"
           # shellcheck disable=SC2016  # $o is the Dockerfile's shell variable
           printf '%s\n' 'FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852' \
-            'RUN o="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20" && apt-get $o update && apt-get $o install -y --no-install-recommends nftables iproute2' > "$RUNNER_TEMP/Dockerfile.noble"
+            'RUN o="-o Acquire::Retries=0 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20" && apt-get $o update && apt-get $o install -y --no-install-recommends nftables iproute2' > "$RUNNER_TEMP/Dockerfile.noble"
           docker build --no-cache --progress=plain "${holes[@]}" -f "$RUNNER_TEMP/Dockerfile.noble" -t apt-failover-selftest-noble "$RUNNER_TEMP" 2>&1 | tee "$RUNNER_TEMP/build.log"
           docker build --no-cache --progress=plain "${holes[@]}" -t apt-failover-selftest-host ops/federation-e2e/host 2>&1 | tee -a "$RUNNER_TEMP/build.log"
       - name: (d) every request a cache hit, and no apt error or warning

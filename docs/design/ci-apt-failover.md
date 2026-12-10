@@ -106,6 +106,7 @@ The image is named in two places. Swap the pushed digest into both:
 
 ## Limits of the design
 
+- Under failover, a package the cache lacks makes the step that installs it wait until that step's own `timeout-minutes`, instead of failing at once. apt-cacher-ng in offline mode refuses a miss with 503, which apt treats as transient and retries, and a retried refused item never completes. The action's successful update guarantees every index, not every .deb. `zz-ci-failover-targets` sets `Acquire::Retries "0"` for every apt call without its own `-o`, and overrides `apt-install-fallback.sh`'s `99ci-retries`. But a command-line `-o Acquire::Retries=3`, as most jobs pass, still wins. Those jobs keep it, because it is right while the mirror answers. The selftest, which runs only under failover, passes `Retries=0`.
 - The probe checks only the first mirror apt names, the runner's Azure mirror. If archive.ubuntu.com or security.ubuntu.com is down while Azure answers, the action does not fail over. That matters to windows-portability, which reads those two hosts directly.
 - The cache image must listen on all addresses, not only 127.0.0.1. Docker builds and containers reach it at the bridge gateway, and a service at its own hostname.
 - fresh-ubuntu's service image is pulled on every run, not only on failover.
@@ -176,5 +177,6 @@ Each job that pulls the image has `packages: read`. Where its workflow set only 
 
 ## Not built
 
+- A cache that answers a miss with 404 rather than 503 (a small front proxy, or an apt-cacher-ng change), so apt fails at once at any `Acquire::Retries`. This is for the fuller cache image after 0.5.2.
 - The cache refresh when the runner image's kernel changes.
 - An arm64 build of the cache image for `netbird-mgmt`'s arm64 runner. On that runner a failover pull of an amd64-only image fails, and only when the mirror is down.

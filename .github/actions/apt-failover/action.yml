@@ -143,7 +143,11 @@ runs:
           # And for every apt run of the job, not only this one: a bounded wait, and no HTTP
           # pipelining. With pipelining, apt's http method was seen waiting without end on a
           # connection the cache had closed after an error answer (CLOSE_WAIT).
+          # Retries 0: the offline cache's refusal is final (see update_through). This covers
+          # every apt call without its own -o (a command-line -o still wins), and overrides
+          # apt-install-fallback.sh's 99ci-retries, which sorts before this file.
           { echo 'Acquire::Languages "none";'
+            echo 'Acquire::Retries "0";'
             echo 'Acquire::http::Pipeline-Depth "0";'
             echo 'Acquire::http::Timeout "20";'
             echo 'Acquire::https::Timeout "20";'
