@@ -212,7 +212,7 @@ again, as ADR 1237 lets it. Each other site then joins and imports as in §2, wi
 | Creating a person with a given id and a passkey through the Kratos admin API (§9) | to be confirmed against the pinned Kratos release before the build |
 | The groups each machine class may hold, for the ceiling check of §5 | not recorded on main; until it is, the check is unrecorded, which fails a routine machine (§5) |
 | The root-of-trust check an eviction import runs first (ADR 1319 decision 8) | `goatbuilder rebuild-check`, built in part: [`phoenix-root-of-trust.md`](phoenix-root-of-trust.md) |
-| The data-only check on each restore an eviction import loads (ADR 1319 decision 9) | `goatbuilder restore-check --kind files`, built in part: [`phoenix-restore-check.md`](phoenix-restore-check.md) |
+| The data-only check on each restore an eviction import loads (ADR 1319 decision 9) | `goatbuilder restore-check --kind files|postgres`, built in part: [`phoenix-restore-check.md`](phoenix-restore-check.md) |
 
 ## 11. Order of work
 

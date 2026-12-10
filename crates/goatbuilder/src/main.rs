@@ -713,13 +713,16 @@ pub enum Cmd {
     /// executables and scripts, private keys and certificates, SSH keys and
     /// authorized_keys, container images and archives it cannot look inside,
     /// systemd units, cron entries, links and setuid files, naming each path
-    /// (GB-674). gzip is read through. Reads only
+    /// (GB-674). gzip is read through. With --kind postgres, a pg_dump archive
+    /// holding anything but tables and their rows, or rows of an identity
+    /// table, is refused. Reads only
     #[command(name = "restore-check")]
     RestoreCheck {
         /// The restored directory, staged before it is loaded, or one file.
         path: PathBuf,
-        /// What the restore is: files (an object or file store).
-        #[arg(long, value_parser = ["files"])]
+        /// What the restore is: files (an object or file store), or postgres
+        /// (a pg_dump custom or directory archive, listed with pg_restore).
+        #[arg(long, value_parser = ["files", "postgres"])]
         kind: String,
         /// Print one canonical goat-restore-check/v1 JSON object (RFC 8785)
         /// for the validation record.

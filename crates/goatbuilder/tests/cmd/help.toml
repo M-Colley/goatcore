@@ -65,7 +65,9 @@ Commands:
                  walks a restored directory, or one file, and refuses executables and scripts,
                  private keys and certificates, SSH keys and authorized_keys, container images and
                  archives it cannot look inside, systemd units, cron entries, links and setuid
-                 files, naming each path (GB-674). gzip is read through. Reads only
+                 files, naming each path (GB-674). gzip is read through. With --kind postgres, a
+                 pg_dump archive holding anything but tables and their rows, or rows of an identity
+                 table, is refused. Reads only
   extract        One site's people, machines and processes as a signed extract, the only thing a
                  rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one read-only
                  transaction per store, written as <site>-<UTC time>.extract.json

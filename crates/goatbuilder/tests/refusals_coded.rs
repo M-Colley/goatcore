@@ -107,6 +107,7 @@ const EXPECTED: &[(&str, &str)] = &[
     ("rebuild_check_eviction_refused", "GB-673"),
     ("restore_check_json", "GB-674"),
     ("restore_check_missing", "GB-242"),
+    ("restore_check_postgres_plain", "GB-674"),
     ("restore_check_refused", "GB-674"),
     ("progress_json_refusal", "GB-276"),
     ("progress_json_show_setup_key", "GB-434"),
