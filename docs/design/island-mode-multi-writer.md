@@ -338,6 +338,55 @@ disables its subscriptions from that site, a row the site writes after the sever
 from the hub, and the post-sever list names the row the site wrote just before it. The
 rejoin half (rebuild, re-seed from the hub, `restore_site`) is designed, not built.
 
+### 3.4 A replicated NetBird write reaches the receiving site's peers
+
+**Plain:** NetBird management sends its peers a new network map only after a change it made
+itself. After a heal, the hub's `netbird_push` directive (§3.3, built) makes each site push
+once. A change that reaches a site's database by Spock replication while the sites are
+connected still reaches that site's peers only at that management's next change of its own, or
+when each peer next reconnects. The design closes this gap: when Spock applies a NetBird change
+at a site, a trigger notifies that site's management, which then pushes every connected peer a
+map read from its own database. The push writes nothing, so it does not replicate and cannot
+start a push at another site. Designed, not built.
+
+**Detail.** NetBird `v0.68.3`, the version `netbird_mgmt_image` pins
+(`ops/ansible/roles/netbird-mgmt/defaults/main.yml`); the paths below are in its `management/` tree.
+
+- Management pushes only after a write it made itself, by calling `UpdateAccountPeers` or
+  `BufferUpdateAccountPeers` (`server/peer.go:1293-1299`). The write is one of three kinds:
+  - a change through its API, which also increments `accounts.network_serial` in the same
+    transaction (for example `UpdateAccountSettings`, `server/account.go:287`, increments the
+    serial at `:359` and pushes at `:406`);
+  - a peer's own login, sync or status change (`SyncPeer`, `server/peer.go:886`);
+  - the peer login and inactivity expiry schedulers, which expire peers and then push
+    (`server/account.go:545-612`).
+  Nothing in management reacts to a row that changes in its database without its own write.
+- A push builds each connected peer's map from the account as the database holds it:
+  `sendUpdateAccountPeers` (`internals/controllers/network_map/controller/controller.go:154`)
+  reads it through `GetAccountWithBackpressure` (`server/account_request_buffer.go:58`), which
+  batches reads that arrive within 100 ms and keeps no copy. The experimental map builder
+  (`NB_EXPERIMENT_NETWORK_MAP`, `NB_EXPERIMENT_NETWORK_MAP_ACCOUNTS`,
+  `internals/controllers/network_map/interface.go:15-16`) instead reads an in-memory copy of
+  the account, which a replicated change never reaches. goat sets neither variable, and this
+  design requires both to stay unset.
+- A peer that opens its `Sync` stream gets a full map read the same way
+  (`internals/shared/grpc/server.go:222-315`). The client reconnects with exponential backoff
+  when the stream drops (`client/internal/connect.go:175`). It takes any map whose serial is
+  equal to or above the one it holds (`client/internal/engine.go:1215`).
+
+| Part | Design (designed, not built) |
+|---|---|
+| Signal | Each NetBird table that `spock_mesh_netbird_mgmt_tables` lists for the `netbird_mgmt` repset (§2; `ops/ansible/roles/spock-mesh-peering/defaults/main.yml`; 20 today), and none of goat's own `goat_*` tables in that list, which carry no `account_id`, gets an `AFTER INSERT OR UPDATE OR DELETE` row trigger, enabled `ALWAYS`. It runs `pg_notify('goat_netbird_applied', …)` only when `session_replication_role` is `replica`, which is how Spock applies a change, so a site's own writes notify nothing. The payload is the row's `account_id`, or `id` on `accounts`; a row with neither sends an empty payload. Postgres delivers notifications at commit and sends identical notifications from one transaction once, so one applied transaction gives at most one notification per account. The X15 raise of `network_serial` (inventory rule X15, part c) runs under the replica role, so it notifies too, and the push that follows carries the raised serial. |
+| Push | Management, in the goat NetBird fork (`USAREUR-AF/netbird`, the fork of [ADR 1273](../adr/1273-a-peer-keeps-and-regains-the-mesh-when-management-is-unreachable.md)), holds a `LISTEN goat_netbird_applied` connection to its own database. On each notification it calls `BufferUpdateAccountPeers` for the named account, or for every account when the payload is empty. The buffer folds a burst, such as a heal applying a partition's backlog, into the push already running plus one more (`controller.go:284-314`; `NB_PEER_UPDATE_INTERVAL_MS`, 500 ms in `ops/compose/mgmt-host/docker-compose.yml`). Notifications sent while no `LISTEN` connection is open are lost, so each new connection, after a start or a dropped connection, pushes every account once. |
+| Rollout | `spock-mesh-peering` installs the trigger with the repset, and `netbird_mgmt_image` moves to a fork image that carries the listener. The listener does nothing until the trigger sends, and the trigger has no effect on an upstream image. |
+| Proof | The harness scenario `netbird-x15-enrol-both-sides-serial` (inventory §10) checks that every peer receives a network map after heal. A scenario that changes a group at one site while the sites are connected and checks that the other site's peers receive it is designed, not written. |
+
+The push is made by management itself, not through its HTTP API. An API call pushes only
+with a write of the change and of `network_serial`, and that write would replicate and make the
+other site push and write in turn. A management restart at heal is not used: it drops every
+peer's stream at once, so every peer reconnects at the same moment, and it covers only a heal,
+not a change that replicates while the sites are connected.
+
 ---
 
 ## 4. Failure is visible
