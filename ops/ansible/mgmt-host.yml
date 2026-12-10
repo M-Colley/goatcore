@@ -668,6 +668,8 @@
                    ['SELFSERVICE_UI_MEMORY_RESERVATION', 'mgmt_selfservice_ui_memory_reservation'],
                    ['ADMIT_AUDIT_MEMORY', 'mgmt_admit_audit_memory'],
                    ['ADMIT_AUDIT_MEMORY_RESERVATION', 'mgmt_admit_audit_memory_reservation'],
+                   ['ADMIT_AUDIT_SPIFFE_HELPER_MEMORY', 'mgmt_admit_audit_spiffe_helper_memory'],
+                   ['ADMIT_AUDIT_SPIFFE_HELPER_MEMORY_RESERVATION', 'mgmt_admit_audit_spiffe_helper_memory_reservation'],
                    ['DASHBOARD_ADMIN_MEMORY', 'mgmt_dashboard_admin_memory'],
                    ['OAUTH2_PROXY_DASHBOARD_ADMIN_MEMORY', 'mgmt_oauth2_proxy_dashboard_admin_memory'],
                    ['PROMETHEUS_MEMORY', 'mgmt_prometheus_memory'],

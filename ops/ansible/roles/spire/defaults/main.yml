@@ -265,6 +265,14 @@ spire_registration_entries:
     cn_dns_name: "goat-id-console"
     selector: "docker:label:com.docker.compose.service:goat-id-console-spiffe-helper"
     x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
+  # admit-audit's database identity: with admit_audit_db_tls (admit-audit
+  # role), postgres-a's `cert map=spiffe` line and the `spiffe` map in
+  # pg_ident.conf give this CN the admit_audit login. Inert until the role
+  # starts admit-audit-spiffe-helper.
+  - spiffe_id: "admit-audit"
+    cn_dns_name: "admit-audit"
+    selector: "docker:label:com.docker.compose.service:admit-audit-spiffe-helper"
+    x509_svid_ttl_seconds: "{{ spire_default_svid_ttl_seconds }}"
   # goat-zenoh-portal's database identity: with portal_db_tls
   # (goat-zenoh-portal-store), postgres-a's `cert map=spiffe` line and the
   # `spiffe` map in pg_ident.conf give this CN the portal's login. Inert until

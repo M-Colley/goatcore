@@ -270,7 +270,7 @@ CASES = [
     ('admit-audit pg_hba reload and env', 'roles/admit-audit/tasks/deploy.yml',
      ['Ensure pg_hba.conf admits admit_audit from the docker compose network',
       'Append admit-audit env vars to /opt/mgmt-host/.env'],
-     {'admit_audit_image': 'goat-admit-audit:test'}, []),
+     {'admit_audit_image': 'goat-admit-audit:test', 'admit_audit_db_tls': False}, []),
     ('streaming replicator role and base backup',
      'roles/postgres-streaming-replication/tasks/main.yml',
      ['Primary | ensure replicator role exists with provided password',

@@ -67,6 +67,8 @@
     - { key: SELFSERVICE_UI_MEMORY_RESERVATION, var: mgmt_selfservice_ui_memory_reservation }
     - { key: ADMIT_AUDIT_MEMORY, var: mgmt_admit_audit_memory }
     - { key: ADMIT_AUDIT_MEMORY_RESERVATION, var: mgmt_admit_audit_memory_reservation }
+    - { key: ADMIT_AUDIT_SPIFFE_HELPER_MEMORY, var: mgmt_admit_audit_spiffe_helper_memory }
+    - { key: ADMIT_AUDIT_SPIFFE_HELPER_MEMORY_RESERVATION, var: mgmt_admit_audit_spiffe_helper_memory_reservation }
     - { key: DASHBOARD_ADMIN_MEMORY, var: mgmt_dashboard_admin_memory }
     - { key: OAUTH2_PROXY_DASHBOARD_ADMIN_MEMORY, var: mgmt_oauth2_proxy_dashboard_admin_memory }
     - { key: PROMETHEUS_MEMORY, var: mgmt_prometheus_memory }

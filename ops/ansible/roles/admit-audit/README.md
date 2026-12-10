@@ -13,6 +13,9 @@ no changes to either base file.
 
 - A least-privilege PG role `admit_audit` with `SELECT` on `public.peers` only.
 - The admit-audit sidecar container (polls every 30s, rolling window 5m).
+- With `admit_audit_db_tls`, the `admit-audit-spiffe-helper` container, which
+  writes admit-audit's database client certificate (design row 5 of
+  `docs/design/validated-encryption-every-hop.md`).
 - The `admit-ioc.yml` Prometheus rules file.
 - An `admit-audit` scrape target appended to the observability overlay's
   Prometheus config.
@@ -46,6 +49,11 @@ Defaults (overridable):
 | `admit_audit_image` | none; set by the `admit-audit` row of `ops/pins/fleet-pins.yaml` (rendered into `group_vars/<member>/pins.yml`) or by the host group's group_vars, as `ghcr.io/<ghcr_org>/goat-admit-audit:sha-<rev>@sha256:<digest>` | the CI build, pinned by digest; the deploy refuses an empty value |
 | `pg_admit_audit_role` | `admit_audit` | PG role name |
 | `pg_admit_audit_db` | `netbird` | DB holding the `peers` table |
+| `admit_audit_db_tls` | `false` | true: admit-audit connects to postgres-a with `sslmode=verify-full` and its SPIFFE certificate (`ADMIT_AUDIT_DB_SSL` in `.env`), which `admit-audit-spiffe-helper` (profile `admit-audit-tls`) writes into `admit_audit_svid_dir`; false removes the helper, its config and the files. Must be a boolean |
+| `admit_audit_db_ssl_params` | verify-full with `/svid/admit-audit-cert.pem`, `/svid/admit-audit-key.pem`, `/svid/spire-bundle.pem` | the DSN's TLS parameters when `admit_audit_db_tls` is true |
+| `admit_audit_svid_dir` | `/opt/docker-data/admit-audit-svid` | where the helper writes the SVID; admit-audit mounts it read only as `/svid` |
+| `admit_audit_uid` | `65532` | the image's user, which owns `admit_audit_svid_dir` and runs the helper |
+| `admit_audit_spire_socket_dir` | `/run/spire/sockets` | the SPIRE agent's socket directory; the role refuses `admit_audit_db_tls` when `agent.sock` is not there |
 
 ## Idempotency
 

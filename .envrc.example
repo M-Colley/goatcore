@@ -544,6 +544,9 @@ export ZH_KEY=""  # SECRET
 export ACL_SITE=""
 
 # ops/compose/mgmt-host/docker-compose.admit-audit.yml
+export ADMIT_AUDIT_DB_SSL=""
+
+# ops/compose/mgmt-host/docker-compose.admit-audit.yml
 export ADMIT_AUDIT_IMAGE=""
 
 # ops/compose/mgmt-host/docker-compose.admit-audit.yml
@@ -551,6 +554,15 @@ export ADMIT_AUDIT_MEMORY=""
 
 # ops/compose/mgmt-host/docker-compose.admit-audit.yml
 export ADMIT_AUDIT_MEMORY_RESERVATION=""
+
+# ops/compose/mgmt-host/docker-compose.admit-audit.yml
+export ADMIT_AUDIT_SPIFFE_HELPER_IMAGE=""
+
+# ops/compose/mgmt-host/docker-compose.admit-audit.yml
+export ADMIT_AUDIT_SPIFFE_HELPER_MEMORY=""
+
+# ops/compose/mgmt-host/docker-compose.admit-audit.yml
+export ADMIT_AUDIT_SPIFFE_HELPER_MEMORY_RESERVATION=""
 
 # ops/federation-e2e/lib/engine.sh
 export ADMIT_READMIT=""
