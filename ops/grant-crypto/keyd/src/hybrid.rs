@@ -331,6 +331,7 @@ mod tests {
 
     struct Ca {
         cert: rcgen::Certificate,
+        params: CertificateParams,
         key: KeyPair,
     }
     fn ca() -> Ca {
@@ -338,7 +339,11 @@ mod tests {
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let cert = p.self_signed(&key).unwrap();
-        Ca { cert, key }
+        Ca {
+            cert,
+            params: p,
+            key,
+        }
     }
     /// An SVID valid for one hour from T0, and its signing key.
     fn svid(ca: &Ca, spiffe_id: &str) -> (String, SigningKey) {
@@ -351,7 +356,10 @@ mod tests {
         ];
         p.not_before = time::OffsetDateTime::from_unix_timestamp(T0 as i64).unwrap();
         p.not_after = time::OffsetDateTime::from_unix_timestamp((T0 + 3600) as i64).unwrap();
-        let pem = p.signed_by(&key, &ca.cert, &ca.key).unwrap().pem();
+        let pem = p
+            .signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+            .unwrap()
+            .pem();
         let sk = SigningKey::from_pkcs8_der(&key.serialize_der()).unwrap();
         (pem, sk)
     }
@@ -564,7 +572,11 @@ mod tests {
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let cert = p.self_signed(&key).unwrap();
-        Ca { cert, key }
+        Ca {
+            cert,
+            params: p,
+            key,
+        }
     }
     /// A portal-shaped leaf for `anchor` (CN = anchor, URI-SAN = PREFIX+anchor,
     /// clientAuth, P-256), valid over `[from, to]` (Unix seconds), and its key.
@@ -580,7 +592,10 @@ mod tests {
         p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
         p.not_before = time::OffsetDateTime::from_unix_timestamp(from as i64).unwrap();
         p.not_after = time::OffsetDateTime::from_unix_timestamp(to as i64).unwrap();
-        let pem = p.signed_by(&key, &ca.cert, &ca.key).unwrap().pem();
+        let pem = p
+            .signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+            .unwrap()
+            .pem();
         (
             pem,
             SigningKey::from_pkcs8_der(&key.serialize_der()).unwrap(),
@@ -803,7 +818,10 @@ mod tests {
         sp.not_before = time::OffsetDateTime::from_unix_timestamp((now - 600) as i64).unwrap();
         sp.not_after = time::OffsetDateTime::from_unix_timestamp((now + 3600) as i64).unwrap();
         let svid_pem = sp
-            .signed_by(&svid_key, &spire.cert, &spire.key)
+            .signed_by(
+                &svid_key,
+                &rcgen::Issuer::from_params(&spire.params, &spire.key),
+            )
             .unwrap()
             .pem();
         let svid_sk = SigningKey::from_pkcs8_der(&svid_key.serialize_der()).unwrap();

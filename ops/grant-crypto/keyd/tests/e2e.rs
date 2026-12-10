@@ -167,7 +167,10 @@ fn daemon_publishes_with_validated_svids() {
         ExtendedKeyUsagePurpose::ClientAuth,
         ExtendedKeyUsagePurpose::ServerAuth,
     ];
-    let leaf_pem = leaf_p.signed_by(&leaf_key, &ca, &ca_key).unwrap().pem();
+    let leaf_pem = leaf_p
+        .signed_by(&leaf_key, &rcgen::Issuer::from_params(&ca_p, &ca_key))
+        .unwrap()
+        .pem();
 
     let seed = hex::encode(&SecretKey::generate().to_bytes()[..8]);
     let dir = std::env::temp_dir().join(format!("keyd-e2e-svid-{seed}"));

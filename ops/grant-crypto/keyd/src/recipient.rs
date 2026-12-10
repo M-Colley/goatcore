@@ -241,8 +241,10 @@ mod tests {
         let key = provider.key("member-b").expect("resolve cert");
 
         // The key extracted from the cert's SPKI equals the cert's own public key.
-        let expected = PublicKey::from_public_key_der(ck.key_pair.public_key_der().as_slice())
-            .expect("rcgen key is P-256");
+        let expected = PublicKey::from_public_key_der(
+            rcgen::PublicKeyData::subject_public_key_info(&ck.signing_key).as_slice(),
+        )
+        .expect("rcgen key is P-256");
         assert_eq!(key, expected);
     }
 

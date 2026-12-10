@@ -139,6 +139,7 @@ mod tests {
 
     struct Ca {
         cert: rcgen::Certificate,
+        params: CertificateParams,
         key: KeyPair,
     }
     fn ca() -> Ca {
@@ -146,7 +147,11 @@ mod tests {
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let cert = p.self_signed(&key).unwrap();
-        Ca { cert, key }
+        Ca {
+            cert,
+            params: p,
+            key,
+        }
     }
     // An SVID for `ID` that expired in 2021, with its key as PKCS#8 PEM.
     fn expired_svid(ca: &Ca) -> (String, String) {
@@ -157,7 +162,10 @@ mod tests {
         p.extended_key_usages = vec![ExtendedKeyUsagePurpose::ClientAuth];
         p.not_before = OffsetDateTime::from_unix_timestamp(1_577_836_800).unwrap();
         p.not_after = OffsetDateTime::from_unix_timestamp(1_609_459_200).unwrap();
-        let cert = p.signed_by(&key, &ca.cert, &ca.key).unwrap().pem();
+        let cert = p
+            .signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+            .unwrap()
+            .pem();
         (cert, key.serialize_pem())
     }
     fn validator(ca: &Ca) -> SvidValidator {

@@ -389,6 +389,7 @@ mod tests {
 
     struct Ca {
         cert: rcgen::Certificate,
+        params: CertificateParams,
         key: KeyPair,
     }
     fn ca() -> Ca {
@@ -396,7 +397,11 @@ mod tests {
         let mut p = CertificateParams::new(vec![]).unwrap();
         p.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
         let cert = p.self_signed(&key).unwrap();
-        Ca { cert, key }
+        Ca {
+            cert,
+            params: p,
+            key,
+        }
     }
     // A leaf SVID with the given SPIFFE ID, signed by `ca`.
     fn svid(ca: &Ca, spiffe_id: &str) -> String {
@@ -407,7 +412,9 @@ mod tests {
             ExtendedKeyUsagePurpose::ClientAuth,
             ExtendedKeyUsagePurpose::ServerAuth,
         ];
-        p.signed_by(&key, &ca.cert, &ca.key).unwrap().pem()
+        p.signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+            .unwrap()
+            .pem()
     }
 
     fn validator(ca: &Ca) -> SvidValidator {
@@ -535,7 +542,10 @@ mod tests {
         ];
         p.not_before = OffsetDateTime::from_unix_timestamp(1_577_836_800).unwrap(); // 2020-01-01
         p.not_after = OffsetDateTime::from_unix_timestamp(1_609_459_200).unwrap(); // 2021-01-01
-        let leaf = p.signed_by(&key, &ca.cert, &ca.key).unwrap().pem();
+        let leaf = p
+            .signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+            .unwrap()
+            .pem();
         // Validate "now" (2026+), past the window → expired → refused.
         let now = UnixTime::since_unix_epoch(Duration::from_secs(1_800_000_000)); // 2027
         assert!(validator(&ca).validate_at(&leaf, ID, now).is_err());
@@ -554,7 +564,9 @@ mod tests {
             ];
             p.not_before = OffsetDateTime::from_unix_timestamp(1_577_836_800).unwrap();
             p.not_after = OffsetDateTime::from_unix_timestamp(1_609_459_200).unwrap();
-            p.signed_by(&key, &ca.cert, &ca.key).unwrap().pem()
+            p.signed_by(&key, &rcgen::Issuer::from_params(&ca.params, &ca.key))
+                .unwrap()
+                .pem()
         };
         let real = ca();
         let leaf = expired(&real);
@@ -652,7 +664,10 @@ mod tests {
             ExtendedKeyUsagePurpose::ServerAuth,
         ];
         let ks_svid = leaf_p
-            .signed_by(&ks_key, &root.cert, &root.key)
+            .signed_by(
+                &ks_key,
+                &rcgen::Issuer::from_params(&root.params, &root.key),
+            )
             .unwrap()
             .pem();
 
@@ -685,7 +700,9 @@ mod tests {
                 ExtendedKeyUsagePurpose::ClientAuth,
                 ExtendedKeyUsagePurpose::ServerAuth,
             ];
-            p.signed_by(&k, &rogue.cert, &rogue.key).unwrap().pem()
+            p.signed_by(&k, &rcgen::Issuer::from_params(&rogue.params, &rogue.key))
+                .unwrap()
+                .pem()
         };
         assert!(verify_bundle_signer(&bundle, &rogue_svid, &v, ks_id).is_err());
     }
@@ -709,7 +726,10 @@ mod tests {
             ExtendedKeyUsagePurpose::ServerAuth,
         ];
         let ks_svid = leaf_p
-            .signed_by(&ks_key, &root.cert, &root.key)
+            .signed_by(
+                &ks_key,
+                &rcgen::Issuer::from_params(&root.params, &root.key),
+            )
             .unwrap()
             .pem();
 

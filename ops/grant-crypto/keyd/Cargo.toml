@@ -80,7 +80,7 @@ zeroize = "1"
 # Building recipient key material for the transport proof + recipient tests.
 rand_core = { version = "0.6", features = ["getrandom"] }
 # Generating a real P-256 self-signed cert to exercise the cert-PEM parse path.
-rcgen = "0.13"
+rcgen = "0.14"
 # Unique temp-dir names in tests.
 hex = "0.4"
 # Explicit cert validity windows in the SVID-expiry test.
