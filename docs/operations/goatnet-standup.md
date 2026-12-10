@@ -106,10 +106,9 @@ the profile from the config (`dashboard_cert_delivery_mode: acme` means
 internet); pass `--profile` to override.
 
 The internet topologies additionally need a **relay tier** (Terraform +
-`goat-relay-colocated.yml`) and a **public DNS zone** stood up before phase 5 — see
-`zagros-prod-standup-runbook.md` §"Relay tier" for
-the worked instance; the sovereign case repoints its Terraform tree and
-Cloudflare token to its own accounts.
+`goat-relay-colocated.yml`) and a **public DNS zone** stood up before phase 5: the
+procedure is [Relay tier](#relay-tier) below. The sovereign case points its
+Terraform tree and Cloudflare token at its own accounts.
 
 ---
 
@@ -180,6 +179,42 @@ of the same goatnet. A file a generator writes (one
 whose header says `GENERATED`, such as `pins.yml`, `cross-env.generated.yml` and the `peering-values.yml` that `goatbuilder federate allocate` writes)
 is not copied: the scaffold names its generator to run once the site's inputs
 are filled.
+
+---
+
+## Relay tier
+
+An internet site's peers reach its management host through relays: small AWS
+machines with public addresses under the goatnet's public zone. Each relay runs a
+rathole server, whose TCP 443 carries the public enrolment endpoint back to the
+management host through a tunnel the host dials out; coturn for STUN on 3478; and
+goat-relay on 33073, with a publicly trusted certificate from Let's Encrypt (DNS-01
+through Cloudflare where the relay TLS posture says `le-dns01`, otherwise HTTP-01 on
+port 80) and a certbot hook that restarts goat-relay on every renewal. A founder builds its own relays. A joining site builds
+none: phase 5 connects it to its founder's relays and phase 7 wires it into their
+ingress. A LAN site skips this section.
+
+The relays exist before phase 5. Phase 5 connects the management host to them, and
+the credentials it connects with are written by `goat-relay-colocated.yml`, so on a new
+goatnet the relay tier is built between phase 4 and phase 5. Phase 7 runs
+`goat-relay-colocated.yml` again on the same hosts (a relay that holds its
+certificate keeps it) and proves the certificate's unattended renewal.
+
+| Step | Command or file | Done when |
+|---|---|---|
+| 1. Public zone and token | The goatnet's public zone (`zagros.example.org`) served by Cloudflare. A token for that zone with `Zone:Read` and `DNS:Edit` in `CLOUDFLARE_API_TOKEN_<SITE>`, under the secrets posture (Prep row 2) | the zone resolves publicly |
+| 2. The site's configuration | `group_vars/<site>_hosts/vars.yml` with the internet keys: [`internet-site.example.yml`](../../ops/ansible/group_vars/_examples/internet-site.example.yml) lists them, with the LAN keys to remove | `standup-config-preflight.py <site>_hosts` passes |
+| 3. Phases 1 to 4 | `goatbuilder standup <env> --site <site> --to 4`. Phase 3 generates `<SITE>_RELAY_SECRET`, which the relays share with NetBird management | the phase 3 values are listed after `direnv allow` |
+| 4. Terraform tree | `terraform-<site>/main.tf`: one `module "relay_<name>"` per relay from [`terraform/modules/goat-relay`](../../terraform/modules/goat-relay/main.tf) with `rathole_ingress_enabled = true` and `coturn_enabled = true`, `round_robin_dns_name = "netbird"` for the enrolment apex, an S3 bucket the SSM connection stages files through, and two outputs: `relays` (per relay: `instance_id`, `region`, `relay_url`, `ssh_key_secret_name`, `rathole_secret_name`) and `ansible_ssm_bucket`. `goatlite-render.py` writes this file for a goatlite with `lite.internet` ([goatlite.md §6](../design/goatlite.md#6-growing-out-of-lite)); it is the shape to copy. Then `terraform apply` | each relay's name `goat-relay-<name>.<zone>` resolves to its address |
+| 5. Relay TLS posture | A row `<site>) echo le-dns01 ;;` in [`relay-tls-posture.sh`](../../ops/ansible/inventory/relay-tls-posture.sh). Without it the next step stops (exit 71) | the row is in the file |
+| 6. Relay inventory | `ops/ansible/inventory/generate-relays.sh <site> terraform-<site>` reads the two outputs and writes `inventory/hosts-<site>.ini`: each relay reached over AWS SSM, its SSH key from Secrets Manager. The controller needs the `community.aws` collection and the AWS Session Manager plugin | the file lists one row per relay |
+| 7. The relays themselves | From `ops/ansible`: `../scripts/standup-relay-alias.sh <site>`, which writes `inventory/<site>-goat-relay-alias.ini` naming the relays `goat_relay_hosts`, then `../scripts/with-aws <profile> -- ansible-playbook -i inventory/hosts-<site>.ini -i inventory/<site>-goat-relay-alias.ini goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e "relay_secret=$<SITE>_RELAY_SECRET" -e "cloudflare_api_token=$CLOUDFLARE_API_TOKEN_<SITE>"`, with the AWS profile of the relays' account (`GOAT_AWS_PROFILE`). These are the commands phase 7 runs; `goatbuilder standup <env> --site <site> --from 7 --to 7 --dry-run` prints them. The play installs goat-relay, coturn and rathole, takes each relay's certificate (DNS-01 under `le-dns01`, otherwise HTTP-01) with the renewal hook, and writes each relay's rathole credentials to its Secrets Manager entry | the play ends `failed=0` |
+| 8. The rest of the run | `goatbuilder standup <env> --site <site> --from 5` | phase 5 shows one ESTABLISHED tunnel per relay; the run goes on as in [The run](#the-run) |
+
+Done means the acceptance rows `relay-fleet-answers-if-declared`,
+`relay-cert-system-trust`, `public-auth-fqdns-not-flagged`, `fresh-peer-enrolls`
+and `fresh-peer-mesh-reaches-mgmt` pass in phase 13. The relay-health box (below)
+is a separate, optional machine of the goatnet.
 
 ---
 
@@ -334,7 +369,7 @@ it fails.
 | 2 | A | host baseline + LUKS | Points apt at the site cache, installs the tang server, and sets up LUKS for the declared volumes, then brings the site's own nodes to the host baseline (docker and containerd data roots, sysctls, the clock presync unit): each host is encrypted before the baseline installs Docker, and LUKS runs again after the baseline to reopen what its reboot locked. On an obs-only run it does the same for the obs host, then its utility half (Forgejo). | `DockerRootDir` is the encrypted mount; on hardware `findmnt /opt/docker-data` shows the LUKS mapper |
 | 3 | T | generate per-instance secrets | Generates the site's per-instance secrets (about thirty values: database passwords, the NetBird encryption key, cipher passphrases) into the declared secrets store. At a joining site (goatnet_founder: false) the values every site shares are taken from the founder's with join-node's step (join-site-secrets.py), compared with them by digest, and only the site's own are minted. | the site's `<SITE>_` values are listed after `direnv allow` (or read from the declared store) |
 | 4 | T | mint leaf certs + name snapshot | Mints every leaf certificate the site's manifest names (a goatlite also mints its CA when it is missing), then, when the site sets name_snapshot_enabled, generates and signs the name-fallback snapshot. | `mint-site-certs.sh` reports every leaf present; no manifest-not-found |
-| 5 | A + T | mgmt-stack (+ relay-connect on an internet site) | Runs site-bootstrap up to the account seed: the host gates, the NTP baseline, Postgres, NetBird management, signal and Traefik, everything that does not need Ory (a joiner runs site-bootstrap-for). An internet site then connects to its relays (rathole client); a joiner owns none and connects to its founder's, from the founder's relay inventory. | the play ends `failed=0`; `docker ps` shows postgres-a, signal-a and traefik `Up` (management-a restarts until phase 6); internet: one ESTABLISHED tunnel per relay |
+| 5 | A + T | mgmt-stack (+ relay-connect on an internet site) | Runs site-bootstrap up to the account seed: the host gates, the NTP baseline, Postgres, NetBird management, signal and Traefik, everything that does not need Ory (a joiner runs site-bootstrap-for). An internet site then generates its relay inventory from terraform and connects to its relays, built before this phase ([Relay tier](#relay-tier)), with the rathole client; a joiner owns none and connects to its founder's, from the founder's relay inventory. | the play ends `failed=0`; `docker ps` shows postgres-a, signal-a and traefik `Up` (management-a restarts until phase 6); internet: one ESTABLISHED tunnel per relay |
 | 6 | A | identity stack (Ory), then the rest of site-bootstrap | Deploys Ory (Kratos and Hydra), then runs the rest of site-bootstrap: it waits for the NetBird schema, seeds the account and prints the single-use setup key. A joiner seeds its data from the founder, re-runs site-bootstrap with Spock on, and wires Spock replication in both directions with the founder. In island mode (inter_site_spock_topology: explicit), every other peer the joiner names in inter_site_spock_peers is wired the same way, before the joiner's own wiring checks each one. | `docker ps` shows kratos and hydra `Up`, `hydra:4444/health/ready` returns ok; the play ends `failed=0` and prints the setup key |
 | 7 | A + T | [internet] public TLS + relay tier | On an internet site: the public TLS certificate through ACME (DNS-01), the relay inventory generated from terraform, and the relay tier: goat-relay with the certbot deploy hook that reloads it on every renewal, coturn STUN and rathole, on the relay inventory's hosts, named goat_relay_hosts by inventory/<site>-goat-relay-alias.ini (written when the overlay keeps none). On a goatnet whose relays run the NetBird relay container, goat-relay replaces it on the same certificate. A joiner has no relay tier of its own: it takes its certificate on the token its group_vars declare and is wired into its founder's relay ingress. A LAN site skips this phase. | the issuer stops reading `TRAEFIK DEFAULT CERT`; the relay plays end `failed=0` |
 | 8 | A + T | [internet] mesh-enroll the hosts | On an internet site: enrols each host into the mesh with a single-use key and the declared enrolment URL, then records the mesh IPs (group_vars, the mesh inventory, the cert manifest) and re-mints the router certificate. A founder whose goatnet declares a relay-health box enrols that box too and records its mesh address. A LAN site skips this phase. | each host's `netbird status` shows `Management: Connected` and a mesh IP; `standup-<site>-mesh-ips.json` names it |

@@ -662,7 +662,8 @@ phases:
     NetBird management,
     signal and Traefik,
     everything that does not need Ory (a joiner runs site-bootstrap-for).
-    An internet site then connects to its relays (rathole client);
+    An internet site then generates its relay inventory from terraform and connects to its relays,
+    built before this phase ([Relay tier](#relay-tier)), with the rathole client;
     a joiner owns none and connects to its founder's, from the founder's relay inventory.
   why: Ory and the account seed need this stack up; the seed waits for Ory and runs in phase 6.
   changes: >-
