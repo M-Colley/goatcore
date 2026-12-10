@@ -129,8 +129,8 @@ EMPTY = {"pagerduty_integration_key": "", "slack_webhook_url": "", "smtp_smartho
 SET = dict(EMPTY, pagerduty_integration_key="pd-fixture-key", slack_webhook_url="https://hooks.example.test/x",
            smtp_smarthost="smtp.example.test:587", smtp_auth_username="u", smtp_auth_password="p",
            email_digest_recipients="ops@example.test")
-NTFY = dict(SET, ntfy_alertmanager_webhook_url="https://ntfy.example.test/goat-critical?template=alertmanager",
-            ntfy_alertmanager_webhook_url_warning="https://ntfy.example.test/goat-warning?template=alertmanager",
+NTFY = dict(SET, ntfy_alertmanager_webhook_url="https://ntfy.example.test/goat-critical?template=goat-alertmanager",
+            ntfy_alertmanager_webhook_url_warning="https://ntfy.example.test/goat-warning?template=goat-alertmanager",
             ntfy_alertmanager_user="alertmanager", ntfy_alertmanager_password="fixture")
 
 
@@ -150,6 +150,23 @@ def render(template, values, out_dir):
         raise AssertionError("render of %s failed:\n%s%s" % (template, r.stdout[-3000:], r.stderr[-2000:]))
     with open(dest) as fh:
         return fh.read()
+
+
+RENDER_TASKS = os.path.join(ANSIBLE, "roles/obs-host/tasks/alertmanager-render.yml")
+
+
+def run_template_check(urls, out_dir):
+    """The role's ntfy template refusal, read from its task file, run on the two URLs."""
+    with open(RENDER_TASKS) as fh:
+        task = next(t for t in yaml.safe_load(fh) if t["name"].startswith("Refuse an ntfy topic URL"))
+    play = os.path.join(out_dir, "check.yml")
+    with open(play, "w") as fh:
+        yaml.safe_dump([{"hosts": "localhost", "gather_facts": False, "tasks": [task]}], fh)
+    varfile = os.path.join(out_dir, "check.json")
+    with open(varfile, "w") as fh:
+        json.dump({"ntfy_alertmanager_webhook_url": urls[0], "ntfy_alertmanager_webhook_url_warning": urls[1]}, fh)
+    return subprocess.run(["ansible-playbook", "-i", "localhost,", "-c", "local", play, "-e", "@" + varfile],
+                          capture_output=True, text=True, env=dict(os.environ, ANSIBLE_NOCOLOR="1"))
 
 
 def receivers(doc):
@@ -175,6 +192,22 @@ class Rendered(unittest.TestCase):
                 noop = next(r for r in doc["receivers"] if r["name"] == "webhook-noop")
                 self.assertEqual(sorted(noop), ["name"],
                                  "%s: webhook-noop must carry no integrations" % t)
+
+    def test_an_ntfy_url_must_name_the_bounded_template(self):
+        # ntfy's built-in alertmanager template overflows its message limit and
+        # Alertmanager drops the 400: the render refuses it (X-ANSIBLE-006).
+        good = "https://ntfy.example.test/goat-critical?template=goat-alertmanager&priority=high"
+        for urls in ([good, ""], ["", ""], [good, good.replace("critical", "warning")]):
+            r = run_template_check(urls, self.d)
+            self.assertEqual(r.returncode, 0, "%s refused:\n%s" % (urls, r.stdout[-2000:]))
+        for bad in ("https://ntfy.example.test/goat-critical?template=alertmanager&priority=high",
+                    "https://ntfy.example.test/goat-critical?template=goat-alertmanager-old",
+                    "https://ntfy.example.test/goat-critical?xtemplate=goat-alertmanager",
+                    "https://ntfy.example.test/goat-critical"):
+            for urls in ([bad, ""], [good, bad]):
+                r = run_template_check(urls, self.d)
+                self.assertNotEqual(r.returncode, 0, "%s was accepted" % urls)
+                self.assertIn("X-ANSIBLE-006", r.stdout, urls)
 
     def test_empty_channels_render_no_outside_receiver(self):
         for t in TEMPLATES:
