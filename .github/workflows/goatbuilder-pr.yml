@@ -172,9 +172,11 @@ jobs:
   # documents' configuration examples, runs tests/doc_configs.rs alone:
   # ops/ci/goatbuilder-pr-scope.sh says which paths those are. Both required
   # checks still report: "check + clippy + test" runs that one test, and the
-  # macOS job is skipped by its `if`, which GitHub counts as passed. Any other
-  # change, and any scope that is not exactly `docs-only` (this job failing
-  # included), runs every gate.
+  # macOS job is skipped by its `if`, which GitHub counts as passed. A merge
+  # group is scoped the same way, by its entries' changes against the main it
+  # merges into, so a group of documents requests no macOS or arm64 runner.
+  # Any other change, and any scope that is not exactly `docs-only` (this job
+  # failing included), runs every gate.
   scope:
     if: needs.changes.outputs.run == 'true'
     needs: changes
@@ -193,17 +195,30 @@ jobs:
         working-directory: ${{ github.workspace }}
         env:
           EVENT: ${{ github.event_name }}
+          MERGE_GROUP_BASE: ${{ github.event.merge_group.base_sha }}
         run: |
           ops/ci/goatbuilder-pr-scope.sh --self-test
-          if [ "$EVENT" != pull_request ]; then
-            # Nightly or by hand on main: every gate of the jobs that run here.
+          full() {
             echo "scope=full" >> "$GITHUB_OUTPUT"
             echo "macos=run" >> "$GITHUB_OUTPUT"
             exit 0
-          fi
-          # A pull request's checkout is its merge commit: its first parent is the base.
-          s=$(git diff --name-status HEAD^1 HEAD | ops/ci/goatbuilder-pr-scope.sh)
-          m=$(git diff --name-status HEAD^1 HEAD | ops/ci/goatbuilder-pr-scope.sh --macos)
+          }
+          case "$EVENT" in
+            # A pull request's checkout is its merge commit: its first parent is the base.
+            pull_request) base=HEAD^1 ;;
+            # A merge group's entries together, against the main they merge into, so a
+            # group of documents requests no macOS or arm64 runner.
+            merge_group)
+              base="$MERGE_GROUP_BASE"
+              if [ -z "$base" ]; then echo "no merge group base: every gate"; full; fi
+              git cat-file -e "$base^{commit}" 2>/dev/null || git fetch -q --depth=1 origin "$base" \
+                || { echo "cannot fetch the merge group base $base: every gate"; full; } ;;
+            # Nightly or by hand on main: every gate of the jobs that run here.
+            *) full ;;
+          esac
+          d=$(git diff --name-status "$base" HEAD) || { echo "cannot diff against $base: every gate"; full; }
+          s=$(printf '%s\n' "$d" | ops/ci/goatbuilder-pr-scope.sh)
+          m=$(printf '%s\n' "$d" | ops/ci/goatbuilder-pr-scope.sh --macos)
           echo "scope=$s" >> "$GITHUB_OUTPUT"
           echo "macos=$m" >> "$GITHUB_OUTPUT"
 
