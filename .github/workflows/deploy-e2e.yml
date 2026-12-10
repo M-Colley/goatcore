@@ -78,10 +78,54 @@ jobs:
       - name: Every secret a deploy templates has a reference line (judged in goat-credentials' CI)
         run: python3 ops/ci/check-secrets-coverage.py
 
+  build:
+    # One build for this workflow: goatbuilder and goat, debug as before (a
+    # debug binary reads its message catalogs from the checkout path it was built
+    # in, which every job here checks out to), handed to the jobs as an artifact.
+    name: build (goatbuilder, goat)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install Rust toolchain (1.100.0)
+        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      # Restored everywhere, saved from main only (ci-discipline.md, "Actions cache").
+      - name: Restore cargo registry + build target
+        id: cargo-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: deploy-e2e-build-cargo-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock') }}
+      - name: Build goatbuilder and goat
+        working-directory: crates
+        run: cargo build -p goatbuilder -p goat-cli
+      - name: Save cargo registry + build target (main)
+        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            crates/target
+          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+      - name: Upload the binaries
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: deploy-e2e-bin
+          path: |
+            crates/target/debug/goatbuilder
+            crates/target/debug/goat
+          if-no-files-found: error
+          retention-days: 1
+
   # Two parts per distribution, side by side: the hermetic tier, and a release
   # component (its own clone, container and network; it needs no registry).
   hermetic:
     name: ${{ matrix.part }} (${{ matrix.host_distro }} hosts) — the real drivers on container hosts, proved from the ledger
+    needs: build
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -104,19 +148,6 @@ jobs:
         with:
           go-version-file: ops/enrollment/go.mod
           cache-dependency-path: ops/enrollment/go.sum
-      - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
-      # Restored everywhere, saved from main's nightly run only (docs/design/ci-discipline.md,
-      # "Actions cache"): a copy saved on a pull request is readable from that ref alone.
-      - name: Restore cargo registry + build target
-        id: cargo-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            crates/target
-          key: deploy-e2e-cargo-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock') }}
       - name: Install the controller's tools (apt, age, yq, ansible + collections)
         # Each input is bounded and retried, and names itself in an annotation when it
         # still fails, so an unanswering mirror, index or Galaxy reads as the input it is
@@ -137,18 +168,13 @@ jobs:
           dep "ansible collections" ops/ci/ansible-collections.sh install
       - name: Every prerequisite the hermetic tier needs is present (seconds, not a failed run)
         run: ops/e2e/prereqs.sh
-      - name: Build goatbuilder
-        working-directory: crates
-        run: cargo build -p goatbuilder
-      - name: Save cargo registry + build target (main, one leg)
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true' && matrix.part == 'hermetic' && matrix.host_distro == 'ubuntu'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: goatbuilder and goat, from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            crates/target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+          name: deploy-e2e-bin
+          path: crates/target/debug
+      - name: Make them executable (an artifact keeps no file mode)
+        run: chmod +x crates/target/debug/goatbuilder crates/target/debug/goat
       - name: The hermetic tier
         if: matrix.part == 'hermetic'
         run: ops/e2e/hermetic.sh --host-distro "${{ matrix.host_distro }}" --goatbuilder crates/target/debug/goatbuilder --record "$RUNNER_TEMP/e2e-report"
@@ -169,6 +195,7 @@ jobs:
     # runner, and every case asserts on the object the service stored. Shares the
     # run record and report with the hermetic tier above.
     name: goat suite — the real CLI against a local portal, console and router
+    needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -184,30 +211,13 @@ jobs:
           cache-dependency-path: |
             ops/goat-zenoh-portal/go.sum
             ops/goat-id-console/go.sum
-      - name: Install Rust toolchain (1.100.0)
-        uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
-      # Restored everywhere, saved from main's nightly run only, as in the hermetic job.
-      - name: Restore cargo registry + build target
-        id: cargo-cache
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      - name: goatbuilder and goat, from the build job
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            crates/target
-          key: deploy-e2e-goat-cargo-${{ runner.os }}-${{ hashFiles('crates/Cargo.lock') }}
-      - name: Build goat
-        working-directory: crates
-        run: cargo build -p goat-cli
-      - name: Save cargo registry + build target (main)
-        if: github.ref == 'refs/heads/main' && steps.cargo-cache.outputs.cache-hit != 'true'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry
-            ~/.cargo/git
-            crates/target
-          key: ${{ steps.cargo-cache.outputs.cache-primary-key }}
+          name: deploy-e2e-bin
+          path: crates/target/debug
+      - name: Make them executable (an artifact keeps no file mode)
+        run: chmod +x crates/target/debug/goatbuilder crates/target/debug/goat
       - name: The stack (portal, console, identity stand-in, Zenoh router)
         timeout-minutes: 12
         run: ops/e2e/suites/goat/stack.sh up "$RUNNER_TEMP/goat-stack"

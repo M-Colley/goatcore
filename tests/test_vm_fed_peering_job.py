@@ -3,8 +3,8 @@
 acceptance over two federation-boundary machines, ops/e2e/vm/fed-peering.sh, in CI.
 
 The router image live.sh runs is public, so the job holds no secret: it pulls the
-image anonymously by the digest live.sh pins, builds goat and goatbuilder on the
-runner, and runs fed-peering.sh with both."""
+image anonymously by the digest live.sh pins, takes goat and goatbuilder from the
+workflow's one build job, and runs fed-peering.sh with both."""
 import re
 import unittest
 from pathlib import Path
@@ -34,12 +34,17 @@ class FedPeeringJob(unittest.TestCase):
     def test_the_job_exists(self):
         self.assertTrue(job(), "vm-types.yml has no fed-peering job")
 
-    def test_it_runs_fed_peering_with_both_binaries_it_built(self):
+    def test_it_runs_fed_peering_with_both_binaries_the_build_job_built(self):
         j = job()
         text = runs(j)
-        # Release builds: a debug build reads its catalogs from the checkout, which
-        # the machines the binaries are shipped to do not have.
-        self.assertRegex(text, r"cargo build --release[^\n]*-p goat-cli[^\n]*-p goatbuilder")
+        # Release builds, once, in the build job: a debug build reads its catalogs
+        # from the checkout, which the machines the binaries are shipped to do not have.
+        build = workflow()[0]["jobs"]["build"]
+        self.assertRegex(runs(build), r"cargo build --release[^\n]*-p goat-cli[^\n]*-p goatbuilder")
+        self.assertIn("build", [j.get("needs")] if isinstance(j.get("needs"), str) else j.get("needs") or [])
+        self.assertNotIn("cargo build", text, "fed-peering builds again instead of taking the build job's binaries")
+        fetched = [s for s in j.get("steps", []) if str(s.get("uses", "")).startswith("actions/download-artifact@")]
+        self.assertEqual([s.get("with", {}).get("path") for s in fetched], ["crates/target/release"])
         m = re.search(r"ops/e2e/vm/fed-peering\.sh([^\n]*)", text)
         self.assertIsNotNone(m, "no step runs ops/e2e/vm/fed-peering.sh")
         self.assertIn("--goat crates/target/release/goat ", m.group(1))

@@ -66,7 +66,7 @@ GitHub keeps at most 10 GB of Actions cache per repository. Past that, it evicts
 | `actions-cache.yml` `budget`: `ops/ci/check-actions-cache-budget.py` fails when the repository's usage reaches 8 GB or `main` holds no `v0-rust-rust-` cache, and prints the listed entries by ref. A red nightly run is the warning. | built |
 | Go: `.github/actions/setup-go-main-cache`, used by every `setup-go` step that caches except those in the next row. It runs `actions/setup-go` with its own cache off, because `setup-go` has no restore-only mode, and keys the Go module and build caches on the OS, the architecture, the Go release and a hash of the files `cache-dependency-path` names. On `main` it restores and, when the key was missing, saves at the end of the job; on any other ref it restores only, falling back to the nearest cache `main` saved for the same Go release. A Go cache is saved only by a workflow that runs on `main`: 16 of the 28 do, on a push to `main` (most filtered by path, so they save when their paths change) or on a nightly schedule; `go-vuln.yml` runs on `main` every day and saves one cache per Go module it scans. 11 run on pull requests only and so get no cache under their own key: `admit-audit.yml`, `ansible-syntax-check.yml`, `enrollment.yml`, `goat-id-console-integration.yml`, `goat-pod-api.yml`, `goat-zenoh-portal-test.yml`, `id-console-web-e2e.yml`, `peer-name-grammar.yml`, `time-hygiene.yml`, `wg-cp0-accessor.yml` and `zero-saas-recipes.yml`. Their jobs restore the nearest cache `main` saved for the same Go release, which may hold other modules' dependencies, or build without one. `grant-crypto.yml` names `ops/grant-crypto/go.sum`, which does not exist, so it caches nothing. | built |
 | `snitch.yml` and `relay-probe.yml`: `actions/setup-go` with its own cache, which saves on a pull request when its key is missing. | not built |
-| `deploy-e2e` cargo caches: restored everywhere; the nightly run on `main` saves each, from one matrix leg in `hermetic`. `acl-assertions` cargo cache: restored everywhere; a push to `main` that changes the job's inputs saves it. `goatbuilder-pr.yml` `host` job's released-binary cache: restored only; `goatbuilder-cache.yml` fetches the binaries on `main` when their pin files change and saves them under the same key. | built |
+| `deploy-e2e` cargo cache, one, in its `build` job, and the `vm-types` build jobs' cargo caches: restored everywhere; a run on `main` saves each (the jobs that run scenarios take the build job's binaries and keep no cargo cache). `acl-assertions` cargo cache: restored everywhere; a push to `main` that changes the job's inputs saves it. `goatbuilder-pr.yml` `host` job's released-binary cache: restored only; `goatbuilder-cache.yml` fetches the binaries on `main` when their pin files change and saves them under the same key. | built |
 | `federation-e2e` and `vm-types` cargo caches, the `goat-cli-pr` `host` cargo cache, and the Code Quality scan's `codeql-dependencies`: saved on pull requests. | not built |
 
 **Measured** on 9 December 2026 (Actions cache API and job logs):
@@ -121,6 +121,19 @@ A check whose failure is turned into a pass says nothing, and reads as a clean r
 |---|---|---|
 | `trivy-advisory.yml` | `continue-on-error` on the job: a scan that errored or a report that could not be read showed green | Findings stay advisory (`ops/scripts/trivy-scan.py` exits 0 and reports them; an unpullable curated image is a warning). A scan or report error exits 1 and fails the job |
 | `enrollment.yml`, golangci-lint with the strict config | `continue-on-error` on the step: it printed 34 findings and failed on every run, shown green | On a pull request it reports only findings in the changed lines (`only-new-issues`) and fails on them, so the debt cannot grow; the 34 are paid down in their own changes |
+
+## One build job per end-to-end workflow
+
+An end-to-end workflow builds each binary it tests once, in a build job, and hands it to the jobs that run it as an artifact (`actions/upload-artifact`, `actions/download-artifact`, kept one day). A job that runs a scenario installs no Rust toolchain, restores no cargo cache and runs no `cargo build`. An artifact keeps no file mode, so each consumer marks the binaries executable. The build job's cargo cache is restored everywhere and saved from main only, as in "Actions cache" above. The build is release where a binary leaves the runner or the checkout (a debug goatbuilder reads its message catalogs from the checkout path it was built in), debug where every job that runs it checks out to that same path.
+
+| Workflow | Build job | Status |
+|---|---|---|
+| `federation-e2e.yml` | builds goat, goatbuilder and the host image once ([ci-results-follow-inputs.md](ci-results-follow-inputs.md), rule 2) | built |
+| `vm-types.yml` | `build` (amd64): goat and goatbuilder in release, for every amd64 VM type and fed-peering; `build-arm64`: goatbuilder in release on `ubuntu-24.04-arm`, for the arm64 types | built |
+| `deploy-e2e.yml` | `build`: goatbuilder and goat in debug, for the hermetic and release-file jobs and the goat suite | built |
+| `partition-harness.yml` | none: each job's `ops/postgres/spock/ci-image.sh ensure` pulls the published postgres-spock image while its inputs are unchanged and builds only when they changed | not a per-job build |
+
+The arm64 VM types run on GitHub's arm64 runner (`ubuntu-24.04-arm`), so the VM's architecture is the runner's: `ops/e2e/vm/vm.sh` runs it under KVM where the runner has a usable `/dev/kvm`, and emulated where it has none, as on that runner today (no `/dev/kvm`, `ops/e2e/vm/README.md`); each run record's `accel` says which.
 
 ## Rules for writing a workflow
 

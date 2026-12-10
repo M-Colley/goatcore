@@ -79,8 +79,10 @@ image's digest, the prepared image's own, every package and version, and how lon
 it took. `run.sh --prepared` boots it only when the published image is still the
 one it was made from and its digest is the recorded one. `result.json` says so
 (`prepared_image`, `disk_sha256`). The baseline still runs whole and finds nothing
-to upgrade, or only what was published since. An arm64 runner of GitHub's has no
-`/dev/kvm` (read on 24 Nov 2026), so arm64 is emulated everywhere. Measured on a 16-core machine with other work on it: making the image took 45 minutes for the upgrade; from it, the baseline takes 15 minutes, where from the published image it had not finished after an hour.
+to upgrade, or only what was published since. The vm-types workflow runs the arm64 types on
+GitHub's arm64 runner (`ubuntu-24.04-arm`). That runner has no `/dev/kvm` (read on
+24 Nov 2026), so arm64 is emulated there as everywhere; `vm.sh` would use KVM on an
+arm64 machine that has it (the record's `accel` says which). Measured on a 16-core machine with other work on it: making the image took 45 minutes for the upgrade; from it, the baseline takes 15 minutes, where from the published image it had not finished after an hour.
 
 ## A founder
 
