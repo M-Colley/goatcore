@@ -82,7 +82,6 @@ files = [
   "ops/ci/check-admin-stores-readers.py",
   "ops/ci/check-changelog-base-current.py",
   "ops/ci/check-drill-log-coded.py",
-  "ops/ci/check-golden-base-current.py",
   "ops/ci/check-hydra-client-writers.py",
   "ops/ci/check-kratos-admin-callers.py",
   "ops/ci/check-org-catalog.py",
@@ -99,7 +98,6 @@ files = [
 "ops/ci/check-admin-stores-readers.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_admin_stores_readers.py"
 "ops/ci/check-changelog-base-current.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_changelog_base_current.py"
 "ops/ci/check-drill-log-coded.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_drill_log_coded.py && python3 ops/ci/check-drill-log-coded.py --self-test"
-"ops/ci/check-golden-base-current.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_golden_base_current.py"
 "ops/ci/check-hydra-client-writers.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_hydra_client_writers.py"
 "ops/ci/check-kratos-admin-callers.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_kratos_admin_callers.py"
 "ops/ci/check-org-catalog.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_org_catalog.py"

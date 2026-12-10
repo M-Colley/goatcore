@@ -118,7 +118,7 @@ Three behaviors of a lite plan were decided by the preset rather than by a decla
 
 An exported `OWNER_EMAIL` wins over `deploy.owner`; with neither, phase 1 refuses `OWNER_EMAIL` (GB-060) and names both. Built: `tests/test_standup_owner_from_deploy.py` runs phase 1's input check on the plan of a grown configuration with `deploy.owner` and no `OWNER_EMAIL`.
 
-A configuration that declares none of the three plans exactly as before. `crates/goatbuilder/tests/full_plans_unchanged.rs` holds this for every fixture site without a `lite:` block. A pull request that changes the record (`crates/goatbuilder/tests/fixtures/full-plans.golden.json`) on a base older than the newest change on `main` to `crates/goatbuilder/src/standup.rs`, `ops/goatbuilder/fixtures/` or the record itself is refused by `ops/ci/check-golden-base-current.py` (docs-guards) until it is rebased and the record regenerated (built).
+A configuration that declares none of the three plans exactly as before. `crates/goatbuilder/tests/full_plans_unchanged.rs` holds this for every fixture site without a `lite:` block. A record cut on an older base than a later change to what it is made from fails that test in the merge queue, which builds each entry on top of `main` (built).
 
 **The command, as built.** `goatbuilder grow` reads `goatlite.yaml` at the checkout root (`crates/goatbuilder/src/grow.rs`). Before it changes anything it shows:
 - the full configuration's difference from that file, leaf by leaf;

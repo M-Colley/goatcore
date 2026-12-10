@@ -770,13 +770,6 @@
      "timeout": 1,
      "unviable": 0
     },
-    "ops/ci/check-golden-base-current.py": {
-     "caught": 40,
-     "missed": 20,
-     "score": 0.6667,
-     "timeout": 0,
-     "unviable": 0
-    },
     "ops/ci/check-hydra-client-invariants.py": {
      "caught": 32,
      "missed": 63,

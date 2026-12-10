@@ -34,7 +34,6 @@ on:
       - 'ops/compose/mgmt-host/monitoring/**'
       - 'crates/goatbuilder/CHANGELOG.md'
       - 'crates/goatbuilder/changelog.d/**'
-      - 'crates/goatbuilder/tests/fixtures/full-plans.golden.json'
       - 'ops/release/changelog.py'
       - '.github/workflows/_release-binary.yml'
       - '.github/workflows/*-release.yml'
@@ -113,14 +112,6 @@ jobs:
           pip install --quiet pyyaml
           python3 ops/ci/check-doc-signer-identity.py --self-test
           python3 ops/ci/check-doc-signer-identity.py
-
-      # A pull request that records the full standup plans on a base older than a change
-      # to what they are made from turns main red once merged (14 Nov); it is rebased and
-      # the record regenerated. HEAD is GitHub's merge: base first, the head second.
-      - name: a pull request that changes the full-plans record is on a base holding what it records
-        run: |
-          python3 ops/ci/test_check_golden_base_current.py
-          python3 ops/ci/check-golden-base-current.py --base HEAD^1 --head HEAD^2
 
       # The Unreleased section is one pointer line, never a render: a committed render made
       # every merge conflict with every other open pull request that adds an entry. The
