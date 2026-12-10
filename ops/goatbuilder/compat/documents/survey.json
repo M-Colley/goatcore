@@ -1,8 +1,8 @@
 {
   "schema": "goatbuilder.survey/v1",
-  "generated_at": "2026-12-09T08:15:31Z",
+  "generated_at": "2026-12-10T00:48:04Z",
   "budget_secs": 90,
-  "elapsed_secs": 0.001,
+  "elapsed_secs": 0.0,
   "order": [
     "dev",
     "prod"

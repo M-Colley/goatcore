@@ -36,6 +36,42 @@
    ]
   }
  },
+ "goatbuilder admit-site": {
+  "args": [
+   {
+    "name": "ENV",
+    "required": true
+   }
+  ],
+  "flags": {
+   "--ack": true,
+   "--dry-run": false,
+   "--expires": true,
+   "--reason": true,
+   "--site": true,
+   "--via": true
+  },
+  "values": {
+   "--color": [
+    "auto",
+    "always",
+    "never"
+   ],
+   "--output": [
+    "table",
+    "json",
+    "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
+   ],
+   "--via": [
+    "mesh",
+    "door"
+   ]
+  }
+ },
  "goatbuilder adopt": {
   "args": [],
   "flags": {

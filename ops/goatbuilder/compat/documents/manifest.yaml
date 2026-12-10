@@ -438,3 +438,4 @@ not_kept:
   labels: writes a label sheet, one HTML file per paper size, to --out from an inventory group; it prints no -o json document
   secrets: prints no -o json document
   lock: reads and writes the overlay's goatnet-locks branch, so its document depends on git refs this repository does not hold; there is no fixture for it yet
+  admit-site: reads the checkout's ops/goatbuilder/goatbuilder.yaml and the site's group_vars (goatnet_hub_site), which this repository declares for no deployment, and refuses --mock (GB-276); there is no fixture for it yet
