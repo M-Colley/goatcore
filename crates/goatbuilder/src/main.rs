@@ -11,6 +11,7 @@
 //! later verb lands in this binary and deletes the script it replaces, behind
 //! the parity gate (docs/design/goatbuilder-conformance.md).
 
+mod admin_stores;
 mod admit_site;
 mod ansible_yaml;
 #[cfg(test)]
@@ -28,7 +29,6 @@ mod converger;
 mod deprecation;
 mod docs;
 mod doctor;
-mod admin_stores;
 mod endstate;
 mod envrefs;
 mod explain_phase;
