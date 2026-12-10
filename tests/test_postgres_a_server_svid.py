@@ -30,6 +30,8 @@ Checked:
     off), an unknown value, and on or required without postgres_tls_name;
   - both .env writers carry GOAT_PG_TLS and the helper's memory keys; off
     after on also removes the OpenSSL configuration (ADR 1325) from /svid.
+  - site-bootstrap.yml's first play (localhost) refuses postgres_tls other
+    than unset, empty or off on any postgres-spock-only host, naming it.
 
 Run: python3 -m pytest tests/test_postgres_a_server_svid.py
 """
@@ -426,6 +428,88 @@ class EnvWriters(unittest.TestCase):
         play = (ANSIBLE / "mgmt-host.yml").read_text()
         self.assertLess(play.index("include_tasks: tasks/postgres-a-tls.yml"), play.index("- name: Bring up stack"))
         self.assertLess(play.index("import_tasks: tasks/postgres-tls-assert.yml"), play.index("- name: Render this play's .env keys"))
+
+
+
+class SpockOnlyHost(PlayCase):
+    """site-bootstrap.yml's postgres-spock-only profile carries no GOAT_PG_TLS
+    and starts no helper, so the first play, the pre-flight gate on localhost,
+    refuses postgres_tls on such a host before any play touches one."""
+
+    def refusal(self):
+        plays = yaml.safe_load((ANSIBLE / "site-bootstrap.yml").read_text())
+        self.assertIn("pre-flight environment gate", plays[0]["name"])
+        self.assertEqual(plays[0]["hosts"], "localhost")
+        [task] = [t for t in plays[0]["tasks"] if t["name"] == "postgres_tls is refused on a postgres-spock-only host"]
+        return task
+
+    def run_refusal(self, hosts, ok):
+        inv = self.tmp / "inventory.yml"
+        inv.write_text(yaml.safe_dump({"all": {"hosts": {"localhost": {"ansible_connection": "local"}},
+                                               "children": {"zagros_a_hosts": {"hosts": hosts}}}}))
+        return self.play({"site_id": "zagros-a"}, yaml.safe_dump([self.refusal()]), extra=("-i", str(inv)), ok=ok)
+
+    def spock_only(self, value):
+        v = {"mgmt_stack_profile": "postgres-spock-only"}
+        if value is not None:
+            v["postgres_tls"] = value
+        return v
+
+    def test_unset_empty_and_off_pass(self):
+        for value in (None, "", "off"):
+            self.run_refusal({"core-a": self.spock_only(value)}, ok=True)
+
+    def test_on_required_and_booleans_are_refused_naming_the_host(self):
+        for value in ("on", "required", True, False):
+            out = self.run_refusal({"core-a": {}, "core-b": self.spock_only(value)}, ok=False)
+            self.assertIn("not built", out)
+            self.assertIn("core-b, a postgres-spock-only host", out)
+
+    def test_a_host_of_another_profile_is_left_to_mgmt_host(self):
+        self.run_refusal({"core-a": {"mgmt_stack_profile": "full", "postgres_tls": "on"}}, ok=True)
+
+    def test_it_runs_before_any_play_on_the_hosts(self):
+        plays = yaml.safe_load((ANSIBLE / "site-bootstrap.yml").read_text())
+        self.assertEqual(plays[0]["hosts"], "localhost")
+        self.assertIsNotNone(self.refusal())
+
+
+class SpockOnlyHostItself(PlayCase):
+    """The refusal also runs on the host: in the postgres-spock-only play (a
+    run with --limit <host> matches no host in play 1) and in the
+    postgres-spock-image role, which recreates postgres-a from its .env."""
+
+    def bootstrap_task(self):
+        plays = yaml.safe_load((ANSIBLE / "site-bootstrap.yml").read_text())
+        [play] = [p for p in plays if "postgres-spock only" in p.get("name", "")]
+        [block] = [t for t in play["tasks"] if "block" in t]
+        [task] = [t for t in block["block"] if t.get("name") == "postgres_tls is refused on a postgres-spock-only host (this host)"]
+        self.assertEqual(block["block"].index(task), 0)
+        return task
+
+    def role_task(self):
+        tasks = yaml.safe_load((ANSIBLE / "roles/postgres-spock-image/tasks/main.yml").read_text())
+        self.assertEqual(tasks[0]["name"], "postgres-spock-image | postgres_tls is refused on a postgres-spock-only host")
+        return tasks[0]
+
+    def run_task(self, task, vars_, ok):
+        return self.play(vars_, yaml.safe_dump([task]), ok=ok)
+
+    def test_the_spock_only_play_refuses_first_on_the_host(self):
+        task = self.bootstrap_task()
+        for value in ("on", "required", True):
+            out = self.run_task(task, {"postgres_tls": value}, ok=False)
+            self.assertIn("not built", out)
+        for value in (None, "", "off"):
+            self.run_task(task, {} if value is None else {"postgres_tls": value}, ok=True)
+
+    def test_the_image_role_refuses_on_a_spock_only_host_only(self):
+        task = self.role_task()
+        out = self.run_task(task, {"mgmt_stack_profile": "postgres-spock-only", "postgres_tls": "on"}, ok=False)
+        self.assertIn("without TLS", out)
+        self.run_task(task, {"mgmt_stack_profile": "postgres-spock-only", "postgres_tls": "off"}, ok=True)
+        self.run_task(task, {"mgmt_stack_profile": "postgres-spock-only"}, ok=True)
+        self.run_task(task, {"mgmt_stack_profile": "full", "postgres_tls": "on"}, ok=True)
 
 
 if __name__ == "__main__":

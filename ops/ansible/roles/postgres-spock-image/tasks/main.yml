@@ -11,6 +11,23 @@
 # then the ledger row promoted. A failed pull or start restores the env file and
 # brings postgres-a back up on the image it ran before, then stops the run.
 
+# postgres-a's TLS (design row 5) is built only where mgmt-host.yml writes
+# GOAT_PG_TLS and starts the certificate helper; recreating postgres-a on a
+# postgres-spock-only host from its .env would bring it up without TLS.
+- name: postgres-spock-image | postgres_tls is refused on a postgres-spock-only host
+  ansible.builtin.assert:
+    that:
+      - (mgmt_stack_profile | default('')) != 'postgres-spock-only'
+        or _pg_tls is none or (_pg_tls is string and _pg_tls in ['', 'off'])
+    fail_msg: >-
+      postgres_tls is {{ _pg_tls | to_json }} on {{ inventory_hostname }}, a
+      postgres-spock-only host (mgmt_stack_profile). postgres-a's TLS is not built
+      for this host kind, and recreating postgres-a here would start it without TLS.
+      Unset postgres_tls for {{ inventory_hostname }}. Nothing was changed.
+    quiet: true
+  vars:
+    _pg_tls: "{{ postgres_tls | default(none) }}"
+
 - name: postgres-spock-image | the pin is a digest
   ansible.builtin.assert:
     that:
