@@ -153,6 +153,8 @@ tap_recorded() {
 # and the recording are judged by ops/e2e/bench/tap-feed.py, as a bench run is: inline,
 # every frame the far end received is recorded, the far end had an outage, and both hold
 # the feed's last seconds; listen, the far end lost none and the recording has the gap.
+# The cut may take the frames goatrope was given in the last 100 ms (--cut-window-ms):
+# 40 to 60 ms of them were measured unrecorded on arm64 Ubuntu 26.04 (#2809).
 tap_power_cycle() {
   local mode="$1" from="$2" to="$3" port="$4" d="$RECORD/power-cycle-$1" secs=180 feed cut i run ranges
   # An emulated machine boots in minutes, not seconds: the feed outlasts its boot.
@@ -184,7 +186,7 @@ tap_power_cycle() {
   cat "$d/recorded.txt"
   ranges="$(sed -n 's/^port [^ ]* seqs: //p' "$d/recorded.txt" | grep -v '^none$' | paste -sd, - || true)"
   python3 "$HERE/../bench/tap-feed.py" judge --mode "$mode" --sent "$d/sent.json" --received "$d/received.json" \
-    --recorded "${ranges:-none}" --min-outage 5 --tail 2
+    --recorded "${ranges:-none}" --min-outage 5 --tail 2 --cut-window-ms 100
 }
 
 # The tap stops: every goatrope recorder stopped and both ports down, so the machine

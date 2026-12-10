@@ -237,6 +237,7 @@ class Steady(unittest.TestCase):
         self.assertIn("/proc/sysrq-trigger", fn, "the cut is a reset with no sync, as a pulled plug")
         self.assertIn("tap-feed.py", fn)
         self.assertIn("judge --mode", fn)
+        self.assertIn("--cut-window-ms 100", fn, "the cut may take the frames of its last 100 ms (#2809)")
 
 
 if __name__ == "__main__":

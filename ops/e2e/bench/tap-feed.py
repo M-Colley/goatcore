@@ -26,12 +26,15 @@ several ports' values joined by commas: the union is used) and prints one line p
 a last line "PASS" (exit 0) or "FAIL" (exit 1); 2 when an input cannot be read.
 
   inline: the machine carries the link. Every datagram the far end received is in the
-  recording, but for the one in flight at the power cut: when exactly one is not, it is the far
-  end's last datagram before its outage, and its send time (the gap's after_sent_ns) falls in
-  the cut window, the one feed interval before the first datagram the far end lost was due
-  (sent's first_ns plus its sequence number over the rate, a quarter interval either side for
-  the sender's scheduling), the machine forwarded it and lost its record when the power went.
-  A received file without after_sent_ns allows none. The far end has a gap of at least --min-outage seconds (the machine was off);
+  recording, but for those in flight at the power cut: the machine forwarded them and lost
+  their record when the power went, before its recorder had them on disk. Unrecorded datagrams
+  are allowed only when all of these hold: they are one unbroken run that ends at the far end's
+  last datagram before its outage; that last one's send time (the gap's after_sent_ns) falls in
+  the one feed interval before the first datagram the far end lost was due (sent's first_ns
+  plus its sequence number over the rate); and the first of the run was due no more than
+  --cut-window-ms before that (default: one feed interval, so one datagram), a quarter interval
+  of slack on each bound for the sender's scheduling. A received file without after_sent_ns
+  allows none. The far end has a gap of at least --min-outage seconds (the machine was off);
   and both the far end and the recording hold datagrams from the feed's last --tail seconds
   (the link and the recording returned with no one touching them).
   listen: the link does not cross the machine. The far end received every datagram sent; the
@@ -217,17 +220,25 @@ def judge(a):
         return best
 
     def in_flight(missing):
-        """How many ms before the first lost datagram was due the one unrecorded datagram was sent,
-        when it is the one in flight at the power cut (the docstring's inline reading); else None."""
+        """When the unrecorded datagrams are the ones in flight at the power cut (the docstring's
+        inline reading): (ms before the first lost datagram was due that the last of them was
+        sent, ms before it that the first of them was due); else None."""
         best = longest(received)
-        if len(missing) != 1 or best is None or missing[0] != best[0] or best[2] / rate < a.min_outage:
+        if not missing or best is None or best[2] / rate < a.min_outage:
+            return None
+        if missing != list(range(missing[0], best[0] + 1)):
             return None
         sent_ns = next((g.get("after_sent_ns") for g in recv.get("gaps", []) if g.get("after") == best[0]), None)
         if not isinstance(sent_ns, int) or not isinstance(sent.get("first_ns"), int):
             return None
         interval = 1e9 / rate
-        before = sent["first_ns"] + (best[0] + 1) * interval - sent_ns
-        return before / 1e6 if -0.25 * interval <= before <= 1.25 * interval else None
+        due = sent["first_ns"] + (best[0] + 1) * interval
+        before = due - sent_ns
+        if not -0.25 * interval <= before <= 1.25 * interval:
+            return None
+        window = interval if a.cut_window_ms is None else a.cut_window_ms * 1e6
+        span = due - (sent["first_ns"] + missing[0] * interval)
+        return (before / 1e6, span / 1e6) if span <= window + 0.25 * interval else None
 
     def outage(seqs, label):
         """The longest run of missing sequence numbers inside [0, total), in seconds of feed."""
@@ -252,9 +263,12 @@ def judge(a):
         missing = sorted(received - recorded)
         cut = in_flight(missing)
         if cut is not None:
-            check(True, f"every datagram the far end received is recorded but {missing[0]}, the one in flight at"
-                        f" the power cut: the far end's last before its outage, sent {cut:.1f} ms before"
-                        f" {missing[0] + 1}, the first it lost, was due")
+            n, last = len(missing), missing[-1]
+            check(True, f"every datagram the far end received is recorded but {ranges_text(ranges(missing))},"
+                        f" the {'one' if n == 1 else n} in flight at the power cut: {last}, the far end's last"
+                        f" before its outage, sent {cut[0]:.1f} ms before {last + 1}, the first it lost, was due"
+                        + ("" if n == 1 else f"; {missing[0]}, the first of them, due {cut[1]:.1f} ms before it"
+                                             f" (window {a.cut_window_ms:g} ms)"))
         else:
             check(not missing, "every datagram the far end received is recorded"
                   + ("" if not missing else f": {len(missing)} not, {ranges_text(ranges(missing)[:5])}"))
@@ -293,6 +307,9 @@ def main():
     j.add_argument("--received", required=True)
     j.add_argument("--recorded", required=True)
     j.add_argument("--min-outage", type=float, default=5.0)
+    j.add_argument("--cut-window-ms", type=float,
+                   help="inline: how long before the first lost datagram was due the first unrecorded one may"
+                        " have been due (default: one feed interval)")
     j.add_argument("--tail", type=float, default=2.0, help="seconds before the feed's end the last datagram must reach")
     a = ap.parse_args()
     if a.cmd == "send" and (a.rate <= 0 or a.seconds <= 0):

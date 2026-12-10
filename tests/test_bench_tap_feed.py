@@ -132,10 +132,10 @@ class Judge(unittest.TestCase):
     # 399, so 400, the first it lost, was due at 40.0 s on the sender's clock.
     TIMED = dict(SENT, first_ns=0)
 
-    def cut(self, after_sent_ns, recorded, **more):
+    def cut(self, after_sent_ns, recorded, *args, **more):
         r = received((0, 399), (500, 999))
         r["gaps"] = [{"after": 399, "before": 500, "missing": 100, "seconds": 10.0, "after_sent_ns": after_sent_ns}]
-        return judge("inline", more.get("sent", self.TIMED), r, recorded)
+        return judge("inline", more.get("sent", self.TIMED), r, recorded, *args)
 
     def test_inline_allows_the_one_datagram_in_flight_at_the_power_cut(self):
         p = self.cut(399 * 10**8 + 3 * 10**5, "0-398,500-999")
@@ -158,6 +158,29 @@ class Judge(unittest.TestCase):
         p = self.cut(399 * 10**8, "0-397,500-999")
         self.assertEqual(p.returncode, 1, p.stdout)
         self.assertIn("2 not, 398-399", p.stdout)
+
+    # A cut window: the recorder holds the last frames it was given until its sync ends, so a
+    # power cut can take a run of them. 300 ms at 10/s covers 397-399.
+    def test_inline_allows_a_run_in_flight_within_the_cut_window(self):
+        p = self.cut(399 * 10**8, "0-396,500-999", "--cut-window-ms", "300")
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertIn("recorded but 397-399, the 3 in flight at the power cut", p.stdout)
+        self.assertIn("397, the first of them, due 300.0 ms before it (window 300 ms)", p.stdout)
+
+    def test_inline_allows_no_run_reaching_back_past_the_cut_window(self):
+        p = self.cut(399 * 10**8, "0-395,500-999", "--cut-window-ms", "300")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("4 not, 396-399", p.stdout)
+
+    def test_inline_allows_no_run_that_ends_before_the_last_before_the_outage(self):
+        p = self.cut(399 * 10**8, "0-396,399,500-999", "--cut-window-ms", "300")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("2 not, 397-398", p.stdout)
+
+    def test_inline_allows_no_broken_run(self):
+        p = self.cut(399 * 10**8, "0-396,398,500-999", "--cut-window-ms", "300")
+        self.assertEqual(p.returncode, 1, p.stdout)
+        self.assertIn("2 not, 397,399", p.stdout)
 
     def test_inline_allows_none_without_the_send_times(self):
         r = received((0, 399), (500, 999))
