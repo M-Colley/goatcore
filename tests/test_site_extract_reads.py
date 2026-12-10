@@ -60,15 +60,22 @@ INSERT INTO operator_key_secrets VALUES ('k', '{MARK}-operator-key');
     "netbird": f"""
 CREATE TABLE peers (id text PRIMARY KEY, account_id text, key text, name text, user_id text, created_at timestamptz,
   last_login timestamptz, peer_status_last_seen timestamptz, setup_key text);
-CREATE TABLE groups (id text PRIMARY KEY, name text);
+CREATE TABLE groups (id text PRIMARY KEY, name text, issued text);
 CREATE TABLE group_peers (group_id text, peer_id text);
-INSERT INTO groups VALUES ('g-all', 'All'), ('g-b', 'zagros-b-users');
+INSERT INTO groups VALUES ('g-all', 'All', 'api'), ('g-b', 'zagros-b-users', 'api'), ('g-jwt', 'idp-team', 'jwt');
+CREATE TABLE policies (id text PRIMARY KEY, name text, enabled boolean);
+INSERT INTO policies VALUES ('pol-1', 'Default', true);
+CREATE TABLE policy_rules (id text PRIMARY KEY, policy_id text);
+CREATE TABLE routes (id text PRIMARY KEY, net_id text, description text, network text, domains text);
+INSERT INTO routes VALUES ('r-1', 'lan', 'by hand', '"192.0.2.0/24"', '[]');
+CREATE TABLE accounts (id text PRIMARY KEY, dns_settings_disabled_management_groups text);
+INSERT INTO accounts VALUES ('acct', '[]');
 CREATE TABLE users (id text PRIMARY KEY, role text, is_service_user boolean, service_user_name text);
-CREATE TABLE setup_keys (id text, key text);
+CREATE TABLE setup_keys (id text, key text, name text, revoked boolean, auto_groups text);
 CREATE TABLE personal_access_tokens (id text, hashed_token text);
 INSERT INTO users VALUES ('11111111-1111-1111-1111-111111111111', 'admin', false, NULL), ('svc-1', 'admin', true, 'deploy'),
   ('22222222-2222-2222-2222-222222222222', 'user', false, NULL);
-INSERT INTO setup_keys VALUES ('s', '{MARK}-setup-key');
+INSERT INTO setup_keys VALUES ('s', '{MARK}-setup-key', 'peer-bo', false, '["g-b"]');
 INSERT INTO personal_access_tokens VALUES ('t', '{MARK}-pat');
 """,
     "portal_registry": f"""
@@ -140,6 +147,7 @@ class SiteExtractReads(unittest.TestCase):
             "netbird": psql("netbird", (SQL / "netbird.sql").read_text(), ids=json.dumps([p["id"] for p in people]), site=site),
             "portal": psql("portal_registry", (SQL / "portal.sql").read_text(), schema="public", site=site, hub=hub),
             "hydra": psql("hydra", (SQL / "hydra.sql").read_text(), suffix=suffix, exclude=json.dumps(list(exclude))),
+            "netbird_config": psql("netbird", (SQL / "netbird-config.sql").read_text()),
         }
         return out, {k: json.loads(v) for k, v in out.items()}
 
@@ -167,6 +175,23 @@ class SiteExtractReads(unittest.TestCase):
         self.assertEqual(r["portal"][0]["leaf"], {"serial": "0a", "generation": 2, "not_after": 1798761600})
         self.assertEqual([c["id"] for c in r["hydra"]], ["portal-zagros-b"])
 
+    def test_the_settings_are_read_by_name_and_a_missing_table_is_empty(self):
+        _, r = self.read()
+        c = r["netbird_config"]
+        self.assertEqual([g["name"] for g in c["groups"]], ["All", "zagros-b-users", "idp-team"])
+        self.assertEqual(c["groups"][2]["issued"], "jwt")
+        self.assertEqual(c["policies"], [{"id": "pol-1", "name": "Default", "enabled": True}])
+        self.assertEqual([(x["id"], x["name"]) for x in c["routes"]], [("r-1", "lan")])
+        # A setup key by name and groups only (ADR 1319 decision 5); its key never.
+        self.assertEqual(c["setup_keys"], [{"id": "s", "name": "peer-bo", "revoked": False, "auto_groups": '["g-b"]'}])
+        self.assertEqual(c["dns_settings"], [{"id": "acct", "disabled_management_groups": "[]"}])
+        for k in ("posture_checks", "networks", "network_routers", "network_resources", "name_server_groups", "zones", "records"):
+            self.assertEqual(c[k], [], f"{k}: no such table here")
+        # Each table the read could not find is named, so goatbuilder can
+        # refuse a missing core table and list the others as unread.
+        self.assertEqual(c["absent"], ["name_server_groups", "network_resources", "network_routers", "networks",
+                                       "posture_checks", "records", "zones"])
+
     def test_a_longer_site_id_that_ends_in_this_one_keeps_its_clients(self):
         _, r = self.read(exclude=())
         self.assertEqual([c["id"] for c in r["hydra"]], ["portal-field-zagros-b", "portal-zagros-b"], "the ending alone matches both")
@@ -188,13 +213,20 @@ class SiteExtractReads(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             ev = {"site_extract_group": "localhost", "site_extract_site": "zagros_b", "site_extract_hub": "zagros",
                   "site_extract_suffix": "-zagros-b", "site_extract_exclude": ["-field-zagros-b"],
-                  "site_extract_dest": d, "spock_mesh_postgres_container": NAME,
+                  "site_extract_dest": d, "site_extract_acl_site": "zagros", "spock_mesh_postgres_container": NAME,
                   "ansible_connection": "local", "ansible_become": False, "ansible_python_interpreter": shutil.which("python3")}
             r = subprocess.run(["ansible-playbook", "-i", "localhost,", "site-extract.yml", "-e", json.dumps(ev)],
                                cwd=ROOT / "ops/ansible", capture_output=True, text=True)
             self.assertEqual(r.returncode, 0, r.stdout[-3000:] + r.stderr[-2000:])
             got = {f.stem: json.loads(f.read_text()) for f in Path(d).glob("*.json")}
-            self.assertEqual(sorted(got), ["console", "hydra", "kratos", "netbird", "portal"])
+            self.assertEqual(sorted(got), ["console", "declared", "hydra", "kratos", "netbird", "netbird_config", "portal"])
+            # The declared side of the drift report: the taxonomy entry of the ACL
+            # site and of the exercise it hosts, and the matrix's rule names.
+            self.assertEqual((got["declared"]["acl_site"], got["declared"]["in_taxonomy"]), ("zagros", True))
+            self.assertIn("ZAGROS-INFRA", got["declared"]["groups"])
+            self.assertIn("EX-DEMO-INFRA", got["declared"]["groups"])
+            self.assertIn("all → infra (web/dns/fabric tcp)", got["declared"]["policies"])
+            self.assertEqual([g["name"] for g in got["netbird_config"]["groups"]], ["All", "zagros-b-users", "idp-team"])
             self.assertEqual([c["id"] for c in got["hydra"]], ["portal-zagros-b"])
             self.assertEqual(got["console"], [{"email": "bo@example.org", "sponsor": "ana"}])
             self.assertEqual(got["netbird"]["roles"][0]["role"], "admin")
@@ -210,7 +242,8 @@ class SiteExtractReads(unittest.TestCase):
             self.skipTest("ansible-playbook is required")
         with tempfile.TemporaryDirectory() as d:
             ev = {"site_extract_group": "localhost", "site_extract_site": "zagros_b", "site_extract_hub": "zagros",
-                  "site_extract_suffix": "-zagros-b", "site_extract_dest": d, "spock_mesh_postgres_container": NAME,
+                  "site_extract_suffix": "-zagros-b", "site_extract_dest": d, "site_extract_acl_site": "zagros",
+                  "spock_mesh_postgres_container": NAME,
                   "portal_db_name": "no_such_db", "id_admin_console_onboard_db_name": "no_such_db",
                   "ansible_connection": "local", "ansible_become": False, "ansible_python_interpreter": shutil.which("python3")}
             r = subprocess.run(["ansible-playbook", "-i", "localhost,", "site-extract.yml", "-e", json.dumps(ev)],
@@ -226,7 +259,8 @@ class SiteExtractReads(unittest.TestCase):
             self.skipTest("ansible-playbook is required")
         with tempfile.TemporaryDirectory() as d:
             ev = {"site_extract_group": "localhost", "site_extract_site": "zagros_b", "site_extract_hub": "zagros",
-                  "site_extract_suffix": "-zagros-b", "site_extract_dest": d, "spock_mesh_postgres_container": NAME,
+                  "site_extract_suffix": "-zagros-b", "site_extract_dest": d, "site_extract_acl_site": "zagros",
+                  "spock_mesh_postgres_container": NAME,
                   "router_role": "B", "ansible_connection": "local", "ansible_become": False,
                   "ansible_python_interpreter": shutil.which("python3")}
             r = subprocess.run(["ansible-playbook", "-i", "localhost,", "site-extract.yml", "-e", json.dumps(ev)],

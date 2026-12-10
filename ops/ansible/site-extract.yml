@@ -20,6 +20,13 @@
 #   site_extract_exclude  the endings "-<site_id>" of the goatnet's other sites
 #                         whose ids end in site_extract_suffix (a list)
 #   site_extract_dest     an absolute directory on the controller
+#   site_extract_acl_site the NetBird ACL site the taxonomy and matrix are keyed
+#                         by (the founder's site), for the drift report
+#
+# The drift report (ADR 1319 decision 5, design §4.1) needs two more files:
+# netbird_config.json, NetBird's replicated settings (names, groups and ids
+# only), and declared.json, what netbird_acl_taxonomy.yml, netbird_acl_matrix.yml
+# and the sites' group_vars declare. goatbuilder compares them.
 - name: "site-extract: read a site's people, machines and processes (ADR 1237 D1)"
   hosts: "{{ site_extract_group | default('__no_extract_group__') }}"
   gather_facts: false
@@ -33,6 +40,9 @@
     _se_portal_schema: "{{ (portal_db_schema | default('portal_registry')) if _se_shared else 'public' }}"
     _se_console_db: "{{ _se_admin_db if _se_shared else (id_admin_console_onboard_db_name | default('id_console_onboard')) }}"
     _se_console_schema: "{{ (id_admin_console_onboard_db_schema | default('id_console_onboard')) if _se_shared else 'public' }}"
+    # tasks/netbird-exercise-expand.yml reads the two site maps.
+    netbird_site_url_map: "{{ goatnet_netbird_site_url_map | default({}) }}"
+    netbird_site_env_var_map: "{{ goatnet_netbird_site_env_var_map | default({}) }}"
     _se_psql:
       - docker
       - exec
@@ -55,7 +65,8 @@
           - site_extract_hub | default('') | length > 0
           - site_extract_suffix | default('') is match('^-')
           - site_extract_dest | default('') is match('^/')
-        fail_msg: "GB-652: site-extract.yml is run by goatbuilder extract, which sets site_extract_site, _hub, _suffix and _dest"
+          - site_extract_acl_site | default('') | length > 0
+        fail_msg: "GB-652: site-extract.yml is run by goatbuilder extract, which sets site_extract_site, _hub, _suffix, _dest and _acl_site"
 
     - name: "site-extract | one host of the group is the one the stores are read at (router_role A)"
       run_once: true
@@ -120,6 +131,52 @@
       register: se_hydra
       changed_when: false
 
+    - name: "site-extract | NetBird's settings, for the drift report (netbird)"
+      when: _se_primary
+      ansible.builtin.command:
+        argv: "{{ _se_psql + ['-d', 'netbird', '-f', '-'] }}"
+        stdin: "{{ lookup('ansible.builtin.file', 'files/site-extract/netbird-config.sql') }}"
+      register: se_netbird_config
+      changed_when: false
+
+    # The declared side of the drift report (ADR 1319 decision 5): the same
+    # taxonomy and matrix files, and the same exercise expansion, that
+    # netbird-acl-bootstrap.yml and netbird-acl-cutover.yml apply.
+    - name: "site-extract | the declared NetBird taxonomy and rule matrix"
+      when: _se_primary
+      ansible.builtin.include_vars:
+        file: "{{ item }}"
+      loop:
+        - "{{ taxonomy_path | default(playbook_dir ~ '/netbird_acl_taxonomy.yml') }}"
+        - "{{ matrix_path | default(playbook_dir ~ '/netbird_acl_matrix.yml') }}"
+
+    - name: "site-extract | exercise group-sets as site entries"
+      when: _se_primary
+      ansible.builtin.include_tasks: tasks/netbird-exercise-expand.yml
+
+    - name: "site-extract | what the configuration declares"
+      when: _se_primary
+      ansible.builtin.set_fact:
+        se_declared: >-
+          {%- set acl = site_extract_acl_site -%}
+          {%- set ex = netbird_exercises | default({}) -%}
+          {%- set keys = [acl] + (ex | dict2items | selectattr('value.host_site', 'defined') | selectattr('value.host_site', 'equalto', acl) | map(attribute='key') | list) -%}
+          {%- set ns = namespace(groups=[], policies=[], dns=[]) -%}
+          {%- for k in keys if k in netbird_acl_taxonomy -%}
+          {%- set ns.groups = ns.groups + (netbird_acl_taxonomy[k].groups | map(attribute='suffix') | map('regex_replace', '^', netbird_acl_taxonomy[k].site_prefix ~ '-') | list) -%}
+          {%- endfor -%}
+          {%- for k in keys if k in netbird_acl_matrix -%}
+          {%- for r in netbird_acl_matrix[k].rules | default([]) -%}
+          {%- set ns.policies = ns.policies + [((netbird_acl_taxonomy[k].site_prefix ~ ' · ' ~ r.name) if k in ex else r.name)] -%}
+          {%- endfor -%}
+          {%- endfor -%}
+          {%- for h in groups['all'] if hostvars[h].site_id is defined -%}
+          {%- set ns.dns = ns.dns + [hostvars[h].site_id ~ '-mesh-dns', hostvars[h].mesh_dns_nameserver_group | default(hostvars[h].site_id ~ '-mesh-dns')] -%}
+          {%- endfor -%}
+          {{ {'acl_site': acl, 'in_taxonomy': acl in netbird_acl_taxonomy,
+              'groups': ns.groups | unique | sort, 'policies': ns.policies | unique | sort,
+              'name_server_groups': ns.dns | unique | sort} }}
+
     - name: "site-extract | the rows, on the controller"
       when: _se_primary
       delegate_to: localhost
@@ -139,3 +196,5 @@
           netbird: "{{ se_netbird.stdout | trim }}"
           portal: "{{ (se_portal.stdout | trim) if (se_portal.stdout is defined) else 'null' }}"
           hydra: "{{ se_hydra.stdout | trim }}"
+          netbird_config: "{{ se_netbird_config.stdout | trim }}"
+          declared: "{{ se_declared | to_json }}"

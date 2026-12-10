@@ -28,6 +28,7 @@ use anyhow::Result;
 use serde_json::{json, Map, Value};
 
 use crate::config;
+use crate::drift;
 use crate::standup::{sh_quote, sh_word};
 use crate::{Check, Report, EXIT_REFUSED};
 
@@ -384,6 +385,12 @@ pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
         })
         .collect();
 
+    // The NetBird ACL taxonomy and matrix are keyed by the founder's site: a
+    // joiner's join_founder_site, else the site itself (standup's acl_site).
+    let acl_site = crate::joinnode::group_value(repo, &site_group, "join_founder_site")
+        .and_then(|v| v.as_str().map(|t| t.trim().to_string()))
+        .filter(|v| !v.is_empty() && !v.contains("{{"))
+        .unwrap_or_else(|| o.site.to_string());
     let r = repo.display().to_string();
     let aws = crate::settings::aws_profile(repo);
     let inv = crate::joinnode::inventories_of(o.via);
@@ -394,6 +401,7 @@ pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
         "site_extract_suffix": format!("-{}", o.site),
         "site_extract_exclude": longer_site_endings(repo, &sites, o.site),
         "site_extract_dest": "{dest}",
+        "site_extract_acl_site": acl_site,
     });
     let cmd = format!(
         "cd '{r}/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws {} -- ../scripts/ansible-preflight.sh {inv} site-extract.yml --limit {} -e {}",
@@ -422,6 +430,10 @@ pub struct Rows {
     pub netbird: Value,
     pub portal: Value,
     pub hydra: Value,
+    /// NetBird's replicated settings (`netbird-config.sql`), for the drift report.
+    pub netbird_config: Value,
+    /// What the configuration declares (`declared.json`), for the drift report.
+    pub declared: Value,
 }
 
 impl Rows {
@@ -443,6 +455,8 @@ impl Rows {
             netbird: f("netbird")?,
             portal: f("portal")?,
             hydra: f("hydra")?,
+            netbird_config: f("netbird_config")?,
+            declared: f("declared")?,
         })
     }
 }
@@ -492,7 +506,7 @@ const NO_CREATED_SITE: &str = "no record on main says which site created it (des
 /// §3). Fails closed (GB-651): any live peer with no provenance row is named
 /// with the fix, never left out; in a goatnet of one site every peer is the
 /// hub's and any other site is refused.
-fn mesh_peers(h: &Head, nb: &Value) -> Result<Vec<Value>> {
+fn mesh_peers(h: &Head, nb: &Value, declared: &drift::Declared) -> Result<Vec<Value>> {
     let rows = s(nb, "peers");
     let peers = arr(&rows);
     match nb.get("mesh").and_then(Value::as_str) {
@@ -530,7 +544,7 @@ fn mesh_peers(h: &Head, nb: &Value) -> Result<Vec<Value>> {
                 "fields": {
                     "kind": "mesh_peer",
                     "name": s(p, "name"),
-                    "groups": s(p, "groups"),
+                    "groups": drift::declared_groups(declared, &s(p, "groups")),
                     "owner_site": h.site,
                     "sponsor": sponsor,
                     "created_at": s(p, "created_at"),
@@ -546,7 +560,8 @@ fn mesh_peers(h: &Head, nb: &Value) -> Result<Vec<Value>> {
 
 /// The extract document from the rows. Refuses (GB-651) as `mesh_peers` says.
 pub fn document(h: &Head, rows: &Rows) -> Result<Value> {
-    let peers = mesh_peers(h, &rows.netbird)?;
+    let declared = declared_of(rows)?;
+    let peers = mesh_peers(h, &rows.netbird, &declared)?;
     let roles: Map<String, Value> = arr(&s(&rows.netbird, "roles"))
         .iter()
         .filter_map(|r| Some((r.get("id")?.as_str()?.to_string(), s(r, "role"))))
@@ -654,6 +669,46 @@ pub fn document(h: &Head, rows: &Rows) -> Result<Value> {
         doc[k] = v;
     }
     Ok(doc)
+}
+
+fn declared_of(rows: &Rows) -> Result<drift::Declared> {
+    drift::Declared::from_value(&rows.declared).ok_or_else(|| coded("GB-652", "site-extract.yml's declared.json has no acl_site, in_taxonomy, groups, policies or name_server_groups: the play and this goatbuilder differ".into()))
+}
+
+/// The drift report (design §4.1) for the extract `extract` whose bytes hash
+/// to `extract_sha256`. `declared_at` is the commit of the tree goatbuilder ran
+/// from.
+pub fn drift_document(
+    h: &Head,
+    rows: &Rows,
+    extract: &str,
+    extract_sha256: &str,
+    declared_at: Value,
+) -> Result<Value> {
+    let declared = declared_of(rows)?;
+    let unread = drift::unread_tables(&rows.netbird_config).map_err(|e| coded("GB-652", e))?;
+    let lines = drift::lines(
+        &declared,
+        &rows.netbird_config,
+        arr(&s(&rows.netbird, "peers")),
+    );
+    Ok(json!({
+        "schema": drift::SCHEMA,
+        "goatnet": h.goatnet,
+        "site": h.site,
+        "source": h.source,
+        "read_at": h.read_at,
+        "taken_at": h.taken_at,
+        "signer": h.signer,
+        "extract": extract,
+        "extract_sha256": extract_sha256,
+        "declared_at": declared_at,
+        "acl_site": declared.acl_site,
+        "drift_count": lines.len(),
+        "unread_tables": unread,
+        "policy_rules_compared": false,
+        "lines": lines,
+    }))
 }
 
 /// The JSON Canonicalization Scheme (RFC 8785) bytes of a document holding
@@ -819,40 +874,82 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
         return Ok(Report::new("extract", checks, EXIT_REFUSED));
     }
     let rows = Rows::read(&dir.0)?;
+    drift::unread_tables(&rows.netbird_config).map_err(|e| coded("GB-652", e))?;
     let now = chrono::Utc::now();
     let taken_at = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let doc = document(
-        &Head {
-            goatnet: o.env,
-            site: o.site,
-            source,
-            read_at: &p.read_at,
-            taken_at: &taken_at,
-            signer: o.signer.trim(),
-            hub: &p.hub,
-            is_hub: p.node == p.hub,
-            node: &p.node,
-            mode: &p.mode,
-        },
-        &rows,
-    )?;
+    let head = Head {
+        goatnet: o.env,
+        site: o.site,
+        source,
+        read_at: &p.read_at,
+        taken_at: &taken_at,
+        signer: o.signer.trim(),
+        hub: &p.hub,
+        is_hub: p.node == p.hub,
+        node: &p.node,
+        mode: &p.mode,
+    };
+    let doc = document(&head, &rows)?;
     let bytes = canonical(&doc)?;
     let out_dir = o
         .out
         .map(Path::to_path_buf)
         .unwrap_or_else(|| PathBuf::from("."));
-    let file = out_dir.join(format!(
-        "{}-{}.extract.json",
-        o.site,
-        now.format("%Y%m%dT%H%M%SZ")
-    ));
+    let stamp = now.format("%Y%m%dT%H%M%SZ").to_string();
+    let file = out_dir.join(format!("{}-{stamp}.extract.json", o.site));
+    let drift_file = out_dir.join(format!("{}-{stamp}.drift.json", o.site));
+    let remove_all = || {
+        for f in [&file, &drift_file] {
+            let _ = std::fs::remove_file(f);
+            let _ = std::fs::remove_file(format!("{}.sig", f.display()));
+        }
+    };
     std::fs::write(&file, bytes.as_bytes())
         .map_err(|e| coded("GB-652", format!("could not write {}: {e}", file.display())))?;
     let sig = match sign(&file, o.key, o.signer.trim(), &p.allowed_signers) {
         Ok(s) => s,
         Err(e) => {
-            let _ = std::fs::remove_file(&file);
-            let _ = std::fs::remove_file(format!("{}.sig", file.display()));
+            remove_all();
+            return Err(e);
+        }
+    };
+    // The drift report names the extract by file name and digest, so the two
+    // signed files cannot be paired otherwise (design §4.1).
+    let sha = {
+        use sha2::{Digest, Sha256};
+        Sha256::digest(bytes.as_bytes())
+            .iter()
+            .map(|b| format!("{b:02x}"))
+            .collect::<String>()
+    };
+    let name = file
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let declared_at = crate::runs::tree_commit(repo)
+        .map(Value::String)
+        .unwrap_or_else(|| unrecorded("the tree goatbuilder ran from is not a git checkout"));
+    let drift_doc = drift_document(&head, &rows, &name, &sha, declared_at)
+        .and_then(|d| Ok((canonical(&d)?, d)))
+        .and_then(|(b, d)| {
+            std::fs::write(&drift_file, b.as_bytes()).map_err(|e| {
+                coded(
+                    "GB-652",
+                    format!("could not write {}: {e}", drift_file.display()),
+                )
+            })?;
+            Ok(d)
+        })
+        .and_then(|d| {
+            Ok((
+                sign(&drift_file, o.key, o.signer.trim(), &p.allowed_signers)?,
+                d,
+            ))
+        });
+    let (drift_sig, drift_doc) = match drift_doc {
+        Ok(v) => v,
+        Err(e) => {
+            remove_all();
             return Err(e);
         }
     };
@@ -869,6 +966,17 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             sig.display(),
             o.signer.trim(),
             p.signer_key.split_whitespace().next().unwrap_or("")
+        ),
+    ));
+    checks.push(row(
+        "drift",
+        true,
+        format!(
+            "{} and {}: {} setting(s) the configuration does not declare (acl site {}). Nothing applies them; each returns only through a reviewed change to the configuration (ADR 1319 decision 5)",
+            drift_file.display(),
+            drift_sig.display(),
+            drift_doc["drift_count"],
+            drift_doc["acl_site"].as_str().unwrap_or("")
         ),
     ));
     Ok(Report::new("extract", checks, EXIT_REFUSED))
@@ -1226,6 +1334,8 @@ mod tests {
             netbird: json!({"mesh": "spock", "provenance": true, "nodes": ["zagros", "zagros_b"], "liveness": "peers", "unplaced": [], "peers": [{"id": "pb1", "name": "bo-laptop", "user_id": "b2", "key": "wgkey=", "created_at": "2026-03-01T00:00:00Z", "last_login": "2026-03-02T00:00:00Z", "last_seen": "2026-03-03T00:00:00Z", "groups": ["zagros-b-users"]}], "roles": [{"id": "a1", "role": "admin"}], "service_users": [{"id": "s1", "service_user_name": "deploy"}]}),
             portal: json!([{"slot_id": "f00", "node_class": "SENSOR", "enrolled_by": "", "assigned_at": 1767225600, "workloads": "", "leaf": {"serial": "0a", "generation": 2, "not_after": 1798761600}}]),
             hydra: json!([{"id": "portal-zagros-b", "scope": "openid", "redirect_uris": "[\"https://portal.example.org/cb\"]"}]),
+            netbird_config: json!({"groups": [{"id": "g-all", "name": "All", "issued": "api"}, {"id": "g-b", "name": "zagros-b-users", "issued": "api"}, {"id": "g-x", "name": "by-hand", "issued": "api"}], "policies": [{"id": "pol-1", "name": "Default", "enabled": true}, {"id": "pol-2", "name": "all → infra", "enabled": true}], "routes": [{"id": "r-1", "name": "lan", "network": "\"192.0.2.0/24\"", "domains": "[]"}], "setup_keys": [{"id": "k-1", "name": "peer-bo", "revoked": false, "auto_groups": "[\"g-x\"]"}, {"id": "k-2", "name": "old", "revoked": true, "auto_groups": "[\"g-x\"]"}], "dns_settings": [{"id": "acct", "disabled_management_groups": "[]"}], "absent": ["zones", "records"]}),
+            declared: json!({"acl_site": "zagros", "in_taxonomy": true, "groups": ["zagros-b-users"], "policies": ["all → infra"], "name_server_groups": ["zagros-b-mesh-dns"]}),
         }
     }
 
@@ -1414,6 +1524,116 @@ mod tests {
     /// row, names a column or table the extract never reads, or reads
     /// identity_credentials.config outside the webauthn rows.
     #[test]
+    fn a_peers_undeclared_group_is_a_drift_line_and_not_carried() {
+        let mut r = rows();
+        r.netbird["peers"][0]["groups"] = json!(["zagros-b-users", "by-hand"]);
+        let d = document(&head(), &r).unwrap();
+        let p = d["machines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|m| m["fields"]["kind"] == "mesh_peer")
+            .unwrap();
+        assert_eq!(p["fields"]["groups"], json!(["zagros-b-users"]));
+        let dr = drift_document(&head(), &r, "x.extract.json", "00", json!("c0ffee")).unwrap();
+        let ms: Vec<_> = dr["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter(|l| l["kind"] == "group_membership")
+            .collect();
+        assert_eq!(ms.len(), 1);
+        assert_eq!(
+            (ms[0]["id"].as_str(), ms[0]["name"].as_str()),
+            (Some("pb1"), Some("by-hand"))
+        );
+    }
+
+    #[test]
+    fn the_drift_report_lists_each_undeclared_setting_and_names_its_extract() {
+        let dr = drift_document(
+            &head(),
+            &rows(),
+            "zagros-b-1.extract.json",
+            "ab12",
+            json!("c0ffee"),
+        )
+        .unwrap();
+        let got: Vec<(String, String)> = dr["lines"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|l| {
+                (
+                    l["kind"].as_str().unwrap().to_string(),
+                    l["id"].as_str().unwrap().to_string(),
+                )
+            })
+            .collect();
+        // All is NetBird's own; the declared group and policy are no lines; the
+        // revoked setup key is none; an empty DNS setting is none.
+        assert_eq!(
+            got,
+            [
+                ("group", "g-x"),
+                ("policy", "pol-1"),
+                ("route", "r-1"),
+                ("setup_key", "k-1")
+            ]
+            .map(|(a, b)| (a.to_string(), b.to_string()))
+        );
+        assert_eq!(dr["drift_count"], 4);
+        assert_eq!(dr["schema"], "goat-site-drift/v1");
+        assert_eq!(
+            (
+                dr["extract"].as_str(),
+                dr["extract_sha256"].as_str(),
+                dr["declared_at"].as_str(),
+                dr["acl_site"].as_str()
+            ),
+            (
+                Some("zagros-b-1.extract.json"),
+                Some("ab12"),
+                Some("c0ffee"),
+                Some("zagros")
+            )
+        );
+        assert!(dr["lines"][3]["detail"]
+            .as_str()
+            .unwrap()
+            .contains("by-hand"));
+        canonical(&dr).unwrap();
+    }
+
+    #[test]
+    fn an_absent_core_table_is_refused_and_an_absent_optional_one_is_listed_unread() {
+        let dr = drift_document(&head(), &rows(), "x.extract.json", "00", json!("c0ffee")).unwrap();
+        assert_eq!(dr["unread_tables"], json!(["zones", "records"]));
+        assert_eq!(dr["policy_rules_compared"], false);
+        for absent in [json!(["policies"]), json!(["policy_rules", "zones"])] {
+            let mut r = rows();
+            r.netbird_config["absent"] = absent;
+            assert_eq!(
+                code(drift_document(&head(), &r, "x", "00", json!("c"))),
+                "GB-652"
+            );
+        }
+        let mut r = rows();
+        r.netbird_config.as_object_mut().unwrap().remove("absent");
+        assert_eq!(
+            code(drift_document(&head(), &r, "x", "00", json!("c"))),
+            "GB-652"
+        );
+    }
+
+    #[test]
+    fn a_declared_json_of_another_shape_is_refused() {
+        let mut r = rows();
+        r.declared = json!({"groups": []});
+        assert_eq!(code(document(&head(), &r)), "GB-652");
+    }
+
+    #[test]
     fn the_reads_never_name_a_secret_column() {
         let dir =
             Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/ansible/files/site-extract");
@@ -1448,7 +1668,20 @@ mod tests {
                 // flag that a WebAuthn credential signs in alone (ADR 1319 decision 4).
                 .replace("is_passwordless", "is_first_factor_flag");
             n += 1;
+            // The drift report reads setup keys by name and groups only (ADR 1319
+            // decision 5): never key or key_secret.
+            let settings = p.file_name().is_some_and(|f| f == "netbird-config.sql");
+            if settings {
+                assert!(
+                    !sql.contains("t.key") && !sql.contains("key_secret"),
+                    "{} reads a setup key's key",
+                    p.display()
+                );
+            }
             for f in forbidden {
+                if settings && f == "setup_keys" {
+                    continue;
+                }
                 assert!(!sql.contains(f), "{} names {f}", p.display());
             }
             assert_eq!(
@@ -1471,6 +1704,6 @@ mod tests {
                 p.display()
             );
         }
-        assert_eq!(n, 5);
+        assert_eq!(n, 6);
     }
 }

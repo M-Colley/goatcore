@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part.** `goatbuilder extract` (`crates/goatbuilder/src/extract.rs`, `ops/ansible/site-extract.yml`, `ops/ansible/files/site-extract/*.sql`) is built for people (§2.1), machines, both slots and mesh peers (§2.2), processes (§2.3), the exclusions (§3), the file (§4) with the rebuild's mode signed into it (ADR 1319 decision 1; GB-672) and each passkey's `is_passwordless`, and the signature (§6), with `--at-site`. It refuses (GB-651) while any live mesh peer has no provenance row ([`phoenix-provenance.md`](phoenix-provenance.md) §3). **Not built:** the `created_site` and last-activity records of §5 for people, slots and processes. It designs decisions D1 and D2 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. ADR 1319's other additions to the extract (the drift report, declared-group memberships only) are designed, not built |
+| Status | **Built in part.** `goatbuilder extract` (`crates/goatbuilder/src/extract.rs`, `ops/ansible/site-extract.yml`, `ops/ansible/files/site-extract/*.sql`) is built for people (§2.1), machines, both slots and mesh peers (§2.2), processes (§2.3), the exclusions (§3), the file (§4) with the rebuild's mode signed into it (ADR 1319 decision 1; GB-672) and each passkey's `is_passwordless`, the signature (§6), with `--at-site`, and the drift report beside it (§4.1, ADR 1319 decision 5), which compares policies by name: comparing their rules is designed, not built. It refuses (GB-651) while any live mesh peer has no provenance row ([`phoenix-provenance.md`](phoenix-provenance.md) §3). **Not built:** the `created_site` and last-activity records of §5 for people, slots and processes. It designs decisions D1 and D2 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md). ADR 1237 and [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md), which amends it, are Accepted. |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
 | Companions | [`phoenix-architecture.md`](phoenix-architecture.md) (the phoenix-native discipline, ADR 0208); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (every write to the admin stores, and which tables replicate) |
 | Audience | Whoever builds `goatbuilder extract`, whoever designs `goatbuilder import` and its checks (ADR 1237 D4), and the reviewer of the sever-and-restore drill |
@@ -64,7 +64,7 @@ A machine has up to two records: its mesh peer and, if it publishes on the fabri
 |---|---|---|
 | Enrolment identity | `slots.slot_id`, the fabric certificate's CN (`ops/goat-zenoh-portal/internal/registry/schema.sql:300`); `peers.id` | present |
 | Class | `slots.node_class`; the peer's mesh groups | present |
-| Mesh groups | `group_peers` rows for the peer | present |
+| Mesh groups | `group_peers` rows for the peer; only the groups the configuration declares are carried, an undeclared one is a drift line (§4.1) | present |
 | Owner site | for a slot, the site of the `slot_ranges` row whose `lo`..`hi` holds `slots.idx`, else the hub (`ops/goat-zenoh-portal/internal/registry/migrations/0005_multi_writer.sql:486`); for a peer, the site its `goat_peer_provenance` row names ([`phoenix-provenance.md`](phoenix-provenance.md) §3) | present |
 | Sponsor | `slots.enrolled_by`, the custodian (`schema.sql:317`); `peers.user_id`, the person whose device it is | present where set; `enrolled_by` is empty on a developer self-slot |
 | Created at | `slots.assigned_at`; `peers.created_at` | present |
@@ -162,6 +162,55 @@ console proposal lists every sponsor. A store the read host does not carry (no I
 fields unrecorded; no portal registry means no slots. `tests/test_site_extract_reads.py` runs the reads
 and the play against a Postgres holding a value in every column of §3 and fails if one appears.
 
+### 4.1 The drift report
+
+**Plain.** Settings are never carried. Beside the extract, goatbuilder writes a list of every NetBird
+setting the site's store holds that the goatnet's configuration does not declare. Nothing applies it; a
+setting on the list comes back only through a reviewed change to the configuration (ADR 1319 decision 5).
+
+**Detail.** Built. `goatbuilder extract` writes `<site>-<UTC time>.drift.json` next to the extract, in the
+same byte form (§4), and signs it the same way (§6):
+
+```json
+{
+  "schema": "goat-site-drift/v1",
+  "goatnet": "<goatnet>", "site": "<site>", "source": "hub", "read_at": "<site>",
+  "taken_at": "<RFC 3339 UTC>", "signer": "<handle>",
+  "extract": "<the extract's file name>", "extract_sha256": "<hex>",
+  "declared_at": "<commit of the tree goatbuilder ran from>",
+  "acl_site": "<the taxonomy and matrix entry read>",
+  "drift_count": 0, "unread_tables": [], "policy_rules_compared": false,
+  "lines": [ { "kind": "...", "id": "...", "name": "...", "detail": "..." } ]
+}
+```
+
+The settings are read in `files/site-extract/netbird-config.sql`, named columns only, in one read-only
+transaction. The declared side is what the same tree's deploy applies:
+
+| Kind | Read from | A line when | Declared in |
+|---|---|---|---|
+| `group` | `groups` (not `All`, not issued by a sign-in or an integration) | its name is not declared | `netbird_acl_taxonomy.yml`, the entry of the goatnet's ACL site (a joiner's `join_founder_site`) and of each exercise hosted on it, expanded by `tasks/netbird-exercise-expand.yml` |
+| `group_membership` | the site's mesh peers' groups (§2.2) | the group is not declared; the membership is left out of the extract's `groups` | as for `group` |
+| `policy` | `policies` | its name is not a rule of the matrix entry (an exercise's rules named `<prefix> · <rule>`, as `netbird-acl-cutover.yml` names them) | `netbird_acl_matrix.yml` |
+| `name_server_group` | `name_server_groups` | its name is no site's `<site_id>-mesh-dns` or `mesh_dns_nameserver_group` | each site's group_vars (`goat-coredns.yml`, `mgmt-host-dns.yml`) |
+| `route`, `network`, `network_router`, `network_resource`, `posture_check`, `dns_zone`, `dns_record` | `routes`, `networks`, `network_routers`, `network_resources`, `posture_checks`, `zones`, `records` | always: no playbook on `main` writes one | nothing on `main` |
+| `setup_key` | `setup_keys`: `id`, `name`, `revoked`, `auto_groups` (never `key`) | it is not revoked and puts its peers in an undeclared group | as for `group` |
+| `dns_setting` | `accounts.dns_settings_disabled_management_groups` | it names any group | nothing on `main` |
+
+Two limits, stated in the report itself. A policy is compared by its name only: `policy_rules` content
+(sources, destinations, ports, protocol, action, enabled) is not compared with the matrix, so a declared
+policy whose rules were widened gives no line; `"policy_rules_compared": false` says so, and a drift count
+of zero does not yet mean the site holds exactly its declared state (ADR 1319 decision 5): comparing rules
+is designed, not built. A table the read cannot find is named: when a core table (`accounts`, `groups`,
+`policies`, `policy_rules`, `setup_keys`) is absent the read reached another database or schema, and the
+extract refuses (GB-652) and writes nothing; any other absent table (one an older NetBird lacks) is listed
+under `unread_tables`, and no count is claimed over it.
+
+The other replicated `netbird` tables are identities, their credentials or goat's own records, never
+settings: `peers`, `group_peers`, `users`, `personal_access_tokens`, `user_invites`, `account_onboardings`,
+`jobs`, `policy_rules` (a policy's rules, which the drift report names by their policy), and the `goat_*` tables. `drift_count` is the number of
+lines; ADR 1319 decision 5 has the import record it in the validation record (`phoenix-import.md` §8), which is not built.
+
 ## 5. Provenance gaps on main
 
 **Plain.** ADR 1237's checks need to know where each identity was created, who sponsored it and when it
@@ -206,6 +255,6 @@ extract to name who took it.
 | 2 | Provenance: the three records of §5, each with its writer and its replication | design | not written |
 | 3 | `goatbuilder import`: the per-element checks, the validation record, approvals | design | not written |
 | 4 | The drill of ADR 1237 D7 on gate row I5's two-site goatnet, step by step with its pass condition | design | not written |
-| 5 | `goatbuilder extract`, then the provenance records, then `goatbuilder import` | code | `goatbuilder extract` built, mesh peers included; the peer provenance record built, the other provenance records and `goatbuilder import` not built |
+| 5 | `goatbuilder extract`, then the provenance records, then `goatbuilder import` | code | `goatbuilder extract` built, mesh peers and the drift report included; the peer provenance record built, the other provenance records and `goatbuilder import` not built |
 
 Slices 1 to 4 change no code and no running system. `goatbuilder extract` only reads.

@@ -29,6 +29,7 @@ mod converger;
 mod deprecation;
 mod docs;
 mod doctor;
+mod drift;
 mod endstate;
 mod envrefs;
 mod explain_phase;
@@ -733,8 +734,11 @@ pub enum Cmd {
     /// thing a rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one
     /// read-only transaction per store, written as <site>-<UTC time>.extract.json
     /// (goat-site-extract/v1) and signed with the signer's hardware key, who must
-    /// be on goatnet_rebuild_approvers (GB-652). Refused while the goatnet holds
-    /// any mesh peer, whose site no record names (GB-651).
+    /// be on goatnet_rebuild_approvers (GB-652). Refused while any live mesh peer
+    /// has no provenance row naming its site (GB-651). Beside it,
+    /// <site>-<UTC time>.drift.json (goat-site-drift/v1), signed the same way,
+    /// lists every NetBird setting the configuration does not declare; nothing
+    /// applies it (ADR 1319 decision 5).
     Extract {
         /// The environment (goatnet).
         env: String,
