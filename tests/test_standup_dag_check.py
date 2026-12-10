@@ -149,7 +149,7 @@ class Check(unittest.TestCase):
 
     def test_the_shell_reads_only_phase_12s_wave_steps(self):
         out = subprocess.run(["python3", str(TOOL), "--shell"], capture_output=True, text=True, check=True).stdout
-        self.assertIn("DAG_N=16\n", out)
+        self.assertIn("DAG_N=18\n", out)
         self.assertNotIn("pubsub-bot", out)
         self.assertNotIn("image-pull", out)
 

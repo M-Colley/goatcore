@@ -427,6 +427,16 @@ steps:
     label: "grant-keyd"
     needs: [portal]
     why: "\"Needs the portal (above) and SPIRE (phase 9)\""
+  - id: id-console
+    phase: 12
+    label: "id-admin console"
+    needs: [portal]
+    why: "\"The console after the portal it reads\""
+  - id: isitup
+    phase: 12
+    label: "isitup status page"
+    needs: [portal, intake, runner, grant-keyd, id-console]
+    why: "\"isitup last, after the surfaces it lists\""
   - id: synth
     phase: 12
     label: "notional pub/sub"

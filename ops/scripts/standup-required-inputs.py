@@ -144,10 +144,12 @@ def plays_in(cmd, default_group):
     """[(playbook, target group, extra vars)] for each ansible-preflight call in a command."""
     out = []
     for g in GREP_GUARD.finditer(cmd):
-        f = ANS / g.group(2)
+        # A guard may read every file of a group's directory (`group_vars/<g>/*.yml`).
+        path = g.group(2)
+        files = sorted(ANS.glob(path)) if any(c in path for c in "*?[") else [ANS / path]
         try:
             pat = g.group(1).replace("[[:space:]]", r"\s")
-            if not re.search(pat, f.read_text(), re.M):
+            if not any(re.search(pat, f.read_text(), re.M) for f in files):
                 return []
         except OSError:
             return []

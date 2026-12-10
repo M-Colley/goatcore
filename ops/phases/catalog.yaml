@@ -1020,7 +1020,10 @@ phases:
     once),
     the onboarding intake,
     onboard-runner,
-    grant-keyd and the opt-in synthetic vendors.
+    grant-keyd,
+    the id-admin console and isitup when the site's vars.yml enables them
+    (on the founder mgmt host; not on a goatlite),
+    and the opt-in synthetic vendors.
     A gate checks every input those plays read before they run.
     Last,
     where the goatnet declares assay_probe_enabled,
@@ -1068,6 +1071,8 @@ phases:
     ops/ansible/onboard-intake-deploy.yml,
     ops/ansible/onboard-runner-deploy.yml,
     ops/ansible/grant-keyd-deploy.yml,
+    ops/ansible/id-admin-console-deploy.yml,
+    ops/ansible/isitup-deploy.yml,
     ops/ansible/zenoh-synth-vendors-slot-pool-deploy.yml (an assembled tree's play;
     goatcore has none),
     ops/scripts/create-assay-probe-identity.sh,

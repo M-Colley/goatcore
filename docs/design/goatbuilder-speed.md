@@ -134,7 +134,8 @@ step the run skips counts as met.
 | 5 | service-identity gate |
 | 6 | account baseline, alone |
 | 7 | portal, mesh DNS |
-| 8 | pub/sub mirror, intake, runner, grant-keyd, synthetic publishers |
+| 8 | pub/sub mirror, intake, runner, grant-keyd, id-admin console, synthetic publishers |
+| 9 | isitup |
 
 The steps that write the site's NetBird account (the declared ACL, the
 enrolment, the INFRA peers, the service-identity mint and the account

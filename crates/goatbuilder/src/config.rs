@@ -1334,9 +1334,16 @@ mod tests {
         let acl = "declared NetBird ACL: groups, then policies, then enforce";
         assert!(full.iter().any(|(l, c)| l.contains(acl) && c.contains("goatnet-lock.py")), "the grown plan's ACL play checks the lock first");
         assert!(lite.iter().all(|(l, c)| !l.contains(acl) || !c.contains("goatnet-lock.py")), "a goatlite's ACL play has no lock check");
+        // And the console and isitup rows of phase 12: a goatlite's first run
+        // does not plan them (its step budget); the grown plan does, and each
+        // runs its play only when vars.yml turns the service on, which a grown
+        // goatlite's does not, so on that host they change nothing.
+        let site_service = |l: &str| l.contains("id-admin console (single-homed admin surface") || l.contains("isitup status page (opt-in via isitup_enabled)");
+        assert_eq!(full.iter().filter(|(l, _)| site_service(l)).count(), 2, "the grown plan has the console and isitup rows");
+        assert!(lite.iter().all(|(l, _)| !site_service(l)), "a goatlite plan has neither");
         let full: Vec<_> = full
             .into_iter()
-            .filter(|(l, _)| !l.contains("the acceptance probe identity") && !l.contains("[GATE] controller builds:") && !l.contains(lock))
+            .filter(|(l, _)| !l.contains("the acceptance probe identity") && !l.contains("[GATE] controller builds:") && !l.contains(lock) && !site_service(l))
             .map(|(l, c)| match c.split_once(" && ") {
                 Some((first, rest)) if l.contains(acl) && first.contains("goatnet-lock.py") => (l, rest.to_string()),
                 _ => (l, c),

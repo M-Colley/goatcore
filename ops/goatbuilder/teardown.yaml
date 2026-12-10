@@ -47,6 +47,18 @@ steps:
     action: compose-down
     component: synth-vendors
     dirs: [{var: synth_vendor_compose_dir, default: /opt/synth-vendors}]
+  - label: "isitup status page"
+    action: service-stop
+    component: isitup
+    project: /opt/mgmt-host
+    services: [isitup, oauth2-proxy-isitup]
+    why: "the status page and its fence; their Hydra client stays in the identity store, and the next standup starts them again"
+  - label: "id-admin console"
+    action: service-stop
+    component: id-admin-console
+    project: /opt/mgmt-host
+    services: [goat-id-console, goat-id-console-spiffe-helper]
+    why: "the admin console and its SVID helper; its Hydra client and SPIRE entry stay, and the next standup starts them again"
   - label: "grant-keyd"
     action: compose-down
     component: grant-keyd

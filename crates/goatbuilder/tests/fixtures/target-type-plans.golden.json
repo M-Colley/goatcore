@@ -18552,6 +18552,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 12  id-admin console (single-homed admin surface; opt-in v..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  isitup status page (opt-in via isitup_enabled)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 12  notional pub/sub (synthetic vendors - opt-in via synth..."
     },
     {
@@ -18963,6 +18973,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\""
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [A] id-admin console (single-homed admin surface; opt-in via id_admin_console_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && if grep -qE '^[[:space:]]*id_admin_console_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/zagros_hosts/*.yml 2>/dev/null; then FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini id-admin-console-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\"; else echo 'id_admin_console_enabled not true for zagros_hosts — console not requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [A] isitup status page (opt-in via isitup_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && if grep -qE '^[[:space:]]*isitup_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/zagros_hosts/*.yml 2>/dev/null; then FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini isitup-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\"; else echo 'isitup_enabled not true for zagros_hosts — status page not requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -19653,6 +19683,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 12  id-admin console (single-homed admin surface; opt-in v..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  isitup status page (opt-in via isitup_enabled)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 12  notional pub/sub (synthetic vendors - opt-in via synth..."
     },
     {
@@ -20179,6 +20219,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\""
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [A] id-admin console (single-homed admin surface; opt-in via id_admin_console_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && if grep -qE '^[[:space:]]*id_admin_console_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/zagros_hosts/*.yml 2>/dev/null; then FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini id-admin-console-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\"; else echo 'id_admin_console_enabled not true for zagros_hosts — console not requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [A] isitup status page (opt-in via isitup_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && if grep -qE '^[[:space:]]*isitup_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/zagros_hosts/*.yml 2>/dev/null; then FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini isitup-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\"; else echo 'isitup_enabled not true for zagros_hosts — status page not requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -21270,6 +21330,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 12  id-admin console (single-homed admin surface; opt-in v..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  isitup status page (opt-in via isitup_enabled)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 12  notional pub/sub (synthetic vendors - opt-in via synth..."
     },
     {
@@ -21626,6 +21696,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\""
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [A] id-admin console (single-homed admin surface; opt-in via id_admin_console_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && if grep -qE '^[[:space:]]*id_admin_console_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/zagros_hosts/*.yml 2>/dev/null; then FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini id-admin-console-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\"; else echo 'id_admin_console_enabled not true for zagros_hosts — console not requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [A] isitup status page (opt-in via isitup_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && if grep -qE '^[[:space:]]*isitup_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/zagros_hosts/*.yml 2>/dev/null; then FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini isitup-deploy.yml -e target=zagros_hosts -l \"$FOUNDER_HOST\"; else echo 'isitup_enabled not true for zagros_hosts — status page not requested, skipping'; fi"
     },
     {
       "name": "phase",
@@ -22256,6 +22346,16 @@
     {
       "name": "graph",
       "ok": true,
+      "detail": " 12  id-admin console (single-homed admin surface; opt-in v..."
+    },
+    {
+      "name": "graph",
+      "ok": true,
+      "detail": " 12  isitup status page (opt-in via isitup_enabled)"
+    },
+    {
+      "name": "graph",
+      "ok": true,
       "detail": " 12  notional pub/sub (synthetic vendors - opt-in via synth..."
     },
     {
@@ -22602,6 +22702,26 @@
       "name": "cmd",
       "ok": true,
       "detail": "cd '<repo>/ops/ansible' && FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini grant-keyd-deploy.yml -e target=zagros_d_hosts -l \"$FOUNDER_HOST\""
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [A] id-admin console (single-homed admin surface; opt-in via id_admin_console_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && if grep -qE '^[[:space:]]*id_admin_console_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/zagros_d_hosts/*.yml 2>/dev/null; then FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini id-admin-console-deploy.yml -e target=zagros_d_hosts -l \"$FOUNDER_HOST\"; else echo 'id_admin_console_enabled not true for zagros_d_hosts — console not requested, skipping'; fi"
+    },
+    {
+      "name": "phase",
+      "ok": true,
+      "detail": "=== Phase 12 [A] isitup status page (opt-in via isitup_enabled) ==="
+    },
+    {
+      "name": "cmd",
+      "ok": true,
+      "detail": "cd '<repo>/ops/ansible' && if grep -qE '^[[:space:]]*isitup_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/zagros_d_hosts/*.yml 2>/dev/null; then FOUNDER_HOST=\"$(python3 ../scripts/inventory-hosts.py zagros_d_hosts --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host zagros-d --require GB-355)\" && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws default -- ../scripts/ansible-preflight.sh -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini isitup-deploy.yml -e target=zagros_d_hosts -l \"$FOUNDER_HOST\"; else echo 'isitup_enabled not true for zagros_d_hosts — status page not requested, skipping'; fi"
     },
     {
       "name": "phase",
