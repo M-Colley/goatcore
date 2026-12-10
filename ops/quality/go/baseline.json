@@ -11,121 +11,121 @@
   "crap_threshold": 30,
   "scopes": {
     "enroll-ca": {
-      "killed": 30,
-      "lived": 7,
-      "not_covered": 17,
+      "killed": 36,
+      "lived": 6,
+      "not_covered": 12,
       "timed_out": 0,
       "not_viable": 0,
       "total": 54,
-      "score": 0.5556
+      "score": 0.6667
     },
     "enroll-peerset": {
-      "killed": 62,
-      "lived": 8,
-      "not_covered": 2,
+      "killed": 72,
+      "lived": 0,
+      "not_covered": 0,
       "timed_out": 0,
       "not_viable": 0,
       "total": 72,
-      "score": 0.8611
+      "score": 1.0
     },
     "enroll-x509ca": {
-      "killed": 68,
-      "lived": 15,
-      "not_covered": 2,
+      "killed": 85,
+      "lived": 0,
+      "not_covered": 0,
       "timed_out": 0,
       "not_viable": 0,
       "total": 85,
-      "score": 0.8
+      "score": 1.0
     },
     "idc-coalition": {
-      "killed": 20,
-      "lived": 13,
+      "killed": 32,
+      "lived": 1,
       "not_covered": 0,
       "timed_out": 0,
       "not_viable": 0,
       "total": 33,
-      "score": 0.6061
+      "score": 0.9697
     },
     "idc-onboardlint": {
-      "killed": 25,
-      "lived": 30,
-      "not_covered": 8,
+      "killed": 56,
+      "lived": 2,
+      "not_covered": 5,
       "timed_out": 0,
       "not_viable": 0,
       "total": 63,
-      "score": 0.3968
+      "score": 0.8889
     },
     "idc-permissions": {
-      "killed": 14,
+      "killed": 16,
       "lived": 0,
-      "not_covered": 2,
+      "not_covered": 0,
       "timed_out": 0,
       "not_viable": 0,
       "total": 16,
-      "score": 0.875
+      "score": 1.0
     },
     "idc-repoaccess": {
-      "killed": 44,
-      "lived": 4,
-      "not_covered": 11,
+      "killed": 59,
+      "lived": 0,
+      "not_covered": 0,
       "timed_out": 0,
       "not_viable": 0,
       "total": 59,
-      "score": 0.7458
+      "score": 1.0
     },
     "idc-siteid": {
-      "killed": 32,
-      "lived": 4,
+      "killed": 36,
+      "lived": 0,
       "not_covered": 1,
       "timed_out": 0,
       "not_viable": 0,
       "total": 37,
-      "score": 0.8649
+      "score": 0.973
     },
     "pod-acl": {
-      "killed": 54,
-      "lived": 1,
-      "not_covered": 7,
+      "killed": 62,
+      "lived": 0,
+      "not_covered": 0,
       "timed_out": 0,
       "not_viable": 0,
       "total": 62,
-      "score": 0.871
+      "score": 1.0
     },
     "pod-rules": {
-      "killed": 26,
-      "lived": 8,
-      "not_covered": 7,
+      "killed": 40,
+      "lived": 1,
+      "not_covered": 0,
       "timed_out": 0,
       "not_viable": 0,
       "total": 41,
-      "score": 0.6341
+      "score": 0.9756
     },
     "zp-access": {
-      "killed": 454,
+      "killed": 508,
       "lived": 0,
-      "not_covered": 56,
+      "not_covered": 0,
       "timed_out": 0,
       "not_viable": 0,
-      "total": 510,
-      "score": 0.8902
+      "total": 508,
+      "score": 1.0
     },
     "zp-acl": {
-      "killed": 170,
+      "killed": 179,
       "lived": 0,
-      "not_covered": 12,
+      "not_covered": 3,
       "timed_out": 0,
       "not_viable": 0,
       "total": 182,
-      "score": 0.9341
+      "score": 0.9835
     },
     "zp-siteid": {
-      "killed": 32,
-      "lived": 4,
+      "killed": 36,
+      "lived": 0,
       "not_covered": 1,
       "timed_out": 0,
       "not_viable": 0,
       "total": 37,
-      "score": 0.8649
+      "score": 0.973
     }
   },
   "crap": {
@@ -216,7 +216,6 @@
     "ops/goat-id-console/internal/pgstore/pgstore.go:applyOne": 56.0,
     "ops/goat-id-console/internal/pgtest/pgtest.go:DSN": 90.0,
     "ops/goat-id-console/internal/pgtest/snapshot.go:Snapshot": 210.0,
-    "ops/goat-id-console/internal/repoaccess/pending.go:(*Config).TiersWithGrants": 56.0,
     "ops/goat-id-console/internal/storemigrate/storemigrate.go:Export": 35.9,
     "ops/goat-id-console/internal/storemigrate/storemigrate.go:Import": 31.38,
     "ops/goat-id-console/internal/welcome/welcome.go:build": 83.1,
@@ -226,7 +225,6 @@
     "ops/goat-id-console/tests/tlsclient/main.go:run": 240.0,
     "ops/goat-id-console/tools/org-backfill-dryrun/main.go:main": 1892.0,
     "ops/goat-id-console/tools/reissue-preview/main.go:main": 90.0,
-    "ops/goat-pod-api/internal/acl/grants.go:Writers": 56.0,
     "ops/goat-pod-api/internal/agent/agent.go:(*Agent).Adopt": 182.0,
     "ops/goat-pod-api/internal/agent/agent.go:(*Agent).Allow": 156.0,
     "ops/goat-pod-api/internal/agent/agent.go:(*Agent).Extend": 72.0,
@@ -247,7 +245,7 @@
     "ops/goat-pod-api/internal/config/config.go:(*Config).check": 156.0,
     "ops/goat-pod-api/internal/config/config.go:(*Config).defaults": 56.0,
     "ops/goat-pod-api/internal/router/router.go:(Docker).Healthy": 90.0,
-    "ops/goat-pod-api/internal/rules/rules.go:Compute": 52.03,
+    "ops/goat-pod-api/internal/rules/rules.go:Compute": 52.0,
     "ops/goat-pod-api/main.go:run": 156.0,
     "ops/goat-pod-api/main.go:serve": 110.0,
     "ops/goat-pod-api/tests/tlsprobe/main.go:group": 132.0,
@@ -262,12 +260,7 @@
     "ops/goat-zenoh-portal/cmd/pubsub-apply/main.go:main": 90.0,
     "ops/goat-zenoh-portal/cmd/store-migrate/main.go:dump": 156.0,
     "ops/goat-zenoh-portal/cmd/store-migrate/main.go:run": 506.0,
-    "ops/goat-zenoh-portal/internal/access/coalition.go:rosterOrgNations": 42.0,
-    "ops/goat-zenoh-portal/internal/access/dataroles.go:(*DataRoster).ClassifyOrgMaterial": 56.0,
-    "ops/goat-zenoh-portal/internal/access/graph.go:Assemble": 85.1,
-    "ops/goat-zenoh-portal/internal/access/graph.go:MatchMachineHandle": 42.0,
-    "ops/goat-zenoh-portal/internal/access/query.go:(*Graph).Why": 33.73,
-    "ops/goat-zenoh-portal/internal/access/query.go:(*Graph).whoForNode": 32.01,
+    "ops/goat-zenoh-portal/internal/access/graph.go:Assemble": 85.0,
     "ops/goat-zenoh-portal/internal/api/access.go:(*Server).collectAccessSources": 127.85,
     "ops/goat-zenoh-portal/internal/api/bulk.go:(*Server).importTopics": 55.42,
     "ops/goat-zenoh-portal/internal/api/bundle_prune.go:(*Server).RunBundlePrune": 56.0,
