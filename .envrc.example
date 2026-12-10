@@ -543,6 +543,9 @@ export ZH_KEY=""  # SECRET
 # ops/scripts/goat-standup.sh
 export ACL_SITE=""
 
+# ops/ci/check-action-pins-reachable.py
+export ACTION_PINS_URL=""
+
 # ops/compose/mgmt-host/docker-compose.admit-audit.yml
 export ADMIT_AUDIT_DB_SSL=""
 

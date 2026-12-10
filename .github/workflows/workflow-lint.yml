@@ -2,16 +2,22 @@
 # zizmor checks workflow security: injection, token scope, unpinned actions,
 # dangerous triggers. Accepted zizmor findings are recorded with a reason in
 # .github/zizmor.yml or as an inline `# zizmor: ignore[rule]` comment.
+# pin-reachability refuses an action pinned to a commit that is on no tag and not in
+# its repository's default branch (ops/ci/check-action-pins-reachable.py).
 name: workflow-lint
 
 on:
   pull_request:
     paths:
       - ".github/**"
+      - "ops/ci/check-action-pins-reachable.py"
+      - "ops/ci/test_check_action_pins_reachable.py"
   push:
     branches: [main]
     paths:
       - ".github/**"
+      - "ops/ci/check-action-pins-reachable.py"
+      - "ops/ci/test_check_action_pins_reachable.py"
   workflow_dispatch:
 
 permissions:
@@ -58,3 +64,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: pipx run --spec "zizmor==${ZIZMOR_VERSION}" zizmor --format github --min-severity medium .
+
+  pin-reachability:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the check's own tests (an orphaned, a tag, a default-branch and a fork-only commit)
+        run: |
+          python3 -m pip install -q pytest
+          python3 -m pytest -q ops/ci/test_check_action_pins_reachable.py
+      - name: every action pinned by commit is reachable from a tag or the default branch
+        env:
+          # Used only for a commit git cannot settle (the repository unreachable over git).
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 ops/ci/check-action-pins-reachable.py . --cache "$RUNNER_TEMP/action-pins.json"
