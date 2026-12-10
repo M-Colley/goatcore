@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built in part.** `goatbuilder extract` (`crates/goatbuilder/src/extract.rs`, `ops/ansible/site-extract.yml`, `ops/ansible/files/site-extract/*.sql`) is built for people (§2.1), machine slots (§2.2), processes (§2.3), the exclusions (§3), the file (§4) and the signature (§6), with `--at-site`. **Not built:** mesh peers (§2.2): the verb refuses a goatnet whose NetBird holds any peer (GB-651) until the provenance records of §5 exist. It designs decisions D1 and D2 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md) |
+| Status | **Built in part.** `goatbuilder extract` (`crates/goatbuilder/src/extract.rs`, `ops/ansible/site-extract.yml`, `ops/ansible/files/site-extract/*.sql`) is built for people (§2.1), machines, both slots and mesh peers (§2.2), processes (§2.3), the exclusions (§3), the file (§4) and the signature (§6), with `--at-site`. It refuses (GB-651) while any live mesh peer has no provenance row ([`phoenix-provenance.md`](phoenix-provenance.md) §3). **Not built:** the `created_site` and last-activity records of §5 for people, slots and processes. It designs decisions D1 and D2 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md) |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
 | Companions | [`phoenix-architecture.md`](phoenix-architecture.md) (the phoenix-native discipline, ADR 0208); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (every write to the admin stores, and which tables replicate) |
 | Audience | Whoever builds `goatbuilder extract`, whoever designs `goatbuilder import` and its checks (ADR 1237 D4), and the reviewer of the sever-and-restore drill |
@@ -65,17 +65,21 @@ A machine has up to two records: its mesh peer and, if it publishes on the fabri
 | Enrolment identity | `slots.slot_id`, the fabric certificate's CN (`ops/goat-zenoh-portal/internal/registry/schema.sql:300`); `peers.id` | present |
 | Class | `slots.node_class`; the peer's mesh groups | present |
 | Mesh groups | `group_peers` rows for the peer | present |
-| Owner site | for a slot, the site of the `slot_ranges` row whose `lo`..`hi` holds `slots.idx`, else the hub (`ops/goat-zenoh-portal/internal/registry/migrations/0005_multi_writer.sql:486`); for a peer, none | slot: present. Peer: **unrecorded** (§5) |
+| Owner site | for a slot, the site of the `slot_ranges` row whose `lo`..`hi` holds `slots.idx`, else the hub (`ops/goat-zenoh-portal/internal/registry/migrations/0005_multi_writer.sql:486`); for a peer, the site its `goat_peer_provenance` row names ([`phoenix-provenance.md`](phoenix-provenance.md) §3) | present |
 | Sponsor | `slots.enrolled_by`, the custodian (`schema.sql:317`); `peers.user_id`, the person whose device it is | present where set; `enrolled_by` is empty on a developer self-slot |
 | Created at | `slots.assigned_at`; `peers.created_at` | present |
-| Last seen | `peers.peer_status_last_seen`, `peers.last_login` | present |
+| Last seen | `peers.peer_status_last_seen` where NetBird has no `peer_connections` table; with it, last seen is local to the site a peer connects to and the field is **unrecorded**. `peers.last_login` | present, except as said |
 | Mesh public key, by reference | `peers.key` (the WireGuard public key) | present |
 | Fabric certificate, by reference | the slot's current `slot_leaves` row (`superseded_at` empty): `serial`, `generation`, `not_after` (`ops/goat-zenoh-portal/internal/registry/leaves.go:46`), written at each mint by `mintSlotLeaf`. A serial is unique under the issuing CA, so no fingerprint is needed to name the certificate | present |
 | Platform workloads | `slots.workloads` (`schema.sql:321`), from which `ops/identity/gen-platform-spire-entries.py` derives the SPIRE entries | present |
 
-How to choose a site's peers is an open gap: no table on `main` says which site a mesh peer belongs to.
-Until §5's provenance record exists, `goatbuilder extract` refuses any goatnet whose NetBird holds a peer
-(GB-651), after reading and before writing anything. Built: the refusal. Not built: the peer fields of this table.
+A site's peers are those whose `goat_peer_provenance` row names the site's Spock node. While any live
+peer has no row, the extract refuses (GB-651), names each such peer and the fix (re-enrol or delete), and
+writes nothing. In a goatnet of one site (no Spock node) the hub's extract carries every peer and any other
+site is refused. A site whose Spock node name (from its group_vars) is not a node of the `netbird`
+database read is refused too (GB-651), never given an empty list of peers. The first two rules are [`phoenix-provenance.md`](phoenix-provenance.md) §3. Built: the peer fields
+of this table and both refusals. A peer's record in the file has `kind` `mesh_peer`; the setup key it
+enrolled with is never read.
 
 A slot's owner is read with the rule of `portal_slot_owner` written out in the read
 (`files/site-extract/portal.sql`): the function takes the caller's `search_path`, and the read runs with
@@ -159,7 +163,7 @@ design slice; until then the extract marks them unrecorded.
 | Gap | Why it matters (ADR 1237 D4 indicator) | Where it would be recorded (designed in slice 2) |
 |---|---|---|
 | The site that created a person, machine or process (`created_site`) | "Created at a severed site, or at a site that is not its owner" | a goat-owned column or side table written at creation, replicated with its store |
-| The site a mesh peer belongs to | the extract cannot select a site's peers at all (§2.2) | a replicated goat-owned side table in the `netbird` database, beside `goat_setup_key_used`, written at enrolment |
+| The site a mesh peer belongs to | the extract cannot select a site's peers at all (§2.2) | `goat_peer_provenance` in the `netbird` database ([`phoenix-provenance.md`](phoenix-provenance.md) §3); the extract reads it (§2.2) |
 | A person's last activity at another site | "Unused for longer than its class's dormancy threshold" | a per-identity last-seen value replicated to the hub; `sessions` stays local |
 
 ## 6. The signature
@@ -194,6 +198,6 @@ extract to name who took it.
 | 2 | Provenance: the three records of §5, each with its writer and its replication | design | not written |
 | 3 | `goatbuilder import`: the per-element checks, the validation record, approvals | design | not written |
 | 4 | The drill of ADR 1237 D7 on gate row I5's two-site goatnet, step by step with its pass condition | design | not written |
-| 5 | `goatbuilder extract`, then the provenance records, then `goatbuilder import` | code | `goatbuilder extract` built (peers refused, GB-651); provenance records and `goatbuilder import` not built |
+| 5 | `goatbuilder extract`, then the provenance records, then `goatbuilder import` | code | `goatbuilder extract` built, mesh peers included; the peer provenance record built, the other provenance records and `goatbuilder import` not built |
 
 Slices 1 to 4 change no code and no running system. `goatbuilder extract` only reads.

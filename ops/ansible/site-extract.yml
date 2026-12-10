@@ -88,10 +88,10 @@
       register: se_console
       changed_when: false
 
-    - name: "site-extract | peers, roles, service users (netbird)"
+    - name: "site-extract | the site's mesh peers, roles, service users (netbird)"
       when: _se_primary
       ansible.builtin.command:
-        argv: "{{ _se_psql + ['-d', 'netbird', '-v', 'ids=' ~ (se_kratos.stdout | from_json | map(attribute='id') | list | to_json), '-f', '-'] }}"
+        argv: "{{ _se_psql + ['-d', 'netbird', '-v', 'ids=' ~ (se_kratos.stdout | from_json | map(attribute='id') | list | to_json), '-v', 'site=' ~ site_extract_site, '-f', '-'] }}"
         stdin: "{{ lookup('ansible.builtin.file', 'files/site-extract/netbird.sql') }}"
       register: se_netbird
       changed_when: false

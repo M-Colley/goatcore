@@ -111,10 +111,17 @@ which machines belong to which site.
   enrols again at its new site and gets a new peer row.
 - **Peers enrolled before this change:** no row. Each site backfills its own peers once, from NetBird's
   activity store, which is not replicated and so holds only that site's events: every peer-added event
-  whose peer still exists (`PeerAddedWithSetupKey` or `PeerAddedByUser`, the peer's id as the event's target) gets a row with that site's name. A peer the backfill cannot place has no row,
-  belongs to no site's extract, and returns after a rebuild by enrolling again (ADR 1237 D4).
+  whose peer still exists (`PeerAddedWithSetupKey` or `PeerAddedByUser`, the peer's id as the event's target) gets a row with that site's name. A peer the backfill cannot place has no row.
   The backfill, like the trigger, writes only once every peer's `netbird` database has the table; until
   then the next run of `spock-mesh-peering` at that site writes it. A site with no `netbird_events` database places no peer.
+- **Read by `goatbuilder extract`:** a site's peers are the live `peers` rows whose `goat_peer_provenance`
+  row names the site's Spock node (`ops/ansible/files/site-extract/netbird.sql`). The extract fails closed:
+  while any live peer has no row, or a row naming a node no longer in `spock.node` (a removed site), it refuses (GB-651) and writes nothing, naming each such peer by id and
+  name and the fix, which is to re-enrol the device at its site (the new peer gets a row) or delete the
+  peer. No peer is left out of every extract unnoticed. Built.
+- **A goatnet of one site:** with no Spock node there is no site to record, so no row is written. The
+  hub's extract carries every peer as the hub's, created at the hub, and an extract of any other site is
+  refused (GB-651). Built.
 
 ## 4. A person's last activity at each site
 

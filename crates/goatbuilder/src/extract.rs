@@ -17,9 +17,10 @@
 //! Refused before anything runs: an undeclared environment or site (GB-241,
 //! GB-247), a site that names no hub an inventory group is (GB-646), and a
 //! signer not on `goatnet_rebuild_approvers`, a key that is not theirs or not a
-//! hardware key (GB-652). Refused after the read, writing nothing: a goatnet
-//! with any mesh peer, because no record on main says which site a peer
-//! belongs to (GB-651, design §2.2 and §5).
+//! hardware key (GB-652). Refused after the read, writing nothing (GB-651):
+//! a goatnet where any live mesh peer has no `goat_peer_provenance` row, named
+//! with the fix, and in a goatnet of one site (no Spock node) any site but the
+//! hub, whose extract carries every peer (docs/design/phoenix-provenance.md §3).
 
 use std::path::{Path, PathBuf};
 
@@ -52,6 +53,8 @@ pub struct Options<'a> {
 pub struct Plan {
     /// The extracted site's Spock node name.
     pub node: String,
+    /// The hub's Spock node name (goatnet_hub_site).
+    pub hub: String,
     /// The inventory group read at: the hub's, or with --at-site the site's.
     pub read_group: String,
     /// The site id of the site read at.
@@ -182,7 +185,7 @@ pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
     let vars_json = json!({
         "site_extract_group": read_group,
         "site_extract_site": node,
-        "site_extract_hub": hub,
+        "site_extract_hub": hub.clone(),
         "site_extract_suffix": format!("-{}", o.site),
         "site_extract_exclude": longer_site_endings(repo, &sites, o.site),
         "site_extract_dest": "{dest}",
@@ -193,7 +196,7 @@ pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
         sh_word(&read_group),
         sh_quote(&vars_json.to_string()),
     );
-    Ok(Plan { node, read_group, read_at, signer_key: given, allowed_signers, cmd })
+    Ok(Plan { node, hub, read_group, read_at, signer_key: given, allowed_signers, cmd })
 }
 
 /// The rows site-extract.yml wrote, one value per store; null for a store the
@@ -226,6 +229,11 @@ pub struct Head<'a> {
     pub read_at: &'a str,
     pub taken_at: &'a str,
     pub signer: &'a str,
+    /// The hub's Spock node name, and whether the extracted site is the hub.
+    pub hub: &'a str,
+    pub is_hub: bool,
+    /// The extracted site's Spock node name.
+    pub node: &'a str,
 }
 
 fn unrecorded(why: &str) -> Value {
@@ -249,13 +257,65 @@ fn unix_rfc3339(v: &Value) -> Value {
 
 const NO_CREATED_SITE: &str = "no record on main says which site created it (design §5)";
 
-/// The extract document from the rows. Refuses a goatnet with any mesh peer
-/// (GB-651): no record on main says which site a peer belongs to.
-pub fn document(h: &Head, rows: &Rows) -> Result<Value> {
-    let peers = rows.netbird.get("peers").and_then(Value::as_i64).unwrap_or(0);
-    if peers > 0 {
-        return Err(coded("GB-651", format!("the goatnet's NetBird holds {peers} mesh peer(s), and no record on main says which site a peer belongs to (docs/design/phoenix-site-extract.md §2.2 and §5), so {}'s machines cannot be chosen. Nothing was written. The extract carries machines once the peer provenance record (design slice 2) is built", h.site)));
+/// The site's mesh peers from the netbird rows (docs/design/phoenix-provenance.md
+/// §3). Fails closed (GB-651): any live peer with no provenance row is named
+/// with the fix, never left out; in a goatnet of one site every peer is the
+/// hub's and any other site is refused.
+fn mesh_peers(h: &Head, nb: &Value) -> Result<Vec<Value>> {
+    let rows = s(nb, "peers");
+    let peers = arr(&rows);
+    match nb.get("mesh").and_then(Value::as_str) {
+        Some("one-site") if !h.is_hub => {
+            return Err(coded("GB-651", format!("the goatnet has one site (no Spock node where the extract was read), so every mesh peer is the hub {}'s and {} has none of its own. Nothing was written. Extract the hub instead (docs/design/phoenix-provenance.md §3)", h.hub, h.site)));
+        }
+        Some("one-site") => {}
+        Some("spock") => {
+            let nodes = s(nb, "nodes");
+            let nodes: Vec<&str> = arr(&nodes).iter().filter_map(Value::as_str).collect();
+            if !nodes.contains(&h.node) {
+                return Err(coded("GB-651", format!("{} names the Spock node {}, which is not a node of the netbird database where the extract was read (nodes: {}), so none of its peers can be chosen. Nothing was written. Correct the site's group_vars so its node name is the one spock-mesh-peering created, then run again", h.site, h.node, nodes.join(", "))));
+            }
+            let unplaced = s(nb, "unplaced");
+            let unplaced = arr(&unplaced);
+            if !unplaced.is_empty() {
+                let names: Vec<String> = unplaced.iter().map(|p| format!("{} ({})", p.get("id").and_then(Value::as_str).unwrap_or("?"), p.get("name").and_then(Value::as_str).unwrap_or(""))).collect();
+                let install = if nb.get("provenance").and_then(Value::as_bool) == Some(true) { String::new() } else { "The netbird database where the extract was read has no goat_peer_provenance table: run spock-mesh-peering at every site first, which installs it and places the peers it can from each site's NetBird events. Then: ".to_string() };
+                return Err(coded("GB-651", format!("{} live mesh peer(s) have no goat_peer_provenance row, or one naming a node no longer in spock.node, so no site holds them: {}. Nothing was written. {install}re-enrol each of these devices at its site (its new peer gets a row) or delete the peer, then run again (docs/design/phoenix-provenance.md §3)", unplaced.len(), names.join(", "))));
+            }
+        }
+        _ => return Err(coded("GB-652", "site-extract.yml's netbird rows say neither \"spock\" nor \"one-site\" under mesh: the play and this goatbuilder differ".into())),
     }
+    let seen_local = nb.get("liveness").and_then(Value::as_str) == Some("peer_connections");
+    Ok(peers
+        .iter()
+        .map(|p| {
+            let sponsor = match p.get("user_id").and_then(Value::as_str).filter(|v| !v.is_empty()) {
+                Some(v) => Value::String(v.to_string()),
+                None => unrecorded("peers.user_id is empty: a setup-key enrolment names no person"),
+            };
+            let last_seen = if seen_local { unrecorded("NetBird keeps a peer's last seen in peer_connections, local to the site it connects to (design §2.2)") } else { s(p, "last_seen") };
+            json!({
+                "id": s(p, "id"),
+                "fields": {
+                    "kind": "mesh_peer",
+                    "name": s(p, "name"),
+                    "groups": s(p, "groups"),
+                    "owner_site": h.site,
+                    "sponsor": sponsor,
+                    "created_at": s(p, "created_at"),
+                    "created_site": h.site,
+                    "last_seen": last_seen,
+                    "last_login": s(p, "last_login"),
+                    "mesh_key": s(p, "key"),
+                }
+            })
+        })
+        .collect())
+}
+
+/// The extract document from the rows. Refuses (GB-651) as `mesh_peers` says.
+pub fn document(h: &Head, rows: &Rows) -> Result<Value> {
+    let peers = mesh_peers(h, &rows.netbird)?;
     let roles: Map<String, Value> = arr(&s(&rows.netbird, "roles")).iter().filter_map(|r| Some((r.get("id")?.as_str()?.to_string(), s(r, "role")))).collect();
     let mut sponsors: std::collections::BTreeMap<String, Vec<String>> = Default::default();
     for p in arr(&rows.console) {
@@ -318,6 +378,7 @@ pub fn document(h: &Head, rows: &Rows) -> Result<Value> {
                 }
             })
         })
+        .chain(peers)
         .collect();
     let mut processes: Vec<Value> = arr(&rows.hydra)
         .iter()
@@ -454,7 +515,7 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
     let rows = Rows::read(&dir.0)?;
     let now = chrono::Utc::now();
     let taken_at = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
-    let doc = document(&Head { goatnet: o.env, site: o.site, source, read_at: &p.read_at, taken_at: &taken_at, signer: o.signer.trim() }, &rows)?;
+    let doc = document(&Head { goatnet: o.env, site: o.site, source, read_at: &p.read_at, taken_at: &taken_at, signer: o.signer.trim(), hub: &p.hub, is_hub: p.node == p.hub, node: &p.node }, &rows)?;
     let bytes = canonical(&doc)?;
     let out_dir = o.out.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
     let file = out_dir.join(format!("{}-{}.extract.json", o.site, now.format("%Y%m%dT%H%M%SZ")));
@@ -555,7 +616,7 @@ mod tests {
     }
 
     fn head() -> Head<'static> {
-        Head { goatnet: "zagros", site: "zagros-b", source: "hub", read_at: "zagros", taken_at: "2026-12-09T00:00:00Z", signer: "ana" }
+        Head { goatnet: "zagros", site: "zagros-b", source: "hub", read_at: "zagros", taken_at: "2026-12-09T00:00:00Z", signer: "ana", hub: "zagros", is_hub: false, node: "zagros_b" }
     }
 
     fn rows() -> Rows {
@@ -565,7 +626,7 @@ mod tests {
                 {"id": "a1", "email": "al@example.org", "name": "Al", "groups": ["admins"], "public_groups": ["admins"], "aff": null, "org": null, "owner_site": "zagros_b", "created_at": "2026-01-02T00:00:00Z", "credential_changed_at": null, "passkeys": []}
             ]),
             console: json!([{"email": "bo@example.org", "sponsor": "ana"}]),
-            netbird: json!({"peers": 0, "roles": [{"id": "a1", "role": "admin"}], "service_users": [{"id": "s1", "service_user_name": "deploy"}]}),
+            netbird: json!({"mesh": "spock", "provenance": true, "nodes": ["zagros", "zagros_b"], "liveness": "peers", "unplaced": [], "peers": [{"id": "pb1", "name": "bo-laptop", "user_id": "b2", "key": "wgkey=", "created_at": "2026-03-01T00:00:00Z", "last_login": "2026-03-02T00:00:00Z", "last_seen": "2026-03-03T00:00:00Z", "groups": ["zagros-b-users"]}], "roles": [{"id": "a1", "role": "admin"}], "service_users": [{"id": "s1", "service_user_name": "deploy"}]}),
             portal: json!([{"slot_id": "f00", "node_class": "SENSOR", "enrolled_by": "", "assigned_at": 1767225600, "workloads": "", "leaf": {"serial": "0a", "generation": 2, "not_after": 1798761600}}]),
             hydra: json!([{"id": "portal-zagros-b", "scope": "openid", "redirect_uris": "[\"https://portal.example.org/cb\"]"}]),
         }
@@ -600,10 +661,63 @@ mod tests {
     }
 
     #[test]
-    fn a_goatnet_with_a_mesh_peer_is_refused() {
+    fn a_sites_mesh_peers_are_carried_with_the_site_that_created_them() {
+        let d = document(&head(), &rows()).unwrap();
+        let p = d["machines"].as_array().unwrap().iter().find(|m| m["fields"]["kind"] == "mesh_peer").unwrap();
+        assert_eq!(p["id"], "pb1");
+        let f = &p["fields"];
+        assert_eq!((f["owner_site"].as_str(), f["created_site"].as_str(), f["sponsor"].as_str()), (Some("zagros-b"), Some("zagros-b"), Some("b2")));
+        assert_eq!((f["last_seen"].as_str(), f["mesh_key"].as_str()), (Some("2026-03-03T00:00:00Z"), Some("wgkey=")));
+        assert_eq!(f["groups"][0], "zagros-b-users");
+    }
+
+    #[test]
+    fn a_live_peer_with_no_provenance_row_refuses_the_extract_and_is_named() {
         let mut r = rows();
-        r.netbird["peers"] = json!(3);
+        r.netbird["unplaced"] = json!([{"id": "px9", "name": "old-sensor"}, {"id": "px8", "name": "old-relay"}]);
         assert_eq!(code(document(&head(), &r)), "GB-651");
+        let e = format!("{:#}", document(&head(), &r).unwrap_err());
+        assert!(e.contains("px9 (old-sensor)") && e.contains("px8 (old-relay)") && e.contains("re-enrol") && e.contains("delete the peer"), "{e}");
+        assert!(!e.contains("spock-mesh-peering"), "{e}");
+        r.netbird["provenance"] = json!(false);
+        let e = format!("{:#}", document(&head(), &r).unwrap_err());
+        assert!(e.contains("no goat_peer_provenance table") && e.contains("spock-mesh-peering"), "{e}");
+    }
+
+    #[test]
+    fn a_one_site_goatnet_gives_every_peer_to_the_hub_and_refuses_any_other_site() {
+        let mut r = rows();
+        r.netbird["mesh"] = json!("one-site");
+        assert_eq!(code(document(&head(), &r)), "GB-651");
+        let hub = Head { site: "zagros", is_hub: true, ..head() };
+        let d = document(&hub, &r).unwrap();
+        let p = d["machines"].as_array().unwrap().iter().find(|m| m["fields"]["kind"] == "mesh_peer").unwrap();
+        assert_eq!((p["fields"]["owner_site"].as_str(), p["fields"]["created_site"].as_str()), (Some("zagros"), Some("zagros")));
+    }
+
+    #[test]
+    fn a_peer_with_no_person_or_a_site_local_last_seen_is_unrecorded() {
+        let mut r = rows();
+        r.netbird["peers"][0]["user_id"] = json!("");
+        r.netbird["liveness"] = json!("peer_connections");
+        let d = document(&head(), &r).unwrap();
+        let f = &d["machines"].as_array().unwrap().iter().find(|m| m["fields"]["kind"] == "mesh_peer").unwrap()["fields"];
+        assert!(f["sponsor"]["unrecorded"].is_string() && f["last_seen"]["unrecorded"].is_string());
+    }
+
+    #[test]
+    fn a_site_whose_node_is_not_a_spock_node_is_refused_not_given_no_peers() {
+        let h = Head { node: "zagros_c", ..head() };
+        assert_eq!(code(document(&h, &rows())), "GB-651");
+        let e = format!("{:#}", document(&h, &rows()).unwrap_err());
+        assert!(e.contains("zagros_c") && e.contains("nodes: zagros, zagros_b"), "{e}");
+    }
+
+    #[test]
+    fn netbird_rows_of_another_shape_are_refused() {
+        let mut r = rows();
+        r.netbird.as_object_mut().unwrap().remove("mesh");
+        assert_eq!(code(document(&head(), &r)), "GB-652");
     }
 
     #[test]

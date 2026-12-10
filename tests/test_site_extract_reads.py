@@ -58,7 +58,11 @@ INSERT INTO onboard_proposal_keys VALUES ('p1', '{MARK}-proposal-key');
 INSERT INTO operator_key_secrets VALUES ('k', '{MARK}-operator-key');
 """,
     "netbird": f"""
-CREATE TABLE peers (id text PRIMARY KEY, key text, setup_key text);
+CREATE TABLE peers (id text PRIMARY KEY, account_id text, key text, name text, user_id text, created_at timestamptz,
+  last_login timestamptz, peer_status_last_seen timestamptz, setup_key text);
+CREATE TABLE groups (id text PRIMARY KEY, name text);
+CREATE TABLE group_peers (group_id text, peer_id text);
+INSERT INTO groups VALUES ('g-all', 'All'), ('g-b', 'zagros-b-users');
 CREATE TABLE users (id text PRIMARY KEY, role text, is_service_user boolean, service_user_name text);
 CREATE TABLE setup_keys (id text, key text);
 CREATE TABLE personal_access_tokens (id text, hashed_token text);
@@ -133,7 +137,7 @@ class SiteExtractReads(unittest.TestCase):
         out = {
             "kratos": kratos,
             "console": psql("id_console_onboard", (SQL / "console.sql").read_text(), schema="public", emails=emails),
-            "netbird": psql("netbird", (SQL / "netbird.sql").read_text(), ids=json.dumps([p["id"] for p in people])),
+            "netbird": psql("netbird", (SQL / "netbird.sql").read_text(), ids=json.dumps([p["id"] for p in people]), site=site),
             "portal": psql("portal_registry", (SQL / "portal.sql").read_text(), schema="public", site=site, hub=hub),
             "hydra": psql("hydra", (SQL / "hydra.sql").read_text(), suffix=suffix, exclude=json.dumps(list(exclude))),
         }
@@ -153,7 +157,7 @@ class SiteExtractReads(unittest.TestCase):
         self.assertEqual(bo["created_at"], "2026-01-01T10:00:00Z")
         self.assertEqual(bo["credential_changed_at"], "2026-03-01T00:00:00Z")
         self.assertEqual(r["console"], [{"email": "bo@example.org", "sponsor": "ana"}])
-        self.assertEqual(r["netbird"]["peers"], 0)
+        self.assertEqual((r["netbird"]["mesh"], r["netbird"]["peers"], r["netbird"]["unplaced"]), ("one-site", [], []))
         self.assertEqual(r["netbird"]["roles"], [{"id": "11111111-1111-1111-1111-111111111111", "role": "admin"}])
         self.assertEqual(r["netbird"]["service_users"], [{"id": "svc-1", "service_user_name": "deploy"}])
         self.assertEqual([m["slot_id"] for m in r["portal"]], ["slot-b"])
@@ -228,13 +232,54 @@ class SiteExtractReads(unittest.TestCase):
             self.assertIn("GB-652: no host of localhost has router_role A", r.stdout)
             self.assertEqual(list(Path(d).iterdir()), [])
 
-    def test_a_peer_is_counted(self):
-        psql("netbird", f"INSERT INTO public.peers VALUES ('p-{uuid.uuid4()}', '{MARK}-wg', '{MARK}-peer-setup');")
-        raw, r = self.read()
-        self.assertEqual(r["netbird"]["peers"], 1)
-        self.assertNotIn(MARK, raw["netbird"])
-        psql("netbird", "DELETE FROM public.peers;")
+    def peers(self):
+        psql("netbird", f"""INSERT INTO public.peers VALUES
+          ('p-b', 'acct', 'wg-b', 'bo-laptop', '11111111-1111-1111-1111-111111111111', '2026-03-01 10:00+00', '2026-03-02 00:00+00',
+           '2026-03-03 00:00+00', '{MARK}-peer-setup'),
+          ('p-hub', 'acct', 'wg-hub', 'hub-relay', '', '2026-03-01 11:00+00', NULL, NULL, '{MARK}-peer-setup'),
+          ('p-old', 'acct', 'wg-old', 'old-sensor', '', '2025-01-01 00:00+00', NULL, NULL, '{MARK}-peer-setup');
+          INSERT INTO public.group_peers VALUES ('g-all', 'p-b'), ('g-b', 'p-b'), ('g-all', 'p-hub');""")
+        self.addCleanup(psql, "netbird", "DELETE FROM public.peers; DELETE FROM public.group_peers;")
 
+    def test_a_one_site_goatnet_reads_every_peer(self):
+        self.peers()
+        raw, r = self.read()
+        nb = r["netbird"]
+        self.assertEqual((nb["mesh"], nb["unplaced"]), ("one-site", []))
+        self.assertEqual([p["id"] for p in nb["peers"]], ["p-b", "p-hub", "p-old"])
+        b = nb["peers"][0]
+        self.assertEqual(b, {"id": "p-b", "name": "bo-laptop", "user_id": "11111111-1111-1111-1111-111111111111", "key": "wg-b",
+                             "created_at": "2026-03-01T10:00:00Z", "last_login": "2026-03-02T00:00:00Z",
+                             "last_seen": "2026-03-03T00:00:00Z", "groups": ["zagros-b-users"]})
+        self.assertNotIn(MARK, raw["netbird"])
+
+    def test_with_spock_a_site_reads_its_own_peers_and_every_unplaced_one(self):
+        self.peers()
+        psql("netbird", """CREATE SCHEMA spock; CREATE TABLE spock.node (node_id int, node_name text);
+          CREATE TABLE spock.local_node (node_id int); INSERT INTO spock.node VALUES (1, 'zagros'), (2, 'zagros_b'); INSERT INTO spock.local_node VALUES (1);
+          CREATE TABLE public.goat_peer_provenance (peer_id text PRIMARY KEY, account_id text, created_site text, created_at timestamptz DEFAULT now());
+          INSERT INTO public.goat_peer_provenance (peer_id, account_id, created_site) VALUES ('p-b', 'acct', 'zagros_b'), ('p-hub', 'acct', 'zagros');""")
+        self.addCleanup(psql, "netbird", "DROP SCHEMA spock CASCADE; DROP TABLE IF EXISTS public.goat_peer_provenance, public.peer_connections;")
+        raw, r = self.read()
+        nb = r["netbird"]
+        self.assertEqual((nb["mesh"], nb["provenance"], nb["liveness"], nb["nodes"]), ("spock", True, "peers", ["zagros", "zagros_b"]))
+        self.assertEqual([p["id"] for p in nb["peers"]], ["p-b"])
+        self.assertEqual(nb["unplaced"], [{"id": "p-old", "name": "old-sensor"}])
+        psql("netbird", "INSERT INTO public.goat_peer_provenance (peer_id, account_id, created_site) VALUES ('p-old', 'acct', 'zagros_gone');")
+        _, r = self.read()
+        self.assertEqual(r["netbird"]["unplaced"], [{"id": "p-old", "name": "old-sensor"}], "a row naming a removed node does not place the peer")
+        psql("netbird", "DELETE FROM public.goat_peer_provenance WHERE peer_id = 'p-old';")
+        _, r = self.read(site="zagros", suffix="-zagros")
+        self.assertEqual([p["id"] for p in r["netbird"]["peers"]], ["p-hub"])
+        self.assertNotIn(MARK, raw["netbird"])
+        psql("netbird", "CREATE TABLE public.peer_connections (peer_id text, last_seen timestamptz);")
+        _, r = self.read()
+        self.assertEqual((r["netbird"]["liveness"], r["netbird"]["peers"][0]["last_seen"]), ("peer_connections", None))
+        psql("netbird", "DROP TABLE public.goat_peer_provenance;")
+        _, r = self.read()
+        nb = r["netbird"]
+        self.assertEqual((nb["provenance"], nb["peers"]), (False, []))
+        self.assertEqual([p["id"] for p in nb["unplaced"]], ["p-b", "p-hub", "p-old"])
 
 if __name__ == "__main__":
     unittest.main()
