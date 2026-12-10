@@ -2857,4 +2857,636 @@ mod tests {
             list_digest(&ca_list(format!("{cur}{next}").as_bytes(), &set))
         );
     }
+
+    // ---- Mutation testing (ops/quality/rust, scope gb-federate-admit): the
+    // ---- helpers phase 10 decides with, each on its own.
+
+    #[test]
+    fn a_setting_is_read_from_the_run_and_a_blank_one_is_unset() {
+        let k = "FED_GB_ADMIT_ENV_TEST";
+        crate::federate::runenv::set(k, "/etc/x");
+        assert_eq!(env(k).as_deref(), Some("/etc/x"));
+        crate::federate::runenv::set(k, "  ");
+        assert_eq!(env(k), None);
+        crate::federate::runenv::unset(k);
+        assert_eq!(env(k), None);
+    }
+
+    #[test]
+    fn a_certificate_line_is_its_subject_and_end_date_else_the_files_digest() {
+        let d = tempfile::tempdir().unwrap();
+        let c = d.path().join("ca.pem");
+        std::fs::write(&c, ca("xab line CA")).unwrap();
+        let line = cert_line(&c);
+        assert!(
+            line.contains("xab line CA") && line.contains("valid until "),
+            "{line}"
+        );
+        let junk = d.path().join("junk.pem");
+        std::fs::write(&junk, b"not a certificate").unwrap();
+        assert_eq!(cert_line(&junk), sha256(b"not a certificate"));
+        assert_eq!(cert_line(&d.path().join("none.pem")), "absent");
+    }
+
+    fn core_with(repo: &Path, pairs: &[(&str, &str)]) -> Result<Core, Vec<&'static str>> {
+        let m: BTreeMap<String, String> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        Core::from_vars(repo, "xab", "zagros", None, move |k| m.get(k).cloned())
+    }
+
+    /// The slot check is the one the deployment names: skip, a registry
+    /// database, a registry over ssh; with none named, not applicable when
+    /// the deployment keeps no slot list (FED_SLOT_ENV names whose), and
+    /// refused when it keeps one.
+    #[test]
+    fn the_slot_check_is_the_one_the_deployment_names() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(
+            slot_anchor_file(Path::new("/r"), "zagros-dev"),
+            PathBuf::from("/r/ops/ansible/group_vars/zagros_dev_hosts/zenoh-lazy-storage.yml")
+        );
+        let base = [
+            ("FED_CORE_ACL_ORG", "/w/org.json5"),
+            ("FED_CORE_PLAY", "core.yml"),
+        ];
+        let with = |extra: &[(&str, &str)]| core_with(d.path(), &[&base[..], extra].concat());
+        assert!(matches!(
+            with(&[
+                ("FED_SLOT_CHECK", "skip"),
+                ("FED_SLOT_REGISTRY_DB", "reg.db")
+            ])
+            .unwrap()
+            .slot,
+            Slot::Skip
+        ));
+        assert!(matches!(
+            with(&[("FED_SLOT_REGISTRY_DB", "reg.db"), ("FED_SLOT_PG_SSH", "pg-host")]).unwrap().slot,
+            Slot::Db(ref s) if s == "reg.db"
+        ));
+        assert!(matches!(
+            with(&[("FED_SLOT_PG_SSH", "pg-host")]).unwrap().slot,
+            Slot::Pg(ref s) if s == "pg-host"
+        ));
+        assert!(matches!(
+            with(&[]).unwrap().slot,
+            Slot::NotApplicable(ref why) if why.contains("zagros_hosts/zenoh-lazy-storage.yml")
+        ));
+        let anchors = slot_anchor_file(d.path(), "zagros");
+        std::fs::create_dir_all(anchors.parent().unwrap()).unwrap();
+        std::fs::write(&anchors, "zenoh_slot_anchors: []\n").unwrap();
+        let Err(missing) = with(&[]) else {
+            panic!("a kept slot list with no registry named is admitted")
+        };
+        assert!(
+            missing
+                .iter()
+                .any(|m| m.starts_with("FED_SLOT_REGISTRY_DB")),
+            "{missing:?}"
+        );
+        assert!(matches!(
+            with(&[("FED_SLOT_ENV", "other")]).unwrap().slot,
+            Slot::NotApplicable(_)
+        ));
+        // The route the restart takes, as the summary names it.
+        assert_eq!(
+            with(&[("FED_SLOT_CHECK", "skip")]).unwrap().route(),
+            "the play core.yml on xab_core"
+        );
+        let restart = core_with(
+            d.path(),
+            &[
+                ("FED_CORE_ACL_ORG", "/w/org.json5"),
+                ("FED_CORE_RESTART", "systemctl restart zenoh"),
+                ("FED_CORE_DRY_RUN", "skip"),
+                ("FED_SLOT_CHECK", "skip"),
+            ],
+        )
+        .unwrap();
+        assert_eq!(
+            restart.route(),
+            "FED_CORE_RESTART (systemctl restart zenoh)"
+        );
+    }
+
+    #[test]
+    fn a_command_passes_on_exit_0_and_gives_its_exit_code_otherwise() {
+        let d = tempfile::tempdir().unwrap();
+        assert_eq!(bash(d.path(), "true"), Ok(()));
+        assert_eq!(bash(d.path(), "exit 3"), Err(3));
+        assert_eq!(
+            capture(d.path(), "printf 'one\\ntwo'"),
+            Ok("one\ntwo".to_string())
+        );
+        assert_eq!(capture(d.path(), "printf x; exit 4"), Err(4));
+    }
+
+    #[test]
+    fn a_restore_of_a_file_that_was_never_placed_or_recorded_succeeds() {
+        let d = tempfile::tempdir().unwrap();
+        let never = vec![(
+            d.path().join("never-placed"),
+            None,
+            d.path().join("no-record"),
+        )];
+        assert_eq!(restore(&never), Vec::<String>::new());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_placed_file_keeps_the_mode_of_what_it_replaces_and_a_new_key_is_private() {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let mode = |p: &Path| std::fs::metadata(p).unwrap().permissions().mode() & 0o7777;
+        let kept = d.path().join("cfg.json5");
+        std::fs::write(&kept, "old").unwrap();
+        std::fs::set_permissions(&kept, std::fs::Permissions::from_mode(0o640)).unwrap();
+        write_in_place(&kept, b"new").unwrap();
+        assert_eq!(std::fs::read_to_string(&kept).unwrap(), "new");
+        assert_eq!(mode(&kept), 0o640);
+        let key = d.path().join("router-key.pem");
+        write_in_place(&key, b"k").unwrap();
+        assert_eq!(mode(&key), 0o600);
+        // A new file that is not a key is 0644 (less the umask, as a reference
+        // file written the same way shows).
+        let fresh = d.path().join("ca.pem");
+        write_in_place(&fresh, b"c").unwrap();
+        let reference = d.path().join("reference");
+        write_private(&reference, b"r", 0o644).unwrap();
+        assert_eq!(mode(&fresh), mode(&reference));
+    }
+
+    #[test]
+    fn the_bound_trust_is_the_bundles_fingerprints_sorted() {
+        let t = Trust {
+            path: "/etc/x/tls/ca-root-cert.pem".into(),
+            certs: vec![
+                ("sha256:bb".into(), "CN=b".into()),
+                ("sha256:aa".into(), "CN=a".into()),
+            ],
+            compose: String::new(),
+            compose_sha: String::new(),
+            compose_text: String::new(),
+            container: String::new(),
+            tls: String::new(),
+            cfg: String::new(),
+        };
+        assert_eq!(t.bound(), "sha256:aa\nsha256:bb");
+    }
+
+    /// Confirmation 2 runs only in a deploy (an approved plan) that asks
+    /// for it: by digest, by review in a pull request, or at a terminal.
+    #[test]
+    fn confirmation_2_is_active_only_in_a_deploy_that_asks_for_it() {
+        let active_with = |plan: bool, approve: bool, pr: bool, ask: bool, by_hand: bool| {
+            let mut s = Surface {
+                plan: plan.then(|| super::super::deploy::Approved {
+                    repo: PathBuf::new(),
+                    peering: "xab".into(),
+                    path: PathBuf::new(),
+                    hash: String::new(),
+                    how: "flag".into(),
+                    resources: Vec::new(),
+                }),
+                admission: Admission {
+                    approve: approve.then(|| "sha256:00".to_string()),
+                    review_in_pr: pr,
+                    by_hand,
+                },
+                ..Surface::default()
+            };
+            s.values.ask = ask;
+            active(&s)
+        };
+        assert!(!active_with(false, true, true, true, false));
+        assert!(
+            active_with(true, false, false, false, false),
+            "a deploy admits by the command unless --no-confirm"
+        );
+        assert!(!active_with(true, false, false, false, true));
+        assert!(active_with(true, true, false, false, true));
+        assert!(active_with(true, false, true, false, true));
+        assert!(active_with(true, false, false, true, true));
+    }
+
+    #[test]
+    fn the_edge_partner_ca_path_is_a_plain_value_the_edge_group_names() {
+        let d = tempfile::tempdir().unwrap();
+        let f = d.path().join("ops/ansible/group_vars/edge/vars.yml");
+        std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        let at = |v: &str| {
+            std::fs::write(&f, format!("goat_zenoh_edge_partner_ca_path: {v}\n")).unwrap();
+            edge_partner_ca_path(d.path(), "edge")
+        };
+        assert_eq!(
+            at("/etc/x/partner-ca.pem"),
+            Some(PathBuf::from("/etc/x/partner-ca.pem"))
+        );
+        assert_eq!(at("\"  \""), None);
+        assert_eq!(at("\"{{ edge_ca }}\""), None);
+        std::fs::remove_file(&f).unwrap();
+        assert_eq!(edge_partner_ca_path(d.path(), "edge"), None);
+    }
+
+    // ---- A goat-zenoh role core, its machine's variables given through the
+    // ---- admit_role test hooks.
+
+    fn role() -> super::super::admit_role::RoleCore {
+        super::super::admit_role::RoleCore {
+            group: "core_router".into(),
+            inventory: "inventory/core-router.ini".into(),
+            site_id: "zagros".into(),
+            play: "zenoh-deploy.yml".into(),
+            machines: 1,
+        }
+    }
+
+    /// The core machine's variables, for this test thread.
+    fn machine(vars: &[(&str, serde_json::Value)]) {
+        use super::super::admit_role::{set_test_host_vars, set_test_inventory_list};
+        set_test_inventory_list(Some(
+            serde_json::json!({"core_router": {"hosts": ["zagros-core"]}}),
+        ));
+        set_test_host_vars(Some(Ok(vars
+            .iter()
+            .map(|(k, x)| (k.to_string(), x.clone()))
+            .collect())));
+    }
+
+    /// The core machine, its variables unreadable.
+    fn machine_unreadable() {
+        machine(&[]);
+        super::super::admit_role::set_test_host_vars(None);
+    }
+
+    fn no_machine() {
+        super::super::admit_role::set_test_host_vars(None);
+        super::super::admit_role::set_test_inventory_list(None);
+    }
+
+    fn why(s: Step) -> String {
+        s.rows[0].detail.clone()
+    }
+
+    fn refused<T>(r: Result<T, Step>) -> String {
+        match r {
+            Ok(_) => panic!("not refused"),
+            Err(s) => why(s),
+        }
+    }
+
+    #[test]
+    fn a_core_whose_inventory_sets_the_restart_variable_or_cannot_be_read_is_refused() {
+        let d = tempfile::tempdir().unwrap();
+        let var = super::super::admit_role::ADMIT_RESTART_VAR;
+        machine(&[("zenoh_stack", "zagros-zenoh".into())]);
+        assert!(role_restart_var_check(d.path(), &role()).is_ok());
+        machine(&[(var, true.into())]);
+        let e = why(role_restart_var_check(d.path(), &role()).unwrap_err());
+        assert!(
+            e.contains(var) && e.contains("only admission's restart run passes"),
+            "{e}"
+        );
+        machine_unreadable();
+        let e = why(role_restart_var_check(d.path(), &role()).unwrap_err());
+        assert!(e.contains("is not known"), "{e}");
+        no_machine();
+    }
+
+    #[test]
+    fn the_router_leaf_goes_where_the_role_reads_it() {
+        let d = tempfile::tempdir().unwrap();
+        let (cert, key) = (
+            "/etc/zagros-zenoh/tls/router-cert.pem",
+            "/etc/zagros-zenoh/tls/router-key.pem",
+        );
+        machine(&[
+            ("zenoh_router_leaf_cert_path", cert.into()),
+            ("zenoh_router_leaf_key_path", key.into()),
+        ]);
+        assert!(role_leaf_check(
+            d.path(),
+            &role(),
+            Some(Path::new(cert)),
+            Some(Path::new(key))
+        )
+        .is_ok());
+        let e = why(role_leaf_check(
+            d.path(),
+            &role(),
+            Some(Path::new("/w/router-cert.pem")),
+            Some(Path::new(key)),
+        )
+        .unwrap_err());
+        assert!(
+            e.contains("zenoh_router_leaf_cert_path") && e.contains("/w/router-cert.pem"),
+            "{e}"
+        );
+        let e = why(role_leaf_check(d.path(), &role(), Some(Path::new(cert)), None).unwrap_err());
+        assert!(
+            e.contains("zenoh_router_leaf_key_path") && e.contains("no path"),
+            "{e}"
+        );
+        no_machine();
+    }
+
+    /// `ops/scripts/with-aws` for a checkout whose core host is the folder
+    /// `@HOST@`: the Ansible module calls admission makes (fetch, stat, find)
+    /// read files under it as the core host's `/`, and the role's play prints
+    /// `@HOST@/../dry-run.txt`.
+    const FAKE_WITH_AWS: &str = r#"#!/usr/bin/env python3
+import json, os, shutil, sys
+host = "@HOST@"
+a = sys.argv[sys.argv.index("--") + 1:]
+if a[0].endswith("ansible-preflight.sh"):
+    sys.stdout.write(open(os.path.join(host, "..", "dry-run.txt")).read())
+    sys.exit(0)
+mod = a[a.index("-m") + 1]
+args = json.loads(a[a.index("-a") + 1])
+if mod == "ansible.builtin.fetch":
+    src = host + args["src"]
+    if not os.path.isfile(src):
+        print("zagros-core | FAILED! => {}")
+        sys.exit(2)
+    shutil.copyfile(src, args["dest"])
+    print("zagros-core | CHANGED => {}")
+elif mod == "ansible.builtin.stat":
+    p = host + args["path"]
+    st = {"exists": os.path.lexists(p)}
+    if st["exists"]:
+        st["islnk"] = os.path.islink(p)
+    print("zagros-core | SUCCESS => " + json.dumps({"stat": st}))
+elif mod == "ansible.builtin.find":
+    files = []
+    for d, dirs, names in os.walk(host + args["paths"]):
+        for n in dirs + names:
+            q = os.path.join(d, n)
+            if os.path.islink(q):
+                files.append({"path": q[len(host):]})
+    print("zagros-core | SUCCESS => " + json.dumps({"matched": len(files), "files": files}))
+else:
+    sys.exit(3)
+"#;
+
+    /// A checkout (`<dir>/repo`) whose Ansible calls reach a stand-in core
+    /// host (`<dir>/host`) holding `files`.
+    #[cfg(unix)]
+    fn fake_core(files: &[(&str, Vec<u8>)]) -> tempfile::TempDir {
+        use std::os::unix::fs::PermissionsExt;
+        let d = tempfile::tempdir().unwrap();
+        let host = d.path().join("host");
+        for (p, b) in files {
+            let f = host.join(p.trim_start_matches('/'));
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(&f, b).unwrap();
+        }
+        std::fs::create_dir_all(host.join("etc")).unwrap();
+        std::fs::create_dir_all(d.path().join("repo/ops/ansible")).unwrap();
+        std::fs::create_dir_all(d.path().join("work")).unwrap();
+        let script = d.path().join("repo/ops/scripts/with-aws");
+        std::fs::create_dir_all(script.parent().unwrap()).unwrap();
+        std::fs::write(
+            &script,
+            FAKE_WITH_AWS.replace("@HOST@", &host.display().to_string()),
+        )
+        .unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        d
+    }
+
+    const COMPOSE: &str = include_str!("testdata/goat-zenoh-docker-compose.yml");
+    const CFG: &str = "/etc/zagros-zenoh/config.json5";
+    const BUNDLE: &str = "/etc/zagros-zenoh/tls/ca-root-cert.pem";
+    const EXTRA: &str = "/etc/zagros-zenoh/extra/partner-root.pem";
+    const RENDER: &str = r#"{ transport: { link: { tls: { root_ca_certificate: "/etc/zagros-zenoh/tls/ca-root-cert.pem", enable_mtls: true } } },
+      listen: { endpoints: ["tls/0.0.0.0:7447"] } }"#;
+
+    fn slot_pool_core_vars() {
+        machine(&[
+            ("zenoh_stack", "zagros-zenoh".into()),
+            ("goat_zenoh_tls_dir", "/etc/zagros-zenoh/tls".into()),
+            (
+                "goat_zenoh_compose_path",
+                "/opt/zagros-zenoh/docker-compose.yml".into(),
+            ),
+            ("goat_zenoh_config_path", CFG.into()),
+            ("goat_zenoh_extra_ca_paths", serde_json::json!([EXTRA])),
+        ]);
+    }
+
+    /// The trust admission binds: the CA bundle the render names, read from
+    /// the core host, with every extra trust root in it, behind a compose
+    /// file that mounts the configuration and TLS folder admission reads, and
+    /// no symbolic link among them. Then the compose file is held to its
+    /// digest at the restart.
+    #[cfg(unix)]
+    #[test]
+    fn the_trust_admission_binds_is_the_bundle_the_render_and_the_compose_file_name() {
+        let (root, extra) = (ca("zagros CA"), ca("partner extra root"));
+        let bundle = format!("{root}{extra}");
+        let host = |extra_file: &str, compose: &str| {
+            vec![
+                (
+                    "/opt/zagros-zenoh/docker-compose.yml",
+                    compose.as_bytes().to_vec(),
+                ),
+                (CFG, b"{}\n".to_vec()),
+                (BUNDLE, bundle.as_bytes().to_vec()),
+                (EXTRA, extra_file.as_bytes().to_vec()),
+            ]
+        };
+        slot_pool_core_vars();
+        let d = fake_core(&host(&extra, COMPOSE));
+        let (repo, work) = (d.path().join("repo"), d.path().join("work"));
+        let Ok(t) = role_trust(&repo, &role(), &work, RENDER, CFG) else {
+            panic!("the trust is not bound")
+        };
+        assert_eq!(
+            (t.path.as_str(), t.tls.as_str(), t.cfg.as_str()),
+            (BUNDLE, "/etc/zagros-zenoh/tls", CFG)
+        );
+        assert_eq!(
+            t.certs.iter().map(|(f, _)| f.clone()).collect::<Vec<_>>(),
+            pem_fingerprints(bundle.as_bytes())
+        );
+        assert!(
+            t.certs[0].1.contains("zagros CA") && t.certs[1].1.contains("partner extra root"),
+            "{:?}",
+            t.certs
+        );
+        assert_eq!(t.container, "zagros-zenoh-router");
+        assert_eq!(
+            (t.compose_sha.as_str(), t.compose_text.as_str()),
+            (sha256(COMPOSE.as_bytes()).as_str(), COMPOSE)
+        );
+        // The compose file is held to the digest approved.
+        let local = work.join("compose-now.yml");
+        assert_eq!(compose_held(&repo, &role(), &t, &local), Ok(()));
+        std::fs::write(
+            d.path().join("host/opt/zagros-zenoh/docker-compose.yml"),
+            format!("{COMPOSE}\n"),
+        )
+        .unwrap();
+        let e = compose_held(&repo, &role(), &t, &local).unwrap_err();
+        assert!(
+            e.contains(&format!(
+                "it is {}",
+                sha256(format!("{COMPOSE}\n").as_bytes())
+            )),
+            "{e}"
+        );
+
+        // An extra trust root the bundle does not hold.
+        let stranger = ca("not in the bundle");
+        let d = fake_core(&host(&stranger, COMPOSE));
+        let e = refused(role_trust(
+            &d.path().join("repo"),
+            &role(),
+            &d.path().join("work"),
+            RENDER,
+            CFG,
+        ));
+        assert!(
+            e.contains("is not in the CA bundle") && e.contains(EXTRA),
+            "{e}"
+        );
+        // A render that names another bundle.
+        let d = fake_core(&host(&extra, COMPOSE));
+        let other = RENDER.replace(BUNDLE, "/etc/zagros-zenoh/other/ca.pem");
+        let e = refused(role_trust(
+            &d.path().join("repo"),
+            &role(),
+            &d.path().join("work"),
+            &other,
+            CFG,
+        ));
+        assert!(
+            e.contains(
+                "the render makes the router load the CA bundle /etc/zagros-zenoh/other/ca.pem"
+            ),
+            "{e}"
+        );
+        // A compose file that mounts another configuration.
+        let moved = COMPOSE.replace(
+            "/etc/zagros-zenoh/config.json5:/etc/zenoh/config.json5",
+            "/etc/zagros-zenoh/other.json5:/etc/zenoh/config.json5",
+        );
+        assert_ne!(moved, COMPOSE);
+        let d = fake_core(&host(&extra, &moved));
+        let e = refused(role_trust(
+            &d.path().join("repo"),
+            &role(),
+            &d.path().join("work"),
+            RENDER,
+            CFG,
+        ));
+        assert!(e.contains("mounts the router's configuration at /etc/zenoh/config.json5 from /etc/zagros-zenoh/other.json5"), "{e}");
+        // A symbolic link in the TLS folder.
+        let d = fake_core(&host(&extra, COMPOSE));
+        std::os::unix::fs::symlink("/tmp", d.path().join("host/etc/zagros-zenoh/tls/elsewhere"))
+            .unwrap();
+        let e = refused(role_trust(
+            &d.path().join("repo"),
+            &role(),
+            &d.path().join("work"),
+            RENDER,
+            CFG,
+        ));
+        assert!(
+            e.contains("symbolic link") && e.contains("/etc/zagros-zenoh/tls/elsewhere"),
+            "{e}"
+        );
+        no_machine();
+    }
+
+    /// A live configuration with this partner's entries (acl_entries.rs's
+    /// own test configuration).
+    const LIVE: &str = r#"// a core
+{
+  access_control: {
+    rules: [
+      {
+        id: "sovereign-xab-r",
+        messages: ["put"],
+        flows: ["egress"],
+        permission: "allow",
+        key_exprs: ["from/xaa/rel-a/**"],
+      },
+    ],
+    subjects: [
+      { id: "sovereign-xab", cert_common_names: ["fed.xab.xaa.01"] },
+    ],
+    policies: [
+      { rules: ["sovereign-xab-r"], subjects: ["sovereign-xab"] },
+    ],
+  },
+}
+"#;
+
+    const PEERINGS: &str = "zenoh_sovereign_peerings:\n- sovereign: xab\n  cn: fed.xab.xaa.01\n";
+
+    /// The rules a slot-pool core will load come from the role's dry run with
+    /// the staged peerings: a staged list the group already declares changes
+    /// nothing and is admitted as such; a staged list that differs must
+    /// change this partner's entries, and a dry run that changes none is
+    /// refused.
+    #[cfg(unix)]
+    #[test]
+    fn the_rules_a_slot_pool_core_loads_are_read_from_the_dry_run_with_the_staged_peerings() {
+        slot_pool_core_vars();
+        let run = |staged: &str, declared: &str| {
+            let d = fake_core(&[(CFG, LIVE.as_bytes().to_vec())]);
+            std::fs::write(
+                d.path().join("dry-run.txt"),
+                "PLAY [core_router] ****\n\nTASK [goat-zenoh : Render zenoh config.json5 directly (slot-pool mode)] ****\nok: [zagros-core]\n\nPLAY RECAP ****\n",
+            )
+            .unwrap();
+            let repo = d.path().join("repo");
+            let declared_at = super::super::admit_role::peerings_file(&repo, "core_router");
+            std::fs::create_dir_all(declared_at.parent().unwrap()).unwrap();
+            std::fs::write(&declared_at, declared).unwrap();
+            let plan = vec![
+                (
+                    "their-ca.pem".to_string(),
+                    b"x: 1\n".to_vec(),
+                    PathBuf::from("/w/their-ca.pem"),
+                ),
+                (
+                    "peerings.yml".to_string(),
+                    staged.as_bytes().to_vec(),
+                    declared_at.clone(),
+                ),
+            ];
+            role_rules(
+                &repo,
+                &role(),
+                "xab",
+                &plan,
+                &d.path().join("work/admission"),
+            )
+            .map(|r| {
+                (
+                    r.cfg,
+                    r.list_changes,
+                    r.changes.partner_changed,
+                    r.cns.len(),
+                )
+            })
+            .map_err(why)
+        };
+        assert_eq!(run(PEERINGS, PEERINGS), Ok((CFG.to_string(), false, 0, 1)));
+        // An empty list written either way is no change.
+        let (empty, none) = (
+            "zenoh_sovereign_peerings: []\n",
+            "zenoh_sovereign_peerings:\n",
+        );
+        assert_eq!(run(none, empty), Ok((CFG.to_string(), false, 0, 0)));
+        let e = run(PEERINGS, empty).unwrap_err();
+        assert!(
+            e.contains("GB-195") && e.contains("changes none of xab's entries"),
+            "{e}"
+        );
+        no_machine();
+    }
 }
