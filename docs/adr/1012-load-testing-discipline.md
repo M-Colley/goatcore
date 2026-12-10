@@ -1,7 +1,8 @@
 ---
 adr: 1012
 title: Load testing as a required pre-production test class
-status: Proposed
+status: Superseded
+superseded_by: 1321
 date: 2026-04-28
 authors:
   - maintainers
@@ -17,7 +18,9 @@ glossary: docs/adr/GLOSSARY.md
 
 ## Status
 
-Proposed. Built in part: a load harness for the Zenoh fabric (`ops/loadtest/`, design `docs/design/zenoh-loadtest.md`). No CI gate requires a load verdict before a production-ready claim.
+Superseded by [ADR 1321](1321-relay-throughput-and-memory-are-measured-on-every-merge-against-the-last-ten.md) (2026-12-10): regression gates per merge; ceilings stay dated measurements. The text below is the decision as proposed.
+
+Was: Proposed. Built in part: a load harness for the Zenoh fabric (`ops/loadtest/`, design `docs/design/zenoh-loadtest.md`). No CI gate requires a load verdict before a production-ready claim.
 
 Promotion to Accepted is gated on:
 
