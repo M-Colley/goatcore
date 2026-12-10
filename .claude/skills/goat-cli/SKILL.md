@@ -226,3 +226,7 @@ bounds session set-up, not streaming), `--uuid` (raw slot anchors instead of ali
 
 Prefer a `goat` verb over a raw `curl`, `docker exec`, `ssh` or zenoh call: the verb
 carries the honesty grading, the observer labels and the error codes.
+
+## Before you push a change to goatcore
+
+Changing goatcore itself (code, docs or this skill): run `ops/ci/local-gates.sh` before every push; the [ci skill](../ci/SKILL.md) covers it.

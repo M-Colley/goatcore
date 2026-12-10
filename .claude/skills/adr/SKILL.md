@@ -80,7 +80,7 @@ An accepted ADR is not edited except for typo fixes and its `Superseded by` fiel
 
 ## 5. Run the gates before pushing
 
-All run in `.github/workflows/docs-guards.yml`; each runs locally:
+Run `ops/ci/local-gates.sh` before every push: it runs every gate below that can run here, and any other the change faces (the [ci skill](../ci/SKILL.md)). All run in `.github/workflows/docs-guards.yml`; each also runs on its own:
 
 | Script | Refuses |
 |---|---|

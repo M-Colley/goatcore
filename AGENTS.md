@@ -46,15 +46,21 @@ A tool or image built from this repository is the same for every deployment that
 
 ## Before you push
 
-Run the gates for what you touched; the table in [CONTRIBUTING.md](CONTRIBUTING.md#gates) maps each kind of change to its script. The common ones:
+Run the CI gates your change faces, here, before every push:
 
 ```bash
-cd crates && cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace
-bash ops/ci/check-no-identity-spillage.sh
-bash ops/ci/check-bash-portability.sh        # shell runs on bash 3.2
+ops/ci/local-gates.sh            # every gate CI will run for this change; exits non-zero on a failure
+ops/ci/local-gates.sh --list     # what CI will run and why, without running it
+ops/ci/local-gates.sh --fast     # skip the slow suites while iterating; run it in full before the push
 ```
 
-A red check names its script, so every failure reproduces locally.
+It selects with the workflows' own triggers, paths filters and conditions, so it is the same selection a person or an agent gets. [CONTRIBUTING.md](CONTRIBUTING.md#gates) has every flag, how the merge queue works, and what to do when a pull request is red. The rules that save the most CI time:
+
+- A pull request red twice in a row: stop pushing, run `ops/ci/local-gates.sh` on the exact head, fix every failure together, push once.
+- Documents-only changes go in their own pull request: they run no build job and merge fast. Some Markdown counts as code (`docs/reference/`, `docs/operators/`, `docs/tutorials/`, and the files in `ops/ci/doc-test-inputs.txt`); `ops/ci/local-gates.sh --list` shows which a change is.
+- Poll checks at most every 5 to 10 minutes, prefer GraphQL, and never loop `gh run watch` on a shared account.
+
+The `ci` skill in `.claude/skills/ci/` is this procedure for an agent.
 
 ### Build and validate the affected component
 

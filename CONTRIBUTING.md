@@ -20,23 +20,56 @@ Thank you for working on goat. This page is the whole process; nothing else is r
 
 ## Gates
 
-Every CI check is a script you can run locally before you push. The ones that apply to most changes:
+Run one command before every push:
 
-| Change touches | Run |
+```bash
+ops/ci/local-gates.sh
+```
+
+It reads the change since `origin/main` (committed, staged, unstaged and untracked files), selects the CI gates that change will face with the workflows' own triggers, paths filters and `if:` conditions, runs them here, and prints a table with one row per gate. It exits non-zero when any gate fails, and the failed step's log path is printed under the table. A step that needs the runner (root, containers, the GitHub API) shows as `ci-only` with the reason and runs in CI alone.
+
+| Flag | What it does |
 |---|---|
-| anything | `ops/ci/check-no-identity-spillage.sh` · `ops/ci/check-no-live-secret.sh` — no keys, addresses or credential values in a committed file |
-| Rust (`crates/`) | `cd crates && cargo fmt --check && cargo clippy --workspace -- -D warnings && cargo test --workspace` |
-| Go (`ops/*/go.mod`) | `go vet ./... && go test ./...` in that module |
-| A `goat` or `goatbuilder` command or flag | regenerate the reference (`goat docs --markdown > docs/goat-cli-book/src/reference.md`, `goatbuilder docs --markdown > docs/reference/goatbuilder/command-reference.md`), then `ops/ci/check-skills-current.py` — the skill in `.claude/skills/` names every top-level command, and every command and flag it cites exists |
-| Ansible | `ops/ci/check-role-template-refs-resolve.sh` · `ansible-playbook --syntax-check` on the playbook you changed |
-| Shell | `shellcheck` · `ops/ci/check-bash-portability.sh` (scripts must run on bash 3.2) |
-| Docs | `ops/ci/check-no-quoted-chat.py` — a document states requirements and decisions in its own voice, with no quoted session messages or rulings credited to a person; words meant as a record are quoted, cleaned up, only in a blockquote after a line `Stated requirement:` · `ops/ci/check-doc-links.py` · `ops/ci/check-doc-code-citations.sh` — every `path:line` citation must point at an existing line · `ops/ci/check-doc-signer-identity.py` — every documented cosign identity is a release signer's |
+| `--list` | prints each gate CI will run for this change, its steps and why it was selected; runs nothing |
+| `--only <gate>` | runs one gate, by a name from `--list` (`rust-clippy`, `docs-guards.yml/docs`) or a workflow prefix (`ci.yml`) |
+| `--fast` | skips the slow suites (cargo test, pytest, bats, go test, govulncheck) and lists each one skipped |
+| `--base <ref>` | measures the change from the merge base with `<ref>` instead of `origin/main` |
+| `--queue` | selects as the merge queue does: an entry that changes anything but documents runs all of `ci.yml` |
+| `--keep` | keeps the run directory of plans and logs (kept anyway when a gate fails) |
+
+Run `git fetch origin main` first, so the change is measured against the `main` CI will merge it into. The gates use the tools on your machine: a step that fails with a missing command or Python module names what to install, and the workflow it came from shows how CI installs it. Workflow steps are written for Linux; on macOS, `brew install bash gnu-sed grep coreutils findutils gnu-tar` and the script puts those GNU tools first for the steps it runs. `ops/ci/check-no-live-secret.sh` runs here and never in CI, because it compares the change with the live values loaded in your environment.
+
+The gates that apply to most changes, by what they touch, for reading a red result:
+
+| Change touches | Gates |
+|---|---|
+| anything | `identity-spillage` (`ops/ci/check-no-identity-spillage.sh`) · `live-secret` (`ops/ci/check-no-live-secret.sh`) — no keys, addresses or credential values in a committed file |
+| Rust (`crates/`, `goat-relay*`) | `rust-fmt`, `rust-clippy` (`-D warnings`) and `rust-test` for each touched package, plus the crate's own workflow (`goat-cli-pr.yml`, `goatbuilder-pr.yml`, `error-catalog.yml`) |
+| Go (`ops/*/go.mod`) | `go`: build, vet and test in each touched module; `ci.yml/go-vuln` |
+| A `goat` or `goatbuilder` command or flag | regenerate the reference (`goat docs --markdown > docs/goat-cli-book/src/reference.md`, `goatbuilder docs --markdown > docs/reference/goatbuilder/command-reference.md`); `ops/ci/check-skills-current.py` in `ci.yml/ops-ci-guards` checks the skills in `.claude/skills/` against it |
+| Ansible | `ci.yml/python-and-ansible` (template references, playbook parse) and `ansible-syntax-check.yml` |
+| Shell | `bats-bash32` (the Bats suite under bash 3.2) · `ops/ci/check-bash-portability.sh` in `ci.yml/python-and-ansible` |
+| Docs | `docs-guards.yml/docs`: ADR numbers and index, links (`ops/ci/check-doc-links.py`), `path:line` citations (`ops/ci/check-doc-code-citations.sh`), signer identities. `ops/ci/check-no-quoted-chat.py` in `ci.yml/ops-ci-guards`: a document states requirements and decisions in its own voice, with no quoted session messages or rulings credited to a person; words meant as a record are quoted, cleaned up, only in a blockquote after a line `Stated requirement:` |
 | An ADR | add its row to `docs/adr/INDEX.md` in the same change; ADRs are never rewritten, they are superseded |
-| A workflow (`.github/workflows/`) | `ops/ci/check-workflow-discipline.py` · `ops/ci/check-reusable-workflow-permissions.py` · pin every external action by its full commit SHA with the version in a trailing comment; declare top-level `permissions` (default `contents: read`); put a write scope on the job that needs it; under `pull_request_target` take no checkout `ref` from the event. The four rules, W1 to W4, are in [ci-discipline.md](docs/design/ci-discipline.md#rules-for-writing-a-workflow) |
+| A workflow (`.github/`) | `actionlint` and `workflow-lint.yml/zizmor` · `ops/ci/check-workflow-discipline.py` · pin every external action by its full commit SHA with the version in a trailing comment; declare top-level `permissions` (default `contents: read`); put a write scope on the job that needs it; under `pull_request_target` take no checkout `ref` from the event. The four rules, W1 to W4, are in [ci-discipline.md](docs/design/ci-discipline.md#rules-for-writing-a-workflow) |
 | A dependency, a lock file or a `go.mod` | update a dependency that has a published advisory, or record the advisory id and a factual reason in the `osv-scanner.toml` beside that lock file, and keep the ignore list in `.github/workflows/rust-audit.yml` consistent. See [Dependency advisories](docs/design/openssf-scorecard.md#dependency-advisories) |
 | A release workflow, or cutting a release | the release carries `SHA256SUMS`, its signature, and for `wg-cp0` and the grant-crypto SDK a signature per asset and a build provenance file. See [Release signatures and provenance](docs/design/openssf-scorecard.md#release-signatures-and-provenance) |
 
-The pull-request workflow runs the same scripts. A red gate names the script, so the fix is reproducible locally.
+### Keep documents-only changes in their own pull request
+
+A pull request that changes only documents as `ci.yml`'s `changes` job classes them: Markdown and images under `docs/`, except `docs/reference/`, `docs/operators/`, `docs/tutorials/`, `ops/federation/`, files under `tests/`, `testdata/`, `fixtures/`, `templates/` or `files/` directories, and the Markdown files tests read (`ops/ci/doc-test-inputs.txt`), which count as code, runs no build job (Rust, Go, Python tests, Bats) on the pull request or in the merge queue, so it merges in minutes. The same text in a pull request with code waits for the full build and is ejected with the code when the code fails. `ops/ci/local-gates.sh --list` shows which side of that line a change is on: a documents-only change lists no `python-and-ansible`, `python-tests`, `bats-bash32` or `rust` gate.
+
+### How the merge queue works
+
+A pull request added to the merge queue is built on top of `main` and every entry ahead of it, and `ci.yml` runs in full for any entry that changes code. A red queue build ejects that entry and rebuilds every entry behind it without it, so one red entry costs each pull request behind it a full rebuild. Run `ops/ci/local-gates.sh --queue` before queuing a change that touches code the pull request's narrower selection did not build.
+
+### A red pull request
+
+- **Read the result job.** A check named `<workflow>-result` or `ci-result` only collects its workflow's jobs; its log lists their results. Open the job it names as `failure` in the same run (`rust`, `python-tests`, `docs`) and read that job's failed step: that is the error.
+- **Red twice in a row: stop pushing.** Run `ops/ci/local-gates.sh` on the exact head you pushed (`git status` clean, `git log -1` the commit CI reported on), fix every failure it reports, rerun it until it exits 0, and push once.
+- **Polling, for people and automation alike.** CI on a pull request takes tens of minutes. Check results at most every 5 to 10 minutes, prefer one GraphQL query for every check of a pull request (`gh pr checks`, or `gh api graphql` on `statusCheckRollup`), and never run `gh run watch` or a polling loop on a shared account: its API budget is shared with everyone using that account.
+
+A red gate names its workflow, job and step, and `ops/ci/local-gates.sh --only <gate>` runs that gate here.
 
 Every pull request also gets a `codeql` run, whatever files it changes. It takes about three minutes and is not a required check ([codeql-coverage.md](docs/design/codeql-coverage.md)).
 

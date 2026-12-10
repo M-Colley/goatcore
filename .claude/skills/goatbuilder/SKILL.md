@@ -120,3 +120,7 @@ Run the gates for what you touched (`CONTRIBUTING.md`, "Gates"). Then, for the p
 | How a run reaches hosts, and doors | `docs/reference/goatbuilder/05-reaching-hosts.md` |
 | A refusal or a failed phase | `docs/reference/goatbuilder/12-errors.md`, then `goatbuilder explain` |
 | A standup's phases | `ops/goatbuilder/standup-dag.yaml` and `docs/reference/goatbuilder/10-sites.md` |
+
+## Before you push a change to goatcore
+
+Changing goatcore itself (code, docs or this skill): run `ops/ci/local-gates.sh` before every push; the [ci skill](../ci/SKILL.md) covers it.
