@@ -37,9 +37,11 @@ jobs:
     name: Trivy advisory scan
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # Findings and scanner/setup/report errors are informational during this
-    # rollout. The job summary and artifacts retain the outcome for review.
-    continue-on-error: true
+    # Findings are advisory: ops/scripts/trivy-scan.py reports them in the
+    # summary and the artifacts and exits 0, and an unpullable curated image
+    # is a warning. A scan that errors or a report that cannot be read exits 1
+    # and fails the job ("an error is not a clean scan"), so an error is never
+    # shown as a clean result.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

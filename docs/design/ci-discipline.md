@@ -97,6 +97,15 @@ gh api -X PATCH repos/USAREUR-AF/goatcore/code-quality/setup -f state=not-config
 
 The same switch is under Settings, Code security, Code quality. After the change, `gh api repos/USAREUR-AF/goatcore/code-quality/setup` reports `not-configured`, and `CodeQL - Code Quality` stops appearing on pull requests.
 
+## A failing check shows as failing
+
+A check whose failure is turned into a pass says nothing, and reads as a clean result. Built for two that did:
+
+| Check | Before | Now |
+|---|---|---|
+| `trivy-advisory.yml` | `continue-on-error` on the job: a scan that errored or a report that could not be read showed green | Findings stay advisory (`ops/scripts/trivy-scan.py` exits 0 and reports them; an unpullable curated image is a warning). A scan or report error exits 1 and fails the job |
+| `enrollment.yml`, golangci-lint with the strict config | `continue-on-error` on the step: it printed 34 findings and failed on every run, shown green | On a pull request it reports only findings in the changed lines (`only-new-issues`) and fails on them, so the debt cannot grow; the 34 are paid down in their own changes |
+
 ## Rules for writing a workflow
 
 A new workflow, and every line you add to an existing one, follows these four rules ([ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md)). OpenSSF Scorecard reads each of them; [openssf-scorecard.md](openssf-scorecard.md) has the result per check.
