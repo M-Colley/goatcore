@@ -93,8 +93,12 @@ alongside Go, Python and JavaScript/TypeScript in a
 Go modules that fail to build can still be omitted from extraction.
 
 The separate [managed Code Quality policy](../../.github/rulesets/hosted-code-quality.json)
-is **designed** to evaluate errors. That threshold applies to rule-based Code
-Quality results. Before starting its evaluation, a repository administrator
+was designed to evaluate errors in rule-based Code Quality results. It is
+**not built**, and is not to be imported: [ci-discipline.md](ci-discipline.md#github-code-quality-runs-codeql-a-second-time)
+designs turning Code Quality off, because it runs CodeQL a second time on every
+pull request (about 27,600 runner-minutes a week, measured), and `codeql.yml`'s
+rulesets above keep the security gate. The paragraph below applies only if
+Code Quality stays on. Before starting its evaluation, a repository administrator
 confirms the service is producing results on PRs. In repository Settings,
 under Rulesets, import the JSON with enforcement set to Evaluate if the
 named ruleset is absent. If it already exists, review the existing settings

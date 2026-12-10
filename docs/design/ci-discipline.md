@@ -83,6 +83,20 @@ A new required gate is proven by a tagless clone and a `workflow_dispatch` run b
 
 The gate becomes required when it is added to the `main-protection` ruleset, after its pull request merges.
 
+## GitHub Code Quality runs CodeQL a second time
+
+`codeql.yml` is the CodeQL analysis configured in this repository ([codeql-coverage.md](codeql-coverage.md)). GitHub's default code-scanning setup is off (`gh api repos/USAREUR-AF/goatcore/code-scanning/default-setup` reports `not-configured`). GitHub Code Quality is on. It is configured in the repository settings, not in a file here, and runs as the dynamic workflow `CodeQL - Code Quality` (`dynamic/github-code-quality/codeql`). That workflow runs CodeQL again on every pull request's head, for Go, Java/Kotlin, JavaScript/TypeScript and Python. `gh api repos/USAREUR-AF/goatcore/code-quality/setup` reports `configured`, with a weekly schedule.
+
+**Measured** (9 December 2026, Actions API): from 2 to 8 December, `CodeQL - Code Quality` ran 3,405 times and `codeql.yml` 3,778 times. A sample of 40 completed Code Quality runs from 8 December averaged 8.1 job-minutes, in four jobs (`Analyze (go)`, `Analyze (python)`, `Analyze (java-kotlin)`, `Analyze (javascript-typescript)`). That is about 27,600 runner-minutes a week (estimate: run count times sampled mean). Its CodeQL dependency cache is saved under a pull request's head ref (`codeql-dependencies-1-Linux-go`, 528 MB, on `refs/pull/<N>/head`), which only that pull request can read.
+
+**Designed, not built.** Code Quality is turned off, and `codeql.yml` remains the only CodeQL run. Its security results keep their gates (the CodeQL rulesets in [codeql-coverage.md](codeql-coverage.md#merge-protection)); the managed Code Quality policy designed there (`.github/rulesets/hosted-code-quality.json`) evaluates Code Quality's own results, so it is not imported, and codeql-coverage.md says so. The change is a repository setting, made by an owner of the repository. The code-quality setup endpoint mirrors the code-scanning default-setup endpoint, so the change is expected to be:
+
+```bash
+gh api -X PATCH repos/USAREUR-AF/goatcore/code-quality/setup -f state=not-configured
+```
+
+The same switch is under Settings, Code security, Code quality. After the change, `gh api repos/USAREUR-AF/goatcore/code-quality/setup` reports `not-configured`, and `CodeQL - Code Quality` stops appearing on pull requests.
+
 ## Rules for writing a workflow
 
 A new workflow, and every line you add to an existing one, follows these four rules ([ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md)). OpenSSF Scorecard reads each of them; [openssf-scorecard.md](openssf-scorecard.md) has the result per check.
