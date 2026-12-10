@@ -244,6 +244,9 @@ jobs:
             .
             crates
           save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: tools workspace formatting
+        working-directory: crates
+        run: cargo fmt --check
       - name: relay workspace
         run: |
           # formatting is checked per component by its own workflow

@@ -321,6 +321,10 @@ needle list fails closed. Missing commits are fetched, the trusted checkout
 stays in place, and the PR's scanner never runs. These local results do not
 establish a passing hosted recheck of an existing PR after merge.
 
+## Rust formatting of the tools workspace
+
+The `rust` job in `ci.yml` runs `cargo fmt --check` in `crates/` (the `goat` and `goatbuilder` workspace) before it builds, with the toolchain every workflow pins ([ADR 0707](../adr/0707-rust-toolchain-pinning.md)) and rustfmt's default settings: there is no `rustfmt.toml`. Built. To fix a red step, run `cargo fmt` in `crates/` with that toolchain and commit the result.
+
 ## Every ops/ci script is run by something
 
 `ops/ci/check-ci-scripts-wired.py` refuses an `ops/ci/check-*`, `ops/ci/test-*` or `ops/ci/test_*` program that nothing invokes. Built. An invocation is one of:
