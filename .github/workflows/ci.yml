@@ -704,10 +704,21 @@ jobs:
       - name: deps
         timeout-minutes: 5
         run: |
-          python3 -m pip install -q pyyaml pytest
+          python3 -m pip install -q pyyaml pytest ansible-core
           sudo apt-get install -y -q nftables
       - name: the baseline renders, and the override contract refuses what it must
         run: python3 -m pytest -q ops/ansible/roles/goat-host-firewall/tests/test_render.py ops/ansible/roles/goat-host-firewall/tests/test_play_vars.py
+      - name: Install the Ansible collections the roles use
+        # peering-zenoh-edge.yml loads roles/goat-zenoh-edge, whose tasks use
+        # community.docker; without it the play does not load, so the GB-279
+        # test below never reaches the refusal. Same source as every other job
+        # (ops/ci/ansible-collections.sh: the pinned published image).
+        timeout-minutes: 8
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: bash ops/ci/ansible-collections.sh install
+      - name: the peering plays refuse an edge without the baseline (GB-279), and go on with it
+        run: python3 -m pytest -q ops/ansible/roles/goat-host-firewall/tests/test_edge_requires_baseline.py
       - name: each rendered baseline, loaded in a network namespace, answers on exactly its ports
         timeout-minutes: 5
         run: bash ops/ansible/roles/goat-host-firewall/tests/netns-behavior.sh

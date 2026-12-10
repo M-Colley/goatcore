@@ -64,6 +64,8 @@ class PreparePlayHalves(unittest.TestCase):
             "fed_work": str(work),
             "ansible_become": False,
             "ansible_python_interpreter": shutil.which("python3"),
+            # The peering plays require the host firewall baseline on an edge (GB-279).
+            "goat_host_firewall_baseline": True,
         }
         if iface is not None:
             extra["peering_wg_interface"] = iface
@@ -161,6 +163,7 @@ class PreparePlayHalves(unittest.TestCase):
         (here / "roles/goat-peering-wg/tasks").mkdir(parents=True)
         shutil.copy(PLAY, here / PLAY.name)
         (here / "roles/goat-peering-spire").symlink_to(REPO / "ops/ansible/roles/goat-peering-spire")
+        (here / "roles/goat-host-firewall").symlink_to(REPO / "ops/ansible/roles/goat-host-firewall")
         (here / "roles/goat-peering-wg/tasks/prepare.yml").write_text(
             "---\n- name: stand-in prepare\n  ansible.builtin.debug:\n    msg: stand-in goat-peering-wg prepare ran\n")
         result = self.tmp / "edge" / "handoff/2/edge.json"
@@ -189,6 +192,7 @@ class PreparePlayHalves(unittest.TestCase):
         shutil.copy(PLAY, here / PLAY.name)
         shutil.copy(REPO / "ops/ansible/roles/goat-peering-wg/defaults/main.yml", here / "roles/goat-peering-wg/defaults/main.yml")
         (here / "roles/goat-peering-spire").symlink_to(REPO / "ops/ansible/roles/goat-peering-spire")
+        (here / "roles/goat-host-firewall").symlink_to(REPO / "ops/ansible/roles/goat-host-firewall")
         (here / "roles/goat-peering-wg/tasks/prepare.yml").write_text(
             "---\n- name: stand-in prepare\n  ansible.builtin.debug:\n    msg: stand-in goat-peering-wg prepare ran\n")
         result = self.tmp / "edge" / "handoff/2/edge.json"

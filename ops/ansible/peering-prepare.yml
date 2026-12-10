@@ -20,6 +20,11 @@
   hosts: peering_edges
   gather_facts: "{{ (peering_prepare_half | default('both')) != 'core' }}"
   become: true
+  pre_tasks:
+    - name: The peering plays require the host firewall baseline on an edge (GB-279)
+      ansible.builtin.include_role:
+        name: goat-host-firewall
+        tasks_from: require.yml
   tasks:
     - name: The half of the peering prepare to run is edge, core or both
       ansible.builtin.assert:

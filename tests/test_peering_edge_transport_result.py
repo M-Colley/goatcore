@@ -72,7 +72,7 @@ class EdgeTransportResult(unittest.TestCase):
         for role in ("goat-peering-edge", "goat-host-firewall"):
             tasks = here / "roles" / role / "tasks"
             tasks.mkdir(parents=True)
-            for name in ("main.yml", "off.yml"):
+            for name in ("main.yml", "off.yml", "require.yml"):
                 (tasks / name).write_text(
                     f"---\n- name: stand-in {role} {name}\n  ansible.builtin.debug:\n    msg: stand-in {role} ran\n")
         (here / "tasks").symlink_to(REPO / "ops/ansible/tasks")

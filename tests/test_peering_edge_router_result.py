@@ -82,6 +82,11 @@ class EdgeRouterResult(unittest.TestCase):
         tasks.mkdir(parents=True)
         (tasks / "main.yml").write_text("---\n- name: stand-in goat-zenoh-edge\n  ansible.builtin.debug:\n"
                                         "    msg: stand-in goat-zenoh-edge ran\n")
+        # The play's first task includes goat-host-firewall's require.yml (GB-279).
+        fw = here / "roles" / "goat-host-firewall" / "tasks"
+        fw.mkdir(parents=True)
+        (fw / "require.yml").write_text("---\n- name: stand-in goat-host-firewall require.yml\n"
+                                        "  ansible.builtin.debug:\n    msg: stand-in goat-host-firewall ran\n")
         (here / "tasks").symlink_to(REPO / "ops/ansible/tasks")
         shutil.copy(PLAY, here / PLAY.name)
         self.play_path = here / PLAY.name
