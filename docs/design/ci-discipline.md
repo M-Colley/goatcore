@@ -298,6 +298,14 @@ A security-property fix reaches a goatnet only when `ops/pins/fleet-pins.yaml` m
 
 It reads the title, the body and the changed paths from the event and from git, and makes no API call. Its tests are `tests/test_pin_move_link.py`. Designed: the check fails the pull request instead of warning, once it has run long enough to show how often it warns.
 
+## Mutation and CRAP reports
+
+**Status:** built, report-only. Each language's mutation score and per-function CRAP run nightly and on demand (`workflow_dispatch`), never on a pull request. No workflow below is a need of `ci-result` or a required check, so none can fail a pull request. A run judges the tree against the baseline committed beside its scripts; a score below the baseline, or a listed function whose CRAP rose, fails that nightly run, and the failed run is the report. A pull request that raises a baseline (after tests that kill more mutants) commits the new numbers in `baseline.json`. No check holds the committed baseline to improving: a pull request that edits `baseline.json` or a scope definition is held to it by review only (`CODEOWNERS`), and each language's ratchet script, which compares the baseline with the base branch's and refuses a looser one, is a local tool the author or reviewer runs; no workflow calls it, nor the modes that judge only a change's lines (Go: `quality.py crap --base`).
+
+| Language | Workflow | Schedule | Baseline | Scripts |
+|---|---|---|---|---|
+| Go | `quality-go.yml`: `mutation-full` (four shards) and `crap-full` | nightly 03:47 UTC | `ops/quality/go/baseline.json` (scopes in `scopes.tsv`) | `ops/quality/go/` (`mutate.sh`, gremlins; `crap.sh`, gocyclo and coverage; `quality.py` scoring, tested by `test_quality.py` in `crap-full`) |
+
 ## Ephemeral self-hosted runners
 
 The slowest jobs can run on a self-hosted runner pool instead of GitHub-hosted runners. The pool gives each job a fresh machine that is created for that job, takes it with a single-use runner registration, and is deleted when the job ends. Nothing is left on a machine between jobs, and a runner holds no credential beyond that registration.
