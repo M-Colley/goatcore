@@ -49,7 +49,9 @@ Conflict rule: Spock 5 default, `track_commit_timestamp=on`
 DDL: not replicated. `ops/ansible/coordinated-upgrade.yml` migrates the migrator site
 first, then each other site's database in turn before starting its services, so a schema
 change reaches every site and replication resumes (built; not measured on an upgrade that
-adds a column).
+adds a column). Each site's wait for management reads the host port management-a publishes
+for its port 80 from the container (`docker port management-a 80/tcp`), since
+`mgmt_container_host_port` differs between sites (built).
 
 ### 2.1 Portal and console stores, re-measured
 

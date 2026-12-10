@@ -141,18 +141,24 @@
         cmd: docker compose up -d management-a
         chdir: /opt/mgmt-host
 
+    - name: Read the host address management-a publishes its port 80 on
+      # mgmt-host.yml sets the port per site (MGMT_CONTAINER_HOST_PORT in
+      # .env, from mgmt_container_host_port), so it is read from the
+      # container itself: the wait below then cannot pass on another
+      # service's listener, or time out on a port management never used.
+      ansible.builtin.command:
+        cmd: docker port management-a 80/tcp
+      register: mgmt_published
+      changed_when: false
+
     - name: Wait for management server to accept TCP connections
       # Netbird management does not expose an HTTP /health endpoint in
       # v0.68.3 (or in our patched build) — it serves gRPC + http on one
       # port, and all HTTP paths return 404. wait_for's state: started
-      # is the correct readiness signal: the container closes the port
-      # on a crash/exit, so "port accepts connections" == "process ran
-      # past migrations and registered listeners". Verified with
-      # `grep -r 'management-a.*Up' + 'running HTTP server'` during
-      # Wave 2 debugging.
+      # is the readiness signal, on the address read above.
       ansible.builtin.wait_for:
-        host: 127.0.0.1
-        port: 8080
+        host: "{{ (mgmt_published.stdout_lines | first).rsplit(':', 1)[0] }}"
+        port: "{{ (mgmt_published.stdout_lines | first).rsplit(':', 1)[1] | int }}"
         state: started
         timeout: "{{ (health_retries | default(30) | int) * (health_delay_seconds | default(5) | int) }}"
 
@@ -243,18 +249,24 @@
         cmd: docker compose up -d management-a
         chdir: /opt/mgmt-host
 
+    - name: Read the host address management-a publishes its port 80 on
+      # mgmt-host.yml sets the port per site (MGMT_CONTAINER_HOST_PORT in
+      # .env, from mgmt_container_host_port), so it is read from the
+      # container itself: the wait below then cannot pass on another
+      # service's listener, or time out on a port management never used.
+      ansible.builtin.command:
+        cmd: docker port management-a 80/tcp
+      register: mgmt_published
+      changed_when: false
+
     - name: Wait for management server to accept TCP connections
       # Netbird management does not expose an HTTP /health endpoint in
       # v0.68.3 (or in our patched build) — it serves gRPC + http on one
       # port, and all HTTP paths return 404. wait_for's state: started
-      # is the correct readiness signal: the container closes the port
-      # on a crash/exit, so "port accepts connections" == "process ran
-      # past migrations and registered listeners". Verified with
-      # `grep -r 'management-a.*Up' + 'running HTTP server'` during
-      # Wave 2 debugging.
+      # is the readiness signal, on the address read above.
       ansible.builtin.wait_for:
-        host: 127.0.0.1
-        port: 8080
+        host: "{{ (mgmt_published.stdout_lines | first).rsplit(':', 1)[0] }}"
+        port: "{{ (mgmt_published.stdout_lines | first).rsplit(':', 1)[1] | int }}"
         state: started
         timeout: "{{ (health_retries | default(30) | int) * (health_delay_seconds | default(5) | int) }}"
 
