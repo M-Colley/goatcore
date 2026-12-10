@@ -93,7 +93,10 @@ pub fn load(path: &Path) -> Result<Vec<GoatnetCfg>> {
     if cfg.goatnets.is_empty() {
         bail!("{}: no goatnets configured — an aggregator with nothing to listen to has no page to serve", path.display());
     }
-    let base = path.parent().unwrap_or_else(|| Path::new(".")).to_path_buf();
+    let base = path
+        .parent()
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
     let mut names = BTreeSet::new();
     let mut goatnets = cfg.goatnets;
     for g in &mut goatnets {
@@ -111,7 +114,10 @@ pub fn load(path: &Path) -> Result<Vec<GoatnetCfg>> {
         }
         resolve(&base, &mut g.intent_file);
         resolve(&base, &mut g.pubkey_dir);
-        for p in [&mut g.cert, &mut g.key, &mut g.root_ca].into_iter().flatten() {
+        for p in [&mut g.cert, &mut g.key, &mut g.root_ca]
+            .into_iter()
+            .flatten()
+        {
             resolve(&base, p);
         }
     }
@@ -134,22 +140,35 @@ mod tests {
     /// operator copies can never rot silently.
     #[test]
     fn the_committed_example_config_loads() {
-        if !std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../intent").is_dir() {
+        if !std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../intent")
+            .is_dir()
+        {
             return; // reads this deployment's own artifacts; a public clone has none
         }
-        let example = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../../aggregator/aggregator.example.yaml");
+        let example =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../aggregator/aggregator.example.yaml");
         let goatnets = load(&example).expect("the committed example must load");
-        assert_eq!(goatnets.len(), 2, "the example names both governed goatnets");
+        assert_eq!(
+            goatnets.len(),
+            2,
+            "the example names both governed goatnets"
+        );
         assert_eq!(goatnets[0].name, "zagros");
         assert_eq!(goatnets[0].site, "zagros-sandbox");
         assert_eq!(goatnets[1].name, "zagros-prod");
         assert_eq!(goatnets[1].site, "zagros-prod");
         // Relative paths resolved against the config file: the committed
         // intent artifacts are reachable exactly as the example names them.
-        assert!(goatnets[0].intent_file.exists(), "example intent_file resolves to the committed artifact");
+        assert!(
+            goatnets[0].intent_file.exists(),
+            "example intent_file resolves to the committed artifact"
+        );
         assert!(goatnets[1].intent_file.exists());
-        assert!(goatnets[0].pubkey_dir.exists(), "example pubkey_dir resolves to the committed SPKI set");
+        assert!(
+            goatnets[0].pubkey_dir.exists(),
+            "example pubkey_dir resolves to the committed SPKI set"
+        );
     }
 
     #[test]
@@ -164,10 +183,16 @@ mod tests {
             "typo",
             "goatnets:\n  - {name: a, site: s, endpoint: tcp/1:1, intent_file: i, pubkey_dir: p, endpont: oops}\n",
         );
-        assert!(load(&typo).is_err(), "a typo'd key is refused, never silently ignored");
+        assert!(
+            load(&typo).is_err(),
+            "a typo'd key is refused, never silently ignored"
+        );
 
         let empty = write_tmp("empty", "goatnets: []\n");
-        assert!(load(&empty).unwrap_err().to_string().contains("no goatnets"));
+        assert!(load(&empty)
+            .unwrap_err()
+            .to_string()
+            .contains("no goatnets"));
     }
 
     #[test]

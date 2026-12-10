@@ -1,0 +1,110 @@
+name: ory-fips-image
+
+# Builds ops/ory-fips/Dockerfile: Ory Kratos and Hydra on the Go Cryptographic
+# Module, FIPS 140-3 validated (CMVP certificate 5247). Row 1 of
+# docs/design/validated-encryption-every-hop.md.
+#
+# probe:  builds both targets natively on amd64 and arm64 and runs
+#         ops/ory-fips/tests/probe.sh against them: the module in use at
+#         runtime, TLS on every Kratos and Hydra port accepting an approved
+#         handshake and refusing ChaCha20 and X25519, the key-exchange group
+#         a FIPS-mode client ends on (SecP256r1MLKEM768 when it offers it,
+#         P-256 when it offers only P-256), and sign-in end to end (Kratos
+#         password login, Hydra authorization-code flow, ID token verified,
+#         access token introspected); then
+#         ops/ory-fips/tests/compose-healthcheck.sh runs the compose file's
+#         Kratos and Hydra healthchecks against these images and the upstream
+#         ones.
+# images: the shared multi-arch build (_image-build.yml), one call per target.
+#         Pull requests build only; a main push publishes goat-ory-kratos-fips
+#         and goat-ory-hydra-fips.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/ory-fips/**'
+      - 'ops/compose/mgmt-host/docker-compose.ory.yml'
+      - '.github/workflows/ory-fips-image.yml'
+    tags: ['ory-fips/v*']
+  pull_request:
+    paths:
+      - 'ops/ory-fips/**'
+      - 'ops/compose/mgmt-host/docker-compose.ory.yml'
+      - '.github/workflows/ory-fips-image.yml'
+  workflow_dispatch:
+
+# Supersede in-flight runs for the same ref; never cancel on main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs-on: ubuntu-24.04
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    name: probe (${{ matrix.arch }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Build kratos and hydra targets
+        run: |
+          set -euo pipefail
+          docker build --target kratos -t ory-fips-kratos:probe ops/ory-fips
+          docker build --target hydra -t ory-fips-hydra:probe ops/ory-fips
+      - name: Probe the module, the TLS hops and sign-in
+        run: bash ops/ory-fips/tests/probe.sh ory-fips-kratos:probe ory-fips-hydra:probe
+      # The compose file's Kratos and Hydra healthchecks, as written, against these
+      # images (GNU wget) and the upstream images the role ran before them (busybox
+      # wget): compose starts selfservice-ui only once both pass.
+      - name: The compose healthchecks pass on the FIPS images
+        run: bash ops/ory-fips/tests/compose-healthcheck.sh ory-fips-kratos:probe ory-fips-hydra:probe
+      - name: The compose healthchecks pass on the upstream images
+        run: >-
+          bash ops/ory-fips/tests/compose-healthcheck.sh
+          oryd/kratos:v1.3.1@sha256:fe2428f103a6240c064b6ea77d3088610865c55fcebccb30355857eccdc25b4b
+          oryd/hydra:v2.3.0@sha256:b94007e19a1f7f78157e7f4ea340da8a55b5f104a0f1198755c256f38ef32b4b
+
+  kratos-image:
+    needs: probe
+    uses: ./.github/workflows/_image-build.yml
+    permissions:
+      contents: read
+      packages: write
+      # _image-build.yml's attest job signs the image's provenance and SBOMs (ADR 1318).
+      id-token: write
+      attestations: write
+    secrets: inherit
+    with:
+      image_name: goat-ory-kratos-fips
+      tag_prefix: ory-fips
+      context: ops/ory-fips
+      target: kratos
+      description: "Ory Kratos v1.3.1 built on the Go Cryptographic Module (FIPS 140-3, CMVP 5247)"
+
+  hydra-image:
+    needs: probe
+    uses: ./.github/workflows/_image-build.yml
+    permissions:
+      contents: read
+      packages: write
+      # _image-build.yml's attest job signs the image's provenance and SBOMs (ADR 1318).
+      id-token: write
+      attestations: write
+    secrets: inherit
+    with:
+      image_name: goat-ory-hydra-fips
+      tag_prefix: ory-fips
+      context: ops/ory-fips
+      target: hydra
+      description: "Ory Hydra v2.3.0 built on the Go Cryptographic Module (FIPS 140-3, CMVP 5247)"

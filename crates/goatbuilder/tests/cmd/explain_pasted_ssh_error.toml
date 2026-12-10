@@ -11,6 +11,11 @@ Permission denied (publickey).
           the key is not loaded in the agent
     fix:  ssh -v <ssh user>@<host> true 2>&1 | grep -i 'offering/|denied'
           goat admin ssh-key …   (register the key through the goatnet)
+    before the goatnet exists (standup phases 1 to 12):
+          ssh -v <ssh user>@<host> true 2>&1 | grep -i 'offering/|denied'
+          ssh-add <your key>   (load it into the agent; on macOS: ssh-add --apple-use-keychain <your key>)
+          IdentityFile <your key> under the host's entry in ~/.ssh/config   (a key that is not ssh's default)
+          ssh-copy-id <ssh user>@<host>   (or add the .pub line to that user's .ssh/authorized_keys through the provider's console)
     read: docs/design/ssh-key-self-service.md
 """
 stderr = ""

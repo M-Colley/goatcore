@@ -50,6 +50,34 @@
       group_vars/<member>/pins.yml for a listed goatnet; a host group outside
       the pin table sets admit_audit_image in its own group_vars.
 
+# A YAML string such as "false" would pass a truthiness test and turn the
+# database hop on.
+- name: Require admit_audit_db_tls to be a boolean
+  ansible.builtin.assert:
+    that: admit_audit_db_tls is boolean
+    fail_msg: >-
+      admit_audit_db_tls is {{ admit_audit_db_tls | to_json }} on
+      {{ inventory_hostname }}; set it to true or false, unquoted.
+    quiet: true
+
+# The helper runs the goatnet's pinned spiffe-helper, as every other helper
+# does: admit_audit_spiffe_helper_image, else fabric_health_spiffe_helper_image
+# from the SPIRE group_vars. deploy.yml writes it to .env as
+# ADMIT_AUDIT_SPIFFE_HELPER_IMAGE. Checked here, before the role changes
+# anything, since it reads variables only.
+- name: Require admit-audit's spiffe-helper image pinned by digest when admit_audit_db_tls
+  ansible.builtin.assert:
+    that:
+      - >-
+        (admit_audit_spiffe_helper_image | default(fabric_health_spiffe_helper_image | default(''), true))
+        is search('@sha256:[0-9a-f]{64}$')
+    fail_msg: >-
+      admit_audit_db_tls is true, and its spiffe-helper image must be pinned by
+      digest: set fabric_health_spiffe_helper_image in the SPIRE group_vars, or
+      admit_audit_spiffe_helper_image. Nothing was changed.
+    quiet: true
+  when: admit_audit_db_tls
+
 # ---------------------------------------------------------------------------
 # 1. Least-privilege read-only role in postgres.
 # ---------------------------------------------------------------------------
@@ -65,14 +93,15 @@
   # The admit-audit sidecar connects from inside the docker compose mgmt
   # network; pg_hba must have an entry. grep-then-append avoids duplicate
   # lines on re-run; pg_reload_conf picks up the change without restart.
+  # The reload connects over the container's local socket, as the spire and
+  # id console roles' reloads do, so it needs no password.
   ansible.builtin.shell:
     cmd: |
       set -e
       if ! docker exec postgres-a grep -q 'host all admit_audit' /etc/postgresql/pg_hba.conf; then
         docker exec -u 0 postgres-a sh -c \
           "echo 'host all admit_audit 0.0.0.0/0 scram-sha-256' >> /etc/postgresql/pg_hba.conf"
-        docker exec -e PGPASSWORD='{{ postgres_superuser_password }}' postgres-a \
-          psql -U postgres -c 'SELECT pg_reload_conf();'
+        docker exec postgres-a psql -U postgres -c 'SELECT pg_reload_conf();'
       fi
   changed_when: true
   no_log: true
@@ -148,14 +177,23 @@
 # ---------------------------------------------------------------------------
 
 - name: Append admit-audit env vars to /opt/mgmt-host/.env
+  diff: false
   ansible.builtin.blockinfile:
     path: "{{ compose_dir }}/.env"
     marker: "# {mark} ANSIBLE MANAGED: admit-audit"
     block: |
       ADMIT_AUDIT_PASSWORD={{ admit_audit_password }}
       ADMIT_AUDIT_IMAGE={{ admit_audit_image }}
+      {% if admit_audit_db_tls %}
+      ADMIT_AUDIT_DB_SSL={{ admit_audit_db_ssl_params }}
+      {% if admit_audit_spiffe_helper_image | default(fabric_health_spiffe_helper_image | default(''), true) | length > 0 %}
+      ADMIT_AUDIT_SPIFFE_HELPER_IMAGE={{ admit_audit_spiffe_helper_image | default(fabric_health_spiffe_helper_image, true) }}
+      {% endif %}
+      {% endif %}
     mode: "0600"
     create: false
+  # The block carries the role's password.
+  no_log: true
 
 # ---------------------------------------------------------------------------
 # 5a. The image: pulled by its digest pin, or built from committed source.
@@ -222,8 +260,10 @@
 
 - name: Pull admit-audit (the digest pin, or the OCI substrate of Block 75E)
   when: (admit_audit_use_substrate | default(false)) or ('@' in admit_audit_image)
-  ansible.builtin.command:
-    cmd: docker pull {{ admit_audit_image }}
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} image {{ admit_audit_image | quote }}"
+    executable: python3
   register: admit_audit_pull
   changed_when: "'Downloaded newer image' in admit_audit_pull.stdout"
 
@@ -245,15 +285,22 @@
     path: "{{ compose_dir }}/docker-compose.acme.yml"
   register: _admit_audit_acme_overlay
 
+- name: The compose files this role names (an explicit -f set overrides COMPOSE_FILE)
+  ansible.builtin.set_fact:
+    _admit_audit_compose_files: >-
+      {{ ['docker-compose.yml']
+         + (['docker-compose.phase2.yml'] if phase2 | bool else [])
+         + (['docker-compose.obs.yml'] if prom_yml_stat.stat.exists else [])
+         + (['docker-compose.acme.yml'] if _admit_audit_acme_overlay.stat.exists else [])
+         + ['docker-compose.admit-audit.yml'] }}
+
+- name: admit-audit's database client certificate (admit_audit_db_tls)
+  ansible.builtin.include_tasks: db-tls.yml
+
 - name: docker compose up -d admit-audit (overlay-aware, service-scoped)
   ansible.builtin.command:
     cmd: >-
-      docker compose
-      -f docker-compose.yml
-      {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
-      {% if prom_yml_stat.stat.exists %}-f docker-compose.obs.yml{% endif %}
-      {% if _admit_audit_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
-      -f docker-compose.admit-audit.yml
+      docker compose -f {{ _admit_audit_compose_files | join(' -f ') }}
       up -d admit-audit
     chdir: "{{ compose_dir }}"
   changed_when: true

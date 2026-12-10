@@ -17,9 +17,6 @@ for the supported streaming-replica backup path.
 
 Design: [`docs/design/pgbackrest.md`](../../../../docs/design/pgbackrest.md).
 
-Compose overlay:
-[`ops/compose/mgmt-host/docker-compose.pgbackrest.yml`](../../../compose/mgmt-host/docker-compose.pgbackrest.yml)
-
 Config template:
 [`ops/ansible/roles/pgbackrest/templates/pgbackrest.conf.j2`](templates/pgbackrest.conf.j2)
 
@@ -98,8 +95,14 @@ Tunable defaults live in [`defaults/main.yml`](defaults/main.yml).
    (owner uid `26`, group `root`, mode `0640`; secrets redacted by
    `no_log`). The base compose bind-mounts `/etc/pgbackrest` read-only
    into the Postgres container, so the file survives every recreate.
-4. Copy `docker-compose.pgbackrest.yml` into `/opt/mgmt-host/`.
-5. Append `PGBACKREST_IMAGE=...` to `/opt/mgmt-host/.env`.
+4. Remove the retired `pgbackrest-runner` sidecar from a host that still has it
+   (`tasks/retire-runner.yml`; running or stopped):
+   `/opt/mgmt-host/docker-compose.pgbackrest.yml`, the container, and the
+   `PGBACKREST_IMAGE` block in `/opt/mgmt-host/.env`. The repository, log and
+   spool directories are host bind mounts and are not touched. Before that, the
+   role refuses a repository, log or spool directory holding files not owned by
+   uid `26` and names them (`tasks/repo-ownership.yml`, read-only).
+5. (none)
 6. Install the `pgbackrest` RPM inside the running Postgres container
    (idempotent: gated on `command -v pgbackrest`; **normally a no-op**
    since pgbackrest is baked into the `postgres-spock` image — see
@@ -113,12 +116,35 @@ Tunable defaults live in [`defaults/main.yml`](defaults/main.yml).
 8. `ALTER SYSTEM SET archive_mode/archive_command/archive_timeout` +
    `pg_reload_conf()`. `archive_mode` value drives per-host behavior
    (`on` on both nodes; `always` is refused).
+   `archive_timeout` is set to `postgres_archive_timeout_connected` (1 minute).
+   The `wal-retention-governor` timer (step 12) then moves it between that and
+   `postgres_archive_timeout_degraded` (15 minutes) by subscriber lag.
 9. Restart the Postgres container if `archive_mode` was not already at
    the target value (`archive_mode` only takes effect at server start).
 10. `pgbackrest stanza-create` + `pgbackrest check` + first full backup
     (doubles as deployment smoke test).
 11. Schedule three cron jobs (full / diff / incr) under `root`'s
     crontab.
+12. Install `wal-retention-governor` (`files/wal-retention-governor.sh` to
+    `/usr/local/sbin`, settings in `/etc/default/wal-retention-governor`, a
+    one-minute systemd timer). Each run reads `pg_replication_slots`: when any
+    logical slot is more than `wal_retention_governor_degrade_segments` (15)
+    WAL segments behind it sets `archive_timeout` to the degraded value; when
+    every logical slot is within `wal_retention_governor_recover_segments` (2)
+    it sets the connected value; in between it keeps the current value. Each
+    early segment close spends a whole segment of `max_slot_wal_keep_size`
+    while a subscriber is away, so the long value makes an absent peer's slot
+    last 15 times longer; while all keep up, the short value keeps backups
+    fresh at no cost. It does nothing on a standby, ignores invalidated and
+    physical slots, and on any error changes nothing and exits 2 (the unit
+    shows failed). While degraded, a part-filled segment is archived only every 15 minutes, so a point-in-time restore from the archive can miss up to the last 15 minutes of changes (1 minute while connected). Switch it off with `wal_retention_governor_enabled: false`.
+    Test: `tests/wal-retention-governor/run.sh` (real PostgreSQL 16 in Docker
+    or Podman; `DOCKER=podman` to use Podman).
+    Its tasks are `tasks/wal-retention-governor.yml`. On a host whose backups
+    are already set up, `ops/ansible/wal-retention-governor-deploy.yml`
+    installs the governor alone: no cipher passphrase, and pgbackrest.conf,
+    `archive_command` and the backup schedule are not touched. It runs the
+    governor once and refuses the host unless the timer is active.
 
 ## Backup scope
 

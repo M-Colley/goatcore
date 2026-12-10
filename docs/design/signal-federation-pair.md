@@ -39,6 +39,7 @@ peer address and name are the other side's own.
 | `signal_federation_ingress_fqdn` | this node's own name, e.g. `federation-a.<zone>` / `federation-b.<zone>` |
 | `signal_federation_token` | `"{{ lookup('env', '<GOATNET>_SIGNAL_FEDERATION_TOKEN') }}"`, the same variable on both sides |
 | `signal_negative_cache_ttl` | `20` (seconds; caches a recipient no server holds) |
+| `signal_federation_circuit_open` | default `3s` where the proxy is on: how long signal skips the peer after 5 failed forwards. The binary's 30 s would turn every leg switch into 30 s of failed forwards |
 | `mgmt_host_compose_watch_services` | includes `federation-proxy` |
 
 Outside group_vars, two more facts:
@@ -84,9 +85,8 @@ assert: it is standing by and forwards nothing.
 
 `goatbuilder join-node <env> --site <joiner> --node <n> --class core` plans it in
 phase 13, after the founder-side mirror and the joiner's second Spock wiring.
-`goatbuilder standup <env> --site <joiner>` plans the same rows in phase 9,
-after its Spock wiring (phase 6) and its mesh enrolment (phase 8), before the
-data router.
+`goatbuilder standup` refuses a joining site (GB-611), so join-node is the one
+planner of these rows.
 The token is enforced before any public path reaches a node.
 
 | # | Kind | Command (from `ops/ansible`) | Proves |

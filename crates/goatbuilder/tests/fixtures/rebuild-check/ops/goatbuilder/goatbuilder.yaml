@@ -1,0 +1,23 @@
+schema: goatbuilder/v1
+repo:
+  source: example-org/example-repo
+  image_namespace: ghcr.io/example-org
+  signing: intent-sign
+components:
+  alpha:
+    image_workflow: alpha.yml
+    declared_in: ops/pins/fleet-pins.yaml
+    var: alpha_image
+    ledger: alpha-ledger
+environments:
+- name: zagros
+  converger: push-ansible
+  groups:
+  - zagros_hosts
+promotion:
+  path:
+  - name: prod
+    kind: rung
+    environment: zagros
+secrets:
+  store: env-file

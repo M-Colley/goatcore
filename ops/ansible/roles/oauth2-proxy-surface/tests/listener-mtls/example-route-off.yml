@@ -1,0 +1,18 @@
+# The same route as example-route-on.yml with the switch off: the door's 4180.
+http:
+  routers:
+    dataflows:
+      rule: "Host(`dataflows.zagros-b.zagros.example.org`)"
+      entryPoints:
+        - websecure
+      service: dataflows
+      middlewares:
+        - "mesh-only-allowlist@file"
+      tls:
+        certResolver: le
+
+  services:
+    dataflows:
+      loadBalancer:
+        servers:
+          - url: "http://oauth2-proxy-dataflows:4180"

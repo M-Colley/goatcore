@@ -9,7 +9,9 @@
 // that SHA256SUMS contradicts, the signature over SHA256SUMS verified in
 // process or refused (another repository, another workflow, another version,
 // a changed SHA256SUMS, none served), a stalled download (refused inside the
-// stall bound, copy intact), an unreachable surface, and `--check`.
+// stall bound, copy intact), an unreachable surface, `--check`, an older
+// served release (refused under `--force`, installed with `--allow-downgrade`)
+// and a same-version `--force` reinstall.
 //
 // The signature is a stand-in Sigstore's (tests/support/sigstore.rs): its
 // trusted root is given to the copy through GOATBUILDER_UPDATE_TRUSTED_ROOT,
@@ -32,7 +34,10 @@ use std::time::{Duration, Instant};
 enum Body {
     Full(Vec<u8>),
     /// Headers promising `len` bytes, `sent` of them, then silence.
-    Stall { len: usize, sent: Vec<u8> },
+    Stall {
+        len: usize,
+        sent: Vec<u8>,
+    },
 }
 
 /// A surface on an ephemeral port: path → body; anything else is a 404.
@@ -48,13 +53,24 @@ fn serve(routes: Vec<(String, Body)>) -> String {
                 let n = s.read(&mut buf).unwrap_or(0);
                 let req = String::from_utf8_lossy(&buf[..n]);
                 let path = req.split_whitespace().nth(1).unwrap_or("").to_string();
-                match routes.iter().find(|(p, _)| *p == path).map(|(_, b)| b.clone()) {
+                match routes
+                    .iter()
+                    .find(|(p, _)| *p == path)
+                    .map(|(_, b)| b.clone())
+                {
                     Some(Body::Full(b)) => {
-                        let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", b.len());
+                        let _ = write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                            b.len()
+                        );
                         let _ = s.write_all(&b);
                     }
                     Some(Body::Stall { len, sent }) => {
-                        let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n");
+                        let _ = write!(
+                            s,
+                            "HTTP/1.1 200 OK\r\nContent-Length: {len}\r\nConnection: close\r\n\r\n"
+                        );
                         let _ = s.write_all(&sent);
                         let _ = s.flush();
                         std::thread::sleep(Duration::from_secs(90));
@@ -121,7 +137,11 @@ fn surface_with_sums(version: &str, bin: Body, sha: &str, sums: &str) -> String 
 }
 
 fn surface_signed(version: &str, bin: Body, sha: &str, sums: &str, signed: Signed) -> String {
-    let sums_text = format!("{}  goatbuilder-docs.tar.gz\n{sums}  {}\n", "0".repeat(64), asset());
+    let sums_text = format!(
+        "{}  goatbuilder-docs.tar.gz\n{sums}  {}\n",
+        "0".repeat(64),
+        asset()
+    );
     let release = sigstore::Workflow::release(SIGNER, version);
     let bundle = match signed {
         Signed::AsRelease => Some(sigstore().bundle(sums_text.as_bytes(), &release)),
@@ -130,13 +150,28 @@ fn surface_signed(version: &str, bin: Body, sha: &str, sums: &str, signed: Signe
         Signed::None => None,
     };
     let mut routes = vec![
-        ("/goatbuilder/version.json".into(), Body::Full(format!("{{\"version\":\"{version}\",\"tag\":\"goatbuilder/v{version}\"}}").into_bytes())),
+        (
+            "/goatbuilder/version.json".into(),
+            Body::Full(
+                format!("{{\"version\":\"{version}\",\"tag\":\"goatbuilder/v{version}\"}}")
+                    .into_bytes(),
+            ),
+        ),
         (format!("/goatbuilder/{}", asset()), bin),
-        (format!("/goatbuilder/{}.sha256", asset()), Body::Full(format!("{sha}  {}\n", asset()).into_bytes())),
-        ("/goatbuilder/SHA256SUMS".into(), Body::Full(sums_text.into_bytes())),
+        (
+            format!("/goatbuilder/{}.sha256", asset()),
+            Body::Full(format!("{sha}  {}\n", asset()).into_bytes()),
+        ),
+        (
+            "/goatbuilder/SHA256SUMS".into(),
+            Body::Full(sums_text.into_bytes()),
+        ),
     ];
     if let Some(b) = bundle {
-        routes.push(("/goatbuilder/SHA256SUMS.cosign-bundle".into(), Body::Full(b.into_bytes())));
+        routes.push((
+            "/goatbuilder/SHA256SUMS.cosign-bundle".into(),
+            Body::Full(b.into_bytes()),
+        ));
     }
     serve(routes)
 }
@@ -155,7 +190,11 @@ fn copy() -> Copy {
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
     std::fs::write(home.join("trusted_root.json"), sigstore().trusted_root()).unwrap();
-    let c = Copy { _dir: dir, exe, home };
+    let c = Copy {
+        _dir: dir,
+        exe,
+        home,
+    };
     // The signer comes from the deployment's config, never from the code.
     signer_config(&c, SIGNER);
     c
@@ -163,7 +202,17 @@ fn copy() -> Copy {
 
 fn run(c: &Copy, url: &str, args: &[&str], extra: &[(&str, &str)]) -> Output {
     let mut cmd = Command::new(&c.exe);
-    cmd.args(args).env("GOATBUILDER_UPDATE_URL", url).env("HOME", &c.home).env("PATH", "/usr/bin:/bin").env("GOAT_LANG", "en").env("GOATBUILDER_UPDATE_TRUSTED_ROOT", c.home.join("trusted_root.json")).env_remove("GOAT_EXPLAIN").current_dir(c.home.as_path());
+    cmd.args(args)
+        .env("GOATBUILDER_UPDATE_URL", url)
+        .env("HOME", &c.home)
+        .env("PATH", "/usr/bin:/bin")
+        .env("GOAT_LANG", "en")
+        .env(
+            "GOATBUILDER_UPDATE_TRUSTED_ROOT",
+            c.home.join("trusted_root.json"),
+        )
+        .env_remove("GOAT_EXPLAIN")
+        .current_dir(c.home.as_path());
     for (k, v) in extra {
         cmd.env(k, v);
     }
@@ -184,7 +233,11 @@ fn signer_config(c: &Copy, release_source: &str) {
 }
 
 fn text(o: &Output) -> String {
-    format!("{}{}", String::from_utf8_lossy(&o.stdout), String::from_utf8_lossy(&o.stderr))
+    format!(
+        "{}{}",
+        String::from_utf8_lossy(&o.stdout),
+        String::from_utf8_lossy(&o.stderr)
+    )
 }
 
 fn bytes(p: &Path) -> Vec<u8> {
@@ -198,28 +251,114 @@ fn an_update_replaces_the_binary_with_the_verified_release() {
     let o = run(&c, &url, &["update"], &[]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     let t = text(&o);
-    assert!(t.contains("ok    checksum") && t.contains("ok    install") && t.contains("→ 9.9.9"), "{t}");
+    assert!(
+        t.contains("ok    checksum") && t.contains("ok    install") && t.contains("→ 9.9.9"),
+        "{t}"
+    );
     assert!(
         t.contains("ok    signature  SHA256SUMS signed by https://github.com/example-org/releases/.github/workflows/goatbuilder-release.yml@refs/tags/goatbuilder/v9.9.9"),
         "the signature is verified with no cosign on PATH: {t}"
     );
     assert_eq!(bytes(&c.exe), release());
     let v = Command::new(&c.exe).arg("--version").output().unwrap();
-    assert_eq!(String::from_utf8_lossy(&v.stdout).trim(), "goatbuilder 9.9.9");
-    assert!(std::fs::read_dir(c.exe.parent().unwrap()).unwrap().all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".tmp")), "no temp file is left");
-    let remembered = std::fs::read_to_string(c.home.join(".goatbuilder/update-check.json")).unwrap();
-    assert!(remembered.contains(&url) && remembered.contains("9.9.9"), "{remembered}");
+    assert_eq!(
+        String::from_utf8_lossy(&v.stdout).trim(),
+        "goatbuilder 9.9.9"
+    );
+    assert!(
+        std::fs::read_dir(c.exe.parent().unwrap())
+            .unwrap()
+            .all(|e| !e.unwrap().file_name().to_string_lossy().ends_with(".tmp")),
+        "no temp file is left"
+    );
+    let remembered =
+        std::fs::read_to_string(c.home.join(".goatbuilder/update-check.json")).unwrap();
+    assert!(
+        remembered.contains(&url) && remembered.contains("9.9.9"),
+        "{remembered}"
+    );
 }
 
 #[test]
 fn already_current_is_one_row_and_exit_zero() {
     let c = copy();
     let before = bytes(&c.exe);
-    let url = surface(env!("CARGO_PKG_VERSION"), Body::Full(release()), &sha256(&release()));
+    let url = surface(
+        env!("CARGO_PKG_VERSION"),
+        Body::Full(release()),
+        &sha256(&release()),
+    );
     let o = run(&c, &url, &["update"], &[]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
     assert!(text(&o).contains("already up to date"), "{}", text(&o));
     assert_eq!(bytes(&c.exe), before, "nothing installed");
+}
+
+/// A surface serving an OLDER signed release is not installed by `--force`,
+/// which reinstalls the same version: going back takes `--allow-downgrade`,
+/// and the refusal names it. Nothing is downloaded or installed.
+#[test]
+fn force_does_not_install_an_older_release() {
+    let c = copy();
+    let before = bytes(&c.exe);
+    let older = b"#!/bin/sh\necho 'goatbuilder 0.0.1'\n".to_vec();
+    let url = surface("0.0.1", Body::Full(older.clone()), &sha256(&older));
+    let o = run(&c, &url, &["update", "--force"], &[]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(1), "{t}");
+    assert!(
+        t.contains("GB-386") && t.contains("--allow-downgrade"),
+        "{t}"
+    );
+    assert_eq!(
+        bytes(&c.exe),
+        before,
+        "the installed binary is byte-for-byte the old one"
+    );
+
+    // Without --force it is not an update either, and says which flag is.
+    let o = run(&c, &url, &["update"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(
+        text(&o).contains("--allow-downgrade installs the served one"),
+        "{}",
+        text(&o)
+    );
+    assert_eq!(bytes(&c.exe), before, "nothing installed");
+
+    // Asked for by name, the older signed release installs.
+    let o = run(&c, &url, &["update", "--allow-downgrade"], &[]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(
+        t.contains("(--allow-downgrade)") && t.contains("→ 0.0.1"),
+        "{t}"
+    );
+    assert_eq!(bytes(&c.exe), older);
+}
+
+/// `--force` still reinstalls the version already running.
+#[test]
+fn force_reinstalls_the_same_version() {
+    let c = copy();
+    let same = format!(
+        "#!/bin/sh\necho 'goatbuilder {}'\n",
+        env!("CARGO_PKG_VERSION")
+    )
+    .into_bytes();
+    let url = surface(
+        env!("CARGO_PKG_VERSION"),
+        Body::Full(same.clone()),
+        &sha256(&same),
+    );
+    let o = run(&c, &url, &["update", "--force"], &[]);
+    let t = text(&o);
+    assert_eq!(o.status.code(), Some(0), "{t}");
+    assert!(
+        t.contains("(--force)") && t.contains("ok    install"),
+        "{t}"
+    );
+    assert_eq!(bytes(&c.exe), same);
 }
 
 #[test]
@@ -230,22 +369,47 @@ fn a_checksum_mismatch_is_refused_and_the_binary_is_intact() {
     let o = run(&c, &url, &["update"], &[]);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     let t = text(&o);
-    assert!(t.contains("checksum mismatch, refusing to install") && t.contains("GB-074"), "{t}");
-    assert_eq!(bytes(&c.exe), before, "the installed binary is byte-for-byte the old one");
+    assert!(
+        t.contains("checksum mismatch, refusing to install") && t.contains("GB-074"),
+        "{t}"
+    );
+    assert_eq!(
+        bytes(&c.exe),
+        before,
+        "the installed binary is byte-for-byte the old one"
+    );
 }
 
 #[test]
 fn a_stalled_download_is_refused_inside_the_stall_bound() {
     let c = copy();
     let before = bytes(&c.exe);
-    let url = surface("9.9.9", Body::Stall { len: 100_000, sent: vec![b'x'; 10] }, &sha256(&release()));
+    let url = surface(
+        "9.9.9",
+        Body::Stall {
+            len: 100_000,
+            sent: vec![b'x'; 10],
+        },
+        &sha256(&release()),
+    );
     let t0 = Instant::now();
-    let o = run(&c, &url, &["update"], &[("GOATBUILDER_UPDATE_STALL_SECS", "1")]);
+    let o = run(
+        &c,
+        &url,
+        &["update"],
+        &[("GOATBUILDER_UPDATE_STALL_SECS", "1")],
+    );
     let took = t0.elapsed();
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     let t = text(&o);
-    assert!(t.contains("stalled or broke") && t.contains("GB-073"), "{t}");
-    assert!(took < Duration::from_secs(45), "a stall of 1 s ends the run long before the server's 90 s of silence: {took:?}");
+    assert!(
+        t.contains("stalled or broke") && t.contains("GB-073"),
+        "{t}"
+    );
+    assert!(
+        took < Duration::from_secs(45),
+        "a stall of 1 s ends the run long before the server's 90 s of silence: {took:?}"
+    );
     assert_eq!(bytes(&c.exe), before);
 }
 
@@ -268,8 +432,17 @@ fn an_unreachable_surface_is_gb_073_and_changes_nothing() {
     let c = copy();
     let before = bytes(&c.exe);
     // A port that was free a moment ago: connection refused.
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let o = run(&c, &format!("http://127.0.0.1:{port}/goatbuilder"), &["-o", "json", "update"], &[]);
+    let port = TcpListener::bind("127.0.0.1:0")
+        .unwrap()
+        .local_addr()
+        .unwrap()
+        .port();
+    let o = run(
+        &c,
+        &format!("http://127.0.0.1:{port}/goatbuilder"),
+        &["-o", "json", "update"],
+        &[],
+    );
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     let v: serde_json::Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(v["code"], "GB-073");
@@ -280,7 +453,12 @@ fn an_unreachable_surface_is_gb_073_and_changes_nothing() {
 fn a_sha256_that_sha256sums_contradicts_is_refused() {
     let c = copy();
     let before = bytes(&c.exe);
-    let url = surface_with_sums("9.9.9", Body::Full(release()), &sha256(&release()), &sha256(b"another build"));
+    let url = surface_with_sums(
+        "9.9.9",
+        Body::Full(release()),
+        &sha256(&release()),
+        &sha256(b"another build"),
+    );
     let o = run(&c, &url, &["update"], &[]);
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     let t = text(&o);
@@ -302,24 +480,58 @@ fn a_verified_signature_installs_and_a_refused_one_does_not() {
         tag: format!("goatbuilder/v{version}"),
     };
     for (what, signed, says) in [
-        ("another repository", Signed::As(w("example-org/forks", "goatbuilder-release.yml", "9.9.9")), "source repository"),
-        ("goat's release workflow", Signed::As(w(SIGNER, "goat-release.yml", "9.9.9")), "Build Config URI"),
-        ("another version", Signed::As(w(SIGNER, "goatbuilder-release.yml", "9.9.8")), "source ref"),
-        ("other bytes", Signed::OverOther, "the Rekor entry names the hash"),
-        ("no bundle", Signed::None, "the surface serves no signature for SHA256SUMS"),
+        (
+            "another repository",
+            Signed::As(w("example-org/forks", "goatbuilder-release.yml", "9.9.9")),
+            "source repository",
+        ),
+        (
+            "goat's release workflow",
+            Signed::As(w(SIGNER, "goat-release.yml", "9.9.9")),
+            "Build Config URI",
+        ),
+        (
+            "another version",
+            Signed::As(w(SIGNER, "goatbuilder-release.yml", "9.9.8")),
+            "source ref",
+        ),
+        (
+            "other bytes",
+            Signed::OverOther,
+            "the Rekor entry names the hash",
+        ),
+        (
+            "no bundle",
+            Signed::None,
+            "the surface serves no signature for SHA256SUMS",
+        ),
     ] {
-        let url = surface_signed("9.9.9", Body::Full(release()), &sha256(&release()), &sha256(&release()), signed);
+        let url = surface_signed(
+            "9.9.9",
+            Body::Full(release()),
+            &sha256(&release()),
+            &sha256(&release()),
+            signed,
+        );
         let o = run(&c, &url, &["update"], &[]);
         assert_eq!(o.status.code(), Some(1), "{what}: {}", text(&o));
         let t = text(&o);
         assert!(t.contains("GB-261") && t.contains(says), "{what}: {t}");
-        assert_eq!(bytes(&c.exe), before, "{what}: a refused signature installs nothing");
+        assert_eq!(
+            bytes(&c.exe),
+            before,
+            "{what}: a refused signature installs nothing"
+        );
     }
 
     let url = surface("9.9.9", Body::Full(release()), &sha256(&release()));
     let o = run(&c, &url, &["update"], &[]);
     assert_eq!(o.status.code(), Some(0), "{}", text(&o));
-    assert!(text(&o).contains("ok    signature  SHA256SUMS signed by"), "{}", text(&o));
+    assert!(
+        text(&o).contains("ok    signature  SHA256SUMS signed by"),
+        "{}",
+        text(&o)
+    );
     assert_eq!(bytes(&c.exe), release());
 }
 
@@ -330,9 +542,121 @@ fn a_signature_from_an_untrusted_ca_names_the_trusted_root_option() {
     let c = copy();
     let before = bytes(&c.exe);
     let url = surface("9.9.9", Body::Full(release()), &sha256(&release()));
-    let o = run(&c, &url, &["update"], &[("GOATBUILDER_UPDATE_TRUSTED_ROOT", "")]);
+    let o = run(
+        &c,
+        &url,
+        &["update"],
+        &[("GOATBUILDER_UPDATE_TRUSTED_ROOT", "")],
+    );
     assert_eq!(o.status.code(), Some(1), "{}", text(&o));
     let t = text(&o);
-    assert!(t.contains("GB-261") && t.contains("GOATBUILDER_UPDATE_TRUSTED_ROOT"), "{t}");
+    assert!(
+        t.contains("GB-261") && t.contains("GOATBUILDER_UPDATE_TRUSTED_ROOT"),
+        "{t}"
+    );
+    assert_eq!(bytes(&c.exe), before);
+}
+
+/// goatbuilder's release signer as the binary declares it (update.rs,
+/// RELEASE_SIGNERS; ADR 1252).
+const DECLARED: &str = "USAREUR-AF/goatcore";
+
+/// A release signed by a declared signer installs with no checkout at all,
+/// whoever built this binary: the trust is the declared list, never the
+/// binary's own build provenance.
+#[test]
+fn a_release_by_a_declared_signer_installs_outside_any_checkout() {
+    let c = copy();
+    std::fs::remove_dir_all(c.home.join("ops")).unwrap();
+    let url = surface_signed(
+        "9.9.9",
+        Body::Full(release()),
+        &sha256(&release()),
+        &sha256(&release()),
+        Signed::As(sigstore::Workflow::release(DECLARED, "9.9.9")),
+    );
+    let o = run(
+        &c,
+        &url,
+        &["update"],
+        &[("GITHUB_REPOSITORY", "example-org/forks")],
+    );
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert!(text(&o).contains(&format!("ok    signature  SHA256SUMS signed by https://github.com/{DECLARED}/.github/workflows/goatbuilder-release.yml@refs/tags/goatbuilder/v9.9.9")), "{}", text(&o));
+    assert_eq!(bytes(&c.exe), release());
+}
+
+/// A checkout's repo.release_source is trusted beside the declared signers,
+/// never instead of them: with one configured, a release by a declared signer
+/// still installs, and so does one by the configured signer.
+#[test]
+fn a_configured_release_source_is_an_addition_never_the_only_anchor() {
+    for signer in [DECLARED, SIGNER] {
+        let c = copy();
+        let url = surface_signed(
+            "9.9.9",
+            Body::Full(release()),
+            &sha256(&release()),
+            &sha256(&release()),
+            Signed::As(sigstore::Workflow::release(signer, "9.9.9")),
+        );
+        let o = run(&c, &url, &["update"], &[]);
+        assert_eq!(o.status.code(), Some(0), "{signer}: {}", text(&o));
+        assert_eq!(bytes(&c.exe), release(), "{signer}");
+    }
+}
+
+/// With repo.release_source omitted, the checkout's repo.source is the
+/// configured addition, as an omitted release_source has always meant.
+#[test]
+fn with_release_source_omitted_repo_source_is_the_addition() {
+    let c = copy();
+    let before = bytes(&c.exe);
+    let yaml = c.home.join("ops/goatbuilder/goatbuilder.yaml");
+    let without = std::fs::read_to_string(&yaml)
+        .unwrap()
+        .replace(&format!("  release_source: {SIGNER}\n"), "");
+    std::fs::write(&yaml, without).unwrap();
+    let url = surface_signed(
+        "9.9.9",
+        Body::Full(release()),
+        &sha256(&release()),
+        &sha256(&release()),
+        Signed::As(sigstore::Workflow::release(
+            "example-org/declarations",
+            "9.9.9",
+        )),
+    );
+    let o = run(&c, &url, &["update"], &[]);
+    assert_eq!(o.status.code(), Some(0), "{}", text(&o));
+    assert_ne!(bytes(&c.exe), before);
+    assert_eq!(bytes(&c.exe), release());
+}
+
+/// A release signed by none of them is refused, and the refusal names every
+/// signer it was checked against, each with its reason.
+#[test]
+fn a_release_by_no_trusted_signer_names_each_signer_it_was_checked_against() {
+    let c = copy();
+    let before = bytes(&c.exe);
+    let url = surface_signed(
+        "9.9.9",
+        Body::Full(release()),
+        &sha256(&release()),
+        &sha256(&release()),
+        Signed::As(sigstore::Workflow::release("example-org/forks", "9.9.9")),
+    );
+    let o = run(&c, &url, &["update"], &[]);
+    assert_eq!(o.status.code(), Some(1), "{}", text(&o));
+    let t = text(&o);
+    assert!(t.contains("GB-261"), "{t}");
+    for signer in [DECLARED, SIGNER] {
+        assert!(
+            t.contains(&format!(
+                "not https://github.com/{signer} (the release signer)"
+            )),
+            "{signer}: {t}"
+        );
+    }
     assert_eq!(bytes(&c.exe), before);
 }

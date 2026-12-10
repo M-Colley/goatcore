@@ -1,0 +1,29 @@
+---
+# hub-only: refuse a class 5 Ory write (island-mode-write-inventory.md K7,
+# K8, K13, K15) anywhere but the hub, before it writes. The site's own record
+# decides, read from its kratos database by files/ory-site-is-hub.sh: its
+# Spock node against the hub goat_hub_site names (ory-narrow-repset writes it
+# from goatnet_hub_site). A database with no Spock node is a one-site goatnet,
+# and the write runs. Nothing the caller passes names the hub.
+#
+# Include it first, before any write to Kratos or Hydra, with the tool's name:
+#   - ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"   # from a role
+#   - ansible.builtin.include_tasks: roles/ory/tasks/hub-only.yml                  # from a play
+#     vars: { ory_hub_only_tool: <tool> }
+# Every Hydra client writer in ops/ansible includes it
+# (ops/ci/check-hydra-client-writers.py).
+
+- name: "hub-only | read whether this site is the hub ({{ ory_hub_only_tool }})"
+  ansible.builtin.command:
+    argv: [bash, -s, --, "{{ ory_hub_only_tool }}"]
+    stdin: "{{ lookup('ansible.builtin.file', '../files/ory-site-is-hub.sh') }}"
+  # docker on the mgmt host needs root; the play's own become does not decide it.
+  become: true
+  register: ory_hub_only_read
+  changed_when: false
+  failed_when: false
+
+- name: "hub-only | refuse {{ ory_hub_only_tool }} away from the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.fail:
+    msg: "{{ ory_hub_only_read.stderr }}"
+  when: ory_hub_only_read.rc != 0

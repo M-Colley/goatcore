@@ -1,0 +1,19 @@
+code: GB-319
+tool: goatbuilder
+title: the peering's CA rotation record is missing or not usable
+what: 'A `goatbuilder federate rotate <partner> ca` stage runs from the peering''s CA rotation record (ADR 1242), kept beside our CA state at <deploy.state_dir>/<site>-ca/<partner>-ca-rotation.json, outside the working folder the phases clean. The record is missing for a stage that needs one (of the stages, only announce, gap and distrust create it, and phase 5 creates it when it places a partner''s changed CA set; it is never rebuilt from the package or the agreement), or it is a link, not a regular file, not a record, inside the working folder (an override, links followed), or disagrees with what the stage was given, or a CA it lists as retired was offered again. At phase 5, when the partner''s CA set changed (a next CA announced, or the old one retired) and the directory step held the new set beside their CA file, the file is replaced only when this run''s values confirm the package''s set: no values, values that differ, a held set other than the package''s, a CA this peering distrusted, or no usable place for the record is this code. Nothing was changed.'
+causes:
+- switch or retire was run on a peering that has no rotation under way, or whose record was removed
+- FED_CA_ROTATION_RECORD names a path inside the peering's working folder
+- the record was replaced by a link, or edited by hand
+- a retired or distrusted CA was given again
+- the partner's CA set changed, and phase 5 ran without --partner-ca-fingerprint for each CA their package names
+fixes:
+- 'start the rotation with its first stage: goatbuilder federate rotate <partner> ca announce --next-ca <pem>'
+- put the record back from a copy, or unset FED_CA_ROTATION_RECORD so it is kept beside the CA state
+- give a CA that this peering never retired
+- read their CA fingerprints aloud with them, then run phase 5 with --partner-ca-fingerprint once for each
+read: docs/design/federation-key-rotation.md
+exit: 1
+matches:
+- CA rotation record

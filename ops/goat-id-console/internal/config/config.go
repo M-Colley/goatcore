@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 )
 
 // IdP describes one upstream identity universe the console manages.
@@ -44,6 +46,11 @@ type Config struct {
 	// handshake summary (roles/mesh-health, mounted read-only). Backs the
 	// enrolled card's control-only flag; unset or stale ⇒ the flag stays off.
 	PeerHandshakesPath string
+	// CensusReportPath is machine-provenance-guard's census report on the
+	// management host (census.json, its report directory mounted read-only):
+	// live machines with no inventory record on main. Backs the band on
+	// /holds; unset ⇒ the band says this console is given no report.
+	CensusReportPath string
 	// CoalitionFrameworksPath is the bind-mounted ops/identity/coalition-frameworks.yaml
 	// (same read-only mount pattern as PermissionsYAMLPath). It backs the
 	// identity-detail view's coalition-standing row: standing is nation-derived
@@ -111,6 +118,17 @@ type Config struct {
 	// ORG_DB_PATH are read only by cmd/store-migrate, which imports the old
 	// files into Postgres and exports them back for a rollback.
 	OnboardDBDSN string
+
+	// Site is this console's site and the goatnet's hub, from GOAT_SITE and
+	// GOAT_HUB_SITE (design island-mode-multi-writer.md §9.1 P5). The zero
+	// value is single-site: both unset. Load refuses exactly one of them set.
+	Site siteid.Identity
+
+	// WriteClasses is the set of write classes open at every site of the
+	// goatnet, from GOAT_ISLAND_WRITE_CLASSES (design §9.2). Read only when
+	// the console has a site and is not the hub; Load refuses a value that is
+	// not a list of 1 to 5.
+	WriteClasses siteid.WriteClasses
 	// OrgDBDSN is the first-class org registry (ADR 1112,
 	// docs/design/org-hierarchy-and-dedup.md): orgs + effective-dated parent
 	// edges + aliases, in its OWN Postgres database beside the onboarding
@@ -247,6 +265,10 @@ type Config struct {
 	// (stranded rows stay stuck). Only off / never / disabled produce 0; a
 	// blank or unparseable ONBOARD_CLAIM_REQUEUE_AFTER uses the 10-minute default.
 	ClaimRequeueAfter time.Duration
+	// ClaimSweepEvery is how often the stale-claim sweep runs
+	// (ONBOARD_CLAIM_SWEEP_EVERY). A minute unless set: the requeue window is
+	// minutes, not seconds. A blank or unusable value keeps the minute.
+	ClaimSweepEvery time.Duration
 	NotifyGetURL      string // mesh download surface, e.g. https://get.site.netbird.example.net
 	NotifyPortalURL   string // mesh portal, e.g. https://portal.site.netbird.example.net
 	// GuideRepoBaseURL is the org base the onboarding guide composes worked-example
@@ -289,6 +311,11 @@ type Config struct {
 	// Permissive means an enabled peer still connects to not-yet-enabled peers, so
 	// turning it on never breaks connectivity.
 	NotifyRosenpass bool
+	// NotifyPqMlkem is NetBird's ML-KEM mode for the mesh-enrollment command
+	// (ADR 1303): "", "off", "permissive" or "strict", from the pq_mlkem_enabled
+	// and pq_mlkem_strict group_vars. Load refuses any other value, and refuses
+	// it on with NotifyRosenpass: ML-KEM replaces Rosenpass.
+	NotifyPqMlkem string
 	// NotifyGoatnetTagline / NotifyGoatnetPurpose identify WHICH environment a
 	// person is being onboarded to and what it is for — the guard against
 	// "which goatnet am I on?" confusion once multiple goatnets onboard the
@@ -337,6 +364,16 @@ type Config struct {
 	MTLSOnboardBundleFile       string   // SPIRE trust bundle
 	MTLSOnboardAllowedClientIDs []string // runner SPIFFE ID(s) allowed to mint
 
+	// --- Front door to console: mutual TLS (ADR 1302 decisions 1 and 2) ---
+	// Default OFF. When enabled, the console starts a third listener
+	// (FrontDoorTLSAddr) for the front door (Traefik), on the same routes. It
+	// presents the console's SVID (the MTLSOnboard* files above) and requires a
+	// client SVID whose SPIFFE ID is in FrontDoorAllowedClientIDs. Its
+	// key-exchange list is spiffemtls's. The :8080 listener is unchanged.
+	FrontDoorTLSEnabled       bool
+	FrontDoorTLSAddr          string   // e.g. ":8443"
+	FrontDoorAllowedClientIDs []string // front door SPIFFE ID(s), e.g. spiffe://<td>/traefik
+
 	// RepoAccessConfigPath points at the declarative role/identity → GitHub repo
 	// collaborator policy (docs/design/onboarding-github-repo-grants.md). The
 	// console reads it fresh at each provision. Absent file = feature off.
@@ -368,6 +405,18 @@ type Config struct {
 	ServiceOperatorHandles []string
 }
 
+// WriteClassOpen reports whether this console may make writes of class c
+// (docs/design/island-mode-multi-writer.md §9.2): always when it is
+// single-site or the hub; at any other site only when the class is in
+// GOAT_ISLAND_WRITE_CLASSES. The HTTP routes are gated per route
+// (handlers/write_classes.go); this is for the jobs that write on a timer.
+func (c *Config) WriteClassOpen(class int) bool {
+	if c.Site.SingleSite() || c.Site.IsHub() {
+		return true
+	}
+	return c.WriteClasses.Open(class)
+}
+
 func Load() (*Config, error) {
 	c := &Config{
 		ListenAddr:          envOr("LISTEN_ADDR", ":8080"),
@@ -377,6 +426,7 @@ func Load() (*Config, error) {
 		MembershipScopePath: strings.TrimSpace(os.Getenv("MEMBERSHIP_SCOPE_PATH")),
 		MembershipAuthority: strings.TrimSpace(os.Getenv("MEMBERSHIP_AUTHORITY")),
 		PeerHandshakesPath:  os.Getenv("PEER_HANDSHAKES_PATH"),
+		CensusReportPath:    strings.TrimSpace(os.Getenv("CENSUS_REPORT_PATH")),
 		CoalitionFrameworksPath: envOr("COALITION_FRAMEWORKS_PATH",
 			"/etc/goat-id-console/coalition-frameworks.yaml"),
 		CoalitionFramework: os.Getenv("COALITION_FRAMEWORK"),
@@ -438,6 +488,16 @@ func Load() (*Config, error) {
 	}
 
 	c.OnboardDBDSN = strings.TrimSpace(os.Getenv("ONBOARD_DB_DSN"))
+	site, err := siteid.FromEnv()
+	if err != nil {
+		return nil, err
+	}
+	c.Site = site
+	classes, err := siteid.WriteClassesFromEnv()
+	if err != nil {
+		return nil, err
+	}
+	c.WriteClasses = classes
 	c.OrgDBDSN = strings.TrimSpace(os.Getenv("ORG_DB_DSN"))
 	c.OrgMatchEnabled = envBoolDefault("ORG_MATCH_ENABLED", false)
 	c.RequireRegisteredOrg = envBoolDefault("ONBOARD_REQUIRE_REGISTERED_ORG", false)
@@ -510,6 +570,7 @@ func Load() (*Config, error) {
 	default:
 		c.ClaimRequeueAfter = envDurationOr("ONBOARD_CLAIM_REQUEUE_AFTER", 10*time.Minute) // = onboardstore.DefaultClaimRequeueAfter
 	}
+	c.ClaimSweepEvery = envDurationOr("ONBOARD_CLAIM_SWEEP_EVERY", time.Minute)
 	c.NotifyGetURL = envOr("NOTIFY_GET_URL", "")
 	c.NotifyPortalURL = envOr("NOTIFY_PORTAL_URL", "")
 	c.GuideRepoBaseURL = envOr("GUIDE_REPO_BASE_URL", "")
@@ -521,6 +582,16 @@ func Load() (*Config, error) {
 	c.NotifyStunHosts = parseCommaList(envOr("NOTIFY_STUN_HOSTS", ""))
 	c.NotifyMintOnCollect = envBool("NOTIFY_MINT_ON_COLLECT")
 	c.NotifyRosenpass = envBool("NOTIFY_ROSENPASS")
+	c.NotifyPqMlkem = strings.TrimSpace(envOr("NOTIFY_PQ_MLKEM", ""))
+	switch c.NotifyPqMlkem {
+	case "", "off":
+	case "permissive", "strict":
+		if c.NotifyRosenpass {
+			return nil, fmt.Errorf("NOTIFY_PQ_MLKEM %q and NOTIFY_ROSENPASS are both on; ML-KEM replaces Rosenpass (ADR 1303): set NOTIFY_ROSENPASS=false", c.NotifyPqMlkem)
+		}
+	default:
+		return nil, fmt.Errorf("NOTIFY_PQ_MLKEM %q must be off, permissive or strict", c.NotifyPqMlkem)
+	}
 	c.NotifyGoatnet = envOr("NOTIFY_GOATNET", "")
 	c.NotifyGoatnetTagline = envOr("NOTIFY_GOATNET_TAGLINE", "")
 	c.NotifyGoatnetPurpose = envOr("NOTIFY_GOATNET_PURPOSE", "")
@@ -533,6 +604,10 @@ func Load() (*Config, error) {
 	c.MTLSOnboardKeyFile = envOr("MTLS_ONBOARD_KEY_FILE", "/svid/goat-id-console-key.pem")
 	c.MTLSOnboardBundleFile = envOr("MTLS_ONBOARD_BUNDLE_FILE", "/svid/spire-bundle.pem")
 	c.MTLSOnboardAllowedClientIDs = parseCommaList(os.Getenv("MTLS_ONBOARD_ALLOWED_CLIENT_IDS"))
+
+	c.FrontDoorTLSEnabled = envBool("FRONTDOOR_TLS_ENABLED")
+	c.FrontDoorTLSAddr = envOr("FRONTDOOR_TLS_ADDR", ":8443")
+	c.FrontDoorAllowedClientIDs = parseCommaList(os.Getenv("FRONTDOOR_TLS_ALLOWED_CLIENT_IDS"))
 
 	c.TrustedProxyHosts, c.TrustNoProxy = trustedProxyHosts()
 	return c, nil

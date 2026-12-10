@@ -1,0 +1,46 @@
+# Databases that a psql run as postgres may name without starting its session with
+# PGOPTIONS=-c search_path=pg_catalog,pg_temp. Read by ops/ci/check-postgres-psql-search-path.py.
+#
+# A database belongs here only when postgres owns it and every login that connects to it
+# lacks CREATE on its schemas, so no login sets its search_path or adds objects that a
+# query run as postgres would find by an unqualified name. `postgres` and `template1` are
+# always allowed. A database another login owns, or one named through a variable, is never
+# listed: each psql into it carries the option and schema-qualifies its SQL.
+#
+# A role that creates a listed database checks after creating it that postgres owns it,
+# and that no schema or relation in it is owned by a login, and fails otherwise, so this
+# list cannot go stale without a failed run.
+#
+# One cluster per Postgres server. `containers` are substrings of the docker exec container
+# argument (literal or the variable that names it); a container no cluster matches is
+# judged against the default cluster.
+clusters:
+  postgres-a:
+    default: true
+    containers: [postgres-a, postgres-b]
+    databases:
+      netbird: made by postgres (ops/postgres/spock/init/01-databases.sql); NetBird management connects as postgres; admit_audit and monitoring connect with CONNECT and USAGE only.
+      netbird_idp: made by postgres (ops/postgres/spock/init/01-databases.sql); only NetBird management, as postgres, connects to it.
+      netbird_events: made by postgres (ops/postgres/spock/init/01-databases.sql); only NetBird management, as postgres, connects to it.
+      kratos: made by postgres (01-databases.sql, or ops/ansible/roles/ory/tasks/main.yml on an older host); Kratos connects as postgres.
+      hydra: made by postgres (01-databases.sql, or ops/ansible/roles/ory/tasks/main.yml on an older host); Hydra connects as postgres.
+
+# Files with a psql run as postgres that reads a pg_restore or pg_dump stream. The
+# stream sets its own search_path in each database it creates. Each entry names what
+# the file restores.
+restores:
+  ops/ansible/roles/postgres-encoding-migrate/tasks/reinit.yml: restores every database of the node it migrates, from the dumps capture.yml took.
+
+# Files with a psql run as postgres that lists an extension's own view (spock.tables).
+# The restrict option refuses a non-system view, so that listing runs in a session of
+# its own with the search_path, standard_conforming_strings and role=none options only,
+# and its output is read before any table is. Each entry gives the listing's exact SQL
+# (`sql`; the check accepts only a command whose one -c argument is that text, with
+# no -f or --file) and what the file lists (`why`).
+view_listings:
+  ops/ansible/roles/postgres-encoding-migrate/tasks/capture.yml:
+    sql: "SELECT relid FROM spock.tables WHERE set_name IS NOT NULL GROUP BY relid, nspname, relname ORDER BY nspname, relname"
+    why: lists the replicated tables from spock.tables.
+  ops/ansible/roles/postgres-encoding-migrate/tasks/integrity.yml:
+    sql: "SELECT relid FROM spock.tables WHERE set_name IS NOT NULL GROUP BY relid, nspname, relname ORDER BY nspname, relname"
+    why: lists the replicated tables from spock.tables.

@@ -171,6 +171,25 @@ func NewIdentity(memberID string, scalar32 []byte) (*Identity, error) {
 	return id, nil
 }
 
+// SetHybrid gives this identity its hybrid (X-Wing, suite v2-x25519-mlkem768) private
+// key, as its 32-byte seed, so Admit and AcquireStreamKey open the member's v2 slots as
+// well as its v1 slots. Setting it again replaces the earlier seed (zeroized in the
+// core). ErrBadSeed for a wrong length. The caller may zeroize its own copy of seed32
+// after this returns.
+func (id *Identity) SetHybrid(seed32 []byte) error {
+	if len(seed32) != 32 {
+		return ErrBadSeed
+	}
+	h, err := id.h.value()
+	if err != nil {
+		return err
+	}
+	code := C.gc_identity_set_hybrid(h, bytePtr(seed32))
+	runtime.KeepAlive(seed32)
+	runtime.KeepAlive(id)
+	return errFromCode(code)
+}
+
 // Close disposes the identity, zeroizing its scalar. Idempotent-harmless: a second
 // call returns ErrDisposed.
 func (id *Identity) Close() error { return id.h.close(id) }

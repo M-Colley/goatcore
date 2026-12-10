@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (direction ratified by the identity owner 2026-07-09; v1 lattice enforced in panoscope this track; build-out sequenced). Revised in place same day by the mandated fresh-context second pass — see §Second pass. |
+| Status | Accepted (direction ratified 2026-07-09; v1 lattice enforced in panoscope this track; build-out sequenced). Revised in place same day by the mandated fresh-context second pass — see §Second pass. |
 | Date | 2026-07-09 |
 | Repo scope | goat core |
 | Supersedes | — (fills the dimension ADR 1073 / rbac-adherence.md §3.3b declared missing) |

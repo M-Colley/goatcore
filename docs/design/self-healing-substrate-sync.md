@@ -1,5 +1,7 @@
 # Self-healing substrate sync — design (Block 81)
 
+> **Reconciled (2026-11-28):** how this design relates to `goatbuilder standup`, the site cache and the pull converger, and what is kept from it, is in [cold-start-designs-reconciled.md](cold-start-designs-reconciled.md) and [ADR 1277](../adr/1277-one-signed-site-bundle-is-the-cold-start-artifact.md) (Accepted; built in part: the images of the site bundle, `goatbuilder bundle` and `standup`/`join-node --bundle`, #1622, #1643).
+
 **Status:** design-only; no implementation in this branch.
 **Added:** 2026-05-12.
 **ADR proposal:** TBD (file when implementation phase opens).

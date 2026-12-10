@@ -139,6 +139,7 @@
   notify: restart netbird-boot-selfheal timer
 
 - name: netbird-boot-selfheal | env (tunables)
+  diff: false
   ansible.builtin.copy:
     dest: "{{ netbird_selfheal_dir }}/netbird-boot-selfheal.env"
     mode: "0644"

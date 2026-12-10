@@ -9,9 +9,20 @@
 #     (there is no public/mesh cert boundary: nothing here is
 #     internet-reachable; the LAN is the perimeter).
 #   - No `enrollment` entrypoint / rathole: peers enroll over the LAN on
-#     websecure. The apex + signal routers therefore carry NO source
-#     allowlist (peers dial pre-mesh from LAN addresses).
+#     websecure. The NetBird gRPC routers on the apex (management service and
+#     signal) therefore carry NO source allowlist (peers dial pre-mesh from LAN
+#     addresses).
 #   - Backends are identical to the public-DNS overlay (same mgmt-host compose).
+#
+# The LAN serves enrollment only (docs/design/lan-front-door.md). The routers
+# named *-enroll, with lan-mgmt-grpc and lan-signal, carry exactly the requests
+# a device makes before it has a mesh address: NetBird's management and signal
+# gRPC services, Hydra's authorization and token endpoints, and the sign-in
+# pages, their assets and Kratos's flows for login, recovery, verification and
+# settings. Every other router admits the mesh and on-host containers only,
+# through lan-mesh-allowlist. lan_front_door_full_surface: true (set by a
+# goatlite's render) puts the site LAN in lan-mesh-allowlist and leaves the
+# apex open, so every router admits it.
 #
 # A LAN instance reuses this file untouched via its own group_vars.
 #
@@ -20,16 +31,18 @@
 tls:
   certificates:
     # Internal-CA multi-SAN leaf covering the apex + <svc>.{{ site_id }}.{{ site_dns_zone }}
-    # (+ admin.auth second-level). Minted at bootstrap; delivered by
+    # (+ admin.auth.<site>.<zone> for the identity console). Minted at bootstrap; delivered by
     # lan-traefik-routes.yml.
     - certFile: "{{ tls_root }}/mgmt-identity/cert.pem"
       keyFile: "{{ tls_root }}/mgmt-identity/key.pem"
 
+{# Kratos and Hydra over mutual TLS: both switches, as traefik-acme's
+   kratos and hydra rows of _backend_mtls_rows. #}
+{% set _lan_ory_mtls = (traefik_backend_mtls | default(false) | bool)
+                       and (ory_backend_mtls | default(false) | bool) %}
+{% set _lan_full = lan_front_door_full_surface | default(false) | bool %}
 http:
   middlewares:
-    # LAN + own-mesh + on-host containers. Defense-in-depth for the identity
-    # surfaces (auth/oauth2/dashboard/mgmt-alias); the apex + signal routers
-    # deliberately do NOT carry it (pre-mesh enrollment dials).
     # goat-inflight: the per-source concurrency ceiling every portal route
     # references. The internet profile defines it in the traefik role's
     # dynamic.yml; a LAN goatnet skips that role, so the LAN surface defines
@@ -55,17 +68,45 @@ http:
           ipStrategy:
             depth: 0
 
-    lan-mesh-allowlist:
+    # lan-enroll-allowlist: the enrollment routers on auth.<site> and
+    # oauth2.<site>. The site LAN (a device before it has a mesh address), the
+    # mesh, and the mgmt Docker network only (on-host containers and
+    # docker-proxy), never 172.16.0.0/12 (GHSA-p22f). The subnet is set by
+    # tasks/mgmt-network-subnet.yml.
+    lan-enroll-allowlist:
       ipAllowList:
         sourceRange:
           - "{{ lan_allowlist_cidr | mandatory('lan_allowlist_cidr is unset — set the site LAN CIDR in group_vars/<site>_hosts (e.g. 192.168.8.0/24)') }}"
           - "100.64.0.0/10"  # own-mesh peers (netbird CGNAT)
-          # The mgmt Docker network only (on-host containers and docker-proxy),
-          # never 172.16.0.0/12 (GHSA-p22f). Set by tasks/mgmt-network-subnet.yml.
 {% if mgmt_docker_network_subnet | default('') %}
           - "{{ mgmt_docker_network_subnet }}"
 {% endif %}
 
+    # lan-mesh-allowlist: everything that is not enrollment, here and on every
+    # per-service router that names lan-mesh-allowlist@file. The mesh and the
+    # mgmt Docker network; the site LAN only with lan_front_door_full_surface.
+    lan-mesh-allowlist:
+      ipAllowList:
+        sourceRange:
+{% if _lan_full %}
+          - "{{ lan_allowlist_cidr }}"
+{% endif %}
+          - "100.64.0.0/10"  # own-mesh peers (netbird CGNAT)
+{% if mgmt_docker_network_subnet | default('') %}
+          - "{{ mgmt_docker_network_subnet }}"
+{% endif %}
+
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # The read-only dashboard at a site that is not the hub
+    # (netbird_dashboard_read_only, docs/design/island-mode-multi-writer.md
+    # §9.2): the catch-all refusal for mgmt-read.<site>. No request comes from
+    # 255.255.255.255, so every request this middleware sees gets 403.
+    lan-mgmt-read-refuse:
+      ipAllowList:
+        sourceRange:
+          - "255.255.255.255/32"
+
+{% endif %}
     dashboard-root-to-access-control:
       redirectRegex:
         # Single-quoted: backslash escapes are literal in single-quoted YAML;
@@ -74,6 +115,7 @@ http:
         replacement: "https://dashboard.{{ site_id }}.{{ site_dns_zone }}/access-control"
 
   routers:
+{% set _read_host = (netbird_dashboard_mgmt_read_url | default('https://mgmt-read.' ~ site_id ~ '.' ~ site_dns_zone)) | urlsplit('hostname') %}
     lan-signal:
       priority: 100
       rule: "Host(`{{ public_mgmt_fqdn }}`) && PathPrefix(`/signalexchange.SignalExchange/`)"
@@ -82,13 +124,48 @@ http:
       service: lan-signal
       tls: {}
 
+    # NetBird's management gRPC service (GetServerKey, Login, Sync,
+    # GetPKCEAuthorizationFlow, ...): enrollment and, after it, the peer's
+    # control channel to management.
+    lan-mgmt-grpc:
+      priority: 100
+      rule: "Host(`{{ public_mgmt_fqdn }}`) && PathPrefix(`/management.ManagementService/`)"
+      entryPoints:
+        - websecure
+      service: lan-mgmt
+      tls: {}
+
+    # The rest of the apex (management's REST API under /api): no peer needs it
+    # to enroll.
     lan-mgmt-public:
       priority: 10
       rule: "Host(`{{ public_mgmt_fqdn }}`)"
       entryPoints:
         - websecure
       service: lan-mgmt
+{% if not _lan_full %}
+      middlewares:
+        - lan-mesh-allowlist
+{% endif %}
       tls: {}
+
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # A read-only site (netbird_dashboard_read_only): no write reaches
+    # management's REST API here, from any caller or token. This twin of
+    # lan-mgmt-public takes every /api request that is not GET, HEAD or OPTIONS on
+    # the same name, entry points and certificate, at a higher priority, and
+    # answers 403. gRPC (peer login and sync) is outside /api and still passes.
+    lan-mgmt-public-api-write-refuse:
+      priority: 70
+      rule: "Host(`{{ public_mgmt_fqdn }}`) && (Path(`/api`) || PathPrefix(`/api/`)) && !(Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - lan-mgmt-read-refuse
+      tls: {}
+
+{% endif %}
 
     lan-mgmt-mesh:
       priority: 10
@@ -98,6 +175,47 @@ http:
       service: lan-mgmt
       middlewares:
         - lan-mesh-allowlist
+      tls: {}
+
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # A read-only site (netbird_dashboard_read_only): no write reaches
+    # management's REST API here, from any caller or token. This twin of
+    # lan-mgmt-mesh takes every /api request that is not GET, HEAD or OPTIONS on
+    # the same name, entry points and certificate, at a higher priority, and
+    # answers 403. gRPC (peer login and sync) is outside /api and still passes.
+    lan-mgmt-mesh-api-write-refuse:
+      priority: 70
+      rule: "Host(`mgmt.{{ site_id }}.{{ site_dns_zone }}`) && (Path(`/api`) || PathPrefix(`/api/`)) && !(Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - lan-mgmt-read-refuse
+      tls: {}
+
+{% endif %}
+
+    # Kratos's browser flows a person runs before their device has a mesh
+    # address: sign-in (the PKCE login NetBird's client opens) and its return
+    # from an upstream identity provider (icam_federation's oidc callback),
+    # recovery from an administrator's code, verification, and settings (the
+    # password or passkey set after recovery); and the WebAuthn script passkey
+    # sign-in loads.
+    lan-kratos-enroll:
+      priority: 110
+      rule: >
+        Host(`auth.{{ site_id }}.{{ site_dns_zone }}`) &&
+        (PathPrefix(`/self-service/login`) ||
+         PathPrefix(`/self-service/recovery`) ||
+         PathPrefix(`/self-service/verification`) ||
+         PathPrefix(`/self-service/settings`) ||
+         PathPrefix(`/self-service/methods/oidc/callback/`) ||
+         Path(`/.well-known/ory/webauthn.js`))
+      entryPoints:
+        - websecure
+      service: lan-kratos-api
+      middlewares:
+        - lan-enroll-allowlist
       tls: {}
 
     lan-kratos-api:
@@ -116,6 +234,29 @@ http:
         - lan-mesh-allowlist
       tls: {}
 
+    # The sign-in pages for those flows (selfservice-ui), Hydra's consent and
+    # error pages, / and /welcome (where Kratos returns the browser after
+    # recovery, settings and a sign-in with no OAuth2 request), and the static
+    # files the pages load (selfservice-ui's public/ and @ory/elements-markup's
+    # dist/).
+    lan-selfservice-enroll:
+      priority: 20
+      rule: >
+        Host(`auth.{{ site_id }}.{{ site_dns_zone }}`) &&
+        (Path(`/login`) || Path(`/consent`) || Path(`/error`) ||
+         Path(`/recovery`) || Path(`/verification`) || Path(`/settings`) ||
+         Path(`/`) || Path(`/welcome`) ||
+         Path(`/theme.css`) || Path(`/style.css`) || Path(`/main.css`) ||
+         Path(`/auth-layout.css`) || Path(`/content-layout.css`) ||
+         Path(`/favico.png`) || Path(`/ory-small.svg`) || Path(`/ory-logo.svg`) ||
+         PathPrefix(`/assets/`))
+      entryPoints:
+        - websecure
+      service: lan-selfservice
+      middlewares:
+        - lan-enroll-allowlist
+      tls: {}
+
     lan-selfservice:
       priority: 10
       rule: "Host(`auth.{{ site_id }}.{{ site_dns_zone }}`)"
@@ -124,6 +265,18 @@ http:
       service: lan-selfservice
       middlewares:
         - lan-mesh-allowlist
+      tls: {}
+
+    # The two Hydra endpoints NetBird's PKCE login uses: the browser's
+    # authorization request and the client's code-for-token exchange.
+    lan-hydra-enroll:
+      priority: 60
+      rule: "Host(`oauth2.{{ site_id }}.{{ site_dns_zone }}`) && (Path(`/oauth2/auth`) || Path(`/oauth2/token`))"
+      entryPoints:
+        - websecure
+      service: lan-hydra
+      middlewares:
+        - lan-enroll-allowlist
       tls: {}
 
     lan-hydra:
@@ -136,6 +289,34 @@ http:
         - lan-mesh-allowlist
       tls: {}
 
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # mgmt-read.<site>: the read-only dashboard's API endpoint. Reads of the
+    # management API only, GET/HEAD/OPTIONS under /api/ (OPTIONS is the
+    # browser's CORS preflight), to the same management service mgmt.<site>
+    # uses. Everything else on this name is answered 403 below, so nothing done
+    # from dashboard.<site> at this site can write.
+    lan-mgmt-read:
+      priority: 60
+      rule: "Host(`{{ _read_host }}`) && PathPrefix(`/api/`) && (Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      entryPoints:
+        - websecure
+      service: lan-mgmt
+      middlewares:
+        - lan-mesh-allowlist
+        - goat-ratelimit
+      tls: {}
+
+    lan-mgmt-read-refuse:
+      priority: 1
+      rule: "Host(`{{ _read_host }}`)"
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - lan-mgmt-read-refuse
+      tls: {}
+
+{% endif %}
     lan-dashboard:
       priority: 50
       rule: "Host(`dashboard.{{ site_id }}.{{ site_dns_zone }}`)"
@@ -147,6 +328,23 @@ http:
         - dashboard-root-to-access-control
       tls: {}
 
+{% if id_admin_console_enabled | default(false) | bool %}
+    # admin.auth.<site>: the identity console behind its admin fence, on the
+    # same internal-CA leaf (its SAN list names admin.auth.<site>.<zone>).
+    # id-admin-console-deploy.yml is followed by this play, as by
+    # traefik-acme.yml at an internet site, so the router lands.
+    lan-id-admin-console:
+      priority: 50
+      rule: "Host(`admin.auth.{{ site_id }}.{{ site_dns_zone }}`)"
+      entryPoints:
+        - websecure
+      service: lan-id-admin-console
+      middlewares:
+        - lan-mesh-allowlist
+        - goat-ratelimit
+      tls: {}
+
+{% endif %}
   services:
     lan-signal:
       loadBalancer:
@@ -164,7 +362,18 @@ http:
     lan-kratos-api:
       loadBalancer:
         servers:
+{% if _lan_ory_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): Kratos's public listener
+          # presents its SVID and admits Traefik's (ory_backend_mtls).
+          - url: "https://kratos:4433"
+{% else %}
           - url: "http://kratos:4433"
+{% endif %}
+{# Its own block after the server list: every if/else branch of this file
+   must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
+{% if _lan_ory_mtls %}
+        serversTransport: spiffe-kratos
+{% endif %}
 
     lan-selfservice:
       loadBalancer:
@@ -174,7 +383,18 @@ http:
     lan-hydra:
       loadBalancer:
         servers:
+{% if _lan_ory_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): Hydra's public listener
+          # presents its SVID and admits Traefik's (ory_backend_mtls).
+          - url: "https://hydra:4444"
+{% else %}
           - url: "http://hydra:4444"
+{% endif %}
+{# Its own block after the server list: every if/else branch of this file
+   must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
+{% if _lan_ory_mtls %}
+        serversTransport: spiffe-hydra
+{% endif %}
 
     lan-dashboard:
       loadBalancer:
@@ -186,4 +406,28 @@ http:
 {% else %}
           # netbirdio/dashboard container (nginx-served React SPA, :80).
           - url: "http://dashboard:80"
+{% endif %}
+{% if id_admin_console_enabled | default(false) | bool %}
+
+    lan-id-admin-console:
+      loadBalancer:
+        servers:
+          # L7 admin fence (ADR 0860): oauth2-proxy-id-console gates on the
+          # ADMINS group claim before forwarding to goat-id-console:8080.
+          - url: "http://oauth2-proxy-id-console:4180"
+{% endif %}
+{% if _lan_ory_mtls %}
+
+  # Traefik verifies each listener's SVID against the SPIRE bundle and accepts
+  # only the one ID. The names and IDs are those traefik-acme/mgmt-dynamic.yml.j2
+  # renders: Traefik's file provider merges a directory skipping a name already
+  # defined, so a host that carries both files keeps one of two identical
+  # transports.
+  serversTransports:
+{% for service in ['kratos', 'hydra'] %}
+    spiffe-{{ service }}:
+      spiffe:
+        ids:
+          - "spiffe://{{ spire_trust_domain | default(site_id ~ '.' ~ site_dns_zone) }}/{{ service }}"
+{% endfor %}
 {% endif %}

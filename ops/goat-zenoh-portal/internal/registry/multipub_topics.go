@@ -18,6 +18,7 @@ package registry
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -108,6 +109,16 @@ func newOpaqueID() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
+// PoolHandleForOrg is the handle an org's multipub pool is minted with: 16 hex
+// characters derived from the org id, so two sites minting the org's first
+// pool while cut off from each other write the same row (inventory X8). It is
+// derived once, at minting; a later rename or reorg of the org changes the
+// row's `org`, never its handle.
+func PoolHandleForOrg(org string) string {
+	sum := sha256.Sum256([]byte("goat-multipub-pool:" + org))
+	return hex.EncodeToString(sum[:8])
+}
+
 // EnsureOrgMultipubPool returns the org's stable multipub-pool handle, minting
 // it once on first use. The handle never changes; the `org` field is
 // currently-is.
@@ -124,11 +135,7 @@ func (r *Registry) EnsureOrgMultipubPool(ctx context.Context, org, createdBy str
 	if !errors.Is(err, sqlErrNoRows()) {
 		return nil, err
 	}
-	handle, err := newOpaqueID()
-	if err != nil {
-		return nil, fmt.Errorf("mint pool handle: %w", err)
-	}
-	p = OrgMultipubPool{PoolHandle: handle, Org: org, CreatedBy: createdBy, CreatedAt: nowUnix()}
+	p = OrgMultipubPool{PoolHandle: PoolHandleForOrg(org), Org: org, CreatedBy: createdBy, CreatedAt: nowUnix()}
 	_, err = r.db.ExecContext(ctx,
 		`INSERT INTO org_multipub_pools (pool_handle, org, created_by, created_at) VALUES ($1, $2, $3, $4)`,
 		p.PoolHandle, p.Org, p.CreatedBy, p.CreatedAt)

@@ -63,7 +63,6 @@ tutor-prereq = Antes de começar: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Colore o glifo ok/FAIL e o veredito da tabela (auto|always|never). `auto` só colore em terminal; NO_COLOR e CLICOLOR_FORCE têm precedência. JSON e YAML nunca são coloridos
-help-flag-verbose = Registra o que a execução faz — os comandos externos que ela chama e a fase de rede do `update` — no stderr, para que `-o json|yaml` continue sendo um documento limpo. Ou defina RUST_LOG=goatbuilder=debug
 help-flag-timeout = Segundos para limitar a fase de conexão/alcance antes de falhar rápido — a única fase que pode travar num host inacessível (a busca da versão servida pelo `update`). NÃO limita a execução de um play nem o download do binário (limitado por travamento). Também lê GOATBUILDER_TIMEOUT
 help-cmd-completion = Imprime um script de completion de shell no stdout (`goatbuilder completion zsh >> ~/.zshrc`). Para candidatos ao vivo que um script estático não conhece — os sites, componentes e goatnets que este checkout declara — ligue um hook a `goatbuilder _complete` (veja o cabeçalho do script gerado)
 help-cmd-docs = A referência de comandos: `goatbuilder docs` aponta para ela; `--markdown` emite tudo, extraído da árvore de comandos ativa, então nunca diverge de `--help`
@@ -146,12 +145,6 @@ tutor-l9-title = Explique um erro
 tutor-l9-s2 = Explique o erro pelo código
 tutor-l9-s3 = Explique o erro pelo texto
 tutor-l10-title = Tutorial 1: construa o primeiro site de um novo goatnet
-tutor-l10-text =
-    Esta lição constrói um goatnet inteiro em uma cópia de prática. O goatnet de exemplo é `zagros`. O primeiro site dele, `alpha`, tem duas máquinas core, uma máquina de monitoramento e uma máquina de resgate.
-
-    O comando goatbuilder `standup` configura cada máquina em uma ordem fixa e verifica cada ledger. A última linha dele diz que o site está concluído. Em máquinas reais, essa linha também mostra quanto tempo levou.
-
-    O tutorial completo é `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Construa o primeiro site, alpha
 tutor-l10-s2 = Verifique o resultado
 tutor-l11-title = Tutorial 2: adicione um segundo site

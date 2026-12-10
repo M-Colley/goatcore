@@ -325,6 +325,53 @@ netbird_acl_taxonomy:
         \ (ADR 1113 \xA73), but the peer itself is operator-enrolled. Inbound from INFRA is deliberately\
         \ NOT declared yet \u2014 the connector control port is an ADR 1131 open item, and the intent\
         \ lands with the port rather than a placeholder, so the class is fail-closed until it does."
+    - suffix: SIMPLE-BOUNDARY
+      description: "Node-class (ADR 1275 2a): a simple boundary machine, which sends chosen fabric data\
+        \ out to one partner receiver outside NetBird (ADR 1253) and serves its boundary monitor on its\
+        \ own mesh address. It initiates only as PEERING-EDGE does (the core router's fabric port and the\
+        \ mesh nameserver); INFRA reaches it on the monitor's port only, and PLATFORM-ADMIN on tcp 22. No\
+        \ lateral reach, NEVER P2P. Unlike EDGE-SERVER it is NOT delegable: a machine whose purpose is to\
+        \ send data out of the goatnet is operator-enrolled (join-node). The rules are each deployment's\
+        \ own intents; none is declared here, so a site without them refuses the join (GB-431)."
+    - suffix: TAP
+      description: "Node-class (ADR 1275 2b): a network tap, which records one Ethernet link and may\
+        \ hand chosen traffic to a decoder; it decodes and publishes nothing on the fabric. EDGE-SERVER's\
+        \ shape: PLATFORM-ADMIN and INFRA reach it, and it initiates only to INFRA on the management plane,\
+        \ where it ships what it records. No fabric ports, no lateral reach, NEVER P2P. Unlike EDGE-SERVER\
+        \ it is NOT delegable: only the operator enrols a machine that sees a whole link (join-node). The\
+        \ rules are each deployment's own intents; none is declared here, so a site without them refuses\
+        \ the join (GB-431)."
+    - suffix: FIRST-BITE
+      description: "Node-class (ADR 1284): a first-bite machine, which decodes messages captured on\
+        \ a local interface against a declared dictionary and publishes them onto the fabric. KID's\
+        \ reach: it initiates only to the core router's fabric port and to INFRA on the management\
+        \ plane (the mesh nameserver included); PLATFORM-ADMIN alone reaches it, on tcp 22. No lateral\
+        \ reach, NEVER P2P. Unlike EDGE-SERVER it is NOT delegable: only the operator enrols a machine\
+        \ that reads a whole link (join-node). The rules are each deployment's own intents; none is\
+        \ declared here, so a site without them refuses the join (GB-431)."
+    - suffix: VENDOR-GATEWAY
+      description: "Node-class (ADR 1275 2f): a vendor gateway, which runs the vendor bridges (ADR 1255):\
+        \ each subscribes to named key expressions on the fabric and sends what it reads to a vendor's\
+        \ system outside NetBird. It initiates only as PEERING-EDGE does (FABRIC-CORE on tcp 7447 and\
+        \ INFRA on udp 5353, the mesh nameserver), and PLATFORM-ADMIN reaches it on tcp 22. No lateral\
+        \ reach, NEVER P2P. It is NOT delegable: a machine whose purpose is to send data out of the\
+        \ goatnet is operator-enrolled (join-node). The rules are each deployment's own intents; none is\
+        \ declared here, so a site without them refuses the join (GB-431)."
+    - suffix: SCAPEGOAT
+      description: "Node-class (ADR 1300): a scapegoat machine, which plays the C2 side of a sensor's\
+        \ link for a sensor outside NetBird that sends nothing until it is spoken to first. VENDOR-GATEWAY's\
+        \ shape: it initiates only to the core router's fabric port (tcp 7447) and the mesh nameserver\
+        \ (udp 5353), and PLATFORM-ADMIN reaches it on tcp 22. No lateral reach, NEVER P2P.\
+        \ It is NOT delegable: a machine that talks to a system outside the goatnet is operator-enrolled\
+        \ (join-node). The rules are each deployment's own intents; none is declared here, so a site\
+        \ without them refuses the join (GB-431)."
+    - suffix: PEERING-EDGE
+      description: "Node-class (ADR 1219): a federation edge router, a peer of its own goatnet's mesh,\
+        \ held alone. It initiates only toward FABRIC-CORE on tcp 7447 and INFRA on udp 5353 (the mesh\
+        \ nameserver); only PLATFORM-ADMIN reaches it, on tcp 22. Placed by the membership declaration\
+        \ (exact: [<P>-PEERING-EDGE]), never minted: join-node enrols the machine with no group and waits\
+        \ for the placement (ADR 1275 Decision 4). The rules are each deployment's own intents; none is\
+        \ declared here, so a site without them refuses the join (GB-431)."
     - suffix: P2P
       description: 'CAPABILITY group, not a role (ratified 2026-07-16/17): graduated lateral reach. Members
         can INITIATE to any peer (one-way rule D); non-members navigate only the restrictive paths. Role

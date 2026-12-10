@@ -1,0 +1,115 @@
+# ops/bootstrap/machine-names.yaml: the vocabulary of machine names (ADR 1282).
+#
+# A machine's name is <role>-<slot>-<env>-<site>-<hw>, five fields:
+#   role  a key of `roles` below
+#   slot  a or b for a role with `paired: true` (the designed router_role A or
+#         B, ADR 0205); two digits (01, 02, ...) for any other role
+#   env   one of `envs`: the rung of the goatnet the machine belongs to
+#   site  the site's name code: `site_name_code` in the site's inventory,
+#         else its `site_id`
+#   hw    a key of `hw` below
+#
+# ops/ci/check-machine-names.py reads this file and checks an inventory
+# against it. A new role or hardware tag is added here, in the same change
+# that first uses it; a name never breaks the form to fit a machine.
+schema: machine-names/v1
+
+# The goatnet's rung on the release ladder (ops/release/ladder.yaml of a
+# deployment). `lab` is a goatnet on no rung: an example, a lab or a goatlite.
+envs: [dev, preprod, prod, lab]
+
+# role: the code in the name. `type` is the target type (ops/goatbuilder/
+# targets/<type>.yaml) the role builds as, where there is one. `words` is
+# printed on the machine's label.
+roles:
+  core:
+    paired: true
+    type: core
+    words: management plane (mesh control, identity, fabric router)
+  obs:
+    paired: true
+    type: obs
+    words: observability and storage
+  breakglass:
+    paired: false
+    type: breakglass
+    words: break-glass access when the mesh and management plane are down
+  relay:
+    paired: false
+    words: mesh relay
+  jump:
+    paired: false
+    type: network-jump
+    words: network jump host (reaches the site's network gear)
+  tap:
+    paired: false
+    type: network-tap
+    words: network tap
+  fedboundary:
+    paired: false
+    type: federation-boundary
+    words: federation boundary (peers with another goatnet)
+  simpleboundary:
+    paired: false
+    type: simple-boundary
+    words: simple boundary (sends chosen data to one partner)
+  firstbite:
+    paired: false
+    type: first-bite
+    words: capture and decode of network-borne messages
+  processors:
+    paired: false
+    type: goat-processors
+    words: data processing (correlation, fusion, filtering)
+  octopod:
+    paired: false
+    type: octo-pod
+    words: edge gateway for incoming feeds
+  billie:
+    paired: false
+    type: billie
+    words: sensor kit relay computer
+  phone:
+    paired: false
+    type: phone
+    words: phone node
+  infra:
+    paired: false
+    words: mesh infrastructure (management, signal, relay)
+  cp:
+    paired: false
+    words: command post node
+  router:
+    paired: false
+    words: network gateway or relay-only node
+  sensor:
+    paired: false
+    words: sensor feed node
+  test:
+    paired: false
+    words: temporary test or demonstration machine
+
+# hw: the tag in the name, and the platforms of ops/bootstrap/
+# hardware-classes.yaml it covers. `port` is the persistent wired port a label
+# carries the MAC of, as the case marks it and as the OS names it.
+hw:
+  karbon:
+    platforms: [karbon-801, karbon-802]
+    port: {case: "port 1", os: enp5s0}
+  pi:
+    platforms: [rpi5]
+    port: {case: "the one wired port", os: ""}
+  orin:
+    platforms: [orin]
+  thor:
+    platforms: [thor]
+  vm:
+    platforms: [ec2]
+  nuc:
+    platforms: []
+  pc:
+    platforms: []
+  laptop:
+    platforms: []
+  machine:
+    platforms: []

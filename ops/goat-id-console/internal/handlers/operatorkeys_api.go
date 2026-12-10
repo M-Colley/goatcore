@@ -244,6 +244,10 @@ func (s *Server) apiCollectOperatorKey(w http.ResponseWriter, r *http.Request) {
 	case errors.Is(err, onboardstore.ErrNotFound):
 		onboardError(w, http.StatusNotFound, "not_found", "no such key for that handle")
 		return
+	case errors.Is(err, onboardstore.ErrNotOwnerSite):
+		onboardError(w, http.StatusConflict, codeNotOwner,
+			"another site holds this key for collection; collect it there")
+		return
 	case errors.Is(err, onboardstore.ErrOperatorKeyAlreadyDelivered):
 		onboardError(w, http.StatusConflict, "already_delivered",
 			"that key was already delivered once; revoke it and request a new one")
@@ -333,6 +337,8 @@ func (s *Server) operatorKeyDecision(w http.ResponseWriter, r *http.Request, act
 		onboardError(w, http.StatusForbidden, "unverified_decider", err.Error())
 	case errors.Is(err, onboardstore.ErrOperatorKeyReservedHandle):
 		onboardError(w, http.StatusConflict, "reserved_handle", err.Error())
+	case errors.Is(err, onboardstore.ErrNotOwnerSite):
+		onboardError(w, http.StatusConflict, codeNotOwner, "another site owns this request; "+action+" it there")
 	case errors.Is(err, onboardstore.ErrNotFound):
 		onboardError(w, http.StatusNotFound, "not_found", "no such operator key")
 	case errors.Is(err, onboardstore.ErrOperatorKeyWrongState):

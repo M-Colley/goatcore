@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Design (authored 2026-06-10). [ADR 1039](../adr/1039-slot-alias-display-layer.md). Designed-not-built. |
+| Status | Built (authored 2026-06-10). [ADR 1039](../adr/1039-slot-alias-display-layer.md) (Accepted, PR #1055): portal `GET /api/aliases` (`ops/goat-zenoh-portal/internal/api/server.go`), `crates/panoscope-core/src/alias.rs`, `crates/goat-cli/src/alias.rs`; panoscope and stethoscope in goatstuff. Per-increment state in §11. |
 | Problem | The per-uuid slot anchor ([ADR 1025](../adr/1025-zenoh-dynamic-tenant-authz-slot-pool.md)) — e.g. `e7a9c75b532e3d434bb09fefd3ce1ec7` — is the right machine identity but is unreadable and clutters every human surface (`goat`, panoscope, stethoscope, portal). Humans need short, meaningful names; machines still need the UUID. |
 | Invariant | The UUID stays the **sole canonical key** in every machine path (ACL rule, cert CN, wire topic key, storage key, audit record). The alias is a **presentation projection that is never written anywhere load-bearing.** |
 

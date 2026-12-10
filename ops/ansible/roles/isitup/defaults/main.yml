@@ -194,3 +194,8 @@ isitup_traefik_ratelimit_middleware: "goat-ratelimit@file"
 # simply absent reads as "nobody decided", and a surface can then reach
 # production serving HTTP 200 to any caller.
 isitup_oauth2_proxy_allowed_groups: ""
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+isitup_packages:
+  - cron

@@ -29,6 +29,14 @@ class TextLogs(unittest.TestCase):
         got = findings(log)
         self.assertEqual([g[1] for g in got], [1], got)
 
+    def test_a_checksum_verdict_on_the_downloaded_binary_is_not_a_refusal(self):
+        # sha256sum -c and shasum -c print "<file>: OK" for a release binary saved as goatbuilder.
+        self.assertEqual(findings("goatbuilder: OK\ngoatbuilder: FAILED\n"), [])
+
+    def test_a_refusal_that_starts_with_ok_is_still_read(self):
+        got = findings("goatbuilder: OK to proceed is not set: pass --yes\n")
+        self.assertEqual(len(got), 1, got)
+
     def test_a_coded_refusal_passes(self):
         self.assertEqual(findings("goatbuilder: GB-008: federate is a mutation: pass --yes\n"), [])
 

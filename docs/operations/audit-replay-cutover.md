@@ -37,6 +37,28 @@ publish a known sample, retrieve its matching hash and length with the metadata
 command, and verify direct MinIO TCP 9000 remains blocked. Local fixture tests
 model this network boundary; they do not establish live mesh acceptance.
 
+## Which sites this applies to, and when it is refused
+
+A portal image built with the storage-TLS requirement carries the label
+`io.goat.zenoh-portal.storage-tls=required`. The pins say so too: the portal row
+of `ops/pins/fleet-pins.yaml` declares `storage_tls: required | none` for its
+fleet value, and every deviation on that row that sets `value:` declares its own,
+beside the value. `goatbuilder pins` refuses the row without them (GB-365), so a
+person moving the portal pin has to read the image's label and set the key in the
+same change.
+
+The portal's audit reader is provisioned where the site runs MinIO
+(`minio_enabled`, default true) and its secret is set; standup phase 3 sets that
+secret for every site. A site that declares `minio_enabled: false` (a goatlite
+among them) never provisions the reader and never meets the requirement.
+
+Standup's inputs gate reads the pin the site resolves (member deviation, then
+goatnet deviation, then the fleet value). When it says `storage_tls: required`,
+the site runs MinIO and does not declare `minio_tls_enabled: true` with an
+`https://` `minio_s3_endpoint`, the gate refuses with GB-452 before any host is
+touched, at phase 1 and again before phase 12. The portal role's own gate at
+deploy time stays as the backstop: it reads the label from the image itself.
+
 ## Prepare the coordinated change
 
 1. Select compatible subscriber, portal, CLI and inspection-surface releases.
@@ -137,6 +159,11 @@ rendering or restarting anything. A subscriber image labelled
 `io.goat.audit-subscriber.cutover=v2` requires `audit_subscriber_v2_enabled: true`,
 and `audit_subscriber_v2_enabled: true` requires that label: an older image
 would ignore the V2 settings and keep storing bodies.
+The audit-subscriber row in `ops/pins/fleet-pins.yaml` records the pinned
+image's label as `cutover: v2` or `cutover: none`; a deviation that pins another
+image records that image's label beside its value. goatbuilder's config preflight
+compares it with the site's `audit_subscriber_v2_enabled` before a node changes
+(GB-612).
 A portal image labelled `io.goat.zenoh-portal.storage-tls=required` with a
 provisioned audit reader requires `minio_tls_enabled: true` and an `https://`
 `minio_s3_endpoint`. The portal Postgres cutover and rollback playbooks ask the

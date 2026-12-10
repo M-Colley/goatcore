@@ -196,11 +196,82 @@ fn by_group<'a>(
     Ok(out)
 }
 
+/// The forwarder machine's own values its peerings declare: the user the
+/// play reaches it as, its public interface and its SSH sources. One machine
+/// has one value of each, so peerings on the same forwarder group that declare
+/// different values are refused (GB-339); one that leaves a value out takes
+/// the declared one.
+#[derive(Default)]
+struct HostValues {
+    ansible_user: Option<String>,
+    public_interface: Option<String>,
+    ssh_sources: Option<Vec<String>>,
+}
+
+fn host_values(g: &str, list: &[(&config::Peering, &PeeringValues)]) -> Result<HostValues> {
+    fn one<T: Clone + PartialEq + std::fmt::Debug>(
+        g: &str,
+        key: &str,
+        seen: &mut Option<(T, String)>,
+        v: &Option<T>,
+        who: &str,
+    ) -> Result<()> {
+        let Some(v) = v else { return Ok(()) };
+        match seen {
+            Some((first, by)) if first != v => Err(goat_errors::coded(
+                "GB-339",
+                format!(
+                    "peerings {by} and {who} declare different forwarder {key} values for the forwarder group '{g}' ({first:?} and {v:?}) (GB-339): one forwarder is one machine, and its group_vars hold one value. Declare the same value on both, or on one of them only"
+                ),
+            )
+            .into()),
+            Some(_) => Ok(()),
+            None => {
+                *seen = Some((v.clone(), who.to_string()));
+                Ok(())
+            }
+        }
+    }
+    let (mut user, mut iface, mut ssh) = (None, None, None);
+    for (p, v) in list {
+        let Some(f) = &p.forwarder else { continue };
+        let who = format!("{}/{}", v.environment, v.peering);
+        one(g, "ansible_user", &mut user, &f.ansible_user, &who)?;
+        one(g, "public_interface", &mut iface, &f.public_interface, &who)?;
+        one(g, "ssh_sources", &mut ssh, &f.ssh_sources, &who)?;
+    }
+    Ok(HostValues {
+        ansible_user: user.map(|x| x.0),
+        public_interface: iface.map(|x| x.0),
+        ssh_sources: ssh.map(|x| x.0),
+    })
+}
+
 /// The forwarder group_vars files, one per forwarder group.
 pub fn render(cfg: &Config, values: &[PeeringValues]) -> Result<Vec<Rendered>> {
     let mut out = Vec::new();
     for (g, (endpoint, _, list)) in by_group(cfg, values)? {
+        let host = host_values(&g, &list)?;
         let mut s = header(&format!("the peerings the forwarder {endpoint} relays."));
+        if host.ansible_user.is_some()
+            || host.public_interface.is_some()
+            || host.ssh_sources.is_some()
+        {
+            s.push_str("# The forwarder machine's own values, from its forwarder: declaration.\n");
+            if let Some(u) = &host.ansible_user {
+                s.push_str(&format!("ansible_user: {}\n", q(u)));
+            }
+            if let Some(i) = &host.public_interface {
+                s.push_str(&format!("peering_forwarder_public_interface: {}\n", q(i)));
+            }
+            if let Some(list) = &host.ssh_sources {
+                s.push_str("peering_forwarder_ssh_sources:\n");
+                for src in list {
+                    s.push_str(&format!("  - {}\n", q(src)));
+                }
+            }
+            s.push('\n');
+        }
         s.push_str(
             "# One entry per peering: the partner dials peering_port, the forwarder relays it\n\
              # down the carrier to the edge's WireGuard on edge_peering_port. Each edge's\n\
@@ -435,6 +506,94 @@ mod tests {
         assert_eq!(phases[0].cmd, "x peering-prepare.yml");
     }
 
+    /// `rotate <partner> carrier` on a peering goatbuilder relays through a
+    /// forwarder it applies (`forwarder:` in goatbuilder.yaml): phase 2 runs
+    /// the edge's play first, which makes the edge's new carrier key, then
+    /// copies the carrier keys, then the forwarder's play, whose entry reads
+    /// the edge's key from that copy, then copies again and runs the edge's
+    /// play again. The rotation's id reaches the edge's and the forwarder's
+    /// plays, so the forwarder takes the edge's new key, and rotates its own,
+    /// in the same phase 2. Nothing has to be changed by hand.
+    #[test]
+    fn a_carrier_rotation_reaches_a_forwarder_goatbuilder_applies() {
+        let base = "cd '/r/ops/ansible' && x -i inventory/peering-edges.ini --limit 'xab_edge' -e fed_edge_group='xab_edge' -e fed_work='/w' peering-prepare.yml";
+        let mut phases = vec![Phase {
+            n: 2,
+            kind: "A",
+            label: "prepare".into(),
+            cmd: base.into(),
+            verb: None,
+        }];
+        let dir = tempfile::tempdir().unwrap();
+        let c = cfg(json!([p("xab", true)]));
+        let rec = alloc::record_of(&values(&c), &alloc::Record::default());
+        std::fs::write(
+            dir.path().join(alloc::RECORD_FILE),
+            alloc::record_text(&rec),
+        )
+        .unwrap();
+        let o = Options {
+            with: "xab",
+            env: None,
+            r#as: None,
+            edge_group: None,
+            work: None,
+            mock: None,
+            from: 2,
+            to: 14,
+            dry_run: true,
+            table: false,
+        };
+        splice(&mut phases, &c, dir.path(), &o, "xab_edge").unwrap();
+        let pending = super::super::rotation::Pending {
+            id: "carrier-1".into(),
+            file: "/w/.rotation-carrier".into(),
+        };
+        super::super::rotation::carrier(&mut phases, &pending, "xab");
+        let parts: Vec<&str> = phases[0]
+            .cmd
+            .trim_start_matches('(')
+            .trim_end_matches(')')
+            .split(") && (")
+            .collect();
+        assert_eq!(parts.len(), 5, "{}", phases[0].cmd);
+        let id = "-e peering_wg_carrier_rotation='carrier-1' -e peering_forwarder_carrier_rotation='carrier-1' -e peering_forwarder_carrier_rotation_name='xab'";
+        assert!(
+            parts[0].ends_with(" peering-prepare.yml") && parts[0].contains(id),
+            "{}",
+            parts[0]
+        );
+        assert!(
+            parts[1].ends_with(" peering-carrier-keys.yml"),
+            "{}",
+            parts[1]
+        );
+        assert!(
+            parts[2].contains("--limit 'peering_forwarders'")
+                && parts[2].ends_with(" peering-forwarder.yml")
+                && parts[2].contains(id),
+            "{}",
+            parts[2]
+        );
+        assert!(
+            parts[3].contains("peering-carrier-keys.yml")
+                && parts[3].contains("forwarder-carrier.pub"),
+            "{}",
+            parts[3]
+        );
+        assert!(
+            parts[4].ends_with(" peering-prepare.yml") && parts[4].contains(id),
+            "{}",
+            parts[4]
+        );
+        // The forwarder's entry reads the edge's key from the copy phase 2 makes.
+        let body = &render(&c, &values(&c)).unwrap()[0].body;
+        assert!(
+            body.contains("edge_carrier_public_key: \"{{ lookup('ansible.builtin.file', '/var/lib/goat-federation/xab/pki/edge-carrier.pub'"),
+            "{body}"
+        );
+    }
+
     #[test]
     fn carrier_pairs_put_the_forwarder_first() {
         assert_eq!(
@@ -578,6 +737,68 @@ mod tests {
         let mut bad = vs.clone();
         bad[1].public_port = bad[0].public_port;
         assert_eq!(code(render(&c, &bad).unwrap_err()), "GB-160");
+    }
+
+    /// The forwarder machine's own values, declared with the forwarder, are
+    /// rendered into its group's group_vars: the user the play reaches it as,
+    /// the interface partners reach it on and the sources it admits SSH from. A
+    /// second peering on the same forwarder that leaves them out takes them; a
+    /// forwarder that declares none renders none, so a hand-written host file
+    /// keeps them.
+    #[test]
+    fn the_forwarder_machines_own_values_are_rendered_into_its_group_vars() {
+        let mut a = p("xab", true);
+        a["forwarder"] = json!({"endpoint": "203.0.113.7", "ansible_user": "goat",
+            "public_interface": "eth1", "ssh_sources": ["198.51.100.9", "192.0.2.0/24"]});
+        let c = cfg(json!([a, p("xac", true)]));
+        let fs = render(&c, &values(&c)).unwrap();
+        assert_eq!(fs.len(), 1);
+        let b = &fs[0].body;
+        for frag in [
+            "ansible_user: \"goat\"\n",
+            "peering_forwarder_public_interface: \"eth1\"\n",
+            "peering_forwarder_ssh_sources:\n  - \"198.51.100.9\"\n  - \"192.0.2.0/24\"\n",
+        ] {
+            assert!(b.contains(frag), "{frag}\n---\n{b}");
+        }
+        let c = cfg(json!([p("xab", true)]));
+        let b = &render(&c, &values(&c)).unwrap()[0].body;
+        for key in [
+            "ansible_user",
+            "peering_forwarder_public_interface",
+            "peering_forwarder_ssh_sources",
+        ] {
+            assert!(!b.contains(key), "{key}\n---\n{b}");
+        }
+    }
+
+    /// One forwarder is one machine, and its group_vars hold one value of
+    /// each: two peerings on it that declare different values are refused,
+    /// naming both.
+    #[test]
+    fn two_peerings_declaring_different_values_for_one_forwarder_are_refused() {
+        for (k, x, y) in [
+            ("ansible_user", json!("goat"), json!("ops")),
+            ("public_interface", json!("eth1"), json!("eth2")),
+            (
+                "ssh_sources",
+                json!(["198.51.100.9"]),
+                json!(["198.51.100.10"]),
+            ),
+        ] {
+            let mut a = p("xab", true);
+            a["forwarder"][k] = x;
+            let mut b = p("xac", true);
+            b["forwarder"][k] = y;
+            let c = cfg(json!([a, b]));
+            let e = render(&c, &values(&c)).unwrap_err();
+            let m = format!("{e}");
+            assert_eq!(code(e), "GB-339", "{k}");
+            assert!(
+                m.contains("dev/xab") && m.contains("dev/xac") && m.contains(k),
+                "{m}"
+            );
+        }
     }
 
     #[test]

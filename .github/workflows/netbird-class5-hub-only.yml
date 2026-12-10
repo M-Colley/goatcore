@@ -1,0 +1,59 @@
+name: netbird-class5-hub-only
+
+# Class 5 (docs/design/island-mode-multi-writer.md section 3; write inventory
+# N7, N14, N15, N16, N17): on a goatnet of more than one site, the tools that create,
+# delete or replace NetBird state do so only at the hub, and only while the
+# hub's NetBird subscriptions replicate (ops/ansible/tasks/netbird-class5-may-create.yml,
+# ops/postgres/spock/cut-off/spock-cut-off.sh). Each tool's own test runs the
+# real play or script against stand-in NetBird, Kratos and docker on this
+# runner, at a site that is not the hub, at a cut-off hub and at a replicating
+# hub, and checks a refusal writes nothing. The tests need ansible-playbook, so
+# they run here, where it is installed. Uses no secret.
+on:
+  pull_request:
+    paths:
+      - 'ops/ansible/tasks/netbird-class5-may-create.yml'
+      - 'ops/ansible/netbird-class5-check.yml'
+      - 'ops/ansible/netbird-acl-cutover.yml'
+      - 'ops/ansible/netbird-acl-bootstrap.yml'
+      - 'ops/ansible/netbird-role-realign.yml'
+      - 'ops/postgres/spock/cut-off/spock-cut-off.sh'
+      - 'ops/scripts/external-service-finish.py'
+      - 'ops/ansible/goat-coredns.yml'
+      - 'ops/relay/relay-nameserver-group.sh'
+      - 'tests/test_goat_coredns_hub_only.py'
+      - 'tests/test_relay_nameserver_group_hub_only.py'
+      - 'tests/test_acl_cutover_cut_off.py'
+      - 'tests/test_netbird_role_realign_hub_only.py'
+      - 'ops/scripts/test_external_service_finish.py'
+      - '.github/workflows/netbird-class5-hub-only.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: netbird-class5-hub-only-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  tools:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: ansible-core, PyYAML and pytest
+        run: python -m pip install -q 'ansible-core==2.20.11' pyyaml pytest
+      - name: ansible-playbook is on PATH, so no test below skips
+        run: command -v ansible-playbook && ansible-playbook --version
+      - name: the cutover and the bootstrap create or delete only at a replicating hub (N15, N16)
+        run: python -m pytest -q tests/test_acl_cutover_cut_off.py
+      - name: the role realign lowers a role only at a replicating hub (N7)
+        run: python -m pytest -q tests/test_netbird_role_realign_hub_only.py
+      - name: external-service-finish moves a peer between groups only at a replicating hub (N14)
+        run: python -W error::ResourceWarning ops/scripts/test_external_service_finish.py
+      - name: goat-coredns and the relay pipeline create a nameserver group only at a replicating hub (N17)
+        run: python -m pytest -q tests/test_goat_coredns_hub_only.py tests/test_relay_nameserver_group_hub_only.py

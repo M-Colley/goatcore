@@ -192,7 +192,11 @@ async fn upload(
     println!(
         "uploaded schema `{key}` {} ({}, {} bytes, sha256={})",
         row.version,
-        if row.format.is_empty() { fmt } else { &row.format },
+        if row.format.is_empty() {
+            fmt
+        } else {
+            &row.format
+        },
         row.size_bytes,
         short_sha(&row.sha256),
     );
@@ -260,13 +264,24 @@ async fn ls(portal: &PortalClient, key: &str, json: bool) -> anyhow::Result<()> 
         println!("(no schema body uploaded for `{key}` — `goat schema upload {key} <file> --version v1`)");
         return Ok(());
     }
-    println!("{:<8}  {:<16}  {:<12}  {:>10}  sha256", "version", "format", "compat", "bytes");
+    println!(
+        "{:<8}  {:<16}  {:<12}  {:>10}  sha256",
+        "version", "format", "compat", "bytes"
+    );
     for r in &rows {
         println!(
             "{:<8}  {:<16}  {:<12}  {:>10}  {}",
             r.version,
-            if r.format.is_empty() { "(none)" } else { &r.format },
-            if r.compatibility.is_empty() { "(none)" } else { &r.compatibility },
+            if r.format.is_empty() {
+                "(none)"
+            } else {
+                &r.format
+            },
+            if r.compatibility.is_empty() {
+                "(none)"
+            } else {
+                &r.compatibility
+            },
             r.size_bytes,
             short_sha(&r.sha256),
         );
@@ -289,7 +304,10 @@ async fn show(
         .map_err(|e| map_render_err(e, key, version))?;
 
     if json {
-        println!("{}", serde_json::to_string(&render_summary(&resp)).unwrap_or_default());
+        println!(
+            "{}",
+            serde_json::to_string(&render_summary(&resp)).unwrap_or_default()
+        );
         return Ok(());
     }
     if proto {
@@ -326,7 +344,11 @@ fn render_pretty(resp: &RenderResponse) {
     }
     println!(
         "format:          {}",
-        if resp.format.is_empty() { "(none)" } else { &resp.format }
+        if resp.format.is_empty() {
+            "(none)"
+        } else {
+            &resp.format
+        }
     );
     if !resp.primary_message.is_empty() {
         println!("primary_message: {}", resp.primary_message);
@@ -341,7 +363,11 @@ fn render_pretty(resp: &RenderResponse) {
         };
         println!("message {}{}", m.full_name, star);
         for f in &m.fields {
-            let ty = if f.type_ref.is_empty() { &f.ty } else { &f.type_ref };
+            let ty = if f.type_ref.is_empty() {
+                &f.ty
+            } else {
+                &f.type_ref
+            };
             let card = if f.cardinality == "singular" {
                 String::new()
             } else {
@@ -420,9 +446,9 @@ fn resolve_format<'a>(file: &Path, explicit: Option<&'a str>) -> anyhow::Result<
         return match f {
             "protobuf-source" => Ok("protobuf-source"),
             "protobuf-fds" => Ok("protobuf-fds"),
-            other => anyhow::bail!(
-                "--format `{other}` invalid; must be protobuf-source | protobuf-fds"
-            ),
+            other => {
+                anyhow::bail!("--format `{other}` invalid; must be protobuf-source | protobuf-fds")
+            }
         };
     }
     let ext = file
@@ -440,9 +466,7 @@ fn resolve_format<'a>(file: &Path, explicit: Option<&'a str>) -> anyhow::Result<
 /// Validate a version label matches the portal's `^v\d+$` rule, so the
 /// operator gets the failure locally instead of a 400 round-trip.
 fn validate_version(v: &str) -> anyhow::Result<()> {
-    let ok = v.len() >= 2
-        && v.starts_with('v')
-        && v[1..].chars().all(|c| c.is_ascii_digit());
+    let ok = v.len() >= 2 && v.starts_with('v') && v[1..].chars().all(|c| c.is_ascii_digit());
     if !ok {
         anyhow::bail!("version `{v}` invalid; must be v<N> (e.g. v1, v2)");
     }
@@ -505,10 +529,16 @@ impl SchemaDiff {
 /// honest wire-compat story). Pure — the unit tests drive it directly.
 fn diff_schemas(a: &RenderedSchema, b: &RenderedSchema) -> SchemaDiff {
     use std::collections::BTreeMap;
-    let am: BTreeMap<&str, &panoscope_core::portal::RenderedMessage> =
-        a.messages.iter().map(|m| (m.full_name.as_str(), m)).collect();
-    let bm: BTreeMap<&str, &panoscope_core::portal::RenderedMessage> =
-        b.messages.iter().map(|m| (m.full_name.as_str(), m)).collect();
+    let am: BTreeMap<&str, &panoscope_core::portal::RenderedMessage> = a
+        .messages
+        .iter()
+        .map(|m| (m.full_name.as_str(), m))
+        .collect();
+    let bm: BTreeMap<&str, &panoscope_core::portal::RenderedMessage> = b
+        .messages
+        .iter()
+        .map(|m| (m.full_name.as_str(), m))
+        .collect();
 
     let mut out = SchemaDiff::default();
     for name in bm.keys() {
@@ -535,7 +565,11 @@ fn diff_schemas(a: &RenderedSchema, b: &RenderedSchema) -> SchemaDiff {
 }
 
 fn field_label(f: &panoscope_core::portal::RenderedField) -> String {
-    let ty = if f.type_ref.is_empty() { &f.ty } else { &f.type_ref };
+    let ty = if f.type_ref.is_empty() {
+        &f.ty
+    } else {
+        &f.type_ref
+    };
     let card = if f.cardinality == "singular" {
         String::new()
     } else {
@@ -563,11 +597,23 @@ fn diff_message(
         match af.get(fname) {
             None => mc.added_fields.push(field_label(fb)),
             Some(fa) => {
-                let ta = if fa.type_ref.is_empty() { &fa.ty } else { &fa.type_ref };
-                let tb = if fb.type_ref.is_empty() { &fb.ty } else { &fb.type_ref };
+                let ta = if fa.type_ref.is_empty() {
+                    &fa.ty
+                } else {
+                    &fa.type_ref
+                };
+                let tb = if fb.type_ref.is_empty() {
+                    &fb.ty
+                } else {
+                    &fb.type_ref
+                };
                 if fa.number != fb.number || ta != tb || fa.cardinality != fb.cardinality {
-                    mc.changed_fields
-                        .push(format!("{}: {} → {}", fname, field_label(fa), field_label(fb)));
+                    mc.changed_fields.push(format!(
+                        "{}: {} → {}",
+                        fname,
+                        field_label(fa),
+                        field_label(fb)
+                    ));
                 }
             }
         }
@@ -667,18 +713,30 @@ mod tests {
 
     #[test]
     fn format_inferred_from_proto_extension() {
-        assert_eq!(resolve_format(Path::new("foo.proto"), None).unwrap(), "protobuf-source");
+        assert_eq!(
+            resolve_format(Path::new("foo.proto"), None).unwrap(),
+            "protobuf-source"
+        );
     }
 
     #[test]
     fn format_inferred_from_fds_extension() {
-        assert_eq!(resolve_format(Path::new("foo.fds"), None).unwrap(), "protobuf-fds");
-        assert_eq!(resolve_format(Path::new("foo.pb"), None).unwrap(), "protobuf-fds");
+        assert_eq!(
+            resolve_format(Path::new("foo.fds"), None).unwrap(),
+            "protobuf-fds"
+        );
+        assert_eq!(
+            resolve_format(Path::new("foo.pb"), None).unwrap(),
+            "protobuf-fds"
+        );
     }
 
     #[test]
     fn format_extension_is_case_insensitive() {
-        assert_eq!(resolve_format(Path::new("FOO.PROTO"), None).unwrap(), "protobuf-source");
+        assert_eq!(
+            resolve_format(Path::new("FOO.PROTO"), None).unwrap(),
+            "protobuf-source"
+        );
     }
 
     #[test]

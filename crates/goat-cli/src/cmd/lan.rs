@@ -333,7 +333,11 @@ fn parse_netmask(s: &str) -> Option<u8> {
     };
     // Must be contiguous high bits to be a valid mask.
     let prefix = bits.count_ones();
-    let expected = if prefix == 0 { 0 } else { u32::MAX << (32 - prefix) };
+    let expected = if prefix == 0 {
+        0
+    } else {
+        u32::MAX << (32 - prefix)
+    };
     (bits == expected).then_some(prefix as u8)
 }
 
@@ -807,7 +811,13 @@ async fn doctor(
         for r in &reports {
             println!("── {} ({}) ──", r.target, r.ip);
             for l in &r.layers {
-                println!("{} {} {:<13} {}", l.status.glyph(), l.layer, l.name, l.detail);
+                println!(
+                    "{} {} {:<13} {}",
+                    l.status.glyph(),
+                    l.layer,
+                    l.name,
+                    l.detail
+                );
                 if let Some(next) = &l.next {
                     println!("                      → {next}");
                 }
@@ -854,7 +864,9 @@ async fn resolve_targets(
                     .iter()
                     .find(|h| h.last_lan_ip == ip || h.mesh_ip == ip);
                 return Ok(vec![DoctorTarget {
-                    label: host.map(|h| h.name.clone()).unwrap_or_else(|| t.to_string()),
+                    label: host
+                        .map(|h| h.name.clone())
+                        .unwrap_or_else(|| t.to_string()),
                     ip,
                     ssh_user: user_for(host),
                 }]);
@@ -1074,7 +1086,11 @@ async fn ping_once(ip: Ipv4Addr) -> bool {
 
 async fn tcp_probe(ip: Ipv4Addr, port: u16) -> bool {
     matches!(
-        timeout(TCP_PROBE_TIMEOUT, TcpStream::connect((IpAddr::V4(ip), port))).await,
+        timeout(
+            TCP_PROBE_TIMEOUT,
+            TcpStream::connect((IpAddr::V4(ip), port))
+        )
+        .await,
         Ok(Ok(_))
     )
 }
@@ -1133,16 +1149,16 @@ fn layer_l2(banner: &BannerState) -> LayerOutcome {
                 BANNER_TIMEOUT.as_secs()
             ),
         )
-        .with_next(
-            "service plane is likely fine — check L3; wait it out or console in".into(),
-        ),
+        .with_next("service plane is likely fine — check L3; wait it out or console in".into()),
         BannerState::NoConnect(e) => LayerOutcome::new(
             "L2",
             "sshd-banner",
             CheckStatus::Fail,
             format!("no TCP connect on 22 ({e}) — host or sshd down"),
         )
-        .with_next("if L3 passes, sshd alone is down (console in); if not, the host is likely down".into()),
+        .with_next(
+            "if L3 passes, sshd alone is down (console in); if not, the host is likely down".into(),
+        ),
     }
 }
 
@@ -1265,7 +1281,10 @@ async fn layer_l4(ip: Ipv4Addr, ssh_user: &str) -> LayerOutcome {
                 "L4",
                 "on-host",
                 CheckStatus::Fail,
-                format!("ssh {dest} hit the {}s overall budget", SSH_TOTAL_TIMEOUT.as_secs()),
+                format!(
+                    "ssh {dest} hit the {}s overall budget",
+                    SSH_TOTAL_TIMEOUT.as_secs()
+                ),
             )
             .with_next("sshd may be wedged after all — re-run and watch L2".into());
         }
@@ -1300,13 +1319,19 @@ async fn layer_l4(ip: Ipv4Addr, ssh_user: &str) -> LayerOutcome {
             "L4",
             "on-host",
             CheckStatus::Fail,
-            format!("ssh exited {}: {first_err}", out.status.code().unwrap_or(-1)),
+            format!(
+                "ssh exited {}: {first_err}",
+                out.status.code().unwrap_or(-1)
+            ),
         )
         .with_next(next);
     }
 
     let checks = parse_remote_report(&String::from_utf8_lossy(&out.stdout));
-    let failed = checks.iter().filter(|c| c.status == CheckStatus::Fail).count();
+    let failed = checks
+        .iter()
+        .filter(|c| c.status == CheckStatus::Fail)
+        .count();
     let mut layer = LayerOutcome::new(
         "L4",
         "on-host",
@@ -1436,8 +1461,7 @@ fn parse_remote_report(stdout: &str) -> Vec<RemoteCheck> {
             status: CheckStatus::Fail,
             detail: "cannot reach https://1.1.1.1 from the host".into(),
             next: Some(
-                "host LAN is up but its uplink isn't — check the travel router's WAN side"
-                    .into(),
+                "host LAN is up but its uplink isn't — check the travel router's WAN side".into(),
             ),
         }
     });
@@ -1515,11 +1539,11 @@ mod tests {
     fn normalize_mac_handles_separators_and_padding() {
         assert_eq!(
             normalize_mac("02:00:00:AA:E5:26").as_deref(), // opsec-allow: synthetic test MAC
-            Some("02:00:00:aa:e5:26") // opsec-allow: synthetic test MAC
+            Some("02:00:00:aa:e5:26")                      // opsec-allow: synthetic test MAC
         );
         assert_eq!(
             normalize_mac("02-00-00-aa-e4-85").as_deref(), // opsec-allow: synthetic test MAC
-            Some("02:00:00:aa:e4:85") // opsec-allow: synthetic test MAC
+            Some("02:00:00:aa:e4:85")                      // opsec-allow: synthetic test MAC
         );
         // macOS `arp -a` drops leading zeros.
         assert_eq!(
@@ -1761,7 +1785,10 @@ GOAT:DOCKER_BAD:
 ";
         let checks = parse_remote_report(stdout);
         assert_eq!(checks.len(), 7);
-        assert!(checks.iter().all(|c| c.status == CheckStatus::Pass), "{checks:?}");
+        assert!(
+            checks.iter().all(|c| c.status == CheckStatus::Pass),
+            "{checks:?}"
+        );
     }
 
     #[test]
@@ -1887,9 +1914,16 @@ GOAT:DOCKER_BAD:zenoh-router,traefik
         assert_eq!(dq % 2, 0, "unbalanced double quotes in REMOTE_SCRIPT");
         // Every output line is GOAT:-prefixed so the parser sees it.
         for key in [
-            "GOAT:DATE:", "GOAT:UPTIME:", "GOAT:PRESYNC:", "GOAT:CHRONY:",
-            "GOAT:DEFROUTE:", "GOAT:WAN:", "GOAT:NETBIRD_MGMT:",
-            "GOAT:NETBIRD_SIGNAL:", "GOAT:DOCKER_RUNNING:", "GOAT:DOCKER_BAD:",
+            "GOAT:DATE:",
+            "GOAT:UPTIME:",
+            "GOAT:PRESYNC:",
+            "GOAT:CHRONY:",
+            "GOAT:DEFROUTE:",
+            "GOAT:WAN:",
+            "GOAT:NETBIRD_MGMT:",
+            "GOAT:NETBIRD_SIGNAL:",
+            "GOAT:DOCKER_RUNNING:",
+            "GOAT:DOCKER_BAD:",
         ] {
             assert!(REMOTE_SCRIPT.contains(key), "script missing {key}");
         }

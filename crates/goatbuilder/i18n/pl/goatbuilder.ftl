@@ -68,7 +68,6 @@ tutor-prereq = Zanim zaczniesz: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Koloruj glif ok/FAIL i werdykt w tabeli (auto|always|never). `auto` koloruje tylko w terminalu; NO_COLOR i CLICOLOR_FORCE mają pierwszeństwo. JSON i YAML nigdy nie są kolorowane
-help-flag-verbose = Loguj na stderr, co robi uruchomienie — zewnętrzne polecenia, które wywołuje, i fazę sieciową `update` — dzięki temu `-o json|yaml` zost
 help-flag-timeout = Sekundy ograniczające fazę łączenia/osiągalności przed szybkim niepowodzeniem — jedyną fazę, która może się zablokować na nieosiągalnym hoście (pobranie serwowanej wersji przez `update`). NIE ogranicza własnego przebiegu playbooka ani pobierania binarki (ograniczonego przez zastój). Czyta też GOATBUILDER_TIMEOUT
 help-cmd-completion = Wypisz skrypt uzupełniania powłoki na stdout (`goatbuilder completion zsh >> ~/.zshrc`). Dla dynamicznych kandydatów, których statyczny skrypt nie zna — witryn, komponentów i goatnetów zadeklarowanych w tym checkoucie — podłącz hook do `goatbuilder _complete` (zobacz nagłówek wygenerowanego skryptu)
 help-cmd-docs = Dokumentacja poleceń: `goatbuilder docs` na nią wskazuje; `--markdown` emituje całość, przejętą z żywego drzewa poleceń, więc nigdy nie może się rozejść z `--help`
@@ -151,12 +150,6 @@ tutor-l9-title = Wyjaśnij błąd
 tutor-l9-s2 = Wyjaśnij błąd za pomocą jego kodu
 tutor-l9-s3 = Wyjaśnij go za pomocą jego tekstu
 tutor-l10-title = Tutorial 1: zbuduj pierwszą lokalizację nowego goatnetu
-tutor-l10-text =
-    Ta lekcja buduje cały goatnet w kopii ćwiczebnej. Przykładowy goatnet to `zagros`. Jego pierwsza lokalizacja, `alpha`, ma dwie maszyny core, jedną maszynę monitoringu i jedną maszynę ratunkową.
-
-    Polecenie goatbuildera `standup` uruchamia każdą maszynę w ustalonym porządku i sprawdza każdy zapis. Jego ostatnia linia mówi, że lokalizacja jest gotowa. Na prawdziwych maszynach ta linia pokazuje też, ile to trwało.
-
-    Pełny tutorial to `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Zbuduj pierwszą lokalizację, alpha
 tutor-l10-s2 = Sprawdź wynik
 tutor-l11-title = Tutorial 2: dodaj drugą lokalizację

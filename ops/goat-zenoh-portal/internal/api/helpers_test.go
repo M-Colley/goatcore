@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/web"
 )
 
@@ -26,7 +26,7 @@ import (
 // and returns its routes + the operator key.
 func onboardTestServer(t *testing.T) (http.Handler, string) {
 	t.Helper()
-	reg, err := registry.Open(pgtest.DSN(t))
+	reg, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("open registry: %v", err)
 	}

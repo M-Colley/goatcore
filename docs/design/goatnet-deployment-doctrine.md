@@ -57,6 +57,27 @@ minus recorded exclusions, re-threaded — not one hand-written vars file.
 **Proven by:** `standup-config-preflight.py` file-inventory check against
 `.groupvars-parity.yaml`.
 
+A goatnet with no goatnet of its own to copy takes the example site as its
+reference (built): `group_vars/_examples/zagros_hosts/`, one core host on a LAN
+for the synthetic goatnet `zagros`, written by `ops/scripts/example-site.py`
+from the goatlite preset of the same tree, with the site's entries in the files
+outside group_vars and the pin deviations a one-core-host site declares absent.
+`--scaffold <site> --scaffold-from _examples/zagros_hosts` re-threads the
+example's name, marks its documentation addresses `TBD_`, and prints the absent
+block for `ops/pins/fleet-pins.yaml`. A secret in the example is a binding to an
+environment variable, never a value; the scaffold keeps a binding under the new
+site's prefix (`lookup('env', 'MEADOW_RELAY_SECRET')`) and marks any other secret
+`TBD_`. From a real goatnet's group, which is not re-threaded, every secret is
+marked `TBD_`. The example's inventory entry carries the site's line under
+`[mgmt_hosts:children]`, and its ACL groups carry their parent key
+`netbird_acl_taxonomy:`. The config preflight refuses a site with no stanza
+there before the run, as phase 1's ACL gate does. With `assay_probe_enabled: true` it
+also refuses a goatnet with no assertions under `netbird_acl_tests:`, and it reads a joining
+site at its founder's scope (`join_founder_site`), the scope the acceptance row
+`goat-acl-declaration-holds` checks (built). `tests/test_example_site.py` fails when
+the committed example is not what the script writes from the tree, so the
+example ships at the release it belongs to.
+
 ## P4 — Coupled facts derive or assert, before a host is touched.
 
 Two values that must move together (image pin ↔ variant flag; cert ↔ key;
@@ -77,6 +98,14 @@ Promotion to the second node stays the operator action §D3 says it is —
 `-e admin_write_role=B` **moves** the single home; there is deliberately no flag
 that turns the guard off.
 Which components may be single-homed at all, and why only those, is P13.
+
+Two of the preflight's coupled facts concern what a site turns on (built):
+`assay_probe_enabled: true` needs `zenoh_universal_read_cns` to list the probe's
+CN and `netbird_acl_tests` to hold assertions for the goatnet, and a component
+whose image `ops/compose/mgmt-host/docker-compose.yml` requires (an `_IMAGE` variable it interpolates with `:?`)
+cannot be declared absent for the goatnet. The pin resolver
+(`goat_consistency/resolve.py`, and `goatbuilder pins`) names every `fleet: null`
+component a goatnet lacks a deviation for in one refusal, with the block to add.
 
 **Proven by:** `standup-config-preflight.py` (coupled-fact asserts) + the
 cert-mint orphan-key guard + `tasks/assert-admin-write-host.yml` (single-homed
@@ -209,13 +238,14 @@ amends [ADR 1084](../adr/1084-block-64r-mgmt-repset-and-two-node-federation.md)
 A second or joining site that lacks a surface is a site that cannot run that
 surface while cut off.
 
-Four placements, and the only reasons for each:
+Five placements, and the only reasons for each:
 
 | Placement | Applies to | Declared as |
 |---|---|---|
 | Every site | Read-only and per-site surfaces: viewers, inspection pages, download and docs surfaces, node-scoped publishers | `read_only: true` on the component in `ops/pins/fleet-pins.yaml` for a read-only surface; no `absent` deviation on any live site |
 | One node per goatnet (single-homed) | An admin write class that ADR 1165 has not yet lifted: the surfaces ADR 1084 §D3 names (portal, id-console, dashboard, `goat admin`) and the engines that write the same stores | `single_homed_role: "<router_role>"` on the component; its play runs `tasks/assert-admin-write-host.yml` |
 | One node per site | A per-site roll-up publisher that writes one key for the whole site: the fabric, mesh, time and presence health roll-ups (`ops/<domain>/health/<site>`) and the single lazy crawler. Every site runs one; a site whose host group holds two nodes runs it on the node that runs the router, because a second copy is a second writer to the same key | `single_homed_role: "<router_role>"` on the component; its play runs `tasks/assert-admin-write-host.yml` |
+| One named host per site | A surface that is not a write class but runs on one host, which the goatnet chooses (a map that ends every other host of its group) | `one_host_var: <group variable>` on the component (built), the variable set in each member's group_vars to that host's inventory name. `goatbuilder deploy`, `deploy-component.sh` and `verify` expect a ledger row only on that host. A variable that is unset, empty, templated or not a host of the group is refused: the hosts that must answer are unknown, so the group does not read as converged. Not with `single_homed_role` |
 | Absent at a named site, for a stated reason that is not single-homing | A dormant standby that routes nothing until promotion (ADR 1111 `route` trigger); a one-per-trust-domain singleton such as a certificate authority (ADR 1111 `singleton` trigger); a site that does not run the component yet, naming what it lacks | `absent: true` deviation whose `reason:` says which |
 
 A read-only surface is never single-homed. When ADR 1165 lifts a write class,
@@ -232,7 +262,10 @@ the host's vars set it.
 deviation whose reason claims single-homing (`single-homed`, `D3`) unless the
 component declares `single_homed_role`, and refuses `single_homed_role` on a
 component declared `read_only: true`. Tests:
-`ops/consistency/python/tests/test_placement.py`.
+`ops/consistency/python/tests/test_placement.py`. `resolve.check_one_host` and
+goatbuilder's `pins.rs` refuse a `one_host_var:` that is not a variable name, or
+one beside `single_homed_role` (`tests/test_one_host.py`). The host split is tested
+in `push.rs` (`expected_hosts_tests`) and `tests/deploy-component-verify.bats`.
 
 ---
 

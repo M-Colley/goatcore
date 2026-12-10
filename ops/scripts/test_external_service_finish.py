@@ -13,6 +13,8 @@ import datetime
 import importlib.util
 import io
 import json
+import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -211,8 +213,105 @@ class GovernanceTest(unittest.TestCase):
                 return [{"id": "g1", "name": f["external_infra"]}]
             return {"id": "g1", "name": f["external_infra"], "peers": []}
 
-        with patch.object(esf, "nb", side_effect=fake_nb):
+        with patch.object(esf, "nb", side_effect=fake_nb), \
+             patch.object(esf, "class5_verdict", return_value={"refuse": False, "why": ""}):
             esf.do_tier(None, dict(self.st, peer_id="p1", remove=[]), f)
+        self.assertIn(("PUT", "/groups/g1"), calls)
+
+
+# A stand-in for `docker exec <container> psql ...` on the site's primary, for
+# the class 5 read (ops/postgres/spock/cut-off/spock-cut-off.sh): FAKE_SPOCK is
+# "none" (no Spock), "fail" (psql fails) or "<name>=<status>,...". Each SQL it
+# was given is recorded.
+FAKE_DOCKER = """#!/usr/bin/env bash
+sql="${@: -1}"
+printf '%s\\n' "$sql" >> "$FAKE_DOCKER_LOG"
+case "$FAKE_SPOCK" in fail) echo "psql: connection refused" >&2; exit 2;; esac
+case "$sql" in
+  *to_regnamespace*) [ "$FAKE_SPOCK" = none ] && echo f || echo t ;;
+  *sub_show_status*) IFS=, ; for kv in $FAKE_SPOCK; do printf '%s|%s\\n' "${kv%%=*}" "${kv#*=}"; done ;;
+  *) echo "unexpected SQL: $sql" >&2; exit 9 ;;
+esac
+"""
+
+
+@unittest.skipIf(shutil.which("ansible-playbook") is None, "ansible-playbook not installed")
+class Class5TierTest(unittest.TestCase):
+    """Inventory N14, class 5: the tier step's PUT replaces a NetBird group's
+    whole peer list, so on a goatnet of more than one site it runs only at the
+    hub, and only while the hub's NetBird subscriptions replicate. The real
+    script runs the real check play (ops/ansible/netbird-class5-check.yml)
+    against an inventory where localhost is the site's primary, with a stand-in
+    docker for the Spock read; a refusal is GB-559 before any NetBird request."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        bindir = self.root / "bin"
+        bindir.mkdir()
+        (bindir / "docker").write_text(FAKE_DOCKER)
+        (bindir / "docker").chmod(0o755)
+        self.log = self.root / "docker.log"
+        self.env = {"PATH": "%s:%s" % (bindir, os.environ["PATH"]), "FAKE_DOCKER_LOG": str(self.log),
+                    "ANSIBLE_NOCOLOR": "1", "ANSIBLE_LOCAL_TEMP": str(self.root / "ansible")}
+
+    def tier(self, hub, spock, mesh=False):
+        host = {"router_role": "A", "site_id": "zagros", "intra_site_pair": True,
+                "ansible_connection": "local", "ansible_python_interpreter": sys.executable}
+        if hub:
+            host["goatnet_hub_site"] = hub
+        if mesh:
+            host["spock_mesh_databases"] = [{"name": "netbird", "replication_sets": ["netbird_mgmt"]}]
+        inv = self.root / "inventory.yml"
+        inv.write_text(json.dumps({"all": {"children": {"zagros_hosts": {"hosts": {"localhost": host}}}}}))
+        facts = {"group": "zagros_hosts", "site_id": "zagros", "external_infra": "ZAGROS-EXTERNAL-INFRA"}
+        st = {"peer_name": "svc-host", "peer_id": "p1", "remove": []}
+        calls = []
+
+        def fake_nb(f, path, method="GET", body=None):
+            calls.append((method, path))
+            if path == "/groups":
+                return [{"id": "g1", "name": "ZAGROS-EXTERNAL-INFRA"}]
+            return {"id": "g1", "name": "ZAGROS-EXTERNAL-INFRA", "peers": []}
+
+        out = io.StringIO()
+        with patch.dict(os.environ, dict(self.env, FAKE_SPOCK=spock)), \
+             patch.object(esf, "transport", return_value=("mesh", ["-i", str(inv)])), \
+             patch.object(esf, "nb", side_effect=fake_nb), contextlib.redirect_stdout(out):
+            try:
+                esf.do_tier(None, st, facts)
+                err = None
+            except esf.Stop as e:
+                err = str(e)
+        return err, calls
+
+    def only_reads(self):
+        reads = self.log.read_text() if self.log.exists() else ""
+        return all(w not in reads.upper() for w in ("INSERT", "UPDATE", "DELETE", "ALTER", "CREATE"))
+
+    def test_away_from_the_hub_or_at_a_cut_off_hub_it_refuses_before_any_request(self):
+        for hub, spock, mesh, shown in [
+                ("elburz_a", "sub_zagros_a_elburz_a=replicating", False, "zagros_a is not the goatnet's hub (elburz_a)"),
+                ("zagros_a", "sub_zagros_a_elburz_a=disabled", False, "cut off: sub_zagros_a_elburz_a disabled"),
+                ("zagros_a", "fail", False, "cannot read"),
+                (None, "none", True, "the goatnet declares no hub (goatnet_hub_site)")]:
+            with self.subTest(hub=hub, spock=spock):
+                err, calls = self.tier(hub, spock, mesh)
+                self.assertIsNotNone(err)
+                self.assertTrue(err.startswith("GB-559: "), err)
+                self.assertIn(shown, err)
+                self.assertEqual(calls, [], "a refusal makes no NetBird request")
+                self.assertTrue(self.only_reads())
+
+    def test_at_the_hub_replicating_it_moves_the_peer(self):
+        err, calls = self.tier("zagros_a", "sub_zagros_a_elburz_a=replicating")
+        self.assertIsNone(err)
+        self.assertIn(("PUT", "/groups/g1"), calls)
+
+    def test_one_site_moves_the_peer_as_before(self):
+        err, calls = self.tier(None, "none")
+        self.assertIsNone(err)
         self.assertIn(("PUT", "/groups/g1"), calls)
 
 

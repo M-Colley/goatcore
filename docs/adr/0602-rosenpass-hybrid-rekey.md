@@ -25,7 +25,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted |
+| Status | Superseded by [ADR 1303](1303-the-mesh-takes-netbirds-hybrid-ml-kem-key-after-an-upgrade-and-a-50-peer-load-test.md) on 2026-12-10: the mesh's post-quantum mechanism is NetBird's hybrid ML-KEM pre-shared key, and Rosenpass stays off |
 | Date | 2026-04-25 |
 | Repo scope | goat core |
 | Related | [`0303-wireguard-data-plane.md`](0303-wireguard-data-plane.md), [`0600-two-pq-paths.md`](0600-two-pq-paths.md) |
@@ -75,8 +75,7 @@ peer:
   separate Rosenpass binary** to ship, sign, or pin. Enablement
   is the `--enable-rosenpass` client flag (persisted by
   `netbird up`); the NetBird image pin is the only artifact. See
-  the correction note below and
-  `../design/rosenpass-intra-mesh-pqc.md`.
+  the correction note below.
 - **Tracked as Block 19** in
   `../project/implementation-plan.md`.
 - **Not a FIPS claim.** Rosenpass is not a FIPS-validated
@@ -106,8 +105,7 @@ peer:
 > `RosenpassEnabled`; the network map carries the RP flags). The
 > feature is **off in our deployment** (`grep -rn rosenpass ops/`
 > is empty). Block 19 is therefore *enable + validate + roll out
-> an existing feature*, not *build + package a binary*. Full plan:
-> `../design/rosenpass-intra-mesh-pqc.md`.
+> an existing feature*, not *build + package a binary*.
 
 ## Alternatives considered
 

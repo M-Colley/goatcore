@@ -1,0 +1,52 @@
+---
+# ops/ansible/roles/ntp-hygiene/tasks/settle.yml
+#
+# Wait until chrony SELECTS a time source (^* or ^+), not only until chronyd
+# answers: a freshly restarted chrony answers at once, but NTS key exchange and
+# the first measurements take 5-30 s, and the preflight that follows needs a
+# selected source. become is required so the chrony command socket is reachable.
+#
+# No source selected stops the run with GB-514, naming both source keys and
+# what each holds, so the operator knows what to declare. A site with no route
+# out reaches no public NTS server and declares a LAN time server in
+# chrony_plain_ntp_sources (a goatlite: lite.time_sources). With both keys
+# empty there is nothing to wait for, and the run stops at once.
+# Tested by tests/test_ntp_hygiene_settle.py.
+
+- name: Stop when no time source is declared
+  ansible.builtin.fail:
+    msg: >-
+      GB-514: {{ inventory_hostname }} has no time source declared:
+      chrony_nts_sources and chrony_plain_ntp_sources are both empty.
+      Declare a LAN time server in chrony_plain_ntp_sources (a goatlite:
+      lite.time_sources in goatlite.yaml), or NTS servers in chrony_nts_sources.
+  when:
+    - chrony_nts_sources | default([]) | length == 0
+    - chrony_plain_ntp_sources | default([]) | length == 0
+
+- name: Wait for chrony to settle with at least one selected source
+  become: true
+  ansible.builtin.shell: |
+    set -o pipefail
+    chronyc -c sources | awk -F, '$2 ~ /^[*+]$/ { n++ } END { print (n+0) }'
+  args:
+    executable: /bin/bash
+  register: chrony_settle
+  retries: "{{ chrony_settle_retries }}"
+  delay: "{{ chrony_settle_delay }}"
+  until: (chrony_settle.stdout | default('0') | int) >= 1
+  failed_when: false
+  changed_when: false
+
+- name: Stop when chrony selected no time source
+  ansible.builtin.fail:
+    msg: >-
+      GB-514: chrony on {{ inventory_hostname }} selected no time source after
+      {{ (chrony_settle_retries | int) * (chrony_settle_delay | int) }}s.
+      chrony_nts_sources = {{ chrony_nts_sources | default([]) | to_json }};
+      chrony_plain_ntp_sources = {{ chrony_plain_ntp_sources | default([]) | to_json }}.
+      A site with no route out reaches no public NTS server: declare a time
+      server on its LAN in chrony_plain_ntp_sources (a goatlite: lite.time_sources
+      in goatlite.yaml). Otherwise check the host reaches the declared servers
+      (chronyc -n sources; chronyc -N authdata).
+  when: (chrony_settle.stdout | default('0') | int) < 1

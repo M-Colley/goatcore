@@ -1,0 +1,2 @@
+Error: invalid signature when validating ASN.1 encoded signature
+main.go:74: error during command execution: invalid signature

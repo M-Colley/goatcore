@@ -1,0 +1,9 @@
+# --progress json makes stderr a program's events, and the setup key goes in no
+# log: standup --show-setup-key is refused with it, as on a pipe (GB-434).
+bin.name = "goatbuilder"
+args = ["--progress", "json", "standup", "zagros", "--show-setup-key", "--dry-run"]
+status.code = 2
+stdout = ""
+stderr = """
+{"schema":"goatbuilder.progress/v1","event":"run-finish","at":"[..]","exit":2,"error":"--show-setup-key shows the key to a terminal only, and --progress json makes stderr a program's events: [..]","code":"GB-434"}
+"""

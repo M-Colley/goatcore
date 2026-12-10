@@ -5,8 +5,8 @@ import (
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/web"
 )
 
@@ -15,7 +15,7 @@ import (
 // its registry.
 func newAuthTestServer(t *testing.T) (*Server, *registry.Registry) {
 	t.Helper()
-	reg, err := registry.Open(pgtest.DSN(t))
+	reg, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("open registry: %v", err)
 	}
@@ -176,12 +176,11 @@ func TestResolvePrincipal_LegacyRowBackfillsAndStaysFast(t *testing.T) {
 		t.Fatalf("first auth cost %d compare(s); want 1", n)
 	}
 
-	v, err := reg.GetVendor(t.Context(), "backfill-org")
-	if err != nil {
-		t.Fatalf("get vendor: %v", err)
-	}
-	if v.APIKeySHA256 != apiKeyDigest(key) {
-		t.Fatalf("digest not backfilled: got %q", v.APIKeySHA256)
+	// The digest is learnt at this site (a local row): the indexed lookup now
+	// finds the org.
+	v, err := reg.VendorByAPIKeySHA256(t.Context(), apiKeyDigest(key))
+	if err != nil || v.Prefix != "backfill-org" {
+		t.Fatalf("digest not backfilled: lookup = %+v, %v", v, err)
 	}
 
 	for i := range 3 {

@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Choose archive_timeout from Spock subscriber lag (wal-retention-governor)
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/default/wal-retention-governor
+ExecStart=/usr/local/sbin/wal-retention-governor
+TimeoutStartSec=60

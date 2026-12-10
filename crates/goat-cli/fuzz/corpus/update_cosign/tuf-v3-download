@@ -1,0 +1,1 @@
+main.go:69: error during command execution: failed to download 13.root.json: Get "https://tuf-repo-cdn.sigstore.dev/13.root.json": dial tcp: i/o timeout

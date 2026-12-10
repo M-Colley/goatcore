@@ -4,7 +4,7 @@ A second enrollment path that works when the Netbird management server is unreac
 
 > **Scope (2026-04-20):** Nebula-pattern offline-signed identity. Replaces the narrower "Pre-shared WG bootstrap configs" concept — the bundle *contains* a pre-shared WG config plus a signed capability, ACL group assignment, known-peer endpoints, expiry, and revocation nonce. One concept, not two.
 
-**Status:** Design complete. Implementation: Phase 2A — see `docs/project/roadmap.md` and `docs/project/implementation-plan.md` Block 2C.
+**Status:** built in part: the bundle format and CRL entry (`ops/enrollment/bundle/`), the CA tooling with age and YubiKey signers (`ops/enrollment/ca/`, `ops/enrollment/cmd/ca-init`, `bundle-create`, `bundle-extract`, `cert-sign`) and the control-plane endpoint of §11 (`ops/enrollment/cmd/wg-cp0`); the validator sidecar, the device consumer, the CRL publisher and the `enrollment-validator` role are not built; bundle auto-renew (§12) is designed. Plan: `docs/project/roadmap.md` and `docs/project/implementation-plan.md` Block 2C.
 
 ---
 

@@ -169,3 +169,46 @@ func TestRequeueStaleClaims_ZeroClaimedAtButRecentCreatedAtIsLeftAlone(t *testin
 		t.Fatalf("moved = %+v, want none — created_at is recent", moved)
 	}
 }
+
+// The sweep lists stale claims, then requeues them one by one. A row that is
+// requeued and claimed again in between (by another console at the same site)
+// holds a fresh claim the sweep must not wipe: its UPDATE matches only the
+// claim it read, by claimed_at as well as status.
+func TestRequeueStaleClaims_LeavesAClaimTakenSinceTheList(t *testing.T) {
+	ctx := context.Background()
+	st := openTest(t)
+	p := &Proposal{ID: "prop-stale-reclaimed", Sponsor: "s", Env: "zagros", Handle: "h", Email: "h@x",
+		Status: ProposalApproved, ManifestJSON: "{}"}
+	if err := st.CreateProposal(ctx, p); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if err := st.ClaimProposal(ctx, p.ID); err != nil {
+		t.Fatalf("claim: %v", err)
+	}
+	backdateClaim(t, st, p.ID, time.Now().Add(-20*time.Minute).Unix())
+
+	fresh := time.Now().Unix()
+	requeueBeforeUpdate = func(id string) {
+		// Another console's sweep requeued it, and a runner claimed it again.
+		if _, err := st.DB().ExecContext(ctx, `UPDATE onboard_proposals SET status = $1, claimed_at = $2 WHERE id = $3`,
+			ProposalOnboarding, fresh, id); err != nil {
+			t.Errorf("re-claim in the gap: %v", err)
+		}
+	}
+	t.Cleanup(func() { requeueBeforeUpdate = nil })
+
+	moved, err := st.RequeueStaleClaims(ctx, 10*time.Minute)
+	if err != nil {
+		t.Fatalf("RequeueStaleClaims: %v", err)
+	}
+	if len(moved) != 0 {
+		t.Fatalf("moved = %+v, want none: the claim was taken again after the list", moved)
+	}
+	got, err := st.GetProposal(ctx, p.ID)
+	if err != nil {
+		t.Fatalf("GetProposal: %v", err)
+	}
+	if got.Status != ProposalOnboarding || got.ClaimedAt != fresh {
+		t.Fatalf("status %q claimed_at %d, want %q and the fresh claim %d", got.Status, got.ClaimedAt, ProposalOnboarding, fresh)
+	}
+}

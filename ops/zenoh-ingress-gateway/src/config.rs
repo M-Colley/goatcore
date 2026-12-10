@@ -50,7 +50,11 @@ pub struct Config {
 
     /// In `passthrough` mode: key-expression prefixes admitted verbatim (origin-scoped).
     /// Repeatable. Everything not matching is quarantine-rewritten. Ignored in `quarantine` mode.
-    #[arg(long = "passthrough-allow", env = "PASSTHROUGH_ALLOW", value_delimiter = ',')]
+    #[arg(
+        long = "passthrough-allow",
+        env = "PASSTHROUGH_ALLOW",
+        value_delimiter = ','
+    )]
     pub passthrough_allow: Vec<String>,
 
     /// Key expression the gateway subscribes to on the PARTNER-facing session.
@@ -105,7 +109,10 @@ impl Config {
 
     /// `<peering-entity>/<peering-id>/<original-key>` — the ADR 1020 quarantine shape.
     pub fn quarantine_key(&self, original_key: &str) -> String {
-        format!("{}/{}/{}", self.peering_entity, self.peering_id, original_key)
+        format!(
+            "{}/{}/{}",
+            self.peering_entity, self.peering_id, original_key
+        )
     }
 }
 

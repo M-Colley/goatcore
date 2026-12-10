@@ -354,7 +354,7 @@ x-secrets-003-title = nægter at skrive secret-værdier til en fil, som git vill
 x-secrets-003-what = `secrets init` skriver værdier i klartekst, så den afviser en sti, der ikke er gitignoreret.
 x-secrets-003-cause-1 = --file angiver en sti i repositoryet, som .gitignore ikke dækker
 x-secrets-004-title = bao://-referencer kræver OpenBao-injectoren
-x-secrets-004-what = miljøet indeholder bao://-referencer, og ops/secrets/openbao/run (OpenBao-lagerets injector, ADR 1203) findes ikke i dette checkout.
+x-secrets-004-what = miljøet indeholder bao://-referencer, og ops/secrets/openbao/run (OpenBao-lagerets injector, ADR 1212) findes ikke i dette checkout.
 x-secrets-004-cause-1 = en .refs-fil indeholder bao://-linjer i et checkout, der er ældre end OpenBao-lageret
 x-secrets-005-title = en git-crypt-fil er stadig krypteret
 x-secrets-005-what = det deklarerede lager er git-crypt, og dets fil er ikke blevet låst op på denne laptop, så værdierne kan ikke læses.
@@ -516,7 +516,7 @@ gb-075-cause-2 = disken er fuld
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 gb-074-title = den downloadede goatbuilder er ikke bekræftet af sin release
-gb-074-what = Før noget røres, tjekker update at den <asset>.sha256, som surfacen serverer, stemmer overens med releasens SHA256SUMS, at signaturen på SHA256SUMS kan verificeres mod release-workflowets identitet (når cosign er i PATH), og at den downloadede binær hasher til den digest. Et af tjekkene fejlede, så installationen blev afvist; den installerede binær er uændret.
+gb-074-what = Før noget røres, tjekker update at den <asset>.sha256, som surfacen serverer, stemmer overens med releasens SHA256SUMS, og at den downloadede binær hasher til den digest. Et af tjekkene fejlede, så installationen blev afvist; den installerede binær er uændret. Signaturen på SHA256SUMS kontrolleres i selve binæren; en signatur, der ikke kan verificeres, er GB-261, og en ældre goatbuilder rapporterer den som GB-074.
 gb-074-cause-1 = surfacen er midt i en deploy, og binæren, dens checksum og SHA256SUMS stammer fra forskellige releases
 gb-074-cause-2 = downloaden blev ændret eller afkortet undervejs
 gb-074-cause-3 = signaturen på SHA256SUMS stammer ikke fra release-workflowet i det repository, som goatbuilder.yaml angiver

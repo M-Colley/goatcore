@@ -1,6 +1,6 @@
 # ADR 1049 — A live, local zero-trust identity sandbox: prove "all five layers or none" by experiment
 
-**Status:** Proposed (track `trust-sandbox`; scaffolding in progress)
+**Status:** Accepted — built in goatstuff `ops/serve/trust-sandbox/`: a local Compose stack of SPIRE server and agent, a throwaway CA, an isolated `zenohd`, Hydra, CoreDNS, a Rust orchestrator and the web app, with its image workflow. The web app is static HTML and JavaScript rather than Vite and Vue, and the stack runs Hydra without Kratos.
 **Repo scope:** goat core — a new `ops/serve/trust-sandbox/` (Vite+Vue3 SPA + a Rust/axum orchestrator + a multi-service Docker Compose project) and its CI image workflow. Local-only; no Ansible role, no mesh surface in v1.
 **Related:** [`trust-sandbox.md`](https://github.com/usareur-af/goatstuff/blob/main/docs/design/trust-sandbox.md) (the design) · `zenoh-sandbox.md` + [`zenoh-sandbox-ux.md`](https://github.com/usareur-af/goatstuff/blob/main/docs/design/zenoh-sandbox-ux.md) (the sibling whose shape + quality bar this matches) · `identity-architecture.md` (the four-domain model dramatized) · ADR 1043 (URI-SAN grammar shown) · [ADR 1025](1025-zenoh-dynamic-tenant-authz-slot-pool.md) (slot-pool ACL the sandbox `zenohd` mirrors) · [ADR 0857](0857-patched-selfservice-ui-for-groups-claim.md) (groups-claim forwarding) · ADR 0412 (SPIRE) · `dns-service-discovery.md` + [`phoenix-architecture.md`](../design/phoenix-architecture.md) (private-DNS addressing layer + burn-&-respawn) · F-177 + [ADR 1022](1022-zenoh-denial-observability.md) (silent denial)
 

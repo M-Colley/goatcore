@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # ory-group-mirror.sh — mirror-add (or remove) one Ory group on every Kratos
 # identity that holds another. Runs ON the mgmt host against the site Kratos
-# admin API (loopback :4434). Dry-run unless APPLY=1.
+# admin API (loopback :4434). Dry-run unless APPLY=1. With APPLY=1 it runs only
+# at the hub (ory-site-is-hub.sh; GB-562, GB-563, GB-564).
 #
 #   ory-group-mirror.sh add    OLD-NAME  NEW-NAME    # everyone with OLD-NAME also gets NEW-NAME (expand/migrate)
 #   ory-group-mirror.sh remove NEW-NAME  OLD-NAME    # everyone with NEW-NAME loses OLD-NAME (contract)
@@ -14,6 +15,20 @@ set -euo pipefail
 MODE="${1:?add|remove}"; HAVE="${2:?group the identity must hold}"; TARGET="${3:?group to add/remove}"
 KRATOS="${KRATOS_ADMIN:-http://127.0.0.1:4434}"
 APPLY="${APPLY:-0}"
+# Class 5 (island-mode-write-inventory.md K7): it writes only at the hub. The
+# site's own record decides, before anything is read or written; a dry run
+# runs anywhere. The reader sits beside this script when copied to a host,
+# else in the repository's ory role.
+if [[ "$APPLY" == 1 ]]; then
+  here="$(cd "$(dirname "$0")" && pwd)"
+  hub_read="$here/ory-site-is-hub.sh"
+  [[ -f "$hub_read" ]] || hub_read="$here/../ansible/roles/ory/files/ory-site-is-hub.sh"
+  if [[ ! -f "$hub_read" ]]; then
+    echo "GB-564: ory-group-mirror refused: ory-site-is-hub.sh is not beside this script; copy it from ops/ansible/roles/ory/files/" >&2
+    exit 2
+  fi
+  bash "$hub_read" ory-group-mirror
+fi
 resp=$(mktemp "${TMPDIR:-/tmp}/ory-mirror-resp.XXXXXX")
 trap 'rm -f "$resp"' EXIT
 # Login groups come ONLY from admin-managed metadata_public (GHSA-9v3v):

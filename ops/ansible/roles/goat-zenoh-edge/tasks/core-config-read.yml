@@ -1,0 +1,112 @@
+---
+# Read the configuration the core router _edge_core_container reads at
+# _edge_core_config_path (core-config-path.yml) as the router will read it once
+# restarted, for the checks that compare it with this edge's grants.
+#
+# The goat-zenoh role mounts the configuration as one file
+# (<host path>:/etc/zenoh/config.json5:ro) and writes it by rename, so a
+# running router keeps the file it started with until it restarts, and a
+# restart mounts the host path again. When a run owes the core its restart
+# (goat_zenoh_restart_owed: admission places the new configuration and phase
+# 12's joint restart restarts the core after these checks), only the host
+# file holds what the core will run with. So when a bind mount covers the
+# path, the host file at the mount's source is read, on the core's host; a
+# path no bind mount covers (in the image, or in a volume the container sees
+# live) is read inside the container. _edge_core_on, when an includer sets
+# it, names the inventory host the core router runs on; unset or empty, this
+# host.
+#
+# Sets: _edge_core_config_read (the read: rc, stdout, stderr) and
+#   _edge_core_config_source (what was read, for messages).
+- name: edge | the core router's mounts
+  ansible.builtin.command:
+    argv:
+      - docker
+      - inspect
+      - --type
+      - container
+      - --format
+      - "{% raw %}{{json .Mounts}}{% endraw %}"
+      - "{{ _edge_core_container }}"
+  register: _edge_core_mounts
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  delegate_to: "{{ _edge_core_on | default('', true) or inventory_hostname }}"
+
+# Without the mounts the check cannot tell whether the path is a bind mount
+# whose host file the restarted core will read, and the running container's
+# copy can be stale: it reads nothing and refuses, never that copy.
+- name: edge | refuse a core router whose mounts cannot be read
+  vars:
+    _why: "{{ (_edge_core_mounts.stderr | default('') | trim) or (_edge_core_mounts.msg | default('no error text')) }}"
+  ansible.builtin.fail:
+    msg: >-
+      could not run: could not read the mounts of {{ _edge_core_container }} on
+      {{ _edge_core_on | default('', true) or inventory_hostname }}: docker inspect
+      exited {{ _edge_core_mounts.rc | default('without a status') }} ({{ _why | truncate(400) }}).
+      Without them the check cannot tell whether {{ _edge_core_config_path }} is a
+      bind mount whose host file the restarted core will read, and the running
+      container's copy can be stale, so nothing was read and the core's storages
+      were not verified. Set goat_zenoh_edge_ingress_scope_check or
+      goat_zenoh_edge_key_scope_check to false only to accept this deliberately.
+  when: (_edge_core_mounts.rc | default(-1) | int) != 0
+
+# The bind mount whose destination is the path or the deepest directory above it.
+- name: edge | where the core router's configuration lives on its host
+  vars:
+    _p: "{{ _edge_core_config_path }}"
+    _mounts: "{{ (_edge_core_mounts.stdout | default('null', true) | from_json) or [] }}"
+  ansible.builtin.set_fact:
+    _edge_core_config_host_path: >-
+      {%- set ns = namespace(src='', dst='') -%}
+      {%- for m in _mounts if (m.Type | default('')) == 'bind'
+            and (m.Destination | default('/')) != '/'
+            and (_p == m.Destination or _p.startswith(m.Destination.rstrip('/') ~ '/'))
+            and (m.Destination | length) > (ns.dst | length) -%}
+        {%- set ns.src = m.Source -%}
+        {%- set ns.dst = m.Destination -%}
+      {%- endfor -%}
+      {{ (ns.src ~ _p[(ns.dst | length):]) if ns.dst else '' }}
+
+- name: edge | read the core configuration from its host file
+  ansible.builtin.command:
+    argv:
+      - cat
+      - "{{ _edge_core_config_host_path }}"
+  register: _edge_core_config_read_host
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  delegate_to: "{{ _edge_core_on | default('', true) or inventory_hostname }}"
+  when: _edge_core_config_host_path | length > 0
+
+- name: edge | read the core configuration inside the core container
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - "{{ _edge_core_container }}"
+      - cat
+      - "{{ _edge_core_config_path }}"
+  register: _edge_core_config_read_container
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  no_log: true
+  delegate_to: "{{ _edge_core_on | default('', true) or inventory_hostname }}"
+  when: _edge_core_config_host_path | length == 0
+
+# The configuration stays hidden (it can hold credentials); rc and stderr do not.
+- name: edge | the core configuration read
+  ansible.builtin.set_fact:
+    _edge_core_config_read: >-
+      {{ _edge_core_config_read_host if (_edge_core_config_host_path | length > 0)
+         else _edge_core_config_read_container }}
+    _edge_core_config_source: >-
+      {{ ('the host file ' ~ _edge_core_config_host_path ~ ' (mounted at ' ~ _edge_core_config_path
+          ~ ' in ' ~ _edge_core_container ~ ')')
+         if (_edge_core_config_host_path | length > 0) else
+         (_edge_core_config_path ~ ' inside ' ~ _edge_core_container) }}
+  no_log: true

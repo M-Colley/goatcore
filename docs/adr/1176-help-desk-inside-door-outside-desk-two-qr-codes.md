@@ -1,6 +1,6 @@
 # ADR 1176 — A help desk on a goatnet has an inside door and an outside desk, handed out as two QR codes
 
-- **Status:** **Proposed.** Nothing changes in a live goatnet on merge. Design: `help-desk-service-pattern.md`; phases and gates: `mobile-and-help-desk-plan.md`.
+- **Status:** **Accepted** — built: the inside door (`help` in `ops/ansible/authenticated-doors.yml`, an `oauth2-proxy-surface` door to `help_desk_upstream_host`; registry row in `ops/permissions/group-permissions.yml`) and the card generator `ops/scripts/help-desk-qr.py`; no help desk instance is deployed on any goatnet. Nothing changes in a live goatnet on merge. Design: `help-desk-service-pattern.md`; phases and gates: `mobile-and-help-desk-plan.md`.
 - **Date:** 2026-09-10
 - **Deciders:** operator
 - **Evidence:** a partner hosts HESK (FAQ, triage, tickets) on a peer inside a goatnet and hands out QR codes to reach it; the mesh zone has no public records by design (`security-architecture.md:146`); phones do not receive split DNS (ADR 1175); the relay-health dashboard's mesh-only deployment was retired because a diagnostic surface that fails with the substrate is self-defeating (`relay-health-dashboard.md:206-212`); no help desk, ticket or FAQ surface exists anywhere in the repo.

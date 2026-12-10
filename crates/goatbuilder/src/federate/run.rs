@@ -83,6 +83,10 @@ pub struct Surface {
     pub handed_off: bool,
     /// `rotate <partner> leaves`: phase 8 replaces every leaf (rotation.rs).
     pub rotate_leaves: bool,
+    /// Set by the run before phase 10 when this run goes on through phase 12 as
+    /// one driver: admission then owes the core router's restart to phase 12's
+    /// joint restart (goat_zenoh_restart_owed) instead of restarting it.
+    pub owe_core_restart: bool,
     /// `rotate <partner> carrier`: phase 2 sets each carrier key aside once and
     /// makes a new one (rotation.rs, [`super::rotation::Pending`]).
     pub rotate_carrier: Option<super::rotation::Pending>,
@@ -96,6 +100,9 @@ pub struct Surface {
     /// goat-peering-edge, which checks the staged leaf, sets the live pair aside
     /// once, switches and rolls back (rotation.rs, [`super::rotation::Ipsec`]).
     pub rotate_ipsec: Option<super::rotation::Ipsec>,
+    /// A signing key rotation: the previous seed, which phase 5's directory
+    /// step signs the hand-over with (FED_PREVIOUS_SIGNING_KEY, ADR 1289).
+    pub previous_signing_key: Option<std::path::PathBuf>,
 }
 
 impl Surface {
@@ -131,6 +138,21 @@ pub struct Paths {
     /// (docs/design/federation-key-rotation.md §5). Read by phase 3 when it
     /// exists, so a new key is measured into a new package.
     pub rotation: PathBuf,
+    /// The peering's CA rotation record (FED_CA_ROTATION_RECORD; ADR 1242),
+    /// beside our CA state and outside `work`. `None` when it is not set.
+    pub ca_rotation: Option<PathBuf>,
+}
+
+/// After phase 6 passes: keep a copy of the package the agreement was
+/// composed from, `<work>/ours.composed.json`, beside the agreement. Phase 3
+/// rewrites ours.canonical.json on every run, so the offer the applied
+/// agreement holds is read from this copy (goat-federation `init`, the
+/// measured_mtu cross-check after phase 11). Written whole, then renamed.
+pub fn keep_composed(p: &Paths) -> std::io::Result<()> {
+    let to = p.work.join("ours.composed.json");
+    let tmp = p.work.join(".ours.composed.json.tmp");
+    std::fs::copy(&p.ours, &tmp)?;
+    std::fs::rename(&tmp, &to)
 }
 
 fn env_or(name: &str, default: String) -> String {
@@ -156,6 +178,10 @@ impl Paths {
             rotation: w.join("rotation.json"),
             pki: w.join("pki"),
             signing: crate::federate::runenv::var("FED_SIGNING_KEY")
+                .ok()
+                .filter(|v| !v.is_empty())
+                .map(PathBuf::from),
+            ca_rotation: crate::federate::runenv::var("FED_CA_ROTATION_RECORD")
                 .ok()
                 .filter(|v| !v.is_empty())
                 .map(PathBuf::from),
@@ -322,7 +348,9 @@ impl Run {
         if s.resume && from > 1 && s.only.is_none() {
             rows.push(row(
                 "resume",
-                format!("--from names the start, so nothing is skipped: phases {from} to {to} all run"),
+                format!(
+                    "--from names the start, so nothing is skipped: phases {from} to {to} all run"
+                ),
             ));
         }
 
@@ -446,15 +474,16 @@ impl Run {
                 // Key values given on the command line are a new answer to
                 // phase 5: it runs, and so does everything that reads its keyring.
                 if p.n == 5
-                    && (s.values.partner_key.is_some() || s.values.partner_ca_fingerprint.is_some())
+                    && (s.values.partner_key.is_some()
+                        || !s.values.partner_ca_fingerprint.is_empty())
                 {
                     break;
                 }
-                let done = state.phases.get(&p.n).is_some_and(|r| {
-                    r.outcome == Outcome::Passed
-                        && r.inputs == Self::inputs(&paths, p)
-                        && r.outputs == Self::outputs(&paths, p.n)
-                });
+                let done = state.passed_unchanged(
+                    p.n,
+                    || Self::inputs(&paths, p),
+                    || Self::outputs(&paths, p.n),
+                );
                 if !done {
                     break;
                 }
@@ -527,14 +556,17 @@ impl Run {
         if p.n < deploy::DEPLOY_FROM {
             return None;
         }
-        deploy::inputs_hold_since(plan, deploy::baseline(plan).as_ref()).err().map(|e| Check {
-            name: "failed".into(),
-            ok: false,
-            detail: format!("{e:#}"),
-            fix: Some(
-                "make a new plan from what is there now, approve its hash, and deploy again".into(),
-            ),
-        })
+        deploy::inputs_hold_since(plan, deploy::baseline(plan).as_ref())
+            .err()
+            .map(|e| Check {
+                name: "failed".into(),
+                ok: false,
+                detail: format!("{e:#}"),
+                fix: Some(
+                    "make a new plan from what is there now, approve its hash, and deploy again"
+                        .into(),
+                ),
+            })
     }
 
     /// A phase is about to run: journaled first, so a run killed during it
@@ -543,6 +575,64 @@ impl Run {
         let id = self.id.clone();
         self.state.log(&id, p.n, "start", "");
         self.save();
+    }
+
+    /// Journal what a hand-off's stop at phase `n` binds the edge's result
+    /// to: the commit its object names and the digest of what it carries.
+    pub(super) fn bind_handoff(&mut self, n: u32, commit: &str, carried: &str) {
+        if let Some(rec) = self.state.phases.get_mut(&n) {
+            rec.handoff_commit = commit.to_string();
+            rec.handoff_carried = carried.to_string();
+            rec.handoff_values.clear();
+            rec.handoff_stop.clear();
+        }
+        // Phases 12 to 14 run their core half on an import of this stop's
+        // result only: an earlier stop's import, even at the same commit and
+        // carried set, is not one (12: what the edge router presents is live
+        // state; 13: the edge's address and forwards are; 14: the lines
+        // answer the probes that stop fired).
+        if matches!(n, 12..=14) {
+            self.state
+                .confirmations
+                .retain(|c| !(c.kind == "operator-step" && c.phase == n));
+        }
+        self.save();
+    }
+
+    /// Phase 13's stop: the sha256 of this controller's own answer, after
+    /// [`Self::bind_handoff`].
+    /// Phase 12's first stop: the certificates it hands out
+    /// ([`State::edge_handed`](super::state::State)), once; a later stop
+    /// never replaces them.
+    pub(super) fn bind_edge_handed(&mut self, handed: std::collections::BTreeMap<String, String>) {
+        if self.state.edge_handed.is_empty() {
+            self.state.edge_handed = handed;
+            self.save();
+        }
+    }
+
+    pub(super) fn bind_values(&mut self, n: u32, digest: &str) {
+        if let Some(rec) = self.state.phases.get_mut(&n) {
+            rec.handoff_values = digest.to_string();
+        }
+        self.save();
+    }
+
+    /// Phase 11's, 12's or 13's stop: its own value, after [`Self::bind_handoff`].
+    pub(super) fn bind_stop(&mut self, n: u32, stop: &str) {
+        if let Some(rec) = self.state.phases.get_mut(&n) {
+            rec.handoff_stop = stop.to_string();
+        }
+        self.save();
+    }
+
+    /// Keep a two-driver stop's hand-off object on the phase it stopped at,
+    /// for `status` to show while the run waits.
+    pub(super) fn hand_off(&mut self, n: u32, object: &serde_json::Value) {
+        if let Some(r) = self.state.phases.get_mut(&n) {
+            r.handoff = Some(object.clone());
+            self.save();
+        }
     }
 
     pub(super) fn end(&mut self, p: &Phase, outcome: Outcome, detail: &str) {
@@ -833,7 +923,11 @@ mod tests {
         assert!(phases().iter().any(|p| p.n == 3 && r.skips(p)));
         drop(r);
         // A rotation names a new key: our package must be measured again.
-        std::fs::write(d.path().join("rotation.json"), r#"{"key":"transport","nonce":"1"}"#).unwrap();
+        std::fs::write(
+            d.path().join("rotation.json"),
+            r#"{"key":"transport","nonce":"1"}"#,
+        )
+        .unwrap();
         let r = begin(&w, 1, true);
         assert!(
             phases().iter().all(|p| !r.skips(p)),
@@ -854,10 +948,21 @@ mod tests {
         let paths = Paths::new(&w);
         let mut st = State::load(&paths.work, "xab").unwrap();
         let p6 = phases().into_iter().find(|p| p.n == 6).unwrap();
-        st.record("r0", 6, Outcome::Later("deferred".into()), Run::inputs(&paths, &p6), Run::outputs(&paths, 6), "");
+        st.record(
+            "r0",
+            6,
+            Outcome::Later("deferred".into()),
+            Run::inputs(&paths, &p6),
+            Run::outputs(&paths, 6),
+            "",
+        );
         st.save(&paths.work).unwrap();
         let r = begin(&w, 1, true);
-        let skipped: Vec<u32> = phases().iter().filter(|p| r.skips(p)).map(|p| p.n).collect();
+        let skipped: Vec<u32> = phases()
+            .iter()
+            .filter(|p| r.skips(p))
+            .map(|p| p.n)
+            .collect();
         assert_eq!(skipped, [3, 5]);
     }
 

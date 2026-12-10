@@ -1,13 +1,35 @@
 ---
+# With goat_peering_restart_together on (goatbuilder's phase 12 sets it), the edge
+# does not restart in its own play: "Owe goat zenoh edge restart" records the
+# restart on this host, and the last play of peering-republisher.yml restarts the
+# edge and the republisher in one task. Off, the edge restarts here as before.
 - name: Restart goat zenoh edge
   community.docker.docker_compose_v2:
     project_src: "/opt/{{ goat_zenoh_edge_stack }}"
     state: restarted
+  when: not (goat_peering_restart_together | default(false) | bool)
+
+# The owed restart: the stack's directory, then each file to remove once it has
+# restarted (.restart-pending, which certificates-install.yml honors until then).
+- name: Owe goat zenoh edge restart
+  ansible.builtin.shell:
+    cmd: >-
+      mkdir -p "$OWED" && printf '%s\n%s\n' "$PROJECT" "$PENDING" > "$OWED/$STACK.tmp"
+      && mv "$OWED/$STACK.tmp" "$OWED/$STACK"
+  environment:
+    OWED: "{{ goat_restart_owed_dir | default('/var/lib/goat/restart-owed') }}"
+    STACK: "{{ goat_zenoh_edge_stack }}"
+    PROJECT: "/opt/{{ goat_zenoh_edge_stack }}"
+    PENDING: "{{ goat_zenoh_edge_cert_dir }}/.restart-pending"
+  listen: Restart goat zenoh edge
+  when: goat_peering_restart_together | default(false) | bool
 
 # Notified together with the restart by certificates-install.yml. Handlers run in
 # the order they are defined here, so this runs only after the restart above has
-# succeeded; a failed restart leaves the file for the next run to honor.
+# succeeded; a failed restart leaves the file for the next run to honor. An owed
+# restart leaves it to the play that restarts the edge.
 - name: Clear goat zenoh edge restart-pending
   ansible.builtin.file:
     path: "{{ goat_zenoh_edge_cert_dir }}/.restart-pending"
     state: absent
+  when: not (goat_peering_restart_together | default(false) | bool)

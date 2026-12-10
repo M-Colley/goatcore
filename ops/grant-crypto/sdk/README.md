@@ -77,6 +77,8 @@ cargo build -p grant-crypto-capi
 
 A bare `cargo test` here builds only `core` + `capi` — `grant-keyd` is outside the workspace, so its ~380-crate zenoh tree never enters this build.
 
+**FIPS build (`fips` feature):** `cargo test -p grant-crypto --features fips` runs the same suite, conformance vectors included, with every primitive in the AWS-LC FIPS 140-3 validated module (AWS-LC FIPS 3.1.0: `aws-lc-rs` =1.17.1, `aws-lc-fips-sys` =0.13.11). Suite v1 runs entirely in the module; in suite v2 the ML-KEM-768 encapsulation and decapsulation and the SHA3-256 combiner do, while X25519 and the seed expansion stay on RustCrypto (`docs/design/grant-crypto-sdk.md`). `tests/fips_module.rs` and the service-indicator test in `core/src/backend.rs` prove the module runs each operation. Building the module needs cmake, Perl, clang and Go; CI builds it in `rust:1.97.1-bookworm` with Go 1.24 (job `rust-fips` in `.github/workflows/grant-crypto.yml`). `grant_crypto::fips_status()` reports whether the module is active. The default build, the C ABI and the bindings do not use it.
+
 **Toolchain floors:** Rust ≥ 1.88 (`rust-version` in both crates; the patched RustCrypto dependencies require it), Go ≥ 1.22, Python ≥ 3.8, Node ≥ 20. The declared Rust minimum is checked separately in CI.
 
 Rust integrations use P-256 0.14 public key types. Upgrade a direct P-256 dependency alongside the SDK; wire bytes and C ABI version 1 are unchanged.

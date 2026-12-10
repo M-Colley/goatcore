@@ -354,7 +354,7 @@ x-secrets-003-title = Secret-Werte werden nicht in eine Datei geschrieben, die g
 x-secrets-003-what = `secrets init` schreibt Klartextwerte und verweigert daher einen Pfad, der nicht in .gitignore steht.
 x-secrets-003-cause-1 = --file nennt einen Pfad im Repository, den .gitignore nicht abdeckt
 x-secrets-004-title = bao://-Referenzen brauchen den OpenBao-Injector
-x-secrets-004-what = die Umgebung enthält bao://-Referenzen, und ops/secrets/openbao/run (der Injector des OpenBao-Stores, ADR 1203) fehlt in diesem Checkout.
+x-secrets-004-what = die Umgebung enthält bao://-Referenzen, und ops/secrets/openbao/run (der Injector des OpenBao-Stores, ADR 1212) fehlt in diesem Checkout.
 x-secrets-004-cause-1 = eine .refs-Datei enthält bao://-Zeilen in einem Checkout, der älter als der OpenBao-Store ist
 x-secrets-005-title = eine git-crypt-Datei ist noch verschlüsselt
 x-secrets-005-what = der deklarierte Store ist git-crypt, und seine Datei wurde auf diesem Laptop nicht entsperrt, daher können die Werte nicht gelesen werden.
@@ -516,7 +516,7 @@ gb-075-cause-2 = die Platte ist voll
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 gb-074-title = der heruntergeladene goatbuilder wird vom Release nicht beglaubigt
-gb-074-what = Bevor irgendetwas angefasst wird, prüft update, ob die von der Surface ausgelieferte <asset>.sha256 mit den SHA256SUMS des Releases übereinstimmt, ob die Signatur der SHA256SUMS gegen die Identität des Release-Workflows verifiziert (wenn cosign im PATH liegt) und ob die heruntergeladene Binary diesen Digest ergibt. Eine dieser Prüfungen ist fehlgeschlagen, deshalb wurde die Installation verweigert; die installierte Binary ist unverändert.
+gb-074-what = Bevor irgendetwas angefasst wird, prüft update, ob die von der Surface ausgelieferte <asset>.sha256 mit den SHA256SUMS des Releases übereinstimmt und ob die heruntergeladene Binary diesen Digest ergibt. Eine dieser Prüfungen ist fehlgeschlagen, deshalb wurde die Installation verweigert; die installierte Binary ist unverändert. Die Signatur der SHA256SUMS prüft die Binary selbst; eine Signatur, die nicht verifiziert, ist GB-261, und ein älteres goatbuilder meldet sie als GB-074.
 gb-074-cause-1 = die Surface ist mitten im Deploy, und Binary, Prüfsumme und SHA256SUMS stammen aus verschiedenen Releases
 gb-074-cause-2 = der Download wurde unterwegs verändert oder abgeschnitten
 gb-074-cause-3 = die Signatur über SHA256SUMS stammt nicht vom Release-Workflow des Repositorys, das goatbuilder.yaml benennt

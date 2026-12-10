@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"runtime/debug"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -25,6 +26,7 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/notify"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/schemastore"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/siteid"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/zenohproxy"
 )
 
@@ -42,19 +44,26 @@ type Server struct {
 	// humans resolves an Ory identity by UUID or (as an alias) login email for
 	// the data-roles resolver; nil when kratos is unset (the human paths then
 	// fail closed). Kratos-backed in production; overridable in tests.
-	humans   humanResolver
-	nb       *netbirdpoll.Client // shared, cache-backed mgmt client; the background poller warms its cache
-	nbKeys   *netbirdkeys.Client // ADR 1116 §9 machine setup-key mint; disabled unless mesh-key-mint-enabled + prefix + creds
-	notifier *notify.Notifier    // candidate stage-notification channel (increment 3); disabled → every call no-ops
+	humans humanResolver
+	nb     *netbirdpoll.Client // shared, cache-backed mgmt client; the background poller warms its cache
+	nbKeys *netbirdkeys.Client // ADR 1116 §9 machine setup-key mint; disabled unless mesh-key-mint-enabled + prefix + creds
+	// nbLedger is NetBird's revocation ledger (rule X5): a machine revoke
+	// records the machine there, and a machine mint refuses a machine that
+	// stands revoked there. Disabled when PORTAL_NETBIRD_LEDGER_DSN is unset.
+	nbLedger machineLedger
+	notifier *notify.Notifier // candidate stage-notification channel (increment 3); disabled → every call no-ops
 	// activity answers "how many declared topics has this org published
 	// under" for the swimlane. Never nil — an unconfigured goatnet gets
 	// activity.Disabled, which answers "unavailable" rather than zero, so the
 	// surface cannot present a fabricated count as a real one. See F-537 and
 	// internal/activity.
-	activity   activity.Source
-	staticFS   fs.FS
-	startedAt  time.Time
-	reqCounter atomic.Uint64
+	activity  activity.Source
+	staticFS  fs.FS
+	startedAt time.Time
+	// peerPolicyOverride replaces the configured peer probation policy; tests
+	// set it to drive the clock. nil in production.
+	peerPolicyOverride *registry.PeerProbationPolicy
+	reqCounter         atomic.Uint64
 
 	// legacyVendorHits counts requests that arrive on a deprecated /api/vendors*
 	// route (ADR 1052 Phase 1, vendor→org machine rename). Surfaced on
@@ -76,6 +85,14 @@ type Server struct {
 	// data-access routes; it re-parses when the file changes on disk, so
 	// roster edits still apply on the next request (access.DataRosterCache).
 	rosters access.DataRosterCache
+
+	// carriageSign holds the pod rule-generation signer, loaded on first use
+	// from cfg.CarriageSignerKey / CarriageSignerCert (ADR 1251, carriage.go).
+	carriageSign carriageSignerCache
+
+	// site and openClasses drive the write-class gate (write_classes.go).
+	site        siteid.Identity
+	openClasses siteid.WriteClasses
 }
 
 // New builds a Server with the supplied dependencies. staticFS holds the
@@ -135,6 +152,7 @@ func New(cfg *config.Config, reg *registry.Registry, zenoh *zenohproxy.Proxy, mi
 		humans:          humans,
 		nb:              netbirdpoll.New(cfg.NetbirdMgmtURL, cfg.NetbirdAPIToken),
 		nbKeys:          netbirdkeys.New(cfg.NetbirdMgmtURL, cfg.NetbirdAPIToken, cfg.MeshSitePrefix),
+		nbLedger:        openMachineLedger(cfg.NetbirdLedgerDSN),
 		notifier:        notify.New(cfg.NotifyConsoleURL, cfg.NotifyToken),
 		staticFS:        staticFS,
 		startedAt:       time.Now(),
@@ -157,7 +175,14 @@ func (s *Server) Routes() http.Handler {
 	// handler carries its own precomputed encoding and is skipped by the
 	// already-has-Content-Encoding check. conditionalMiddleware sits inside
 	// gzip so its ETag covers the identity body (cache.go).
-	return s.middleware(gzipMiddleware(conditionalMiddleware(s.mux())))
+	return s.chain(s.writeClassGate(s.mux()))
+}
+
+// chain wraps h in the middleware stack Routes serves, outermost first. Split
+// out so tests can put a handler of their own behind the exact production
+// chain.
+func (s *Server) chain(h http.Handler) http.Handler {
+	return s.middleware(gzipMiddleware(conditionalMiddleware(h)))
 }
 
 // mux is the bare route table. Split from Routes so the OpenAPI contract test
@@ -257,6 +282,9 @@ func (s *Server) mux() *http.ServeMux {
 	// interactive bearer-gear sessions on this entitlement, and until now the
 	// only way to read it was to be the portal.
 	mux.HandleFunc("GET /api/machines/grant/{custodian}", s.AuthMiddleware(true, s.getMachineGrant))
+	// ADR 1251 pod carriage: rules, the signed per-pod generation, a pod's
+	// local-authority ledger and its ratification (carriage.go).
+	s.registerCarriageRoutes(mux)
 	s.dualRoute(mux, "POST", "/api/vendors", noStore(s.requireOperator(s.createVendor)))
 	s.dualRoute(mux, "PATCH", "/api/vendors/{vendor}", s.requireOperator(s.updateVendor))
 	s.dualRoute(mux, "DELETE", "/api/vendors/{vendor}", s.requireOperator(s.deleteVendor))
@@ -429,6 +457,15 @@ func (s *Server) mux() *http.ServeMux {
 	mux.HandleFunc("GET /api/access/probation", s.requireOperator(s.handleProbationList))
 	mux.HandleFunc("POST /api/access/probation", s.requireOperator(s.handleProbationHold))
 	mux.HandleFunc("POST /api/access/probation/{id}/decide", s.requireOperator(s.handleProbationDecide))
+	// Probation entries of kind peer (ADR 1232 stages 4 and 5), site-local
+	// (schema version 29): the reading ingest and the operator actions,
+	// operator-gated like the routes above.
+	mux.HandleFunc("POST /api/access/probation/peer/readings", s.requireOperator(s.handlePeerReadingIngest))
+	mux.HandleFunc("GET /api/access/probation/peer", s.requireOperator(s.handlePeerProbationList))
+	mux.HandleFunc("GET /api/access/probation/peer/{id}", s.requireOperator(s.handlePeerProbationGet))
+	mux.HandleFunc("POST /api/access/probation/peer/{id}/approve-first-notice", s.requireOperator(s.handlePeerApproveFirstNotice))
+	mux.HandleFunc("POST /api/access/probation/peer/{id}/cure-by", s.requireOperator(s.handlePeerOverrideCureBy))
+	mux.HandleFunc("POST /api/access/probation/peer/{id}/close", s.requireOperator(s.handlePeerCloseByHand))
 	// Audit-tail read (goat-cli G.6 / ADR 1038): mint short-TTL presigned S3
 	// GET URLs for the audit objects covering a time window, so the operator
 	// reads the Object-Lock audit-tail without MinIO credentials. Operator-
@@ -540,46 +577,78 @@ func (s *Server) middleware(next http.Handler) http.Handler {
 			// writer, so an oversize body also closes the connection.
 			r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
 		}
+		ww := &statusWriter{ResponseWriter: w, status: http.StatusOK, principal: "anon", api: api}
+		// One deferred exit for every request, panic or not, so a panicking
+		// request still gets its access-log line (it used to skip it: the log
+		// call sat after ServeHTTP and the unwind jumped over it).
 		defer func() {
-			if rec := recover(); rec != nil {
+			rec := recover()
+			if rec == http.ErrAbortHandler {
+				// The handler aborted the response on purpose; net/http
+				// expects to see this panic to drop the connection quietly.
+				// Writing a 500 here would corrupt a half-sent body.
+				s.logAccess(r, ww, reqID, start)
+				panic(rec)
+			}
+			if rec != nil {
 				slog.Error("handler panic",
 					"request_id", reqID,
 					"path", redactBundleToken(r.URL.Path),
 					"method", r.Method,
 					"panic", rec,
+					"stack", string(debug.Stack()),
 				)
-				writeError(w, http.StatusInternalServerError, "panic", "internal server error")
+				if ww.wroteHeader {
+					// Status and part of the body are already on the wire, so
+					// there is no answering with a problem now. Returning
+					// normally would let net/http finish the response as if
+					// it had succeeded (a 200 with a cut-off body and nothing
+					// to say so). Record the failure, then abort the way
+					// net/http understands, so the connection is dropped and
+					// the client sees the truncation as an error. With gzip in
+					// the chain this is the common case: its deferred Close
+					// commits the buffered bytes during the unwind.
+					ww.status = http.StatusInternalServerError
+					s.logAccess(r, ww, reqID, start)
+					panic(http.ErrAbortHandler)
+				} else {
+					writeError(ww, http.StatusInternalServerError, "panic", "internal server error")
+				}
 			}
+			s.logAccess(r, ww, reqID, start)
 		}()
-		ww := &statusWriter{ResponseWriter: w, status: http.StatusOK, principal: "anon", api: api}
 		if api && !apiVersionAccepted(r.Header.Get("Api-Version")) {
 			// The supplied value is not echoed; the constant names what is served.
 			writeError(ww, http.StatusBadRequest, "unsupported_api_version",
 				"this portal serves Api-Version "+APIVersion)
-		} else {
-			next.ServeHTTP(ww, r)
+			return
 		}
-		// principal is stashed on ww by the auth layer (the context the
-		// auth middleware augments rides on the request handed *down* the
-		// chain, so the outer middleware's r never sees it — ww is the
-		// single object shared by pointer, so it does). F-207.
-		//
-		// A refusal is logged at Info so the instance a caller quotes from a
-		// problem body meets a line in a production log; a success stays at
-		// Debug.
-		level := slog.LevelDebug
-		if ww.status >= http.StatusBadRequest {
-			level = slog.LevelInfo
-		}
-		slog.Log(r.Context(), level, "access",
-			"request_id", reqID,
-			"method", r.Method,
-			"path", redactBundleToken(r.URL.Path),
-			"status", ww.status,
-			"principal", ww.principal,
-			"latency_ms", time.Since(start).Milliseconds(),
-		)
+		next.ServeHTTP(ww, r)
 	})
+}
+
+// logAccess writes the access-log line for a finished request.
+//
+// principal is stashed on ww by the auth layer (the context the auth
+// middleware augments rides on the request handed *down* the chain, so the
+// outer middleware's r never sees it — ww is the single object shared by
+// pointer, so it does). F-207.
+//
+// A refusal or failure is logged at Info so the instance a caller quotes from
+// a problem body meets a line in a production log; a success stays at Debug.
+func (s *Server) logAccess(r *http.Request, ww *statusWriter, reqID string, start time.Time) {
+	level := slog.LevelDebug
+	if ww.status >= http.StatusBadRequest {
+		level = slog.LevelInfo
+	}
+	slog.Log(r.Context(), level, "access",
+		"request_id", reqID,
+		"method", r.Method,
+		"path", redactBundleToken(r.URL.Path),
+		"status", ww.status,
+		"principal", ww.principal,
+		"latency_ms", time.Since(start).Milliseconds(),
+	)
 }
 
 // scopedHandler is the operator-or-matching-vendor wrapper for routes
@@ -636,6 +705,9 @@ type statusWriter struct {
 	// replaced is set once that rewrite has happened; the stdlib body that
 	// follows is dropped.
 	replaced bool
+	// wroteHeader is set once a status has gone to the client (explicitly or
+	// by a first Write), so panic recovery knows whether it can still answer.
+	wroteHeader bool
 	// principal is the access-log label the auth layer stamps once it
 	// resolves a Principal ("operator:<actor>" / "vendor:<prefix>"); it
 	// stays "anon" for unauthenticated requests. F-207. ww is shared by
@@ -646,6 +718,13 @@ type statusWriter struct {
 }
 
 func (sw *statusWriter) WriteHeader(code int) {
+	if sw.wroteHeader {
+		return // net/http ignores a second WriteHeader; so does the log
+	}
+	if code >= 200 {
+		// 1xx is informational: the final status is still to come.
+		sw.wroteHeader = true
+	}
 	sw.status = code
 	if sw.api && stdlibErrorPage(sw.Header(), code) {
 		sw.replaced = true
@@ -675,6 +754,10 @@ func (sw *statusWriter) Write(b []byte) (int, error) {
 	if sw.replaced {
 		return len(b), nil
 	}
+	if !sw.wroteHeader {
+		// An implicit 200, exactly as net/http would send it.
+		sw.WriteHeader(http.StatusOK)
+	}
 	return sw.ResponseWriter.Write(b)
 }
 
@@ -694,6 +777,9 @@ func (sw *statusWriter) Unwrap() http.ResponseWriter { return sw.ResponseWriter 
 // 200 with an empty body and no event would reach a client.
 func (sw *statusWriter) Flush() {
 	if f, ok := sw.ResponseWriter.(http.Flusher); ok {
+		// A flush sends an implicit 200 if nothing was written yet. A writer
+		// that cannot flush sends nothing, so it leaves wroteHeader alone.
+		sw.wroteHeader = true
 		f.Flush()
 	}
 }

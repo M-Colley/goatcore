@@ -1,0 +1,14 @@
+---
+# Where the portal registry is, for roles that read it (ADR 1296): included
+# with `public: true` so this role's defaults (portal_db_database,
+# portal_db_tables_schema, which follow admin_stores_shared_database) are the
+# one place they come from. Runs nothing else; needs no site_id.
+- name: goat-zenoh-portal-store | the registry's database and schema are plain names
+  ansible.builtin.assert:
+    that:
+      - portal_db_database is match('^[a-z_][a-z0-9_]*$')
+      - portal_db_tables_schema is match('^[a-z_][a-z0-9_]*$')
+    fail_msg: >-
+      portal_db_database ({{ portal_db_database }}) and portal_db_tables_schema
+      ({{ portal_db_tables_schema }}) are lowercase names of letters, digits and _.
+    quiet: true

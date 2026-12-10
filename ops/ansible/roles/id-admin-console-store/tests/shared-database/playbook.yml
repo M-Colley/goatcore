@@ -1,0 +1,23 @@
+---
+# Runs the id-admin-console-store role (tasks/main.yml) on localhost against
+# the test's Postgres container, through the stand-in docker in bin/ (run.sh).
+# run.sh says whether the host is new (no marker, the superuser password
+# given) or routine (marked postgres, no password).
+- name: id-admin-console-store | shared database
+  hosts: localhost
+  connection: local
+  gather_facts: true
+  gather_subset: [min]
+  vars:
+    site_id: zagros
+    id_admin_console_store: postgres
+    id_admin_console_store_marker: "{{ lookup('ansible.builtin.env', 'SHARED_TEST_MARKER') }}"
+    id_admin_console_onboard_db_path: /nonexistent/onboard.db
+    id_admin_console_org_db_path: /nonexistent/orgs.db
+    id_admin_console_db_password: shared-test
+    id_admin_console_image: goat-id-console:shared-test
+    id_admin_console_image_platform: linux/amd64
+  tasks:
+    - name: The console store role
+      ansible.builtin.include_role:
+        name: id-admin-console-store

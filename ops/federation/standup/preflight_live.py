@@ -60,6 +60,7 @@ CHECKS = [
     ("edge-ports", "the tunnel and edge router ports are free on the edge", "GB-131"),
     ("core-ports", "the republisher metrics port is free on the core", "GB-132"),
     ("clock", "edge and core clocks are synchronized, within the budget", "GB-268"),
+    ("spire-bundle", "our SPIRE server publishes its bundle endpoint for phase 13", "GB-638"),
     ("slot-anchors", "the committed slot list equals the registry", "GB-134"),
     ("core-router", "the core router container is found", "GB-138"),
     ("ingress-stores", "the core's receive stores match what the edge grants", "GB-136"),
@@ -80,6 +81,7 @@ SIDES = {
     "core-router": "core",
     "ingress-stores": "core",
     "signing-ca": "core",
+    "spire-bundle": "core",
 }
 
 
@@ -451,6 +453,160 @@ def check_core_ports(facts, core_hosts, metrics_port, republisher_container, cor
 
 
 # ---------------------------------------------------------------------------
+# Our SPIRE server's bundle endpoint, from the same probe (GB-638)
+#
+# Phase 13 forwards the partner's bundle refreshes, arriving on our link
+# address, to <peering_spire_server_addr>:<peering_spire_server_bundle_port>,
+# where roles/spire publishes the server's bundle endpoint when the site that
+# runs it sets spire_federation_enabled and
+# spire_federation_publish_bundle_endpoint. A goatlite's SPIRE server is
+# deployed with neither, so nothing answers there: phase 13 still completes,
+# and phase 14's spire/refresh fails on both sides. Read before any phase
+# changes a machine.
+# ---------------------------------------------------------------------------
+
+SPIRE_SITE_LINES = (
+    ("spire_federation_enabled", "true"),
+    ("spire_federation_publish_bundle_endpoint", "true"),
+    ("spire_federation_bundle_host_bind", '"{{ mesh_ip_a }}"'),
+)
+
+
+def _first_group_var(repo, groups, var):
+    """(group, value) of the first of `groups` whose group_vars set `var`, the
+    value TEMPLATED when it is an expression; (None, None) when none does."""
+    for g in groups:
+        if not g:
+            continue
+        v = _group_var_raw(repo, g, var)
+        if v is not None:
+            return g, v
+    return None, None
+
+
+def spire_bundle_inputs(repo, edge_group):
+    """What phase 13 reads for its inbound forward, where the plays read it: the
+    edge group, then peering_edges, then all, then the roles' defaults.
+    {enabled, server_host, server_addr, port, port_from, container}; a value
+    that is unset or templated is None (server_addr and port) or "" (the host)."""
+    groups = (edge_group, "peering_edges", "all")
+    _, enabled = _first_group_var(repo, groups, "peering_spire_enabled")
+    if enabled is None:
+        enabled = role_default(repo, "goat-peering-spire", "peering_spire_enabled")
+    _, server_host = _first_group_var(repo, groups, "peering_spire_server_host")
+    _, server_addr = _first_group_var(repo, groups, "peering_spire_server_addr")
+    port, port_from = None, ""
+    for var in ("peering_spire_server_bundle_port", "spire_federation_bundle_host_port"):
+        g, v = _first_group_var(repo, groups, var)
+        if v is TEMPLATED:
+            continue
+        if v is not None:
+            port, port_from = v, f"group_vars/{g}: {var}"
+            break
+    if port is None:
+        v = role_default(repo, "spire", "spire_federation_bundle_host_port")
+        if v is not None:
+            port, port_from = v, "roles/spire default spire_federation_bundle_host_port"
+    _, container = _first_group_var(repo, groups, "peering_spire_container")
+    if container is None or container is TEMPLATED:
+        container = role_default(repo, "goat-peering-spire", "peering_spire_container") or "spire-server"
+    plain = lambda v: None if v is TEMPLATED or v in (None, "") else str(v).strip()  # noqa: E731
+    return {
+        "enabled": enabled is True or str(enabled).strip().lower() in ("true", "yes", "1"),
+        "server_host": plain(server_host) or "",
+        "server_addr": plain(server_addr),
+        "port": plain(port),
+        "port_from": port_from,
+        "container": str(container),
+    }
+
+
+def spire_site_settings(repo, hosts_group):
+    """What the site's own group_vars say of the bundle endpoint, as
+    [(file, var, value)], for the refusal: where the switch is and how it is set."""
+    if not hosts_group:
+        return []
+    gv = Path(repo) / "ops/ansible/group_vars"
+    out = []
+    for var, _ in SPIRE_SITE_LINES:
+        for cand in [gv / f"{hosts_group}.yml", gv / f"{hosts_group}.yaml"] + sorted(
+                Path(p) for p in glob.glob(str(gv / hosts_group / "*.y*ml"))):
+            if cand.is_file() and _yaml_value(cand, var) is not None:
+                try:
+                    import yaml
+                    raw = (yaml.safe_load(cand.read_text()) or {}).get(var)
+                except Exception:  # noqa: BLE001
+                    raw = None
+                out.append((str(cand.relative_to(repo)), var, raw))
+    return out
+
+
+def spire_bundle_fix(env_name, hosts_group, port):
+    """The fix: the lines that publish the bundle endpoint, the file, and the
+    standup step that deploys them."""
+    site = env_name or "<env>"
+    where = (f"group_vars/{hosts_group}/spire.yml" if hosts_group
+             else "group_vars/<site>_hosts/spire.yml")
+    lines = "".join(f"  {var}: {val}\n" for var, val in SPIRE_SITE_LINES)
+    lines += f'  spire_federation_bundle_host_port: "{port or "8444"}"\n'
+    return (f"In ops/ansible/{where} (the site that runs our SPIRE server) set:\n{lines}"
+            f"Recognition is not authorization: this publishes our PUBLIC bundle on the host's own\n"
+            f"mesh address, and what the partner may do stays the edge's access control. Commit, then\n"
+            f"deploy SPIRE with standup's phase 9, before phase 10 of this peering:\n"
+            f"  goatbuilder standup {site} --site {site} --from 9 --to 9\n"
+            f"and run phase 1 again.")
+
+
+def check_spire_bundle(facts, inputs, core_hosts, env_name="", hosts_group="", site_settings=()):
+    """GB-638: the SPIRE server host publishes its bundle endpoint where phase
+    13's inbound forward will dial it. `inputs` is spire_bundle_inputs()."""
+    label = "SPIRE bundle endpoint published"
+    if not inputs["enabled"]:
+        return Result("spire-bundle", label, NA,
+                      "peering_spire_enabled is not true for the edge group: phase 13 federates no SPIRE trust domain")
+    host = inputs["server_host"]
+    port = inputs["port"]
+    if not host:
+        return Result("spire-bundle", label, BLOCKED,
+                      "peering_spire_server_host is not set for the edge group", "GB-130",
+                      "goatbuilder federate allocate writes it from the peering's hosts: core; run it again.")
+    if not port or not str(port).isdigit():
+        return Result("spire-bundle", label, BLOCKED,
+                      "the bundle port phase 13 forwards to (peering_spire_server_bundle_port) does not resolve "
+                      "outside a play", "GB-130",
+                      "Set peering_spire_server_bundle_port to a port number in the edge group's group_vars.")
+    if host not in facts:
+        why = "" if host in core_hosts else f" (it is not in the core group {', '.join(core_hosts) or '(empty)'})"
+        return Result("spire-bundle", label, FAIL, f"no probe answer from {host}{why}", "GB-133",
+                      "Check the host is reachable with the inventory the plays use; the probe output above\n"
+                      "says why ansible could not read it.")
+    if not facts[host].get("ss_ok", True):
+        return Result("spire-bundle", label, FAIL, f"{host}: `ss` could not list listening sockets", "GB-133",
+                      "Install iproute2 on the host, or read its listening sockets by hand.")
+    addr = inputs["server_addr"]
+    target = f"{addr or host}:{port}"
+    found = holders(facts[host], "tcp", int(port), inputs["container"])
+    ours = [(d, a) for d, o, a in found if o]
+    at_target = [d for d, a in ours if addr is None or collides(a, addr)]
+    if at_target:
+        return Result("spire-bundle", label, PASS, f"{host}: {'; '.join(at_target)}",
+                      facts={"target": target})
+    if ours:
+        held = f"{inputs['container']} publishes it elsewhere: " + "; ".join(d for d, _ in ours)
+    elif found:
+        held = "held by something else: " + "; ".join(d for d, _, _ in found)
+    else:
+        held = "nothing listens there"
+    said = "; ".join(f"{f} sets {v}: {json.dumps(val) if not isinstance(val, str) else val}"
+                     for f, v, val in site_settings)
+    detail = (f"{host}: phase 13 forwards the partner's bundle refreshes to {target}, and {held}. "
+              f"Container {inputs['container']} serves no bundle endpoint there, so phase 14's spire/refresh "
+              f"fails on both sides" + (f" ({said})" if said else ""))
+    return Result("spire-bundle", label, FAIL, detail, "GB-638",
+                  spire_bundle_fix(env_name, hosts_group, port), {"target": target})
+
+
+# ---------------------------------------------------------------------------
 # Host clocks, from the same probe (ADR 1232, docs/design/peer-fault-handling.md)
 #
 # A Zenoh router refuses a timestamp more than 500 ms ahead of its own clock.
@@ -783,13 +939,13 @@ def slot_anchor_file(repo, env):
 
 
 def slot_check_command(repo, env, registry):
-    """registry: {store, db, pg_ssh, pg_container, pg_db, pg_user} (empty = not given)."""
+    """registry: {store, db, pg_ssh, pg_container, pg_db, pg_schema, pg_user} (empty = not given)."""
     argv = ["python3", str(Path(repo) / "ops/scripts/sync-slot-anchors.py"), "--env", env, "--check"]
     store = registry.get("store") or "sqlite"
     if store == "postgres":
         argv += ["--registry-store", "postgres"]
         for flag, key in (("--pg-ssh", "pg_ssh"), ("--pg-container", "pg_container"),
-                          ("--pg-db", "pg_db"), ("--pg-user", "pg_user")):
+                          ("--pg-db", "pg_db"), ("--pg-schema", "pg_schema"), ("--pg-user", "pg_user")):
             if registry.get(key):
                 argv += [flag, registry[key]]
     else:
@@ -843,7 +999,39 @@ def _pubkey_of_key(key_bytes, runner):
     return text(out).strip() if rc == 0 else None
 
 
-def check_signing_ca(ca_cert, ca_key, ca_key_age, age_identity, runner=None):
+def _ca_key_source():
+    """Phase 8's rule for which CA key it signs with (ca_key_source.py), loaded
+    from this file's own directory when a check needs it. Not at import:
+    join-node's clock check loads this file by path from a checkout that may
+    carry it alone."""
+    path = Path(__file__).resolve().parent / "ca_key_source.py"
+    spec = importlib.util.spec_from_file_location("goat_preflight_ca_key_source", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+AGE_HEADERS = (b"age-encryption.org/", b"-----BEGIN AGE ENCRYPTED FILE-----")
+
+
+def age_encrypted(path):
+    """Whether the key file at `path` is encrypted with age: its name ends
+    `.age`, or it starts with an age header (binary or armored). Reads the
+    header only; nothing is decrypted."""
+    if str(path).endswith(".age"):
+        return True
+    try:
+        with open(path, "rb") as f:
+            head = f.read(64)
+    except OSError:
+        return False
+    return head.startswith(AGE_HEADERS)
+
+
+def check_signing_ca(ca_cert, ca_key, ca_key_age, age_identity, runner=None, from_age=""):
+    """`from_age` is FED_CA_KEY_FROM_AGE: the key is the one phase 8 would sign
+    with, by phase 8's own rule (ca_key_source.py), and only that one is
+    opened."""
     runner = runner or run
     label = "signing CA (phase 8)"
     if not ca_cert:
@@ -861,13 +1049,26 @@ def check_signing_ca(ca_cert, ca_key, ca_key_age, age_identity, runner=None):
         return Result("signing-ca", label, FAIL, f"{ca_cert} is not a CA certificate (basicConstraints CA:FALSE or absent)",
                       "GB-140", "Name the CA that issues our leaves, not a leaf.")
     cert_pub = _pubkey_of_cert(ca_cert, runner)
-    if ca_key:
+    ca_key_source = _ca_key_source()
+    kind, _ = ca_key_source.phase8_ca_key(ca_key, ca_key_age, from_age)
+    if kind == "age-not-opted-in":
+        return Result("signing-ca", label, BLOCKED,
+                      f"phase 8 does not open {ca_key_age} without the opt-in, and no other CA key is named", "GB-130",
+                      f"Opt in to the age-encrypted key: {ca_key_source.OPT_IN}; or name a key file\n"
+                      "with FED_CA_KEY / goat_federation_ca_key.")
+    if kind == "file":
         if not Path(ca_key).is_file():
             return Result("signing-ca", label, FAIL, f"{ca_key} does not exist", "GB-141",
                           "FED_CA_KEY names our CA's private key (PEM).")
+        if age_encrypted(ca_key):
+            return Result("signing-ca", label, FAIL,
+                          f"{ca_key} is encrypted with age, and FED_CA_KEY is read as a plain PEM key", "GB-141",
+                          "Name it as the age-encrypted key: secrets.federation.ca_key in goatbuilder.yaml,\n"
+                          "goat_federation_ca_key_age in the edge group's vars, or FED_CA_KEY_AGE (not FED_CA_KEY /\n"
+                          f"goat_federation_ca_key); and opt in: {ca_key_source.OPT_IN}.")
         key_pub = _pubkey_of_key(Path(ca_key).read_bytes(), runner)
         how = ca_key
-    elif ca_key_age:
+    elif kind == "age":
         if not Path(ca_key_age).is_file():
             return Result("signing-ca", label, FAIL, f"{ca_key_age} does not exist", "GB-141",
                           "The deployment keeps its CA key at <deploy.state_dir>/<site>-ca/ca.key.age; restore it\n"

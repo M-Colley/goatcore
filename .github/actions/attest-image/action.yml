@@ -1,0 +1,160 @@
+name: attest image
+description: >-
+  Signed SLSA provenance and one signed SPDX 2.3 SBOM per platform for a
+  multi-arch image index, all with the index digest as subject, pushed beside
+  the image and verified before the step ends (ADR 1318). The index must hold
+  exactly the linux/amd64 and linux/arm64 images. Steps of a composite action
+  run in the calling job, so the signing certificate names the workflow that
+  holds that job: `signer-workflow` must be that file. The job needs
+  contents read, packages write, id-token write and attestations write, the
+  repository checked out (for this action), and runs only for an index pushed
+  from main or a tag (ADR 1318 decision 4).
+
+inputs:
+  image:
+    description: The image name without tag or digest, e.g. ghcr.io/<owner>/<image>.
+    required: true
+  digest:
+    description: The index digest (sha256:...) the build pushed.
+    required: true
+  signer-workflow:
+    description: >-
+      The workflow file whose job runs this action, from the repository root
+      (e.g. .github/workflows/_image-build.yml). The verify step requires the
+      certificate to name it.
+    required: true
+  token:
+    description: Token for the GHCR login and `gh attestation verify`.
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+    - name: Log in to GHCR
+      uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+      with:
+        registry: ghcr.io
+        username: ${{ github.actor }}
+        password: ${{ inputs.token }}
+
+    - name: The index by digest, and an index of exactly the two platform images
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ inputs.digest }}
+      run: |
+        set -euo pipefail
+        docker buildx imagetools inspect "$IMAGE@$DIGEST" --format '{{json .Manifest}}' > "$RUNNER_TEMP/attest-index.json"
+        test "$(jq -r .digest "$RUNNER_TEMP/attest-index.json")" = "$DIGEST"
+        platforms=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(" ")' "$RUNNER_TEMP/attest-index.json")
+        if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
+          echo "::error::$IMAGE@$DIGEST holds '$platforms', not linux/amd64 and linux/arm64 alone"
+          exit 1
+        fi
+
+    - name: syft, checked against its release's checksum
+      shell: bash
+      env:
+        SYFT_VERSION: '1.57.2'
+        SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+      run: |
+        set -euo pipefail
+        tarball="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" \
+          "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/$tarball"
+        echo "${SYFT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+        tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" syft
+        "$RUNNER_TEMP/syft" version
+
+    - name: One SBOM per platform, read from the pushed index by digest
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ inputs.digest }}
+      run: |
+        set -euo pipefail
+        for arch in amd64 arm64; do
+          sbom="$RUNNER_TEMP/attest-sbom-$arch.spdx.json"
+          "$RUNNER_TEMP/syft" scan "registry:$IMAGE@$DIGEST" --platform "linux/$arch" -q -o "spdx-json@2.3=$sbom"
+          # syft names the index digest as the document root's version and the
+          # platform image's digest as its checksum: the SBOM says which entry it reads.
+          want=$(jq -r --arg a "$arch" '.manifests[] | select(.platform.architecture == $a) | .digest | ltrimstr("sha256:")' "$RUNNER_TEMP/attest-index.json")
+          got=$(jq -r '[.packages[] | select(.versionInfo == env.DIGEST) | .checksums[] | select(.algorithm == "SHA256") | .checksumValue] | join(" ")' "$sbom")
+          packages=$(jq '.packages | length' "$sbom")
+          echo "- linux/$arch: SPDX 2.3, $packages packages" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$got" != "$want" ]; then
+            echo "::error::the linux/$arch SBOM reads sha256:$got, not the index's linux/$arch image sha256:$want"
+            exit 1
+          fi
+          if [ "$packages" -le 1 ]; then
+            echo "::error::the linux/$arch SBOM lists no package"
+            exit 1
+          fi
+        done
+
+    - name: SLSA build provenance, the index digest as subject
+      uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.digest }}
+        push-to-registry: true
+
+    - name: Attest the linux/amd64 SBOM, the index digest as subject
+      uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.digest }}
+        sbom-path: ${{ runner.temp }}/attest-sbom-amd64.spdx.json
+        push-to-registry: true
+
+    - name: Attest the linux/arm64 SBOM, the index digest as subject
+      uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+      with:
+        subject-name: ${{ inputs.image }}
+        subject-digest: ${{ inputs.digest }}
+        sbom-path: ${{ runner.temp }}/attest-sbom-arm64.spdx.json
+        push-to-registry: true
+
+    - name: Verify the provenance and both SBOMs against the index
+      # The certificate names the workflow holding this job as the signer, the
+      # run's top-level workflow as its Build Config URI and the built commit as
+      # its source repository digest: the identity a pin's image_workflow,
+      # image_repository and source_commit hold the image to (ADR 1318
+      # decision 4). The digest may already carry attestations from an earlier
+      # run that built the same index (a re-run, or a reproducible build, ADR
+      # 1316); the checks below read the ones this run attempt signed, found by
+      # the certificate's Run Invocation URI.
+      shell: bash
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        IMAGE: ${{ inputs.image }}
+        DIGEST: ${{ inputs.digest }}
+        SIGNER: ${{ inputs.signer-workflow }}
+      run: |
+        set -euo pipefail
+        cd "$RUNNER_TEMP"
+        config="https://github.com/${GITHUB_WORKFLOW_REF}"
+        run="${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}/attempts/${GITHUB_RUN_ATTEMPT}"
+        verify() { # <out.json> [gh flags...]: writes this run's verified attestations to <out.json>
+          local out="$1"; shift
+          gh attestation verify "oci://$IMAGE@$DIGEST" --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/$SIGNER" \
+            --source-ref "$GITHUB_REF" --format json "$@" > "attest-all-$out"
+          jq --arg run "$run" '[.[] | select(.verificationResult.signature.certificate.runInvocationURI == $run)]' "attest-all-$out" > "attest-$out"
+          jq -e --arg c "$config" --arg r "https://github.com/$GITHUB_REPOSITORY" --arg s "$GITHUB_SHA" \
+            'length > 0 and all(.[]; .verificationResult.signature.certificate
+               | .buildConfigURI == $c and .sourceRepositoryURI == $r and .sourceRepositoryDigest == $s)' "attest-$out" >/dev/null \
+            || { echo "::error::$out: no attestation of $IMAGE@$DIGEST from run $run, or one that does not name $config, $GITHUB_REPOSITORY and $GITHUB_SHA"; exit 1; }
+        }
+        verify provenance.json
+        verify sboms.json --predicate-type https://spdx.dev/Document/v2.3
+        # This run's two SBOMs cover both platform images, one each.
+        want=$(jq -r '[.manifests[].digest | ltrimstr("sha256:")] | sort | join(" ")' attest-index.json)
+        got=$(jq -r --arg d "$DIGEST" '[.[].verificationResult.statement.predicate.packages[] | select(.versionInfo == $d) | .checksums[] | select(.algorithm == "SHA256") | .checksumValue] | sort | join(" ")' attest-sboms.json)
+        if [ "$got" != "$want" ]; then
+          echo "::error::the SBOM attestations of $IMAGE@$DIGEST from run $run cover '$got', not the platform images '$want'"
+          exit 1
+        fi
+        echo "- provenance and SBOMs (linux/amd64, linux/arm64) of \`$IMAGE@$DIGEST\` verified" >> "$GITHUB_STEP_SUMMARY"

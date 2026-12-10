@@ -17,6 +17,9 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import quote
 from urllib.request import Request, urlopen
 
+import offboard_accounts
+import offboard_console
+import offboard_departure
 import offboard_subject
 
 PLANES = (
@@ -24,12 +27,24 @@ PLANES = (
     "netbird-user", "fabric-slot", "sponsorship", "ory", "collab-kanidm",
     "public-door-kanidm", "onepassword", "github",
 )
-# The team credential store (ADR 1203) is a plane only where this host is
+# The team credential store (ADR 1212) is a plane only where this host is
 # pointed at one (BAO_ADDR) or the operator names the person's store login.
 STORE_PLANES = PLANES[:11] + ("openbao",) + PLANES[11:]
 CHECKED, NOT_RUN, CHECK_FAILED = "removed-and-checked", "not-run", "check-failed"
 UNBOUND = "removed-login-unbound"
+# An account managed as code (ADR 1272 section 3): the removal is proposed as a
+# change to that code and stays open until it is applied and read back.
+PENDING = "change-proposed"
 NOT_APPLICABLE = "not-applicable-no-keys"
+# Planes that are one fact for the whole team, recorded under every goatnet.
+TEAM, TEAM_PLANES = "team", ("onepassword", "openbao", "github")
+# External accounts a deployment declares (ADR 1272 section 3).
+ACCOUNT = "account"
+BY_HAND = "not automated: do by hand"
+COLUMNS = ("where", "what", "found", "result", "verified", "audit")
+# The departure-record row kept open when an audit entry did not reach the fabric.
+AUDIT_ROW = "audit-entries"
+HEADER = {key: key for key in COLUMNS}
 VERIFIED_STATUSES = (CHECKED, NOT_APPLICABLE)
 
 
@@ -245,6 +260,13 @@ def manifest_org_prefix(repo: Path, goatnet: str, handle: str) -> str:
     except (OSError, UnicodeError, offboard_subject.yaml.YAMLError,
             offboard_subject.Refusal) as exc:
         raise RuntimeError(f"{goatnet}: cannot read fabric identifier") from exc
+    if org is None:
+        # A manifest with no org block (one synced for a person who was never
+        # given an org tag) names no fabric org. Onboarding mints the org under
+        # the handle when no tag is given, so the handle is the identifier the
+        # fabric and setup-key reads look for. A block that is present and
+        # holds no valid tag is still refused: that manifest is wrong.
+        return handle
     if not offboard_subject.slug(prefix):
         raise RuntimeError(f"{goatnet}: manifest has no valid org.short_tag")
     return prefix
@@ -436,6 +458,9 @@ class Driver:
                        "source": args.github_source},
             "shared_credentials": [],
             "goatnets": {g: {plane: outcome() for plane in self.planes} for g in args.goatnets},
+            "accounts": {a["id"]: outcome() for a in offboard_accounts.automated(args.accounts)},
+            "by_hand": [{"id": a["id"], "what": a["what"]}
+                        for a in offboard_accounts.manual(args.accounts)],
         }
 
     def save(self) -> None:
@@ -461,8 +486,8 @@ class Driver:
             "onepassword": "op group user revoke plus group-member readback",
             "openbao": ("ops/secrets/openbao/revoke-person ends every token of the "
                         "person's store identity, then a dry run reads back zero"),
-            "github": ("GitHub org membership, outside-collaborator, and pending "
-                       "invitation DELETE plus list readback"),
+            "github": ("GitHub enterprise-team membership, org membership, outside-collaborator, "
+                       "and pending invitation DELETE plus list readback"),
         }
         service = {
             "collab-kanidm": "collab Kanidm idm_admin",
@@ -493,10 +518,14 @@ class Driver:
         if not result:
             argv += ["--error", value["detail"]]
         proc = run(argv)
+        value = dict(value)
+        # Two facts kept apart: was the removal read back, and did its audit
+        # entry reach the fabric. A run missing either does not succeed.
+        value["removal_verified"] = result
+        value["audit"] = "recorded" if proc.returncode == 0 else "not recorded"
         if proc.returncode:
             message = proc.stderr.strip() or proc.stdout.strip() or "audit command failed"
             self.fail(f"{goatnet} {plane} audit: {message}")
-            value = dict(value)
             value["status"] = CHECK_FAILED
             value["verified"] = False
             value["detail"] += f"; operator-action audit failed: {message}"
@@ -556,6 +585,7 @@ class Driver:
             self.fail(f"preflight: onepassword: {exc}")
         try:
             self.github_before = self.read_github_orgs()
+            self.github_teams_before = self.read_github_enterprise_teams()
         except RuntimeError as exc:
             self.fail(f"preflight: github: {exc}")
         if self.args.openbao:
@@ -563,7 +593,79 @@ class Driver:
                 self.bao_before = self.openbao_sessions()
             except RuntimeError as exc:
                 self.fail(f"preflight: openbao: {exc}")
+        self.account_who, self.account_before = {}, {}
+        for account in offboard_accounts.automated(self.args.accounts):
+            identifier = account["id"]
+            try:
+                reason = offboard_accounts.cannot_run(account, self.args.repo)
+                if reason:
+                    raise RuntimeError(reason)
+                who = offboard_accounts.identities(
+                    account, self.args.repo, self.subjects, self.email,
+                    self.args.github_login, self.args.account_handles)
+                self.account_who[identifier] = who
+                self.account_before[identifier] = (
+                    offboard_accounts.call(self.args.repo, account, "check", who)
+                    if who else {"held": False, "items": [], "detail": "declared: none held"})
+            except (RuntimeError, offboard_accounts.Refusal) as exc:
+                self.fail(f"preflight: account {identifier}: {exc}")
+                self.record_account(account, outcome(NOT_RUN, "unknown", "unknown", str(exc)),
+                                    audit=False)
+        # Last, and only when everything else can run: one operator-action
+        # entry per goatnet. A run that cannot write its audit entries would
+        # remove access it then cannot attribute, so it stops here instead.
+        if not self.errors:
+            for goatnet in self.args.goatnets:
+                proc = run(["goat", "--context", f"{goatnet}-op", "audit", "emit",
+                            "--actor", self.args.operator, "--surface", "offboard-driver",
+                            "--action", "offboard.preflight", "--target", self.email,
+                            "--env", goatnet, "--outcome", "ok",
+                            "--args-digest", f"subject={self.email} reason={self.args.reason}"])
+                if proc.returncode:
+                    message = proc.stderr.strip() or proc.stdout.strip() or "audit command failed"
+                    self.fail(f"preflight: {goatnet} audit: an operator-action entry cannot be "
+                              f"written, so nothing was removed: {message}")
         return not self.errors
+
+    def record_account(self, account: dict, value: dict, audit: bool = True) -> None:
+        """One external account's row: recorded once, audited on every goatnet."""
+        if audit:
+            for goatnet in self.args.goatnets:
+                value = self.audit_plane(goatnet, f"account.{account['id']}", value)
+        value.update({"how": f"plug-in {offboard_accounts.PLUGINS}/{account['type']} "
+                             "check, remove, check",
+                      "operator": self.args.operator,
+                      "service_identity": ("credential in "
+                                           + (", ".join(account["credential_env"]) or "the plug-in's own session")),
+                      "verified": value["status"] in VERIFIED_STATUSES})
+        self.receipt["accounts"][account["id"]] = value
+        self.save()
+
+    def account(self, account: dict) -> None:
+        """Remove what the person holds in one declared account and read it back."""
+        identifier, who = account["id"], self.account_who[account["id"]]
+        before = self.account_before[identifier]
+        found = "present" if before["held"] else "absent"
+        try:
+            if not who:
+                value = outcome(CHECKED, "absent", "absent", "declared: the person holds none")
+            else:
+                removal = (offboard_accounts.call(self.args.repo, account, "remove", who)
+                           if before["held"] else {})
+                if removal.get("pending"):
+                    value = outcome(PENDING, found, "pending", removal["pending"])
+                    self.record_account(account, value)
+                    return
+                after = offboard_accounts.call(self.args.repo, account, "check", who)
+                if after["held"]:
+                    raise RuntimeError("still held after removal: "
+                                       + (", ".join(after["items"]) or after["detail"]))
+                value = outcome(CHECKED, found, "absent",
+                                after["detail"] or "nothing held at read-back")
+        except RuntimeError as exc:
+            value = outcome(CHECK_FAILED, found, "unknown", str(exc))
+            self.fail(f"account {identifier}: {exc}")
+        self.record_account(account, value)
 
     def status_args(self, goatnet: str, email: str) -> list[str]:
         handle = next(handle for env, handle, _, _ in self.subjects if env == goatnet)
@@ -595,18 +697,7 @@ class Driver:
             after, checks = None, {}
             self.fail(str(exc))
 
-        before_values = {
-            "host-ssh-keys": self.structured_presence(before, "ssh_status"),
-            "operator-keys": summary_presence(before.get("operator-key") if before else None, ("none",)),
-            "netbird-devices": ("absent" if before and before.get("mesh_status", {}).get("peer_ids") == [] else
-                                "present" if before and isinstance(before.get("mesh_status", {}).get("peer_ids"), list) else "unknown"),
-            "netbird-setup-keys": self.structured_presence(before, "setup_key_status"),
-            "netbird-user": summary_presence(before.get("netbird-role") if before else None,
-                                               ("no dashboard user", "(blocked)")),
-            "fabric-slot": self.structured_presence(before, "fabric_status"),
-            "sponsorship": self.structured_presence(before, "sponsorship_status"),
-            "ory": ory_access(before.get("ory_status") if before else None),
-        }
+        before_values = self.goatnet_before(goatnet)
         command_ok = {
             "host-ssh-keys": platform.returncode == 0,
             "operator-keys": platform.returncode == 0,
@@ -710,6 +801,133 @@ class Driver:
             if status == CHECK_FAILED:
                 self.fail(f"{goatnet} {plane}: {detail}")
 
+    def goatnet_before(self, goatnet: str) -> dict[str, str]:
+        """What the pre-removal status read found on each per-goatnet plane."""
+        before = self.before_status[goatnet]
+        return {
+            "host-ssh-keys": self.structured_presence(before, "ssh_status"),
+            "operator-keys": summary_presence(before.get("operator-key") if before else None, ("none",)),
+            "netbird-devices": ("absent" if before and before.get("mesh_status", {}).get("peer_ids") == [] else
+                                "present" if before and isinstance(before.get("mesh_status", {}).get("peer_ids"), list) else "unknown"),
+            "netbird-setup-keys": self.structured_presence(before, "setup_key_status"),
+            "netbird-user": summary_presence(before.get("netbird-role") if before else None,
+                                               ("no dashboard user", "(blocked)")),
+            "fabric-slot": self.structured_presence(before, "fabric_status"),
+            "sponsorship": self.structured_presence(before, "sponsorship_status"),
+            "ory": ory_access(before.get("ory_status") if before else None),
+        }
+
+    def found_before(self) -> dict[tuple[str, str], str]:
+        """Every row of the run and what the preflight read found there, before
+        anything is removed. Team-wide planes are one row, not one per goatnet."""
+        found = {}
+        for goatnet in self.args.goatnets:
+            found.update({(goatnet, plane): value
+                          for plane, value in self.goatnet_before(goatnet).items()})
+            for plane in ("collab-kanidm", "public-door-kanidm"):
+                row = self.kanidm_before[(goatnet, plane)][1][1]
+                gone = row is None or (plane == "public-door-kanidm" and Kanidm.is_expired(row))
+                found[(goatnet, plane)] = "absent" if gone else "present"
+        found[(TEAM, "onepassword")] = (
+            "present" if self.onepassword_present(self.op_before) else "absent")
+        if self.args.openbao:
+            found[(TEAM, "openbao")] = "present" if self.bao_before else "absent"
+        found[(TEAM, "github")] = "present" if self.github_present() else "absent"
+        for identifier, before in self.account_before.items():
+            found[(ACCOUNT, identifier)] = "present" if before["held"] else "absent"
+        return found
+
+    def confirm(self) -> bool:
+        """Name the person and the counts, and take the handle typed back.
+        --yes answers for a run with no terminal; without either, nothing is
+        removed."""
+        found = self.found_before()
+        held = sum(value == "present" for value in found.values())
+        handle = self.subjects[0][1]
+        reason = self.args.reason + (f" ({self.args.reason_text})" if self.args.reason_text else "")
+        print("\n==> confirm")
+        print(f"    person:    {handle} <{self.email}>")
+        print(f"    reason:    {reason}; confirmed by {self.args.confirmed_by}")
+        if self.args.record_as and self.args.record_as != handle:
+            print(f"    record:    the departure of {self.args.record_as}; {handle} is listed "
+                  "as another handle of the same person")
+        print(f"    goatnets:  {' '.join(self.args.goatnets)}")
+        print(f"    access:    found in {held} of {len(found)} places; all {len(found)} are "
+              "removed or read back")
+        for row in self.receipt["by_hand"]:
+            print(f"    by hand:   {row['id']}: {BY_HAND}")
+        if self.args.yes:
+            print("    confirmed by --yes")
+            return True
+        if not sys.stdin.isatty():
+            self.fail("confirmation: no terminal to confirm on; pass --yes to remove "
+                      f"{handle}'s access without the question")
+            return False
+        try:
+            typed = input(f"    type the handle {handle} to remove this access: ").strip()
+        except EOFError:
+            typed = ""
+        if typed != handle:
+            self.fail("confirmation: the handle typed did not match; nothing was removed")
+            return False
+        return True
+
+    def table_rows(self) -> list[dict]:
+        """One row per plane per goatnet and one per team-wide plane: where,
+        what, found, result, verified, and why when it failed."""
+        rows, team_done = [], set()
+        sources = [(goatnet, plane, planes[plane])
+                   for goatnet, planes in self.receipt["goatnets"].items()
+                   for plane in self.planes]
+        sources += [(ACCOUNT, identifier, value)
+                    for identifier, value in self.receipt["accounts"].items()]
+        for goatnet, plane, value in sources:
+            where = TEAM if goatnet != ACCOUNT and plane in TEAM_PLANES else goatnet
+            if where == TEAM:
+                if plane in team_done:
+                    continue
+                team_done.add(plane)
+            status, before = value.get("status"), value.get("before")
+            audit = {"recorded": True, "not recorded": False}.get(value.get("audit"))
+            unaudited = audit is False and value.get("removal_verified") is True
+            if unaudited:
+                result = ("removed" if before == "present" else "none held") + ", audit not recorded"
+            elif value.get("after") == "retained-for-teammates":
+                result = "kept for teammates"
+            elif status == UNBOUND:
+                result = "removed, login unbound"
+            elif status == PENDING:
+                result = "change proposed"
+            elif status in VERIFIED_STATUSES:
+                result = "removed" if before == "present" else "none held"
+            elif status == NOT_RUN:
+                result = "NOT RUN"
+            else:
+                result = "FAILED"
+            row = {"where": where, "what": plane, "found": before, "result": result,
+                   "verified": value.get("verified") is True or unaudited, "audit": audit}
+            if not row["verified"] or unaudited:
+                row["why"] = self.scrub(str(value.get("detail", "")))
+            rows.append(row)
+        rows += [{"where": ACCOUNT, "what": row["id"], "found": "not read",
+                  "result": "do by hand", "verified": None, "audit": None, "why": BY_HAND}
+                 for row in self.receipt["by_hand"]]
+        return rows
+
+    def scrub(self, text: str) -> str:
+        """The record and the table name the person by handle, never by login."""
+        email = getattr(self, "email", "")
+        return re.sub(re.escape(email), "<login>", text, flags=re.I) if email else text
+
+    def print_table(self, rows: list[dict]) -> None:
+        print("\n==> result")
+        widths = [max(len(str(row[key])) for row in [*rows, HEADER]) for key in COLUMNS]
+        for row in [HEADER, *rows]:
+            cells = [str(row[key]) if key not in ("verified", "audit") or row is HEADER
+                     else {True: "yes", False: "NO", None: "-"}[row.get(key)] for key in COLUMNS]
+            line = "  ".join(cell.ljust(width) for cell, width in zip(cells, widths))
+            print("    " + (line + "  " + row.get("why", "")).rstrip())
+
     @staticmethod
     def structured_presence(value: dict, key: str) -> str:
         status = value.get(key)
@@ -793,10 +1011,16 @@ class Driver:
 
     def op_group(self, group: str, when: str) -> list:
         proc = run(["op", "group", "user", "list", group, "--format", "json"])
+        # The CLI prints `null`, not `[]`, for a group with no members. That is
+        # a successful read of an empty group; anything else that is not a
+        # list, or a non-zero exit, is a read that failed.
+        unread = object()
         try:
-            value = json.loads(proc.stdout) if proc.returncode == 0 else None
+            value = json.loads(proc.stdout) if proc.returncode == 0 else unread
         except json.JSONDecodeError:
-            value = None
+            value = unread
+        if value is None:
+            return []
         if not isinstance(value, list):
             raise RuntimeError(f"cannot read 1Password group {group} {when}")
         return value
@@ -902,17 +1126,71 @@ class Driver:
                       self.github_invitations(org))
                 for org in self.github_orgs()}
 
+    def github_enterprises(self) -> list[str]:
+        # The enterprises whose teams can grant organisation membership:
+        # GOAT_OFFBOARD_GITHUB_ENTERPRISES, else the checkout's declared
+        # goat_offboard_github_enterprises. None declared is allowed: such a
+        # membership then makes the organisation removal fail, and the error
+        # names this setting.
+        value = (os.getenv("GOAT_OFFBOARD_GITHUB_ENTERPRISES", "").strip()
+                 or declared_value(self.args.repo, "goat_offboard_github_enterprises") or "")
+        return list(dict.fromkeys(item.strip() for item in value.split(",") if item.strip()))
+
+    def github_team_members(self, enterprise: str, team: str) -> set[str]:
+        rows = self.github_rows(f"enterprises/{enterprise}/teams/{team}/memberships?per_page=100",
+                                f"enterprise {enterprise} team {team} members")
+        return {row["login"].casefold() for row in rows if isinstance(row.get("login"), str)}
+
+    def read_github_enterprise_teams(self) -> dict[str, dict[str, set[str]]]:
+        teams: dict[str, dict[str, set[str]]] = {}
+        for enterprise in self.github_enterprises():
+            try:
+                rows = self.github_rows(f"enterprises/{enterprise}/teams?per_page=100",
+                                        f"enterprise {enterprise} teams")
+            except RuntimeError as exc:
+                raise RuntimeError(
+                    f"{exc}: the signed-in GitHub account must be an owner of enterprise "
+                    f"{enterprise}, and its token must hold admin:enterprise "
+                    "(gh auth refresh -s admin:enterprise)") from exc
+            teams[enterprise] = {}
+            for row in rows:
+                slug = row.get("slug")
+                if not isinstance(slug, str) or not slug:
+                    raise RuntimeError(f"cannot read GitHub enterprise {enterprise} teams: malformed row")
+                teams[enterprise][slug] = self.github_team_members(enterprise, slug)
+        return teams
+
+    def github_enterprise_holdings(self, teams: dict[str, dict[str, set[str]]]) -> list[tuple[str, str]]:
+        login = self.args.github_login.casefold()
+        return [(enterprise, team) for enterprise, rows in teams.items()
+                for team, members in rows.items() if login in members]
+
     def github(self) -> dict:
         login = self.args.github_login.casefold()
         orgs = self.github_orgs()
-        before_any = False
+        held_teams = self.github_enterprise_holdings(self.github_teams_before)
+        before_any = bool(held_teams)
+        # Enterprise teams first: while one grants organisation membership,
+        # an organisation owner cannot remove it (GitHub answers 403).
+        for enterprise, team in held_teams:
+            endpoint = f"enterprises/{enterprise}/teams/{team}/memberships/{self.args.github_login}"
+            if run(["gh", "api", "-X", "DELETE", endpoint]).returncode:
+                raise RuntimeError(f"cannot remove {self.args.github_login} from enterprise "
+                                   f"{enterprise} team {team}")
+        if held_teams:
+            run(["sleep", "3"])
+        for enterprise, team in held_teams:
+            if login in self.github_team_members(enterprise, team):
+                raise RuntimeError(f"GitHub enterprise {enterprise} team {team} membership remains")
         for org in orgs:
             members, outsiders, invitations = self.github_before[org]
             matches = self.matching_github_invitations(invitations)
             before_any |= login in members or login in outsiders or bool(matches)
             if login in members:
                 if run(["gh", "api", "-X", "DELETE", f"orgs/{org}/memberships/{self.args.github_login}"]).returncode:
-                    raise RuntimeError(f"cannot remove GitHub membership from {org}")
+                    raise RuntimeError(
+                        f"cannot remove GitHub membership from {org}; if an enterprise team "
+                        "grants it, declare goat_offboard_github_enterprises and run again")
                 run(["sleep", "3"])
             outsiders = self.github_list(org, "outside_collaborators")
             if login in outsiders:
@@ -935,7 +1213,8 @@ class Driver:
                                       for location, _ in remaining)
                 raise RuntimeError(f"GitHub invitation remains in {locations}")
         status = UNBOUND if self.args.github_source == "operator-unverified" else CHECKED
-        detail = "absent from organisations, direct repository grants, and pending invitations"
+        detail = ("absent from organisations, direct repository grants, and pending invitations"
+                  + (", and from enterprise teams" if self.github_enterprises() else ""))
         if status == UNBOUND:
             detail += ("; GitHub login is not bound to the person's manifest; add "
                        "identity.github to the manifest and run again")
@@ -943,9 +1222,10 @@ class Driver:
 
     def github_present(self) -> bool:
         login = self.args.github_login.casefold()
-        return any(login in members or login in outsiders
-                   or bool(self.matching_github_invitations(invitations))
-                   for members, outsiders, invitations in self.github_before.values())
+        return bool(self.github_enterprise_holdings(self.github_teams_before)) or any(
+            login in members or login in outsiders
+            or bool(self.matching_github_invitations(invitations))
+            for members, outsiders, invitations in self.github_before.values())
 
     def execute(self, subjects: list[tuple[str, str, str, str | None]]) -> int:
         self.subjects = subjects
@@ -970,6 +1250,20 @@ class Driver:
             self.teammates, self.org_prefixes)
         if not self.preflight():
             return 1
+        if not self.confirm():
+            return 1
+        try:
+            self.departure = offboard_departure.begin(
+                self.args.departure_dir, self.args.record_as or subjects[0][1], self.args.reason,
+                self.args.reason_text, self.args.effective, self.args.confirmed_by,
+                self.args.operator, self.args.goatnets,
+                [(row["id"], row["what"]) for row in self.receipt["by_hand"]],
+                [account["id"] for account in self.args.accounts],
+                also=subjects[0][1])
+        except offboard_departure.Refusal as exc:
+            self.fail(f"departure record: {exc}")
+            return 1
+        print(f"    departure record: {self.departure[0]}")
         for goatnet, handle, email, _ in subjects:
             print(f"\n==> goatnet {goatnet}\n    resolved handle: {handle}; login email: {email}")
             self.goatnet(goatnet, handle, email)
@@ -992,21 +1286,24 @@ class Driver:
                 self.fail(f"{plane}: {exc}")
             for goatnet in self.args.goatnets:
                 self.record(goatnet, plane, self.audit_plane(goatnet, plane, dict(value)))
+        for account in offboard_accounts.automated(self.args.accounts):
+            self.account(account)
         verified = all(
             value.get("verified") is True
-            for rows in self.receipt["goatnets"].values()
+            for rows in [*self.receipt["goatnets"].values(), self.receipt["accounts"]]
             for value in rows.values()
         )
         return 0 if not self.errors and verified else 1
 
     def finish(self, code: int) -> int:
         self.receipt["finished_at"] = utcnow()
-        statuses = [value.get("status") for rows in self.receipt["goatnets"].values()
+        statuses = [value.get("status")
+                    for rows in [*self.receipt["goatnets"].values(), self.receipt["accounts"]]
                     for value in rows.values()]
         if code == 0 and all(status in VERIFIED_STATUSES for status in statuses):
             self.receipt["outcome"] = "success"
-        elif UNBOUND in statuses and not any(status in (CHECK_FAILED, NOT_RUN)
-                                             for status in statuses):
+        elif (UNBOUND in statuses or PENDING in statuses) and not any(
+                status in (CHECK_FAILED, NOT_RUN) for status in statuses):
             self.receipt["outcome"] = "incomplete"
         else:
             self.receipt["outcome"] = "failed"
@@ -1017,7 +1314,47 @@ class Driver:
                 if "how" not in value:
                     self.record(goatnet, plane, value)
         self.save()
+        rows = self.table_rows()
+        departure = getattr(self, "departure", None)
+        for identifier, value in self.receipt["accounts"].items():
+            if departure and value.get("status") == PENDING:
+                row_id = f"{identifier}-apply"
+                by_hand = departure[1].setdefault("by_hand", [])
+                if not any(item.get("id") == row_id for item in by_hand):
+                    by_hand.append({"id": row_id, "state": "open",
+                                    "what": f"{identifier}: {value.get('detail', '')}; close it "
+                                            "once a run reads the person as gone"})
+        unaudited = sum(1 for row in rows if row.get("audit") is False)
+        if departure and unaudited:
+            by_hand = departure[1].setdefault("by_hand", [])
+            if not any(item.get("id") == AUDIT_ROW for item in by_hand):
+                by_hand.append({
+                    "id": AUDIT_ROW, "state": "open",
+                    "what": (f"{unaudited} operator-action audit entries did not reach the fabric; "
+                             "they are in the local fallback log of the computer that ran the "
+                             "driver. Re-emit them with goat audit emit, then close this row")})
+        if departure:
+            try:
+                value = offboard_departure.finish(
+                    departure[0], departure[1], self.args.operator,
+                    self.receipt["outcome"], rows)
+                self.receipt["departure_record"] = str(departure[0])
+                self.save()
+            except offboard_departure.Refusal as exc:
+                self.fail(f"departure record: {exc}")
+                self.receipt.update({"outcome": "failed", "errors": self.errors})
+                self.save()
+                code, departure = 1, None
+        self.print_table(rows)
         print_shared_credentials(self.receipt["shared_credentials"])
+        if departure:
+            waiting = [row for row in value.get("by_hand") or [] if row.get("state") != "done"]
+            print(f"\n==> departure record ({value['state']}): {departure[0]}")
+            for row in waiting:
+                print(f"    by hand, open: {row['id']}: {row['what']}")
+            if waiting:
+                print("    close each with: python3 ops/scripts/offboard_departure.py close "
+                      f"{value['handle']} <row> --by <handle>")
         print("\n==> verdict")
         if self.receipt["outcome"] == "success":
             print("    every plane ran and read back empty")
@@ -1047,6 +1384,74 @@ def declared_goatnets(repo):
     return [row["id"] for row in rows]
 
 
+def handle_of(value: str) -> str:
+    """A console records who asked as a login; the record names them by handle."""
+    candidate = (value or "").split("@", 1)[0].strip().lower()
+    return candidate if offboard_departure.HANDLE.fullmatch(candidate) else ""
+
+
+def read_console_departures(args) -> None:
+    """The finish step (ADR 1272 section 6) reads the departure each goatnet's
+    console recorded at the click: the reason, its text, the day and who asked.
+    A value given on the command line wins. With no departure on any console
+    and no --reason, the finish is refused: it completes a departure, it does
+    not start one."""
+    args.console_departures, problems = {}, []
+    for goatnet in args.goatnets:
+        try:
+            rows = offboard_console.departures(goatnet, args.subject)
+        except offboard_console.ConsoleError as exc:
+            problems.append(str(exc))
+            continue
+        if rows:
+            args.console_departures[goatnet] = rows[0]
+    for problem in problems:
+        print(f"    console: {problem}", file=sys.stderr)
+    first = next(iter(args.console_departures.values()), None)
+    if first is None:
+        if not args.reason:
+            raise offboard_departure.Refusal(
+                f"--finish: no departure for {args.subject} on the console of "
+                f"{', '.join(args.goatnets)}" + (f" ({'; '.join(problems)})" if problems else "")
+                + "; offboard the person from the id console first, or pass --reason "
+                "and --confirmed-by")
+        return
+    args.reason = args.reason or first.get("reason_class") or ""
+    if not args.reason_text and args.reason == first.get("reason_class"):
+        args.reason_text = first.get("reason_text") or ""
+    if args.effective is None and first.get("effective"):
+        args.effective = first["effective"]
+    if not args.confirmed_by:
+        args.confirmed_by = handle_of(first.get("requested_by", ""))
+    print(f"    departure from the console of {', '.join(args.console_departures)}: "
+          f"reason {args.reason or 'not recorded'}, effective {args.effective or 'not recorded'}, "
+          f"asked by {first.get('requested_by') or 'not recorded'}")
+
+
+def report_finish(args, driver) -> None:
+    """Write the finish step's outcome onto each console that holds the
+    departure. A report that cannot be written is printed, never silent."""
+    rows = driver.table_rows()
+    checked = [row for row in rows if row.get("verified") is not None]
+    verified = sum(1 for row in checked if row.get("verified") is True)
+    summary = f"{verified} of {len(checked)} places read back"
+    open_rows = [row["what"] for row in rows if row.get("verified") is None]
+    if open_rows:
+        summary += "; by hand: " + ", ".join(open_rows)
+    if driver.errors:
+        summary += "; " + driver.scrub(driver.errors[0])
+    outcome = driver.receipt.get("outcome", "failed")
+    if outcome not in ("success", "failed", "incomplete"):
+        outcome = "failed"
+    print("\n==> console")
+    for goatnet, row in getattr(args, "console_departures", {}).items():
+        try:
+            offboard_console.report(goatnet, str(row.get("id", "")), outcome, summary)
+            print(f"    {goatnet}: finish step recorded ({outcome})")
+        except offboard_console.ConsoleError as exc:
+            print(f"    {goatnet}: COULD NOT RECORD the finish step: {exc}", file=sys.stderr)
+
+
 def main() -> int:
     repo_proc = run(["git", "rev-parse", "--show-toplevel"])
     if repo_proc.returncode:
@@ -1060,7 +1465,8 @@ def main() -> int:
         formatter_class=argparse.RawDescriptionHelpFormatter,
         epilog="""examples:
   ops/scripts/offboard.sh <email-or-handle> --goatnet <name>
-  ops/scripts/offboard.sh <email-or-handle> --all-goatnets --apply
+  ops/scripts/offboard.sh <email-or-handle> --all-goatnets --apply \\
+    --reason left-service --confirmed-by <handle>
   ops/scripts/offboard.sh <email-or-handle> --goatnet <name> --apply \\
     --github-user <login> --github-user-unverified
 
@@ -1078,11 +1484,26 @@ apply credentials and environment:
   COLLAB_KANIDM_IDM_ADMIN_PW; PUBLIC_DOOR_KANIDM_URL;
   GOAT_IDM_ADMIN_PW (or the variable the checkout names as
   public_door_idm_admin_pw_env); GOAT_OFFBOARD_GITHUB_ORGS (or the
-  checkout's goat_offboard_github_orgs);
+  checkout's goat_offboard_github_orgs); GOAT_OFFBOARD_GITHUB_ENTERPRISES
+  (or goat_offboard_github_enterprises; gh signed in as an enterprise
+  owner with admin:enterprise);
   BAO_ADDR plus a store token and --openbao-user for the openbao plane;
   GOAT_OPERATOR_HANDLE; GOAT_PROFILE_DIR.
 
 The driver sends no notice to the person.
+
+the departure record (ADR 1272):
+  --apply needs --reason and --confirmed-by. Before the first removal the
+  driver names the person and the counts and takes the handle typed back
+  (--yes answers for a run with no terminal), then writes the record under
+  ops/departures/: handle, reason, who confirmed, and one result row per
+  plane at the finish. It holds no login email and no credential.
+
+external accounts (ADR 1272):
+  ops/offboard/accounts.yaml declares the accounts outside the goatnets.
+  Each is a plug-in (ops/offboard/plugins/<type>: check, remove) or type
+  manual. A declared plug-in that cannot run fails the run. A manual account
+  is listed as "not automated: do by hand" and stays open in the record.
 
 what it does NOT do (ADR 1187 section 7):
   It does not delete the Ory identity; --purge remains a separate decision
@@ -1096,6 +1517,36 @@ what it does NOT do (ADR 1187 section 7):
                         help="select every goatnet ops/goatnets/cross-env.yaml declares")
     parser.add_argument("--apply", action="store_true",
                         help="perform removals; without this flag, only print the plan")
+    parser.add_argument("--reason", default="", choices=("", *offboard_departure.REASONS),
+                        help=("why the person left, required with --apply: new-position "
+                              "(moved to another military or government position), "
+                              "left-service, or other (with --reason-text)"))
+    parser.add_argument("--reason-text", default="",
+                        help="one line saying why; required with --reason other")
+    parser.add_argument("--confirmed-by", default="",
+                        help=("handle of the person who confirmed the departure; "
+                              "required with --apply"))
+    parser.add_argument("--effective", default=None,
+                        help="the day the departure took effect, YYYY-MM-DD (default: today)")
+    parser.add_argument("--record-as", default=None, metavar="HANDLE",
+                        help=("write this run into the open departure record of HANDLE, the "
+                              "same person's other handle; this run's handle is listed under "
+                              "other_handles (one record per person)"))
+    parser.add_argument("--finish", action="store_true",
+                        help=("complete a departure the id console started (ADR 1272 section 6): "
+                              "takes the reason and day from the console, runs every plane with "
+                              "--apply, and records the outcome on the console. Without --goatnet, "
+                              "every declared goatnet that holds a manifest for the handle"))
+    parser.add_argument("--yes", action="store_true",
+                        help="remove without the typed confirmation")
+    parser.add_argument("--departure-dir", type=Path, default=None,
+                        help=("where departure records are kept (default: "
+                              f"{offboard_departure.DIRECTORY} in this checkout)"))
+    parser.add_argument("--account-handle", action="append", default=[],
+                        metavar="ID=HANDLE",
+                        help=("the person's handle in a declared external account that "
+                              "matches by declared handle; ID=- states they hold none; "
+                              "repeatable"))
     parser.add_argument("--github-user", default="",
                         help=("cross-check the manifest's GitHub login, or supply it when "
                               "used with --github-user-unverified"))
@@ -1104,7 +1555,7 @@ what it does NOT do (ADR 1187 section 7):
                               "no selected manifest names identity.github"))
     parser.add_argument("--openbao-user", default="",
                         help=("the person's sign-in name in the team credential store "
-                              "(ADR 1203); required when BAO_ADDR is set"))
+                              "(ADR 1212); required when BAO_ADDR is set"))
     parser.add_argument("--operator", default=os.getenv("GOAT_OPERATOR_HANDLE", ""),
                         help="kebab-case operator handle for per-plane audit attribution")
     parser.add_argument("--pubkey-file", action="append", default=[],
@@ -1114,6 +1565,11 @@ what it does NOT do (ADR 1187 section 7):
                               "$GOAT_PROFILE_DIR/offboard/<subject>-<stamp>.json, or "
                               "~/.goat/offboard/<subject>-<stamp>.json)"))
     args = parser.parse_args()
+    if args.finish:
+        args.apply = True
+        if not args.goatnets and not args.all_goatnets:
+            args.goatnets = [goatnet for goatnet in declared_goatnets(repo)
+                             if (repo / "ops/operators" / goatnet / f"{args.subject}.yml").is_file()]
     if args.all_goatnets:
         args.goatnets = declared_goatnets(repo)
     args.goatnets = list(dict.fromkeys(args.goatnets))
@@ -1130,6 +1586,28 @@ what it does NOT do (ADR 1187 section 7):
     args.github_login = args.github_user
     args.openbao = bool(os.getenv("BAO_ADDR") or args.openbao_user)
     args.github_source = "unresolved"
+    args.departure_dir = args.departure_dir or repo / offboard_departure.DIRECTORY
+    try:
+        if args.finish:
+            read_console_departures(args)
+        if args.apply or args.reason:
+            offboard_departure.check_reason(args.reason, args.reason_text)
+        if args.apply:
+            offboard_departure.check_confirmer(
+                args.confirmed_by, declared_value(repo, "goat_offboard_confirmers"))
+        if args.effective is not None:
+            offboard_departure.check_effective(args.effective)
+        if args.record_as is not None:
+            offboard_departure.check_record_as(args.departure_dir, args.record_as)
+        args.accounts = offboard_accounts.load(repo)
+        args.account_handles = offboard_accounts.parse_supplied(args.account_handle)
+        unknown = sorted(set(args.account_handles) - {a["id"] for a in args.accounts})
+        if unknown:
+            raise offboard_accounts.Refusal(
+                "--account-handle names no declared account: " + ", ".join(unknown))
+    except (offboard_departure.Refusal, offboard_accounts.Refusal) as exc:
+        print(f"offboard: REFUSE — {exc}", file=sys.stderr)
+        return 1
     try:
         subjects = offboard_subject.resolve(repo / "ops/operators", args.subject, args.goatnets)
     except offboard_subject.Refusal as exc:
@@ -1178,8 +1656,26 @@ what it does NOT do (ADR 1187 section 7):
         print("    team-wide planes:")
         for number, plane in enumerate((STORE_PLANES if args.openbao else PLANES)[10:], 11):
             print(f"      {number:2}. {plane}")
+        print("    external accounts"
+              + (":" if args.accounts else
+                 f": none declared ({offboard_accounts.DECLARATION} is absent or empty)"))
+        for account in args.accounts:
+            if account["type"] == "manual":
+                print(f"      {account['id']}: {BY_HAND}: {account['what']}")
+                continue
+            reason = offboard_accounts.cannot_run(account, repo)
+            print(f"      {account['id']}: plug-in {account['type']}, matched by "
+                  f"{account['match']}" + (f" (CANNOT RUN: {reason})" if reason else ""))
         print_shared_credentials(shared_credentials(teammates, org_prefixes))
-        print("    re-run with --apply; every plane must run and verify")
+        print(f"\n==> departure record: written under {args.departure_dir} before the "
+              "first removal")
+        if args.reason:
+            print(f"    reason: {args.reason}; the person may return by: "
+                  f"{offboard_departure.RETURN_RULE[args.reason]}")
+            for identifier, what in offboard_departure.FOLLOW_ON[args.reason]:
+                print(f"    by hand, kept open in the record: {identifier}: {what}")
+        print("    re-run with --apply --reason <class> --confirmed-by <handle>; every "
+              "plane must run and verify")
         return 0
     driver = Driver(args)
     code = 1
@@ -1187,7 +1683,10 @@ what it does NOT do (ADR 1187 section 7):
         code = driver.execute(subjects)
     except Exception as exc:
         driver.fail(f"unexpected driver failure: {exc}")
-    return driver.finish(code)
+    result = driver.finish(code)
+    if args.finish:
+        report_finish(args, driver)
+    return result
 
 
 if __name__ == "__main__":

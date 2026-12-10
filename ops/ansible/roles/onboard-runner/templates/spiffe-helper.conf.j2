@@ -5,7 +5,7 @@
 # mint-capable onboarding-contract leg to goat-id-console (mTLS), verifying the
 # console's SVID SPIFFE ID (docs/design/runner-console-mtls.md).
 #
-# The runner authenticates AS spiffe://{{ spire_trust_domain | default('zagros.zagros.example') }}/onboard-runner
+# The runner authenticates AS spiffe://{{ spire_trust_domain | default((site_id | default('<site>')) ~ '.' ~ (site_dns_zone | default('<zone>'))) }}/onboard-runner
 # (set by the SPIRE registration entry whose selector matches this sidecar's
 # compose label). It writes the client cert+key + the SPIRE trust bundle; the
 # bundle verifies the console's server SVID.

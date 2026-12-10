@@ -1,0 +1,65 @@
+---
+# Staged revocation kinds for one Ory database (loop var ory_spock_db), as
+# spock-mesh-peering does for its databases. A kind added after the guard's
+# first release (kratos.identity.group) is recorded at this site only while
+# every peer's guard accepts it: a peer with an older guard refuses the row
+# and Spock discards it for good. Re-checked on every run. The role fails when
+# a peer records a kind this guard does not accept, and when a peer cannot be
+# read. A peer whose guard has no goat_revocation_kinds_report() (older, or
+# its staged kinds removed) accepts no staged kind. A site with no peer makes
+# every staged kind live.
+
+- name: "ory-narrow-repset[{{ ory_spock_db }}] | find each peer site's primary host"
+  ansible.builtin.set_fact:
+    ory_spock_kinds_peer_hosts: >-
+      {%- set hosts = [] -%}
+      {%- for peer_site in ory_spock_peer_sites | default([]) -%}
+        {%- set candidates = groups['mgmt_hosts'] | map('extract', hostvars)
+              | selectattr('site_id', 'defined') | selectattr('site_id', 'eq', peer_site)
+              | selectattr('participates_in_spock', 'defined') | selectattr('participates_in_spock', 'eq', true)
+              | list -%}
+        {%- set primary = candidates | selectattr('router_role', 'defined') | selectattr('router_role', 'in', ['A'])
+              | map(attribute='inventory_hostname') | list -%}
+        {%- set _ = hosts.append((primary + (candidates | map(attribute='inventory_hostname') | list))[0]) -%}
+      {%- endfor -%}
+      {{ hosts }}
+
+- name: "ory-narrow-repset[{{ ory_spock_db }}] | read the revocation kinds each peer's guard accepts and records"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres,
+           "{{ hostvars[item].ory_spock_postgres_container | default(ory_spock_postgres_container) }}",
+           psql, -X, -U, postgres, -d, "{{ ory_spock_db }}", -v, ON_ERROR_STOP=1, -tAXq,
+           -c, "SELECT goat_revocation_kinds_report();"]
+  register: ory_spock_peer_revocation_kinds
+  changed_when: false
+  failed_when: >-
+    ory_spock_peer_revocation_kinds.rc != 0 and
+    'goat_revocation_kinds_report() does not exist' not in ory_spock_peer_revocation_kinds.stderr
+  delegate_to: "{{ item }}"
+  loop: "{{ ory_spock_kinds_peer_hosts }}"
+  loop_control:
+    label: "[{{ ory_spock_db }}] {{ item }}"
+
+- name: "ory-narrow-repset[{{ ory_spock_db }}] | check each peer's report holds only kind names"
+  ansible.builtin.assert:
+    that: item.rc != 0 or (item.stdout | trim) is match('^[][{}":, A-Za-z0-9_.-]+$')
+    fail_msg: "{{ item.item }}: goat_revocation_kinds_report() returned an unexpected value"
+    quiet: true
+  loop: "{{ ory_spock_peer_revocation_kinds.results | default([]) }}"
+  loop_control:
+    label: "[{{ ory_spock_db }}] {{ item.item }}"
+
+- name: "ory-narrow-repset[{{ ory_spock_db }}] | reconcile the staged revocation kinds live at this site"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, postgres, "{{ ory_spock_postgres_container }}",
+           psql, -X, -U, postgres, -d, "{{ ory_spock_db }}", -v, ON_ERROR_STOP=1, -tAXq]
+    stdin: >-
+      SELECT array_to_string(ARRAY(SELECT kind FROM goat_revocation_kinds_live ORDER BY kind), ',');
+      SELECT array_to_string(goat_revocation_kinds_reconcile('[{% for r in ory_spock_peer_revocation_kinds.results | default([]) %}{{
+      (((r.stdout | trim | from_json) if r.rc == 0 else {'accepts': [], 'live': []}) | combine({'site': r.item}) | to_json)
+      | replace("'", "''")
+      }}{{ '' if loop.last else ',' }}{% endfor %}]'::jsonb), ',');
+  register: ory_spock_live_revocation_kinds
+  changed_when: (ory_spock_live_revocation_kinds.stdout_lines + ['', ''])[0] != (ory_spock_live_revocation_kinds.stdout_lines + ['', ''])[1]

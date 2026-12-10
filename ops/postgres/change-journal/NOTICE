@@ -1,0 +1,21 @@
+change-journal (part of goat)
+Copyright 2025-2026 U.S. Federal Government (in countries where recognized)
+
+Portions of this work written by U.S. Federal government employees within the
+scope of their federal employment are not subject to copyright protection in the
+United States (17 U.S.C. 105) and are in the public domain there. In countries
+where copyright protection is available, those portions are released under the
+Apache License, Version 2.0. Merged contributions from private contributors are
+released under the same License. See INTENT.md.
+
+This product is licensed
+under the Apache License, Version 2.0 (see LICENSE at the root of this
+repository).
+
+This product includes third-party software components — including some
+under copyleft licenses (GPL, AGPL) — that run as separate processes
+("aggregation") next to goat services and are not linked into goat
+binaries. The boundary is at the process layer (docs/adr/0110, docs/adr/0111).
+
+For attribution and source-availability links to those third-party
+components, see THIRD_PARTY_LICENSES.md at the root of this repository.

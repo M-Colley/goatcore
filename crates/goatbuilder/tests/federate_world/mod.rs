@@ -4,6 +4,7 @@
 //! was asked to run. Nothing here touches a host. Shared by the federate
 //! integration tests.
 
+// Each test binary that includes this file uses a different part of it.
 #![allow(dead_code)]
 
 #[path = "../../src/test_support.rs"]
@@ -65,6 +66,12 @@ pub fn public_b64(party: &str) -> String {
 /// A conformance-vector package, with its CA fingerprint replaced, signed
 /// again with the committed test seed (worthless keys, public on purpose).
 pub fn resigned(party: &str, fp: &str) -> Vec<u8> {
+    resigned_with_transport(party, fp, None)
+}
+
+/// As `resigned`, with `transport_offer.public_key` replaced when given: the
+/// party's package after it rotated its WireGuard key.
+pub fn resigned_with_transport(party: &str, fp: &str, transport_key: Option<&str>) -> Vec<u8> {
     use base64::Engine;
     use goat_federation::json::{canonical, parse_document, JVal};
     let bytes =
@@ -78,6 +85,15 @@ pub fn resigned(party: &str, fp: &str) -> Vec<u8> {
             for (ik, iv) in id.iter_mut() {
                 if ik == "ca_fingerprint" {
                     *iv = JVal::Str(fp.into());
+                }
+            }
+        }
+    }
+    for (k, v) in top.iter_mut() {
+        if let (Some(key), true, JVal::Obj(t)) = (transport_key, k == "transport_offer", v) {
+            for (tk, tv) in t.iter_mut() {
+                if tk == "public_key" {
+                    *tv = JVal::Str(key.into());
                 }
             }
         }
@@ -171,9 +187,12 @@ pub fn world() -> World {
     // The stub's key header is assembled here, so no tracked file carries a
     // private-key header line (the repository's credential scan refuses one).
     let key_begin = ["-----BEGIN ", "PRIVATE KEY-----"].concat();
+    // The CA key check announce runs (--check-signing-key) fails while this
+    // file exists, as the real script does when no key is reachable.
+    let nokey = r.join("no-ca-key").display().to_string();
     exe(
         &repo.join("ops/federation/standup/mint-peering-leaves.sh"),
-        &format!("#!/bin/sh\necho mint >> '{l}'\nmkdir -p \"$2\"; printf -- '-----BEGIN CERTIFICATE-----\\nQUFB\\n-----END CERTIFICATE-----\\n' > \"$2/core.pem\"; printf -- '{key_begin}\\nQkJC\\n-----END PRIVATE KEY-----\\n' > \"$2/core-key.pem\"\n"),
+        &format!("#!/bin/sh\nif [ \"$1\" = --check-signing-key ]; then echo \"check-signing-key $2\" >> '{l}'; if [ -e '{nokey}' ]; then echo 'no CA key: set FED_CA_KEY, or the opt-in age key' >&2; exit 1; fi; exit 0; fi\necho mint >> '{l}'\nmkdir -p \"$2\"; printf -- '-----BEGIN CERTIFICATE-----\\nQUFB\\n-----END CERTIFICATE-----\\n' > \"$2/core.pem\"; printf -- '{key_begin}\\nQkJC\\n-----END PRIVATE KEY-----\\n' > \"$2/core-key.pem\"\n"),
     );
     exe(
         &repo.join("ops/federation/standup/acceptance.sh"),
@@ -186,7 +205,7 @@ pub fn world() -> World {
     exe(
         &repo.join("ops/scripts/ansible-preflight.sh"),
         &format!(
-            "#!/bin/sh\nfor a; do last=$a; done\necho \"play $last\" >> '{l}'\nif [ \"$last\" = peering-zenoh-edge.yml ]; then\n  [ -e '{}' ] && exit 2\n  [ -e '{}' ] && sleep 60\nfi\nexit 0\n",
+            "#!/bin/sh\nfor a; do last=$a; done\necho \"play $last\" >> '{l}'\necho \"$*\" >> '{l}.plays'\nif [ \"$last\" = peering-zenoh-edge.yml ]; then\n  [ -e '{}' ] && exit 2\n  [ -e '{}' ] && sleep 60\nfi\nexit 0\n",
             fail_12.display(),
             hang_12.display()
         ),

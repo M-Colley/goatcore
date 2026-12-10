@@ -41,6 +41,7 @@ import os
 import re
 import subprocess
 import sys
+import textwrap
 from collections import defaultdict
 
 REPO = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -66,7 +67,15 @@ NOT_OURS = {
 
 # Directories with no bearing on standing an environment up.
 SKIP_DIRS = {".git", "node_modules", "vendor", "target", "dist", "build",
-             ".claude", "testdata", "fixtures", "fixture-e2e", "tests", "archived"}
+             ".claude", "testdata", "fixtures", "fixture-e2e", "tests", "archived",
+             # A frozen copy of another tree (a byte-for-byte record kept beside
+             # the tree it was taken from) reads nothing here: counting it lists
+             # every variable twice, and only where the copy has been unpacked.
+             "frozen",
+             # An example site (group_vars/_examples, ops/scripts/example-site.py)
+             # is no inventory group: no play reads it, so its variables are no
+             # deployment's and this file would list a synthetic goatnet's.
+             "_examples"}
 
 PATTERNS = [
     # (compiled regex, capture group index, source label)
@@ -185,10 +194,30 @@ def split_families(names):
     return families, singles, sorted(env_prefixes)
 
 
+# Variables a person supplies, with where the value comes from: a new goatnet's
+# operator reads this file to learn what to set, and these have no other source.
+SOURCES = {
+    "OWNER_EMAIL": "the goatnet's first administrator's email address, the person who "
+                   "signs in at standup phase 11; a grown goatnet may declare it as "
+                   "deploy.owner in ops/goatbuilder/goatbuilder.yaml instead",
+    "PLATFORM_ADMIN_SSH_PUBKEYS": "the platform administrators' SSH public keys, one per "
+                                  "line: the people who SSH into the hosts. goatbuilder "
+                                  "secrets init writes yours from ~/.ssh/*.pub",
+}
+
+# Variables a standup phase reads in a form the scan does not see: phase 5's command
+# line expands a bare "$OWNER_EMAIL" (crates/goatbuilder/src/standup.rs,
+# ops/scripts/goat-standup.sh), and phase 1 refuses the run without it.
+ALSO_READ = {
+    "OWNER_EMAIL": {"crates/goatbuilder/src/standup.rs", "ops/scripts/goat-standup.sh"},
+}
+
+
 def render(found):
+    for n, files in ALSO_READ.items():
+        found.setdefault(n, {"sources": set(), "files": set()})["files"].update(files)
     names = sorted(found)
     families, singles, env_prefixes = split_families(names)
-    secret_count = sum(1 for n in names if SECRETISH.search(n))
 
     L = []
     a = L.append
@@ -202,8 +231,9 @@ def render(found):
     a("# ${VAR:?} / ${VAR:-} forms. A variable appears here because something")
     a("# consumes it, which is the only claim this file is entitled to make.")
     a("#")
-    a(f"# {len(names)} variables, {secret_count} of them secret-bearing by name.")
-    a("#")
+    # No counts in this file. A total in the header changes with every added
+    # variable, so every pull request that adds one conflicts with every other
+    # on that line. `--check` prints the variable count instead.
     a("# THIS FILE HOLDS NO VALUES AND NEVER WILL. Credentials live in the store.")
     a("# .envrc.local.d/*.refs hold references, mode 0600 (ADR 1186).")
     a("# Legacy *.envrc values load only during the references-only migration.")
@@ -224,8 +254,10 @@ def render(found):
         a("# every line below with your new environment's prefix substituted for")
         a("# <ENV>. Prefixes currently in use:")
         a("#")
-        for chunk in [env_prefixes[i:i + 6] for i in range(0, len(env_prefixes), 6)]:
-            a("#   " + "  ".join(chunk))
+        # One prefix per line, so a new prefix adds a line instead of
+        # reflowing a shared one.
+        for pfx in env_prefixes:
+            a("#   " + pfx)
         a("# " + "=" * 74)
         a("")
         for sfx in sorted(families):
@@ -256,7 +288,6 @@ def render(found):
         a("#")
         for line in [note[i:i + 72] for i in range(0, len(note), 72)]:
             a("# " + line)
-        a(f"# {len(group)} variables.")
         a("# " + "=" * 74)
         a("")
         for n in group:
@@ -264,6 +295,10 @@ def render(found):
             where = sorted(meta["files"])[:2]
             mark = "  # SECRET" if SECRETISH.search(n) else ""
             a(f"# {', '.join(where)}" + (" …" if len(meta["files"]) > 2 else ""))
+            if n in SOURCES:
+                note = SOURCES[n]
+                for line in textwrap.wrap(note, 66):
+                    a("# source: " + line)
             a(f"export {n}=\"\"{mark}")
             a("")
 

@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadDefaultsTenantOnly(t *testing.T) {
@@ -230,6 +231,128 @@ func TestLoadTrustedProxyHosts(t *testing.T) {
 		}
 		if got := strings.Contains(buf.String(), "level=ERROR") && strings.Contains(buf.String(), "TRUSTED_PROXY_HOSTS"); got != tc.logsErr {
 			t.Errorf("%q: error logged = %v, want %v (log: %s)", tc.env, got, tc.logsErr, buf.String())
+		}
+	}
+}
+
+// GOAT_SITE and GOAT_HUB_SITE come as a pair (design island-mode-multi-writer.md
+// §9.1 P5): neither is single-site, both is a site of a goatnet with a hub,
+// and one without the other stops the console at start.
+func TestLoadSiteIdentity(t *testing.T) {
+	t.Setenv("IDP_TENANT_KRATOS_ADMIN_URL", "")
+	t.Setenv("IDP_OPERATOR_KRATOS_ADMIN_URL", "")
+	t.Setenv("GOAT_SITE", "")
+	t.Setenv("GOAT_HUB_SITE", "")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Site.SingleSite() {
+		t.Errorf("Site = %+v, want single-site when both are unset", c.Site)
+	}
+
+	t.Setenv("GOAT_SITE", "site_b")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "GOAT_HUB_SITE") {
+		t.Fatalf("only GOAT_SITE set: err = %v, want a refusal naming GOAT_HUB_SITE", err)
+	}
+
+	t.Setenv("GOAT_HUB_SITE", "site_a")
+	c, err = Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Site.Site != "site_b" || c.Site.Hub != "site_a" || c.Site.IsHub() {
+		t.Errorf("Site = %+v, want site_b under hub site_a", c.Site)
+	}
+}
+
+// GOAT_ISLAND_WRITE_CLASSES is a list of the write classes 1 to 5. A value
+// that is not one stops the console at start. The classes matter only away
+// from the hub: single-site and at the hub every class is open.
+func TestLoadWriteClasses(t *testing.T) {
+	t.Setenv("IDP_TENANT_KRATOS_ADMIN_URL", "")
+	t.Setenv("IDP_OPERATOR_KRATOS_ADMIN_URL", "")
+	t.Setenv("GOAT_SITE", "")
+	t.Setenv("GOAT_HUB_SITE", "")
+	t.Setenv("GOAT_ISLAND_WRITE_CLASSES", "9")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "GOAT_ISLAND_WRITE_CLASSES") {
+		t.Fatalf("class 9: err = %v, want a refusal naming GOAT_ISLAND_WRITE_CLASSES", err)
+	}
+	t.Setenv("GOAT_ISLAND_WRITE_CLASSES", "2")
+	c, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.WriteClassOpen(1) || !c.WriteClassOpen(2) {
+		t.Error("single-site: every class is open, whatever the list holds")
+	}
+	t.Setenv("GOAT_SITE", "site_a")
+	t.Setenv("GOAT_HUB_SITE", "site_a")
+	if c, err = Load(); err != nil || !c.WriteClassOpen(1) || !c.WriteClassOpen(5) {
+		t.Fatalf("the hub: every class is open; got %+v, %v", c.WriteClasses, err)
+	}
+	t.Setenv("GOAT_SITE", "site_b")
+	if c, err = Load(); err != nil || c.WriteClassOpen(1) || !c.WriteClassOpen(2) {
+		t.Fatalf("site_b with class 2: want only class 2 open; got %q, %v", c.WriteClasses.String(), err)
+	}
+	t.Setenv("GOAT_ISLAND_WRITE_CLASSES", "")
+	if c, err = Load(); err != nil || c.WriteClassOpen(2) {
+		t.Fatalf("site_b with no list: want no class open; got %q, %v", c.WriteClasses.String(), err)
+	}
+}
+
+// The stale-claim sweep runs every ONBOARD_CLAIM_SWEEP_EVERY: a minute unless
+// set, and a blank or unusable value keeps the minute.
+func TestLoadClaimSweepEvery(t *testing.T) {
+	for _, tc := range []struct {
+		env  string
+		want time.Duration
+	}{
+		{"", time.Minute},
+		{"2s", 2 * time.Second},
+		{"5m", 5 * time.Minute},
+		{"0s", time.Minute},
+		{"-3s", time.Minute},
+		{"soon", time.Minute},
+	} {
+		t.Setenv("IDP_TENANT_KRATOS_ADMIN_URL", "")
+		t.Setenv("IDP_OPERATOR_KRATOS_ADMIN_URL", "")
+		t.Setenv("ONBOARD_CLAIM_SWEEP_EVERY", tc.env)
+		c, err := Load()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.ClaimSweepEvery != tc.want {
+			t.Errorf("ONBOARD_CLAIM_SWEEP_EVERY=%q: ClaimSweepEvery = %v, want %v", tc.env, c.ClaimSweepEvery, tc.want)
+		}
+	}
+}
+
+// NOTIFY_PQ_MLKEM (ADR 1303) takes off, permissive or strict; anything else, or
+// ML-KEM on with NOTIFY_ROSENPASS, stops Load rather than rendering a command
+// that a client refuses or that runs both mechanisms.
+func TestLoadNotifyPqMlkem(t *testing.T) {
+	for _, tc := range []struct {
+		mlkem, rosenpass string
+		wantErr          bool
+	}{
+		{"", "", false},
+		{"off", "true", false},
+		{"permissive", "", false},
+		{"strict", "false", false},
+		{"on", "", true},
+		{"strict", "true", true},
+	} {
+		t.Setenv("IDP_TENANT_KRATOS_ADMIN_URL", "")
+		t.Setenv("IDP_OPERATOR_KRATOS_ADMIN_URL", "")
+		t.Setenv("NOTIFY_PQ_MLKEM", tc.mlkem)
+		t.Setenv("NOTIFY_ROSENPASS", tc.rosenpass)
+		c, err := Load()
+		if (err != nil) != tc.wantErr {
+			t.Fatalf("NOTIFY_PQ_MLKEM=%q NOTIFY_ROSENPASS=%q: err=%v, wantErr %t", tc.mlkem, tc.rosenpass, err, tc.wantErr)
+		}
+		if err == nil && c.NotifyPqMlkem != tc.mlkem {
+			t.Errorf("NotifyPqMlkem = %q, want %q", c.NotifyPqMlkem, tc.mlkem)
 		}
 	}
 }

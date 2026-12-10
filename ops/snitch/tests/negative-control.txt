@@ -1,0 +1,7 @@
+module: build setting GOFIPS140=v1.0.0-c2097c7c
+module: the binary's default GODEBUG carries fips140=only
+module: the running probe runs the module in FIPS mode, enforced
+module: snitch refuses to start with GODEBUG=fips140=off
+refused: collector client hop: the probe does not report to a collector offering only TLS 1.3 TLS_CHACHA20_POLY1305_SHA256
+refused: collector client hop: the probe does not report to a collector offering only TLS 1.2 ECDHE-ECDSA-CHACHA20-POLY1305
+refused: collector client hop: the probe does not report to a collector offering only X25519 key exchange

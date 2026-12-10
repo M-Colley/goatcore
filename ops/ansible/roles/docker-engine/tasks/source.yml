@@ -1,0 +1,86 @@
+---
+# docker-engine — where this node takes Docker's packages from.
+#
+# The site bundle's mirror of Docker's source, when the bundle's apt source on
+# the node lists it: standup-bundle-sources.yml writes that file
+# (docker_engine_bundle_apt_source) with one entry per source it mirrors,
+# Docker's at <apt dir>/sources/docker, checked against the key this role pins
+# (docs/design/site-bundle.md section 5). Nothing here reaches
+# download.docker.com then: the key is not downloaded, the internet source is
+# not listed, and apt is not refreshed.
+#
+# Otherwise, offline (GOAT_DEPLOY_OFFLINE=1) or not, Docker's internet source,
+# as the role has always added it. A node that can reach neither leaves
+# docker-ce with no candidate, and the role refuses with GB-591 before the
+# install, naming both.
+
+- name: The site bundle's apt source on this node
+  ansible.builtin.slurp:
+    src: "{{ docker_engine_bundle_apt_source }}"
+  register: docker_engine_bundle_source
+  failed_when: false
+
+- name: Whether the bundle lists its mirror of Docker's source
+  ansible.builtin.set_fact:
+    docker_engine_from_bundle: >-
+      {{ ((docker_engine_bundle_source.content | default('')) | b64decode)
+         is search('(?m)^URIs:\s*file:\S*/sources/docker/?\s*$') }}
+
+- name: Add Docker apt signing key
+  ansible.builtin.get_url:
+    url: "https://download.docker.com/linux/{{ docker_engine_apt_distro }}/gpg"
+    dest: "{{ docker_engine_apt_keyring }}"
+    checksum: "sha256:{{ docker_engine_apt_key_sha256 }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: docker_engine_key
+  # A node that cannot reach Docker is decided below, by name (GB-591).
+  ignore_errors: true
+  when: not docker_engine_from_bundle
+
+- name: Add Docker apt source list
+  ansible.builtin.copy:
+    content: "deb [arch={{ docker_engine_apt_arch }} signed-by={{ docker_engine_apt_keyring }}] https://download.docker.com/linux/{{ docker_engine_apt_distro }} {{ ansible_distribution_release }} stable\n"
+    dest: "{{ docker_engine_apt_sources_list }}"
+    owner: root
+    group: root
+    mode: "0644"
+  register: docker_apt_source_added
+  when:
+    - not docker_engine_from_bundle
+    - docker_engine_key is succeeded
+
+- name: Refresh apt cache after adding Docker source
+  ansible.builtin.apt:
+    update_cache: true
+  register: docker_engine_refresh
+  ignore_errors: true
+  when:
+    - not docker_engine_from_bundle
+    - docker_apt_source_added is changed
+
+- name: Docker's candidate in apt
+  ansible.builtin.command:
+    argv: [apt-cache, policy, docker-ce]
+  register: docker_engine_candidate
+  changed_when: false
+  failed_when: false
+
+- name: A source supplies docker-ce (GB-591)
+  ansible.builtin.assert:
+    that:
+      - docker_engine_candidate.stdout is search('(?m)^\s*Candidate:\s*(?!\(none\))\S+')
+    fail_msg: >-
+      GB-591: no apt source on this node supplies docker-ce, so Docker is not installed.
+      The site bundle's mirror of Docker's source:
+      {% if docker_engine_from_bundle %}listed in {{ docker_engine_bundle_apt_source }}, but it holds no docker-ce for this node
+      {% elif docker_engine_bundle_source.content is defined %}not listed in {{ docker_engine_bundle_apt_source }}
+      {% else %}none ({{ docker_engine_bundle_apt_source }} is not on the node: no site bundle was applied){% endif %}.
+      Docker's internet source (https://download.docker.com/linux/{{ docker_engine_apt_distro }}):
+      {% if docker_engine_from_bundle %}not used, since the bundle lists Docker's mirror
+      {% elif docker_engine_key is failed %}not reached: its key download failed ({{ docker_engine_key.msg | default('no reason given') }})
+      {% elif docker_engine_refresh is failed %}listed, but apt could not refresh it ({{ docker_engine_refresh.msg | default('no reason given') }})
+      {% else %}listed, but apt offers no docker-ce from it{% endif %}.
+      Nothing was installed.
+    quiet: true

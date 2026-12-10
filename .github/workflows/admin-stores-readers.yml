@@ -1,0 +1,34 @@
+name: admin-stores-readers
+
+# ADR 1296 moves the admin stores into one database, goat_admin. Every file
+# that still names one of the three old databases is listed, with how it
+# behaves when admin_stores_shared_database is true, in
+# ops/ci/admin-stores-readers.yaml; ops/ci/check-admin-stores-readers.py
+# refuses an unlisted file, a stale entry, and the flag set true anywhere
+# outside tests/ while a reader is still pending.
+#
+# No path filter: the check reads every tracked file, so a new reader can land
+# anywhere. It takes seconds.
+
+on:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: every reader of the old admin databases is listed, and none is pending while the flag is on
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: the check's own tests, then the check
+        run: |
+          python3 ops/ci/test_check_admin_stores_readers.py
+          python3 ops/ci/check-admin-stores-readers.py

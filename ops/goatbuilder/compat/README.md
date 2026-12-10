@@ -24,12 +24,14 @@ crate, the schema, the catalog or this directory.
 
 ## The last release
 
-`baseline.yaml` names it: `goatbuilder/v0.7.3`, commit `93989626`, with the
+`baseline.yaml` names it: `goatbuilder/v0.18.6`, commit `2e3d5d36`, with the
 SHA-256 of the released `goatbuilder-linux-amd64` binary the baseline was
 recorded from and of the `SHA256SUMS` that listed it. That binary's SHA-256 must
 also be its line in `crates/goatbuilder/tests/upgrade/releases.sha256`, the one
 list of published release checksums, which the upgrade tests (gates E1 to E3)
-own and compat only reads. Nothing here is read from the network at check time: the
+own and compat only reads. The baseline is the newest release that list pins
+(`test_compat.py`, `TheKeptBaseline`), so a release pinned there moves the
+baseline in the same pull request. Nothing here is read from the network at check time: the
 baseline is committed, so a check's result depends only on the tree and the
 build, and, for row A1 from a 1.0 baseline, on the release tags in the checkout
 and today's date.
@@ -58,7 +60,9 @@ python3 ops/goatbuilder/compat/compat.py refresh --tag goatbuilder/v$v --bin ./g
 of that `SHA256SUMS`, one that disagrees with the shared pin list for a
 release already pinned there, and one whose `--version` is not the tag's: a
 local build of main reports the same version as the last release, so the
-version alone proves nothing. It never writes the pin list, and `check` refuses
+version alone proves nothing. It runs the kept invocations in a temporary
+worktree at the tag's commit, removed when it ends, so a checkout ahead of the
+tag records what the release answers in its own tree. It never writes the pin list, and `check` refuses
 a `baseline.yaml` whose binary that list does not pin (it names the file). It rewrites
 `surface.json`, the documents and their exit codes, and
 `baseline.yaml`. Review the diff: a document or code that changed between the two
@@ -118,7 +122,7 @@ exactly the shape `SHA256SUMS` writes (64 lowercase hex, two spaces,
   `documents/manifest.yaml` in the same pull request and give the reason in
   `exit_changed:`. `release_exit` keeps what the release did, and `check`
   refuses an `exit` that differs from it without a reason. The next refresh
-  records the release's own exit in both and drops the reason. `validate-not-yaml` keeps 0.7.3's exit 2 for this purpose.
+  records the release's own exit in both and drops the reason. `validate-not-yaml` keeps 0.9.0's exit 2 for this purpose.
   From a 1.0 baseline (`baseline.yaml` names `goatbuilder/v1.0.0` or later),
   `check` refuses `exit_changed:` on any kept invocation, with or without a
   changed `exit`: a kept exit code changes only in a major release (ADR 1228).
@@ -182,6 +186,21 @@ over, exit 0, with nothing changed. A dry run on a goatlite that is not yet
 handed over runs the checkout's own `ops/scripts/goatlite-render.py`, which
 a kept fixture would have to copy, so that run is not kept.
 
+## A document that depends on the machine
+
+`doctor`'s rows are the tools, credentials and network of the machine that runs
+it, and its exit code says how that machine fared, so its document differs from
+machine to machine. Its invocation carries `machine_dependent:` with that
+reason. For such a document the exit code is not compared, and in each list
+only the fields every entry of the release's document carried are held
+(`shape_common` in `compat.py`): a row that passes on one machine and fails on
+another, and so lacks or carries `fix`, is no break. Its envelope (`schema`,
+`verb`, `ok`, `exit`, `checks`), its version, and a list that had entries
+keeping entries are held as for any kept document. The document refresh records
+is the release binary's `doctor` on the machine that ran the refresh; record it
+with a scratch `HOME` and a system `PATH` (`env -i HOME=<scratch> PATH=/usr/local/bin:/usr/bin:/bin`),
+so it names no person's paths.
+
 ## What is not checked here
 
 - The text of tables printed for a person, and the shell scripts beside the
@@ -194,8 +213,8 @@ a kept fixture would have to copy, so that run is not kept.
   `[possible values: …]`. The parser does not read that list, so such a change
   fails loudly ("lists none now"), and the parser is extended in that change.
 - The verbs listed under `not_kept:` in `documents/manifest.yaml`, each with
-  its reason (a script or Markdown instead of a document, a machine-dependent
-  readout, or a verb that reads a deployment or git history no fixture holds
+  its reason (a script or Markdown instead of a document, or a verb that reads
+  a deployment or git history no fixture holds
   yet). Every other verb has at least one kept document, and a test refuses a
   verb that has neither; the list only shrinks.
 - `federate` past its first refusal and its journal: a peering needs the

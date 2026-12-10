@@ -16,12 +16,69 @@
 #                      (never repset_add_all_tables), always
 #                      synchronize_data := false (see defaults/main.yml
 #                      for the truncate-direction hazard rationale).
+#   repsets:           optional — a list of {name, tables}, for a database
+#                      whose tables go into more than one named repset (an
+#                      admin-store database, ADR 1296: the registry in a set
+#                      of its own, design island-mode-multi-writer.md 9.1 P3).
+#                      `repset` is the one-item form of it.
+#   A table is `schema.table`, or `table` for a table in public.
+#
+# The spock extension is installed in the database here and at each peer: the
+# postgres-spock image installs it only in netbird, and an admin-store
+# database has it from nothing else.
+#
+# The database is configuration and may be one a store's login owns, so every
+# psql here starts with search_path pg_catalog, pg_temp (PGOPTIONS) and names
+# spock.* and public.* in full: names resolve only from pg_catalog. The
+# revocation guard, the hub directive ledger and the staged revocation kinds
+# are the exception: their functions resolve names through the database's own
+# path, so they go only into a database postgres owns, checked first.
+
+- name: "spock-mesh | [{{ spock_db.name }}] refuse a store's schema below its floor at any site"
+  ansible.builtin.include_tasks: schema-floors.yml
+
+- name: "spock-mesh | [{{ spock_db.name }}] the named repsets and their schema-qualified tables"
+  ansible.builtin.set_fact:
+    spock_db_repsets: >-
+      {%- set sets = spock_db.repsets | default([spock_db.repset] if spock_db.repset is defined else []) -%}
+      {%- set out = [] -%}
+      {%- for r in sets -%}
+      {%- set _ = out.append({'name': r.name,
+                              'tables': (r.tables | default([])) | map('regex_replace', '^([^.]+)$', 'public.\\1') | list}) -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: "spock-mesh | [{{ spock_db.name }}] install the spock extension"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - "{{ spock_db.name }}"
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - >-
+        SELECT count(*) FROM pg_catalog.pg_extension WHERE extname = 'spock';
+        CREATE EXTENSION IF NOT EXISTS spock;
+  register: spock_mesh_extension
+  changed_when: (spock_mesh_extension.stdout_lines | first | default('1') | trim) == '0'
 
 - name: "spock-mesh | [{{ spock_db.name }}] grant spock-schema permissions to replicator"
   ansible.builtin.command:
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -43,6 +100,12 @@
           GRANT EXECUTE ON FUNCTIONS TO {{ spock_mesh_replicator_user }};
   changed_when: true
 
+- name: "spock-mesh | [{{ spock_db.name }}] the replicator may connect here (tasks/replicator-connect.yml)"
+  ansible.builtin.include_tasks: replicator-connect.yml
+  vars:
+    smrc_host: "{{ inventory_hostname }}"
+    smrc_container: "{{ spock_mesh_postgres_container }}"
+
 # ----------------------------------------------------------------------
 # Local node + per-peer local subscription
 # ----------------------------------------------------------------------
@@ -52,6 +115,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -87,6 +152,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -114,11 +181,13 @@
 # repset is created empty as a precondition for the local pull.
 # ----------------------------------------------------------------------
 
-- name: "spock-mesh | [{{ spock_db.name }}] ensure named repset {{ spock_db.repset.name | default('(none)') }} exists"
+- name: "spock-mesh | [{{ spock_db.name }}] ensure each named repset exists"
   ansible.builtin.command:
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -132,21 +201,56 @@
       - -c
       - >-
         DO $$ BEGIN
+          {% for r in spock_db_repsets %}
           IF NOT EXISTS (
             SELECT 1 FROM spock.replication_set
-            WHERE set_name = '{{ spock_db.repset.name }}'
+            WHERE set_name = '{{ r.name }}'
           ) THEN
-            PERFORM spock.repset_create('{{ spock_db.repset.name }}');
+            PERFORM spock.repset_create('{{ r.name }}');
           END IF;
+          {% endfor %}
         END $$;
   changed_when: true
-  when: spock_db.repset is defined
+  when: spock_db_repsets | length > 0
+
+- name: "spock-mesh | [{{ spock_db.name }}] the guard and the ledger go only into a database postgres owns"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, "{{ spock_mesh_postgres_container }}", psql, -X, -U, postgres, -d, postgres, -tAc,
+           "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ spock_db.name }}'"]
+  register: spock_mesh_guard_db_owner
+  changed_when: false
+  failed_when: spock_mesh_guard_db_owner.rc != 0 or (spock_mesh_guard_db_owner.stdout | trim) != 'postgres'
+  when: >-
+    (spock_mesh_revocation_guard | bool and spock_db.name in spock_mesh_revocation_guard_sql)
+    or (spock_mesh_hub_authority | bool and spock_db.name in spock_mesh_hub_authority_sql)
+    or (spock_mesh_network_serial | bool and spock_db.name in spock_mesh_network_serial_sql)
+    or (spock_mesh_apply_notify | bool and spock_db.name in spock_mesh_apply_notify_sql)
+
+# Postgres owning the database is not enough on its own: nothing in it (a table,
+# index, sequence, view or schema) may be owned by a role that is not a superuser
+# (pg_database_owner, which owns public, stands for postgres here), unless no
+# login can act as it: a role that cannot log in and has no members, such as
+# cj_owner, which owns the change journal (ADR 1290).
+# The failure names each object and its owner.
+- name: "spock-mesh | [{{ spock_db.name }}] nothing in the database is owned by a login"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ spock_mesh_postgres_container }}", psql, -X, -U, postgres, -d, "{{ spock_db.name }}", -tAc,
+           "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' AND (r.rolcanlogin OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid)) ORDER BY 1"]
+  when: >-
+    (spock_mesh_revocation_guard | bool and spock_db.name in spock_mesh_revocation_guard_sql)
+    or (spock_mesh_hub_authority | bool and spock_db.name in spock_mesh_hub_authority_sql)
+    or (spock_mesh_network_serial | bool and spock_db.name in spock_mesh_network_serial_sql)
+    or (spock_mesh_apply_notify | bool and spock_db.name in spock_mesh_apply_notify_sql)
+  register: spock_mesh_guard_db_objects
+  changed_when: false
+  failed_when: spock_mesh_guard_db_objects.rc != 0 or (spock_mesh_guard_db_objects.stdout | trim | length > 0)
 
 # Revocation guard (issue #1505, ADR 1193). Creates goat_revocations and the
 # capture/guard/re-apply triggers on the NetBird tables. Runs before the repset
 # is curated because goat_revocations is a repset member, and after NetBird has
 # created its tables (the same precondition as the repset step). Idempotent.
 - name: "spock-mesh | [{{ spock_db.name }}] install the revocation guard"
+  # psql-search-path: only netbird — the guard's functions resolve names through the database's own path; postgres owns the database (checked above)
   ansible.builtin.command:
     argv:
       - docker
@@ -164,6 +268,12 @@
       - "ON_ERROR_STOP=1"
       - -q
     stdin: "{{ lookup('ansible.builtin.file', spock_mesh_revocation_guard_sql[spock_db.name]) }}"
+  register: spock_mesh_revocation_guard_install
+  # The install locks the ledger and tables, and may lose a lock wait or a
+  # deadlock to a running NetBird or Spock apply transaction: retried.
+  retries: 3
+  delay: 5
+  until: spock_mesh_revocation_guard_install.rc == 0
   changed_when: true
   when:
     - spock_mesh_revocation_guard | bool
@@ -172,6 +282,7 @@
 # Hub directives (ADR 1205). goat_hub_directives is a repset member, so it is
 # created before the repset is curated. Idempotent.
 - name: "spock-mesh | [{{ spock_db.name }}] install the hub directive ledger"
+  # psql-search-path: only netbird — the ledger's functions resolve names through the database's own path; postgres owns the database (checked above)
   ansible.builtin.command:
     argv:
       - docker
@@ -194,11 +305,101 @@
     - spock_mesh_hub_authority | bool
     - spock_db.name in spock_mesh_hub_authority_sql
 
+# Counters on shared rows (inventory rule X15) and each peer's enrolling site
+# (ADR 1237). goat_network_serial_served, goat_setup_key_used and
+# goat_peer_provenance are repset members, so they are created before the
+# repset is curated. Idempotent.
+- name: "spock-mesh | [{{ spock_db.name }}] install the network serial floor, the setup-key usage count and peer provenance"
+  # psql-search-path: only netbird — the triggers resolve names through the database's own path; postgres owns the database (checked above)
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - "{{ spock_db.name }}"
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -q
+    stdin: "{{ lookup('ansible.builtin.file', spock_mesh_network_serial_sql[spock_db.name]) }}"
+  register: spock_mesh_network_serial_install
+  # The install locks accounts, setup_keys and peers, and may lose a lock wait or a
+  # deadlock to a running NetBird or Spock apply transaction: retried.
+  retries: 3
+  delay: 5
+  until: spock_mesh_network_serial_install.rc == 0
+  changed_when: true
+  when:
+    - spock_mesh_network_serial | bool
+    - spock_db.name in spock_mesh_network_serial_sql
+
+- name: "spock-mesh | [{{ spock_db.name }}] the apply notification covers every NetBird table of the repset"
+  # The trigger file names its tables; a repset table it does not name would
+  # replicate without notifying management. goat's own tables (goat_*) are not
+  # NetBird's and are left out on purpose.
+  ansible.builtin.assert:
+    that: spock_mesh_apply_notify_missing | length == 0
+    fail_msg: >-
+      {{ spock_mesh_apply_notify_sql[spock_db.name] }} does not name
+      {{ spock_mesh_apply_notify_missing | join(', ') }}, which the
+      {{ spock_db_repsets | map(attribute='name') | join(', ') }} repset replicates: add them
+      to its table list, or take them out of the repset.
+    quiet: true
+  vars:
+    spock_mesh_apply_notify_missing: >-
+      {{ spock_db_repsets | map(attribute='tables') | flatten | map('regex_replace', '^public[.]', '')
+         | reject('match', '^goat_') | difference(
+           (lookup('ansible.builtin.file', spock_mesh_apply_notify_sql[spock_db.name])
+             .split('ARRAY[')[1].split(']')[0])
+           | regex_findall("'([a-z_]+)'")) | list }}
+  when:
+    - spock_mesh_apply_notify | bool
+    - spock_db.name in spock_mesh_apply_notify_sql
+    - spock_db_repsets | length > 0
+
+- name: "spock-mesh | [{{ spock_db.name }}] install the apply notification"
+  # psql-search-path: only netbird — the trigger function resolves names through the database's own path; postgres owns the database (checked above)
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - "{{ spock_db.name }}"
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -q
+    stdin: "{{ lookup('ansible.builtin.file', spock_mesh_apply_notify_sql[spock_db.name]) }}"
+  changed_when: true
+  # Locks each NetBird table briefly while management and Spock apply write; it
+  # may lose a lock wait or a deadlock, as the revocation guard's install may.
+  register: spock_mesh_apply_notify_install
+  retries: 3
+  delay: 5
+  until: spock_mesh_apply_notify_install.rc == 0
+  when:
+    - spock_mesh_apply_notify | bool
+    - spock_db.name in spock_mesh_apply_notify_sql
+
 - name: "spock-mesh | [{{ spock_db.name }}] curate repset membership per-table"
   ansible.builtin.command:
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -213,29 +414,70 @@
       - >-
         DO $$ BEGIN
           IF NOT EXISTS (
-            SELECT 1 FROM spock.tables
-            WHERE set_name = '{{ spock_db.repset.name }}'
-              AND nspname = 'public'
-              AND relname = '{{ item }}'
+            SELECT 1 FROM spock.replication_set_table r
+            JOIN spock.replication_set s ON s.set_id = r.set_id
+            JOIN spock.local_node n ON n.node_id = s.set_nodeid
+            WHERE s.set_name = '{{ spock_repset_table.0.name }}'
+              AND r.set_reloid = '{{ spock_repset_table.1 }}'::regclass
           ) THEN
             PERFORM spock.repset_add_table(
-              set_name := '{{ spock_db.repset.name }}',
-              relation := 'public.{{ item }}'::regclass,
+              set_name := '{{ spock_repset_table.0.name }}',
+              relation := '{{ spock_repset_table.1 }}'::regclass,
               synchronize_data := false
             );
           END IF;
         END $$;
   changed_when: true
-  loop: "{{ spock_db.repset.tables | default([]) }}"
+  loop: "{{ spock_db_repsets | subelements('tables') }}"
   loop_control:
-    label: "{{ spock_db.repset.name | default('') }} += public.{{ item }}"
-  when: spock_db.repset is defined
+    loop_var: spock_repset_table
+    label: "{{ spock_repset_table.0.name }} += {{ spock_repset_table.1 }}"
+
+# Each mesh peer this site enrolled before goat_peer_provenance existed gets
+# its row, once every peer has the table (ADR 1237). After curation, so the
+# rows replicate.
+- name: "spock-mesh | [{{ spock_db.name }}] backfill this site's peer provenance"
+  ansible.builtin.include_tasks: peer-provenance-backfill.yml
+  when:
+    - spock_mesh_network_serial | bool
+    - spock_db.name == 'netbird'
+    - spock_db.name in spock_mesh_network_serial_sql
 
 # Remote-side preconditions FIRST: sub_create validates the provider at
 # create time — it dials the provider DSN and resolves node + requested
 # replication sets, so the peer's node AND the named repset must exist
 # before the local subscription is created (caught by the harness
 # [default] always exists, a named 64R repset does not).
+- name: "spock-mesh | [{{ spock_db.name }}] remote-side: install the spock extension on each peer"
+  # Cold-start precondition, as the grants below: the peer's database may not
+  # have had its own role pass yet.
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - "{{ spock_db.name }}"
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - >-
+        SELECT count(*) FROM pg_catalog.pg_extension WHERE extname = 'spock';
+        CREATE EXTENSION IF NOT EXISTS spock;
+  register: spock_mesh_peer_extension
+  changed_when: (spock_mesh_peer_extension.stdout_lines | first | default('1') | trim) == '0'
+  delegate_to: "{{ item.inventory_hostname }}"
+  loop: "{{ spock_mesh_target_peers }}"
+  loop_control:
+    label: "[{{ spock_db.name }}] spock extension on {{ item.inventory_hostname }}"
+
 - name: "spock-mesh | [{{ spock_db.name }}] remote-side: ensure spock-schema grants for replicator on each peer"
   # Cold-start precondition, same class as the peer node/repset tasks:
   # sub_create's provider-side spock.node_info() call runs as `replicator`
@@ -245,6 +487,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -266,11 +510,25 @@
   loop_control:
     label: "[{{ spock_db.name }}] grants on {{ item.inventory_hostname }}"
 
+- name: "spock-mesh | [{{ spock_db.name }}] remote-side: the replicator may connect on each peer (tasks/replicator-connect.yml)"
+  # The local subscriptions below dial each peer as the replicator; a peer's
+  # database closed to PUBLIC (goat_admin) refuses the connection without it.
+  ansible.builtin.include_tasks: replicator-connect.yml
+  vars:
+    smrc_host: "{{ smrc_peer.inventory_hostname }}"
+    smrc_container: "{{ hostvars[smrc_peer.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
+  loop: "{{ spock_mesh_target_peers }}"
+  loop_control:
+    loop_var: smrc_peer
+    label: "[{{ spock_db.name }}] connect on {{ smrc_peer.inventory_hostname }}"
+
 - name: "spock-mesh | [{{ spock_db.name }}] remote-side: ensure peer node exists (idempotent precondition)"
   ansible.builtin.command:
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -299,7 +557,7 @@
     label: "[{{ spock_db.name }}] {{ item.node_name }} on {{ item.inventory_hostname }}"
 
 
-- name: "spock-mesh | [{{ spock_db.name }}] remote-side: ensure named repset exists on each peer (precondition for local pull)"
+- name: "spock-mesh | [{{ spock_db.name }}] remote-side: ensure each named repset exists on each peer (precondition for local pull)"
   # The local subscription below pulls the repset BY NAME from the peer's
   # postgres — on first wiring the peer may not have run its own role pass
   # yet, so the named repset wouldn't exist there. Create it empty
@@ -309,6 +567,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -322,26 +582,43 @@
       - -c
       - >-
         DO $$ BEGIN
+          {% for r in spock_db_repsets %}
           IF NOT EXISTS (
             SELECT 1 FROM spock.replication_set
-            WHERE set_name = '{{ spock_db.repset.name }}'
+            WHERE set_name = '{{ r.name }}'
           ) THEN
-            PERFORM spock.repset_create('{{ spock_db.repset.name }}');
+            PERFORM spock.repset_create('{{ r.name }}');
           END IF;
+          {% endfor %}
         END $$;
   changed_when: true
   delegate_to: "{{ item.inventory_hostname }}"
   loop: "{{ spock_mesh_target_peers }}"
   loop_control:
-    label: "[{{ spock_db.name }}] repset {{ spock_db.repset.name | default('') }} on {{ item.inventory_hostname }}"
-  when: spock_db.repset is defined
+    label: "[{{ spock_db.name }}] repsets {{ spock_db_repsets | map(attribute='name') | join(', ') }} on {{ item.inventory_hostname }}"
+  when: spock_db_repsets | length > 0
 
+
+# ----------------------------------------------------------------------
+# The hub's authorization (ADR 1205 D9, ADR 1309). Before a site creates a
+# subscription from a node, it reads goat_hub_authorized(<node>) in its
+# netbird database, where its spock-hub-directives timer records the hub's
+# directives. Not checked: a subscription from the hub's node, and those made
+# by a site other than the hub that had no subscription in this database when
+# this run reached it (a joining or re-seeded site). The counts are read here,
+# before this run creates any subscription in the database.
+# ----------------------------------------------------------------------
+
+- name: "spock-mesh | [{{ spock_db.name }}] join check: the hub's authorization for each new subscription"
+  ansible.builtin.include_tasks: join-check.yml
 
 - name: "spock-mesh | [{{ spock_db.name }}] local-side: ensure subscription pulling FROM each peer"
   ansible.builtin.command:
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -368,11 +645,25 @@
             );
           END IF;
         END $$;
+  # The argv carries the replicator password, so the task hides its own output;
+  # the task after it says why a subscription was not created.
   no_log: true
+  register: spock_mesh_local_subs
+  failed_when: false
   changed_when: true
   loop: "{{ spock_mesh_target_peers }}"
   loop_control:
     label: "[{{ spock_db.name }}] sub_{{ item.node_name }}_to_{{ spock_mesh_local_node_name }} (pull from {{ item.site_id }})"
+
+# One task, no loop: each registered result holds the create task's argv and
+# stderr, both with the password, and a failed loop item is printed in full.
+- name: "spock-mesh | [{{ spock_db.name }}] local-side: a subscription that was not created says why"
+  ansible.builtin.fail:
+    msg: |-
+      {% for r in spock_mesh_local_subs.results if r.rc | default(0) != 0 %}
+      sub_{{ r.item.node_name }}_to_{{ spock_mesh_local_node_name }} was not created (pull from {{ r.item.site_id }} at publisher host {{ r.item.publisher_host }}): {{ ((r.stderr | default('')) | replace(spock_mesh_replicator_password, '********') if spock_mesh_replicator_password | length > 0 else (r.stderr | default(''))) | trim }}
+      {% endfor %}
+  when: spock_mesh_local_subs.results | selectattr('rc', 'defined') | rejectattr('rc', 'equalto', 0) | list | length > 0
 
 # ----------------------------------------------------------------------
 # Per-peer remote-side subscription (delegate_to peer)
@@ -383,6 +674,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -426,6 +719,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ spock_mesh_postgres_container }}"
@@ -451,6 +746,8 @@
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -u
       - postgres
       - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
@@ -488,3 +785,102 @@
   when:
     - spock_mesh_revocation_guard | bool
     - spock_db.name in spock_mesh_revocation_guard_sql
+
+# A revocation kind added after the guard's first release is staged: this site
+# records it only while every peer's guard accepts it, since a peer with an
+# older guard refuses the row and Spock discards it for good. Re-checked on
+# every run; the role fails when a peer records a kind this guard does not
+# accept, and when a peer cannot be read. A peer whose guard has no
+# goat_revocation_kinds_report() (older, or its role caps removed) accepts no
+# staged kind and records none. Each report is named by the peer's inventory
+# host, which a refusal names.
+- name: "spock-mesh | [{{ spock_db.name }}] read the revocation kinds each peer's guard accepts and records"
+  # psql-search-path: only netbird — the guard's report resolves names through the database's own path; each peer checks postgres owns it on its own run
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres,
+           "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}",
+           psql, -X, -U, postgres, -d, "{{ spock_db.name }}", -v, ON_ERROR_STOP=1, -tAXq,
+           -c, "SELECT goat_revocation_kinds_report();"]
+  register: spock_mesh_peer_revocation_kinds
+  changed_when: false
+  failed_when: >-
+    spock_mesh_peer_revocation_kinds.rc != 0 and
+    'goat_revocation_kinds_report() does not exist' not in spock_mesh_peer_revocation_kinds.stderr
+  delegate_to: "{{ item.inventory_hostname }}"
+  loop: "{{ spock_mesh_target_peers }}"
+  loop_control:
+    label: "[{{ spock_db.name }}] {{ item.inventory_hostname }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name in spock_mesh_revocation_guard_sql
+
+- name: "spock-mesh | [{{ spock_db.name }}] check each peer's report holds only kind names"
+  ansible.builtin.assert:
+    that: item.rc != 0 or (item.stdout | trim) is match('^[][{}":, A-Za-z0-9_.-]+$')
+    fail_msg: "{{ item.item.inventory_hostname }}: goat_revocation_kinds_report() returned an unexpected value"
+    quiet: true
+  loop: "{{ spock_mesh_peer_revocation_kinds.results | default([]) }}"
+  loop_control:
+    label: "[{{ spock_db.name }}] {{ item.item.inventory_hostname }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name in spock_mesh_revocation_guard_sql
+
+- name: "spock-mesh | [{{ spock_db.name }}] reconcile the staged revocation kinds live at this site"
+  # psql-search-path: only netbird — the guard's functions resolve names through the database's own path; postgres owns the database (checked above)
+  ansible.builtin.command:
+    argv: [docker, exec, -i, -u, postgres, "{{ spock_mesh_postgres_container }}",
+           psql, -X, -U, postgres, -d, "{{ spock_db.name }}", -v, ON_ERROR_STOP=1, -tAXq]
+    stdin: >-
+      SELECT array_to_string(ARRAY(SELECT kind FROM goat_revocation_kinds_live ORDER BY kind), ',');
+      SELECT array_to_string(goat_revocation_kinds_reconcile('[{% for r in spock_mesh_peer_revocation_kinds.results %}{{
+      (((r.stdout | trim | from_json) if r.rc == 0 else {'accepts': [], 'live': []}) | combine({'site': r.item.inventory_hostname}) | to_json)
+      | replace("'", "''")
+      }}{{ '' if loop.last else ',' }}{% endfor %}]'::jsonb), ',');
+  register: spock_mesh_live_revocation_kinds
+  changed_when: (spock_mesh_live_revocation_kinds.stdout_lines + ['', ''])[0] != (spock_mesh_live_revocation_kinds.stdout_lines + ['', ''])[1]
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name in spock_mesh_revocation_guard_sql
+
+# A NetBird role cap (rule X6) is lifted only by an explicit reinstatement, on
+# the privileged management-host door, as for Kratos identities
+# (ory-narrow-repset). The grant paths read the role back and name this step.
+# Existence only: another role on the same host may own /etc/goat's mode.
+- name: "spock-mesh | [{{ spock_db.name }}] create privileged reinstatement directories"
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    group: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+  loop:
+    - "{{ spock_mesh_reinstatement_libexec_dir }}"
+    - "{{ spock_mesh_reinstatement_etc_dir }}"
+  become: "{{ spock_mesh_reinstatement_become | bool }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name == 'netbird'
+
+- name: "spock-mesh | [{{ spock_db.name }}] install explicit NetBird role reinstatement helper"
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../postgres/spock/revocation-guard/reinstate_netbird_role.py"
+    dest: "{{ spock_mesh_reinstatement_libexec_dir }}/goat-reinstate-netbird-role"
+    owner: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    group: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    mode: '0700'
+  become: "{{ spock_mesh_reinstatement_become | bool }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name == 'netbird'
+
+- name: "spock-mesh | [{{ spock_db.name }}] configure NetBird role reinstatement for this site's PostgreSQL"
+  ansible.builtin.copy:
+    content: "{{ {'postgres_container': spock_mesh_postgres_container, 'database': spock_db.name} | to_json }}"
+    dest: "{{ spock_mesh_reinstatement_etc_dir }}/reinstatement-netbird.json"
+    owner: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    group: "{{ 'root' if spock_mesh_reinstatement_become | bool else omit }}"
+    mode: '0600'
+  become: "{{ spock_mesh_reinstatement_become | bool }}"
+  when:
+    - spock_mesh_revocation_guard | bool
+    - spock_db.name == 'netbird'

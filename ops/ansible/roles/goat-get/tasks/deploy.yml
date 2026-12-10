@@ -235,14 +235,26 @@
       (every one in goat_get_assets is required; goat_get_optional_assets are not).
       Wanted {{ goat_get_assets }}, found {{ goat_get_asset_urls.keys() | list }}.
 
+- name: goat-get | every asset has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - (goat_get_asset_urls.keys() | list) | reject('in', (goat_get_release_sha256[goat_get_release_tag] | default({})).keys() | list) | list | length == 0
+    fail_msg: >-
+      goat_get_release_sha256 declares no sha256 for
+      {{ (goat_get_asset_urls.keys() | list) | reject('in', (goat_get_release_sha256[goat_get_release_tag] | default({})).keys() | list) | list }}
+      at {{ goat_get_release_tag }}. Add each one under "{{ goat_get_release_tag }}", from that
+      release's SHA256SUMS, in the goatnet's group_vars: nothing is downloaded
+      unchecked (ADR 1279).
+
 - name: goat-get | download each release asset to the www dir
   ansible.builtin.get_url:
     url: "{{ goat_get_asset_urls[item] }}"
     headers: "{{ goat_get_dl_headers }}"
     dest: "{{ goat_get_www_dir }}/{{ item }}"
+    checksum: "sha256:{{ goat_get_release_sha256[goat_get_release_tag][item] }}"
     # binaries get +x; checksum files (per-asset *.sha256 + SHA256SUMS) are plain text
     mode: "{{ '0755' if (item.startswith('goat-') and not item.endswith('.sha256')) else '0644' }}"
-    force: true
+    force: false  # with the checksum, a file already in place (a site bundle's) is not fetched again
     # The goat binaries are ~100 MB; get_url's default 10 s read timeout blows
     # up on the larger asset over a lossy mesh. Give it room + retry — the host's
     # egress to GitHub is the slow, flaky leg.
@@ -471,14 +483,27 @@
       a src-tarball name mismatch means the tag and the built artifact disagree.)
   when: goat_get_sdk_enabled | bool
 
+- name: goat-get | sdk | every asset has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - (goat_get_sdk_assets) | reject('in', (goat_get_sdk_release_sha256[goat_get_sdk_release_tag] | default({})).keys() | list) | list | length == 0
+    fail_msg: >-
+      goat_get_sdk_release_sha256 declares no sha256 for
+      {{ (goat_get_sdk_assets) | reject('in', (goat_get_sdk_release_sha256[goat_get_sdk_release_tag] | default({})).keys() | list) | list }}
+      at {{ goat_get_sdk_release_tag }}. Add each one under "{{ goat_get_sdk_release_tag }}", from that
+      release's SHA256SUMS, in the goatnet's group_vars: nothing is downloaded
+      unchecked (ADR 1279).
+  when: goat_get_sdk_enabled | bool
+
 - name: goat-get | sdk | download each SDK asset to the www/sdk dir
   ansible.builtin.get_url:
     url: "{{ goat_get_sdk_asset_urls[item] }}"
     headers: "{{ {'Accept': 'application/octet-stream'} | combine(goat_get_sdk_gh_auth) }}"
     dest: "{{ goat_get_www_dir }}/{{ goat_get_sdk_www_subdir }}/{{ item }}"
+    checksum: "sha256:{{ goat_get_sdk_release_sha256[goat_get_sdk_release_tag][item] }}"
     # All SDK assets are tarballs / checksum text — plain files, no +x.
     mode: "0644"
-    force: true
+    force: false  # with the checksum, a file already in place (a site bundle's) is not fetched again
     timeout: 300
   loop: "{{ goat_get_sdk_assets }}"
   become: true
@@ -657,13 +682,26 @@
       {{ goat_get_kmod_asset_urls.keys() | list }}.
   when: goat_get_kmod_enabled | bool
 
+- name: goat-get | kmod | every asset has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - (goat_get_kmod_assets) | reject('in', (goat_get_kmod_release_sha256[goat_get_kmod_release_tag] | default({})).keys() | list) | list | length == 0
+    fail_msg: >-
+      goat_get_kmod_release_sha256 declares no sha256 for
+      {{ (goat_get_kmod_assets) | reject('in', (goat_get_kmod_release_sha256[goat_get_kmod_release_tag] | default({})).keys() | list) | list }}
+      at {{ goat_get_kmod_release_tag }}. Add each one under "{{ goat_get_kmod_release_tag }}", from that
+      release's SHA256SUMS, in the goatnet's group_vars: nothing is downloaded
+      unchecked (ADR 1279).
+  when: goat_get_kmod_enabled | bool
+
 - name: goat-get | kmod | download each kmod asset to the www/kmod dir
   ansible.builtin.get_url:
     url: "{{ goat_get_kmod_asset_urls[item] }}"
     headers: "{{ {'Accept': 'application/octet-stream'} | combine(goat_get_kmod_gh_auth) }}"
     dest: "{{ goat_get_www_dir }}/{{ goat_get_kmod_www_subdir }}/{{ item }}"
+    checksum: "sha256:{{ goat_get_kmod_release_sha256[goat_get_kmod_release_tag][item] }}"
     mode: "0644"
-    force: true
+    force: false  # with the checksum, a file already in place (a site bundle's) is not fetched again
     timeout: 300
   loop: "{{ goat_get_kmod_assets }}"
   become: true
@@ -764,13 +802,26 @@
       artifact names comes from the tag — a tag/VERSION mismatch shows up here.
   when: goat_get_octopod_enabled | bool
 
+- name: goat-get | octo-pod | every asset has a declared digest for its release tag
+  ansible.builtin.assert:
+    that:
+      - (goat_get_octopod_assets) | reject('in', (goat_get_octopod_release_sha256[goat_get_octopod_release_tag] | default({})).keys() | list) | list | length == 0
+    fail_msg: >-
+      goat_get_octopod_release_sha256 declares no sha256 for
+      {{ (goat_get_octopod_assets) | reject('in', (goat_get_octopod_release_sha256[goat_get_octopod_release_tag] | default({})).keys() | list) | list }}
+      at {{ goat_get_octopod_release_tag }}. Add each one under "{{ goat_get_octopod_release_tag }}", from that
+      release's SHA256SUMS, in the goatnet's group_vars: nothing is downloaded
+      unchecked (ADR 1279).
+  when: goat_get_octopod_enabled | bool
+
 - name: goat-get | octo-pod | download each octo-pod asset to the www/octo-pod dir
   ansible.builtin.get_url:
     url: "{{ goat_get_octopod_asset_urls[item] }}"
     headers: "{{ {'Accept': 'application/octet-stream'} | combine(goat_get_octopod_gh_auth) }}"
     dest: "{{ goat_get_www_dir }}/{{ goat_get_octopod_www_subdir }}/{{ item }}"
+    checksum: "sha256:{{ goat_get_octopod_release_sha256[goat_get_octopod_release_tag][item] }}"
     mode: "0644"
-    force: true
+    force: false  # with the checksum, a file already in place (a site bundle's) is not fetched again
     timeout: 300
   loop: "{{ goat_get_octopod_assets }}"
   become: true
@@ -800,111 +851,8 @@
 
 # ---------------------------------------------------------------------------
 # goatbuilder assets — OPT-IN parallel payload at get.<site>/goatbuilder/
-# (docs/design/goatbuilder-distribution.md). Same shape as the kmod family:
-# release-access probe on the release tag, set-equality assert on assets,
-# host-side fetch, fail-closed throughout. This surface mirrors a signed
-# release; it never signs one. An operator verifies the cosign bundle over
-# SHA256SUMS after downloading, from here or from GitHub, identically.
+# (docs/design/goatbuilder-distribution.md), in tasks/goatbuilder.yml.
 # ---------------------------------------------------------------------------
-- name: goat-get | goatbuilder | preconditions — a release tag is pinned
-  ansible.builtin.assert:
-    that:
-      - goat_get_goatbuilder_release_tag | length > 0
-    fail_msg: >-
-      goat_get_goatbuilder_enabled is true but goat_get_goatbuilder_release_tag is
-      empty: no goatbuilder release is pinned. Cut the release (a repository admin
-      tags main: goatbuilder/v<semver>), then set the tag in the role defaults.
-  run_once: true
-  when: goat_get_goatbuilder_enabled | bool
-
-- name: goat-get | goatbuilder | decide how to read the GitHub release (token or anonymous)
-  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/github-release-access.yml"
-  vars:
-    ghr_label: "goat-get | goatbuilder"
-    ghr_repo: "{{ goat_get_goatbuilder_release_repo }}"
-    ghr_tag: "{{ goat_get_goatbuilder_release_tag }}"
-    ghr_token: "{{ goat_get_github_token }}"
-    ghr_token_name: "goat_get_github_token (GOAT_CLI_RELEASE_TOKEN, else GH_TOKEN, else GHCR_READ_TOKEN)"
-    ghr_private: "{{ goat_get_goatbuilder_release_private }}"
-    ghr_private_var: goat_get_goatbuilder_release_private
-    ghr_hint: >-
-      goat_get_goatbuilder_enabled is true. If the tag is not cut, a repository admin tags main:
-      git tag {{ goat_get_goatbuilder_release_tag }} <sha> && git push origin {{ goat_get_goatbuilder_release_tag }}.
-  when: goat_get_goatbuilder_enabled | bool
-
-- name: goat-get | goatbuilder | GitHub request headers (Authorization only when the token is used)
-  ansible.builtin.set_fact:
-    goat_get_goatbuilder_gh_auth: "{{ ghr_auth_headers }}"
-  no_log: true
-  when: goat_get_goatbuilder_enabled | bool
-
-- name: goat-get | goatbuilder | create www/goatbuilder dir
-  ansible.builtin.file:
-    path: "{{ goat_get_www_dir }}/{{ goat_get_goatbuilder_www_subdir }}"
-    state: directory
-    mode: "0755"
-  become: true
-  when: goat_get_goatbuilder_enabled | bool
-
-- name: goat-get | goatbuilder | resolve goatbuilder release by tag (asset id + url map)
-  ansible.builtin.uri:
-    url: "https://api.github.com/repos/{{ goat_get_goatbuilder_release_repo }}/releases/tags/{{ goat_get_goatbuilder_release_tag }}"
-    method: GET
-    headers: "{{ {'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28'} | combine(goat_get_goatbuilder_gh_auth) }}"
-    return_content: true
-  register: goat_get_goatbuilder_release
-  become: true
-  no_log: true
-  when: goat_get_goatbuilder_enabled | bool
-
-- name: goat-get | goatbuilder | build name->api-url map for the goatbuilder assets we serve
-  ansible.builtin.set_fact:
-    goat_get_goatbuilder_asset_urls: >-
-      {{ goat_get_goatbuilder_release.json.assets
-         | selectattr('name', 'in', goat_get_goatbuilder_assets)
-         | items2dict(key_name='name', value_name='url') }}
-  when: goat_get_goatbuilder_enabled | bool
-
-- name: goat-get | goatbuilder | every requested goatbuilder asset is present in the release
-  ansible.builtin.assert:
-    that:
-      - goat_get_goatbuilder_asset_urls.keys() | list | sort == goat_get_goatbuilder_assets | sort
-    fail_msg: >-
-      Release {{ goat_get_goatbuilder_release_tag }} is missing expected goatbuilder assets.
-      Wanted {{ goat_get_goatbuilder_assets }}, found
-      {{ goat_get_goatbuilder_asset_urls.keys() | list }}. Re-run goatbuilder-release.yml
-      on the tag; a release that looks published and serves part of its set is not served.
-  when: goat_get_goatbuilder_enabled | bool
-
-- name: goat-get | goatbuilder | download each goatbuilder asset to the www/goatbuilder dir
-  ansible.builtin.get_url:
-    url: "{{ goat_get_goatbuilder_asset_urls[item] }}"
-    headers: "{{ {'Accept': 'application/octet-stream'} | combine(goat_get_goatbuilder_gh_auth) }}"
-    dest: "{{ goat_get_www_dir }}/{{ goat_get_goatbuilder_www_subdir }}/{{ item }}"
-    mode: "0644"
-    force: true
-    timeout: 300
-  loop: "{{ goat_get_goatbuilder_assets }}"
-  become: true
-  no_log: true
-  register: goat_get_goatbuilder_download
-  until: goat_get_goatbuilder_download is succeeded
-  retries: 3
-  delay: 5
-  when: goat_get_goatbuilder_enabled | bool
-
-- name: goat-get | goatbuilder | render goatbuilder landing index.html
-  ansible.builtin.template:
-    src: goatbuilder-index.html.j2
-    dest: "{{ goat_get_www_dir }}/{{ goat_get_goatbuilder_www_subdir }}/index.html"
-    mode: "0644"
-  become: true
-  when: goat_get_goatbuilder_enabled | bool
-
-- name: goat-get | goatbuilder | render goatbuilder version.json (staleness marker)
-  ansible.builtin.template:
-    src: goatbuilder-version.json.j2
-    dest: "{{ goat_get_www_dir }}/{{ goat_get_goatbuilder_www_subdir }}/version.json"
-    mode: "0644"
-  become: true
+- name: goat-get | goatbuilder | serve the pinned goatbuilder release
+  ansible.builtin.include_tasks: goatbuilder.yml
   when: goat_get_goatbuilder_enabled | bool

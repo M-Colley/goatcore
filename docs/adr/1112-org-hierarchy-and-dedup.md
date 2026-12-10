@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted — **built, partially adopted** — status corrected 2026-08-31 (was "Proposed (2026-08-04, design session)"; the implementation landed the *same day* as the design session and the line was never moved). **Built:** `#2095` 2026-08-04 (`orgstore` — store/match/merge/schema, the `/api/org-registry/{orgs,suggest,export}` routes, `sync-org-catalog.py`, and the `gen-roster --org-source store` overlay), extended by `#2442` 2026-08-11 (update verb + admin-confirmed facts at create). **Enabled:** per goatnet by `id_admin_console_org_match_enabled: true`; OFF elsewhere, where `ORG_MATCH_ENABLED` takes its `false` default — which is why `goat admin org tree|update` answer 404 there. **Adoption gap CLOSED 2026-09-07.** It read: *the catalog holds a handful of orgs against the much larger committed roster, because `gen-roster.py` defaults to `--org-source manifests` and no caller anywhere pins `store` … the org store is authoritative by design and unread in practice.* `--org-source store` is now the DEFAULT, and `apply_org_catalog` folds aliases into the projection — so merge aliases and `name-variant` aliases both reach the roster the portal consumes, which they never did before. Measured at the flip: no org lost. `sync-org-catalog.py` is still hand-run with no CI/Ansible/timer reference — that part of the gap stands. See F-389 and [ADR 1147](1147-one-noun-per-thing-slot-versus-organisation.md). |
+| Status | Accepted — **built, partially adopted** — status corrected 2026-08-31 (was "Proposed (2026-08-04, design session)"; the implementation landed the *same day* as the design session and the line was never moved). **Built:** `#2095` 2026-08-04 (`orgstore` — store/match/merge/schema, the `/api/org-registry/{orgs,suggest,export}` routes, `sync-org-catalog.py`, and the `gen-roster --org-source store` overlay), extended by `#2442` 2026-08-11 (update verb + admin-confirmed facts at create). **Enabled:** per goatnet by `id_admin_console_org_match_enabled: true`; OFF elsewhere, where `ORG_MATCH_ENABLED` takes its `false` default — which is why `goat admin org tree|update` answer 404 there. **Adoption gap CLOSED 2026-09-07.** It read: *the catalog holds a handful of orgs against the much larger committed roster, because `gen-roster.py` defaults to `--org-source manifests` and no caller anywhere pins `store` … the org store is authoritative by design and unread in practice.* `--org-source store` is now the DEFAULT, and `apply_org_catalog` folds aliases into the projection — so merge aliases and `name-variant` aliases both reach the roster the portal consumes, which they never did before. Measured at the flip: no org lost. `sync-org-catalog.py` is still hand-run: CI checks the committed catalogs against its renderer (`ops/ci/check-org-catalog.py`, `.github/workflows/roster-registry.yml`), and no Ansible task or timer runs it — that part of the gap stands. See F-389 and [ADR 1147](1147-one-noun-per-thing-slot-versus-organisation.md). |
 | Date | 2026-08-04 |
 | Repo scope | goat core — identity plane (org registry, onboarding review surfaces), roster projection, data-access resolvers |
 | Supersedes | — |
@@ -50,9 +50,9 @@ Nothing is deployed by this ADR (design only). At build time each increment is i
 ## Amendment 1 — bulk backfill dropped (2026-08-09)
 
 The build map's increment 4 (bulk import of the legacy roster catalog into the
-org registry) is **dropped by operator decision**. It was a build-map inference,
-never an operator requirement — the stated requirement is "the ability to
-appropriately deal with orgs as they come in" — and its own mandatory dry-run
+org registry) is **dropped**. It was a build-map inference,
+never a requirement — the requirement is to deal appropriately with
+organisations as they come in — and its own mandatory dry-run
 refuted it: the roster's "orgs" mix genuine affiliations with seed-model
 per-person producer rows, so a bulk import would re-introduce the producer/org
 conflation ADR 1043 separated. The registry accretes **incrementally at

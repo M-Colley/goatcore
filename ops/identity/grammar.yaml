@@ -48,14 +48,16 @@ dimensions:
     schema_description: >-
       Affiliation kind — WHAT SORT OF ENTITY this is. vendor = commercial company.
       organic = belonging to the sovereign that RUNS THIS ENVIRONMENT (relative to
-      the operator, not to any one nation — on a Lithuanian-sovereign goatnet a
-      Lithuanian unit is organic). partner = MISNAMED VALUE, read it as 'foreign
+      the operator, not to any one nation — on a sovereign's goatnet, a unit of
+      that sovereign is organic). partner = MISNAMED VALUE, read it as 'foreign
       government/military organisation' (incl. multinational bodies such as
       NATO/SHAPE/EU — marked via the nation field, not a distinct kind). It borrows
       a word that means something exact elsewhere: partner = EXTERNAL TO THE
       ALLIANCE, which is affiliation.alliance_standing, not this field. An allied foreign
       army is kind=partner AND alliance_standing=member, so this value says nothing about
-      alliance standing and must never be read as doing so (ADR 1148). civil =
+      alliance standing and must never be read as doing so (ADR 1148). A partner
+      member is onboarded only in an exercise or learning goatnet, because a
+      production environment hosts one sovereign (ADR 1208). civil =
       non-governmental civil-society participant (academia, independent researcher,
       NGO, non-profit). Cert URI-SAN aff-kind=<kind>. Orthogonal to role — a
       DEVELOPER may be any kind. DEPRECATED AND NO LONGER REQUIRED (ADR 1151
@@ -76,7 +78,7 @@ dimensions:
         definition: >-
           The principal belongs to a unit of the sovereign that RUNS THIS
           ENVIRONMENT. Organic is relative to the operating sovereign, never to
-          one fixed nation — on a Lithuanian-sovereign goatnet a Lithuanian unit
+          one fixed nation — on a sovereign's goatnet, a unit of that sovereign
           is organic.
         authority: native
       partner:

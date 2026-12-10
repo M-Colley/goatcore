@@ -1,0 +1,13 @@
+code: GB-624
+tool: goatbuilder
+title: a core machine's site declares no NetBird client
+what: "A core machine sits in the site's group, and nothing it reads declares netbird_version (the site's group_vars, group_vars/all, the machine's host_vars). The host baseline's netbird-client-pin installs no NetBird client without it, and enrolment at phase 9 then finds none. join-node refuses a run that enrols the machine at its first phase. Nothing on the machine was changed."
+causes:
+  - "group_vars/<site>_hosts/vars.yml was written by hand or copied from a founder whose vars.yml declares no netbird_version"
+fixes:
+  - "declare netbird_version in group_vars/<site>_hosts/vars.yml: the founder's value, or a version ops/ansible/roles/netbird-client-pin/defaults/main.yml lists digests for"
+  - "then run join-node again"
+read: docs/design/goatbuilder.md
+exit: 2
+matches:
+  - "GB-624: "

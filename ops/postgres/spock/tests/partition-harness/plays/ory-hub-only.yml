@@ -1,0 +1,33 @@
+---
+# Runs one of the ory role's or a Hydra client role's real task files on this
+# host against one harness site, as standup runs them on a mgmt host: the
+# site's Kratos admin API, its Hydra admin API and its Postgres container are
+# that site's (scenarios/kratos-c5-tools-off-hub-refused.sh,
+# scenarios/hydra-c5-clients-off-hub-refused.sh). Variables from -e:
+#   harness_tool              bootstrap-admin | isitup-oidc-client
+#   harness_path (a PATH whose docker maps postgres-a to the site's container,
+#   ory_pg_path in ../run.sh; set here so it holds under become), kratos_admin_host_port, isitup_oidc_hydra_admin,
+#   ory_compose_dir, site_admins, isitup_oidc_client_id, isitup_oidc_client_secret,
+#   site_id, site_dns_zone
+- name: a hub-only Ory tool, run against one harness site
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: true
+  environment:
+    PATH: "{{ harness_path }}"
+  # The ory role's own defaults, without the role's dependencies: standup
+  # runs bootstrap-admin.yml inside the whole role, this runs that file alone.
+  vars_files:
+    - ../../../../../ansible/roles/ory/defaults/main.yml
+  tasks:
+    - name: the ory role's bootstrap-admin tasks (K13)
+      ansible.builtin.include_tasks: ../../../../../ansible/roles/ory/tasks/bootstrap-admin.yml
+      when: harness_tool == 'bootstrap-admin'
+
+    - name: the isitup OAuth2 client at Hydra (K15)
+      # By path, so the play reads only that role (and the ory files its gate
+      # includes), which the partition-harness workflow's path filter names.
+      ansible.builtin.include_role:
+        name: ../../../../../ansible/roles/isitup-oidc-client
+      when: harness_tool == 'isitup-oidc-client'

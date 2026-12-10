@@ -4,13 +4,11 @@ import (
 	"context"
 	"errors"
 	"testing"
-
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 )
 
 func governReg(t *testing.T) *Registry {
 	t.Helper()
-	r, err := Open(pgtest.DSN(t))
+	r, err := Open(templateDSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

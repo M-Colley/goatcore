@@ -354,7 +354,7 @@ x-secrets-003-title = neita að skrifa leynigildi í skrá sem git myndi commit-
 x-secrets-003-what = `secrets init` skrifar gildi á læsilegu formi, svo hún neitar slóð sem er ekki í gitignore.
 x-secrets-003-cause-1 = --file nefnir slóð innan hirslunnar sem .gitignore nær ekki yfir
 x-secrets-004-title = bao:// tilvísanir þurfa OpenBao injector
-x-secrets-004-what = umhverfið geymir bao:// tilvísanir og ops/secrets/openbao/run (injector OpenBao-geymslunnar, ADR 1203) er ekki í þessu checkout.
+x-secrets-004-what = umhverfið geymir bao:// tilvísanir og ops/secrets/openbao/run (injector OpenBao-geymslunnar, ADR 1212) er ekki í þessu checkout.
 x-secrets-004-cause-1 = .refs skrá geymir bao:// línur í checkout sem er eldra en OpenBao-geymslan
 x-secrets-005-title = git-crypt skrá er enn dulkóðuð
 x-secrets-005-what = skilgreind geymsla er git-crypt og skráin hennar hefur ekki verið opnuð á þessari fartölvu, því er ekki hægt að lesa gildin.
@@ -516,7 +516,7 @@ gb-075-cause-2 = diskurinn er fullur
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 gb-074-title = niðurhalaða goatbuilder-skráin er ekki staðfest af útgáfunni sinni
-gb-074-what = Áður en nokkuð er snert athugar update að <asset>.sha256 sem surface býður upp á samræmist SHA256SUMS útgáfunnar, að undirskrift SHA256SUMS staðfestist gagnvart auðkenni útgáfuvinnuflæðisins (þegar cosign er í PATH) og að niðurhalaða tvíundaskráin hafi þetta hakkagildi. Eitt þessara brást, því var uppsetningu hafnað; uppsetta tvíundaskráin er óbreytt.
+gb-074-what = Áður en nokkuð er snert athugar update að <asset>.sha256 sem surface býður upp á samræmist SHA256SUMS útgáfunnar og að niðurhalaða tvíundaskráin hafi þetta hakkagildi. Eitt þessara brást, því var uppsetningu hafnað; uppsetta tvíundaskráin er óbreytt. Tvíundaskráin sjálf athugar undirskrift SHA256SUMS; undirskrift sem staðfestist ekki er GB-261, og eldri goatbuilder tilkynnir hana sem GB-074.
 gb-074-cause-1 = surface er í miðri uppfærslu og tvíundaskráin, tékksumma hennar og SHA256SUMS eru úr mismunandi útgáfum
 gb-074-cause-2 = niðurhalinu var breytt eða það var stytt á leiðinni
 gb-074-cause-3 = undirskriftin yfir SHA256SUMS er ekki frá útgáfuvinnuflæði þess hugbúnaðarsafns sem goatbuilder.yaml tilgreinir

@@ -1,0 +1,12 @@
+code: X-PORTAL-002
+tool: goat-zenoh-portal
+title: another site owns this record, so this site's portal refused the change
+what: "The portal answered HTTP 409 not_owner_site: the record (an org's name, sponsorship or labels, a topic budget, a probation hold, an access request, a slot, a carriage pod and its generation number) belongs to another site of the goatnet, and only that site changes it, so two sites never write it while cut off from each other. The message names the owning site. Nothing was changed."
+causes:
+  - the change was asked at a site that did not make the record
+  - a record made before the goatnet had more than one site belongs to the hub, and the change was asked at another site
+fixes:
+  - "make the change through the portal of the site the message names; while that site is cut off, the change waits until the link returns"
+read: docs/design/island-mode-multi-writer.md
+matches:
+  - "not_owner_site"

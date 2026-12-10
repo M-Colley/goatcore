@@ -34,5 +34,10 @@
     # runners on one goatnet would each auto-execute the same intake queue.
     - name: "Guard — admin surfaces are single-homed (ADR 1084 §D3)"
       ansible.builtin.include_tasks: tasks/assert-admin-write-host.yml
+      # One of the three surfaces that refuse a write whose class is not
+      # open: with island_write_classes set, the guard installs it at every
+      # site that declares its name (island-mode-multi-writer.md §9.2).
+      vars:
+        admin_write_island_surface: true
   roles:
     - onboard-runner

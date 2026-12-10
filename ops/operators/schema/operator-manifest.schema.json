@@ -25,6 +25,16 @@
       ],
       "additionalProperties": false,
       "properties": {
+        "accounts": {
+          "type": "object",
+          "description": "The person's handle in an external account the deployment declares in ops/offboard/accounts.yaml, keyed by the account id. One handle or a list; \"-\" states the person holds no account there. Read by the offboarding driver for accounts that match by declared handle (ADR 1272).",
+          "additionalProperties": {
+            "oneOf": [
+              { "type": "string", "minLength": 1 },
+              { "type": "array", "items": { "type": "string", "minLength": 1 }, "minItems": 1 }
+            ]
+          }
+        },
         "handle": {
           "type": "string",
           "pattern": "^[a-z0-9][a-z0-9-]{1,30}[a-z0-9]$",
@@ -157,7 +167,7 @@
             "partner",
             "civil"
           ],
-          "description": "Affiliation kind — WHAT SORT OF ENTITY this is. vendor = commercial company. organic = belonging to the sovereign that RUNS THIS ENVIRONMENT (relative to the operator, not to any one nation — on a Lithuanian-sovereign goatnet a Lithuanian unit is organic). partner = MISNAMED VALUE, read it as 'foreign government/military organisation' (incl. multinational bodies such as NATO/SHAPE/EU — marked via the nation field, not a distinct kind). It borrows a word that means something exact elsewhere: partner = EXTERNAL TO THE ALLIANCE, which is affiliation.alliance_standing, not this field. An allied foreign army is kind=partner AND alliance_standing=member, so this value says nothing about alliance standing and must never be read as doing so (ADR 1148). civil = non-governmental civil-society participant (academia, independent researcher, NGO, non-profit). Cert URI-SAN aff-kind=<kind>. Orthogonal to role — a DEVELOPER may be any kind. DEPRECATED AND NO LONGER REQUIRED (ADR 1151 migration step 5): this field asks two independent questions at once — what legal kind of thing this is, and whether it is ours or foreign — which is why a foreign commercial vendor has no correct value. Declare affiliation.sector (plus affiliation.gov_branch when sector is state) instead, and this value is DERIVED: commercial→vendor, civil-society→civil, state→organic or partner by whether the nation equals the goatnet's operating sovereign. It is still ACCEPTED and still emitted, and an explicit value still beats the derivation, so no existing manifest changes meaning and NOTHING RE-MINTS — aff-kind in the URI-SAN is attribution only, never a write prefix."
+          "description": "Affiliation kind — WHAT SORT OF ENTITY this is. vendor = commercial company. organic = belonging to the sovereign that RUNS THIS ENVIRONMENT (relative to the operator, not to any one nation — on a sovereign's goatnet, a unit of that sovereign is organic). partner = MISNAMED VALUE, read it as 'foreign government/military organisation' (incl. multinational bodies such as NATO/SHAPE/EU — marked via the nation field, not a distinct kind). It borrows a word that means something exact elsewhere: partner = EXTERNAL TO THE ALLIANCE, which is affiliation.alliance_standing, not this field. An allied foreign army is kind=partner AND alliance_standing=member, so this value says nothing about alliance standing and must never be read as doing so (ADR 1148). A partner member is onboarded only in an exercise or learning goatnet, because a production environment hosts one sovereign (ADR 1208). civil = non-governmental civil-society participant (academia, independent researcher, NGO, non-profit). Cert URI-SAN aff-kind=<kind>. Orthogonal to role — a DEVELOPER may be any kind. DEPRECATED AND NO LONGER REQUIRED (ADR 1151 migration step 5): this field asks two independent questions at once — what legal kind of thing this is, and whether it is ours or foreign — which is why a foreign commercial vendor has no correct value. Declare affiliation.sector (plus affiliation.gov_branch when sector is state) instead, and this value is DERIVED: commercial→vendor, civil-society→civil, state→organic or partner by whether the nation equals the goatnet's operating sovereign. It is still ACCEPTED and still emitted, and an explicit value still beats the derivation, so no existing manifest changes meaning and NOTHING RE-MINTS — aff-kind in the URI-SAN is attribution only, never a write prefix."
         },
         "alliance_standing": {
           "type": "string",
@@ -321,7 +331,7 @@
           "type": "integer",
           "minimum": 0,
           "maximum": 5,
-          "description": "How many phones or tablets this person may enroll on a SEPARATE handset setup key, minted OBSERVER-only with this reuse count and the same peer-name prefix as the device key. Default 1 when omitted; 0 mints no handset key. Capacity, not authorization (ADR 1175)."
+          "description": "How many phones or tablets this person may enroll on a SEPARATE handset setup key, minted OBSERVER-only with this reuse count and the same peer-name prefix as the device key. Default 0 when omitted: no handset key is minted. Capacity, not authorization (ADR 1175)."
         },
         "auto_groups": {
           "type": "array",
@@ -424,7 +434,7 @@
               "GRAFANA-ADMIN",
               "GRAFANA-READONLY",
               "IAM-ADMIN",
-              "NETBIRD-ADMIN"
+              "NETBIRD-ADMIN", "TACTICAL-ADMIN"
             ]
           },
           "uniqueItems": true,

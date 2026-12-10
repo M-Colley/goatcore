@@ -1,0 +1,25 @@
+---
+# The NVMe tier keeps the data root on the dedicated NVMe mounted at
+# /opt/docker-data (ADR 0826), so that mount must exist before anything is
+# written under it. The emmc tier keeps the data root on the root filesystem
+# (the guard in main.yml refuses one under /opt/docker-data), so it has no such
+# mount to require. Kept in its own file so its test runs it as the role does.
+- name: obs-host | the NVMe tier's mount at /opt/docker-data
+  when: obs_storage_tier == 'nvme'
+  block:
+    - name: Pre-flight — obs_data_root parent (NVMe at /opt/docker-data) exists
+      ansible.builtin.stat:
+        path: /opt/docker-data
+      register: _obs_nvme_stat
+
+    - name: Fail if /opt/docker-data is missing (NVMe LUKS not yet up?)
+      ansible.builtin.assert:
+        that:
+          - _obs_nvme_stat.stat.exists | default(false)
+          - _obs_nvme_stat.stat.isdir | default(false)
+        fail_msg: |
+          /opt/docker-data is missing on this host. Per ADR 0826 every
+          Orin gets a 1 TB NVMe mounted at /opt/docker-data. Run
+          ops/ansible/mgmt-host-luks.yml against this host first, or, on a
+          host without that NVMe, set obs_storage_tier: emmc with its
+          prometheus_retention_size and an obs_data_root on the root filesystem.

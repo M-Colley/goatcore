@@ -1,0 +1,52 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# postgres-database-role-setting.yml: before a role reads a store database's
+# tables as postgres, check in the catalog (in the postgres database) that none
+# of the databases it names carries a database-wide role or
+# session_authorization setting, and stop with GB-511 naming the database and
+# the setting when one does:
+#
+#   - name: <role> | no database-wide role setting in <db>
+#     ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-database-role-setting.yml"
+#     vars:
+#       pgrs_server: "{{ <the container's name> }}"
+#       pgrs_psql: [docker, exec, "{{ <container> }}", psql, -X, -U, postgres, -d, postgres]
+#       pgrs_databases: ["{{ <db> }}"]
+#
+# The query reads every database's settings and names none in its text; the
+# list is matched here. Sessions into a store database also start with
+# -c role=none, so this check reports a setting rather than being the only guard.
+
+- name: "postgres role setting | read the database-wide role settings on {{ pgrs_server }}"
+  ansible.builtin.command:
+    argv: "{{ pgrs_psql + ['-tA', '-F', '|', '-c', pgrs_query] }}"
+  vars:
+    pgrs_query: >-
+      SELECT d.datname, c
+      FROM pg_db_role_setting r
+      JOIN pg_database d ON d.oid = r.setdatabase
+      CROSS JOIN LATERAL unnest(r.setconfig) AS u(c)
+      WHERE (r.setrole = 0 OR r.setrole = (SELECT o.oid FROM pg_roles o WHERE o.rolname = session_user))
+        AND (c LIKE 'role=%' OR c LIKE 'session_authorization=%')
+      ORDER BY 1, 2
+  register: pgrs_read
+  changed_when: false
+  check_mode: false
+
+- name: "postgres role setting | {{ pgrs_databases | join(', ') }} carry no database-wide role setting"
+  ansible.builtin.assert:
+    that:
+      - pgrs_found | length == 0
+    fail_msg: >-
+      GB-511: on {{ pgrs_server }}, {{ pgrs_found | map('replace', '|', ' carries ', 1) | join('; ') }}:
+      a role setting (pg_db_role_setting); goatcore never sets one. Check who set it,
+      then, as the bootstrap role, {{ pgrs_found
+      | map('regex_replace', '^([^|]*)[|]([a-z_]+)=.*$', 'ALTER DATABASE \1 RESET \2')
+      | unique | join('; ') }}, and run again.
+    quiet: true
+  vars:
+    pgrs_found: >-
+      {{ pgrs_read.stdout_lines
+         | select('match', '^(' ~ (pgrs_databases | map('regex_escape') | join('|')) ~ ')[|]')
+         | list }}

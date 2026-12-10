@@ -1,6 +1,6 @@
 # Anycast for the relay endpoint tier — design
 
-**Status:** Active (added 2026-05-04, operationalizes [ADR 0221](../adr/0221-anycast-relay-tier.md)).
+**Status:** Designed, not built (added 2026-05-04, operationalizes [ADR 0221](../adr/0221-anycast-relay-tier.md), Proposed). No Anycast prefix, BGP announcement or Anycast service configuration exists under `terraform/` or `ops/`, and the Path A / Path B spike (§2.3) has not run.
 
 This document is the operational design for Anycast-based relay endpoint reachability. Where the ADR commits to the *what* and *why*, this document defines the *how* — the two-path decision (own ASN vs Anycast-as-a-service), PoP topology, transport behavior under route flap, BGP + RPKI mechanics, observability hooks, migration sequencing, DDoS-absorption posture, and the spike that decides Path A vs Path B.
 

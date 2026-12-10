@@ -40,10 +40,7 @@
 
 - name: Install iproute2 + iptables + bridge tooling
   ansible.builtin.apt:
-    name:
-      - iproute2
-      - iptables
-      - bridge-utils
+    name: "{{ vxlan_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600

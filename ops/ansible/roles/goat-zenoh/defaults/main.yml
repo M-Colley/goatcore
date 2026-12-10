@@ -45,7 +45,7 @@ goat_zenoh_extra_ca_deliver: []
 # FIPS goatnets override this to ghcr.io/{{ ghcr_org }}/zenoh-pqc-fips + set
 # goat_zenoh_fips_variant: true (see below). Prior bare-upstream base:
 # eclipse/zenoh:1.9.0@sha256:157965d7 (kept in the deploy-history ledger).
-zenoh_router_image: "ghcr.io/{{ ghcr_org }}/zenoh-pqc@sha256:372de39d2e8b64fe7157194173f1b7ac6eac2700ff04c49cce2ce3c284a6fdb2"
+zenoh_router_image: "ghcr.io/{{ ghcr_org }}/zenoh-pqc@sha256:2331b1489a8e3503184267399b6765ece02e7b4fcefcaaff722bf2edc3ba0af0"
 
 # ---- File-descriptor bulkhead --------------------------------------
 # nofile ulimit for the router container. The per-uuid slot pool spawns one
@@ -128,6 +128,17 @@ goat_zenoh_tx_queue_size: ~              # unset -> zenoh default (2). See ceili
 # flip it while leaving the upstream image pin in place (the baked path would
 # be empty and storages would not spawn).
 goat_zenoh_fips_variant: false
+
+# ADR 1305 decision 5 step 3: true starts the FIPS router with
+# GOAT_ZENOH_KX_PQ_ONLY=true, so its listener and its outbound client use
+# SecP256r1MLKEM768 and no other key-exchange group; a peer that does not
+# offer it is refused. Turn it on for a goatnet only after every program client
+# and partner router that reaches this router offers SecP256r1MLKEM768
+# (docs/design/validated-encryption-every-hop.md §7.2). Needs
+# goat_zenoh_fips_variant and an image whose boot marker reads
+# "SecP256r1MLKEM768 only key exchange"; the play refuses anything else. Off,
+# the compose file renders exactly as without this setting.
+goat_zenoh_kx_pq_only: false
 goat_zenoh_backend_search_dir: "{{ '/opt/zenoh/plugins-baked' if goat_zenoh_fips_variant | bool else '/opt/zenoh/plugins' }}"
 
 # ---- Router ZID pinning (deterministic, per-host stable) -------------------
@@ -161,15 +172,15 @@ goat_zenoh_router_zid: "{{ (goat_zenoh_zid_seed | hash('sha256'))[:32] | regex_r
 # Pinned in lockstep with zenoh_router_image; see the parent zenoh role
 # defaults for the same shape. SHA256s come from the GitHub release-asset
 # API for eclipse-zenoh/zenoh-backend-rocksdb at the matching tag.
-goat_zenoh_rocksdb_backend_version: "1.9.0"
+goat_zenoh_rocksdb_backend_version: "1.10.2"
 goat_zenoh_rocksdb_backend_url_template: >-
   https://github.com/eclipse-zenoh/zenoh-backend-rocksdb/releases/download/{version}/zenoh-backend-rocksdb-{version}-{arch}-unknown-linux-musl-standalone.zip
 goat_zenoh_rocksdb_backend_arch_map:
   aarch64: "aarch64"
   x86_64:  "x86_64"
 goat_zenoh_rocksdb_backend_sha256_map:
-  aarch64: "298734a4f50dfa12c27337cbafeb7d99949f4f3fda4c330ff6891d39fdd97112"
-  x86_64:  "88b13af5ddaadff9ec55c61765db6344666ae38731257877023b07c59a0c4bd1"
+  aarch64: "b8c5a89c9b7fe0843068918440efe7893be4ba71b5d6a8fd95864fd7a1e71827"
+  x86_64:  "2c6ca071adbab7e060c2146077c33e3088108beedd812c51974157f652ed1678"
 
 # Host plugin dir — bind-mounted into the container at /opt/zenoh/plugins.
 # The rocksdb backend .so lands here; config.json5's
@@ -177,14 +188,28 @@ goat_zenoh_rocksdb_backend_sha256_map:
 goat_zenoh_plugin_dir: "/opt/{{ zenoh_stack }}/plugins"
 
 # ---- Network bind ----------------------------------------------------------
-# Router listener — TLS-required by default. The trial design has vendors
-# connect "direct-on-LAN" using the per-vendor cert as the only credential.
-# Bind to the host's LAN IP, not 0.0.0.0 — the router is mesh-aware via
-# NetBird (per the architectural through-line in zenoh-trial-fabric.md
-# §"Zenoh deployment shape") but for a trial it ALSO listens
-# on the underlay LAN.
-goat_zenoh_listen_host: "0.0.0.0"        # operator overrides to LAN IP at deploy
+# Router listener — mTLS-required. Every connection between a goatnet's
+# machines travels inside a NetBird tunnel, so the data router listens on its
+# NetBird address and on loopback. Devices that must connect on the
+# local network do so through an octo-pod or a tactical pod, which reach the
+# router over the mesh (docs/design/zenoh-data-fabric.md, "Zenoh inside NetBird").
+# Containers on the router's Docker network reach it by name
+# (`<zenoh_stack>-router:7447`) and need neither.
+#
+# goat_zenoh_listen_host is the mesh address: the address of
+# goat_zenoh_mesh_iface (below) from facts, or zenoh_listen_host_override where
+# a goatnet names it (a host whose mesh interface is not wt0, a test lab with
+# no mesh). The role's pre-flight requires an IPv4 address here.
+goat_zenoh_listen_host: "{{ zenoh_listen_host_override | default(ansible_facts[goat_zenoh_mesh_iface]['ipv4']['address'] | default('')) }}"
 goat_zenoh_listen_port: 7447
+# Also publish the fabric port on 127.0.0.1, for a client that runs on the
+# router host outside the router's Docker network.
+goat_zenoh_listen_loopback: true
+# One LAN address the router also publishes on. Empty by default; only a LAN
+# goatlite sets it (ops/scripts/goatlite-render.py), because its goat contexts
+# dial the one box on its LAN address (goatlite_host) and a LAN goatlite has no
+# octo-pod or tactical pod in front of it. Any other goatnet leaves it empty.
+goat_zenoh_listen_lan_host: ""
 
 # ---- Router-to-router federation (ADR 0844 topology + ADR 1020 goat↔goat) ----
 # Peer router mesh endpoints this router DIALS, e.g. ["tls/<peer-mesh-ip>:7447"].
@@ -216,15 +241,15 @@ goat_zenoh_rest_host: "127.0.0.1"        # operator overrides to LAN IP for port
 goat_zenoh_rest_port: 8000
 
 # ---- Boot-race healer ------------------------------------------------------
-# When goat_zenoh_listen_host is the netbird mesh IP (the ADR 0844 +
-# F-140 default the zenoh-deploy.yml playbook sets), the router's
+# goat_zenoh_listen_host is the netbird mesh IP (ADR 0844), so the router's
 # host-port publish can't bind at boot until netbird has assigned that IP to
 # the mesh interface. Docker can't simply be ordered after the IP — the
 # netbird daemon enrolls against the netbird-mgmt *container*, so gating
 # docker on the mesh IP would deadlock. Instead the goat-zenoh-mesh-
 # boot.service oneshot runs after docker is up, waits (bounded) for the IP,
 # then `compose up -d`s the router. See mesh-boot.sh.j2 + F-182.
-#   iface   — netbird data-plane device (wt0 on the mgmt-hosts)
+#   iface   — netbird data-plane device (wt0 on the mgmt-hosts); its address
+#             is goat_zenoh_listen_host's default
 #   timeout — bounds the wait so a never-enrolled host still attempts a
 #             start and logs why, rather than hanging the boot unit.
 goat_zenoh_mesh_iface: "wt0"
@@ -343,10 +368,15 @@ zenoh_slot_pool_salt: ""
 # from its registry and writes here (beside config.json5, in the directory the
 # portal already mounts r/w). The role reads it on every render; a missing file
 # fails the play rather than render every slot with no CN, which would lock out
-# every holder. A fresh standup with no portal yet sets
-# zenoh_slot_fragment_bootstrap: true for its first run.
+# every holder. zenoh_slot_fragment_bootstrap: true renders without it; standup
+# phase 9 sets it only through zenoh-deploy.yml's first-render check
+# (tasks/zenoh-slot-fragment-first-render.yml), when no holder can be cut off.
 goat_zenoh_slot_fragment_path: "{{ goat_zenoh_config_path | dirname }}/slot-fragment.json5"
 zenoh_slot_fragment_bootstrap: false
+# The portal's container name (goat-zenoh-portal's portal_container_name): the
+# first-render check refuses to bootstrap on a host where it exists, or where
+# docker cannot say whether it does.
+goat_zenoh_portal_container_name: "goat-zenoh-portal"
 # The host-side reload watcher (files/slot-fragment-reload.py, systemd .path +
 # .timer). zenohd 1.9 loads access_control only at start, so the watcher
 # recreates the router: within zenoh_slot_reload_min_gap_s of a change that
@@ -388,11 +418,16 @@ zenoh_lazy_registry_db: "/opt/goat-zenoh-portal/registry.db"
 # Which store holds that registry (ADR 1165 step A). Follows the goatnet's
 # portal_store: on postgres the pre-flight reads the slots table through
 # `docker exec <container> psql` (local socket, read-only session) and
-# zenoh_lazy_registry_db is unused.
-zenoh_lazy_registry_store: "{{ portal_store | default('sqlite') }}"
-zenoh_lazy_registry_pg_container: "{{ portal_db_container | default('postgres-a') }}"
-zenoh_lazy_registry_pg_db: "{{ portal_db_name | default('portal_registry') }}"
-zenoh_lazy_registry_pg_user: "{{ portal_db_user | default('portal') }}"
+# zenoh_lazy_registry_db is unused. The container, database, schema and login
+# are goat-zenoh-portal-store's own (the pre-flight loads its defaults first),
+# so they follow admin_stores_shared_database (ADR 1296): the portal_registry
+# database and public while it is false, goat_admin and schema portal_registry
+# while it is true.
+zenoh_lazy_registry_store: "{{ portal_store }}"
+zenoh_lazy_registry_pg_container: "{{ portal_db_container }}"
+zenoh_lazy_registry_pg_db: "{{ portal_db_database }}"
+zenoh_lazy_registry_pg_schema: "{{ portal_db_tables_schema }}"
+zenoh_lazy_registry_pg_user: "{{ portal_db_user }}"
 zenoh_lazy_slot_storage: false
 zenoh_active_slot_anchors: []
 
@@ -516,6 +551,15 @@ zenoh_peer_cross_tenant_read: []
 # byte-identical to the pre-1104 config. Only meaningful under
 # zenoh_identity_model: per-uuid-slot-pool.
 zenoh_copublish_enabled: false
+
+# ADR 1251 phase 4 (docs/design/pod-carriage-and-provenance.md §2, §7.3): let a
+# pod's connection write the slots its carriage rules cover, and an ingress
+# adapter's connection write the keyless sources that name it. Renders one
+# carry-<anchor> policy per pool slot, bound to that slot's own slot-w-<anchor>
+# rule; the portal fills carry-<anchor> with the carriers' leaf CNs in the slot
+# fragment. Off: the render is byte-identical to the config without it. Only
+# meaningful under zenoh_identity_model: per-uuid-slot-pool.
+zenoh_carriage_core_enabled: false
 # zenoh_multipub_topics — the registered key-BASES that persist, e.g.
 #   [ "multipub/1a2b3c4d/5e6f7a8b" ]
 # ⇒ a rocksdb store on multipub/1a2b3c4d/5e6f7a8b/**.
@@ -708,3 +752,8 @@ goat_zenoh_memory_reservation: 512M  # the router container's memory reservation
 # count that store as undeclared; ops/ansible/zenoh-drop-partner-store.yml deletes
 # it once the router runs without it. Empty: nothing is being dropped.
 goat_zenoh_drop_partner_store: ""
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+goat_zenoh_packages:
+  - unzip

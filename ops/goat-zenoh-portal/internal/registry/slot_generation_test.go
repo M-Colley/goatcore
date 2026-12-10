@@ -298,7 +298,7 @@ func TestMigration2_backfillsUnknownLeaves(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	r, err := registry.Open(dsn)
+	r, err := registry.MigrateAndOpen(dsn)
 	if err != nil {
 		t.Fatalf("open (applies migration 2): %v", err)
 	}

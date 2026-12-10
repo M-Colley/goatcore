@@ -58,6 +58,11 @@ def classify(path):
     on = triggers(doc)
     filtered = any(isinstance(v, dict) and ("paths" in v or "paths-ignore" in v)
                    for k, v in on.items() if k in ("push", "pull_request", "pull_request_target"))
+    # A workflow that reports one result on every pull request moves its path list
+    # into a changes job (ops/ci/changed-paths.py): it is still path-filtered.
+    steps = [st for j in (doc.get("jobs") or {}).values() if isinstance(j, dict)
+             for st in (j.get("steps") or []) if isinstance(st, dict)]
+    filtered = filtered or any("ops/ci/changed-paths.py" in str(st.get("run", "")) for st in steps)
     return filtered, "workflow_dispatch" in on
 
 

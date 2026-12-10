@@ -74,6 +74,7 @@
         - relay-health                    # Thor overlay: static nginx
         - oauth2-proxy-relay-health       # Thor overlay: the admin gate
         - relay-metrics-ingest            # Thor overlay: the private ingest
+        - relay-metrics-ingest-spiffe-helper  # Thor mutual-TLS overlay: the ingest's SVID
         - relay-health-traefik            # standalone public gate (if ever here)
         - relay-health-oauth2-proxy       # standalone public gate (if ever here)
 
@@ -82,6 +83,15 @@
     # the play, so a publisher change (e.g. a new extra target) reaches a
     # sunset Thor. The peer-name resolver and the zenoh probe are re-rendered
     # below for the same reason.
+    # A host declared with the dashboard off from its first deploy has never
+    # run the enabled path, so the directory the feeders below install into
+    # does not exist yet.
+    - name: relay-health | sunset — the feeders' directory exists on a host that never served
+      ansible.builtin.file:
+        path: "{{ relay_health_dir }}"
+        state: directory
+        mode: "0755"
+
     - name: relay-health | sunset — keep the cloud-feeder allowlist publisher current
       ansible.builtin.include_tasks: allowlist-publisher.yml
 
@@ -323,6 +333,7 @@
         mode: "0755"
 
     - name: relay-health | render goatnet-summary-publish env (mode 0600 — carries the token)
+      diff: false
       ansible.builtin.template:
         src: goatnet-summary-publish.env.j2
         dest: "{{ relay_health_dir }}/goatnet-summary-publish.env"
@@ -424,7 +435,7 @@
 # --- iperf3 capacity-probe target (cloud box only; mesh-bound) ---
 - name: relay-health | install iperf3 (capacity-probe target)
   ansible.builtin.apt:
-    name: iperf3
+    name: "{{ relay_health_packages }}"
     state: present
     update_cache: true
   when: relay_health_iperf3_target_enabled | bool
@@ -631,14 +642,31 @@
 # ---------------------------------------------------------------------------
 # 3. Hydra OIDC client (idempotent upsert by client_id; mirror id-console).
 #    Thor mode only — standalone (PHASE 1) has no Ory/Hydra and no gate.
+#    Not at a joining site whose client is written at the goatnet's hub
+#    (site-oidc-client-at-hub.yml; write inventory K15): `goatbuilder
+#    join-node` runs the play with relay_health_oidc_client_at_hub=true and
+#    relay_health_oauth2_proxy_oidc_client_id=relay-health-<site_id>.
 # ---------------------------------------------------------------------------
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "relay-health | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: relay-health oidc-client
+  when:
+    - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
+
 - name: relay-health | Hydra admin reachable
   ansible.builtin.uri:
     url: "{{ relay_health_oidc_hydra_admin }}/health/ready"
     status_code: 200
   retries: 5
   delay: 2
-  when: not (relay_health_standalone | bool)
+  when:
+    - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
 
 - name: relay-health | check OIDC client at Hydra
   ansible.builtin.uri:
@@ -646,10 +674,15 @@
     status_code: [200, 404]
     return_content: true
   register: relay_health_client_get
-  when: not (relay_health_standalone | bool)
+  when:
+    - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
 
 - name: relay-health | desired OIDC client config
-  when: not (relay_health_standalone | bool)
+  no_log: true
+  when:
+    - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
   ansible.builtin.set_fact:
     relay_health_client_config:
       client_id: "{{ relay_health_oauth2_proxy_oidc_client_id }}"
@@ -673,6 +706,7 @@
     status_code: 201
   when:
     - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
     - relay_health_client_get.status == 404
   no_log: true
 
@@ -685,6 +719,7 @@
     status_code: 200
   when:
     - not (relay_health_standalone | bool)
+    - not (relay_health_oidc_client_at_hub | default(false) | bool)
     - relay_health_client_get.status == 200
   no_log: true
 
@@ -694,6 +729,7 @@
 #    Standalone (ADR 1061): a self-contained compose, no oauth2-proxy.
 # ---------------------------------------------------------------------------
 - name: relay-health | render oauth2-proxy env (mode 0600)
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-relay-health.env.j2
     dest: "{{ relay_health_oauth2_proxy_envfile }}"
@@ -839,6 +875,7 @@
     - restart relay-health oauth2-proxy
 
 - name: relay-health | render PUBLIC oauth2-proxy env → Dex (mode 0600)
+  diff: false
   ansible.builtin.template:
     src: oauth2-proxy-relay-health-public.env.j2
     dest: "{{ relay_health_dir }}/oauth2-proxy.env"
@@ -926,6 +963,7 @@
   notify: reload relay-health compose
 
 - name: relay-health | compose-time .env entries (Thor — oauth2)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^{{ item.k }}="
@@ -942,6 +980,7 @@
   notify: reload relay-health compose
 
 - name: relay-health | compose-time .env entries (standalone)
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ relay_health_dir }}/.env"
     regexp: "^{{ item.k }}="
@@ -959,6 +998,7 @@
 # PHASE 2 public compose-time vars (the FQDN + ACME email + the Cloudflare
 # DNS-01 token Traefik needs). no_log: the token is secret.
 - name: relay-health | compose-time .env entries (PUBLIC — Traefik/ACME)
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ relay_health_dir }}/.env"
     regexp: "^{{ item.k }}="
@@ -981,6 +1021,7 @@
 # no_log: the bearer token. Gated; the compose service uses `:?` required vars.
 # Path is mode-aware: Thor base .env vs the standalone project .env.
 - name: relay-health | relay-metrics ingest .env entries (ADR 1058)
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ (relay_health_dir ~ '/.env') if (relay_health_standalone | bool) else '/opt/mgmt-host/.env' }}"
     regexp: "^{{ item.k }}="
@@ -1014,6 +1055,97 @@
     - { k: "CROSS_FLEET_ALLOWED_NAMES", v: "{{ relay_health_cross_fleet_allowed | default('') }}" }
   when: relay_metrics_ingest_enabled | default(true) | bool
   no_log: true
+  notify: reload relay-health compose
+
+# Front door over mutual TLS (ADR 1302 decision 2): the ingest's second
+# listener, admitting only the site Traefik's SVID (defaults
+# relay_metrics_ingest_frontdoor_tls_*). Its own compose overlay, so the plain
+# ingest is unchanged with the switch off.
+- name: relay-health | ingest front door needs the Thor overlay and the ingest
+  ansible.builtin.assert:
+    that:
+      - not (relay_health_standalone | bool)
+      - relay_metrics_ingest_enabled | default(true) | bool
+      - (relay_metrics_ingest_frontdoor_tls_port | int) > 0
+      - (relay_metrics_ingest_frontdoor_tls_port | int) < 65536
+      - relay_metrics_ingest_frontdoor_tls_allowed_client_ids is regex('^spiffe://[^,\s]+(,spiffe://[^,\s]+)*$')
+    fail_msg: >-
+      relay_metrics_ingest_frontdoor_tls_enabled needs the Thor overlay
+      (relay_health_standalone false: the standalone host has no SPIRE agent),
+      relay_metrics_ingest_enabled, a port number, and
+      relay_metrics_ingest_frontdoor_tls_allowed_client_ids as comma-separated
+      spiffe:// IDs.
+    quiet: true
+  when: relay_metrics_ingest_frontdoor_tls_enabled | bool
+
+- name: relay-health | ingest front door SVID directory (written by its spiffe-helper)
+  ansible.builtin.file:
+    path: "{{ relay_health_dir }}/svid"
+    state: directory
+    owner: root
+    group: root
+    mode: "0700"
+  when: relay_metrics_ingest_frontdoor_tls_enabled | bool
+
+# Both bind-mounted: a change needs the ingest (or helper) restarted.
+- name: relay-health | ingest front door OpenSSL and spiffe-helper configs
+  ansible.builtin.copy:
+    src: "{{ item }}"
+    dest: "{{ relay_health_dir }}/{{ item | basename }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - "{{ relay_health_src_dir }}/relay-metrics-ingest-openssl.cnf"
+    - relay-metrics-ingest-spiffe-helper.conf
+  when: relay_metrics_ingest_frontdoor_tls_enabled | bool
+  notify:
+    - reload relay-health compose
+    - restart relay-metrics-ingest
+
+# Without the switch the role only removes the entry an earlier run made, where
+# this host's SPIRE server answers (a goatnet without SPIRE has no entry).
+- name: relay-health | SPIRE server answers (ingest front door entry)
+  ansible.builtin.command:
+    argv: [docker, exec, spire-server, "{{ spire_bin_dir | default('/opt/spire/bin') }}/spire-server", healthcheck]
+  register: relay_metrics_ingest_spire_server
+  changed_when: false
+  failed_when: false
+  become: true
+  when: not (relay_metrics_ingest_frontdoor_tls_enabled | bool)
+
+- name: relay-health | SPIRE entry for the ingest's spiffe-helper
+  ansible.builtin.include_tasks: "{{ role_path }}/../spire/tasks/entry.yml"
+  vars:
+    spire_entry_spiffe_id: relay-metrics-ingest
+    spire_entry_selector: "docker:label:com.docker.compose.service:relay-metrics-ingest-spiffe-helper"
+    spire_entry_dns_name: relay-metrics-ingest
+    spire_entry_state: "{{ 'present' if (relay_metrics_ingest_frontdoor_tls_enabled | bool) else 'absent' }}"
+  when: >-
+    (relay_metrics_ingest_frontdoor_tls_enabled | bool)
+    or (relay_metrics_ingest_spire_server.rc | default(1)) == 0
+
+- name: relay-health | render the ingest front-door compose overlay
+  ansible.builtin.template:
+    src: docker-compose.relay-health-mtls.yml.j2
+    dest: "{{ relay_metrics_ingest_mtls_compose_file }}"
+    owner: root
+    group: root
+    mode: "0644"
+  when: relay_metrics_ingest_frontdoor_tls_enabled | bool
+  notify: reload relay-health compose
+
+# Switch off: compose drops the overlay, so the ingest comes back plain on the
+# next up; the helper is outside the remaining files and is removed here.
+- name: relay-health | ingest front door off — remove its spiffe-helper
+  ansible.builtin.command:
+    cmd: docker rm -f relay-metrics-ingest-spiffe-helper
+  register: relay_metrics_ingest_helper_rm
+  changed_when: "'relay-metrics-ingest-spiffe-helper' in relay_metrics_ingest_helper_rm.stdout"
+  failed_when: false
+  when:
+    - not (relay_metrics_ingest_frontdoor_tls_enabled | bool)
+    - not (relay_health_standalone | bool)
   notify: reload relay-health compose
 
 # ADR 1055 — peer-name resolver. Shared task file: the sunset path renders it too,

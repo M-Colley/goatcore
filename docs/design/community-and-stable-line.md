@@ -182,7 +182,9 @@ passes this check, and the merged tree alone passes `changelog.py check`, the
 two steps a merge queue's changelog guard runs. A pull request that changes
 `CHANGELOG.md` itself (a release, or release notes) is refused while the
 base's `CHANGELOG.md` has a `## X.Y.Z` section its own lacks: it is rebased
-first. Before the pointer line, a branch cut before a release carried its
+first. A section folded on `main`, never tagged and replaced by another version
+(`1.0.0-rc.1`, released as 0.10.0) is listed in
+`ops/release/changelog-withdrawn.txt` and is not looked for; built. Before the pointer line, a branch cut before a release carried its
 rendered entry into the old Unreleased section, and a three-way merge put
 those lines inside the release, as two pull requests did after 0.7.0; that
 is why the check exists. The check reads the merge

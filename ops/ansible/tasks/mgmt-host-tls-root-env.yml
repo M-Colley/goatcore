@@ -19,6 +19,7 @@
 #
 # Requires: compose_dir (the directory must exist).
 - name: Write the Traefik certificate directory to .env
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ compose_dir }}/.env"
     regexp: "^TRAEFIK_TLS_ROOT="

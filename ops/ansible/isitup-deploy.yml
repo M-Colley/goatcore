@@ -63,5 +63,11 @@
       failed_when: traefik_check.stdout == ""
 
   roles:
+    # A joining site's client is written at the goatnet's hub
+    # (site-oidc-client-at-hub.yml; a Hydra client is a write only the hub
+    # makes, write inventory K15): `goatbuilder join-node` runs this play with
+    # isitup_oidc_client_at_hub=true and isitup_oidc_client_id=isitup-<site_id>,
+    # and the play writes no client. Unset, the play writes it here as before.
     - role: isitup-oidc-client
+      when: not (isitup_oidc_client_at_hub | default(false) | bool)
     - role: isitup

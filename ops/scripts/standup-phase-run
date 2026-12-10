@@ -23,7 +23,9 @@
 #    refuses before it runs and names each NAME, on every profile. An empty value
 #    hands Ansible an empty Postgres password, which is worse than a stop.
 #
-# Exit: the command's own status; 3 when a name is empty; 2 on usage.
+# 3. Every $NAME or ${NAME} the command expands must be set (step 3 below, GB-369).
+#
+# Exit: the command's own status; 3 when a name is empty or unset; 2 on usage.
 set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 POSTURE="$HERE/../secrets/posture.py"
@@ -32,6 +34,26 @@ check_only=0
 if [ "${1:-}" = "--check" ]; then check_only=1; shift; fi
 [ $# -eq 1 ] || { echo "usage: standup-phase-run [--check] '<command>'" >&2; exit 2; }
 cmd="$1"
+
+# The step's start-up trace (docs/design/goatbuilder-speed.md, "Where a step's
+# start-up goes"): this layer's name and the time, appended to the file the run
+# named in GOAT_STARTUP_TRACE. Never an argument, a variable or a value.
+goat_startup_mark() {
+  [ -n "${GOAT_STARTUP_TRACE:-}" ] || return 0
+  local t="${EPOCHREALTIME-}"; t="${t/,/.}"; [ -n "$t" ] || t="$(date +%s)"
+  ( umask 077; printf '%s\t%s\n' "$t" "$1" >> "$GOAT_STARTUP_TRACE" ) 2>/dev/null || true
+}
+# A run that keeps start-up traces names their directory (GOAT_STARTUP_TRACE_DIR,
+# under its state directory); each step gets its own file there, mode 0600. The
+# store's re-entry below keeps the step's file and marks the store as loaded.
+if [ "$check_only" = 0 ]; then
+  if [ -n "${GOAT_STARTUP_TRACE:-}" ] && [ "${GOAT_STANDUP_PHASE_LOADED:-}" = 1 ]; then
+    goat_startup_mark store-loaded
+  elif [ -n "${GOAT_STARTUP_TRACE_DIR:-}" ]; then
+    GOAT_STARTUP_TRACE="$( (umask 077; mkdir -p "$GOAT_STARTUP_TRACE_DIR" && mktemp "$GOAT_STARTUP_TRACE_DIR/step-$(date -u +%Y%m%dT%H%M%SZ)-XXXXXX") 2>/dev/null || true)"
+    if [ -n "$GOAT_STARTUP_TRACE" ]; then export GOAT_STARTUP_TRACE; goat_startup_mark phase-run; else unset GOAT_STARTUP_TRACE; fi
+  fi
+fi
 
 before_store="^python3 '[^']*/ops/(scripts/goatlite-render\.py' --site|secrets/posture\.py' init --if-env-file --env) [A-Za-z0-9_-]+$"
 if [[ "$cmd" =~ $before_store ]]; then GOAT_STANDUP_PHASE_LOADED=before-store; fi
@@ -43,6 +65,18 @@ if [ "$check_only" = 0 ] && [ -z "${GOAT_STANDUP_PHASE_LOADED:-}" ]; then
       export GOAT_STANDUP_PHASE_LOADED=1
       exec python3 "$POSTURE" exec -- "$0" "$cmd" ;;
   esac
+fi
+
+# A joining site's NetBird token is the founder's (ADR 1274: NetBird's users and
+# tokens replicate from the founder, so a joiner never mints one). The driver names
+# the joiner's variable (GOAT_JOINER_NB_TOKEN_AS) and the founder's
+# (GOAT_JOINER_NB_TOKEN_FROM); when the joiner's is empty, it takes the founder's
+# value here, after the store is loaded, in this process's environment only: never
+# stored, printed or placed on a command line. Only a <SITE>_NB_API_TOKEN name.
+nb_token_name='^[A-Z][A-Z0-9_]*_NB_API_TOKEN$'
+if [[ "${GOAT_JOINER_NB_TOKEN_AS:-}" =~ $nb_token_name ]] && [[ "${GOAT_JOINER_NB_TOKEN_FROM:-}" =~ $nb_token_name ]] \
+  && [ -z "${!GOAT_JOINER_NB_TOKEN_AS:-}" ] && [ -n "${!GOAT_JOINER_NB_TOKEN_FROM:-}" ]; then
+  export "$GOAT_JOINER_NB_TOKEN_AS=${!GOAT_JOINER_NB_TOKEN_FROM}"
 fi
 
 empty=()
@@ -64,5 +98,100 @@ if [ "${#empty[@]}" -gt 0 ]; then
   } >&2
   exit 3
 fi
+# 3. A name the command expands as $NAME or ${NAME} must be set here, after the store
+#    is loaded: bash -u would stop on it ('NAME: unbound variable') before the phase's
+#    program starts, partway through the phase (GB-369). Not read: single-quoted text
+#    (a nested command expands it later), an escaped \$, ${NAME:-x} and the other
+#    default forms, and a name the command assigns itself. The same reading as
+#    join-node's own check (crates/goatbuilder/src/envrefs.rs). Inline, so a copy of
+#    this script needs no other file.
+if ! unset_names="$(python3 - "$cmd" <<'PY'
+import os
+import re
+import sys
+
+NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
+
+def read(cmd):
+    """Every name cmd expands outside single quotes, without a default."""
+    out, i, single, double = set(), 0, False, False
+    while i < len(cmd):
+        ch = cmd[i]
+        if single:
+            single = ch != "'"
+            i += 1
+            continue
+        if ch == "\\":
+            i += 2
+        elif ch == "'" and not double:
+            single = True
+            i += 1
+        elif ch == '"':
+            double = not double
+            i += 1
+        elif ch == "$" and (m := NAME.match(cmd, i + 1)):
+            out.add(m.group())
+            i = m.end()
+        elif ch == "$" and cmd[i + 1:i + 2] == "{" and (m := NAME.match(cmd, i + 2)):
+            j = m.end()
+            nxt, nxt2 = cmd[j:j + 1], cmd[j + 1:j + 2]
+            defaulted = nxt in ("-", "=", "?", "+") or (nxt == ":" and nxt2 in ("-", "=", "+"))
+            if not defaulted:
+                out.add(m.group())
+            i = j
+        else:
+            i += 1
+    return out
+
+
+def assigned(cmd):
+    """The names cmd assigns itself."""
+    out = set()
+    words = [w for w in re.split(r"[\s;&|()]+", cmd) if w]
+    for k, w in enumerate(words):
+        w = w.lstrip('"')
+        name = w.split("=", 1)[0] if "=" in w else ""
+        if name and NAME.fullmatch(name):
+            out.add(name)
+        if w == "for" and k + 1 < len(words):
+            out.add(words[k + 1])
+        elif w in ("read", "export", "local", "declare", "readonly"):
+            for n in words[k + 1:]:
+                if "<" in n or ">" in n:
+                    break
+                if n.startswith("-"):
+                    continue
+                n = n.split("=", 1)[0]
+                if NAME.fullmatch(n):
+                    out.add(n)
+                else:
+                    break
+    return out
+
+
+def unset(cmd, env):
+    mine = assigned(cmd)
+    return sorted(n for n in read(cmd) if n not in mine and n not in env)
+
+
+for n in unset(sys.argv[1], os.environ):
+    print(n)
+PY
+)"; then
+  echo "standup-phase-run: could not read the command's variables (python3)" >&2
+  exit 2
+fi
+if [ -n "$unset_names" ]; then
+  # shellcheck disable=SC2086  # one name per line, each a shell word
+  set -- $unset_names
+  {
+    echo "standup-phase-run: GB-369 refusing to run this phase: it expands $*, which $( [ $# = 1 ] && echo is || echo are ) not set in this environment."
+    echo "  bash -u would stop on $( [ $# = 1 ] && echo it || echo each ) before the phase's command starts."
+    echo "  export $(printf '%s=<value> ' "$@")then re-run, or keep $( [ $# = 1 ] && echo it || echo them ) under your secrets posture."
+  } >&2
+  exit 3
+fi
 [ "$check_only" = 1 ] && exit 0
+goat_startup_mark command
 exec bash -euo pipefail -c "$cmd"

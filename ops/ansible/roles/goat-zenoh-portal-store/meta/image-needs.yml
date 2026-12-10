@@ -1,0 +1,7 @@
+# Commits of the portal image this role reads from; ops/ci/check-pin-source-commits.py
+# refuses a fleet pin built before one of them. A deployment's own pin is checked
+# at deploy time instead (GB-586).
+- component: portal
+  commit: e1d6cbbec045dfaf6b8781327732275eb37476f1
+  needed_by: tasks/schema-install.yml
+  what: the portal image has install-sql, which installs the registry schema

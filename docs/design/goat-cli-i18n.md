@@ -109,6 +109,17 @@ ADR 1024 decision 2 gives the boundary by category. This is the enumerated list 
 | **Interpolated contract values** | `{ $context }`, `{ $err }`, `{ $status }`, `{ $endpoint }`, backticked `goat …` commands and paths inside a localized message | reproduced verbatim *inside* the localized frame |
 | **clap's own chrome** | clap's `Usage:` / `Options:` / parser `error:` | not strings we own — English by ADR 1024 consequence; out of scope |
 
+**Context-name completion — built and measured (2026-11-12).** The hidden
+`goat _complete context-name` command uses the same local enumeration rule as
+`goat context ls` and `goat context use`: eligible names are UTF-8 directory
+entries only; `.bak` directories, plain files and symlink entries are excluded.
+Completion sorts that shared set, then applies the typed prefix. If enumeration
+fails, completion emits no candidates and exits successfully so the interactive
+shell stays quiet; `goat context ls` continues to propagate the error.
+Compiled-command regression tests measured the empty, matching, nonmatching,
+mixed-entry and enumeration-failure cases against isolated synthetic profile
+directories.
+
 ### The rules a reviewer applies
 
 1. **Labels are anchors; text is prose.** In `errors.rs::DisplayHuman` the `error:` / `help:` / `code:` line prefixes stay literal English (a script does `grep '^code:'`); only the `summary()` / `hint()` *text* after the prefix localizes. This keeps both the grep anchors and the `E_*` code stable while the human sentence translates.
@@ -238,7 +249,7 @@ Neither conversion sweeps every string — full externalization (help text, all 
 | Catalog set | English arbiter | What it holds | Locales |
 |---|---|---|---|
 | `goat-cli` | `crates/goat-cli/i18n/en/goat_cli.ftl` | goat's own prose (help, doctor, status, errors, storm brake) | 29 + the `tlh` easter egg |
-| `goat-errors` | `crates/goat-errors/i18n/en/errors.ftl`, **generated** from `ops/errors/catalog.yaml` by `ops/ci/check-error-catalog.py --write` | each catalog entry's title, what and causes (ADR 1199) | 29 |
+| `goat-errors` | `ops/errors/catalog.yaml` itself: no English `.ftl` is kept (a copy in catalog order conflicted between any two pull requests that added a code); `translate-ftl.py --catalog goat-errors` renders it with the catalog gate's `render_ftl` when it fills the locales, and `check-error-catalog.py` fails if `crates/goat-errors/i18n/en/errors.ftl` comes back (built) | each catalog entry's title, what and causes (ADR 1199) | 29 |
 | `goatbuilder` | `crates/goatbuilder/i18n/en/goatbuilder.ftl`, **generated** from the doc comments on `Cli`/`Cmd` by `GOATBUILDER_I18N_WRITE=1 cargo test -p goatbuilder i18n::` | help: the root, the global flags, every verb | 29 |
 
 **What localizes, and what never does.** The rule is this document's boundary, applied to the two new sets:

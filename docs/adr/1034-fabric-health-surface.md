@@ -1,6 +1,6 @@
 # ADR 1034 — Fabric health surface: participant-visible network health + per-producer footprint, published on-bus
 
-**Status:** Proposed (2026-06-08)
+**Status:** Accepted (2026-06-08) — built: the `goat-fabric-health` meter (goatstuff `ops/zenoh-trial-peers/fabric-health/`), its role `ops/ansible/roles/fabric-health/` and playbook `ops/ansible/fabric-health-deploy.yml`, and the `goat health` reader (`crates/goat-cli/src/cmd/health.rs`). The idle-probe (§2a v) is not built.
 **Repo scope:** goat core (`goat-fabric-health` service, `goat-cli` consumer, panoscope later)
 **Related:** [ADR 1033](1033-zenoh-qos-prioritization-reserved-mission-slice.md) (the QoS umbrella — this is its "Reveal" pillar, built first) · [`fabric-health-surface.md`](../design/fabric-health-surface.md) (the design) · [ADR 1022](1022-zenoh-denial-observability.md) (the expected-vs-actual monitor — sibling observability) · [ADR 0858](0858-zenoh-image-upstream-pivot.md) (the meter is a normal peer, not a router fork) · [ADR 1032](1032-zenoh-volatile-non-persisted-namespace-class.md) (the volatile class the audit-subscriber excludes — why this can't reuse it) · [ADR 1012](1012-load-testing-discipline.md) (the measured knee the capacity targets come from) · [ADR 0844](0844-zenoh-deployment-topology-and-acl-v1.md) (namespace + the `ops/` prefix)
 
@@ -131,4 +131,4 @@ picture) and with panoscope (the later web rendering home).
 
 ## Status
 
-**Proposed** pending ratification. First build increment of [ADR 1033](1033-zenoh-qos-prioritization-reserved-mission-slice.md).
+**Accepted.** First build increment of [ADR 1033](1033-zenoh-qos-prioritization-reserved-mission-slice.md).

@@ -110,6 +110,9 @@ type holdsPage struct {
 	ReleaseClass    string
 	ReleasePeer     string
 	ReleaseFinished string
+	// Census is machine-provenance-guard's census band: live machines with
+	// no inventory record on main (meshstate.ReadCensus).
+	Census meshstate.CensusView
 }
 
 func releaseOutcomePresentation(outcome string) (label, class string) {
@@ -160,6 +163,7 @@ func (s *Server) knownIdP(key string) bool {
 func (s *Server) handleHolds(w http.ResponseWriter, r *http.Request) {
 	page := s.resolveHolds(r.Context())
 	page.ReleaseQueued = r.URL.Query().Get("release") == "queued"
+	page.Census = meshstate.ReadCensus(s.Cfg.CensusReportPath, time.Now().UTC())
 	site := page.Site
 	if site == "" {
 		site = "(goatnet unset)"

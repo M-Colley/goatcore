@@ -1,0 +1,58 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# The SPIRE server's federation bundle endpoint on the host (ADR 1164 D2: the
+# sites of one goatnet federate). Imported by main.yml before anything is
+# rendered or started.
+#
+# A site that publishes it (spire_federation_publish_bundle_endpoint) publishes
+# it on its own mesh address and nowhere else, so a sibling site's server can
+# refresh this site's bundle and nothing off the mesh can reach it. A site that
+# does not publishes nothing: the overlay then adds no port, and spire-server's
+# config is what it was before the overlay existed.
+
+- name: spire | a site that publishes its bundle endpoint does so on its own mesh address only
+  ansible.builtin.assert:
+    that:
+      - mesh_ip_a is defined
+      - (mesh_ip_a | string | trim) is match('^[0-9]+[.][0-9]+[.][0-9]+[.][0-9]+$')
+      - (spire_federation_bundle_host_bind | string | trim) == (mesh_ip_a | string | trim)
+      - spire_federation_enabled | default(false) | bool
+    fail_msg: >-
+      spire: spire_federation_publish_bundle_endpoint is true, so this site
+      publishes its bundle endpoint for the goatnet's other sites, on its own mesh
+      address and nowhere else, with federation on.
+      spire_federation_bundle_host_bind is "{{ spire_federation_bundle_host_bind }}",
+      mesh_ip_a is "{{ mesh_ip_a | default('unset') }}" and spire_federation_enabled
+      is {{ spire_federation_enabled | default(false) }}: set
+      spire_federation_bundle_host_bind to "{{ '{{' }} mesh_ip_a {{ '}}' }}" and
+      spire_federation_enabled to true.
+  when: spire_federation_publish_bundle_endpoint | default(false) | bool
+
+# The mesh address is on the WireGuard interface, which comes up after docker
+# at boot: docker binds it only if the host allows binding an address it does not
+# hold yet (mgmt-host-baseline.yml sets this sysctl).
+- name: spire | the host lets docker bind the mesh address before the mesh is up
+  ansible.builtin.slurp:
+    src: "{{ spire_nonlocal_bind_proc | default('/proc/sys/net/ipv4/ip_nonlocal_bind') }}"
+  register: spire_nonlocal_bind
+  when: spire_federation_publish_bundle_endpoint | default(false) | bool
+
+- name: spire | refuse a host that cannot bind its mesh address at boot
+  ansible.builtin.assert:
+    that:
+      - (spire_nonlocal_bind.content | b64decode | trim) == '1'
+    fail_msg: >-
+      spire: net.ipv4.ip_nonlocal_bind is not 1 on {{ inventory_hostname }}, so
+      after a reboot docker cannot publish the bundle endpoint on the mesh address
+      before the mesh is up, and spire-server would not start. Run
+      mgmt-host-baseline.yml, which sets it, then deploy again.
+  when: spire_federation_publish_bundle_endpoint | default(false) | bool
+
+- name: spire | render the bundle endpoint overlay (a port only when the site publishes it)
+  ansible.builtin.template:
+    src: docker-compose.spire-bundle.yml.j2
+    dest: "{{ spire_compose_dir }}/docker-compose.spire-bundle.yml"
+    owner: "{{ spire_overlay_owner | default('root') }}"
+    group: "{{ spire_overlay_group | default('root') }}"
+    mode: "0644"

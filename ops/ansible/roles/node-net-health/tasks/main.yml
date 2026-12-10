@@ -116,12 +116,9 @@
   # either order and a missing dir would make the first --fast run report a
   # write failure that looks like a collector fault rather than an ordering
   # one. Cheap to guarantee here.
-  ansible.builtin.file:
-    path: "{{ node_net_health_textfile_path | dirname }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+  ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ node_net_health_textfile_path | dirname }}"
   when: node_net_health_attribution_enabled | bool
 
 - name: node-net-health | install attribution systemd service + timer

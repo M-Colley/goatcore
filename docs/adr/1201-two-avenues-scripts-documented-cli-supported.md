@@ -19,12 +19,9 @@ unsupported. Nothing is deleted.
 
 ## Decision
 
-The operator's words, 2026-10-28, are the rule:
-
-> make sure that we keep both avenues functional for all three things golden path founder,
-> golden path federating node, and new deployments across envs -- both the scripts method
-> and the cli method and eventually we will document how scripts can work, but support only
-> the cli
+The rule, decided 2026-10-28: both avenues, the scripts and the command line, stay
+functional for all three golden paths (founder, federating node, and deployments across
+environments). How the scripts work is documented; only the command line is supported.
 
 Applied:
 

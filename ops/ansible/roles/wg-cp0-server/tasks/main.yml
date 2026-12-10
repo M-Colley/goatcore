@@ -20,10 +20,7 @@
 
 - name: Install WireGuard + nftables tooling
   ansible.builtin.apt:
-    name:
-      - wireguard
-      - wireguard-tools
-      - nftables
+    name: "{{ wg_cp0_server_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600

@@ -1,0 +1,130 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# postgres-exporter's database client certificate (postgres_exporter_db_tls;
+# docs/design/validated-encryption-every-hop.md row 5). Included by the
+# observability role and by obs.yml after .env is rendered and before
+# postgres-exporter comes up, after tasks/postgres-exporter-db-tls-assert.yml.
+#
+# Parameters:
+#   pedt_on             true when the switch is on and this site runs the exporter
+#   pedt_compose_dir    the compose project directory; the helper config goes here
+#   pedt_compose_files  the -f files that define postgres-exporter-spiffe-helper
+#   pedt_svid_dir       the host directory the helper writes and the exporter
+#                       mounts read only as /svid (the compose file names it too)
+#   pedt_helper         the helper's container name
+# Optional: postgres_exporter_uid (65534, the exporter image's user `nobody`),
+# postgres_exporter_spire_socket_dir (/run/spire/sockets).
+#
+# Either way: the SVID directory, owned by the exporter's user, since the
+# exporter mounts it whether or not the switch is on. On: the helper's config,
+# the helper started on its own (profile postgres-exporter-tls), and a wait for
+# its three files, so the exporter's first connection already has them. Off: the
+# helper container, its config and the SVID files are removed; the directory
+# stays, empty.
+#
+# The exporter opens connections through lib/pq, which reads sslcert and sslkey
+# for each new connection, so a connection opened after a rotation presents the
+# certificate the helper has just written. lib/pq accepts the key because it is
+# 0600 and owned by the exporter's own user: the helper runs as that user.
+
+- name: postgres-exporter database TLS | SVID directory owned by the exporter's user
+  ansible.builtin.file:
+    path: "{{ pedt_svid_dir }}"
+    state: directory
+    owner: "{{ postgres_exporter_uid | default(65534) }}"
+    group: "{{ postgres_exporter_uid | default(65534) }}"
+    mode: "0700"
+  become: true
+
+- name: postgres-exporter database TLS | the SPIRE agent's Workload API socket is on this host
+  ansible.builtin.stat:
+    path: "{{ postgres_exporter_spire_socket_dir | default('/run/spire/sockets') }}/agent.sock"
+  register: _pedt_agent_sock
+  become: true
+  when: pedt_on
+
+- name: postgres-exporter database TLS | refuse without the agent socket
+  ansible.builtin.assert:
+    that:
+      - _pedt_agent_sock.stat.exists | default(false)
+    fail_msg: >-
+      postgres_exporter_db_tls is true but
+      {{ postgres_exporter_spire_socket_dir | default('/run/spire/sockets') }}/agent.sock
+      does not exist on {{ inventory_hostname }}: {{ pedt_helper }} needs this host's
+      SPIRE agent. Run the spire role on this host first.
+    quiet: true
+  when: pedt_on
+
+# spiffe-helper writes the key 0600 as its own user; the compose file runs it as
+# the exporter's user. The trust bundle is this site's only (no
+# include_federated_domains): postgres-a is this site's.
+- name: postgres-exporter database TLS | spiffe-helper config
+  ansible.builtin.copy:
+    dest: "{{ pedt_compose_dir }}/postgres-exporter-spiffe-helper.conf"
+    mode: "0644"
+    content: |
+      # Managed by ops/ansible/tasks/postgres-exporter-db-tls.yml.
+      # Fetches the `monitoring` X509-SVID from the SPIRE agent's Workload API and
+      # writes the certificate, key and this site's trust bundle into /svid, which
+      # postgres-exporter mounts read only (docs/design/validated-encryption-every-hop.md row 5).
+      agent_address         = "/run/spire/sockets/agent.sock"
+      cmd                   = ""
+      cmd_args              = ""
+      cert_dir              = "/svid"
+      svid_file_name        = "monitoring-cert.pem"
+      svid_key_file_name    = "monitoring-key.pem"
+      svid_bundle_file_name = "spire-bundle.pem"
+      renew_signal          = ""
+  register: _pedt_helper_conf
+  become: true
+  when: pedt_on
+
+- name: postgres-exporter database TLS | start the spiffe-helper
+  ansible.builtin.command:
+    cmd: >-
+      docker compose -f {{ pedt_compose_files | join(' -f ') }}
+      --profile postgres-exporter-tls up -d
+      {{ '--force-recreate' if _pedt_helper_conf.changed else '' }}
+      postgres-exporter-spiffe-helper
+    chdir: "{{ pedt_compose_dir }}"
+  register: _pedt_helper_up
+  # compose reports each container it touched on stderr.
+  changed_when: _pedt_helper_up.stderr is search('(Created|Recreated|Started)')
+  become: true
+  when: pedt_on
+
+- name: postgres-exporter database TLS | wait for the certificate, key and bundle
+  ansible.builtin.stat:
+    path: "{{ pedt_svid_dir }}/{{ item }}"
+  loop:
+    - monitoring-cert.pem
+    - monitoring-key.pem
+    - spire-bundle.pem
+  register: _pedt_svid_files
+  until: _pedt_svid_files.stat.exists
+  retries: 30
+  delay: 2
+  become: true
+  when: pedt_on
+
+- name: postgres-exporter database TLS | off — remove the spiffe-helper container
+  ansible.builtin.command:
+    argv: [docker, rm, --force, "{{ pedt_helper }}"]
+  register: _pedt_helper_rm
+  changed_when: _pedt_helper_rm.stdout | trim | length > 0
+  failed_when: _pedt_helper_rm.rc != 0 and 'No such container' not in _pedt_helper_rm.stderr
+  become: true
+  when: not pedt_on
+
+- name: postgres-exporter database TLS | off — remove the helper config and the SVID files
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - "{{ pedt_compose_dir }}/postgres-exporter-spiffe-helper.conf"
+    - "{{ pedt_svid_dir }}/monitoring-cert.pem"
+    - "{{ pedt_svid_dir }}/monitoring-key.pem"
+    - "{{ pedt_svid_dir }}/spire-bundle.pem"
+  become: true
+  when: not pedt_on

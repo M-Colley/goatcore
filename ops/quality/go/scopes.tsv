@@ -1,0 +1,15 @@
+# Mutation-testing scopes for the Go lane: one Go package each, code that decides who may do what.
+# scope	module	package
+idc-onboardlint	ops/goat-id-console	./internal/onboardlint
+idc-permissions	ops/goat-id-console	./internal/permissions
+idc-coalition	ops/goat-id-console	./internal/coalition
+idc-repoaccess	ops/goat-id-console	./internal/repoaccess
+idc-siteid	ops/goat-id-console	./internal/siteid
+zp-acl	ops/goat-zenoh-portal	./internal/acl
+zp-access	ops/goat-zenoh-portal	./internal/access
+zp-siteid	ops/goat-zenoh-portal	./internal/siteid
+pod-acl	ops/goat-pod-api	./internal/acl
+pod-rules	ops/goat-pod-api	./internal/rules
+enroll-peerset	ops/enrollment	./peerset
+enroll-x509ca	ops/enrollment	./x509ca
+enroll-ca	ops/enrollment	./ca

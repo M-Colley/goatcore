@@ -56,6 +56,7 @@ ops/scripts/netbird-service-identities.py <goatnet>            # offline: requir
 ops/scripts/netbird-service-identities.py <goatnet> --live     # + does each token authenticate as its user
 ops/scripts/netbird-service-identities.py <goatnet> --mint     # create what is missing
 ops/scripts/netbird-service-identities.py <goatnet> --sync-1password
+ops/scripts/netbird-service-identities.py <goatnet> --clear-stale <goatnet>   # teardown: clear stale stored tokens
 ```
 
 - **Check.** Reads the goatnet's `group_vars` and the operator environment (the
@@ -63,16 +64,47 @@ ops/scripts/netbird-service-identities.py <goatnet> --sync-1password
   `ansible-preflight.sh` sources).
 - **Verify (`--live`).** NetBird never returns a token's value or maps a value to
   its record, but it stamps `last_used` on the record when a request
-  authenticates. The script makes one request with the token, then requires the
-  expected service user's token record to show a `last_used` after that moment.
-  It also reports days to expiry and fails under 30.
+  authenticates. The script reads the expected service user's token records,
+  makes one request with the token a second later, then requires one of those
+  records to show a `last_used` later than its own value before the request (or
+  a first one). Only NetBird's stamps are compared, each with its earlier self,
+  so the clock of the machine running the check, ahead or behind, decides
+  nothing (built; `ops/scripts/test_netbird_service_identity_storage.py`,
+  `VerifyOwner`). It also reports days to expiry and fails under 30.
 - **Mint (`--mint`).** Needs the bootstrap token. For each required identity with
   no token: reuse the service user if it exists, else create it (`role: admin`,
-  `is_service_user: true`, no auto-groups); mint a 365-day token; append the
-  export to `.envrc.local.d/30-site-services.envrc`; store it in 1Password through
-  a JSON template file, so the value never appears on a command line. It never
+  `is_service_user: true`, no auto-groups); mint a 365-day token; store it in
+  1Password through a JSON template on stdin, so the value never appears on a
+  command line; append a reference to the item (`op://...`, never the value) to
+  `.envrc.local.d/30-site-services.refs`. A token that cannot be stored is
+  deleted again. Other postures: a value store takes the value itself; openbao,
+  custom and env still append the export to `30-site-services.envrc`. It never
   prints a token, never overwrites a variable already set, and never overwrites a
-  different value in 1Password.
+  different value in 1Password, with one exception (built): a stored token this
+  control plane answers with 401, 403 or 404 counts as missing when the service
+  user holds no token here (a rebuilt control plane), and the new token takes
+  its place, in a value store too (the dead entry is removed first, because
+  `posture.set_values` keeps a name that holds a value). When the user holds a
+  token, the identity fails with GB-445 and nothing is replaced.
+- **Teardown (`--clear-stale`, built).** `goatbuilder teardown` and
+  `ops/scripts/goat-teardown.sh` run it as the mint's way down
+  (`ops/goatbuilder/teardown.yaml`, action `forget-stale`), in a full teardown
+  and under `--services`. Each stored token is listed as live (left), stale or
+  not verified (left). Stale is the mint's test: 401, 403 or 404 while the
+  bootstrap token authenticates, and the service user holds no token here. A
+  stale token is cleared only where the mint wrote it: the value store's entry
+  (`posture.unset_values`), or under 1password the reference block it appended to
+  `30-site-services.refs`, or under openbao, custom and env the export block in
+  `30-site-services.envrc`. A line the mint did not write (no comment of the
+  mint's for that identity above it) is left and listed as not verified; a copy
+  that cannot be read or cleared fails the step with GB-447. Every value tested
+  is read from the place it would be cleared from, not from the shell, and a
+  failed token listing is never read as "no token". It never edits a 1Password item (the next `--mint` replaces
+  a value the control plane rejects; `--forget-stored` empties the items) and
+  never clears the bootstrap token. A teardown keeps the NetBird account, so on a
+  standing control plane every token reads live and nothing is cleared: the
+  clear acts only after the control plane was rebuilt. Measured on hardware: not
+  yet; tested by `ops/scripts/test_netbird_service_identity_storage.py`.
 
 Every identity is `role: admin`, because NetBird has no read-only role that can
 list what these consumers read. A dedicated identity scopes revocation and

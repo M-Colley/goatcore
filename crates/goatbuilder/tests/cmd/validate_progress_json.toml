@@ -1,0 +1,14 @@
+# --progress json (goatbuilder-output-levels.md): stderr is one event per line,
+# run-start then run-finish for a verb with no steps; stdout is the result as
+# always.
+bin.name = "goatbuilder"
+args = ["--progress", "json", "validate", "-C", "../..", "../../ops/goatbuilder/fixtures/basic/goatbuilder.yaml"]
+status.code = 0
+stdout = """
+ok    config  ../../ops/goatbuilder/fixtures/basic/goatbuilder.yaml validates against goatbuilder/v1
+validate: ok (1 check)
+"""
+stderr = """
+{"schema":"goatbuilder.progress/v1","event":"run-start","at":"[..]","run":"[..]-validate-[..]","verb":"validate","log":"[..]/output.log"}
+{"schema":"goatbuilder.progress/v1","event":"run-finish","at":"[..]","exit":0,"secs":[..]}
+"""

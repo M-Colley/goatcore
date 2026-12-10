@@ -9,6 +9,10 @@ set -euo pipefail
 # image build. Checks for the required tools, downloads the Ubuntu image
 # and puts your SSH key into user-data.
 #
+# With AUTHORIZED_KEYS_FILE set (goatbuilder image sets it to its key list),
+# user-data is left as it is: 01-flash.sh writes the list's keys on the card,
+# and this machine's own key is not used.
+#
 # macOS: installs missing tools with Homebrew.
 # Linux: finds the tools that are missing, names the apt / dnf / pacman
 #        command that installs them, and runs it only if you answer y.
@@ -22,7 +26,6 @@ GREEN='\033[0;32m'
 YELLOW='\033[0;33m'
 BLUE='\033[0;34m'
 CYAN='\033[0;36m'
-WHITE='\033[1;37m'
 BOLD='\033[1m'
 NC='\033[0m'
 
@@ -34,9 +37,7 @@ error() { printf "${RED}[error]${NC} %s\n" "$*" >&2; }
 
 banner() {
     echo ""
-    printf "${BLUE}${BOLD}  ┌──────────────────────────────────┐${NC}\n"
-    printf "${BLUE}${BOLD}  │  ${WHITE}ODT ${NC}${BLUE}${BOLD}│${NC} ${GREEN}%-24s${BLUE}${BOLD}  │${NC}\n" "$1"
-    printf "${BLUE}${BOLD}  └──────────────────────────────────┘${NC}\n\n"
+    printf "${BOLD}%s${NC}\n\n" "$1"
 }
 
 banner "Prerequisites Setup"
@@ -187,7 +188,17 @@ else                                                  DOWNLOAD_DIR="$HOME/Downlo
 fi
 ok "Image cache directory: $DOWNLOAD_DIR"
 
-IMAGE_PATTERN="ubuntu-*-preinstalled-server-arm64+raspi.img.xz"
+# goatbuilder image names the image pinned for the Ubuntu release it builds
+# (IMAGE_FILE, and IMAGE_URL, the directory it is downloaded from). Run by
+# hand, any raspi server image here is taken, and 24.04 is downloaded.
+image_pattern() {
+    if [ -n "${IMAGE_FILE:-}" ]; then echo "$IMAGE_FILE"; else echo "ubuntu-*-preinstalled-server-arm64+raspi.img.xz"; fi
+}
+image_download() {
+    local f="${IMAGE_FILE:-ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz}"
+    echo "$f ${IMAGE_URL:-https://cdimage.ubuntu.com/releases/24.04/release/}$f"
+}
+IMAGE_PATTERN=$(image_pattern)
 # Look in DOWNLOAD_DIR first, then in ~/Downloads as a fallback for legacy users
 EXISTING=$(find "$DOWNLOAD_DIR" "$HOME/Downloads" -maxdepth 1 -name "$IMAGE_PATTERN" -type f 2>/dev/null | head -1)
 
@@ -195,13 +206,13 @@ if [ -n "$EXISTING" ]; then
     ok "Found image: $(basename "$EXISTING")"
     IMAGE_PATH="$EXISTING"
 else
-    info "Downloading Ubuntu Server 24.04 ARM64 preinstalled image..."
-    IMAGE_URL="https://cdimage.ubuntu.com/releases/24.04/release/ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz"
-    IMAGE_PATH="$DOWNLOAD_DIR/ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz"
+    read -r IMAGE_NAME IMAGE_FROM <<< "$(image_download)"
+    info "Downloading $IMAGE_NAME..."
+    IMAGE_PATH="$DOWNLOAD_DIR/$IMAGE_NAME"
 
     mkdir -p "$DOWNLOAD_DIR"
     if command -v curl &>/dev/null; then
-        curl -L --progress-bar -o "$IMAGE_PATH" "$IMAGE_URL"
+        curl -L --progress-bar -o "$IMAGE_PATH" "$IMAGE_FROM"
     else
         error "curl not found. Download manually from:"
         echo "  https://ubuntu.com/download/raspberry-pi"
@@ -219,7 +230,9 @@ fi
 
 # --- Check SSH key ---
 step "Step 5: SSH key"
-if [ -f "$HOME/.ssh/id_ed25519.pub" ]; then
+if [ -n "${AUTHORIZED_KEYS_FILE:-}" ]; then
+    ok "Key list: $AUTHORIZED_KEYS_FILE (01-flash.sh writes its keys on the card; user-data here keeps its placeholder)"
+elif [ -f "$HOME/.ssh/id_ed25519.pub" ]; then
     ok "SSH key found: ~/.ssh/id_ed25519.pub"
     echo ""
     info "Your public key:"
@@ -245,7 +258,9 @@ step "Step 6: Configure cloud-init"
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 USER_DATA="$SCRIPT_DIR/cloud-init-configs/user-data"
 
-if [ -f "$USER_DATA" ] && grep -q "REPLACE_WITH_YOUR_PUBLIC_KEY" "$USER_DATA"; then
+if [ -n "${AUTHORIZED_KEYS_FILE:-}" ]; then
+    ok "user-data: the key list goes on the card, so this checkout's is left as it is"
+elif [ -f "$USER_DATA" ] && grep -q "REPLACE_WITH_YOUR_PUBLIC_KEY" "$USER_DATA"; then
     warn "user-data still has placeholder SSH key."
     echo ""
     read -rp "Auto-configure user-data with your SSH key? (y/n): " AUTOCONFIG

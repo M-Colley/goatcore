@@ -22,6 +22,13 @@ func main() {
 		usage()
 		os.Exit(2)
 	}
+	if a := os.Args[1]; a == "publish" || a == "probe" {
+		if err := fipsCheck(); err != nil {
+			fmt.Fprintf(os.Stderr, "relay-probe: refusing to start: %v\n", err)
+			os.Exit(2)
+		}
+		fmt.Fprintf(os.Stderr, "relay-probe: %s\n", fipsState())
+	}
 	switch os.Args[1] {
 	case "publish":
 		os.Exit(runPublish())

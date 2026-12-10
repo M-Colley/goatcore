@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built: `door: admit` in `ops/ansible/external-service.yml`, with the check and the rule expansion in `ops/door-admit/` (#1066), routed through the sign-in door (#1143) |
 | Date | 2026-11-19 |
 | Deciders | operator |
 | Repo scope | goat core: `ops/ansible/external-service.yml`, `ops/door-admit/`, roles `door-admit` and `oauth2-proxy-surface`, the mgmt-host Traefik template |

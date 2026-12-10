@@ -258,7 +258,10 @@ fn read_cache(profile: &Profile) -> Option<Cache> {
         .and_then(|s| s.as_str())
         .unwrap_or("")
         .to_string();
-    let checked_at_unix = v.get("checked_at_unix").and_then(|n| n.as_u64()).unwrap_or(0);
+    let checked_at_unix = v
+        .get("checked_at_unix")
+        .and_then(|n| n.as_u64())
+        .unwrap_or(0);
     Some(Cache {
         version,
         install_url,
@@ -275,7 +278,10 @@ fn write_cache(profile: &Profile, latest: &Latest) {
     // Best-effort: ensure the profile dir exists, then write. Ignore errors —
     // a non-writable cache just means we re-fetch next time.
     let _ = std::fs::create_dir_all(&profile.dir);
-    let _ = std::fs::write(cache_path(profile), serde_json::to_string(&body).unwrap_or_default());
+    let _ = std::fs::write(
+        cache_path(profile),
+        serde_json::to_string(&body).unwrap_or_default(),
+    );
 }
 
 fn now_unix() -> u64 {
@@ -367,8 +373,7 @@ mod tests {
         // Each context derives ITS OWN goatnet's surface — only the leading
         // `portal` label is swapped for `get`; site + zone are preserved. This
         // is what makes the check per-goatnet rather than pinned to any one.
-        let (_t1, nova) =
-            portal_profile("default", "https://portal.nova.netbird.nova.example");
+        let (_t1, nova) = portal_profile("default", "https://portal.nova.netbird.nova.example");
         assert_eq!(
             get_base_url(&nova).as_deref(),
             Some("https://get.nova.netbird.nova.example")

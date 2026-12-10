@@ -403,8 +403,12 @@ SUBNET_VAR = 'mgmt_docker_network_subnet'
 # The only sources an IP allowlist may admit. 255.255.255.255/32 is the
 # refuse-everything list (mgmt-read-refuse).
 ALLOWED_SOURCES = {'100.64.0.0/10', '255.255.255.255/32', '{{ %s }}' % SUBNET_VAR}
-# A LAN goatnet admits its own site LAN on purpose (lan_allowlist_cidr is mandatory).
-LAN_EXCEPTION = ('templates/lan-traefik/lan-mgmt-dynamic.yml.j2', 'lan-mesh-allowlist', 'lan_allowlist_cidr')
+# A LAN goatnet admits its own site LAN on purpose (lan_allowlist_cidr is mandatory):
+# on its enrollment routers (lan-enroll-allowlist), and on every other router only with
+# lan_front_door_full_surface (lan-mesh-allowlist; docs/design/lan-front-door.md).
+LAN_TEMPLATE = 'templates/lan-traefik/lan-mgmt-dynamic.yml.j2'
+LAN_EXCEPTION = ({(LAN_TEMPLATE, 'lan-enroll-allowlist'), (LAN_TEMPLATE, 'lan-mesh-allowlist')},
+                 'lan_allowlist_cidr')
 
 
 def resolve_source(entry, exprs, depth=0):
@@ -486,6 +490,20 @@ def allowlist_names():
     return names
 
 
+REFUSE_ALL_SOURCES = ['255.255.255.255/32']
+
+
+def refuse_all_names():
+    """IP allowlists that admit no request: their only source is 255.255.255.255/32.
+
+    A name counts only if every template that defines it gives that one source.
+    """
+    defs = {}
+    for path, name, mw, _ in ip_allowlists():
+        defs.setdefault(name, []).append([str(s).strip() for s in mw.get('sourceRange') or []])
+    return {name for name, ranges in defs.items() if all(r == REFUSE_ALL_SOURCES for r in ranges)}
+
+
 class EnrollmentEntrypoint(unittest.TestCase):
     """Every relay-borne request arrives as 172.x.0.1 and passes the allowlist."""
 
@@ -504,8 +522,13 @@ class EnrollmentEntrypoint(unittest.TestCase):
             doc, _ = flatten_template(path)
             self.assertIsInstance(doc, dict, path)
 
+    def test_only_the_refuse_everything_list_is_exempt_on_enrollment(self):
+        names = refuse_all_names()
+        self.assertEqual(names, {'mgmt-read-refuse', 'lan-mgmt-read-refuse'})
+        self.assertFalse(names & {'mesh-source-allowlist', 'mesh-only-allowlist', 'icam-mtls-proxy-mesh-only'})
+
     def test_every_router_is_pinned_and_none_on_enrollment_relies_on_an_allowlist(self):
-        routers, allowlists = all_routers(), allowlist_names()
+        routers, allowlists, refuse_all = all_routers(), allowlist_names(), refuse_all_names()
         self.assertGreater(sum(f.endswith('mgmt-dynamic.yml.j2') for f, *_ in routers), 20)
         self.assertIn('mesh-source-allowlist', allowlists)
         self.assertIn('icam-mtls-proxy-mesh-only', allowlists)
@@ -539,6 +562,10 @@ class EnrollmentEntrypoint(unittest.TestCase):
                 self.assertFalse(any('__J' in m for m in used),
                                  f'{where} on enrollment has a templated middleware: {used}')
                 hit = {m.split('@')[0] for m in used} & allowlists
+                # A list that admits no source refuses relay-borne requests
+                # too; it is allowed only on a router that serves nothing.
+                if router.get('service') == 'noop@internal':
+                    hit -= refuse_all
                 self.assertFalse(hit, f'{where} on enrollment relies on {hit}')
         self.assertEqual(seen_templated, set(TEMPLATED_ENTRYPOINTS), 'a TEMPLATED_ENTRYPOINTS entry is stale')
         self.assertGreater(on_enrollment, 0)
@@ -562,8 +589,8 @@ class EffectiveAllowlists(unittest.TestCase):
             self.assertTrue(sources, f'{where}: empty sourceRange')
             for entry in sources:
                 for source in resolve_source(entry, exprs):
-                    if (path.removeprefix('ansible/'), name) == LAN_EXCEPTION[:2] and \
-                            source.startswith('{{ %s' % LAN_EXCEPTION[2]):
+                    if (path.removeprefix('ansible/'), name) in LAN_EXCEPTION[0] and \
+                            source.startswith('{{ %s' % LAN_EXCEPTION[1]):
                         continue
                     self.assertIn(source, ALLOWED_SOURCES, f'{where} admits {source}')
 

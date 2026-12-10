@@ -162,7 +162,10 @@ pub async fn run(ctx: &super::Ctx, args: HealArgs) -> anyhow::Result<()> {
             Some(actuator) => {
                 if !args.json {
                     println!();
-                    println!("healing: mesh is down — bouncing {} (down → up)…", actuator.label());
+                    println!(
+                        "healing: mesh is down — bouncing {} (down → up)…",
+                        actuator.label()
+                    );
                 }
                 bounce(&actuator, &mut actions, args.json).await;
 
@@ -186,7 +189,10 @@ pub async fn run(ctx: &super::Ctx, args: HealArgs) -> anyhow::Result<()> {
 
                 if !args.json {
                     if recovered {
-                        println!("  mesh recovered in {}s", started.elapsed().as_secs().max(1));
+                        println!(
+                            "  mesh recovered in {}s",
+                            started.elapsed().as_secs().max(1)
+                        );
                     } else {
                         println!("  mesh did not recover within {}s", args.wait);
                     }
@@ -536,7 +542,8 @@ mod tests {
 
     #[test]
     fn management_line_found_and_trimmed() {
-        let out = "OS: darwin/arm64\nManagement: Disconnected, reason: rpc error\nSignal: Disconnected";
+        let out =
+            "OS: darwin/arm64\nManagement: Disconnected, reason: rpc error\nSignal: Disconnected";
         assert_eq!(
             management_line(out),
             Some("Management: Disconnected, reason: rpc error")
@@ -550,7 +557,10 @@ mod tests {
             serde_json::to_string(&Outcome::NoActionNeeded).unwrap(),
             "\"no-action-needed\""
         );
-        assert_eq!(serde_json::to_string(&Outcome::Healed).unwrap(), "\"healed\"");
+        assert_eq!(
+            serde_json::to_string(&Outcome::Healed).unwrap(),
+            "\"healed\""
+        );
         assert_eq!(
             serde_json::to_string(&Outcome::NotHealed).unwrap(),
             "\"not-healed\""
@@ -568,7 +578,10 @@ mod tests {
         };
         let s = serde_json::to_string(&report).unwrap();
         assert!(s.contains("\"outcome\":\"no-action-needed\""));
-        assert!(!s.contains("\"after\""), "absent after must be omitted: {s}");
+        assert!(
+            !s.contains("\"after\""),
+            "absent after must be omitted: {s}"
+        );
         // The localized half of verdicts never leaks into --json.
         assert!(!s.contains("summary_loc"));
     }

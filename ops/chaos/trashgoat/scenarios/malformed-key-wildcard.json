@@ -1,0 +1,18 @@
+{
+  "description": "Malformed key: a put on a key expression that ends in the wildcard '**'. The put returns success, the storage does not store it and nothing reports it: a silent drop (measured; known, usareur-af/goatstuff#203).",
+  "payload_spec": {
+    "kind": "bytes",
+    "size_bytes": 10
+  },
+  "cadence_spec": {
+    "kind": "oneshot"
+  },
+  "checks": [
+    "no_silent_drop",
+    "no_starvation",
+    "storage_bounded",
+    "fabric_up",
+    "audit_sees_every_publish"
+  ],
+  "key_suffix": "/**"
+}

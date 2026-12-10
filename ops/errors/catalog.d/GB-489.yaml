@@ -1,0 +1,12 @@
+code: GB-489
+tool: goatbuilder
+title: the re-seed copy from the hub has a subscription name too long to tell apart
+what: "In a database with the platform-admin guard, the re-seed's copy from the hub keeps the hub's platform admins only while the guard can tell that copy's session from any other. It tells it by the session's name, the subscription's name followed by _copy, of which Postgres keeps 63 bytes. The founder's subscription has a name longer than 58 bytes, so the copy's name would be cut and could match another subscription's copy, and the guard would take PLATFORM-ADMIN out of the hub's rows. The reseed step stops before it changes anything in that database. The message names the subscription."
+causes:
+  - "the subscription from the hub was created with a name longer than 58 bytes, for example from long node names"
+fixes:
+  - "create the node's subscription from the hub again under a name of 58 bytes or fewer, then run the re-seed again"
+read: docs/operations/spock-site-rebuild.md
+exit: 1
+matches:
+  - "GB-489: "

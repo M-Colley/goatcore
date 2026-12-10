@@ -29,6 +29,9 @@ setup() {
   # $(printenv NAME) or lookup("env", "NAME"); it is real here, not stubbed, so
   # that refusal is tested too.
   cp "$REPO_ROOT/ops/scripts/standup-phase-run" "$FIXTURE/ops/scripts/standup-phase-run"
+  # A run from --from N > 1 checks the goatnet lock before its first step (ADR 1294);
+  # this fixture declares no environment, so the check passes.
+  cp "$REPO_ROOT/ops/scripts/goatnet-lock.py" "$FIXTURE/ops/scripts/goatnet-lock.py"
   chmod +x "$FIXTURE/ops/scripts/standup-phase-run"
   # goat-standup.sh reads deploy.state_dir and deploy.aws_profile through
   # project-setting.sh and stops the run when that read fails, so it is real here.
@@ -66,6 +69,13 @@ SH
   # branch, not the `|| echo` masking an ansible failure this test is after.
   : > "$FIXTURE/ops/ansible/$SITE-lan-services.yml"
   : > "$FIXTURE/ops/ansible/site-services.yml"
+
+  # Phase 10's play is limited to the founder, so its command first checks that
+  # the limit selects a host of the site's group (GB-355). That check is real
+  # here, over an inventory whose founder follows the naming rule.
+  cp "$REPO_ROOT/ops/scripts/inventory-hosts.py" "$FIXTURE/ops/scripts/inventory-hosts.py"
+  mkdir -p "$FIXTURE/ops/ansible/inventory"
+  printf '[%s]\nmgmt-%s-01 ansible_host=192.0.2.10\n' "$GROUP" "$SITE" > "$FIXTURE/ops/ansible/inventory/mgmt-hosts.ini"
 }
 
 # A stub ansible-playbook that always fails, recording every invocation.
@@ -100,6 +110,35 @@ run_standup() {
   # play is handed the lookup, never the value.
   ! grep -q 'synthetic-pg\|synthetic-key' "$CALLS"
   grep -q 'postgres_superuser_password={{ lookup("env", "TESTLAN_PG_PASS") }}' "$CALLS"
+}
+
+@test "phase 10 (lan): a founder named off the rule is refused with GB-355 before ansible runs" {
+  stub_ansible_playbook_fails
+  # The site's group names its founder otherwise; an observability host elsewhere
+  # matches the limit, so ansible alone would skip the play and exit 0.
+  printf '[%s]\ncore-1 ansible_host=192.0.2.10\n[obs_hosts]\nmgmt-%s-01-obs ansible_host=192.0.2.11\n' \
+    "$GROUP" "$SITE" > "$FIXTURE/ops/ansible/inventory/mgmt-hosts.ini"
+  run_standup
+
+  printf '%s\n' "$output" >&2
+  [ ! -s "$CALLS" ]                     # the play never ran
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"GB-355: "* ]]
+}
+
+@test "phase 10 (lan): a founder named by ADR 1282 is found by its router_role and the play is limited to it" {
+  stub_ansible_playbook_fails
+  # GBI-44: the core pair is named core-<slot>-<env>-<site>-<hw>; no host is
+  # named mgmt-<site>-01, and the A side declares router_role=A.
+  printf '[%s]\ncore-b-lab-%s-pi ansible_host=192.0.2.11 router_role=B\ncore-a-lab-%s-karbon ansible_host=192.0.2.10 router_role=A\n' \
+    "$GROUP" "$SITE" "$SITE" > "$FIXTURE/ops/ansible/inventory/mgmt-hosts.ini"
+  run_standup
+
+  printf '%s\n' "$output" >&2
+  [ -s "$CALLS" ]                       # the play ran: the check found the founder
+  [[ "$output" != *"GB-355: "* ]]
+  grep -q -- "-l core-a-lab-$SITE-karbon " "$CALLS"
+  ! grep -q -- "core-b-lab-$SITE-pi" "$CALLS"
 }
 
 @test "phase 10 (lan): an empty secret refuses the phase, names it, and never calls ansible" {

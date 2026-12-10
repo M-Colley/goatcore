@@ -29,6 +29,10 @@
 #   ADMIT_AUDIT_PASSWORD   — password for the read-only `admit_audit` PG role
 #                            (created by the admit-audit Ansible role before
 #                            this stack is brought up)
+#   ADMIT_AUDIT_DB_SSL     — the DSN's TLS parameters; unset is sslmode=disable.
+#                            With admit_audit_db_tls the role sets
+#                            sslmode=verify-full and the SVID files in /svid
+#                            (docs/design/validated-encryption-every-hop.md row 5)
 
 services:
 
@@ -58,7 +62,7 @@ services:
       postgres-a:
         condition: service_healthy
     environment:
-      ADMIT_AUDIT_DSN: "postgres://admit_audit:${ADMIT_AUDIT_PASSWORD:?set ADMIT_AUDIT_PASSWORD in .env}@postgres-a:5432/netbird?sslmode=disable"
+      ADMIT_AUDIT_DSN: "postgres://admit_audit:${ADMIT_AUDIT_PASSWORD:?set ADMIT_AUDIT_PASSWORD in .env}@postgres-a:5432/netbird?${ADMIT_AUDIT_DB_SSL:-sslmode=disable}"
       SITE_NAME: ${SITE_NAME:?set SITE_NAME in .env}
     command:
       - --listen=0.0.0.0:9124
@@ -70,3 +74,39 @@ services:
       - "127.0.0.1:9124:9124"
     networks:
       - mgmt
+    # admit-audit's SVID, written by admit-audit-spiffe-helper below; read
+    # only when ADMIT_AUDIT_DB_SSL names the files.
+    volumes:
+      - /opt/docker-data/admit-audit-svid:/svid:ro
+
+  # admit-audit's database client certificate from this site's SPIRE (design
+  # row 5). Fetches and renews admit-audit's X509-SVID from the SPIRE agent's
+  # Workload API and writes the certificate, key (0600) and this site's trust
+  # bundle into /opt/docker-data/admit-audit-svid, which admit-audit mounts as
+  # /svid. The SPIRE registration entry for admit-audit selects this service by
+  # its compose label. Runs as the admit-audit image's user (65532), so the key
+  # it writes is readable by the sidecar that uses it. Profile-gated: the
+  # admit-audit role starts it with admit_audit_db_tls; everywhere else it is
+  # inert.
+  admit-audit-spiffe-helper:
+    image: ${ADMIT_AUDIT_SPIFFE_HELPER_IMAGE:-ghcr.io/spiffe/spiffe-helper:0.10.1@sha256:2402c34d83794aa24c127baa46e9732d653463f3bfcd39cda1313003ed60f8c9}
+    cap_drop:
+      - ALL
+    container_name: admit-audit-spiffe-helper
+    profiles: ["admit-audit-tls"]
+    restart: unless-stopped
+    user: "65532:65532"
+    # The Workload API is a Unix socket; the helper needs no network.
+    network_mode: none
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    deploy:
+      resources:
+        limits:
+          cpus: "0.1"
+          memory: "${ADMIT_AUDIT_SPIFFE_HELPER_MEMORY:-64M}"
+        reservations:
+          memory: "${ADMIT_AUDIT_SPIFFE_HELPER_MEMORY_RESERVATION:-16M}"
+    volumes:
+      - /run/spire/sockets:/run/spire/sockets:ro
+      - ./admit-audit-spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro
+      - /opt/docker-data/admit-audit-svid:/svid

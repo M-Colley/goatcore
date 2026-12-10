@@ -10,6 +10,9 @@ on:
     paths:
       - '.github/actions/apt-failover/**'
       - 'ops/ci/apt-install-fallback.sh'
+      - 'ops/ci/docker-build-mirror-fallback.sh'
+      - 'ops/ci/test_docker_build_mirror_fallback.py'
+      - 'ops/ci/test_docker_apt_builds_take_ubuntu_mirror.py'
       - '.github/workflows/apt-failover-selftest.yml'
   schedule:
     - cron: '23 5 * * 1'
@@ -32,7 +35,7 @@ jobs:
       packages: read
     timeout-minutes: 40
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The runner image's own apt sources, as an annotation (readable without the log): the
       # failover sends only the Ubuntu archive hosts to the cache, and leaves these direct.
       - name: The runner's apt sources
@@ -81,7 +84,9 @@ jobs:
         timeout-minutes: 5
         run: |
           set -o pipefail   # a failed command before `| tee` fails the step
-          apt_opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          # Retries=0: this step runs only under failover, where a retry of an item the
+          # offline cache refused never completes (docs/design/ci-apt-failover.md).
+          apt_opts=(-o Acquire::Retries=0 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
           sudo apt-get "${apt_opts[@]}" update 2>&1 | tee "$RUNNER_TEMP/apt.log"
           # --reinstall: a package the runner image already has is still fetched.
           sudo apt-get "${apt_opts[@]}" install -y --reinstall --no-install-recommends jq ripgrep 2>&1 | tee -a "$RUNNER_TEMP/apt.log"
@@ -96,7 +101,7 @@ jobs:
           read -r -a holes <<< "$APT_FAILOVER_ADD_HOSTS"
           # shellcheck disable=SC2016  # $o is the Dockerfile's shell variable
           printf '%s\n' 'FROM ubuntu:24.04@sha256:fe81560990fae86dc4743202b2cb4d3df98d0bcf949173cecef15ce1127ef852' \
-            'RUN o="-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20" && apt-get $o update && apt-get $o install -y --no-install-recommends nftables iproute2' > "$RUNNER_TEMP/Dockerfile.noble"
+            'RUN o="-o Acquire::Retries=0 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20" && apt-get $o update && apt-get $o install -y --no-install-recommends nftables iproute2' > "$RUNNER_TEMP/Dockerfile.noble"
           docker build --no-cache --progress=plain "${holes[@]}" -f "$RUNNER_TEMP/Dockerfile.noble" -t apt-failover-selftest-noble "$RUNNER_TEMP" 2>&1 | tee "$RUNNER_TEMP/build.log"
           docker build --no-cache --progress=plain "${holes[@]}" -t apt-failover-selftest-host ops/federation-e2e/host 2>&1 | tee -a "$RUNNER_TEMP/build.log"
       - name: (d) every request a cache hit, and no apt error or warning
@@ -135,7 +140,7 @@ jobs:
       packages: read
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Whether the runner's mirror answers right now, judged apart from the action.
       - name: The mirror, before the action
         id: mirror
@@ -161,6 +166,12 @@ jobs:
           [ -z "$(docker ps -aq --filter name='^ci-apt-cache$')" ] || fail "a ci-apt-cache container exists"
           if grep -qE '^0\.0\.0\.0 .*ubuntu\.com' /etc/hosts; then fail "/etc/hosts black-holes an Ubuntu host"; fi
           echo "ok: apt, docker, /etc/hosts and the environment are as the runner image left them"
+      # A mirror that answered the probe can still die mid-install, so the fixture builds go
+      # through build_with_mirror_fallback: it builds again with the image's own sources when
+      # the build with the mirror fails. Against a stand-in docker; needs no mirror.
+      - name: A fixture build retries once without the mirror when the mirror build fails
+        timeout-minutes: 5
+        run: python3 ops/ci/test_docker_build_mirror_fallback.py
       # The one thing the normal path adds: the mirror it proved, for docker builds of ubuntu
       # images, whose apt would otherwise go to archive.ubuntu.com.
       - name: The action exported the mirror it proved, and an ubuntu build takes it

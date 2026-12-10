@@ -8,12 +8,15 @@
    "--mock": true,
    "--offline": false,
    "--output": true,
+   "--progress": true,
+   "--quiet": false,
    "--repo": true,
    "--timeout": true,
    "--verbose": false,
    "--yes": false,
    "-C": true,
    "-o": true,
+   "-q": false,
    "-v": false
   },
   "values": {
@@ -26,6 +29,46 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
+   ]
+  }
+ },
+ "goatbuilder admit-site": {
+  "args": [
+   {
+    "name": "ENV",
+    "required": true
+   }
+  ],
+  "flags": {
+   "--ack": true,
+   "--dry-run": false,
+   "--expires": true,
+   "--reason": true,
+   "--site": true,
+   "--via": true
+  },
+  "values": {
+   "--color": [
+    "auto",
+    "always",
+    "never"
+   ],
+   "--output": [
+    "table",
+    "json",
+    "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
+   ],
+   "--via": [
+    "mesh",
+    "door"
    ]
   }
  },
@@ -44,6 +87,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -65,6 +112,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -92,6 +143,42 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
+   ]
+  }
+ },
+ "goatbuilder bundle": {
+  "args": [
+   {
+    "name": "ENV",
+    "required": true
+   }
+  ],
+  "flags": {
+   "--arch": true,
+   "--dry-run": false,
+   "--out": true,
+   "--sign": false,
+   "--site": true,
+   "--ubuntu": true
+  },
+  "values": {
+   "--color": [
+    "auto",
+    "always",
+    "never"
+   ],
+   "--output": [
+    "table",
+    "json",
+    "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -114,6 +201,10 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "<SHELL>": [
     "bash",
     "elvish",
@@ -131,6 +222,9 @@
    "--dry-run": false,
    "--env": true,
    "--group": true,
+   "--node": true,
+   "--reason": true,
+   "--skip-rung": false,
    "--verify-only": false
   },
   "values": {
@@ -143,6 +237,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -155,7 +253,8 @@
   ],
   "flags": {
    "--all": false,
-   "--env": true
+   "--env": true,
+   "--group": true
   },
   "values": {
    "--color": [
@@ -167,6 +266,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -185,6 +288,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -195,7 +302,10 @@
    "--browser-tests": false,
    "--credentials": false,
    "--env": true,
-   "--site": true
+   "--live": false,
+   "--node": true,
+   "--site": true,
+   "--target": true
   },
   "values": {
    "--color": [
@@ -207,6 +317,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -234,6 +348,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -258,6 +376,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -285,6 +407,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -300,6 +426,7 @@
    }
   ],
   "flags": {
+   "--accept-partner-package": true,
    "--agreement-digest": true,
    "--approve-admission": true,
    "--approve-plan": true,
@@ -335,6 +462,7 @@
    "--side": true,
    "--ssh-core-group": true,
    "--ssh-edge-group": true,
+   "--stop": true,
    "--to": true,
    "--work": true
   },
@@ -348,6 +476,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ],
    "--side": [
     "edge",
@@ -381,6 +513,10 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "--side": [
     "edge",
     "core"
@@ -412,6 +548,10 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "--side": [
     "edge",
     "core"
@@ -435,6 +575,8 @@
    "--keyring": true,
    "--now": true,
    "--out": true,
+   "--package-version": true,
+   "--party": true,
    "--print": false
   },
   "values": {
@@ -447,6 +589,14 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--package-version": [
+    "v1",
+    "v2"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ],
    "--side": [
     "edge",
@@ -479,6 +629,10 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "--side": [
     "edge",
     "core"
@@ -500,6 +654,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ],
    "--side": [
     "edge",
@@ -528,6 +686,10 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "--side": [
     "edge",
     "core"
@@ -547,6 +709,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ],
    "--side": [
     "edge",
@@ -573,6 +739,10 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "--side": [
     "edge",
     "core"
@@ -596,6 +766,7 @@
   ],
   "flags": {
    "--edge-group": true,
+   "--ipsec-ca": true,
    "--sha256": true,
    "--work": true
   },
@@ -610,6 +781,10 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "--side": [
     "edge",
     "core"
@@ -621,7 +796,9 @@
   "flags": {
    "--declaration": true,
    "--json": false,
+   "--next-ca-fingerprint": true,
    "--out": true,
+   "--package-version": true,
    "--signing-key": true,
    "--with-data": false,
    "--with-transport": false
@@ -636,6 +813,14 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--package-version": [
+    "v1",
+    "v2"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ],
    "--side": [
     "edge",
@@ -663,6 +848,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ],
    "--side": [
     "edge",
@@ -697,6 +886,10 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "--side": [
     "edge",
     "core"
@@ -712,14 +905,25 @@
    {
     "name": "KEY",
     "required": true
+   },
+   {
+    "name": "STAGE",
+    "required": true
    }
   ],
   "flags": {
+   "--and-retire": false,
    "--as": true,
+   "--back": false,
+   "--compromised": false,
+   "--data-from-partner-stops": false,
    "--dry-run": false,
    "--edge-group": true,
    "--env": true,
+   "--fingerprint": true,
    "--from": true,
+   "--new-seed": true,
+   "--next-ca": true,
    "--partner-holds-ipsec-ca": true,
    "--retire": true,
    "--work": true
@@ -734,6 +938,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ],
    "--side": [
     "edge",
@@ -764,6 +972,10 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "--side": [
     "edge",
     "core"
@@ -785,6 +997,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -809,6 +1025,46 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
+   ]
+  }
+ },
+ "goatbuilder image": {
+  "args": [
+   {
+    "name": "MODEL",
+    "required": true
+   }
+  ],
+  "flags": {
+   "--authorized-key": true,
+   "--check": false,
+   "--device": true,
+   "--dry-run": false,
+   "--headless": false,
+   "--host": true,
+   "--image": true,
+   "--step": true,
+   "--ubuntu": true,
+   "--unlock": true
+  },
+  "values": {
+   "--color": [
+    "auto",
+    "always",
+    "never"
+   ],
+   "--output": [
+    "table",
+    "json",
+    "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -820,13 +1076,22 @@
    }
   ],
   "flags": {
+   "--accept": true,
+   "--ack": true,
    "--address": true,
+   "--and": true,
+   "--bundle": true,
    "--class": true,
    "--dry-run": false,
    "--from": true,
+   "--graph": true,
+   "--mode": true,
    "--node": true,
    "--pass-var": true,
+   "--peer": true,
+   "--reseed": false,
    "--site": true,
+   "--slots": false,
    "--to": true,
    "--via": true
   },
@@ -841,10 +1106,74 @@
     "json",
     "yaml"
    ],
+   "--progress": [
+    "text",
+    "json"
+   ],
    "--via": [
     "mesh",
     "door",
     "usb"
+   ]
+  }
+ },
+ "goatbuilder labels": {
+  "args": [
+   {
+    "name": "GROUP",
+    "required": true
+   }
+  ],
+  "flags": {
+   "--group-vars": true,
+   "--inventory": true,
+   "--out": true,
+   "--paper": true
+  },
+  "values": {
+   "--color": [
+    "auto",
+    "always",
+    "never"
+   ],
+   "--output": [
+    "table",
+    "json",
+    "yaml"
+   ],
+   "--paper": [
+    "letter",
+    "a4",
+    "both"
+   ],
+   "--progress": [
+    "text",
+    "json"
+   ]
+  }
+ },
+ "goatbuilder lock": {
+  "args": [
+   {
+    "name": "ARGS",
+    "required": true
+   }
+  ],
+  "flags": {},
+  "values": {
+   "--color": [
+    "auto",
+    "always",
+    "never"
+   ],
+   "--output": [
+    "table",
+    "json",
+    "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -863,6 +1192,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -894,6 +1227,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -918,6 +1255,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -934,6 +1275,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -958,6 +1303,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -974,6 +1323,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -998,6 +1351,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1021,6 +1378,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1047,6 +1408,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1071,6 +1436,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1089,6 +1458,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1115,6 +1488,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1133,6 +1510,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1160,6 +1541,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1192,6 +1577,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1211,6 +1600,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1236,6 +1629,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1257,6 +1654,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1278,6 +1679,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1290,12 +1695,16 @@
   ],
   "flags": {
    "--ack": true,
+   "--bundle": true,
    "--check": false,
    "--dry-run": false,
    "--from": true,
+   "--graph": true,
+   "--mode": true,
    "--obs-only": false,
    "--parallel": false,
    "--profile": true,
+   "--show-setup-key": false,
    "--site": true,
    "--skip-obs": false,
    "--to": true
@@ -1310,6 +1719,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1329,6 +1742,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1351,6 +1768,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1364,6 +1785,8 @@
   "flags": {
    "--dry-run": false,
    "--from": true,
+   "--graph": true,
+   "--mode": true,
    "--profile": true,
    "--services": false,
    "--site": true,
@@ -1379,6 +1802,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1405,12 +1832,17 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
  "goatbuilder update": {
   "args": [],
   "flags": {
+   "--allow-downgrade": false,
    "--check": false,
    "--force": false,
    "--site": true
@@ -1425,6 +1857,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1449,6 +1885,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1470,6 +1910,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  },
@@ -1495,6 +1939,10 @@
     "table",
     "json",
     "yaml"
+   ],
+   "--progress": [
+    "text",
+    "json"
    ]
   }
  }

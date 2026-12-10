@@ -67,6 +67,8 @@ func (s *Server) handleProbationHold(w http.ResponseWriter, r *http.Request) {
 		case registry.ErrProbationOpen:
 			writeError(w, http.StatusConflict, "already_held",
 				fmt.Sprintf("%q is already on probation", req.Ref))
+		case registry.ErrProbationPeerManual:
+			writeError(w, http.StatusBadRequest, "peer_entry", err.Error())
 		default:
 			writeError(w, http.StatusBadRequest, "hold_error", err.Error())
 		}
@@ -92,6 +94,14 @@ func (s *Server) handleProbationDecide(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "get_error", "could not load probation entry")
 		return
 	}
+	if existing.Kind == registry.ProbationKindPeer {
+		// A peer is never repaired or purged through decide: purge points at
+		// the revoke path, and a peer is never disconnected for a fault (ADR
+		// 1232 D5). Its entry closes on a clean reading or by hand.
+		writeError(w, http.StatusConflict, "peer_entry",
+			"a peer entry is closed by a clean reading or by hand: POST /api/access/probation/peer/"+id+"/close")
+		return
+	}
 	if existing.Disposition != registry.ProbationOpen {
 		writeError(w, http.StatusConflict, "already_decided",
 			fmt.Sprintf("entry is already %q — cannot re-decide", existing.Disposition))
@@ -111,6 +121,9 @@ func (s *Server) handleProbationDecide(w http.ResponseWriter, r *http.Request) {
 	if err := s.reg.DecideProbation(r.Context(), id, disp, actorOf(r), req.Note); err != nil {
 		if err == registry.ErrNotFound {
 			writeError(w, http.StatusConflict, "already_decided", "entry was decided concurrently")
+			return
+		}
+		if writeNotOwnerSite(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "decide_error", "could not record decision")

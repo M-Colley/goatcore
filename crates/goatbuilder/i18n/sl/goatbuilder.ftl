@@ -63,7 +63,6 @@ tutor-prereq = Preden začnete: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Obarva glif ok/FAIL in sodbo v tabeli (auto|always|never). `auto` obarva samo terminal; NO_COLOR in CLICOLOR_FORCE prevladata. JSON in YAML nista nikoli obarvana
-help-flag-verbose = Na stderr zapiše, kaj izvede zagon — zunanje ukaze, ki jih požene, in omrežno fazo ukaza `update` — tako da `-o json|yaml` ostane čist dokument. Ali nastavi RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekunde, po katerih se faza povezave/dosegljivosti hitro prekine — edina faza, ki se lahko zatakne pri nedosegljivem gostitelju (`update`-ov prenos objavljene različice). NE omeji izvajanja posamezne igre (play) ali prenosa binarne datoteke (omejen z zastojem). Prebere tudi GOATBUILDER_TIMEOUT
 help-cmd-completion = Izpiše skript za dopolnjevanje lupine na stdout (`goatbuilder completion zsh >> ~/.zshrc`). Za žive kandidate, ki jih statičen skript ne more poznati — lokacije, komponente in goatnete, ki jih ta checkout deklarira — poveži kavelj z `goatbuilder _complete` (glej glavo ustvarjenega skripta)
 help-cmd-docs = Referenca ukazov: `goatbuilder docs` kaže nanjo; `--markdown` izpiše celotno referenco, zgrajeno iz živega drevesa ukazov, zato se nikoli ne razlikuje od `--help`
@@ -146,12 +145,6 @@ tutor-l9-title = Razloži napako
 tutor-l9-s2 = Razloži napako po njeni kodi
 tutor-l9-s3 = Razloži jo po njenem besedilu
 tutor-l10-title = Vodnik 1: zgradi prvo lokacijo novega goatneta
-tutor-l10-text =
-    Ta lekcija zgradi cel goatnet v vadbeni kopiji. Primer goatneta je `zagros`. Njegova prva lokacija, `alpha`, ima dva core stroja, en nadzorni stroj in en reševalni stroj.
-
-    Ukaz goatbuilder `standup` postavi vsak stroj v določenem vrstnem redu in preveri vsak zapis. Njegova zadnja vrstica pove, da je lokacija opravljena. Na resničnih strojih ta vrstica tudi pokaže, kako dolgo je trajalo.
-
-    Celoten vodnik je `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Zgradi prvo lokacijo, alpha
 tutor-l10-s2 = Preveri rezultat
 tutor-l11-title = Vodnik 2: dodaj drugo lokacijo

@@ -4,33 +4,53 @@ version = "0.1.0"
 edition = "2021"
 
 # FIPS-PQC verification gate for the zenoh-pqc-fips image
-# (docs/design/zenoh-pqc-tls.md §5). Two modes:
+# (docs/design/zenoh-pqc-tls.md §5, ADR 1305). Three modes (src/main.rs):
 #
-#   fips-probe                      loopback suite — asserts the AWS-LC FIPS
-#                                   module enters FIPS mode, the rustls FIPS
-#                                   provider offers X25519MLKEM768 (fips=true,
-#                                   preferred), a FIPS<->FIPS handshake
-#                                   negotiates it, and a classical ring client
-#                                   still connects (down-negotiates to P-256).
+#   fips-probe                      loopback suite — the module enters FIPS
+#                                   mode; the router's provider offers
+#                                   SecP256r1MLKEM768 first (fips=true) and
+#                                   negotiates it router<->router; X25519MLKEM768
+#                                   and classical ring clients still connect.
 #
-#   fips-probe --connect <host:port> <sni> <ca.pem>
-#                                   dials a live TLS listener (the smoke-booted
-#                                   zenohd) with the FIPS provider and asserts
-#                                   the negotiated group is X25519MLKEM768.
+#   fips-probe --connect <host:port> <sni> <ca.pem> <client.pem> <client.key>
+#                                   a live mutual-TLS router listener accepts
+#                                   an approved handshake, refuses ChaCha20,
+#                                   X25519 and certificate-less handshakes,
+#                                   and negotiates SecP256r1MLKEM768 with a
+#                                   FIPS client.
+#   fips-probe --serve <port> <cert.pem> <key.pem> <ca.pem> <expect-client.pem>
+#                                   a dialling router presents its client
+#                                   certificate and offers it first.
 #
-# The image build pins aws-lc-fips-sys =0.13.11 — verified (crate source
-# inspected) to vendor exactly the AWS-LC-FIPS-3.1.0 tag that CMVP
-# certificates #5298 (dynamic) / #5314 (static) validate, with
-# ML-KEM-512/768/1024 approved in-boundary. Later 0.13.x versions vendor
-# 3.2.0/3.3.0/3.4.0, which are still in the CMVP queue — do NOT float this pin.
+#   --pq-only, last, on either live mode: the router runs with
+#                                   GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305
+#                                   decision 5 step 3) and holds
+#                                   SecP256r1MLKEM768 alone.
+#
+# The probe links the module zenohd links: aws-lc-fips-sys =0.13.11 (AWS-LC
+# FIPS 3.1.0, CMVP certificates 5298 dynamic / 5314 static, ML-KEM-512/768/1024
+# inside the boundary), aws-lc-rs =1.17.1 and rustls =0.23.43, the set the
+# image's Dockerfile.fips pins; rustls and rustls-webpki are the patched copies
+# at vendor/rustls and vendor/rustls-webpki (the [patch.crates-io] entries at
+# the end). The version of record is
+# ops/upstream/deps/aws-lc-fips.yaml; upstream-pins.yml fails a second version
+# here or anywhere else. Build with --locked so the lock file cannot drift.
 
 # Standalone — not a member of the repo-root cargo workspace (Block 33);
 # the empty table stops cargo from walking up and refusing to build.
 [workspace]
 
 [dependencies]
-rustls = { version = "0.23", default-features = false, features = ["std", "fips", "prefer-post-quantum", "ring", "logging"] }
-aws-lc-rs = { version = "1", features = ["fips"] }
+rustls = { version = "=0.23.43", default-features = false, features = ["std", "fips", "prefer-post-quantum", "ring", "logging", "tls12"] }
+aws-lc-rs = { version = "=1.17.1", features = ["fips"] }
 aws-lc-fips-sys = "=0.13.11"
-rcgen = { version = "0.13", default-features = false, features = ["pem", "ring"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
 rustls-pki-types = "1"
+
+# rustls 0.23.43 with the upstream fixes for RUSTSEC-2026-0285 and
+# RUSTSEC-2026-0349 backported, and rustls-webpki 0.103.13 with the upstream
+# fix for RUSTSEC-2026-0382; see vendor/rustls/README.md and
+# vendor/rustls-webpki/README.md.
+[patch.crates-io]
+rustls = { path = "../../../../vendor/rustls" }
+rustls-webpki = { path = "../../../../vendor/rustls-webpki" }

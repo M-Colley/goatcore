@@ -10,17 +10,28 @@ name: _image-build
 # What it does, per call:
 #   - native linux/amd64 on ubuntu-24.04 and native linux/arm64 on
 #     ubuntu-24.04-arm (the fleet runs x86 mini PCs and Tegra Orins)
-#   - on pull_request: builds only, pushes nothing
-#   - otherwise: pushes each arch by digest, then combines them into one
+#   - on pull_request, and on any ref other than main or a tag (a
+#     workflow_dispatch on a branch): builds only, pushes nothing
+#     (ADR 1324 decision 1). An image under goat's name comes from main or a
+#     release tag; a goatbuilder deploy that checks provenance refuses any
+#     other (decision 12).
+#   - on main or a tag: pushes each arch by digest, then combines them into one
 #     multi-arch index tagged
 #         :latest            (main branch only)
 #         :sha-<short>       (every build)
 #         :v<semver>         (on a `<tag_prefix>/v<semver>` tag)
 #     under ghcr.io/<repo owner, lowercased>/<image_name>
 #
+#   - when the index is pushed: signed SLSA provenance and one signed SPDX 2.3
+#     SBOM per platform, all with the index digest as subject, pushed beside
+#     the image and verified before the job ends (ADR 1318). BuildKit's own
+#     in-index attestations are off, so the index holds only the two platform
+#     images and its digest is the one the pins name.
+#
 # Callers pass `secrets: inherit` and a job-level `permissions:` of
-# contents: read + packages: write. Concurrency and path filters stay in the
-# caller, so an edit to one component still rebuilds one image, not 36.
+# contents: read, packages: write, id-token: write and attestations: write.
+# Concurrency and path filters stay in the caller, so an edit to one
+# component still rebuilds one image, not 36.
 
 on:
   workflow_call:
@@ -39,6 +50,10 @@ on:
         default: '.'
       file:
         description: Dockerfile path (empty = <context>/Dockerfile)
+        type: string
+        default: ''
+      build_contexts:
+        description: Named build contexts, one `name=path` per line, paths from the repository root (e.g. `vendor=vendor`)
         type: string
         default: ''
       target:
@@ -76,11 +91,14 @@ jobs:
       # ghcr rejects uppercase, so the owner is lowercased here rather than
       # hardcoded — each repo publishes to its OWN namespace.
       - name: Resolve self-referential registry namespace (lowercased)
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+          TITLE: ${{ inputs.title != '' && inputs.title || inputs.image_name }}
         run: |
-          echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ inputs.image_name }}" >> "$GITHUB_ENV"
-          echo "IMAGE_TITLE=${{ inputs.title != '' && inputs.title || inputs.image_name }}" >> "$GITHUB_ENV"
+          echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
+          echo "IMAGE_TITLE=${TITLE}" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Base images by role (ADR 1220): every BASE_<ROLE> argument the
       # Dockerfile declares, from ops/base-images/<role>/Dockerfile. In this
@@ -99,11 +117,11 @@ jobs:
           if [ -n "$TARGET" ]; then args+=(--target "$TARGET"); fi
           python3 ops/base-images/base-images.py "${args[@]}"
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.event_name != 'pull_request'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -111,10 +129,11 @@ jobs:
 
       - name: Build and push by digest (${{ matrix.arch }})
         id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ${{ inputs.context }}
           file: ${{ inputs.file }}
+          build-contexts: ${{ inputs.build_contexts }}
           target: ${{ inputs.target }}
           platforms: linux/${{ matrix.arch }}
           build-args: ${{ steps.bases.outputs.build_args }}
@@ -125,19 +144,23 @@ jobs:
             org.opencontainers.image.description=${{ inputs.description }}
           cache-from: type=gha,scope=${{ inputs.tag_prefix }}-${{ matrix.arch }}
           cache-to: type=gha,mode=max,scope=${{ inputs.tag_prefix }}-${{ matrix.arch }},ignore-error=true
+          # The attestations are signed in the merge job (ADR 1318); BuildKit's
+          # unsigned ones would add an entry to the index and change its digest.
+          provenance: false
+          sbom: false
           outputs: |
-            type=image,name=${{ env.REGISTRY_IMAGE }},push-by-digest=true,name-canonical=true,push=${{ github.event_name != 'pull_request' }}
+            type=image,name=${{ env.REGISTRY_IMAGE }},push-by-digest=true,name-canonical=true,push=${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.event_name != 'pull_request' }}
 
       - name: Export digest
-        if: github.event_name != 'pull_request'
+        if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.event_name != 'pull_request'
         run: |
           mkdir -p /tmp/digests
           digest="${{ steps.build.outputs.digest }}"
           touch "/tmp/digests/${digest#sha256:}"
 
       - name: Upload digest
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ inputs.image_name }}-${{ matrix.arch }}
           path: /tmp/digests/*
@@ -146,29 +169,33 @@ jobs:
 
   merge:
     needs: [build]
-    if: github.event_name != 'pull_request'
+    if: (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && github.event_name != 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.index.outputs.digest }}
     steps:
       - name: Resolve self-referential registry namespace (lowercased)
-        run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${{ inputs.image_name }}" >> "$GITHUB_ENV"
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+        run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Download digests
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: /tmp/digests
           pattern: digests-${{ inputs.image_name }}-*
           merge-multiple: true
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -176,7 +203,7 @@ jobs:
 
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
@@ -189,10 +216,62 @@ jobs:
         env:
           META_JSON: ${{ steps.meta.outputs.json }}
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$META_JSON") \
-            $(printf "${{ env.REGISTRY_IMAGE }}@sha256:%s " *)
+          mapfile -t tag_args < <(jq -r '.tags[] | "-t", .' <<< "$META_JSON")
+          sources=()
+          for digest in *; do sources+=("${REGISTRY_IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
 
       - name: Inspect image
         run: |
-          docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:sha-$(git rev-parse --short HEAD)
+          docker buildx imagetools inspect "${REGISTRY_IMAGE}:sha-$(git rev-parse --short HEAD)"
+
+      - name: The index digest, and an index of exactly the two platform images
+        id: index
+        run: |
+          set -euo pipefail
+          docker buildx imagetools inspect "$REGISTRY_IMAGE:sha-$(git rev-parse --short HEAD)" --format '{{json .Manifest}}' > index.json
+          digest=$(jq -r .digest index.json)
+          platforms=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(" ")' index.json)
+          if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
+            echo "::error::$REGISTRY_IMAGE@$digest holds '$platforms', not linux/amd64 and linux/arm64 alone"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "- \`$REGISTRY_IMAGE@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Signed attestations for an index published from main or a tag, the refs a
+  # pin may name (ADR 1318 decision 4). An index pushed from any other ref (a
+  # workflow_dispatch on a branch) is never attested.
+  attest:
+    needs: [merge]
+    if: ${{ github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # push-to-registry writes the attestations beside the image.
+      packages: write
+      # The attestations are signed under this job's OIDC identity and recorded
+      # in this repository's attestations.
+      id-token: write
+      attestations: write
+    steps:
+      - name: Resolve self-referential registry namespace (lowercased)
+        env:
+          IMAGE_NAME: ${{ inputs.image_name }}
+        run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
+
+      # The attest-image action below is a file of this repository.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Its steps run in this job, so the certificate names this called
+      # workflow (_image-build.yml) as the signer and the calling *-image.yml
+      # as its Build Config URI (ADR 1318 decision 4).
+      - name: Provenance and per-platform SBOMs, signed and verified
+        uses: ./.github/actions/attest-image
+        with:
+          image: ${{ env.REGISTRY_IMAGE }}
+          digest: ${{ needs.merge.outputs.digest }}
+          signer-workflow: .github/workflows/_image-build.yml

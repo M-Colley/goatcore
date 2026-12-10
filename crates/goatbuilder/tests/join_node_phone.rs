@@ -108,6 +108,9 @@ impl Site {
 /// `prepared`: the VM already runs Debian's kernel with the boot settings,
 /// Docker Engine and the deploy user. Otherwise it is as the Terminal app
 /// installs it: the kernel Android supplies, and its first user `droid`.
+/// The trunk commit the stand-in fresh-source check names.
+const FRESH_TRUNK: &str = "0123456789abcdef0123456789abcdef01234567";
+
 fn site(prepared: bool) -> Site {
     let tmp = tempfile::tempdir().unwrap();
     let root = tmp.path().canonicalize().unwrap();
@@ -123,6 +126,9 @@ fn site(prepared: bool) -> Site {
         &checkout.join("ops/goatbuilder/endstate"),
     );
     std::fs::create_dir_all(checkout.join("ops/scripts")).unwrap();
+    // The data router's play: a run is refused without it (GB-377). ansible is
+    // a stand-in, so an empty one is enough.
+    std::fs::write(checkout.join("ops/ansible/zenoh-deploy.yml"), "---\n").unwrap();
     std::fs::create_dir_all(checkout.join("ops/secrets")).unwrap();
     std::fs::create_dir_all(checkout.join("ops/federation/standup")).unwrap();
     for s in [
@@ -131,9 +137,11 @@ fn site(prepared: bool) -> Site {
         // Phase 3's clock check and the federation clock code it shares.
         "ops/scripts/join-node-clock-check.py",
         "ops/federation/standup/preflight_live.py",
+        "ops/federation/standup/ca_key_source.py",
         "ops/scripts/signal-federation-check.py",
         "ops/scripts/standup-mesh-record.py",
         "ops/scripts/inventory-hosts.py",
+        "ops/scripts/spire-federation-effective-check.py",
         "ops/scripts/with-secrets",
         "ops/secrets/posture.py",
         // The gate before a joiner's mesh DNS step (phase 13).
@@ -144,6 +152,17 @@ fn site(prepared: bool) -> Site {
         "ops/ansible/time-health-deploy.yml",
         "ops/ansible/consistency-health-deploy.yml",
         "ops/ansible/fabric-crawler-deploy.yml",
+        // The core type's site services (phase 13).
+        "ops/ansible/decoy-deploy.yml",
+        "ops/ansible/deadman-watch-deploy.yml",
+        "ops/ansible/traefik-compression-metrics-deploy.yml",
+        "ops/ansible/node-exporter-deploy.yml",
+        "ops/ansible/budget-notify-deploy.yml",
+        "ops/ansible/names-collector-deploy.yml",
+        "ops/ansible/oci-substrate-deploy.yml",
+        "ops/ansible/host-net-publish-deploy.yml",
+        // The site's key service in standby (ADR 1164).
+        "ops/ansible/grant-keyd-deploy.yml",
         // The real phone scripts and the class's declarations.
         "ops/scripts/phone-node-ssh.sh",
         // Phase 1: the phone answers over USB.
@@ -358,6 +377,13 @@ fn site(prepared: bool) -> Site {
         ),
     );
 
+    // ansible-inventory answers the joining node's resolved values for phase
+    // 13's federation gate: none beyond the founder's.
+    executable(
+        &root.join("bin/ansible-inventory"),
+        "#!/bin/sh\nprintf '{}\\n'\n",
+    );
+
     // ---- ssh ----
     // With -F it carries the connection as ssh does: through the file's proxy
     // command. The deploy user answers only once the guest script made it.
@@ -393,6 +419,7 @@ fn site(prepared: bool) -> Site {
         &checkout.join("ops/scripts/with-aws"),
         &format!(
             "#!/bin/sh\nprintf 'play %s\\n' \"$*\" >> '{l}'\n\
+             printf '%s\\n' \"${{GOAT_FRESH_SOURCE_TRUNK:-unpinned}}\" >> '{st}/preflight-trunk'\n\
              case \"$*\" in\n\
              *ory-deploy.yml*) touch '{st}/ory-up' ;;\n\
              *mesh-enroll-host.yml*)\n\
@@ -407,6 +434,27 @@ fn site(prepared: bool) -> Site {
     executable(
         &checkout.join("ops/scripts/mint-site-certs.sh"),
         &format!("#!/bin/sh\nprintf 'mint %s\\n' \"$*\" >> '{l}'\n"),
+    );
+    // join-site-secrets.py takes the joiner's shared secrets from its
+    // founder in phase 3; the stand-in records it.
+    executable(
+        &checkout.join("ops/scripts/join-site-secrets.py"),
+        &format!(
+            "import sys\nopen('{l}', 'a').write('secrets ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        ),
+    );
+    // The fresh-source check join-node runs once before its first play: it
+    // judges the checkout current and names the trunk it judged (with-aws
+    // above records the trunk each play is handed).
+    executable(
+        &checkout.join("ops/scripts/fresh-source.sh"),
+        &format!("#!/bin/sh\nprintf 'fresh-source %s\\n' \"$*\" >> '{l}'\necho {FRESH_TRUNK}\n"),
+    );
+    // join-readiness.py is phase 0's read of the goatnet; the stand-in
+    // records it and finds the goatnet ready.
+    executable(
+        &checkout.join("ops/scripts/join-readiness.py"),
+        &format!("import sys\nopen('{l}', 'a').write('readiness ' + ' '.join(sys.argv[1:]) + '\\n')\nprint('join-readiness: the goatnet is ready to take ' + sys.argv[sys.argv.index('--node') + 1])\n"),
     );
     executable(
         &checkout.join("ops/scripts/ansible-preflight.sh"),
@@ -460,8 +508,17 @@ fn goatbuilder(s: &Site, args: &[&str]) -> (Output, serde_json::Value) {
         .env("HOME", &s.root)
         .env("GOAT_SECRET_STORE", "env")
         .env("DELTA_PG_PASS", "pg-stand-in")
+        .env("DELTA_SPIRE_DB_PASS", "spire-db-stand-in")
+        // The platform-admin roster the host baseline seeds (GB-477 refuses an empty one).
+        .env(
+            "PLATFORM_ADMIN_SSH_PUBKEYS",
+            "ssh-ed25519 stand-in-key admin@example.org",
+        )
         // The founder's management API token, which the mesh DNS step reads.
         .env("ALPHA_NB_API_TOKEN", "api-token-stand-in")
+        // The other secrets phase 13 passes through lookup("env") (GB-478 refuses one that would be empty).
+        .env("DELTA_NB_ENCKEY", "enckey-stand-in")
+        .env("DELTA_BKP_KEY", "bkp-stand-in")
         .env("GOAT_NO_FUN", "1")
         // The phone script's waits, which are for a real phone.
         .env("PHONE_NODE_NAP", "0")
@@ -662,7 +719,7 @@ fn a_phone_joins_over_usb_from_phase_1_to_15() {
     let (out, v) = join_phone(&s, &[]);
     let log = s.log();
     assert!(out.status.success(), "{}\nargv:\n{log}", says(&out));
-    assert_eq!(phases(&v), (1..=15).collect::<Vec<u64>>(), "{}", says(&out));
+    assert_eq!(phases(&v), (0..=15).collect::<Vec<u64>>(), "{}", says(&out));
     assert!(
         log.lines().any(|l| l == "adb get-state"),
         "phase 1 asked adb:\n{log}"
@@ -673,6 +730,20 @@ fn a_phone_joins_over_usb_from_phase_1_to_15() {
         says(&out)
     );
     the_joiners_gaps_are_the_admin_surfaces("delta", &log);
+    // The fresh-source check ran once, before the first play, and every play
+    // was judged against the trunk it pinned.
+    assert_eq!(
+        log.lines()
+            .filter(|l| l.starts_with("fresh-source "))
+            .count(),
+        1,
+        "{log}"
+    );
+    let seen = std::fs::read_to_string(s.root.join("state/preflight-trunk")).unwrap_or_default();
+    assert!(
+        !seen.is_empty() && seen.lines().all(|t| t == FRESH_TRUNK),
+        "{seen}"
+    );
 
     // H4: the VM was prepared by the real guest script.
     let config: serde_json::Value = serde_json::from_str(
@@ -785,7 +856,7 @@ fn a_phone_joins_over_usb_from_phase_1_to_15() {
     assert!(
         lines.contains(
             &format!(
-                "ssh operator@{} sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer",
+                "ssh operator@{} sudo systemctl unmask apt-daily.timer apt-daily-upgrade.timer && sudo systemctl enable --now apt-daily.timer apt-daily-upgrade.timer",
                 s.mesh
             )
             .as_str()
@@ -933,7 +1004,7 @@ fn no_phone_on_the_cable_is_refused() {
     let (out, v) = join_phone(&s, &[]);
     let all = says(&out);
     assert!(!out.status.success(), "{all}");
-    assert_eq!(phases(&v), vec![1], "{all}");
+    assert_eq!(phases(&v), vec![0, 1], "{all}");
     assert!(
         all.contains("GB-314") && all.contains("allow USB debugging") && all.contains("--from 1"),
         "{all}"
@@ -1000,8 +1071,8 @@ fn a_shim_takes_the_executable_tool_and_not_an_earlier_file_of_its_name() {
 
 /// The joiner's end state, as phase 15 hands it to the rows: the four admin
 /// surfaces are declared and not yet built at a second site (gate rows I1,
-/// I4), nor is the site's own SPIRE server and agent (ADR 1164), and the
-/// real runner's plan against that model reads their rows as gaps (SKIPPED
+/// I4); the site's own SPIRE server and agent are built (ADR 1164), so they
+/// are no gap; and the real runner's plan against that model reads their rows as gaps (SKIPPED
 /// in a run, with the gap's words) and exits 0.
 fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
     let run = log
@@ -1009,9 +1080,13 @@ fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
         .find(|l| l.starts_with("acceptance "))
         .unwrap_or_else(|| panic!("phase 15 ran no acceptance:\n{log}"));
     let words: Vec<&str> = run.split(' ').collect();
-    let at = words.iter().position(|w| *w == "--endstate").unwrap_or_else(|| panic!("{run}"));
+    let at = words
+        .iter()
+        .position(|w| *w == "--endstate")
+        .unwrap_or_else(|| panic!("{run}"));
     let model = words[at + 1];
-    let doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(model).unwrap()).unwrap();
+    let doc: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(model).unwrap()).unwrap();
     let gaps: std::collections::BTreeSet<&str> = doc["services"]
         .as_object()
         .unwrap()
@@ -1021,12 +1096,21 @@ fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
         .collect();
     assert_eq!(
         gaps,
-        ["id-admin-console", "netbird-dashboard", "onboard-runner", "portal", "spire", "spire-agent"]
-            .into_iter()
-            .collect(),
+        [
+            "id-admin-console",
+            "netbird-dashboard",
+            "onboard-runner",
+            "portal"
+        ]
+        .into_iter()
+        .collect(),
         "{doc}"
     );
-    let yaml = std::process::Command::new("python3").args(["-c", "import yaml"]).status().map(|s| s.success()).unwrap_or(false);
+    let yaml = std::process::Command::new("python3")
+        .args(["-c", "import yaml"])
+        .status()
+        .map(|s| s.success())
+        .unwrap_or(false);
     if !yaml {
         eprintln!("skipped: the acceptance runner needs python3 with PyYAML");
         return;
@@ -1042,7 +1126,11 @@ fn the_joiners_gaps_are_the_admin_surfaces(env: &str, log: &str) {
         .output()
         .unwrap();
     let plan = String::from_utf8_lossy(&out.stdout);
-    assert!(out.status.success(), "{plan}{}", String::from_utf8_lossy(&out.stderr));
+    assert!(
+        out.status.success(),
+        "{plan}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
     let line = plan
         .lines()
         .find(|l| l.contains("gaps here, declared and not yet built at this site:"))

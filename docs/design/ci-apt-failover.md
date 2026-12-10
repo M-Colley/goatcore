@@ -82,14 +82,16 @@ The step names which of two failures it met. "denied", "unauthorized", 401 or 40
 
 **Built** (not yet measured on a runner while archive.ubuntu.com is slow). The probe judges the runner's own mirror. A docker build of an ubuntu image does not use the runner's sources: its apt goes to archive.ubuntu.com and security.ubuntu.com. A runner can reach those badly while its mirror answers. On 19 Nov 2026, peering-forwarder and peering-host-firewall timed out in their fixture builds on every pull request: fetches gave up about every 40 s, while the action reported the mirror healthy and changed nothing.
 
-So every CI build of an ubuntu image that runs apt takes the mirror as `--build-arg UBUNTU_MIRROR="${UBUNTU_MIRROR:-}"`. Its Dockerfile declares `ARG UBUNTU_MIRROR=` and, when it is set, points the `URIs:` of `/etc/apt/sources.list.d/ubuntu.sources` at it, before any apt step. Unset (a local run, or the failover path, where the proxies serve the archive hosts), the image's own sources stay. The builds:
+So every CI build of an ubuntu image that runs apt takes the mirror as a build argument, `UBUNTU_MIRROR`, through `build_with_mirror_fallback` (below). Its Dockerfile declares `ARG UBUNTU_MIRROR=` and, when it is set, points the `URIs:` of `/etc/apt/sources.list.d/ubuntu.sources` at it, before any apt step. Unset (a local run, or the failover path, where the proxies serve the archive hosts), the image's own sources stay. The builds:
 
 - `ops/ci/test-peering-forwarder-role.sh`, `ops/ci/test-host-firewall-role.sh` and `ops/ci/test-peering-forwarder-e2e.sh` (ci.yml, inline Dockerfiles);
 - `ops/e2e/host/Dockerfile`, built by `ops/e2e/hermetic.sh` (deploy-e2e.yml).
 
 Not changed, with the reason held in the test: `ops/bootstrap/first-boot/integration-test/Dockerfile` (no workflow builds it), `ops/federation-e2e/host/Dockerfile` (the local federation test environment; in CI only the forced selftest builds it, through the cache), and `ops/netbird/Dockerfile` (a published image: a release keeps the image's own sources, so what it installs never depends on the runner). Debian images fetch from deb.debian.org and are not affected. `tests/join-node-reach-openssh.sh` builds from debian:13; its ubuntu clients are containers that run apt at run time, not builds, and are not changed here.
 
-`ops/ci/test_docker_apt_builds_take_ubuntu_mirror.py` (pytest over `ops/ci` in ci.yml, and the selftest's unforced job) fails when a tracked script builds an ubuntu image with apt without passing the argument, when a tracked ubuntu Dockerfile with apt does not take it and is not exempt, when an exemption no longer names such a Dockerfile, and when the action no longer exports the mirror on the normal path.
+**When the mirror dies mid-install. Built, not measured on a runner.** A mirror that answered the probe can stop answering during the build: in run 44643250287, the peering-forwarder and peering-host-firewall fixture builds fetched their indexes from it, then could not connect for any package about two minutes later. So the four builds above run through `build_with_mirror_fallback` (`ops/ci/docker-build-mirror-fallback.sh`), which passes the mirror as the build argument. If that build fails while a mirror is set, it prints a `::warning::` naming the mirror and builds once more with `UBUNTU_MIRROR` empty, the image's own sources. It fails only when both builds fail, and says both failed. A failure costs the time lost to the dead mirror plus one rebuild (about five minutes on #1091's fixtures); a genuine Dockerfile error is also built twice. `ops/ci/test_docker_build_mirror_fallback.py` (the selftest's unforced job) holds the helper to a stand-in docker. **Open:** the mirror dying while the image's own sources are also unreachable fails both builds. That needs the CI apt cache started on demand, which the action does only when its probe fails.
+
+`ops/ci/test_docker_apt_builds_take_ubuntu_mirror.py` (pytest over `ops/ci` in ci.yml, and the selftest's unforced job) fails when a tracked script builds an ubuntu image with apt without `build_with_mirror_fallback`, or passes the mirror to a bare `docker build`, when a tracked ubuntu Dockerfile with apt does not take it and is not exempt, when an exemption no longer names such a Dockerfile, and when the action no longer exports the mirror on the normal path.
 
 `ops/ci/apt-install-fallback.sh` sees the proxy for archive.ubuntu.com once this file is written (or a global `Acquire::http::Proxy` other than `DIRECT`), and then uses the proxy and never rewrites sources. So the two never fight.
 
@@ -104,6 +106,7 @@ The image is named in two places. Swap the pushed digest into both:
 
 ## Limits of the design
 
+- Under failover, a package the cache lacks makes the step that installs it wait until that step's own `timeout-minutes`, instead of failing at once. apt-cacher-ng in offline mode refuses a miss with 503, which apt treats as transient and retries, and a retried refused item never completes. The action's successful update guarantees every index, not every .deb. `zz-ci-failover-targets` sets `Acquire::Retries "0"` for every apt call without its own `-o`, and overrides `apt-install-fallback.sh`'s `99ci-retries`. But a command-line `-o Acquire::Retries=3`, as most jobs pass, still wins. Those jobs keep it, because it is right while the mirror answers. The selftest, which runs only under failover, passes `Retries=0`.
 - The probe checks only the first mirror apt names, the runner's Azure mirror. If archive.ubuntu.com or security.ubuntu.com is down while Azure answers, the action does not fail over. That matters to windows-portability, which reads those two hosts directly.
 - The cache image must listen on all addresses, not only 127.0.0.1. Docker builds and containers reach it at the bridge gateway, and a service at its own hostname.
 - fresh-ubuntu's service image is pulled on every run, not only on failover.
@@ -126,9 +129,26 @@ The runner image's own extra sources (for example packages.microsoft.com) are no
 
 `ci.yml` `python-and-ansible` installs `linux-modules-extra-$(uname -r)` for the runner's running Azure kernel, for its scsi_debug flash test. A cache built on one day holds only that day's kernel. On a newer runner kernel with the archive down, that install misses, and the test fails rather than skips. The cache must be refreshed when the runner kernel changes. The design of that test is the owner's decision, not part of the failover. `federation-e2e.yml` has the same limit for wireguard, and only on a kernel without its own module.
 
+The same holds for a base image. A floating `ubuntu:24.04` released after the cache was built carries newer libraries than the cache holds, and an install through the cache stops with unmet dependencies. Built: the peering-forwarder and peering-host-firewall fixtures (`ops/ci/peering-fixtures/*.Dockerfile`) build from the release the cache was built from, `ubuntu:noble-20261024.1`, by digest; `ops/ci/test_peering_fixture_base_pinned.py` holds them to one pinned base. A new cache moves that digest in the same change.
+
+## Peering fixture images
+
+The peering tests run their containers from images CI pulls by digest, so a test job runs no apt while the fixture has not changed. A slow or dead mirror, and a cache older than the base, then cost the job nothing.
+
+| Part | What it does | Status |
+|---|---|---|
+| `ops/ci/peering-fixtures/{forwarder-role,forwarder-e2e,host-firewall}.Dockerfile` | the images of `ops/ci/test-peering-forwarder-role.sh`, `test-peering-forwarder-e2e.sh` and `test-host-firewall-role.sh` | built |
+| `.github/workflows/peering-fixtures.yml` | job `build` builds each Dockerfile on every event, a pull request included, with no package write; job `publish`, only on main and never for a pull request, rebuilds and pushes `ghcr.io/usareur-af/peering-fixture-<name>:sha-<commit>` and prints the pin command. `ops/ci/test_peering_fixtures.py` fails if a job a pull request reaches holds `packages: write` | built |
+| `ops/ci/peering-fixtures.sh image <name> <tag>` | while the Dockerfile is as `ops/ci/peering-fixtures/pin.txt` records it, pulls the image by digest (logging in with `GHCR_TOKEN` when set), checks its revision label and tags it. No image recorded, the Dockerfile changed, or three failed pulls: builds the Dockerfile through `build_with_mirror_fallback`, as before. A wrong revision label fails | built |
+| `ops/ci/peering-fixtures/pin.txt` | the published image of each fixture, its commit and a hash of its Dockerfile; written by `peering-fixtures.sh pin <name> <image>@sha256:<digest>` | built; records the three images main published from `87a7ff98` (run 47056117198) |
+| `ops/ci/test_peering_fixtures.py` | the script against a stand-in docker: pull while unchanged, build when changed, unpinned or unpullable, refuse a wrong label | built |
+
+`PF_E2E_IMAGE`, when set, builds the e2e fixture's Dockerfile from that base instead. Dependabot watches `ops/ci/peering-fixtures`; a base it moves past the cache builds only while Ubuntu's mirror answers, and publishing from main makes the test jobs independent of both again.
+
 ## Wired jobs
 
-- `ci.yml`: go, python-and-ansible, peering-forwarder, peering-host-firewall, bats-bash32 and go-vuln.
+- `ci.yml`: go, python-and-ansible, python-tests, peering-forwarder, peering-host-firewall, bats-bash32.
+- `go-vuln.yml`: go-vuln.
   Its federation-standup-python job installs no apt package, so it has no failover step.
 - One job each:
   - `federation-bundle.yml` bundle;
@@ -157,5 +177,6 @@ Each job that pulls the image has `packages: read`. Where its workflow set only 
 
 ## Not built
 
+- A cache that answers a miss with 404 rather than 503 (a small front proxy, or an apt-cacher-ng change), so apt fails at once at any `Acquire::Retries`. This is for the fuller cache image after 0.5.2.
 - The cache refresh when the runner image's kernel changes.
 - An arm64 build of the cache image for `netbird-mgmt`'s arm64 runner. On that runner a failover pull of an amd64-only image fails, and only when the mirror is down.

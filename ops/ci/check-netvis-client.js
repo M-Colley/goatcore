@@ -471,8 +471,8 @@ function drew(host, what) {
 
   /* ── 4b. the no-site row survives being empty, and says why ───────────
      The fixture's `All` is in no scope family and no rule references it, so
-     its row and column are entirely dark — which is what the operator asked
-     about, and the shape someone will eventually "fix" by hiding the row.
+     its row and column are entirely dark — which reads like a fault at first
+     sight, and is the shape someone will eventually "fix" by hiding the row.
      Hiding it defeats the row's whole job: a group created without a site
      prefix lands here and changes THE LABEL, and a stray group nobody has
      written a rule for yet has no lit cell to be found by. So the row must
@@ -731,8 +731,8 @@ function drew(host, what) {
          less.
      (2) On a single-scope goatnet "scope ZAGROS" is tautological — every machine
          is in it, every machine gets the same admins — and the word "scope"
-         implies a subdivision that does not exist there. The operator asked
-         what it meant, which is the correct reaction to a label that promises
+         implies a subdivision that does not exist there. A reader asks
+         what it means, which is the correct reaction to a label that promises
          narrowing and does not narrow.
 
      The fixture's destination end has THREE devices held by TWO principals

@@ -43,6 +43,24 @@ goatbuilder: deploy FAILED — log <path>/goat-deploy-<component>-<group>-<stamp
 | `GOAT_EXPLAIN=0` | never print it |
 | `-o json` or `-o yaml` | the full interpretation on stdout as `goatbuilder.error/v1` |
 
+## A phase that fails
+
+A phase that fails prints one block, the same at every output level (`-q`, the
+default, `-v`, `-vv`; [chapter 10](10-sites.md#what-a-run-shows)):
+
+```text
+Phase 5 · mgmt-stack
+  FAILED: exit 2 in 3m12s
+  why:
+    fatal: [alpha-core-a]: FAILED! => {"msg": "Missing sudo password"}
+  X-ANSIBLE-002: sudo on the host wants a password
+    fix: run ops/ansible/mgmt-host-baseline.yml against the host once
+  log ~/.goat/state/runs/<run>/output.log (this step: ~/.goat/state/runs/<run>/logs/005-5.log)
+```
+
+`why` is the lines of the phase's output that matched the error catalog, or its
+last 15 lines when none did. The resume command follows in the run's result.
+
 ## `explain`
 
 ```bash
@@ -81,6 +99,7 @@ When nothing matches, `explain` says so and prints the `--report` command.
 | pins out of date in CI | GB-034 | `goatbuilder pins`, commit the regenerated files |
 | a mutation refused with no terminal | GB-008 | add `--yes` |
 | a standup input missing | GB-060, GB-061 | `goatbuilder doctor --site <site>` lists all of them |
+| a leg or the image pull failed in `--mode max-speed` | GB-333, GB-334 | the failure names the leg and its log; rerun with `--mode sequential` to see the steps one at a time |
 | refused: checkout behind the trunk | GB-064 | the fast-forward or rebase command the row prints |
 | refused: trunk could not be fetched | GB-065 | restore the route to the remote, or `--offline` on an islanded site |
 | assay exits 3 | GB-048 | read each FAIL row's meaning; an UNKNOWN row needs its probe fixed, often a goat context (`--var goat_via=…`) |

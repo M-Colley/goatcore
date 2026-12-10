@@ -8,17 +8,111 @@
 # interface exists before our half is signed. It carries nothing at this point: no
 # address and no peer, which arrive in phase 11 once the agreement selects wireguard.
 # The SPIRE bundle written here is what phase 5 exchanges.
+#
+# A two-driver peering (docs/design/federation-two-drivers.md) runs the two halves on
+# two machines: peering_prepare_half=edge on the edge driver (the federation interface,
+# on the edge), with peering_prepare_result naming the file on the driver that receives
+# the interface's public key and peering_prepare_peering the peering's name; and
+# peering_prepare_half=core on the controller (the SPIRE bundle export, delegated to the
+# SPIRE server host), which never reaches the edge host. Unset, both run, as with one
+# driver.
 - name: Peering prepare (the federation interface, and the bundle to exchange)
   hosts: peering_edges
-  gather_facts: true
+  gather_facts: "{{ (peering_prepare_half | default('both')) != 'core' }}"
   become: true
+  pre_tasks:
+    - name: The peering plays require the host firewall baseline on an edge (GB-279)
+      ansible.builtin.include_role:
+        name: goat-host-firewall
+        tasks_from: require.yml
   tasks:
+    - name: The half of the peering prepare to run is edge, core or both
+      ansible.builtin.assert:
+        that:
+          - (peering_prepare_half | default('both')) in ['both', 'edge', 'core']
+        fail_msg: >-
+          peering_prepare_half is '{{ peering_prepare_half | default('') }}': it is edge (the edge driver's
+          half of phase 2), core (the controller's) or unset (both, one driver).
+        quiet: true
+      delegate_to: localhost
+      become: false
+      run_once: true
+
     - name: Prepare the federation interface
       ansible.builtin.include_role:
         name: goat-peering-wg
         tasks_from: prepare
-      when: peering_wg_enabled | default(false) | bool
+        # The edge half's result below reads peering_wg_interface, which a deployment may
+        # leave to the role's default: public makes the role's defaults the play's.
+        public: true
+      when:
+        - peering_wg_enabled | default(false) | bool
+        - (peering_prepare_half | default('both')) != 'core'
+
+    # A two-driver peering's edge makes its own two leaf keys here, and only their
+    # certificate requests go back in the result (gate row B10).
+    - name: The edge's own peering keys, and their requests
+      # The task file alone, with the role's values: including the role would run
+      # its rollback-ledger dependency, which records a deploy phase 2 does not make.
+      # The fallbacks are goat-zenoh-edge's own defaults (a test holds them equal).
+      ansible.builtin.include_tasks: roles/goat-zenoh-edge/tasks/edge-keys.yml
+      vars:
+        _ze_keys_install: "{{ goat_zenoh_edge_install_certs | default(false) }}"
+        _ze_keys_new: "{{ peering_prepare_new_edge_keys | default(false) }}"
+        _ze_keys_certs:
+          peering-outward: "{{ goat_zenoh_edge_outward_cert | default('') }}"
+          peering-inward: "{{ goat_zenoh_edge_inward_cert | default('') }}"
+        # Phase 9 renders goat_zenoh_edge_partner_id for the edge group; before it, the
+        # partner is the peering goatbuilder names, so phase 12 finds these keys.
+        _ze_keys_partner: "{{ goat_zenoh_edge_partner_id | default(peering_prepare_peering | default(''), true) }}"
+        _ze_keys_dir: "{{ goat_zenoh_edge_cert_dir | default('/etc/goat-zenoh-edge-' ~ (goat_zenoh_edge_partner_id | default(peering_prepare_peering | default(''), true)) ~ '/tls') }}"
+        _ze_keys_owner: "{{ goat_zenoh_edge_cert_owner | default('root') }}"
+        _ze_keys_group: "{{ goat_zenoh_edge_cert_group | default('root') }}"
+        goat_zenoh_edge_key_cns:
+          peering-outward: "{{ peering_prepare_outward_cn | default('') }}"
+          peering-inward: "{{ peering_prepare_inward_cn | default('') }}"
+      when:
+        - (peering_prepare_half | default('both')) == 'edge'
+        - peering_prepare_edge_keys | default(false) | bool
+
+    - name: The edge half's result, for the controller
+      when:
+        - (peering_prepare_half | default('both')) == 'edge'
+        - (peering_prepare_result | default('')) | length > 0
+      block:
+        - name: The federation interface's public key
+          ansible.builtin.command:
+            argv: [wg, show, "{{ peering_wg_interface }}", public-key]
+          register: _pp_public
+          changed_when: false
+          when: peering_wg_enabled | default(false) | bool
+
+        - name: The folder of the edge half's result, on the driver
+          ansible.builtin.file:
+            path: "{{ peering_prepare_result | dirname }}"
+            state: directory
+            mode: "0755"
+          delegate_to: localhost
+          become: false
+
+        - name: Write the edge half's result on the driver
+          ansible.builtin.copy:
+            content: >-
+              {{ ({
+                'schema': ('goatbuilder.phase2-edge/v2' if (peering_prepare_edge_keys | default(false) | bool) else 'goatbuilder.phase2-edge/v1'),
+                'peering': peering_prepare_peering | default(''),
+                'side': 'edge',
+                'interface': (peering_wg_interface if (peering_wg_enabled | default(false) | bool) else none),
+                'public_key': ((_pp_public.stdout | trim) if (peering_wg_enabled | default(false) | bool) else none)
+              } | combine({'requests': goat_zenoh_edge_key_requests} if (peering_prepare_edge_keys | default(false) | bool) else {}))
+              | to_nice_json }}
+            dest: "{{ peering_prepare_result }}"
+            mode: "0644"
+          delegate_to: localhost
+          become: false
+
     - name: Export our SPIRE bundle for the exchange
       ansible.builtin.include_role:
         name: goat-peering-spire
         tasks_from: export
+      when: (peering_prepare_half | default('both')) != 'edge'

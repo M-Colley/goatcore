@@ -97,7 +97,7 @@
         { "path": "netbird.sites", "label": "Site(s)", "type": "list", "default": [], "help": "Which goatnet(s) the peer enrolls in (e.g. galaxy). Usually one." },
         { "path": "netbird.role", "label": "Mesh role", "type": "enum", "enumFrom": "netbird.role", "default": "peer", "enumLabels": { "peer": "peer — normal member (use this)", "bootstrap": "bootstrap — first-bringup, 1-day TTL", "admin": "admin — mesh admin, 7-day TTL", "operator": "operator — 30-day TTL" }, "help": "Almost always 'peer'. bootstrap/admin/operator carry shorter default key TTLs. (This is the NetBird setup-key role, not the access tier.)" },
         { "path": "netbird.usage_limit", "label": "Setup-key reuse", "type": "number", "default": 5, "help": "How many machines one bundle can enroll (1–100). 5 is the cohort default." },
-        { "path": "netbird.handset_limit", "label": "Phones or tablets", "type": "number", "default": 1, "help": "Phones or tablets this person will put on the goatnet (0–5). They get a separate OBSERVER-only key. 0 = none." },
+        { "path": "netbird.handset_limit", "label": "Phones or tablets", "type": "number", "default": 0, "help": "Phones or tablets this person will put on the goatnet (0–5). They get a separate OBSERVER-only key. 0 = none." },
         { "path": "sponsorship.authorized", "label": "May sponsor others", "type": "bool", "help": "Decided at onboarding (ADR 1071): may this person mint candidate-onboarding invites and vouch for submissions? The IAM Admin / Platform Admin tiers set it automatically; for anyone else it is a deliberate case-by-case grant. Revocable later via `goat admin sponsorship --revoke`." },
         { "path": "sponsorship.max_tier", "label": "Max sponsorable tier", "type": "enum", "enumFrom": "sponsorship.max_tier", "help": "The highest tier this person may sponsor — at most their OWN tier, never above it. Required when 'May sponsor others' is on (an authorized identity with no recorded cap fails closed to the lowest tier)." }
       ]
@@ -126,6 +126,6 @@
     "netbird.enabled": true,
     "netbird.ttl_days": 7,
     "netbird.usage_limit": 5,
-    "netbird.handset_limit": 1
+    "netbird.handset_limit": 0
   }
 }

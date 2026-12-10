@@ -23,7 +23,7 @@
 - name: Install apt-cacher-ng
   become: true
   ansible.builtin.apt:
-    name: apt-cacher-ng
+    name: "{{ apt_cacher_ng_packages }}"
     state: present
     update_cache: true
     cache_valid_time: 3600
@@ -84,7 +84,7 @@
 - name: cron is installed (the entry below is a crontab entry; a minimal image has no cron)
   become: true
   ansible.builtin.apt:
-    name: cron
+    name: "{{ apt_cacher_ng_packages_cron }}"
     state: present
     cache_valid_time: 3600
 

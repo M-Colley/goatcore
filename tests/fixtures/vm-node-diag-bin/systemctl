@@ -1,0 +1,3 @@
+#!/usr/bin/env bash
+# Stand-in for systemctl in tests/test_vm_node_diag.py.
+echo "zagros-zenoh-slot-fragment-reload.service loaded failed failed"

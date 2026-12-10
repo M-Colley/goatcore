@@ -1,7 +1,8 @@
 //! goat-errors — the one error catalog goat and goatbuilder share.
 //!
 //! Design of record: docs/design/error-interpretation.md (ADR 1199). The
-//! catalog is ops/errors/catalog.yaml, compiled in at build time so a lookup
+//! catalog is ops/errors/catalog.yaml plus one file per code under
+//! ops/errors/catalog.d/ (ADR 1281), compiled in at build time so a lookup
 //! works offline. Two entry points:
 //!
 //! * [`explain`] — one code → its entry.
@@ -26,6 +27,9 @@ use std::sync::OnceLock;
 /// The catalog source, embedded at build time. Re-bake by rebuilding.
 pub const CATALOG_YAML: &str = include_str!("../../../ops/errors/catalog.yaml");
 
+// CATALOG_D: the per-code files of ops/errors/catalog.d/, embedded by build.rs.
+include!(concat!(env!("OUT_DIR"), "/catalog_d.rs"));
+
 /// Where `--report` writes, under the operator's home.
 pub const REPORT_DIR: &str = ".goat/error-reports";
 
@@ -42,6 +46,11 @@ pub struct Entry {
     pub causes: Vec<String>,
     #[serde(default)]
     pub fixes: Vec<String>,
+    /// The fixes for a step that ran before the goatnet existed (standup's
+    /// phases 1 to 12), where `fixes` names something only a goatnet has.
+    /// Empty: `fixes` hold whenever the error comes.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub fixes_before_goatnet: Vec<String>,
     #[serde(default)]
     pub read: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -100,9 +109,30 @@ pub struct Catalog {
 impl Catalog {
     /// Parse a catalog from YAML; every `matches:` pattern must compile.
     pub fn parse(yaml: &str) -> Result<Catalog, String> {
-        let file: CatalogFile = serde_yaml::from_str(yaml).map_err(|e| format!("catalog: {e}"))?;
+        Catalog::parse_files(yaml, &[])
+    }
+
+    /// Parse catalog.yaml's text plus the per-code files, each `(file name,
+    /// YAML of one entry)`; a file is named for its entry's code.
+    pub fn parse_files(yaml: &str, entry_files: &[(&str, &str)]) -> Result<Catalog, String> {
+        let mut file: CatalogFile =
+            serde_yaml::from_str(yaml).map_err(|e| format!("catalog: {e}"))?;
+        for (name, text) in entry_files {
+            let e: Entry =
+                serde_yaml::from_str(text).map_err(|err| format!("catalog: {name}: {err}"))?;
+            if name.strip_suffix(".yaml") != Some(e.code.as_str()) {
+                return Err(format!(
+                    "catalog: {name} holds {}; a file is named for its code",
+                    e.code
+                ));
+            }
+            file.entries.push(e);
+        }
         if file.schema != "goat-errors/v1" {
-            return Err(format!("catalog: schema {} is not goat-errors/v1", file.schema));
+            return Err(format!(
+                "catalog: schema {} is not goat-errors/v1",
+                file.schema
+            ));
         }
         let mut patterns = Vec::new();
         let mut seen = BTreeSet::new();
@@ -111,7 +141,8 @@ impl Catalog {
                 return Err(format!("catalog: code {} appears twice", e.code));
             }
             for m in &e.matches {
-                let re = Regex::new(m).map_err(|err| format!("catalog: {}: pattern {m:?}: {err}", e.code))?;
+                let re = Regex::new(m)
+                    .map_err(|err| format!("catalog: {}: pattern {m:?}: {err}", e.code))?;
                 patterns.push((i, re));
             }
         }
@@ -123,8 +154,17 @@ impl Catalog {
             }
         }
         let n = docs.len().max(1) as f64;
-        let idf = df.into_iter().map(|(t, c)| (t, (1.0 + n / (c as f64)).ln())).collect();
-        Ok(Catalog { schema: file.schema, entries: file.entries, patterns, idf, docs })
+        let idf = df
+            .into_iter()
+            .map(|(t, c)| (t, (1.0 + n / (c as f64)).ln()))
+            .collect();
+        Ok(Catalog {
+            schema: file.schema,
+            entries: file.entries,
+            patterns,
+            idf,
+            docs,
+        })
     }
 
     pub fn get(&self, code: &str) -> Option<&Entry> {
@@ -141,7 +181,10 @@ impl Catalog {
 /// build defect the CI gate refuses; here it is a panic with the reason.
 pub fn catalog() -> &'static Catalog {
     static CAT: OnceLock<Catalog> = OnceLock::new();
-    CAT.get_or_init(|| Catalog::parse(CATALOG_YAML).expect("the embedded error catalog must parse"))
+    CAT.get_or_init(|| {
+        Catalog::parse_files(CATALOG_YAML, CATALOG_D)
+            .expect("the embedded error catalog must parse")
+    })
 }
 
 /// `profile-missing` → `E_PROFILE_MISSING`; `gb-7` → `GB-007`; `x-ssh-1` → `X-SSH-001`.
@@ -221,7 +264,9 @@ pub struct Lexical;
 
 fn code_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
-    RE.get_or_init(|| Regex::new(r"\b(GB-\d{3}|X-[A-Z]+-\d{3}|E_[A-Z][A-Z_]+)\b").expect("static regex"))
+    RE.get_or_init(|| {
+        Regex::new(r"\b(GB-\d{3}|X-[A-Z]+-\d{3}|E_[A-Z][A-Z_]+)\b").expect("static regex")
+    })
 }
 
 fn line_at(text: &str, at: usize) -> String {
@@ -238,9 +283,21 @@ impl Matcher for ExactCode {
         let mut out = Vec::new();
         let mut seen = BTreeSet::new();
         for m in code_regex().find_iter(text) {
+            // An Ansible task header names the check the task makes; the task is
+            // not the failure (a_code_in_a_task_name_is_not_a_hit).
+            if line_at(text, m.start()).starts_with("TASK [") {
+                continue;
+            }
             if let Some(e) = cat.get(m.as_str()) {
                 if seen.insert(e.code.clone()) {
-                    out.push(Hit { code: e.code.clone(), layer: Layer::Code, evidence: line_at(text, m.start()), at: m.start(), score: None, entry: e.clone() });
+                    out.push(Hit {
+                        code: e.code.clone(),
+                        layer: Layer::Code,
+                        evidence: line_at(text, m.start()),
+                        at: m.start(),
+                        score: None,
+                        entry: e.clone(),
+                    });
                 }
             }
         }
@@ -265,14 +322,59 @@ impl Matcher for Pattern {
         best.into_iter()
             .map(|(i, at)| {
                 let e = &cat.entries[i];
-                Hit { code: e.code.clone(), layer: Layer::Pattern, evidence: line_at(text, at), at, score: None, entry: e.clone() }
+                Hit {
+                    code: e.code.clone(),
+                    layer: Layer::Pattern,
+                    evidence: line_at(text, at),
+                    at,
+                    score: None,
+                    entry: e.clone(),
+                }
             })
             .collect()
     }
 }
 
 const STOP: &[&str] = &[
-    "the", "and", "for", "that", "this", "with", "from", "not", "was", "were", "are", "its", "has", "have", "had", "but", "you", "your", "one", "all", "any", "can", "into", "run", "when", "then", "than", "see", "error", "failed", "fail", "cannot", "could", "does", "did", "goat", "goatbuilder", "ops", "docs",
+    "the",
+    "and",
+    "for",
+    "that",
+    "this",
+    "with",
+    "from",
+    "not",
+    "was",
+    "were",
+    "are",
+    "its",
+    "has",
+    "have",
+    "had",
+    "but",
+    "you",
+    "your",
+    "one",
+    "all",
+    "any",
+    "can",
+    "into",
+    "run",
+    "when",
+    "then",
+    "than",
+    "see",
+    "error",
+    "failed",
+    "fail",
+    "cannot",
+    "could",
+    "does",
+    "did",
+    "goat",
+    "goatbuilder",
+    "ops",
+    "docs",
 ];
 
 fn tokens(text: &str) -> BTreeSet<String> {
@@ -290,7 +392,11 @@ fn tokens(text: &str) -> BTreeSet<String> {
 }
 
 fn flush(cur: &mut String, out: &mut BTreeSet<String>) {
-    if cur.len() >= 3 && !cur.chars().all(|c| c.is_ascii_digit()) && !cur.chars().all(|c| c.is_ascii_hexdigit()) && !STOP.contains(&cur.as_str()) {
+    if cur.len() >= 3
+        && !cur.chars().all(|c| c.is_ascii_digit())
+        && !cur.chars().all(|c| c.is_ascii_hexdigit())
+        && !STOP.contains(&cur.as_str())
+    {
         out.insert(cur.clone());
     }
     cur.clear();
@@ -322,7 +428,10 @@ impl Matcher for Lexical {
     /// over the weight of all query tokens. Deterministic; ties break on code.
     fn find(&self, cat: &Catalog, text: &str) -> Vec<Hit> {
         let q = tokens(text);
-        let q_weight: f64 = q.iter().map(|t| cat.idf.get(t).copied().unwrap_or(0.0)).sum();
+        let q_weight: f64 = q
+            .iter()
+            .map(|t| cat.idf.get(t).copied().unwrap_or(0.0))
+            .sum();
         if q.is_empty() || q_weight == 0.0 {
             return Vec::new();
         }
@@ -332,12 +441,19 @@ impl Matcher for Lexical {
             .enumerate()
             .map(|(i, d)| {
                 let shared: Vec<&String> = q.intersection(d).collect();
-                let w: f64 = shared.iter().map(|t| cat.idf.get(*t).copied().unwrap_or(0.0)).sum();
+                let w: f64 = shared
+                    .iter()
+                    .map(|t| cat.idf.get(*t).copied().unwrap_or(0.0))
+                    .sum();
                 (w / q_weight, shared.len(), i)
             })
             .filter(|(s, n, _)| *s >= LEXICAL_THRESHOLD && *n >= 2)
             .collect();
-        scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap_or(std::cmp::Ordering::Equal).then(cat.entries[a.2].code.cmp(&cat.entries[b.2].code)));
+        scored.sort_by(|a, b| {
+            b.0.partial_cmp(&a.0)
+                .unwrap_or(std::cmp::Ordering::Equal)
+                .then(cat.entries[a.2].code.cmp(&cat.entries[b.2].code))
+        });
         scored
             .into_iter()
             .take(3)
@@ -345,7 +461,14 @@ impl Matcher for Lexical {
             .map(|(rank, (s, n, i))| {
                 let e = &cat.entries[i];
                 // `at` carries the rank so the final ordering keeps best-first.
-                Hit { code: e.code.clone(), layer: Layer::Lexical, evidence: format!("{n} shared words, score {s:.2}"), at: rank, score: Some(s), entry: e.clone() }
+                Hit {
+                    code: e.code.clone(),
+                    layer: Layer::Lexical,
+                    evidence: format!("{n} shared words, score {s:.2}"),
+                    at: rank,
+                    score: Some(s),
+                    entry: e.clone(),
+                }
             })
             .collect()
     }
@@ -357,7 +480,14 @@ pub fn interpret(text: &str) -> Interpretation {
 }
 
 pub fn interpret_with(cat: &Catalog, text: &str) -> Interpretation {
-    let summary = text.lines().map(str::trim).find(|l| !l.is_empty()).unwrap_or("").chars().take(200).collect();
+    let summary = text
+        .lines()
+        .map(str::trim)
+        .find(|l| !l.is_empty())
+        .unwrap_or("")
+        .chars()
+        .take(200)
+        .collect();
     let mut hits = ExactCode.find(cat, text);
     for h in Pattern.find(cat, text) {
         if !hits.iter().any(|x| x.code == h.code) {
@@ -370,8 +500,19 @@ pub fn interpret_with(cat: &Catalog, text: &str) -> Interpretation {
     }
     // Innermost first: external tools' words before our own verbs; within a
     // group, the order they appear in the text.
-    hits.sort_by(|a, b| a.entry.is_internal().cmp(&b.entry.is_internal()).then(a.at.cmp(&b.at)).then(a.code.cmp(&b.code)));
-    Interpretation { schema: "goat-errors.interpretation/v1", summary, hits, unrecognised }
+    hits.sort_by(|a, b| {
+        a.entry
+            .is_internal()
+            .cmp(&b.entry.is_internal())
+            .then(a.at.cmp(&b.at))
+            .then(a.code.cmp(&b.code))
+    });
+    Interpretation {
+        schema: "goat-errors.interpretation/v1",
+        summary,
+        hits,
+        unrecognised,
+    }
 }
 
 // ---------------------------------------------------------------- languages
@@ -379,8 +520,9 @@ pub fn interpret_with(cat: &Catalog, text: &str) -> Interpretation {
 // The entries' prose (title, what, each cause) localizes; codes, fixes (the
 // commands an operator types), read paths, exit codes, labels and every JSON
 // field never do (docs/design/goat-cli-i18n.md §"The error catalog"). The
-// English arbiter is generated from ops/errors/catalog.yaml into
-// i18n/en/errors.ftl; the locales are filled by ops/scripts/translate-ftl.py.
+// English arbiter is the catalog itself (ops/errors/catalog.yaml); no English
+// .ftl is kept, and ops/scripts/translate-ftl.py renders one from the catalog
+// when it fills the locales.
 // A non-English render is bilingual: the localized line, then `(en: …)` with
 // the binding English, as goat renders its own errors (ADR 1024 decision 7).
 
@@ -400,12 +542,15 @@ pub fn set_language(tag: &str) {
     let _ = LANG.set(tag.to_string());
 }
 
-/// The locales this build carries a translation of the catalog for.
+/// The locales this build renders the catalog in: English (the entries
+/// themselves) and every locale it carries a translation for.
 pub fn locales() -> Vec<String> {
     let mut v: Vec<String> = Locales::iter()
         .filter_map(|p| p.strip_suffix("/errors.ftl").map(str::to_string))
         .collect();
+    v.push("en".to_string());
     v.sort();
+    v.dedup();
     v
 }
 
@@ -417,7 +562,8 @@ pub fn load_bundle(tag: &str) -> Option<Bundle> {
     if lang == "en" {
         return None;
     }
-    let file = Locales::get(&format!("{tag}/errors.ftl")).or_else(|| Locales::get(&format!("{lang}/errors.ftl")))?;
+    let file = Locales::get(&format!("{tag}/errors.ftl"))
+        .or_else(|| Locales::get(&format!("{lang}/errors.ftl")))?;
     let src = String::from_utf8(file.data.into_owned()).ok()?;
     // A file with one bad entry still serves the rest; the bad one falls back.
     let res = fluent_bundle::FluentResource::try_new(src).unwrap_or_else(|(r, _)| r);
@@ -428,14 +574,20 @@ pub fn load_bundle(tag: &str) -> Option<Bundle> {
 }
 
 fn active_bundle() -> Option<&'static Bundle> {
-    BUNDLE.get_or_init(|| LANG.get().and_then(|t| load_bundle(t))).as_ref()
+    BUNDLE
+        .get_or_init(|| LANG.get().and_then(|t| load_bundle(t)))
+        .as_ref()
 }
 
 fn message(b: &Bundle, id: &str) -> Option<String> {
     let pattern = b.get_message(id)?.value()?;
     let mut errs = vec![];
     let out = b.format_pattern(pattern, None, &mut errs).into_owned();
-    if errs.is_empty() && !out.trim().is_empty() { Some(out) } else { None }
+    if errs.is_empty() && !out.trim().is_empty() {
+        Some(out)
+    } else {
+        None
+    }
 }
 
 fn ftl_id(code: &str) -> String {
@@ -447,7 +599,10 @@ fn line(s: &mut String, indent: &str, label: &str, english: &str, localized: Opt
     match localized {
         Some(l) if l != english => {
             s.push_str(&format!("{indent}  {label} {l}\n"));
-            s.push_str(&format!("{indent}  {}(en: {english})\n", " ".repeat(label.chars().count() + 1)));
+            s.push_str(&format!(
+                "{indent}  {}(en: {english})\n",
+                " ".repeat(label.chars().count() + 1)
+            ));
         }
         _ => s.push_str(&format!("{indent}  {label} {english}\n")),
     }
@@ -472,10 +627,28 @@ pub fn render_entry_with(e: &Entry, indent: &str, b: Option<&Bundle>) -> String 
     }
     line(&mut s, indent, "what:", &e.what, tr(format!("{id}-what")));
     for (i, c) in e.causes.iter().enumerate() {
-        line(&mut s, indent, if i == 0 { "why: " } else { "     " }, c, tr(format!("{id}-cause-{}", i + 1)));
+        line(
+            &mut s,
+            indent,
+            if i == 0 { "why: " } else { "     " },
+            c,
+            tr(format!("{id}-cause-{}", i + 1)),
+        );
     }
     for (i, f) in e.fixes.iter().enumerate() {
-        s.push_str(&format!("{indent}  {} {}\n", if i == 0 { "fix: " } else { "     " }, f));
+        s.push_str(&format!(
+            "{indent}  {} {}\n",
+            if i == 0 { "fix: " } else { "     " },
+            f
+        ));
+    }
+    if !e.fixes_before_goatnet.is_empty() {
+        s.push_str(&format!(
+            "{indent}  before the goatnet exists (standup phases 1 to 12):\n"
+        ));
+        for f in &e.fixes_before_goatnet {
+            s.push_str(&format!("{indent}        {f}\n"));
+        }
     }
     if !e.read.is_empty() {
         s.push_str(&format!("{indent}  read: {}\n", e.read));
@@ -515,14 +688,27 @@ pub fn render_human(i: &Interpretation, program: &str) -> String {
 
 /// Write the text and its interpretation to `~/.goat/error-reports/<stamp>.txt`
 /// and return the path. The file carries no secret the text did not.
-pub fn write_report(text: &str, i: &Interpretation, program: &str) -> std::io::Result<std::path::PathBuf> {
-    let home = std::env::var_os("HOME").map(std::path::PathBuf::from).unwrap_or_else(|| std::path::PathBuf::from("."));
+pub fn write_report(
+    text: &str,
+    i: &Interpretation,
+    program: &str,
+) -> std::io::Result<std::path::PathBuf> {
+    let home = std::env::var_os("HOME")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| std::path::PathBuf::from("."));
     let dir = home.join(REPORT_DIR);
     std::fs::create_dir_all(&dir)?;
-    let stamp = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let path = dir.join(format!("{program}-{stamp}.txt"));
     let mut body = String::new();
-    body.push_str(&format!("# {program} error report\n# interpreted by goat-errors ({}); catalog {}\n\n", i.schema, catalog().schema));
+    body.push_str(&format!(
+        "# {program} error report\n# interpreted by goat-errors ({}); catalog {}\n\n",
+        i.schema,
+        catalog().schema
+    ));
     body.push_str("## text\n\n");
     body.push_str(text.trim_end());
     body.push_str("\n\n## interpretation\n\n");
@@ -555,12 +741,25 @@ pub fn interpret_coded(code: &str, text: &str) -> Interpretation {
     let mut i = interpret(text);
     if let Some(e) = explain(code) {
         i.hits.retain(|h| h.code != e.code);
-        i.hits.push(Hit { code: e.code.clone(), layer: Layer::Code, evidence: i.summary.clone(), at: 0, score: None, entry: e.clone() });
+        i.hits.push(Hit {
+            code: e.code.clone(),
+            layer: Layer::Code,
+            evidence: i.summary.clone(),
+            at: 0,
+            score: None,
+            entry: e.clone(),
+        });
         i.unrecognised = false;
         if i.hits.iter().any(|h| h.layer == Layer::Lexical) {
             i.hits.retain(|h| h.layer != Layer::Lexical);
         }
-        i.hits.sort_by(|a, b| a.entry.is_internal().cmp(&b.entry.is_internal()).then(a.at.cmp(&b.at)).then(a.code.cmp(&b.code)));
+        i.hits.sort_by(|a, b| {
+            a.entry
+                .is_internal()
+                .cmp(&b.entry.is_internal())
+                .then(a.at.cmp(&b.at))
+                .then(a.code.cmp(&b.code))
+        });
     }
     i
 }
@@ -580,7 +779,10 @@ pub fn explain_on_stderr() -> bool {
 impl std::error::Error for Coded {}
 
 pub fn coded(code: &str, message: impl Into<String>) -> Coded {
-    Coded { code: code.to_string(), message: message.into() }
+    Coded {
+        code: code.to_string(),
+        message: message.into(),
+    }
 }
 
 #[cfg(test)]
@@ -592,16 +794,87 @@ mod tests {
         let c = catalog();
         assert!(c.entries.len() > 50, "{} entries", c.entries.len());
         for e in &c.entries {
-            assert!(!e.title.is_empty() && !e.what.is_empty() && !e.fixes.is_empty() && !e.causes.is_empty(), "{} incomplete", e.code);
+            assert!(
+                !e.title.is_empty()
+                    && !e.what.is_empty()
+                    && !e.fixes.is_empty()
+                    && !e.causes.is_empty(),
+                "{} incomplete",
+                e.code
+            );
+        }
+    }
+
+    /// A per-code file of ops/errors/catalog.d/ joins catalog.yaml's entries;
+    /// a file named for another code, or a code both carry, is refused. (Codes
+    /// are built with format! so the catalog gate does not read them as cited.)
+    #[test]
+    fn per_code_files_join_the_catalog() {
+        let base = "schema: goat-errors/v1\nentries:\n  - {code: E_BASE_ONE, tool: goat, title: t, what: w, causes: [c], fixes: [f], read: r}\n";
+        let code = format!("GB-{}", 901);
+        let name = format!("{code}.yaml");
+        let one = format!("code: {code}\ntool: goatbuilder\ntitle: t\nwhat: w\ncauses: [c]\nfixes: [f]\nread: r\nmatches: [\"{code}: \"]\n");
+        let c = Catalog::parse_files(base, &[(name.as_str(), one.as_str())]).unwrap();
+        assert_eq!(c.codes(), vec!["E_BASE_ONE", code.as_str()]);
+        assert_eq!(c.get(&code).unwrap().title, "t");
+        let other = format!("GB-{}.yaml", 902);
+        let e = Catalog::parse_files(base, &[(other.as_str(), one.as_str())])
+            .err()
+            .unwrap();
+        assert!(e.contains("named for its code"), "{e}");
+        let twice = one.replace(&code, "E_BASE_ONE");
+        let e = Catalog::parse_files(base, &[("E_BASE_ONE.yaml", twice.as_str())])
+            .err()
+            .unwrap();
+        assert!(e.contains("appears twice"), "{e}");
+    }
+
+    #[test]
+    fn embedded_catalog_carries_every_per_code_file() {
+        let c = catalog();
+        for (name, _) in CATALOG_D {
+            let code = name.strip_suffix(".yaml").unwrap();
+            assert!(
+                c.get(code).is_some(),
+                "{name} is not in the embedded catalog"
+            );
         }
     }
 
     #[test]
     fn exact_code_in_any_form() {
-        assert_eq!(explain("profile-missing").unwrap().code, "E_PROFILE_MISSING");
+        assert_eq!(
+            explain("profile-missing").unwrap().code,
+            "E_PROFILE_MISSING"
+        );
         assert_eq!(explain("gb-7").unwrap().code, "GB-007");
         assert_eq!(explain("x-ssh-1").unwrap().code, "X-SSH-001");
         assert!(explain(&format!("GB-{}", 999)).is_none());
+    }
+
+    /// A code in an Ansible task's name labels the check that task makes; the
+    /// task ran (skipped, ok) and is not the failure. A play's log carries every
+    /// task's header, so reading a code there blamed a guard that passed.
+    #[test]
+    fn a_code_in_a_task_name_is_not_a_hit() {
+        let named = format!("GB-{}", 351);
+        let text = format!(
+            "TASK [Refuse Spock subscriptions with forward_origins set ({named})] ***\n\
+             skipping: [mgmt-alpha-01]\n\
+             TASK [spock-mesh-peering : local-side: ensure subscription pulling FROM each peer] ***\n\
+             failed: [mgmt-alpha-01] (item=(censored due to no_log)) => {{\"changed\": true}}\n"
+        );
+        let i = interpret(&text);
+        let codes: Vec<&str> = i.hits.iter().map(|h| h.code.as_str()).collect();
+        assert!(!codes.contains(&named.as_str()), "{codes:?}");
+        // The same code in a failure's own words is still read.
+        let said = format!("fatal: [mgmt-alpha-01]: FAILED! => {{\"msg\": \"{named} refusing to wire Spock: forward_origins\"}}");
+        let codes: Vec<String> = interpret(&said)
+            .hits
+            .iter()
+            .map(|h| h.code.clone())
+            .collect();
+        assert!(codes.contains(&named), "{codes:?}");
     }
 
     #[test]
@@ -637,20 +910,180 @@ mod tests {
         assert!(i.hits[0].entry.fixes.iter().any(|f| f.contains("env -u")));
     }
 
+    /// ansible-preflight's refusal of an unresolved secret reference is its own
+    /// error (GB-368), not the stale-checkout refusal (X-ANSIBLE-005) its
+    /// `ansible-preflight: REFUSE` prefix used to make it read as.
+    #[test]
+    fn the_preflights_unresolved_reference_refusal_is_gb_368() {
+        let text = "\nansible-preflight: GB-368 REFUSE — unresolved secret references in the environment:\n    SITE_PROXY_COOKIE\n\n  The play would render each one as a literal string (a container password,\n  an oauth2-proxy cookie secret). Run through the injector so they resolve:\n    ops/scripts/with-secrets ops/scripts/ansible-preflight.sh <args>\n  or unset any variable this play does not need.\n";
+        let i = interpret(text);
+        assert_eq!(
+            i.hits.iter().map(|h| h.code.as_str()).collect::<Vec<_>>(),
+            vec!["GB-368"]
+        );
+        assert_eq!(i.hits[0].layer, Layer::Code);
+        assert!(
+            i.hits[0]
+                .entry
+                .fixes
+                .iter()
+                .any(|f| f.contains("with-secrets")),
+            "{:?}",
+            i.hits[0].entry.fixes
+        );
+        // The preflight's other refusals still read as the stale checkout.
+        let stale =
+            interpret("ansible-preflight: REFUSE — local main is 2 commit(s) behind origin/main.");
+        assert_eq!(stale.hits[0].code, "X-ANSIBLE-005");
+    }
+
+    /// A file of an assembled tree that differs from the overlay commit (a
+    /// stand-up rendered it, or a hand edited it) is its own refusal (GB-607),
+    /// whose fix is to commit it to the overlay: not the stale checkout
+    /// (X-ANSIBLE-005) the preflight's following line used to make it read as.
+    #[test]
+    fn a_tree_edited_after_assembly_is_gb_607_not_a_stale_checkout() {
+        let text = "fresh-source: GB-607 REFUSE — 1 file(s) this tree deploys from differ from overlay commit 0123456789ab (edited after assembly); refusing before any host is touched (contract C3).\n  changed or missing:\n    ops/ansible/inventory/doors-groupvars.ini\nansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>\n";
+        let i = interpret(text);
+        let codes = i.hits.iter().map(|h| h.code.as_str()).collect::<Vec<_>>();
+        assert_eq!(codes[0], "GB-607", "{codes:?}");
+        assert!(!codes.contains(&"X-ANSIBLE-005"), "{codes:?}");
+        assert!(
+            i.hits[0].entry.fixes.iter().any(|f| f.contains("overlay")),
+            "{:?}",
+            i.hits[0].entry.fixes
+        );
+        assert!(
+            !i.hits[0].entry.fixes.iter().any(|f| f.contains("pull")),
+            "{:?}",
+            i.hits[0].entry.fixes
+        );
+    }
+
+    /// bash -u's own words when a command reads a variable that is not set:
+    /// the one line a phase leaves when it stops before its program starts.
+    #[test]
+    fn bash_unbound_variable_is_gb_369() {
+        let i = interpret("bash: line 1: OWNER_EMAIL: unbound variable\n");
+        assert_eq!(
+            i.hits.iter().map(|h| h.code.as_str()).collect::<Vec<_>>(),
+            vec!["GB-369"]
+        );
+        assert_eq!(i.hits[0].layer, Layer::Pattern);
+        assert!(
+            i.hits[0].evidence.contains("OWNER_EMAIL"),
+            "{}",
+            i.hits[0].evidence
+        );
+        // The shell named by its path, and bash 3.2, which leaves out the line.
+        for t in [
+            "/bin/bash: line 1: OWNER_EMAIL: unbound variable\n",
+            "bash: OWNER_EMAIL: unbound variable\n",
+        ] {
+            assert!(interpret(t).hits.iter().any(|h| h.code == "GB-369"), "{t}");
+        }
+    }
+
+    /// A start-up file's own `unbound variable` is not the phase's command: a
+    /// bash that sshd starts reads /etc/bash.bashrc, whose PS1 test under -u
+    /// prints it on every phase, so whatever stopped the phase is what to read.
+    #[test]
+    fn a_start_up_files_unbound_variable_is_not_gb_369() {
+        for rc in [
+            "/etc/bash.bashrc: line 7: PS1: unbound variable",
+            "/home/operator/.bashrc: line 3: PS1: unbound variable",
+        ] {
+            let text = format!("{rc}\n[ERROR]: Specified inventory, host pattern and/or --limit leaves us with no hosts to target.\n");
+            let i = interpret(&text);
+            assert!(
+                !i.hits.iter().any(|h| h.code == "GB-369"),
+                "{text}: {:?}",
+                i.hits.iter().map(|h| h.code.as_str()).collect::<Vec<_>>()
+            );
+            // With the phase's own unbound variable beside it, that one is read.
+            let both = format!("{rc}\nbash: line 1: OWNER_EMAIL: unbound variable\n");
+            let i = interpret(&both);
+            let h = i.hits.iter().find(|h| h.code == "GB-369").expect("GB-369");
+            assert!(h.evidence.contains("OWNER_EMAIL"), "{}", h.evidence);
+        }
+    }
+
+    /// A NetBird management 404 (a token that control plane does not know) is
+    /// X-NETBIRD-003, never X-GH-001: the 404 did not come from GitHub, and
+    /// GitHub's fix sends the reader to the wrong system (#1526).
+    #[test]
+    fn a_netbird_service_identity_404_is_not_github() {
+        let text = "NetBird service identities: zagros (https://netbird.zagros.example.org), group_vars/zagros_hosts\n\
+                    identity     required             service user   token variable        state\n\
+                    peer-sync    yes: peer inventory  svc-peer-sync  NETBIRD_SYNC_TOKEN    UNVERIFIED, token does not authenticate (HTTP 404)\n\
+                    \n\
+                    FAIL: a required identity is missing or unverified. Create what is missing with\n  \
+                    ops/scripts/netbird-service-identities.py zagros --mint\n";
+        let i = interpret(text);
+        let codes: Vec<&str> = i.hits.iter().map(|h| h.code.as_str()).collect();
+        assert!(!codes.contains(&"X-GH-001"), "{codes:?}");
+        assert_eq!(codes, vec!["X-NETBIRD-003"]);
+        assert_eq!(i.hits[0].layer, Layer::Pattern);
+        assert!(
+            i.hits[0].evidence.contains("HTTP 404"),
+            "{}",
+            i.hits[0].evidence
+        );
+        assert!(
+            i.hits[0]
+                .entry
+                .fixes
+                .iter()
+                .any(|f| f.contains("netbird-service-identities.py")),
+            "{:?}",
+            i.hits[0].entry.fixes
+        );
+    }
+
+    /// The gh CLI's own 404 lines still read as X-GH-001.
+    #[test]
+    fn a_gh_cli_404_is_still_x_gh_001() {
+        for t in [
+            "HTTP 404: Not Found (https://api.github.com/repos/example-org/example-repo/releases/tags/v9.9.9)",
+            "gh: Not Found (HTTP 404)",
+            "GraphQL: Could not resolve to a Repository with the name 'example-org/example-repo'. (repository)",
+        ] {
+            let i = interpret(t);
+            assert_eq!(i.hits.first().map(|h| h.code.as_str()), Some("X-GH-001"), "{t}: {:?}", i.hits.iter().map(|h| &h.code).collect::<Vec<_>>());
+            assert_eq!(i.hits[0].layer, Layer::Pattern, "{t}");
+        }
+        // A bare 404 that names no GitHub is not GitHub's.
+        assert!(!interpret("GET /api/groups: HTTP 404")
+            .hits
+            .iter()
+            .any(|h| h.code == "X-GH-001"));
+    }
+
     #[test]
     fn lexical_nearest_neighbour_hits_above_threshold() {
-        let i = interpret("ssh: the host refused the key, permission denied for publickey when connecting");
+        let i = interpret(
+            "ssh: the host refused the key, permission denied for publickey when connecting",
+        );
         assert!(i.unrecognised);
         assert!(!i.hits.is_empty(), "expected a lexical neighbour");
         assert_eq!(i.hits[0].layer, Layer::Lexical);
-        assert_eq!(i.hits[0].code, "X-SSH-001", "{:?}", i.hits.iter().map(|h| &h.code).collect::<Vec<_>>());
+        assert_eq!(
+            i.hits[0].code,
+            "X-SSH-001",
+            "{:?}",
+            i.hits.iter().map(|h| &h.code).collect::<Vec<_>>()
+        );
     }
 
     #[test]
     fn lexical_miss_below_threshold_is_unrecognised_with_no_hits() {
         let i = interpret("zzqx vrbl plonk 9931 kettle drum");
         assert!(i.unrecognised);
-        assert!(i.hits.is_empty(), "{:?}", i.hits.iter().map(|h| &h.code).collect::<Vec<_>>());
+        assert!(
+            i.hits.is_empty(),
+            "{:?}",
+            i.hits.iter().map(|h| &h.code).collect::<Vec<_>>()
+        );
         let s = render_human(&i, "goat");
         assert!(s.contains("not recognised"));
         assert!(s.contains("goat explain --report"));
@@ -658,10 +1091,21 @@ mod tests {
 
     #[test]
     fn coded_error_keeps_the_scripts_words_and_is_interpreted_by_its_code() {
-        let e = coded("GB-002", "unknown goatnet \"zagros-dev\"; known: [\"zagros\", \"zagros_dev\"]");
-        assert_eq!(e.to_string(), "unknown goatnet \"zagros-dev\"; known: [\"zagros\", \"zagros_dev\"]");
+        let e = coded(
+            "GB-002",
+            "unknown goatnet \"zagros-dev\"; known: [\"zagros\", \"zagros_dev\"]",
+        );
+        assert_eq!(
+            e.to_string(),
+            "unknown goatnet \"zagros-dev\"; known: [\"zagros\", \"zagros_dev\"]"
+        );
         let i = interpret_coded(&e.code, &e.to_string());
-        assert_eq!(i.hits.len(), 1, "{:?}", i.hits.iter().map(|h| &h.code).collect::<Vec<_>>());
+        assert_eq!(
+            i.hits.len(),
+            1,
+            "{:?}",
+            i.hits.iter().map(|h| &h.code).collect::<Vec<_>>()
+        );
         assert_eq!(i.hits[0].code, "GB-002");
         assert_eq!(i.hits[0].layer, Layer::Code);
         // The same words with no code in hand are still recognised, by pattern.
@@ -677,7 +1121,10 @@ mod tests {
         let text = "recipient key for 0123456789abcdef0123456789abcdef is NOT published — \
                     no persisted recipient cert for this anchor";
         let i = interpret(text);
-        assert_eq!(i.hits.iter().map(|h| h.code.as_str()).collect::<Vec<_>>(), vec!["E_RECIPIENT_KEY_UNPUBLISHED"]);
+        assert_eq!(
+            i.hits.iter().map(|h| h.code.as_str()).collect::<Vec<_>>(),
+            vec!["E_RECIPIENT_KEY_UNPUBLISHED"]
+        );
         assert_eq!(i.hits[0].layer, Layer::Pattern);
         // The success line matches no pattern (a lexical guess is all it can get).
         assert!(interpret("recipient key for 0123 is PUBLISHED").unrecognised);
@@ -687,17 +1134,32 @@ mod tests {
     fn every_locale_resolves_every_entry_without_a_raw_key() {
         let cat = catalog();
         let locs = locales();
-        assert!(locs.contains(&"en".to_string()), "the English arbiter is embedded");
+        assert!(
+            locs.contains(&"en".to_string()),
+            "English is always a locale"
+        );
         for tag in locs.iter().filter(|t| t.as_str() != "en") {
             let b = load_bundle(tag).unwrap_or_else(|| panic!("{tag}: catalog does not load"));
             for e in cat.codes() {
                 let e = cat.get(e).unwrap();
                 let out = render_entry_with(e, "", Some(&b));
                 let id = ftl_id(&e.code);
-                assert!(!out.contains(&format!("{id}-")), "{tag}/{}: a raw message id leaked into the render", e.code);
-                assert!(out.contains(&e.code) && out.contains("fix:"), "{tag}/{}: code and fix lines must survive", e.code);
+                assert!(
+                    !out.contains(&format!("{id}-")),
+                    "{tag}/{}: a raw message id leaked into the render",
+                    e.code
+                );
+                assert!(
+                    out.contains(&e.code) && out.contains("fix:"),
+                    "{tag}/{}: code and fix lines must survive",
+                    e.code
+                );
                 for f in &e.fixes {
-                    assert!(out.contains(f.as_str()), "{tag}/{}: a fix command must render verbatim", e.code);
+                    assert!(
+                        out.contains(f.as_str()),
+                        "{tag}/{}: a fix command must render verbatim",
+                        e.code
+                    );
                 }
             }
         }
@@ -706,10 +1168,16 @@ mod tests {
     #[test]
     fn a_translated_entry_renders_bilingual_and_english_renders_plain() {
         let e = catalog().get("GB-002").unwrap();
-        assert!(!render_entry_with(e, "", None).contains("(en: "), "English is never doubled");
+        assert!(
+            !render_entry_with(e, "", None).contains("(en: "),
+            "English is never doubled"
+        );
         if let Some(b) = load_bundle("fr") {
             let out = render_entry_with(e, "", Some(&b));
-            assert!(out.contains(&format!("(en: {})", e.what)), "the binding English follows the localized line:\n{out}");
+            assert!(
+                out.contains(&format!("(en: {})", e.what)),
+                "the binding English follows the localized line:\n{out}"
+            );
         }
     }
 

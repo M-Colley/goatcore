@@ -176,6 +176,7 @@
       when: loadtest_state == 'present'
 
     - name: Render loadtest audit-subscriber .env (S3 creds, mode 0600)
+      diff: false
       ansible.builtin.copy:
         dest: "{{ loadtest_audit_dir }}/.env"
         mode: "0600"

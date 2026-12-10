@@ -1,6 +1,27 @@
 ---
-# traefik-acme.yml — wire Let's Encrypt ACME (Cloudflare DNS-01) into
-# Traefik on a mgmt host.
+# traefik-acme.yml — wire Let's Encrypt ACME (DNS-01 through Cloudflare or
+# Azure DNS) into Traefik on a mgmt host.
+#
+# DNS-01 provider: `traefik_acme_dns_provider` in the TARGET GROUP's
+# group_vars, `cloudflare` (default) or `azure`. Unset, the play and its
+# render are exactly the Cloudflare path. `azure` uses lego's `azuredns`
+# provider with an Entra service principal (client secret); it suits hosts
+# with no managed identity, such as on-premises machines. Azure vars, all in
+# the target group's group_vars:
+#   traefik_acme_azure_tenant_id        REQUIRED  Entra tenant of the service principal
+#   traefik_acme_azure_client_id        REQUIRED  application (client) ID of the service principal
+#   traefik_acme_azure_client_secret    REQUIRED  SECRET: declare it as an env lookup, e.g.
+#                                                 "{{ lookup('env', 'AZURE_DNS_CLIENT_SECRET_<SITE>') }}"
+#   traefik_acme_azure_subscription_id  REQUIRED  subscription holding the DNS zone
+#   traefik_acme_azure_resource_group   REQUIRED  resource group holding the DNS zone
+#   traefik_acme_azure_zone_name        ""        pin the zone; empty = lego finds it by SOA.
+#                                                 Every name the routers request must sit in it.
+#   traefik_acme_azure_environment      ""        lego AZURE_ENVIRONMENT (public, usgovernment,
+#                                                 china); empty = public
+# The DNS-01 resolvers (acme_dns_resolvers and its companions, in the
+# template) apply to either provider.
+# ADMIN STEP (once per zone): an Entra app registration with a client secret,
+# and DNS Zone Contributor for it scoped to the zone.
 #
 # A standalone overlay rather than a change to the canonical traefik role:
 # a single playbook lays down only what an ACME-fronted goatnet needs on
@@ -11,8 +32,9 @@
 # What this playbook does on the mgmt host:
 #   1. Renders `/opt/mgmt-host/docker-compose.acme.yml` — a compose
 #      OVERRIDE that re-defines the `traefik:` service with the ACME
-#      command flags + a `/letsencrypt` volume + the Cloudflare DNS API
-#      token env var. Docker Compose REPLACES (not merges) `command:`
+#      command flags + a `/letsencrypt` volume + the DNS provider's
+#      credential env vars (Cloudflare token, or Azure service principal).
+#      Docker Compose REPLACES (not merges) `command:`
 #      arrays in overrides, so the override re-lists the entire base
 #      command set; the comment in the template flags this as a known
 #      maintenance touchpoint.
@@ -74,7 +96,9 @@
 #     daemon must be up against the goatnet's mgmt server.
 #   - The base mgmt-host compose is up (site-bootstrap.yml with
 #     skip_traefik=true).
-#   - The goatnet's Cloudflare API token in the environment.
+#   - The goatnet's DNS-01 credential in the environment: its Cloudflare API
+#     token, or with traefik_acme_dns_provider=azure the service principal's
+#     client secret (and whatever IDs its group_vars read from the env).
 #   - DNS for `netbird.<zone>` answering (cert-mint validation uses the
 #     public A records to find the relay-fronted :443 path back to the
 #     mgmt host's Traefik on the rathole tunnel).
@@ -82,7 +106,7 @@
 # Rollback: `docker compose up -d traefik` from /opt/mgmt-host (drops the
 #   overlay file by default). Re-running the play restores ACME state.
 
-- name: Wire Traefik ACME (Let's Encrypt via Cloudflare DNS-01)
+- name: Wire Traefik ACME (Let's Encrypt via DNS-01)
   # Host scope parameterized so any goatnet can mint its own mgmt cert:
   # `-e target=<site>_hosts -e public_mgmt_fqdn=netbird.<zone>
   #  -e acme_email=ops@<zone> -e cf_api_token=$CLOUDFLARE_API_TOKEN_<SITE>`.
@@ -120,6 +144,10 @@
       printf '%s\n' "$pem" | openssl x509 -noout -checkhost '{{ item }}' | grep -q 'does match' \
         || { echo "served certificate ($iss) does not cover {{ item }}"; exit 1; }
       echo "{{ item }}: $iss"
+    # The DNS-01 provider, from the target group's traefik_acme_dns_provider.
+    # Derived, never a play-level default of the group var itself, for the
+    # same reason as the token above.
+    acme_dns_provider: "{{ traefik_acme_dns_provider | default('cloudflare', true) }}"
 
   pre_tasks:
     # #390: ACME routes the public_mgmt_fqdn hostname family, while Ory
@@ -155,7 +183,16 @@
           split these names and cannot be copied unchanged into this path.
       when: hydra_secrets_system is defined
 
+    - name: Pre-flight | DNS-01 provider is known
+      ansible.builtin.assert:
+        that:
+          - acme_dns_provider in ['cloudflare', 'azure']
+        fail_msg: >-
+          traefik_acme_dns_provider={{ acme_dns_provider }} is not supported.
+          Use cloudflare (the default) or azure.
+
     - name: Pre-flight | this goatnet's Cloudflare DNS-01 token resolves
+      when: acme_dns_provider == 'cloudflare'
       ansible.builtin.assert:
         that:
           - cf_api_token | length > 0
@@ -176,6 +213,52 @@
           A one-off `-e cf_api_token=$CLOUDFLARE_API_TOKEN_<ZONE>` still
           overrides, but it should not be the routine path — that is how the
           wrong goatnet's token used to satisfy this check.
+
+    # Azure DNS-01: every value from the target group's group_vars, so another
+    # goatnet's service principal can never satisfy this. Only names of empty
+    # values are printed, never a value.
+    - name: Pre-flight | this goatnet's Azure DNS-01 service principal resolves
+      when: acme_dns_provider == 'azure'
+      ansible.builtin.assert:
+        that:
+          - _azure_missing | length == 0
+        fail_msg: |
+          traefik_acme_dns_provider=azure, but these are empty or undefined in
+          the target group's group_vars: {{ _azure_missing | join(', ') }}.
+
+          Declare each in group_vars/<site>_hosts/vars.yml. The client secret
+          is a lookup of an environment variable, never a value in a file:
+
+            traefik_acme_azure_client_secret: "{{ '{{' }} lookup('env', 'AZURE_DNS_CLIENT_SECRET_<SITE>') {{ '}}' }}"
+
+          Empty means the group does not declare it, or the variable it names
+          is not exported in this shell (ops/scripts/with-secrets, or the
+          declared secrets posture). See the header of traefik-acme.yml.
+        quiet: true
+      vars:
+        _azure_missing: >-
+          {{ ([] if (traefik_acme_azure_tenant_id | default('') | string | trim) else ['traefik_acme_azure_tenant_id'])
+           + ([] if (traefik_acme_azure_client_id | default('') | string | trim) else ['traefik_acme_azure_client_id'])
+           + ([] if (traefik_acme_azure_client_secret | default('') | string | trim) else ['traefik_acme_azure_client_secret'])
+           + ([] if (traefik_acme_azure_subscription_id | default('') | string | trim) else ['traefik_acme_azure_subscription_id'])
+           + ([] if (traefik_acme_azure_resource_group | default('') | string | trim) else ['traefik_acme_azure_resource_group']) }}
+
+    # A pinned zone makes lego write every challenge record into it, so a
+    # public_mgmt_fqdn outside it fails at the ACME order, minutes later.
+    - name: Pre-flight | public_mgmt_fqdn sits in the pinned Azure DNS zone
+      when:
+        - acme_dns_provider == 'azure'
+        - traefik_acme_azure_zone_name | default('', true) | length > 0
+      ansible.builtin.assert:
+        that:
+          - public_mgmt_fqdn is defined
+          - (public_mgmt_fqdn | lower) == (traefik_acme_azure_zone_name | lower)
+            or (public_mgmt_fqdn | lower).endswith('.' ~ (traefik_acme_azure_zone_name | lower))
+        fail_msg: >-
+          public_mgmt_fqdn={{ public_mgmt_fqdn | default('UNDEFINED') }} is not in
+          traefik_acme_azure_zone_name={{ traefik_acme_azure_zone_name }}.
+          Fix the zone, or leave it empty so lego finds each name's zone.
+        quiet: true
 
     - name: Pre-flight | base compose file present
       ansible.builtin.stat:
@@ -223,6 +306,20 @@
           file is absent on this host. Deploy/converge peerview first.
         quiet: true
       when: probation_explainer_enabled | default(false) | bool
+
+    # Kratos's and Hydra's public listeners require a client certificate when
+    # ory_backend_mtls is on; Traefik dials them over mutual TLS only with
+    # traefik_backend_mtls (the kratos and hydra rows in mgmt-dynamic.yml.j2).
+    - name: Pre-flight | ory_backend_mtls needs traefik_backend_mtls
+      ansible.builtin.assert:
+        that:
+          - traefik_backend_mtls | default(false) | bool
+        fail_msg: >-
+          REFUSING ory_backend_mtls without traefik_backend_mtls: Kratos and
+          Hydra would require a client certificate that this Traefik does not
+          present, and sign-in would fail. Set traefik_backend_mtls: true.
+        quiet: true
+      when: ory_backend_mtls | default(false) | bool
 
     # A non-empty token is not enough for an application-wide auth dependency:
     # prove that the exact URL/token pair rendered into goat-id-console can read
@@ -328,6 +425,25 @@
         mode: "0640"
       register: _overlay_rendered
 
+    # On a LAN-only host with traefik_backend_mtls on, lan-traefik-routes.yml
+    # renders docker-compose.lan-tls.yml with Traefik's whole command (the base
+    # command plus --spiffe.workloadAPIAddr). Compose takes `command:` from the
+    # last file it names, and mgmt-host.yml and COMPOSE_FILE name lan-tls.yml
+    # after this overlay, so that command would drop every ACME flag. With
+    # this overlay on the host the LAN override sets no command (its template
+    # reads the overlay), so remove the command block it rendered before.
+    - name: Is a LAN override on this host (lan-traefik-routes.yml)
+      ansible.builtin.stat:
+        path: "{{ compose_dir }}/docker-compose.lan-tls.yml"
+      register: _lan_override
+
+    - name: Remove the Traefik command a LAN override rendered before this overlay
+      ansible.builtin.replace:
+        path: "{{ compose_dir }}/docker-compose.lan-tls.yml"
+        regexp: '^    command:\n(?:      - .*\n)+'
+        replace: ''
+      when: _lan_override.stat.exists
+
     # =====================================================================
     # 2.5. zenoh-door lane client-CA (env-doors Tier 2, ADR 1117; gated).
     #
@@ -349,6 +465,17 @@
         mode: "0755"
       when: zenoh_door_ingress_enabled | default(false)
 
+    # On a new site this play (standup phase 7) runs before the router's (phase 9),
+    # which is what puts the CA bundle at zenoh_door_client_ca_src. Until that file
+    # exists the door takes the goatnet's CA root from the operator machine, the
+    # same file the router's play installs there (goat-zenoh: goat_ca_root_cert_path);
+    # a later run of this play picks up the router's bundle.
+    - name: Is the router's CA bundle on this host yet (zenoh-door client-CA source)
+      ansible.builtin.stat:
+        path: "{{ zenoh_door_client_ca_src }}"
+      register: _zenoh_door_ca_src
+      when: zenoh_door_ingress_enabled | default(false)
+
     - name: Install zenoh-door client-CA for Traefik mTLS (env-doors Tier 2)
       ansible.builtin.copy:
         src: "{{ zenoh_door_client_ca_src }}"
@@ -357,7 +484,20 @@
         owner: root
         group: root
         mode: "0644"
-      when: zenoh_door_ingress_enabled | default(false)
+      when:
+        - zenoh_door_ingress_enabled | default(false)
+        - _zenoh_door_ca_src.stat.exists
+
+    - name: Install zenoh-door client-CA from the goatnet's CA root (the router's bundle is not on the host yet)
+      ansible.builtin.copy:
+        src: "{{ zenoh_door_client_ca_root if zenoh_door_client_ca_root is defined else (playbook_dir ~ '/../enrollment/ca/' ~ site_id ~ '/root-cert.pem') }}"
+        dest: "{{ goat_host_etc_dir | default('/etc/goat') }}/tls/zenoh-door-client-ca.pem"
+        owner: root
+        group: root
+        mode: "0644"
+      when:
+        - zenoh_door_ingress_enabled | default(false)
+        - not _zenoh_door_ca_src.stat.exists
 
     # =====================================================================
     # 3. Render the dynamic config (router for the public mgmt FQDN)
@@ -396,7 +536,8 @@
       register: _dynamic_rendered
 
     # =====================================================================
-    # 4. Append the CF token to /opt/mgmt-host/.env so docker-compose's
+    # 4. Append the DNS-01 secret (the CF token, or with azure the service
+    #    principal's client secret) to /opt/mgmt-host/.env so docker-compose's
     #    env interpolation finds it. This file is the canonical env
     #    surface for the mgmt-host compose project (loaded by all overlays
     #    + by mgmt-host-compose-watch). Mode 0600 root:root.
@@ -406,6 +547,7 @@
     #    the token out of ansible-playbook output.
     # =====================================================================
     - name: Inject CLOUDFLARE_DNS_API_TOKEN into /opt/mgmt-host/.env
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^CLOUDFLARE_DNS_API_TOKEN="
@@ -416,6 +558,24 @@
         create: true
       no_log: true
       register: _env_token
+      when: acme_dns_provider == 'cloudflare'
+
+    # The Azure twin. Its own key, not AZURE_CLIENT_SECRET: .env is shared
+    # by every mgmt-host overlay, and the overlay maps this one name into the
+    # Traefik container only.
+    - name: Inject TRAEFIK_ACME_AZURE_CLIENT_SECRET into /opt/mgmt-host/.env
+      diff: false
+      ansible.builtin.lineinfile:
+        path: "{{ compose_dir }}/.env"
+        regexp: "^TRAEFIK_ACME_AZURE_CLIENT_SECRET="
+        line: "TRAEFIK_ACME_AZURE_CLIENT_SECRET={{ traefik_acme_azure_client_secret }}"
+        owner: root
+        group: root
+        mode: "0600"
+        create: true
+      no_log: true
+      register: _env_azure_secret
+      when: acme_dns_provider == 'azure'
 
     # =====================================================================
     # 4.1. Pin COMPOSE_FILE so a bare `docker compose` cannot silently drop
@@ -440,6 +600,7 @@
     # exactly as before. What changes is that the BARE command is now safe.
     # =====================================================================
     - name: Pin COMPOSE_FILE so a bare `docker compose` keeps the ACME overlay
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ compose_dir }}/.env"
         regexp: "^COMPOSE_FILE="
@@ -524,6 +685,15 @@
     # Without it, a base compose file that changed recreates that whole chain:
     # on 2026-11-03 this task restarted Postgres on a production router A and started the
     # stopped standby stack on Router-B. Only Traefik is meant to move here.
+    # The wait in step 6 reads only the log lines this run's Traefik wrote, so
+    # a refusal an earlier container logged cannot end it. The host's own
+    # clock is used because `docker logs --since` compares against it.
+    - name: Note the time before Traefik is recreated
+      ansible.builtin.command:
+        cmd: date -u +%Y-%m-%dT%H:%M:%SZ
+      register: _traefik_recreate_at
+      changed_when: false
+
     - name: Recreate Traefik with the ACME overlay
       ansible.builtin.command:
         cmd: docker compose -f docker-compose.yml -f docker-compose.acme.yml up -d --no-deps --force-recreate traefik
@@ -534,7 +704,7 @@
     # =====================================================================
     # 6. Wait for first cert mint — Traefik writes /letsencrypt/acme.json
     #    as soon as the ACME order completes. DNS-01 propagation through
-    #    Cloudflare is usually 30-90s.
+    #    Cloudflare is usually 30-90s; budget the same for Azure DNS.
     # =====================================================================
     - name: Wait for acme.json to have a cert for the public mgmt FQDN
       # `args.executable: /bin/bash` is REQUIRED — Ansible's `shell` module
@@ -547,28 +717,59 @@
       # Traefik to mint.
       ansible.builtin.shell:
         cmd: |
-          test -s {{ le_dir }}/acme.json || exit 1
-          python3 - <<'PY'
+          # /bin/bash. One attempt: 0 = the certificate is in the store,
+          # 1 = not yet (the task tries again), 3 = the certificate authority
+          # refused the order with a rate limit (the task stops trying).
+          store={{ le_dir }}/acme.json
+          name={{ public_mgmt_fqdn | quote }}
+          since={{ _traefik_recreate_at.stdout | quote }}
+          if test -s "$store" && python3 - "$store" "$name" <<'PY'
           import json, sys
-          d = json.load(open("{{ le_dir }}/acme.json"))
+          d = json.load(open(sys.argv[1]))
           certs = (d.get("le") or {}).get("Certificates") or []
           for c in certs:
-              if (c.get("domain") or {}).get("main") == "{{ public_mgmt_fqdn }}" \
+              if (c.get("domain") or {}).get("main") == sys.argv[2] \
                  and c.get("certificate"):
                   sys.exit(0)
           sys.exit(1)
           PY
+          then
+            exit 0
+          fi
+          # A rate-limit refusal cannot clear inside this wait: Traefik orders
+          # again every few seconds and each order is refused until the time
+          # the server names. Only a line that carries THIS name counts; the
+          # name must stand alone, so a refusal for another name, or for a
+          # name that merely contains this one, does not end the wait.
+          pattern="(^|[^A-Za-z0-9.-])$(printf '%s' "$name" | sed 's/[.]/[.]/g')([^A-Za-z0-9.-]|\$)"
+          refused=$(docker logs --since "$since" traefik 2>&1 \
+            | grep -F 'urn:ietf:params:acme:error:rateLimited' \
+            | grep -E -- "$pattern" | tail -n 1)
+          test -n "$refused" || exit 1
+          retry=$(printf '%s\n' "$refused" | grep -oE 'retry after [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9:]+ UTC' | tail -n 1)
+          test -n "$retry" || retry="retry after a time the log line does not state; read: docker logs traefik"
+          echo "GB-446: the certificate authority refused the certificate order for $name with a rate limit; $retry. Running this step again before that time cannot succeed; do not run it in a loop." >&2
+          exit 3
       args:
         executable: /bin/bash
       register: _acme_ready
       retries: 30
       delay: 10
-      until: _acme_ready.rc == 0
+      # rc 3 ends the wait at once: no later attempt can pass.
+      until: _acme_ready.rc in [0, 3]
       changed_when: false
       # Not fatal here: the served-certificate check below judges every
       # declared name, this one included, and repairs a stale DNS-01 record
-      # before it fails.
+      # before it fails. A rate-limit refusal is the exception, failed by
+      # the next task.
       failed_when: false
+
+    # The repair in 6b cannot help a refused order, and its restart of
+    # Traefik would place one more order against the same limit.
+    - name: Fail when the certificate authority refused the order with a rate limit
+      ansible.builtin.fail:
+        msg: "{{ _acme_ready.stderr_lines | select('match', '^GB-446: ') | list | last }}"
+      when: _acme_ready.rc | default(0) == 3
 
     - name: Show Traefik logs (last 50 lines) for the audit trail
       ansible.builtin.command:
@@ -623,7 +824,10 @@
     - name: Served certificate | repair a stale DNS-01 record once
       when: _acme_default | length > 0
       block:
+        # cf-acme-challenge-clean.py speaks the Cloudflare API only; an Azure
+        # DNS site goes straight to the restart and the re-check.
         - name: Served certificate | delete stale _acme-challenge TXT records (Cloudflare API, controller)
+          when: acme_dns_provider == 'cloudflare'
           ansible.builtin.command:
             argv: "{{ ['python3', playbook_dir ~ '/../scripts/cf-acme-challenge-clean.py'] + _acme_default }}"
           environment:
@@ -636,7 +840,7 @@
 
         - name: Served certificate | what the clean-up did
           ansible.builtin.debug:
-            msg: "{{ (_acme_clean.stdout_lines + _acme_clean.stderr_lines) | default([]) }}"
+            msg: "{{ (_acme_clean.stdout_lines | default([])) + (_acme_clean.stderr_lines | default([])) }}"
 
         - name: Served certificate | restart Traefik once so it retries the orders
           ansible.builtin.command:
@@ -701,5 +905,6 @@
           If issuer reads "C=US, O=Let's Encrypt, CN=..." then Phase 2.5
           is closed. If issuer still says "TRAEFIK DEFAULT CERT", check
           the Traefik logs above — common causes are CF token scope
-          (must include `Zone:DNS:Edit` for the goatnet's zone) or
+          (must include `Zone:DNS:Edit` for the goatnet's zone), with azure a
+          service principal without DNS Zone Contributor on the zone, or
           DNS propagation slower than the 5min wait budget.

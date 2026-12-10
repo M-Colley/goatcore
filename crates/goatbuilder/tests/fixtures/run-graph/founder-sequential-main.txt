@@ -1,0 +1,17 @@
+graph: standup alpha, mode sequential, main stages
+●   1  gates (7 steps)
+●   2  host baseline + LUKS
+●      pull: every pinned image for alpha_hosts, pulled on its hosts in parallel
+●   3  secrets
+●   4  leaf certificates (2 steps)
+●   5  management stack (3 steps)
+●   6  identity (Ory) + account seed (2 steps)
+●   7  public TLS + relay tier (3 steps)
+●      renewal: the relay's unattended TLS renewal proven
+●   8  mesh enrollment (4 steps)
+●   9  router + SPIRE (2 steps)
+●  10  dashboard + sign-in clients (2 steps)
+●  11  first login + bootstrap NetBird token
+●  12  NetBird ACL + services (17 steps)
+●  13  acceptance
+●  14  break-glass node + cross-goatnet surfaces

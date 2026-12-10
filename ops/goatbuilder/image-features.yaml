@@ -1,0 +1,38 @@
+# Which images of a component know a feature that join-node or standup turns on.
+# A step that needs the feature runs only when the group's pin names one of these
+# images; otherwise it is skipped with a line naming what to pin. These are the
+# product's own images, not any deployment's.
+#
+# grant-keyd standby (ADR 1164: a joining site's key service runs, publishing
+# nothing, while the founder's answers). `images`: the sha256 digests of the
+# grant-keyd images built with the config option `standby`, oldest first; the
+# first is the minimum. The image build's release step appends a digest, in the
+# change that brings that image into the release ladder; nothing appends one by
+# itself. join-node reads this file from the checkout, so no goatbuilder rebuild
+# is needed. Empty: no image knows standby yet.
+grant-keyd:
+  standby:
+    images:
+      # grant-keyd-image.yml at 6a345361 (#1943): ghcr.io/usareur-af/grant-keyd:sha-6a34536
+      - "sha256:af6802b0ab6c1be45755abbf61652c84544f30792eefc719928ecf7c717a53bf"
+  # Suite v2 writer, two config options (ops/grant-crypto/keyd/README.md). The grant-keyd
+  # role writes each option into the daemon's config only when the group's
+  # grant_keyd_image pins a digest listed under it here (GB-626): an image that does not
+  # know an option refuses the config. Same shape and the same rule for appending as
+  # standby above.
+  #   member-hybrid-keys: the options member_hybrid_keys and member_hybrid_key_state
+  #     (members' suite v2 public keys, from the hybrid key packages they sign).
+  #   grant-crypto-suite: the option grant_crypto_suite (the suite new generations are
+  #     wrapped with; v1-ecdh-p256 is the rollback value).
+  member-hybrid-keys:
+    images:
+      # grant-keyd-image.yml at cb00c710 (#2723): ghcr.io/usareur-af/grant-keyd:sha-cb00c71
+      - "sha256:028e9a6d56296e516641b9fe453511536de37c7d8d25e0c81ed0a25216289a2f"
+      # grant-keyd-image.yml at ddd35323 (#2765): ghcr.io/usareur-af/grant-keyd:sha-ddd3532
+      - "sha256:b6e5e275a04bba24b65c4fa1eb3bb20f8dec12972c99e2d7b837445de19d1877"
+  grant-crypto-suite:
+    images:
+      # grant-keyd-image.yml at cb00c710 (#2723): ghcr.io/usareur-af/grant-keyd:sha-cb00c71
+      - "sha256:028e9a6d56296e516641b9fe453511536de37c7d8d25e0c81ed0a25216289a2f"
+      # grant-keyd-image.yml at ddd35323 (#2765): ghcr.io/usareur-af/grant-keyd:sha-ddd3532
+      - "sha256:b6e5e275a04bba24b65c4fa1eb3bb20f8dec12972c99e2d7b837445de19d1877"

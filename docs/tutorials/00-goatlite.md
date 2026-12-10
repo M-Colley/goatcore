@@ -6,7 +6,7 @@ You will stand up a working goatnet on one Ubuntu host or VM on your LAN and use
 - **Time:** The rehearsal is short. The real run takes an hour or more; downloads, reading and fixing mistakes all add to it, so do not plan around a number
 - **You need:** One Ubuntu 24.04 host or VM with 4 cores and 16 GB that you can SSH into with a key, a laptop on the same LAN, the `goatbuilder` and `goat` binaries, and a checkout of the goat repository
 - **You finish with:** A goatnet whose acceptance gate is green and on which you have published a message and received it
-- **Status:** Updated 2026-11-02 during the first measured run; that run's fixes are in this text
+- **Status:** Updated 2026-11-15 after a rehearsal of this text on two fresh machines; its corrections are in this text
 - **Next:** [Tutorial 1, a new goatnet, from nothing](01-new-goatnet.md)
 
 goatlite is `preset: lite` in the goatbuilder configuration. It runs the same fourteen-phase standup every goatnet runs, in its LAN profile, with every decision already made ([goatlite.md](../design/goatlite.md), [ADR 1213](../adr/1213-goatlite-preset-one-box-one-file.md)). The procedure behind every phase is the standup runbook, [goatnet-standup.md](../operations/goatnet-standup.md); this tutorial is one instance of it, not a second procedure. The script that stands beside the builder, `ops/scripts/goat-standup.sh`, runs the same phases and stays documented.
@@ -43,9 +43,9 @@ The laptop can run Linux or macOS. ⚠️ Windows itself is not supported yet. W
 
 | Program                                                   | Used for                                                                                           |
 | --------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `goatbuilder` | runs the standup from your laptop; built from the checkout in the next step |
-| `goat` | the client you use the goatnet with; built in the same step |
-| `netbird` | joins your laptop to the goatnet's mesh in section 6; install it from `https://docs.netbird.io/how-to/installation` |
+| `goatbuilder` | runs the standup from your laptop; downloaded in the next step |
+| `goat` | the client you use the goatnet with; downloaded in the same step |
+| `netbird` | joins your laptop to the goatnet's mesh in section 6; on Linux or macOS install it with NetBird's installer, `curl -fsSL https://pkgs.netbird.io/install.sh \| sh` |
 | `git`                                                   | the checkout                                                                                       |
 | `ssh`                                                   | reaching the box                                                                                   |
 | `cargo` (Rust)                                          | building `goatbuilder` and `goat`; install it from `https://rustup.rs/`                            |
@@ -143,29 +143,24 @@ ssh-copy-id ubuntu@192.0.2.50
 ssh ubuntu@192.0.2.50 true
 ```
 
-The last line must return without asking for a password. If you gave the key a passphrase, load it into the SSH agent once, so the standup's many connections do not each ask for it: `ssh-add ~/.ssh/id_ed25519` on Linux, `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` on macOS.
+The last line must return without asking for a password. A box that accepts only key logins, as most cloud images do, refuses the copy with Permission denied (publickey). On such a box, add the one line of your public key, the .pub file beside your key, to the authorized keys file (.ssh/authorized_keys) of the box's user through the provider's console or a session you already have, then run the last line. If you gave the key a passphrase, load it into the SSH agent once, so the standup's many connections do not each ask for it: `ssh-add ~/.ssh/id_ed25519` on Linux, `ssh-add --apple-use-keychain ~/.ssh/id_ed25519` on macOS.
 
-### Get the checkout and build the two programs
+### Get the checkout and the two programs
 
-Get the checkout. Every later command runs from its root:
-
-```text
-git clone https://github.com/usareur-af/goatcore.git
-cd goatcore
-```
-
-There is no release page yet, so build both programs from the checkout with Rust. The first build takes several minutes.
+Use the newest goatbuilder release, a checkout of this repository at that release's tag, and the goat release that tag serves to a goatnet's users (its `goat_get_release_tag`). A release reads the checkout's files in the format of its own release, so the checkout and the program match. The first line finds the tag. Lines 5 and 6 download each program and check it against its release's SHA-256 list; each prints a line ending in OK. Every later command runs from the root of the checkout:
 
 ```text
-(cd crates && cargo build --release --locked -p goatbuilder -p goat-cli)
-mkdir -p ~/.local/bin
-install -m 0755 crates/target/release/goatbuilder crates/target/release/goat ~/.local/bin/
+TAG="$(git ls-remote --tags --sort=-v:refname https://github.com/usareur-af/goatcore.git 'goatbuilder/v*' | sed -n 's#.*refs/tags/\(goatbuilder/v[0-9]*\.[0-9]*\.[0-9]*\)$#\1#p' | head -1)"
+git clone --branch "$TAG" https://github.com/usareur-af/goatcore.git && cd goatcore
+GOAT_TAG="$(sed -n 's/^goat_get_release_tag: "\(.*\)"$/\1/p' ops/ansible/roles/goat-get/defaults/main.yml)"
+OS="$(uname -s | tr '[:upper:]' '[:lower:]')"; ARCH="$(uname -m | sed 's/x86_64/amd64/; s/aarch64/arm64/')"; REL=https://github.com/usareur-af/goatcore/releases/download
+(mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsSL -o goatbuilder "$REL/$TAG/goatbuilder-$OS-$ARCH" && curl -fsSL "$REL/$TAG/SHA256SUMS" | sed -n "s/ goatbuilder-$OS-$ARCH\$/ goatbuilder/p" | shasum -a 256 -c && chmod 0755 goatbuilder)
+(mkdir -p ~/.local/bin && cd ~/.local/bin && curl -fsSL -o goat "$REL/$GOAT_TAG/goat-$OS-$ARCH" && curl -fsSL "$REL/$GOAT_TAG/SHA256SUMS" | sed -n "s/ goat-$OS-$ARCH\$/ goat/p" | shasum -a 256 -c && chmod 0755 goat)
 export PATH="$HOME/.local/bin:$PATH"
-goatbuilder --version
-goat --version
+goatbuilder --version && goat --version
 ```
 
-The `export` line covers this terminal. If `--version` says "command not found" in a new terminal, add the same line to your shell profile, `~/.profile` on Ubuntu. On macOS the setup above already added it to `~/.zprofile`.
+The export line covers this terminal. If a new terminal says "command not found", add the same line to your shell profile (on Ubuntu, the .profile file in your home directory); on macOS the setup above already added it. To build both programs from the checkout with Rust instead, which the first time takes several minutes: `(cd crates && cargo build --release --locked -p goatbuilder -p goat-cli)`, then install the two programs from `crates/target/release/` into the same directory. A goatbuilder built from source at a release tag runs from the checkout at that tag; one built from any other commit runs from a main checkout kept up to date with the repository's main, and the doctor refuses a checkout left at that commit (F-586).
 
 ### Set up Python, Ansible and the browser
 
@@ -184,7 +179,7 @@ ansible-galaxy collection install -r ops/ansible/requirements.yml
 
 ⚠️ Every terminal you use for this tutorial activates the environment first, with `. ~/.venvs/goatlite/bin/activate`. `goatbuilder` runs `python3` and `ansible-playbook` from your `PATH`, so in a terminal without the environment the first phase that needs them fails.
 
-Install the browser for the two browser checks. `--with-deps` also installs the system libraries Chromium needs on Linux, and asks for your password to do it; macOS needs none, and it asks for nothing there:
+Install the browser for the two browser checks. `--with-deps` also installs the system libraries Chromium needs on Linux, and asks for your password to do it; macOS needs none, and it asks for nothing there. If Playwright refuses your Linux release, see [When something fails](#when-something-fails):
 
 ```bash
 (cd ops/goat-id-console/web/e2e && npm ci && npx playwright install --with-deps chromium)
@@ -249,37 +244,47 @@ List every acceptance check that applies to a one-box LAN goatnet:
 goatbuilder assay pasture --values ops/goatbuilder/fixtures/goatnet-from-scratch/00-goatlite/assay-values.yaml --plan
 ```
 
-**Checkpoint 1.** Your output matches `ops/goatbuilder/fixtures/goatnet-from-scratch/checkpoints/00-goatlite.txt` line for line, apart from the milliseconds. Read it before moving on: the phases run in the standup's order, the internet-only phases are skipped and say so, the last line of `standup` says every declared component is verified on the one machine, and `assay --plan` lists every acceptance check that applies to a one-box LAN site. Run it twice: a second standup is always safe.
+**Checkpoint 1.** Your output matches `ops/goatbuilder/fixtures/goatnet-from-scratch/checkpoints/00-goatlite.txt` line for line, apart from the milliseconds. Read it before moving on: each phase that deploys a component (5, 6, 9 and 12) runs in the standup's order and names what it deployed, the last line of `standup` says every declared component is verified on the one machine, and `assay --plan` lists every acceptance check that applies to a one-box LAN site. Run it twice: a second standup is always safe.
 
 ## 4. Check the laptop and the box
 
 **On your laptop:**
 
 ```text
-goatbuilder doctor
+goatbuilder doctor --all
 ```
 
-The doctor reads your `goatlite.yaml` and prints one `lite` row naming every decision it derived from your four facts: the box, the SSH user, the administrator, the zone, the environment and its one site, disk encryption, the secrets store. Then it names every tool it needs on the laptop; the `GHCR_READ_TOKEN` row passes unset, because the images are public. The cloud checks, the browser-test check and the release checks (`gh`, `crane`, the image-digest tool, the goat contexts) show as skipped, because the lite preset declares that no cloud is used and no release is cut. Before your first standup the secrets file does not exist yet; its row passes and says phase 3 of the standup produces it. Fix what it names, then run it again until every row passes. The doctor does not reach the box; phase 1 of the standup does.
+The doctor reads your `goatlite.yaml`. With `--all` it prints every row; without it, it prints only its verdict, such as "All 22 checks passed.", and each problem with its fix. The first row, `lite`, names every decision it derived from your four facts: the box, the SSH user, the administrator, the zone, the environment and its one site, disk encryption, the secrets store. Then it names every tool it needs on the laptop; the GHCR_READ_TOKEN row passes unset, because the images are public. The cloud checks, the browser-test check and the release checks (gh, crane, the image-digest tool, the goat contexts) show as skipped, because the lite preset declares that no cloud is used and no release is cut. Before your first standup the secrets file does not exist yet; its row passes and names the standup phase that creates it. Fix what it names, then run it again until every row passes. The doctor does not reach the box; phase 1 of the standup does.
 
 ## 5. Stand it up
 
-**On your laptop:**
+**Make your laptop resolve the zone first.** Phase 11 reaches the goatnet's management service from your laptop by its name, so the laptop must resolve the goatnet's names before the standup. Service names have the form `<service>.<name>.<zone>`, so the goatnet `pasture` in the zone `pasture.lan` has its dashboard at `dashboard.pasture.pasture.lan`. The name repeats on purpose. The simplest way is one command that adds one line to the laptop's hosts file. It asks for your own password, and you replace `192.0.2.50` with your box's address. **On your laptop:**
+
+```text
+echo '192.0.2.50 dashboard.pasture.pasture.lan auth.pasture.pasture.lan oauth2.pasture.pasture.lan portal.pasture.pasture.lan mgmt.pasture.pasture.lan netbird.pasture.lan' | sudo tee -a /etc/hosts
+```
+
+The alternative to the hosts file is setting the laptop's DNS server to the box's address in your network settings; after section 6 the mesh takes over name resolution and you can remove the line.
+
+Then stand it up. **On your laptop:**
 
 ```text
 goatbuilder standup pasture
 ```
 
-`goatbuilder` first writes the goatnet's configuration files into your checkout from your four facts, then runs the phases. What each prints, in plain words:
+At a terminal, the run asks you to confirm before it changes the box. From a script or any shell without a terminal it cannot ask, so it refuses with GB-008: add --yes to confirm on the command line.
 
-| Phase | What happens                                                                                                   | What you see when it worked                                                                                                   |
+`goatbuilder` first draws the run's graph (the steps that run side by side, the default max-speed mode), writes the goatnet's configuration files into your checkout from your four facts, then runs the phases. It prints the path of its log first, then each phase's heading and how long it took. That is the default; [chapter 10 of the goatbuilder book](../reference/goatbuilder/10-sites.md#what-a-run-shows) lists the levels that show less or more. The log always holds everything, and a phase that fails prints what failed, why, the fix and the log. The table says what each phase does and what its output says when it worked: that output is in the log, or on the screen at the verbose level (-v).
+
+| Phase | What happens                                                                                                   | What its output says when it worked                                                                                           |
 | ----- | -------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| 1     | Gates: the configuration files are written from your four facts, including the goatnet's access policy; the configuration is checked; every input the phases before the browser step need is set, or is named with the later phase that produces it; the box is measured, and what phase 2 will set on a fresh box is named as pending, not failed | `preflight OK`, lines saying `produced by phase 3` and `phase 4 of this run`, `OK: 'pasture' declares its ACL`, lines ending `set by phase 2 of this run`, then `READY` |
+| 1     | Gates: the configuration files are written from your four facts, including the goatnet's access policy; the local secrets file is created; the configuration is checked; every input the phases before the browser step need is set, or is named with the later phase that produces it; the box is measured, and what phase 2 will set on a fresh box is named as pending, not failed | `secrets init: .envrc.local.d/secrets.env (mode 0600, gitignored)`, `OK: all standup-config checks pass`, lines ending `produced by phase 4 of this run (mint leaf certs)`, `OK: 'pasture' declares its ACL`, lines ending `set by phase 2 of this run`, then `READY` |
 | 2     | The box is baselined; the data disk is encrypted if you asked for it                                           | the container engine's data lives on the declared disk                                                                        |
-| 3     | Every secret the goatnet needs is generated into one local file                                                | the file exists, only you can read it, and git ignores it                                                                     |
+| 3     | The rest of the secrets the goatnet needs are generated into the same local file                               | a line ending "no value was printed"; only you can read the file, and git ignores it                                         |
 | 4     | The goatnet's certificate authority is minted on the box and every service certificate is issued from it       | every certificate present                                                                                                     |
-| 5     | The management stack comes up                                                                                  | on a first run this phase stops waiting for a database schema that does not exist yet. That is expected; phase 6 completes it |
-| 6     | The identity service comes up, then the management stack finishes and prints a single-use setup key            | `failed=0` and the setup key, which you save                                                                                |
-| 7, 8  | Skipped: internet-only                                                                                         | each says so                                                                                                                  |
+| 5     | The management stack comes up, up to the account seed, which needs the identity service                        | `failed=0`; the phase ends with exit 0                                                                                        |
+| 6     | The identity service comes up, then the management stack finishes: it waits for its database schema, seeds the account and makes a single-use setup key | `failed=0`; the key is in no log, and shown only on request (section 6)                                                     |
+| 7, 8  | Not part of a LAN goatnet: they set up the public certificate, the relays and the mesh enrolment an internet goatnet needs | nothing: the run prints no line for them and goes from phase 6 to phase 9                                                     |
 | 9     | The data-fabric router and the workload-identity server come up                                                | both healthy; the router listens on the box's LAN address                                                                     |
 | 10    | The LAN services come up: the dashboard, the name server for your zone, the login pages                        | the dashboard answers on the LAN                                                                                              |
 | 11    | **The one browser step.** The run pauses and prints what to do, below                                    | you resume with `--from 12`                                                                                                 |
@@ -291,15 +296,11 @@ A phase that fails says which phase, what state the box is in, and the resume co
 
 ### The browser step
 
-Phase 11 needs a person, once: the goatnet's first login creates your account, and the one service token every later identity is minted from can only be made after someone has signed in. The run prints these steps with your names filled in, and skips this pause once the token is in your secrets file.
+Phase 11 makes the one service token every later identity is minted from. On a goatlite the run does it for you: it makes the goatnet's service user on the box, puts its token in your secrets file, reads it back, and only then turns it on, and nothing pauses ([ADR 1274](../adr/1274-standup-mints-the-bootstrap-netbird-token-through-the-management-image.md)). You still sign in to the dashboard afterwards to use it (steps 1 to 4 below); within a few minutes of your first sign-in, your account becomes the administrator by itself.
 
-1. **Make your laptop resolve the zone.** Service names have the form `<service>.<name>.<zone>`, so the goatnet `pasture` in the zone `pasture.lan` has its dashboard at `dashboard.pasture.pasture.lan`. The name repeats on purpose. The simplest way is one command that adds one line to the laptop's hosts file. It asks for your own password, and you replace `192.0.2.50` with your box's address. **On your laptop:**
+If phase 11 stops with a code from GB-435 to GB-439 instead (goatbuilder explain with that code says why), make the token by hand with the steps below, then resume with --from 12. A run whose secrets posture keeps no copy of the token prints these steps itself, with your names filled in.
 
-   ```text
-   echo '192.0.2.50 dashboard.pasture.pasture.lan auth.pasture.pasture.lan oauth2.pasture.pasture.lan portal.pasture.pasture.lan mgmt.pasture.pasture.lan netbird.pasture.lan' | sudo tee -a /etc/hosts
-   ```
-
-   The alternative to the hosts file is setting the laptop's DNS server to the box's address in your network settings; after section 6 the mesh takes over name resolution and you can remove the line.
+1. **Make your laptop resolve the zone.** You did this at the start of section 5; the hosts-file line there covers the dashboard too.
 2. **Read your one-time password. On the box over SSH:**
 
    ```text
@@ -314,14 +315,14 @@ Phase 11 needs a person, once: the goatnet's first login creates your account, a
 Then resume. **On your laptop:**
 
 ```text
-goatbuilder standup pasture --from 12
+goatbuilder standup pasture --site pasture --from 12
 ```
 
 ## 6. Enrol your laptop
 
 Your laptop is almost certainly on another mesh already, and this section is where people break that setup, so read the warning before any command. ⚠️ `netbird up` without `--profile` applies to whichever profile was last used. Run it bare and you enrol your existing profile into this goatnet, overwriting its login. Every command below names its profile, so none of them can touch your other mesh.
 
-Every command here runs on your laptop. Phase 6 printed the single-use setup key this section uses.
+Every command here runs on your laptop. Phase 6 made the single-use setup key this section uses. No log keeps it and the run did not show it. Now that you need it, make one in the dashboard: sign in (section 5, steps 1 to 4), open Setup Keys, and create a key that can be used once. The other way, at a terminal of your own, is to run phase 6 alone with the flag that shows its key: goatbuilder standup pasture --site pasture --from 6 --to 6 --show-setup-key. Phase 6 makes a new single-use key every time it runs, and the flag shows it once, at the run's end, to that terminal only; it refuses with GB-434 when its output is not a terminal. Over SSH, ssh -t gives the command a terminal.
 
 **First, trust the goatnet's root certificate.** `netbird up` reaches the goatnet's management service over TLS, with a certificate the goatnet's own authority issued, so the laptop must trust that authority before it enrols; until then the enrolment times out. Phase 1 wrote the root into your checkout at `ops/enrollment/ca/pasture/root-cert.pem` (with your goatnet's name in place of `pasture`). Install it once.
 
@@ -365,6 +366,8 @@ Create a profile for this goatnet and switch to it. The profile carries the goat
 netbird profile add pasture
 netbird profile select pasture
 ```
+
+A NetBird you have just installed is connected on its default profile, and the switch is refused while it is connected; if it is, disconnect it first with `sudo netbird down` and run the switch again.
 
 Enrol, naming the profile again so this command cannot touch any other:
 
@@ -472,6 +475,21 @@ goatbuilder assay pasture
 ```
 
 When the catalog does not know your error, `goatbuilder explain --report -` writes the text and its interpretation to a file to share, so the catalog grows.
+
+**Playwright refuses your Linux release.** On Ubuntu 26.04 the browser install in section 1 stops with `Playwright does not support chromium on ubuntu26.04-x64`. Install Playwright's Ubuntu 24.04 build instead: set its platform override, then run the install and the launch check again, in this terminal and in every terminal you use for this tutorial. The repository's own 26.04 laptop image does the same (`ops/vm-image/zero-saas/laptop-provision.sh`). On an ARM laptop write `ubuntu24.04-arm64`:
+
+```text
+export PLAYWRIGHT_HOST_PLATFORM_OVERRIDE=ubuntu24.04-x64
+```
+
+**No route to GitHub.** Before it touches the box, every real `goatbuilder` run fetches `origin main` to prove your checkout is current, and stops with GB-065 if the fetch fails. When your laptop has no route to GitHub on purpose, add `--offline` to each command that reaches the box:
+
+```text
+goatbuilder standup pasture --offline
+goatbuilder standup pasture --site pasture --from 12 --offline
+```
+
+`--offline` skips only that fetch: the run is judged against the `origin/main` your checkout last fetched, and recorded as offline. Nothing else changes: the box still pulls the goatnet's images from their registry, unless they are already on it.
 
 ## Undo
 

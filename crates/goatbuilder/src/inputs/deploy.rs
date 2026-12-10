@@ -12,10 +12,8 @@
 
 use std::path::Path;
 
-use anyhow::Result;
-
 use super::{rel, yaml_key_line, yaml_line, Input, Seg, Source};
-use crate::push::{self, Options, Plan};
+use crate::push::{Options, Plan};
 
 /// Reads the operator's environment.
 pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -25,12 +23,6 @@ fn set(env: Env, name: &str) -> Option<String> {
 }
 
 const PINS: &str = "ops/pins/fleet-pins.yaml";
-
-/// The inputs of a deploy.
-pub fn inputs(repo: &Path, o: &Options, env: Env) -> Result<Vec<Input>> {
-    let p = push::plan(repo, o)?;
-    Ok(plan_inputs(repo, o, &p, env))
-}
 
 /// The inputs of a deploy whose plan is `p`.
 pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
@@ -109,39 +101,42 @@ pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
         ));
     }
 
-    // The play and how it is targeted.
-    let play = r
-        .play
-        .file_name()
-        .unwrap_or_default()
-        .to_string_lossy()
-        .to_string();
-    let declared_play = yaml_line(&pins, &[Key("components"), Key(c), Key("deploy_playbook")]);
-    v.push(Input::new(
-        "play",
-        play.clone(),
-        match declared_play {
-            Some(n) => Source::file(PINS, Some(n), format!("components.{c}.deploy_playbook")),
-            None => Source::derived(
-                format!("the component '{c}' and its ledger '{}'", r.ledger),
-                "<ledger>-deploy.yml, else <component>-deploy.yml, the first in ops/ansible",
+    // The play and how it is targeted; a read of a component with no deploy
+    // play has neither (push::resolve_to_read).
+    if p.no_play.is_none() {
+        let play = r
+            .play
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        let declared_play = yaml_line(&pins, &[Key("components"), Key(c), Key("deploy_playbook")]);
+        v.push(Input::new(
+            "play",
+            play.clone(),
+            match declared_play {
+                Some(n) => Source::file(PINS, Some(n), format!("components.{c}.deploy_playbook")),
+                None => Source::derived(
+                    format!("the component '{c}' and its ledger '{}'", r.ledger),
+                    "<ledger>-deploy.yml, else <component>-deploy.yml, the first in ops/ansible",
+                ),
+            },
+        ));
+        let hosts_play = rel(repo, &r.hosts_play);
+        let hosts_text = std::fs::read_to_string(&r.hosts_play).unwrap_or_default();
+        let hosts_line = hosts_text
+            .lines()
+            .position(|l| l.trim_start().starts_with("hosts:"))
+            .map(|i| i + 1);
+        v.push(Input::new(
+            "target_flag",
+            r.target_flag.trim().to_string(),
+            Source::derived(
+                Source::file(hosts_play, hosts_line, "hosts").render(),
+                "a templated hosts: is targeted by -e <var>=<group>, a literal one by -l <group>",
             ),
-        },
-    ));
-    let hosts_play = rel(repo, &r.hosts_play);
-    let hosts_text = std::fs::read_to_string(&r.hosts_play).unwrap_or_default();
-    let hosts_line = hosts_text
-        .lines()
-        .position(|l| l.trim_start().starts_with("hosts:"))
-        .map(|i| i + 1);
-    v.push(Input::new(
-        "target_flag",
-        r.target_flag.trim().to_string(),
-        Source::derived(
-            Source::file(hosts_play, hosts_line, "hosts").render(),
-            "a templated hosts: is targeted by -e <var>=<group>, a literal one by -l <group>",
-        ),
-    ));
+        ));
+    }
     if !r.write_role.is_empty() {
         v.push(Input::new(
             "single_homed_role",
@@ -173,6 +168,35 @@ pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
             format!("{} ({g})", r.var),
             w.clone(),
             Source::file(f, yaml_key_line(&text, &r.var), r.var.clone()),
+        ));
+    }
+
+    // A release component's verified files, kept on the operator's machine.
+    if let Some(rc) = crate::release_deploy::component(repo, c) {
+        for (g, w) in &p.wants {
+            let Some(vars) = crate::release_deploy::vars_path(repo, &rc, w) else {
+                continue;
+            };
+            v.push(Input::new(
+                format!("release vars ({g})"),
+                format!("@{}", vars.display()),
+                Source::derived(
+                    format!("{} ({g}) (above)", r.var),
+                    "<deploy.state_dir>/releases/<component>/<the pin's digest>/deploy-vars.json",
+                ),
+            ));
+        }
+        v.push(Input::new(
+            "release source",
+            set(env, crate::release_deploy::MIRROR_ENV)
+                .unwrap_or_else(|| "https://github.com".into()),
+            Source::derived(
+                format!(
+                    "${} when set, else GitHub's release downloads",
+                    crate::release_deploy::MIRROR_ENV
+                ),
+                "read only for files not already kept",
+            ),
         ));
     }
 
@@ -233,6 +257,7 @@ pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::push;
 
     const REF: &str = "ghcr.io/example-org/portal@sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
@@ -251,6 +276,12 @@ mod tests {
         w(
             "ops/ansible/inventory/mgmt-hosts.ini",
             "[dev_hosts]\ndev-core-a ansible_host=192.0.2.11\n",
+        );
+        // The release-ladder gate deploy runs first (a tree without it is refused,
+        // fail-closed); with no ladder.yaml the goatnet is not a live rung.
+        w(
+            "ops/release/ladder_gate.py",
+            include_str!("../../../../ops/release/ladder_gate.py"),
         );
         w(
             "ops/ansible/group_vars/dev_hosts/pins.yml",
@@ -298,9 +329,11 @@ mod tests {
             component: "portal",
             goatnet: "dev",
             only_group: None,
+            node: None,
             dry_run: true,
             verify_only: false,
             ack: "",
+            ladder: Default::default(),
         };
         let env = |_: &str| None;
         let p = push::plan(&repo, &o).unwrap();
@@ -325,8 +358,12 @@ mod tests {
             // `-e target=<group>` is one word in the play's arguments; the line
             // is quoted as a shell reads it (runner::line_of), so it is read back
             // as one.
-            let words = shlex::split(c).unwrap_or_else(|| c.split_whitespace().map(String::from).collect());
-            for w in words.iter().filter_map(|w| w.strip_prefix("-e target=").or_else(|| w.strip_prefix("target="))) {
+            let words =
+                shlex::split(c).unwrap_or_else(|| c.split_whitespace().map(String::from).collect());
+            for w in words.iter().filter_map(|w| {
+                w.strip_prefix("-e target=")
+                    .or_else(|| w.strip_prefix("target="))
+            }) {
                 assert!(
                     inputs.iter().any(|i| i.value() == Some(w) && i.sourced()),
                     "{w}"
@@ -348,12 +385,14 @@ mod tests {
             component: "portal",
             goatnet: "dev",
             only_group: None,
+            node: None,
             dry_run: true,
             verify_only: false,
             ack: "",
+            ladder: Default::default(),
         };
         let env = |_: &str| None;
-        let inputs = inputs(&repo, &o, &env).unwrap();
+        let inputs = plan_inputs(&repo, &o, &push::plan(&repo, &o).unwrap(), &env);
         let render = |n: &str| {
             inputs
                 .iter()

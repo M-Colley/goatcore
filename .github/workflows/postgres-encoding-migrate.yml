@@ -13,9 +13,10 @@ name: postgres-encoding-migrate
 # image is the postgres-spock fleet pin (ops/pins/fleet-pins.yaml), which the
 # test reads itself, so the run covers the image a goatnet deploys.
 #
-# Triggers: a change to the migration role and playbook, to the two roles it
-# drives (postgres-streaming-replication for the standby, spock-mesh-peering
-# for the re-wire), to the wiring playbook the fixture uses, or to this file.
+# Triggers: a pull request that changes the migration role and playbook, the
+# two roles it drives (postgres-streaming-replication for the standby,
+# spock-mesh-peering for the re-wire), the wiring playbook the fixture uses, or
+# this file.
 
 on:
   pull_request:
@@ -26,15 +27,8 @@ on:
       - 'ops/ansible/postgres-encoding-migrate.yml'
       - 'ops/ansible/spock-mesh-wire.yml'
       - '.github/workflows/postgres-encoding-migrate.yml'
-  push:
-    branches: [main]
-    paths:
-      - 'ops/ansible/roles/postgres-encoding-migrate/**'
-      - 'ops/ansible/roles/postgres-streaming-replication/**'
-      - 'ops/ansible/roles/spock-mesh-peering/**'
-      - 'ops/ansible/postgres-encoding-migrate.yml'
-      - 'ops/ansible/spock-mesh-wire.yml'
-      - '.github/workflows/postgres-encoding-migrate.yml'
+  # No push to main: the pull request ran this test on the same change, and the
+  # job publishes nothing. The weekly path-filtered run starts it on main.
   workflow_dispatch:
 
 # A newer push to the same pull request cancels the older run; a run on main
@@ -52,18 +46,18 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: ansible-core and the collections the roles use
         run: |
           set -euo pipefail
           python3 -m pip install --quiet 'ansible-core==2.20.3' 'requests==2.32.3'
-          ansible-galaxy collection install \
-            'ansible.posix:>=1.5,<3.0' \
-            'community.general:>=8.0,<11.0' \
-            'community.docker:>=3.4,<5.0'
+          # The collections every other job installs: the image this repository
+          # publishes, by digest (ops/ci/ansible-collections.sh); Galaxy only when
+          # ops/ansible/requirements.yml changed.
+          ops/ci/ansible-collections.sh install
           ansible-playbook --version
           docker compose version
       - name: run-test.sh
@@ -75,7 +69,7 @@ jobs:
           bash ops/ansible/roles/postgres-encoding-migrate/tests/run-test.sh
       - name: the run's logs, on failure
         if: failure()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: postgres-encoding-migrate-logs
           path: ${{ runner.temp }}/pem-test/*.log

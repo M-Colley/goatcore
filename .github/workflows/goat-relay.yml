@@ -49,7 +49,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Relay-auth fail-closed guard — refuses any reintroduction of a
       # permissive/accept-all validator into the relay source (the open-relay
@@ -58,7 +58,7 @@ jobs:
         run: bash ops/ci/check-no-permissive-validator.sh
 
       - name: Cache cargo registry + target
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -70,7 +70,7 @@ jobs:
             ${{ runner.os }}-cargo-
 
       - name: cargo build (-p goat-relay)
-        run: cargo build -p goat-relay --tests
+        run: cargo build --locked -p goat-relay --tests
 
       - name: cargo test (-p goat-relay)
         # Linux-only kTLS path is exercised here (vs the macOS dev box
@@ -83,10 +83,10 @@ jobs:
         # attach a reuseport cBPF program to its own socket; the test was
         # failing because the program read the wrong offset and steered
         # every connection to socket 0.
-        run: cargo test -p goat-relay --all-features
+        run: cargo test --locked -p goat-relay --all-features
 
       - name: cargo clippy (deny warnings)
-        run: cargo clippy -p goat-relay --all-targets -- -D warnings
+        run: cargo clippy --locked -p goat-relay --all-targets -- -D warnings
 
   bench:
     # Real Linux/amd64 (the relay platform) measurement of the ADR 1055 §2b
@@ -98,9 +98,9 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Cache cargo registry + target
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.cargo/registry
@@ -112,7 +112,7 @@ jobs:
             ${{ runner.os }}-cargo-goat-relay-
       - name: per-peer counting overhead bench (Linux/amd64)
         run: |
-          cargo bench -p goat-relay --bench routing_dispatch -- \
+          cargo bench --locked -p goat-relay --bench routing_dispatch -- \
             per_peer_counting_overhead --warm-up-time 2 --measurement-time 8 | tee /tmp/bench.txt
           echo "::group::per-peer counting overhead (median /frame)"
           grep -A2 -E 'forward_baseline$|forward_data_counted$|forward_data_gated_off$' /tmp/bench.txt \

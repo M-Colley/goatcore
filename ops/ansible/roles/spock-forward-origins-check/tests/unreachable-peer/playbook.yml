@@ -1,0 +1,7 @@
+---
+# Runs the role on one site of a three-site inventory (inventory.ini).
+- name: "forward-origins check with a peer that does not answer"
+  hosts: "{{ target | default('site-a') }}"
+  gather_facts: false
+  roles:
+    - role: spock-forward-origins-check

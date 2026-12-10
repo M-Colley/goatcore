@@ -1,7 +1,7 @@
 ---
 adr: 0842
 title: Dedicated operator IdP for observability + utility services on Orin-C
-status: Proposed 2026-05-09
+status: Accepted — built in ops/ansible/roles/operator-idp-kratos, operator-idp-hydra and operator-idp-postgres, with OIDC clients in grafana-oidc-client and minio-oidc-client; proposed 2026-05-09
 audience: Technical contributor; sponsor; SCA-R
 deciders: project maintainers
 repo_scope: goat core (operations + design)

@@ -3,12 +3,15 @@
 
 goatbuilder.yaml is never hand-maintained: every fact in it already has a home
 — the components in ops/pins/fleet-pins.yaml, the environments and the
-promotion path in ops/release/ladder.yaml, the release source and the deploy
+promotion path in ops/release/ladder.yaml (a goatnet the pins declare that no
+live rung carries is an environment off the promotion path), the release source and the deploy
 values in ops/goatbuilder/project.yml, the secrets posture in
 ops/goatbuilder/posture.yml — and a second copy of those facts would only
 drift. This script derives the config from them and emits only what they
 evidence; a field they do not carry (a transport, an inventory) is left out,
-and the schema keeps it optional.
+and the schema keeps it optional. One section is the deployment's own: an
+environment's `sites:` (the founder and its joiners, which tutorial 2 declares)
+is carried from the committed file as written.
 
 project.yml and posture.yml belong to the deployment. A deployment that keeps
 its own values in a private overlay carries both files there; the copies in
@@ -58,16 +61,32 @@ DEFAULT_REPO = {
     "image_namespace": "ghcr.io/example-org",
     "signing": "intent-sign",
 }
-# In schema order. release_source is optional: the repository whose release
-# workflow signs the goatbuilder binaries `goatbuilder update` installs; omitted,
-# goatbuilder uses source.
-REPO_KEYS = ("source", "image_namespace", "release_source", "signing")
+# In schema order. release_source is optional: a repository whose release
+# workflow signs goatbuilder binaries, trusted by `goatbuilder update` beside
+# the signers goatbuilder declares; omitted, goatbuilder uses source. forge is
+# optional too: the forge the release path lands on (ADR 1308); omitted, github.
+REPO_KEYS = ("source", "image_namespace", "release_source", "signing", "forge")
 DEPLOY_KEYS = ("aws_profile", "ssh_user", "state_dir")
 
 
+def carried_sites(existing_path: str | None) -> dict[str, object]:
+    """Each environment's `sites:` in the committed config, by environment name."""
+    if not existing_path:
+        return {}
+    try:
+        with open(existing_path, encoding="utf-8") as fh:
+            existing = yaml.safe_load(fh) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    envs = existing.get("environments") if isinstance(existing, dict) else None
+    return {e["name"]: e["sites"] for e in envs or []
+            if isinstance(e, dict) and e.get("name") and e.get("sites") is not None}
+
+
 def generate(pins_path: str = PINS, ladder_path: str = LADDER, project_path: str = PROJECT,
-             posture_path: str = POSTURE) -> dict:
-    """Return the config dict the sources of record evidence."""
+             posture_path: str = POSTURE, existing_path: str | None = None) -> dict:
+    """Return the config dict the sources of record evidence, with each
+    environment's `sites:` carried from the config at existing_path."""
     with open(pins_path) as fh:
         pins = yaml.safe_load(fh) or {}
     with open(ladder_path) as fh:
@@ -99,6 +118,20 @@ def generate(pins_path: str = PINS, ladder_path: str = LADDER, project_path: str
         if members:
             env["groups"] = list(members)
         environments.append(env)
+    # A goatnet the pins declare with members but no live rung carries (a bench
+    # or a short-lived test goatnet) is still an environment goatbuilder may stand
+    # up, join or tear down; it is never a stage of the promotion path, so nothing
+    # graduates through it.
+    on_ladder = {r["goatnet"] for r in rungs}
+    for name, goatnet in goatnets.items():
+        members = (goatnet or {}).get("members") or []
+        if name in on_ladder or not members:
+            continue
+        environments.append({"name": name, "converger": "push-ansible", "groups": list(members)})
+    sites = carried_sites(existing_path)
+    for env in environments:
+        if env["name"] in sites:
+            env["sites"] = sites[env["name"]]
 
     gates_into: dict[str, list] = {}
     for hop in ladder.get("hops") or []:
@@ -203,7 +236,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--check", action="store_true", help="exit 1 if the committed config differs from the generated one")
     a = ap.parse_args()
-    text = render(generate())
+    text = render(generate(existing_path=OUT))
     if a.check:
         try:
             with open(OUT) as fh:

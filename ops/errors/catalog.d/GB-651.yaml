@@ -1,0 +1,19 @@
+code: GB-651
+tool: goatbuilder
+title: goatbuilder extract cannot place every mesh peer
+what: "goatbuilder extract writes the machines a site owns (ADR 1237 D1). A site's mesh peers are the NetBird peers whose goat_peer_provenance row names the site (docs/design/phoenix-provenance.md section 3). The extract fails closed: at least one live peer has no such row, so no record says which site holds it, or the goatnet has one site and the site asked for is not its hub, which holds every peer. The verb read the stores and wrote nothing. The message names each peer with no row."
+causes:
+  - "a peer enrolled before the provenance record was installed, and its site's NetBird events no longer show where it enrolled"
+  - "a peer's goat_peer_provenance row names a site that was removed (its node is no longer in spock.node)"
+  - "the netbird database where the extract was read has no goat_peer_provenance table: spock-mesh-peering has not run since it was added"
+  - "the goatnet has one site (no Spock node), and the extract named a site other than the hub"
+  - "the site's group_vars give a Spock node name that is not a node of the netbird database read"
+fixes:
+  - "re-enrol each named device at its own site, so its new peer gets a row, or delete the peer if the device is gone; then run again"
+  - "if the table is missing, run spock-mesh-peering at every site first: it installs goat_peer_provenance and places the peers it can"
+  - "in a goatnet of one site, extract the hub"
+  - "correct the site's group_vars so its node name is the one spock-mesh-peering created"
+read: docs/design/phoenix-provenance.md
+exit: 2
+matches:
+  - "GB-651: "

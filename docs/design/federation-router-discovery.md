@@ -156,11 +156,15 @@ measurement then runs in two halves, one on each machine:
 - **The edge half**, on a machine that reaches the edge:
   `goatbuilder federate init --over-ssh <peering> --side edge --half-out <file>` with init's own
   flags. It resolves and reaches only the edge (the core group need not be in its
-  inventory), measures the transports, the PQC unit, and the declared federation interface's
-  public key and MTU, and writes them to `<file>` (schema `goatbuilder.phase3-edge-half/v1`,
+  inventory), measures the transports, the PQC unit, and the federation interface's public
+  key and MTU, and writes them to `<file>` (schema `goatbuilder.phase3-edge-half/v1`,
   with the peering, the edge host, the interface it was measured for and `measured_at`). It
   prints the file's sha256 and a confirm code (its first 32 hex digits, in groups of four), and
-  builds and signs nothing.
+  builds and signs nothing. The interface is the one the edge group declares in the checkout:
+  `peering_wg_interface` in its group_vars, else the goat-peering-wg role's default, as phase
+  2's import reads it (`federate/handoff.rs`, `declared_interface`). The edge driver holds no
+  declaration, so the edge half never reads `federation.toml`; the core half checks the
+  interface against the declaration's `[transport] interface` when it joins the half.
 - **The core half**, on a machine that reaches the core:
   `goatbuilder federate init --over-ssh <peering> --side core --edge-half <file>
   --edge-half-sha256 <code>` with the same init flags. The code is required: the operator reads
@@ -198,8 +202,8 @@ Not built yet: the digest bound in the controller's journal (there is no journal
 handing off between the drivers, the edge driver's signing key, and measurement on two real
 hosts. Follow-ups: goat_federation::derive exporting its field names as constants (the core side
 now takes them by asking derive's reads through a probe that answers nothing), and
-goat_federation::verbs exposing the rule for which interface init measures, so the edge side
-does not repeat it.
+goat_federation::verbs exposing the rule for whether init measures an interface at all (the
+edge side repeats `with_transport`).
 
 ## Measurements and limits
 

@@ -1,0 +1,136 @@
+# AWS-LC FIPS: the validated module every Rust component that claims FIPS links,
+# through aws-lc-rs's `fips` feature. ADR 1262, docs/design/upstream-upgrade-process.md;
+# ADR 1302 decision 7 (one pin, recorded once, checked by the build);
+# docs/design/validated-encryption-every-hop.md row 4.
+#
+# The version of record is the aws-lc-fips-sys crate. 0.13.11 vendors AWS-LC FIPS
+# 3.1.0, the version CMVP certificates 5298 (dynamic) and 5314 (static) validate,
+# with ML-KEM-512/768/1024 inside the boundary. 0.13.13 carries 3.3.0 and 0.14.x
+# carries 4.x; no certificate names those versions. Move it only to a version a
+# certificate names, and read the certificate's version field before the bump.
+#
+# aws-lc-rs moves with it as a pair: each aws-lc-rs release raises its
+# aws-lc-fips-sys floor, and 1.17.1 is the newest that compiles against 0.13.11.
+# The rustls and rustls-webpki holds follow from aws-lc-rs: newer releases need
+# aws-lc-rs ^1.18. Verify a bump by compiling and running fips-probe, not by
+# resolving. rustls at the hold is the patched copy at vendor/rustls, which
+# carries the upstream fixes for RUSTSEC-2026-0285 and RUSTSEC-2026-0349, and
+# rustls-webpki at the hold is the patched copy at vendor/rustls-webpki, which
+# carries the upstream fix for RUSTSEC-2026-0382; a new hold is a new copy
+# (each copy's README.md), never an edited version line.
+name: aws-lc-fips
+version: "0.13.11"
+summary: >-
+  aws-lc-fips-sys at `version`, aws-lc-rs at `aws_lc_rs`, and the rustls and
+  rustls-webpki releases that build against them, in the data router's FIPS
+  image and in every Rust probe or service built with aws-lc-rs `fips`.
+upstream:
+  github: aws/aws-lc-rs
+  companions:
+    - {name: aws-lc, github: aws/aws-lc}
+  watch_keywords: [fips, cmvp, certificate, ML-KEM, ML-DSA, breaking, security]
+facts:
+  aws_lc_rs: "1.17.1"
+  # The version string the module reports at run time; fips-probe and
+  # grant-keyd refuse any other.
+  module_version: "3.1.0"
+  rustls_fips_hold: "0.23.43"
+  rustls_webpki_fips_hold: "0.103.13"
+# The CMVP certificate decides the version, not the release calendar.
+facts_move_with_version: false
+patches:
+  - file: vendor/rustls
+    purpose: >-
+      rustls 0.23.43 (the hold) with two upstream fixes backported: f9d4ee92
+      (RUSTSEC-2026-0285, GHSA-2mjx-qc3c-rqvc: the handshake alignment check
+      covers messages received earlier, shipped in 0.23.45) and f04804fa
+      (RUSTSEC-2026-0349: the client saves its key-exchange hint only after the
+      handshake is confirmed, shipped in 0.23.46). Every crate on the hold takes
+      it through [patch.crates-io]; the data router FIPS image takes it as the
+      named build context `vendor`. Drop it when the hold moves to a certified
+      module that builds with aws-lc-rs >= 1.18 (the hold ends, so no fixed_in)
+    advisories: [RUSTSEC-2026-0285, RUSTSEC-2026-0349]
+    upstream_commits: [f9d4ee92b20da535ef5982ffcaf6f62385f79641, f04804fa13341a9b1dc02b5d1dd8a746f2c4b7fb]
+    fixed_in: null
+  - file: vendor/rustls-webpki
+    purpose: >-
+      rustls-webpki 0.103.13 (the hold) with one upstream fix backported:
+      bb7dcc8d (RUSTSEC-2026-0382, rustls/webpki#546: certificate paths that
+      contain a distrusted emSign intermediate public key are rejected, shipped
+      in 0.103.16). Every crate on the hold takes it through [patch.crates-io];
+      the data router FIPS image takes it as the named build context `vendor`.
+      Drop it with vendor/rustls, when the hold moves to a certified module
+      that builds with aws-lc-rs >= 1.18 (the hold ends, so no fixed_in)
+    advisories: [RUSTSEC-2026-0382]
+    upstream_commits: [bb7dcc8d508711a99100ca692914e4fb25cc3995]
+    fixed_in: null
+moves_with:
+  - "the data router FIPS image (ops/zenoh/pqc-image/Dockerfile.fips) and its build-time fips-probe, in the same change"
+  - "every Rust crate built with aws-lc-rs `fips`"
+candidate_suite: "fips-probe built and run in the data router FIPS image builder (zenoh-pqc-fips-image.yml): the module enters FIPS mode, SecP256r1MLKEM768 offered first and negotiated"
+rules:
+  # Every Cargo.toml that names aws-lc-fips-sys pins it exactly, and every lock
+  # file that carries it carries exactly this version: a second module version
+  # anywhere in the tree fails here.
+  - kind: cargo
+    crate: aws-lc-fips-sys
+  - kind: text
+    what: aws-lc-fips-sys the data router FIPS image pins
+    path: ops/zenoh/pqc-image/Dockerfile.fips
+    pattern: 'ARG AWS_LC_FIPS_SYS_VERSION=(?P<v>\S+)'
+  - kind: text
+    what: aws-lc-rs the data router FIPS image pins
+    path: ops/zenoh/pqc-image/Dockerfile.fips
+    pattern: 'ARG AWS_LC_RS_VERSION=(?P<aws_lc_rs>\S+)'
+  - kind: text
+    what: rustls the data router FIPS image holds
+    path: ops/zenoh/pqc-image/Dockerfile.fips
+    pattern: 'ARG RUSTLS_FIPS_HOLD=(?P<rustls_fips_hold>\S+)'
+  - kind: text
+    what: rustls-webpki the data router FIPS image holds
+    path: ops/zenoh/pqc-image/Dockerfile.fips
+    pattern: 'ARG RUSTLS_WEBPKI_FIPS_HOLD=(?P<rustls_webpki_fips_hold>\S+)'
+  # The module version string asserted at run time, in fips-probe and in the
+  # constant grant-keyd's startup gate compares against.
+  - kind: text
+    what: module version fips-probe asserts at run time
+    path: ops/zenoh/pqc-image/fips-probe/src/main.rs
+    pattern: 'assert_eq!\(module, "AWS-LC FIPS (?P<module_version>[0-9.]+)"'
+  - kind: text
+    what: module version grant-crypto's fips build requires (grant-keyd refuses any other)
+    path: ops/grant-crypto/sdk/core/src/backend.rs
+    pattern: 'pub const FIPS_MODULE_VERSION: &str = "AWS-LC FIPS (?P<module_version>[0-9.]+)";'
+  # Any crate that turns on aws-lc-rs `fips` pins aws-lc-rs exactly to the pair.
+  - kind: regex
+    what: aws-lc-rs with the fips feature
+    globs: ["Cargo.toml"]
+    pattern: '^aws-lc-rs\s*=\s*\{\s*version\s*=\s*"=?(?P<aws_lc_rs>[^"]+)"[^}]*"fips"'
+  # The patched rustls and rustls-webpki: one copy of each, at the hold, and
+  # every crate on the hold takes both (the data router FIPS image's lock is
+  # made in Dockerfile.fips, whose build asserts the same).
+  - kind: vendored
+    crate: rustls
+    copy: vendor/rustls
+    fact: rustls_fips_hold
+    include: ["ops/zenoh/pqc-image/fips-probe/Cargo.lock", "ops/grant-crypto/keyd/Cargo.lock"]
+  - kind: text
+    what: the data router FIPS image patches zenoh onto the vendored rustls
+    path: ops/zenoh/pqc-image/Dockerfile.fips
+    pattern: 'rustls = \{ path = "/src/vendor/rustls" \}'
+  - kind: vendored
+    crate: rustls-webpki
+    copy: vendor/rustls-webpki
+    fact: rustls_webpki_fips_hold
+    include: ["ops/zenoh/pqc-image/fips-probe/Cargo.lock", "ops/grant-crypto/keyd/Cargo.lock"]
+  - kind: text
+    what: the data router FIPS image patches zenoh onto the vendored rustls-webpki
+    path: ops/zenoh/pqc-image/Dockerfile.fips
+    pattern: 'rustls-webpki = \{ path = "/src/vendor/rustls-webpki" \}'
+  - kind: regex
+    what: rustls held for the FIPS module in fips-probe
+    globs: ["ops/zenoh/pqc-image/fips-probe/Cargo.toml"]
+    pattern: '^rustls\s*=\s*\{\s*version\s*=\s*"=(?P<rustls_fips_hold>[^"]+)"'
+  - kind: regex
+    what: rustls held for the FIPS module in grant-keyd
+    globs: ["ops/grant-crypto/keyd/Cargo.toml"]
+    pattern: '^rustls\s*=\s*\{\s*version\s*=\s*"=(?P<rustls_fips_hold>[^"]+)"'

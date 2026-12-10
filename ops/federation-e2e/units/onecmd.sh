@@ -33,15 +33,16 @@ oc_env() { # $1 us, $2 them
   OC_ENV=(
     -e "GOAT_CONTEXT=$(ctx_of "$s" "$them")"
     -e "FED_WORK=/var/lib/goat-federation/$them"
-    -e "FED_SIGNING_KEY=/etc/fed-e2e/signing.key"
-    -e "FED_CA_CERT=/etc/fed-e2e/ca.pem" -e "FED_CA_KEY=/etc/fed-e2e/ca-key.pem"
+    -e "FED_SIGNING_KEY=$(fe2e_signing_key "$s")"
+    -e "FED_CA_CERT=/etc/fed-e2e/${FE2E_CA_FILE:-ca}.pem" -e "FED_CA_KEY=/etc/fed-e2e/${FE2E_CA_FILE:-ca}-key.pem"
     -e "FED_CORE_CN=core-$s" -e "FED_CORE_SAN=$(core_ip "$s")"
     -e "FED_ROUTER_DOCKER_HOST=ssh://goat@$(core_ip "$s")"
     -e GOAT_AWS_MODE=none -e GOAT_BIN=/usr/local/bin/goat -e HOME=/root -e GOAT_ANSIBLE_TRUNK_REMOTE=origin
+    -e "GOATBUILDER_LEVEL=${GOATBUILDER_LEVEL:-verbose}"
     -e "FED_COUNTERPARTY_ID=$them" -e SSL_CERT_FILE=/etc/fed-e2e/directory-ca.pem
     -e "FED_DIRECTORY_URL=https://$DIRECTORY_IP:8443"
     -e FED_SLOT_CHECK=skip
-    -e "FED_OURS_REST=http://$(core_ip "$s"):8000"
+    -e "FED_OURS_REST=http://$(core_ip "$s"):8000" -e "FED_ACCEPTANCE_RESPONDER=0"
     -e "FED_EDGE_LOG_OURS=docker logs goat-zenoh-edge-$them"
     -e "FED_SPIRE_OURS=ssh goat@$(core_ip "$s") docker exec spire-server /opt/spire/bin/spire-server"
   )
@@ -119,7 +120,8 @@ SH
 # (goat_zenoh_acl_org_path, /etc/<site>-zenoh/acl-org-fragment.json5), copied to the driver
 # host for admission to merge into, and fe2e-core-role, which carries it back and runs the
 # role's play from the sovereign's checkout as core_deploy (lib/engine.sh) does: with
-# --check --diff for the dry run, without for the restart.
+# --check --diff for the dry run, without for the restart (REST on the play's loopback bind,
+# read from outside through core_rest_relay).
 oc_core_staging_role() { # $1 sovereign
   local s="$1" h; h="$(drv_host "$1")"
   host_exec "$h" install -d -m 0700 /var/lib/goat-core-admission
@@ -133,7 +135,7 @@ ssh goat@$(core_ip "$s") "sudo tee /etc/$s-zenoh/acl-org-fragment.json5 >/dev/nu
 extra=""; [ "\$1" = check ] && extra="--check --diff"
 cd /opt/goat/ops/ansible
 GOAT_AWS_MODE=none GOAT_ANSIBLE_TRUNK_REMOTE=origin HOME=/root ../scripts/with-aws none -- ../scripts/ansible-preflight.sh \
-  -i inventory/core-router.ini -e target=core_router -e site_id=$s -e goat_zenoh_rest_host=0.0.0.0 \$extra zenoh-deploy.yml
+  -i inventory/core-router.ini -e target=core_router -e site_id=$s \$extra zenoh-deploy.yml
 SH
   host_exec "$h" chmod 0755 /usr/local/sbin/fe2e-core-role
 }
@@ -296,12 +298,13 @@ oc_accept() { # $1 us, $2 them
   h="$(drv_host "$s")"; pl="$WORK/$s/launcher-$them"
   mkdir -p "$pl"
   # The partner's identities for the probes: its agreed leaf, a name nobody agreed, a leaf
-  # naming our core; and our CA, which the partner's probe trusts our edge by.
+  # naming our core; and the CA set the partner holds for us, which its probe trusts our edge
+  # by, as its own edge does (across our CA's rotation, the next CA from announce on).
   docker cp -q "$(drv_host "$them"):/var/lib/goat-federation/$s/pki/peering-outward.pem" "$pl/agreed-cert.pem"
   docker cp -q "$(drv_host "$them"):/var/lib/goat-federation/$s/pki/peering-outward-key.pem" "$pl/agreed-key.pem"
-  cp "$WORK/$them/keys/forged.pem" "$pl/forged-cert.pem"; cp "$WORK/$them/keys/forged-key.pem" "$pl/forged-key.pem"
-  cp "$WORK/$them/keys/impersonate-$s.pem" "$pl/impersonate-cert.pem"; cp "$WORK/$them/keys/impersonate-$s-key.pem" "$pl/impersonate-key.pem"
-  cp "$WORK/$s/keys/ca.pem" "$pl/far-ca.pem"; chmod 0644 "$pl"/*
+  probe_leaves_mint "$them" "$s" "$pl/agreed-cert.pem" "$pl" || return 1
+  far_ca_from "$(drv_host "$them")" "/var/lib/goat-federation/$s" "$pl/far-ca.pem" || return 1
+  chmod 0644 "$pl"/*-cert.pem "$pl/far-ca.pem"; chmod 0600 "$pl"/*-key.pem
   docker cp -q "$(drv_host "$s"):/var/lib/goat-federation/$them/agreement.json" "$pl/agreement.json"
   far="$(python3 -c 'import json,sys,ipaddress as i; ag=json.load(open(sys.argv[1])); h=list(i.ip_network(ag["transport"]["link_subnet"])); ps=[p["sovereign_id"] for p in ag["parties"]]; print(h[ps.index(sys.argv[2])])' "$pl/agreement.json" "$s")"
   host_exec "$h" install -d -m 0700 /root/fe2e-launcher
@@ -318,6 +321,15 @@ oc_accept() { # $1 us, $2 them
   done
   stage=(test "$them"); "$GB" federate --help 2>/dev/null | grep -q 'test <partner>' || stage=("$them" --from 14 --to 14)
   oc_env "$s" "$them"
+  # OC_ACCEPT_CMD: a goatbuilder command that runs phase 14 itself (`rotate <partner> ca
+  # distrust` runs phases 11 to 14 in one call), run in place of phase 14 alone, with the drive's
+  # environment (oc_env_more, where the unit has one) beside the acceptance surfaces.
+  if [ -n "${OC_ACCEPT_CMD:-}" ]; then
+    read -r -a stage <<EOF_CMD
+$OC_ACCEPT_CMD
+EOF_CMD
+    if declare -F oc_env_more >/dev/null; then oc_env_more "$s" "$them"; fi
+  fi
   # shellcheck disable=SC2046 # oc_as gives nothing or two words (--as <us>)
   docker exec "${OC_ENV[@]}" -e FED_ACCEPTANCE_STRICT=1 \
     -e "FED_THEIRS_REST=http://127.0.0.1:8000" -e "FED_SSH_THEIRS=ssh://goat@$(core_ip "$them")" \

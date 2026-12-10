@@ -32,7 +32,11 @@ pub fn bound(prog: &str) -> i32 {
             0
         }
         Err(why) => {
-            eprintln!("{prog} bound needs an interactive terminal of at least {}x{} ({why}).", game::MIN_W, game::MIN_H);
+            eprintln!(
+                "{prog} bound needs an interactive terminal of at least {}x{} ({why}).",
+                game::MIN_W,
+                game::MIN_H
+            );
             0
         }
     }

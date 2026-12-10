@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Accepted** (2026-10-28). On merge nothing changes on a live goatnet: both binaries gain an `explain` verb and an interpreted error path; the catalog and its gate land in the tree |
+| Status | **Accepted** (2026-10-28) — built: the catalog `ops/errors/catalog.yaml`, the shared crate `crates/goat-errors`, `explain` and the interpreted error path in both `goat` (`crates/goat-cli/src/main.rs`, `cmd/explain.rs`) and `goatbuilder` (`crates/goatbuilder/src/main.rs`), and the gate `ops/ci/check-error-catalog.py`, from the initial import a106302df. Nothing changes on a live goatnet |
 | Date | 2026-10-28 |
 | Deciders | operator |
 | Related | [`error-interpretation.md`](../design/error-interpretation.md) (the design) · [ADR 1019](1019-goat-cli-unified-operator-binary.md) (goat-cli, whose `E_*` codes and exit codes this keeps) · [ADR 1198](1198-goatbuilder-config-driven-deploy-release-cli.md) (goatbuilder, whose contract C10 names the machine-readable refusal) · [`goat-cli-error-codes.md`](../design/goat-cli-error-codes.md) |
@@ -17,7 +17,7 @@ Both binaries get an `explain` verb for a code or any text, and both route their
 
 ## Why
 
-The operator's instruction, verbatim: "I want to avoid the situation that they output an error message that the user cannot immediately understand", and the reason a general store was considered: "error messages might include content in them that is not from the tool itself if spitting out the response from the call to something else". Deploy-path errors such as a stale checkout, a profile-name fallthrough or a malformed secret reference were understandable only to someone who had read the scripts.
+No binary may print an error message its user cannot immediately understand. A general store was considered because an error message can carry text that is not the tool's own, when the tool passes on the response of something it called. Deploy-path errors such as a stale checkout, a profile-name fallthrough or a malformed secret reference were understandable only to someone who had read the scripts.
 
 A catalog with patterns answers both halves: the binaries' own refusals carry a code so they are understood wherever the text travels, and the tools' words are matched wherever they sit in the text.
 

@@ -1,0 +1,55 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# assert-island-write-class-g3.yml: gate G3 per write class (goatbuilder 1.0
+# gate row I4; GB-475), checked inside the three surface roles that render a
+# write-class list (id-admin-console, goat-zenoh-portal, onboard-runner).
+# Each imports this file as its first task with `tags: [always]`, so every
+# play that runs the role checks it, with or without the admin-write guard
+# (site-refresh.yml runs the console without it) and whatever --tags selects.
+#
+# The classes are every class in island_write_classes or in a surface's own
+# <surface>_island_write_classes, computed inside each condition: no fact or
+# variable a run's -e could set stands in for them. The record is
+# files/island-write-class-g3.json of the checkout the role runs from
+# (role_path, which -e cannot change), read inside the condition too. A
+# class opens only when the record holds exactly true for it; no record
+# opens none.
+
+- name: "island write classes | every class list a surface reads is classes 1 to 5"
+  ansible.builtin.fail:
+    msg: >-
+      REFUSING: {{ item }} is {{ lookup('vars', item, default=[]) | to_json }} for
+      {{ inventory_hostname }}. It must be a list holding only the write classes
+      1 to 5 (docs/design/island-mode-multi-writer.md §9.2), declared once as
+      island_write_classes in the goatnet's group_vars.
+  loop: [island_write_classes, id_admin_console_island_write_classes, portal_island_write_classes, onboard_runner_island_write_classes]
+  when: >-
+    lookup('vars', item, default=[]) is string
+    or lookup('vars', item, default=[]) is mapping
+    or lookup('vars', item, default=[]) is not iterable
+    or (lookup('vars', item, default=[]) | map('string') | list | difference(['1', '2', '3', '4', '5']) | length > 0)
+
+- name: "island write classes | a class opens only once its gate G3 has passed (GB-475)"
+  ansible.builtin.fail:
+    msg: >-
+      REFUSING (GB-475): the write classes listed for {{ inventory_hostname }} are
+      {{ ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | list) | to_json }},
+      and
+      {%- if (lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json', errors='ignore') | default('', true) | length) == 0 %}
+      there is no gate G3 record at files/island-write-class-g3.json in this checkout,
+      so no class can be shown to have passed.
+      {%- else %}
+      gate G3 has not passed for class
+      {{ [lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | sort | reject('in', ((lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | join(', class ') }}
+      (files/island-write-class-g3.json).
+      {%- endif %}
+      A class opens only when every write path in it has a measured verdict and
+      none of its partition-harness scenarios is pending or failing;
+      ops/ci/island-g3-record.py --explain lists what holds each class back.
+      Remove the class from the list. Nothing was deployed.
+  when: >-
+    ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | length > 0)
+    and (
+      (lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json', errors='ignore') | default('', true) | length) == 0
+      or ([lookup('vars', 'island_write_classes', default=[]), lookup('vars', 'id_admin_console_island_write_classes', default=[]), lookup('vars', 'portal_island_write_classes', default=[]), lookup('vars', 'onboard_runner_island_write_classes', default=[])] | flatten | map('string') | unique | reject('in', ((lookup('ansible.builtin.file', role_path ~ '/../../files/island-write-class-g3.json') | from_json).passed | default({})) | dict2items | selectattr('value', 'sameas', true) | map(attribute='key') | list) | list | length > 0))

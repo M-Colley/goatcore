@@ -10,15 +10,30 @@ galaxy_info:
         - jammy
         - noble
 
-# Universal deploy-rollback ledger (ADR 1060). The `ory` ledger records the
-# consent UI image, the one image this role takes from the pins
-# (fleet-pins.yaml `kratos-selfservice-ui`, `ledger_component: ory`), the one
-# its in-repo deploy-history.yml tracks, and the container rollback.sh flips
-# (`selfservice-ui`). The Kratos and Hydra server images are role defaults
-# bumped by hand and are not recorded here.
+# Universal deploy-rollback ledger (ADR 1060). Each image this role takes from
+# the pins has its own ledger, keyed by the component's `ledger_component` in
+# ops/pins/fleet-pins.yaml, so goatbuilder status compares each pin with its own
+# newest row:
+#   ory         kratos-selfservice-ui: the consent UI (`selfservice-ui`)
+#   ory-kratos  ory-kratos: the Kratos server image (kratos, kratos-migrate)
+#   ory-hydra   ory-hydra: the Hydra server image (hydra, hydra-migrate)
+# All three rows are written before the role's tasks and promoted together by
+# the end-of-play handler, only on a host whose run succeeded. This role has no
+# deploy-history.yml, so none of the three has a container flip: each rolls
+# back by its pin (docs/design/universal-deploy-rollback.md).
 dependencies:
   - role: rollback-ledger
     vars:
       rollback_component: ory
       rollback_artifact_type: image
       rollback_ref: "{{ kratos_selfservice_ui_image }}"
+  - role: rollback-ledger
+    vars:
+      rollback_component: ory-kratos
+      rollback_artifact_type: image
+      rollback_ref: "{{ ory_kratos_image }}"
+  - role: rollback-ledger
+    vars:
+      rollback_component: ory-hydra
+      rollback_artifact_type: image
+      rollback_ref: "{{ ory_hydra_image }}"

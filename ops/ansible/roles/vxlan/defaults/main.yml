@@ -79,3 +79,10 @@ vxlan_remove_orphans: false
 # vxlan only; gretap lands behind a measured trigger per the design's
 # net-positive principle.
 vxlan_transport: vxlan
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+vxlan_packages:
+  - iproute2
+  - iptables
+  - bridge-utils

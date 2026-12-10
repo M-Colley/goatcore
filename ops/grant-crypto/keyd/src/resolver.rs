@@ -42,9 +42,11 @@ impl<R: RecipientKeys> AudienceResolver for ConfiguredAudience<R> {
         let mut members = Vec::with_capacity(ids.len());
         for id in ids {
             let key = self.keys.key(id)?; // fail-closed: a missing key aborts the audience
+            let hybrid = self.keys.hybrid(id)?; // fail-closed too, when a hybrid source is on
             members.push(Member {
                 id: id.clone(),
                 key,
+                hybrid,
             });
         }
         Ok(members)
@@ -77,9 +79,11 @@ impl<R: RecipientKeys> AudienceResolver for GrantRowAudienceResolver<R> {
         let mut members = Vec::with_capacity(audience.members.len());
         for id in &audience.members {
             let key = self.keys.key(id)?; // fail-closed: a missing key aborts the audience
+            let hybrid = self.keys.hybrid(id)?; // fail-closed too, when a hybrid source is on
             members.push(Member {
                 id: id.clone(),
                 key,
+                hybrid,
             });
         }
         Ok(members)

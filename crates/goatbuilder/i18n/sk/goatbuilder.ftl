@@ -67,7 +67,6 @@ tutor-prereq = Skôr než začnete: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Zafarbí glyf ok/FAIL a verdikt v tabuľke (auto|always|never). `auto` farbí iba terminál; NO_COLOR a CLICOLOR_FORCE majú prednosť. JSON a YAML sa nikdy nefarbia
-help-flag-verbose = Zapisuje na stderr, čo beh robí — externé príkazy, ktoré spúšťa, a sieťovú fázu `update` — takže `-o json|yaml` zostane čistý dokument. Alebo nastavte RUST_LOG=goatbuilder=debug
 help-flag-timeout = Počet sekúnd na obmedzenie fázy pripojenia/dosiahnutia pred rýchlym zlyhaním — jedinej fázy, ktorá sa môže zaseknúť na nedostupnom hostiteľovi (`update` a získanie verzie z servera). NEobmedzuje samotný beh playu ani sťahovanie binárky (tá je ohraničená zaseknutím). Číta aj GOATBUILDER_TIMEOUT
 help-cmd-completion = Vypíše skript dopĺňania pre shell na stdout (`goatbuilder completion zsh >> ~/.zshrc`). Pre živé kandidáty, ktoré statický skript nemôže poznať — lokality, komponenty a goatnety, ktoré tento checkout deklaruje — napojte hook na `goatbuilder _complete` (pozrite hlavičku vygenerovaného skriptu)
 help-cmd-docs = Referencia príkazov: `goatbuilder docs` na ňu odkazuje; `--markdown` vypíše celú, zostavenú prechodom živého stromu príkazov, takže sa nikdy nerozíde s `--help`
@@ -150,12 +149,6 @@ tutor-l9-title = Vysvetlenie chyby
 tutor-l9-s2 = Vysvetli chybu podľa jej kódu
 tutor-l9-s3 = Vysvetli ju podľa jej textu
 tutor-l10-title = Tutoriál 1: postav prvú site nového goatnetu
-tutor-l10-text =
-    Táto lekcia postaví celý goatnet v cvičnej kópii. Ukážkový goatnet je `zagros`. Jeho prvá site, `alpha`, má dva core stroje, jeden monitorovací stroj a jeden záchranný stroj.
-
-    Príkaz goatbuildera `standup` nastaví každý stroj v pevne danom poradí a skontroluje každý záznam. Jeho posledný riadok povie, že site je hotová. Na skutočných strojoch ten riadok tiež ukáže, ako dlho to trvalo.
-
-    Celý tutoriál je `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Postav prvú site, alpha
 tutor-l10-s2 = Skontroluj výsledok
 tutor-l11-title = Tutoriál 2: pridaj druhú site

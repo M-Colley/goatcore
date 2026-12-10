@@ -5,6 +5,9 @@ setup() {
   export PATCH_CAPTURE="$BATS_TEST_TMPDIR/patch.json"
   export TMPDIR="$BATS_TEST_TMPDIR"
   export PATH="$BATS_TEST_TMPDIR/bin:$PATH"
+  # APPLY=1 asks the site's hub record first (ops/ansible/roles/ory/files/
+  # ory-site-is-hub.sh); this stand-in docker answers as the hub.
+  cp "$BATS_TEST_DIRNAME/../ops/ansible/tests/hub-record/docker" "$BATS_TEST_TMPDIR/bin/docker"
 
   cat >"$BATS_TEST_TMPDIR/bin/curl" <<'SH'
 #!/usr/bin/env bash

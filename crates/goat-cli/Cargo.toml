@@ -1,6 +1,6 @@
 [package]
 name = "goat-cli"
-version = "0.5.20"
+version = "0.5.21"
 edition = "2021"
 rust-version = "1.88"
 license = "Apache-2.0"
@@ -30,9 +30,15 @@ goat-selfupdate = { path = "../goat-selfupdate" }
 # extra transport tree.
 grant-crypto = { path = "../../ops/grant-crypto/sdk/core" }
 grant-keyd = { path = "../../ops/grant-crypto/keyd", default-features = false }
+# Per-sample provenance (ADR 1251): `goat pub --sign`, `goat sub --provenance`.
+goat-provenance = { path = "../../ops/provenance/goat-provenance" }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 clap_complete = "4"
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "sync", "time", "signal", "io-std", "io-util", "process", "net"] }
+# The offboard's Kratos revoke at a replicated site calls goat_revoke_identity as
+# goat_identity_revoker (GOAT_KRATOS_REVOKER_DSN); plain connection, as the
+# database is the sibling container on the host's Docker network.
+tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = "0.8"
@@ -58,7 +64,7 @@ x509-parser = { version = "0.16", features = ["verify"] }
 # Doctor (ADR 1019 / Phase B Step 3) — full Zenoh mTLS session at
 # step 3 + portal /api/vendors at step 4. The zenoh pin must match
 # fleet-wide version pinning per docs/design/zenoh-version-pinning.md.
-zenoh = { version = "=1.9.0", default-features = false, features = ["transport_tls", "transport_tcp"] }
+zenoh = { version = "=1.10.2", default-features = false, features = ["transport_tls", "transport_tcp"] }
 # Dynamic protobuf decode for `goat sub --decode` (Phase D.B). Same
 # crate pair panoscope uses for its Decoded stream view; reuses the
 # select-by-declared-format pattern that closed the DRS-style
@@ -98,9 +104,12 @@ crossterm = "0.28"
 # id against the English fallback catalog, making "English is the
 # arbiter" a build invariant. Machine surface stays locale-invariant by
 # rule (see the design doc's prose-vs-contract boundary).
-i18n-embed = { version = "0.15", features = ["fluent-system", "desktop-requester"] }
-i18n-embed-fl = "0.9"
-rust-embed = "8"
+# i18n-embed-fl 0.10 sorts fl! named arguments by name before emitting them;
+# 0.9 emitted them in hash-map order, so the binary differed between builds
+# (ADR 1316). rust-embed's deterministic-timestamps embeds no checkout times.
+i18n-embed = { version = "0.16", features = ["fluent-system", "desktop-requester"] }
+i18n-embed-fl = "0.10"
+rust-embed = { version = "8", features = ["deterministic-timestamps"] }
 unic-langid = "0.9"
 once_cell = "1"
 
@@ -117,7 +126,13 @@ rand_core = { version = "0.6", features = ["getrandom"] }
 # age semantics at ops/enrollment/ca/age_ca.go (X25519 `age1...` recipients).
 # Pure-Rust (no C deps) so the Windows-gnu cross-check the CI gate runs
 # stays green. Binary (non-armored) format — `armor` feature left off.
-age = { version = "0.11", default-features = false }
+# 0.13 or later: 0.11 builds its error messages with i18n-embed-fl 0.9, whose
+# expansion follows hash-map order, so goat did not build to the same bytes
+# twice (ADR 1316). 0.12 brings p256 0.13, elliptic-curve 0.13 and crypto-bigint
+# 0.5.5 (RUSTSEC-2026-0387, fixed only in 0.7); 0.13 moves to p256 0.14 and
+# crypto-bigint 0.7. The operator roster is X25519 `age1...` recipients (the
+# Go side, ops/enrollment), and age 0.13 encrypts to X25519 only with `legacy`.
+age = { version = "0.13", default-features = false, features = ["legacy"] }
 
 # Full-screen TUI lenses (top/who/tail) redirect stderr at the fd level for
 # the alternate screen's lifetime so the zenoh stack's `tracing`/`log` output
@@ -130,13 +145,18 @@ age = { version = "0.11", default-features = false }
 libc = "0.2"
 
 [dev-dependencies]
+# tests/age_compat.rs: records written with age 0.11 open with 0.13, and the reverse.
+age-0-11 = { package = "age", version = "=0.11.3", default-features = false }
+# tests/event_protos.rs parses the prost structs of every event decoder
+# and compares them with proto/events (ADR 1315, gate 5).
+syn = { version = "2", features = ["full"] }
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }
 trycmd = "0.15"
 insta = { version = "1", features = ["json", "yaml"] }
 tempfile = "3"
 # Self-claims tests mint real X.509 leaf certs (signed by a test CA) so
 # verify_claim's chain checks run against genuine DER, not hand-rolled TBS.
-rcgen = "0.13"
+rcgen = "0.14"
 # Phase C — tests construct PortalError::Http { status: StatusCode::... }
 # to exercise the map_portal_err code path. reqwest is already a
 # transitive dep via panoscope-core; this dev-only entry exposes it

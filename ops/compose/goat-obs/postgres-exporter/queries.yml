@@ -1,0 +1,35 @@
+# Queries postgres-exporter runs beside its defaults (PG_EXPORTER_EXTEND_QUERY_PATH,
+# docker-compose.yml). Format:
+# https://github.com/prometheus-community/postgres_exporter#custom-queries
+#
+# `master: false` runs a query in every database the exporter discovers
+# (PG_EXPORTER_AUTO_DISCOVER_DATABASES), one series per database (`datname`).
+
+spock_exceptions:
+  # Remote changes Spock's apply could not apply and skipped
+  # (spock.exception_behaviour = discard): the rows of spock.exception_log in
+  # each database Spock replicates. A database without the table returns no
+  # row, so the query never fails there. Where the table is there but the
+  # exporter's login may not read it, `readable` is 0 and `total` is NaN (no count):
+  # SpockExceptionLogUnreadable says so, instead of the scrape failing.
+  # The table is found through pg_class, which every login may read, and read
+  # through query_to_xml only when the login may read it.
+  query: |
+    SELECT current_database() AS datname,
+           CASE WHEN has_schema_privilege(c.relnamespace, 'USAGE') AND has_table_privilege(c.oid, 'SELECT') THEN 1 ELSE 0 END AS readable,
+           CASE WHEN has_schema_privilege(c.relnamespace, 'USAGE') AND has_table_privilege(c.oid, 'SELECT')
+                THEN (xpath('/row/n/text()', query_to_xml('SELECT count(*) AS n FROM spock.exception_log', false, true, '')))[1]::text::bigint
+           END AS total
+      FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+     WHERE n.nspname = 'spock' AND c.relname = 'exception_log' AND c.relkind = 'r'
+  master: false
+  metrics:
+    - datname:
+        usage: "LABEL"
+        description: "The database whose spock.exception_log this counts"
+    - readable:
+        usage: "GAUGE"
+        description: "1 when the exporter's login may read this database's spock.exception_log, 0 when it may not and no count is made"
+    - total:
+        usage: "COUNTER"
+        description: "Rows in spock.exception_log (remote changes skipped on apply)"

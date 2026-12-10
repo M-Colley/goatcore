@@ -1,0 +1,110 @@
+---
+# The primary side of a joining site's core pair, run on the site's router_role
+# A host when join-node builds the site's second core, its streaming standby
+# (router_role B). join-node runs it in three steps, each limited to the A host:
+#
+#   --tags pair-node-name  read-only: the site's Spock node on the A host's netbird
+#                          database is the name the roles derive (spock_node_name),
+#                          so declaring the pair renames no live node (GB-644)
+#   --tags pair-primary    postgres-streaming-replication on the A host: the
+#                          replicator role, pg_hba admitting mesh_ip_b, the WAL caps
+#   --tags pair-verify     read-only, after the standby is built: the A host sees a
+#                          streaming standby in pg_stat_replication
+#
+# The standby side is site-bootstrap's phase 6A on the B host, which join-node
+# runs between pair-primary and pair-verify. Both sides take the replicator password
+# under the founder's name first, as spock-mesh-peering does: the A host's
+# replicator role also serves every Spock peer's subscription.
+#
+# Usage: ansible-playbook joiner-standby-pair.yml -e target=<site group> -l <A host> --tags <step>
+
+- name: "joiner-standby-pair | the site's Spock node keeps its name"
+  hosts: "{{ target }}"
+  gather_facts: false
+  become: true
+  tags: [pair-node-name]
+  vars:
+    _pair_container: "{{ spock_mesh_postgres_container | default('postgres-a') }}"
+    _pair_node: "{{ spock_node_name | default('') | string | trim }}"
+  tasks:
+    - name: "joiner-standby-pair | read the local Spock node of the netbird database"
+      ansible.builtin.shell: |
+        set -o pipefail
+        q() { docker exec -u postgres {{ _pair_container | quote }} psql -X -U postgres -d netbird -tAc "$1"; }
+        if [ "$(q "SELECT count(*) FROM pg_extension WHERE extname = 'spock'")" = 0 ] \
+          || [ "$(q "SELECT count(*) FROM spock.local_node")" = 0 ]; then
+          echo nospock
+        else
+          q "SELECT n.node_name FROM spock.local_node l JOIN spock.node n ON n.node_id = l.node_id"
+        fi
+      args:
+        executable: /bin/bash
+      register: pair_live_node
+      changed_when: false
+
+    - name: "joiner-standby-pair | the live node is the declared spock_node_name (GB-644)"
+      ansible.builtin.assert:
+        that:
+          - _pair_node | length > 0
+          - pair_live_node.stdout | trim in ['nospock', _pair_node]
+        fail_msg: >-
+          GB-644: {{ inventory_hostname }}'s Spock node on its netbird database is
+          {{ pair_live_node.stdout | trim }}, and {{ target }} declares
+          spock_node_name {{ _pair_node if _pair_node | length > 0 else '(unset)' }}.
+          With intra_site_pair: true the roles would name the node
+          {{ _pair_node if _pair_node | length > 0 else 'by intra_site_pair' }}, a
+          rename that orphans every subscription to it. Set spock_node_name:
+          {{ pair_live_node.stdout | trim }} in group_vars/{{ target }}/vars.yml.
+          Nothing was changed.
+        quiet: true
+
+- name: "joiner-standby-pair | the primary side of the streaming pair"
+  hosts: "{{ target }}"
+  gather_facts: false
+  become: true
+  tags: [pair-primary]
+  vars:
+    _founder_up: "{{ (join_founder_site | default(site_id, true)) | upper | replace('-', '_') }}"
+    _site_up: "{{ site_id | upper | replace('-', '_') }}"
+    postgres_replicator_password: "{{ lookup('env', _founder_up ~ '_REPLICATOR_PASS') or lookup('env', _site_up ~ '_REPLICATOR_PASS') }}"
+  pre_tasks:
+    - name: "joiner-standby-pair | this is the site's router_role A host, and the site declares the pair"
+      ansible.builtin.assert:
+        that:
+          - (router_role | default('') | upper) == 'A'
+          - intra_site_pair | default(false) | bool
+          - postgres_replicator_password | length > 0
+        fail_msg: >-
+          joiner-standby-pair.yml runs on the site's router_role A host of a site that
+          declares intra_site_pair: true, with {{ _founder_up }}_REPLICATOR_PASS (or
+          {{ _site_up }}_REPLICATOR_PASS) set. {{ inventory_hostname }} has router_role
+          {{ router_role | default('unset') }} and intra_site_pair
+          {{ intra_site_pair | default(false) }}. Nothing was changed.
+        quiet: true
+  roles:
+    - postgres-streaming-replication
+
+- name: "joiner-standby-pair | the primary sees its standby streaming"
+  hosts: "{{ target }}"
+  gather_facts: false
+  become: true
+  tags: [pair-verify]
+  vars:
+    _pair_container: "{{ postgres_streaming_container | default(postgres_primary_container | default('postgres-a')) }}"
+  tasks:
+    - name: "joiner-standby-pair | read pg_stat_replication on the primary"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, "{{ _pair_container }}", psql, -X, -U, postgres, -tAc, "SELECT application_name || '|' || state FROM pg_stat_replication"]
+      register: pair_replication
+      changed_when: false
+
+    - name: "joiner-standby-pair | a standby streams from the primary"
+      ansible.builtin.assert:
+        that:
+          - pair_replication.stdout_lines | select('search', '\|streaming$') | list | length > 0
+        fail_msg: >-
+          {{ inventory_hostname }} sees no streaming standby in pg_stat_replication
+          ({{ pair_replication.stdout | default('') | trim or 'no row' }}): site-bootstrap's
+          phase 6A on the B host did not leave it streaming. Run it again on the B host;
+          its log names the step that failed.
+        quiet: true

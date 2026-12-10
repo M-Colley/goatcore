@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Decided.** The operator decided (15 Nov) option A: 1.0 ships push only, and pull arrives later as a value of `converger:`. The gate's group D row "A pull converger" records it, with the items it leaves before 1.0 |
+| Status | **Decided** 15 Nov: option A. 1.0 ships push only, and pull arrives later as a value of `converger:`. The gate's group D row "A pull converger" records it, with the items it leaves before 1.0 |
 | Design | [goatbuilder.md](goatbuilder.md) (the converger interface) · [fleet-management.md](fleet-management.md) (P8 and §5, convergence is pulled) · [ADR 1198](../adr/1198-goatbuilder-config-driven-deploy-release-cli.md) · [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md) |
 | Audience | the operator, who decides; anyone who later needs to know why 1.0 was cut the way it was |
 
@@ -41,7 +41,9 @@ with no transport opened (`crates/goatbuilder/src/verbs.rs`, test `c6_least_priv
 hosts calls the push converger directly (`crates/goatbuilder/src/main.rs`, the `Cmd::Deploy` arm,
 `push::deploy`), and so does `release` for its deploy rungs (`crates/goatbuilder/src/release.rs`,
 `push::deploy`). The push converger reads the pins and the inventory, not `goatbuilder.yaml`'s
-`converger:` (`crates/goatbuilder/src/push.rs`); it is not behind the trait. `doctor` does read the
+`converger:` (`crates/goatbuilder/src/push.rs`). (Since built: the push converger is behind the
+trait, `converger::Push`, chosen by `converger::select`; see goatbuilder.md, "The converger
+interface".) `doctor` does read the
 field: for a `pull-agent` environment it skips the reachability check and reports "no transport:
 the agent reaches out" (`crates/goatbuilder/src/doctor.rs`). So a `pull-agent` environment
 passed `doctor` without a reach check and was then deployed by push. **Built since:** `doctor`,
@@ -50,7 +52,10 @@ with GB-307, naming that the pull converger is not built (`crates/goatbuilder/sr
 `refuse_pull_agent`). That is the refusal option A asks for below; it holds under either option
 until a pull converger exists.
 
-**There is no pull converger.** Nothing in this repository is an on-host agent that fetches a
+**There is no pull converger on real hosts.** Its stage 1 is built and tested offline: the
+acceptance rule a machine applies to a fetched intent, the machine's status line, and
+`converger::Pull` over them ([goatbuilder-pull-converger-stages.md](goatbuilder-pull-converger-stages.md)).
+Nothing in this repository is an on-host agent that fetches a
 declaration and applies it, and nothing publishes the signed per-environment index that agent
 would read ([goatbuilder.md](goatbuilder.md), "The model": "for a pull converger it is a small
 **signed index** per environment"). What does exist is the typed, signed intent document the index
@@ -61,9 +66,9 @@ would be made from: `goatbuilder pins` renders `ops/consistency/intent/<goatnet>
 `diff` does and grades them as `verify` does. GB-026, its earlier refusal, is retired. Its read
 path is the same `read_record` a pull converger needs.
 
-**The decisions behind both are proposed, not accepted.** [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md)
+**The decisions behind both are accepted.** [ADR 1109](../adr/1109-fleet-management-dimension-and-pull-convergence.md)
 (convergence is pulled) and [ADR 1198](../adr/1198-goatbuilder-config-driven-deploy-release-cli.md)
-(goatbuilder, with "push/pull-agnostic by construction, adopted per class") are both **Proposed**
+(goatbuilder, with "push/pull-agnostic by construction, adopted per class") are both **Accepted**
 in `docs/adr/INDEX.md`.
 
 ## What the push converger assumes that pull changes
@@ -102,7 +107,10 @@ class to pull by changing `converger:` on that class, with no change to the verb
   later become "it works" without breaking anything a 1.0 file did.
 - `deploy`, `release`, `rollback` and `status` on real hosts must reach machines only through the
   converger interface, so that the later converger is an implementation and not a change to the
-  verbs. Today the push converger is called directly and is not behind the trait.
+  verbs. **Built** for `deploy`, `release`'s deploy rungs, `fastlane`'s deploy, `apply` of a deploy,
+  `status` and `verify` (gate group D; goatbuilder.md, "The converger interface"). `rollback` runs
+  the role's own deploy-history play, not a convergence of a declared ref, and stays outside the
+  trait.
 - The JSON documents of these verbs must already carry the states pull produces, *pending* and
   *unknown* per machine, as fields that 1.0 defines. Within one document version, a field is
   added and never retyped, so a field pull would need cannot first appear after 1.0 with a
@@ -150,9 +158,8 @@ This adds gate rows: a pull converger built, conformance passed, measured on har
 
 The configuration field and its values are already in the schema and do not change. The verbs
 do not change. Gate row C3 (`status` on real hosts) is needed by both. The ADRs behind pull
-(1109) and behind goatbuilder's converger interface (1198) stay proposed until one of them is
-accepted; neither option needs a new ADR to proceed, and either one is recorded by changing the
-D row of the gate.
+(1109) and behind goatbuilder's converger interface (1198) are both accepted; neither option
+needs a new ADR to proceed, and either one is recorded by changing the D row of the gate.
 
 ## The question
 

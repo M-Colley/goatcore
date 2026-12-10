@@ -14,11 +14,11 @@ snitch_bundle_unpack_dir: "{{ goat_host_opt_dir | default('/opt/goat') }}/bootst
 
 # Path on the peer where the per-device offline-enrollment bundle was
 # placed at provisioning. The role reads `snitch_probe_key` (32 bytes,
-# base64-or-hex) from this CBOR file via a tiny pre-installed
-# `bundle-extract` helper (assumed present on bundle-onboarded hosts;
-# alternative: pass via inventory `snitch_probe_key` directly for
-# inventory-managed hosts where the Ansible operator already has the key
-# in 1Password / Vault).
+# base64-or-hex) from this CBOR file with the `bundle-extract` helper,
+# which tasks/bundle-extract.yml builds on the controller and installs
+# (alternative: set `snitch_probe_key_inventory` for inventory-managed
+# hosts where the Ansible operator already has the key in 1Password /
+# Vault; the role then installs no helper).
 snitch_enrollment_bundle_path: "{{ goat_host_etc_dir | default('/etc/goat') }}/enrollment/enrollment.cbor"
 
 # launchd label of the probe on macOS; the plist is

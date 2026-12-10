@@ -1,0 +1,37 @@
+#!/usr/bin/env bash
+# Stand-in for `docker exec ... <container> psql ... -tAXc <sql>` for the join
+# check (tasks/join-check.yml). It answers by the query's shape:
+#   this site's subscriptions and the peers it has none from: FAKE_SUBS_<container>,
+#     "<count>|<node> <node>..." (default "0|");
+#   a peer's subscriptions and whether it has one from this site:
+#     FAKE_SUBS_<container>, "<count>|t" or "<count>|f" (default "0|f");
+#   goat_hub_authorized: true for the nodes FAKE_AUTH_<container> lists
+#     (space-separated); the array form prints those it does not list.
+# Each authorization read goes to $FAKE_LOG as "<container> <nodes>".
+set -u
+args=("$@")
+container="" sql="${args[${#args[@]}-1]}"
+for ((i = 0; i < ${#args[@]}; i++)); do
+  if [[ "${args[$i]}" == psql ]]; then container="${args[$((i - 1))]}"; break; fi
+done
+key="${container//-/_}"
+subs_var="FAKE_SUBS_${key}" auth_var="FAKE_AUTH_${key}"
+auth=" ${!auth_var:-} "
+if [[ "$sql" == *"WHERE NOT goat_hub_authorized(n)"* ]]; then
+  list="${sql#*ARRAY[}"; list="${list%%]*}"; list="${list//\'/}"; list="${list//,/ }"
+  echo "$container $list" >> "$FAKE_LOG"
+  out=()
+  for n in $list; do [[ "$auth" == *" $n "* ]] || out+=("$n"); done
+  echo "${out[*]}"
+elif [[ "$sql" =~ goat_hub_authorized\(\'([a-z0-9_]+)\'\) ]]; then
+  n="${BASH_REMATCH[1]}"
+  echo "$container $n" >> "$FAKE_LOG"
+  if [[ "$auth" == *" $n "* ]]; then echo t; else echo f; fi
+elif [[ "$sql" == *"string_agg(n,"* ]]; then
+  echo "${!subs_var:-0|}"
+elif [[ "$sql" == *"EXISTS (SELECT 1 FROM spock.subscription"* ]]; then
+  echo "${!subs_var:-0|f}"
+else
+  echo "stand-in docker: no answer for: $sql" >&2
+  exit 1
+fi

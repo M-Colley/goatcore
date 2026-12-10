@@ -1,0 +1,16 @@
+code: GB-496
+tool: goatbuilder
+title: the new signing seed is missing or not usable
+what: '`goatbuilder federate rotate <partner> signing --new-seed <file>` takes the operator''s new Ed25519 seed, made by hand like the first (ADR 1289 decision 5). It was not given, the file cannot be read or is not a seed (64 hex characters or 32 bytes base64), it is the current seed, a rotation under way already has another new seed in place, or no current seed is set for the peering. The refusal names which. Nothing changed.'
+causes:
+- --new-seed was left out
+- the file holds something other than an Ed25519 seed
+- the file named is the seed in use
+- a rotation was started with another new seed
+fixes:
+- make a new seed by hand and give it with --new-seed <file>
+- to carry on a rotation under way, run goatbuilder federate rotate <partner> signing alone
+read: docs/design/federation-key-rotation.md
+exit: 1
+matches:
+- '^`rotate( [^ ]+)? signing`: .*nothing changed$'

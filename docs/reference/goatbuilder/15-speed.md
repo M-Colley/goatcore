@@ -35,16 +35,28 @@ timed standup on hardware is the measurement.
 | 1 | defects found during the run, one stop each | `doctor --site` and phase 1's gate scan every play the run reaches for required inputs and secrets, in one pass | built; measured at 91–132 requirements per site in 6–13 s |
 | 2 | a new SSH connection per Ansible task | connection multiplexing for direct hosts | built; measured 6.4 s to 1.5 s per call |
 | 3 | human pauses | the bot-token pause removed; phase 8 enrolment scripted | both built; phase 8 not yet run on hardware |
-| 4 | fourteen phase-12 steps one after another | `--parallel` runs them in six dependency waves | built; modelled at about 8 min |
+| 4 | fourteen phase-12 steps one after another | `--mode max-speed` runs them in six dependency waves | built; modelled at about 8 min |
 | 5 | host baseline and disk encryption, 10–20 min per host | an installer seed per node class (`node-seed.py`) | built, WIP until a seeded host is timed; modelled at 3–5 min per host |
 | 6 | image pulls per role | a pre-pull of every pinned digest, and a package cache and Docker Hub mirror on the observability host | built; not yet measured |
 
 Phase 11 stays a person: the first NetBird token needs the first
 administrator's browser login.
 
+## Sequential and maximum speed
+
+`goatbuilder standup --mode max-speed`, the default, runs the observability host and
+the image pull beside the phases and phase 12 in waves; `--mode sequential` runs one
+step at a time. A run draws its graph before its first step, so the two modes look
+different before anything runs. `--parallel` is kept for one release as
+`--mode max-speed`.
+
 ## Measuring a run
 
-Both avenues print the time each phase took. On a fixture, `standup --mock`
+Both avenues print the time each phase took: at the default output level each
+phase starts with its usual time on this machine, the median of its last five
+passes in the run records, shows a running line against it while it runs, and
+ends with `ok in <time>`, and `-q` still keeps the times in the run's log
+(`output.log`; [chapter 10](10-sites.md#what-a-run-shows)). On a fixture, `standup --mock`
 reports declared-to-verified time for the whole rehearsal.
 
 ```bash
@@ -53,6 +65,22 @@ goatbuilder standup --mock ops/goatbuilder/fixtures/standup dev --site alpha --a
 
 Measured on the fixture: five components on four machines in 9 ms, and a second
 run writes no record.
+
+A real run also records the machine it runs from, and where each step's
+start-up goes:
+
+- The first row of `<state dir>/standup-<site>-timings.tsv` is the controller:
+  its cores, its load averages and its free memory, with the cause
+  `controller`. The run prints it, and warns when the one-minute load is above
+  75% of the cores or less than 1024 MB of memory is free: a run on a busy
+  machine is slower for reasons that are not the goatnet's.
+- `<state dir>/standup-<site>-startup/` holds one file per step: the time the
+  step passed each layer between its start and its first task, names and
+  times only. To see where start-up goes over a run:
+
+```bash
+python3 ops/goatbuilder/speed/startup-split.py ~/.goat/state/standup-zagros-startup
+```
 
 ## The required-input scan
 

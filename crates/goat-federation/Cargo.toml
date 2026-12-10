@@ -11,6 +11,9 @@ description = "Federation package v1 (docs/design/federation-package-spec.md): p
 # The verbs (src/verbs/): their clap arguments are shared by every front end, so
 # each front end takes the same flags exactly.
 anyhow = "1"
+# The library's own refusals carry their catalog code (X-FED-nnn,
+# ops/errors/catalog.yaml), which every front end prints.
+goat-errors = { path = "../goat-errors" }
 clap = { version = "4", features = ["derive", "env", "wrap_help"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -28,5 +31,5 @@ x509-parser = { version = "0.16", features = ["verify"] }
 [dev-dependencies]
 # The trust-anchor tests mint real X.509 chains so the signature checks run
 # against genuine DER.
-rcgen = "0.13"
+rcgen = "0.14"
 tempfile = "3"

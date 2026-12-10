@@ -9,12 +9,18 @@
 # is baked into ops/postgres/spock/conf/pg_hba.conf so a rebuilt image carries
 # it; the runtime append covers the image every host runs today.
 #
+# The superuser password reaches psql through a 0600 env file that the block's
+# always section removes, and the login role's password through psql's stdin,
+# so neither is on a command line on the host.
+#
 # Inputs: postgres_superuser_password (-e, as every other playbook that touches
 # postgres-a takes it), id_admin_console_db_password (role default, env).
 #
-# Not replicated: neither database may appear in spock_mesh_databases, and
-# neither may carry the spock extension. Both are asserted below, so a later
-# group_vars edit that names one of them fails here rather than wiring a repset.
+# Not replicated: neither of the stores' own databases may appear in
+# spock_mesh_databases, and neither may carry the spock extension. Both are
+# asserted below, so a later group_vars edit that names one of them fails here
+# rather than wiring a repset. The shared database (goat_admin) may carry it
+# when spock_mesh_databases names it (admin_stores_replicated).
 
 - name: id-admin-console-store | postgres — inputs present
   ansible.builtin.assert:
@@ -47,124 +53,171 @@
     argv: ["docker", "exec", "{{ id_admin_console_db_container }}", "pg_isready", "-U", "postgres"]
   changed_when: false
 
-- name: id-admin-console-store | postgres — create the login role if missing
-  ansible.builtin.command:
-    argv:
-      - docker
-      - exec
-      - -e
-      - "PGPASSWORD={{ postgres_superuser_password }}"
-      - "{{ id_admin_console_db_container }}"
-      - psql
-      - -U
-      - postgres
-      - -d
-      - postgres
-      - -v
-      - ON_ERROR_STOP=1
-      - -tAc
-      - >-
-        DO $$ BEGIN
-        IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{{ id_admin_console_db_user }}') THEN
-        CREATE ROLE {{ id_admin_console_db_user }} LOGIN; RAISE NOTICE 'created';
-        END IF; END $$;
-  register: idac_pg_role
-  changed_when: "'created' in idac_pg_role.stderr"
-  no_log: true
+- name: id-admin-console-store | postgres — roles and databases, the superuser password from a 0600 env file
+  block:
+    - name: id-admin-console-store | postgres — create the postgres env file (0600)
+      ansible.builtin.tempfile:
+        state: file
+        suffix: .pgenv
+      register: idac_pg_env
 
-# Re-asserted every run, as admit-audit does, so a rotation is a re-run with the
-# new value. The value is the same on an ordinary run, so it reports unchanged.
-- name: id-admin-console-store | postgres — set the login role's password
-  ansible.builtin.command:
-    argv:
-      - docker
-      - exec
-      - -e
-      - "PGPASSWORD={{ postgres_superuser_password }}"
-      - "{{ id_admin_console_db_container }}"
-      - psql
-      - -U
-      - postgres
-      - -d
-      - postgres
-      - -v
-      - ON_ERROR_STOP=1
-      - -tAc
-      - "ALTER ROLE {{ id_admin_console_db_user }} WITH LOGIN PASSWORD '{{ id_admin_console_db_password | replace(\"'\", \"''\") }}'"
-  changed_when: false
-  no_log: true
+    - name: id-admin-console-store | postgres — write the superuser password to the postgres env file
+      ansible.builtin.copy:
+        dest: "{{ idac_pg_env.path }}"
+        content: "PGPASSWORD={{ postgres_superuser_password }}\n"
+        mode: "0600"
+      no_log: true
 
-- name: id-admin-console-store | postgres — read the current owner of each database
-  ansible.builtin.command:
-    argv:
-      - docker
-      - exec
-      - -e
-      - "PGPASSWORD={{ postgres_superuser_password }}"
-      - "{{ id_admin_console_db_container }}"
-      - psql
-      - -U
-      - postgres
-      - -d
-      - postgres
-      - -tAc
-      - "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item }}'"
-  loop:
-    - "{{ id_admin_console_onboard_db_name }}"
-    - "{{ id_admin_console_org_db_name }}"
-  register: idac_pg_owner
-  changed_when: false
+    - name: id-admin-console-store | postgres — the server takes the session options its queries start with
+      ansible.builtin.include_tasks: "../../../tasks/postgres-session-options-floor.yml"
+      vars:
+        pgso_server: "{{ id_admin_console_db_container }}"
+        pgso_psql: [docker, exec, --env-file, "{{ idac_pg_env.path }}", "{{ id_admin_console_db_container }}", psql, -X, -U, postgres, -d, postgres]
 
-# A new host's init script (01-databases.sql) creates both databases owned by
-# postgres, before this role exists; ownership moves here. The console runs
-# CREATE TABLE at schema version 1, so it must own them.
-- name: id-admin-console-store | postgres — create each database, or hand it to the console role
-  ansible.builtin.command:
-    argv:
-      - docker
-      - exec
-      - -e
-      - "PGPASSWORD={{ postgres_superuser_password }}"
-      - "{{ id_admin_console_db_container }}"
-      - psql
-      - -U
-      - postgres
-      - -d
-      - postgres
-      - -v
-      - ON_ERROR_STOP=1
-      - -c
-      - >-
-        {{ ('CREATE DATABASE ' ~ item.item ~ ' OWNER ' ~ id_admin_console_db_user)
-           if (item.stdout | trim | length == 0)
-           else ('ALTER DATABASE ' ~ item.item ~ ' OWNER TO ' ~ id_admin_console_db_user) }}
-  loop: "{{ idac_pg_owner.results }}"
-  loop_control:
-    label: "{{ item.item }} (owner now: {{ item.stdout | trim or 'absent' }})"
-  when: item.stdout | trim != id_admin_console_db_user
-  changed_when: true
+    - name: id-admin-console-store | postgres — create the login role if missing
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - --env-file
+          - "{{ idac_pg_env.path }}"
+          - "{{ id_admin_console_db_container }}"
+          - psql
+          - -U
+          - postgres
+          - -d
+          - postgres
+          - -v
+          - ON_ERROR_STOP=1
+          - -tAc
+          - >-
+            DO $$ BEGIN
+            IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{{ id_admin_console_db_user }}') THEN
+            CREATE ROLE {{ id_admin_console_db_user }} LOGIN; RAISE NOTICE 'created';
+            END IF; END $$;
+      register: idac_pg_role
+      changed_when: "'created' in idac_pg_role.stderr"
+      no_log: true
 
-- name: id-admin-console-store | postgres — neither database carries the spock extension
-  ansible.builtin.command:
-    argv:
-      - docker
-      - exec
-      - -e
-      - "PGPASSWORD={{ postgres_superuser_password }}"
-      - "{{ id_admin_console_db_container }}"
-      - psql
-      - -U
-      - postgres
-      - -d
-      - "{{ item }}"
-      - -tAc
-      - "SELECT count(*) FROM pg_extension WHERE extname = 'spock'"
-  loop:
-    - "{{ id_admin_console_onboard_db_name }}"
-    - "{{ id_admin_console_org_db_name }}"
-  register: idac_pg_spock
-  changed_when: false
-  failed_when: idac_pg_spock.rc != 0 or (idac_pg_spock.stdout | trim) != '0'
+    # Re-asserted every run, as admit-audit does, so a rotation is a re-run with the
+    # new value. The value is the same on an ordinary run, so it reports unchanged.
+    - name: id-admin-console-store | postgres — set the login role's password
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -i
+          - --env-file
+          - "{{ idac_pg_env.path }}"
+          - "{{ id_admin_console_db_container }}"
+          - psql
+          - -U
+          - postgres
+          - -d
+          - postgres
+          - -v
+          - ON_ERROR_STOP=1
+          - -tAf
+          - "-"
+        # On stdin, so the role's password is not on the host's command line.
+        stdin: "ALTER ROLE {{ id_admin_console_db_user }} WITH LOGIN PASSWORD '{{ id_admin_console_db_password | replace(\"'\", \"''\") }}';"
+      changed_when: false
+      no_log: true
+
+    - name: id-admin-console-store | postgres — read the current owner of each database
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - --env-file
+          - "{{ idac_pg_env.path }}"
+          - "{{ id_admin_console_db_container }}"
+          - psql
+          - -U
+          - postgres
+          - -d
+          - postgres
+          - -tAc
+          - "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item }}'"
+      loop:
+        - "{{ id_admin_console_onboard_db_name }}"
+        - "{{ id_admin_console_org_db_name }}"
+      register: idac_pg_owner
+      changed_when: false
+      when: not (admin_stores_shared_database | default(false) | bool)
+
+    # A new host's init script (01-databases.sql) creates both databases owned by
+    # postgres, before this role exists; ownership moves here. The console runs
+    # CREATE TABLE at schema version 1, so it must own them.
+    - name: id-admin-console-store | postgres — create each database, or hand it to the console role
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - --env-file
+          - "{{ idac_pg_env.path }}"
+          - "{{ id_admin_console_db_container }}"
+          - psql
+          - -U
+          - postgres
+          - -d
+          - postgres
+          - -v
+          - ON_ERROR_STOP=1
+          - -c
+          - >-
+            {{ ('CREATE DATABASE ' ~ item.item ~ ' OWNER ' ~ id_admin_console_db_user)
+               if (item.stdout | trim | length == 0)
+               else ('ALTER DATABASE ' ~ item.item ~ ' OWNER TO ' ~ id_admin_console_db_user) }}
+      loop: "{{ [] if (admin_stores_shared_database | default(false) | bool) else idac_pg_owner.results }}"
+      loop_control:
+        label: "{{ item.item }} (owner now: {{ item.stdout | trim or 'absent' }})"
+      when: item.stdout | trim != id_admin_console_db_user
+      changed_when: true
+
+    # The console login owns both databases, so the query starts with
+    # search_path pg_catalog, pg_temp: names resolve only from pg_catalog,
+    # whatever path the database sets.
+    - name: id-admin-console-store | postgres — neither database carries the spock extension
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -e
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+          - --env-file
+          - "{{ idac_pg_env.path }}"
+          - "{{ id_admin_console_db_container }}"
+          - psql
+          - -X
+          - -U
+          - postgres
+          - -d
+          - "{{ item }}"
+          - -tAc
+          - "SELECT count(*) FROM pg_extension WHERE extname = 'spock'"
+      loop: "{{ [id_admin_console_onboard_db_database | default(id_admin_console_onboard_db_name), id_admin_console_org_db_database | default(id_admin_console_org_db_name)] | unique }}"
+      register: idac_pg_spock
+      changed_when: false
+      failed_when: idac_pg_spock.rc != 0
+
+    - name: id-admin-console-store | postgres — refuse the spock extension where nothing replicates the database (GB-538)
+      ansible.builtin.assert:
+        that: (item.stdout | trim) == '0' or (admin_stores_replicated | bool)
+        fail_msg: >-
+          GB-538: {{ item.item }} carries the spock extension and spock_mesh_databases does not
+          name it; the console's stores replicate only in the shared database
+          ({{ admin_stores_database }}, admin_stores_shared_database true) that it names.
+        quiet: true
+      loop: "{{ idac_pg_spock.results }}"
+      loop_control:
+        label: "{{ item.item }}"
+  always:
+    - name: id-admin-console-store | postgres — remove the postgres env file
+      ansible.builtin.file:
+        path: "{{ idac_pg_env.path }}"
+        state: absent
+      when: idac_pg_env.path is defined
 
 # The rule names both databases and the one role, like the netbird lines in the
 # baked file. The address is open because postgres-a is reached over the docker
@@ -175,7 +228,7 @@
     cmd: |
       set -eu
       HBA=$(docker exec {{ id_admin_console_db_container }} psql -U postgres -tAc 'SHOW hba_file')
-      DBS='{{ id_admin_console_onboard_db_name }},{{ id_admin_console_org_db_name }}'
+      DBS='{{ [id_admin_console_onboard_db_database | default(id_admin_console_onboard_db_name), id_admin_console_org_db_database | default(id_admin_console_org_db_name)] | unique | join(',') }}'
       ROLE='{{ id_admin_console_db_user }}'
       RULE="host $DBS $ROLE 0.0.0.0/0 scram-sha-256"
       if ! docker exec {{ id_admin_console_db_container }} grep -qE "^host[[:space:]]+$DBS[[:space:]]+$ROLE[[:space:]]" "$HBA"; then

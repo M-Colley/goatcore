@@ -29,7 +29,7 @@
   gather_facts: true
   vars:
     # --- render context, IDENTICAL to zenoh-deploy.yml (keep in lockstep) ---
-    goat_zenoh_listen_host: "{{ zenoh_listen_host_override | default(ansible_facts['wt0']['ipv4']['address'] | default(ansible_facts['default_ipv4']['address'] | default('0.0.0.0'))) }}"
+    goat_zenoh_listen_host: "{{ zenoh_listen_host_override | default(ansible_facts['wt0']['ipv4']['address'] | default('')) }}"
     # F-364: host-local, never a deploy-time-resolved address baked into the
     # compose file. Rationale in zenoh-deploy.yml.
     goat_zenoh_rest_host: "127.0.0.1"

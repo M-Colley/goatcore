@@ -57,7 +57,7 @@ class Acl(unittest.TestCase):
         # acceptance row goat-acl-declaration-holds reads that verb. The render
         # writes the assertions with the rules so the row proves something.
         rows = yaml.safe_load(render.acl_tests_block(FACTS))["fixture"]
-        self.assertEqual(len(rows), 6)
+        self.assertEqual(len(rows), 11)
         self.assertTrue(any(r.get("deny") for r in rows),
                         "at least one isolation assertion, or the posture is only existence checks")
 
@@ -116,7 +116,7 @@ class AclInATree(unittest.TestCase):
     def test_the_generated_matrix_carries_the_assertions_and_remove_restores_the_tree(self):
         render.render_acl(FACTS, render.Report(), check=False)
         doc = self.matrix()
-        self.assertEqual(len(doc["netbird_acl_tests"]["fixture"]), 6)
+        self.assertEqual(len(doc["netbird_acl_tests"]["fixture"]), 11)
         self.assertIn("fixture", doc["netbird_acl_matrix"], "the rules stay under the matrix")
         # A second render changes nothing.
         before = {rel: (self.root / rel).read_text() for rel in self.FILES}
@@ -126,6 +126,32 @@ class AclInATree(unittest.TestCase):
         for rel in self.FILES:
             self.assertEqual((self.root / rel).read_text(), self.original[rel], rel)
 
+    def test_the_rescue_tiers_are_usable_by_join_node_from_the_generated_matrix(self):
+        # join-node enrols a break-glass machine only where the taxonomy has
+        # BREAKGLASS and a one-way accept rule, any port, lets PLATFORM-ADMIN
+        # reach it (ADR 1114 §2, GB-431); and a network-jump machine only where
+        # the taxonomy has NETWORK-JUMP and no rule lets a peer reach it
+        # (ADR 1131 §2, ADR 1280). It reads the generated matrix, so this does.
+        render.render_acl(FACTS, render.Report(), check=False)
+        tax = yaml.safe_load((self.root / "ops/ansible/netbird_acl_taxonomy.yml").read_text())
+        groups = {g["suffix"] for g in tax["netbird_acl_taxonomy"]["fixture"]["groups"]}
+        self.assertLessEqual({"BREAKGLASS", "NETWORK-JUMP"}, groups)
+        rules = self.matrix()["netbird_acl_matrix"]["fixture"]["rules"]
+        self.assertTrue(any(r["action"] == "accept" and r["protocol"] == "all" and "ports" not in r
+                            and r.get("bidirectional") is False and "PLATFORM-ADMIN" in r["sources"]
+                            and "BREAKGLASS" in r["destinations"] for r in rules))
+        for r in rules:
+            self.assertNotIn("NETWORK-JUMP", r["destinations"], r["name"])
+            if "NETWORK-JUMP" in r["sources"]:
+                self.assertIs(r.get("bidirectional"), False, r["name"])
+            # A break-glass machine reaches nothing but the box (ADR 1114 §2:
+            # no lateral reach), on SSH and mesh DNS only, and is never P2P.
+            if "BREAKGLASS" in r["sources"]:
+                self.assertEqual((r["destinations"], r.get("bidirectional")), (["INFRA"], False), r["name"])
+                self.assertIn((r["protocol"], r["ports"]), [("tcp", ["22"]), ("udp", ["5353"])], r["name"])
+            self.assertFalse("BREAKGLASS" in r["destinations"] and set(r["sources"]) - {"PLATFORM-ADMIN", "INFRA"},
+                             f"{r['name']}: only the administrator and the box reach a break-glass machine")
+
     def test_a_second_goatlite_puts_its_rules_under_the_matrix_and_its_assertions_under_the_tests(self):
         other = dict(FACTS, name="second", name_us="second", upper="SECOND")
         render.render_acl(FACTS, render.Report(), check=False)
@@ -133,11 +159,11 @@ class AclInATree(unittest.TestCase):
         doc = self.matrix()
         for name in ("fixture", "second"):
             self.assertIn(name, doc["netbird_acl_matrix"])
-            self.assertEqual(len(doc["netbird_acl_tests"][name]), 6)
+            self.assertEqual(len(doc["netbird_acl_tests"][name]), 11)
         render.remove_acl(FACTS, render.Report(), check=False)
         doc = self.matrix()
         self.assertNotIn("fixture", doc["netbird_acl_tests"])
-        self.assertEqual(len(doc["netbird_acl_tests"]["second"]), 6, "the other goatnet's assertions stay")
+        self.assertEqual(len(doc["netbird_acl_tests"]["second"]), 11, "the other goatnet's assertions stay")
         render.remove_acl(other, render.Report(), check=False)
         for rel in self.FILES:
             self.assertEqual((self.root / rel).read_text(), self.original[rel], rel)
@@ -148,7 +174,7 @@ class AclInATree(unittest.TestCase):
         r = subprocess.run([os.environ["GOAT_BIN"], "acl", "test", "fixture", "--verbose"],
                            cwd=self.root, capture_output=True, text=True)
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
-        # The evaluator adds its own flat-mesh check to the six rendered rows.
+        # The evaluator adds its own flat-mesh check to the eleven rendered rows.
         self.assertRegex(r.stdout, r"fixture: all \d+ assertions hold")
         for row in yaml.safe_load(render.acl_tests_block(FACTS))["fixture"]:
             self.assertIn(f"] {row['name']}", r.stdout)

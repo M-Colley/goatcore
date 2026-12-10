@@ -16,8 +16,6 @@ edition = "2021"
 
 [dependencies]
 rustls = { version = "0.23", default-features = false, features = ["std", "aws-lc-rs", "prefer-post-quantum", "ring", "logging", "tls12"] }
-rustls-pemfile = "2"
-rustls-pki-types = "1"
 
 # QUIC handshake path (quic-handshake-bench binary). quinn rides the SAME
 # rustls 0.23 provider as the TCP path, so X25519MLKEM768-vs-X25519 is the

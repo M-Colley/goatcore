@@ -19,7 +19,11 @@
 set -uo pipefail
 ATTEMPTS="${GALAXY_ATTEMPTS:-3}"
 PER_ATTEMPT="${GALAXY_ATTEMPT_SECONDS:-90}"
-NET='Temporary failure in name resolution|Name or service not known|Connection refused|Connection reset|timed out|Timeout|Unable to connect|Network is unreachable|No route to host|HTTP Error 5[0-9][0-9]|Unknown error when attempting to call Galaxy|Galaxy server.*did not respond'
+# A Galaxy that answers with a page that is not its API (an outage page, a
+# half-served listing) makes ansible-galaxy fail inside its own reader:
+# KeyError: 'results' in _call_galaxy, or a response it cannot parse. That is
+# Galaxy, not the requirements file, so it counts as the network too.
+NET='Temporary failure in name resolution|Name or service not known|Connection refused|Connection reset|timed out|Timeout|Unable to connect|Network is unreachable|No route to host|HTTP Error 5[0-9][0-9]|Unknown error when attempting to call Galaxy|Galaxy server.*did not respond|KeyError: .results.|Failed to parse Galaxy response'
 LOG="$(mktemp "${TMPDIR:-/tmp}/ansible-galaxy-install.XXXXXX")"
 rc=0
 UNVERIFIED=0

@@ -90,7 +90,8 @@ pub async fn run(_ctx: &super::Ctx, args: ExplainArgs) -> anyhow::Result<()> {
 /// the text matches (a tool's words carried in the hint) is added.
 pub fn passthrough_hits(text: &str, own_code: Option<&str>) -> String {
     let mut i = goat_errors::interpret(text);
-    i.hits.retain(|h| Some(h.code.as_str()) != own_code && h.layer != goat_errors::Layer::Lexical);
+    i.hits
+        .retain(|h| Some(h.code.as_str()) != own_code && h.layer != goat_errors::Layer::Lexical);
     if i.hits.is_empty() {
         return String::new();
     }
@@ -104,9 +105,18 @@ mod tests {
 
     #[test]
     fn codes_resolve_in_kebab_and_bare_forms() {
-        assert_eq!(goat_errors::explain("profile-missing").unwrap().code, "E_PROFILE_MISSING");
-        assert_eq!(goat_errors::explain("e_profile_missing").unwrap().code, "E_PROFILE_MISSING");
-        assert_eq!(goat_errors::explain("E_PROFILE_MISSING").unwrap().exit, Some(3));
+        assert_eq!(
+            goat_errors::explain("profile-missing").unwrap().code,
+            "E_PROFILE_MISSING"
+        );
+        assert_eq!(
+            goat_errors::explain("e_profile_missing").unwrap().code,
+            "E_PROFILE_MISSING"
+        );
+        assert_eq!(
+            goat_errors::explain("E_PROFILE_MISSING").unwrap().exit,
+            Some(3)
+        );
         assert!(goat_errors::explain("E_DOES_NOT_EXIST").is_none());
     }
 
@@ -114,28 +124,55 @@ mod tests {
     fn every_goat_error_variant_code_is_in_the_catalog() {
         let codes = goat_errors::catalog().codes();
         for c in [
-            "E_PROFILE_MISSING", "E_PROFILE_DENIED", "E_OFF_MESH", "E_CLOCK_SKEW", "E_ROUTER_UNREACHABLE",
-            "E_CERT_EXPIRED", "E_DOCTOR_INCONCLUSIVE", "E_PORTAL_UNREACHABLE", "E_PORTAL_BAD_RESPONSE",
-            "E_TOKEN_INVALID", "E_PORTAL_FORBIDDEN", "E_NOT_ADMIN", "E_TOPIC_CONFLICT", "E_BUNDLE_INVALID",
-            "E_PORTAL_NOT_FOUND", "E_PORTAL_RATE_LIMITED", "E_PORTAL_SERVER_ERROR", "E_PORTAL_REFUSED",
+            "E_PROFILE_MISSING",
+            "E_PROFILE_DENIED",
+            "E_OFF_MESH",
+            "E_CLOCK_SKEW",
+            "E_ROUTER_UNREACHABLE",
+            "E_CERT_EXPIRED",
+            "E_DOCTOR_INCONCLUSIVE",
+            "E_PORTAL_UNREACHABLE",
+            "E_PORTAL_BAD_RESPONSE",
+            "E_TOKEN_INVALID",
+            "E_PORTAL_FORBIDDEN",
+            "E_NOT_ADMIN",
+            "E_TOPIC_CONFLICT",
+            "E_BUNDLE_INVALID",
+            "E_PORTAL_NOT_FOUND",
+            "E_PORTAL_RATE_LIMITED",
+            "E_PORTAL_SERVER_ERROR",
+            "E_PORTAL_REFUSED",
             "E_ACL_DECLARATION_MISSING",
         ] {
-            assert!(codes.contains(&c), "{c} missing from ops/errors/catalog.yaml");
+            assert!(
+                codes.contains(&c),
+                "{c} missing from ops/errors/catalog.yaml"
+            );
         }
     }
 
     #[test]
     fn the_portal_answer_codes_explain_with_the_binary_exit_codes() {
         // The catalog's `exit:` and the binary's `exit_code()` are one fact (#2087).
-        for (status, code) in [(404, "E_PORTAL_NOT_FOUND"), (429, "E_PORTAL_RATE_LIMITED"), (503, "E_PORTAL_SERVER_ERROR"), (422, "E_PORTAL_REFUSED")] {
+        for (status, code) in [
+            (404, "E_PORTAL_NOT_FOUND"),
+            (429, "E_PORTAL_RATE_LIMITED"),
+            (503, "E_PORTAL_SERVER_ERROR"),
+            (422, "E_PORTAL_REFUSED"),
+        ] {
             let err = crate::errors::portal_answer(status, "/api/catalog", None, "");
-            let entry = goat_errors::explain(code).unwrap_or_else(|| panic!("{code} not in the catalog"));
+            let entry =
+                goat_errors::explain(code).unwrap_or_else(|| panic!("{code} not in the catalog"));
             assert_eq!(err.code(), code);
             assert_eq!(entry.exit, Some(err.exit_code()), "{code}");
         }
         // Text carried inside another error is recognized too.
         let i = goat_errors::interpret("error: the portal answered HTTP 429 for `/api/catalog`: too many requests, retry later");
-        assert!(i.hits.iter().any(|h| h.code == "E_PORTAL_RATE_LIMITED"), "{:?}", i.hits.iter().map(|h| &h.code).collect::<Vec<_>>());
+        assert!(
+            i.hits.iter().any(|h| h.code == "E_PORTAL_RATE_LIMITED"),
+            "{:?}",
+            i.hits.iter().map(|h| &h.code).collect::<Vec<_>>()
+        );
     }
 
     #[test]

@@ -94,15 +94,66 @@ fn ask_with(repo: &Path, args: &[&str], probe: bool) -> Option<(i32, String)> {
         }
     });
     let out = cmd.output().ok()?;
-    Some((out.status.code().unwrap_or(2), String::from_utf8_lossy(&out.stdout).to_string()))
+    Some((
+        out.status.code().unwrap_or(2),
+        String::from_utf8_lossy(&out.stdout).to_string(),
+    ))
 }
 
-/// Every variable name with a value or a reference under the declared posture.
-/// Falls back to the plain environment when the posture module cannot run.
-pub fn available(repo: &Path) -> HashSet<String> {
-    match ask(repo, &["available"]) {
-        Some((0, text)) => text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
-        _ => std::env::vars().filter(|(_, v)| !v.is_empty()).map(|(k, _)| k).collect(),
+/// Which of `names` have a value or a reference under the declared posture. An
+/// alternative `A|B` is answered for each of its names. Falls back to the plain
+/// environment when the posture module cannot run.
+///
+/// Only the caller's names are asked for: a run keeps each probe's output in its
+/// record (logs/NNN-probe.log), and a probe that listed every variable put the
+/// name of each one on the machine there. No names asks nothing.
+pub fn available(repo: &Path, names: &[String]) -> HashSet<String> {
+    if names.is_empty() {
+        return HashSet::new();
+    }
+    let mut args = vec!["available"];
+    args.extend(names.iter().map(String::as_str));
+    match ask(repo, &args) {
+        Some((0, text)) => text
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect(),
+        _ => available_in(names, std::env::vars()),
+    }
+}
+
+/// The presence probe [`available`] starts for `names`: what a dry run prints.
+pub fn available_cmd(repo: &Path, names: &[String]) -> Cmd {
+    let mut args = vec!["available"];
+    args.extend(names.iter().map(String::as_str));
+    posture_cmd(repo, &args)
+}
+
+/// Of `names` (alternatives `A|B` split), those `vars` holds with a value.
+fn available_in(names: &[String], vars: impl Iterator<Item = (String, String)>) -> HashSet<String> {
+    let asked: HashSet<&str> = names
+        .iter()
+        .flat_map(|n| n.split('|'))
+        .filter(|n| !n.is_empty())
+        .collect();
+    vars.filter(|(k, v)| !v.is_empty() && asked.contains(k.as_str()))
+        .map(|(k, _)| k)
+        .collect()
+}
+
+/// The probe [`store`] starts: what a dry run prints.
+pub fn store_cmd(repo: &Path) -> Cmd {
+    posture_cmd(repo, &["store"])
+}
+
+/// The store the posture declares, or `None` when it could not answer: the
+/// mint decision of phase 11 fails closed (ADR 1274), where [`store`] names a
+/// default for display.
+pub fn store_declared(repo: &Path) -> Option<String> {
+    match ask(repo, &["store"]) {
+        Some((0, text)) if !text.trim().is_empty() => Some(text.trim().to_string()),
+        _ => None,
     }
 }
 
@@ -128,7 +179,11 @@ pub fn hint_lines(repo: &Path, names: &[String]) -> Vec<String> {
     let mut args = vec!["hint"];
     args.extend(names.iter().map(|s| s.as_str()));
     match ask(repo, &args) {
-        Some((0, text)) => text.lines().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect(),
+        Some((0, text)) => text
+            .lines()
+            .map(|l| l.trim().to_string())
+            .filter(|l| !l.is_empty())
+            .collect(),
         _ => Vec::new(),
     }
 }
@@ -148,7 +203,12 @@ pub fn hint(repo: &Path, names: &[String]) -> String {
 /// credential store, so nothing prompts the operator (doctor's default).
 pub fn doctor_rows(repo: &Path, probe: bool) -> Vec<Check> {
     let Some((_, text)) = ask_with(repo, &["doctor"], probe) else {
-        return vec![Check { name: "secrets:posture".into(), ok: false, detail: "ops/secrets/posture.py did not run".into(), fix: Some("install python3".into()) }];
+        return vec![Check {
+            name: "secrets:posture".into(),
+            ok: false,
+            detail: "ops/secrets/posture.py did not run".into(),
+            fix: Some("install python3".into()),
+        }];
     };
     text.lines()
         .filter_map(|l| {
@@ -162,7 +222,12 @@ pub fn doctor_rows(repo: &Path, probe: bool) -> Vec<Check> {
                 Some((d, f)) => (d.to_string(), Some(f.to_string())),
                 None => (after.to_string(), None),
             };
-            Some(Check { name: name.to_string(), ok, detail, fix })
+            Some(Check {
+                name: name.to_string(),
+                ok,
+                detail,
+                fix,
+            })
         })
         .collect()
 }
@@ -174,7 +239,10 @@ pub fn run(repo: &Path, args: &[String]) -> Result<Report> {
     // `secrets exec -- <cmd>` is the CLI avenue's name for ops/scripts/with-secrets:
     // the one run verb both avenues share (ADR 1204).
     let mut cmd = if args.first().map(String::as_str) == Some("exec") {
-        let rest: Vec<&String> = args[1..].iter().skip_while(|a| a.as_str() == "--").collect();
+        let rest: Vec<&String> = args[1..]
+            .iter()
+            .skip_while(|a| a.as_str() == "--")
+            .collect();
         let mut c = Cmd::new(repo.join("ops/scripts/with-secrets"));
         c.args(rest);
         c
@@ -189,7 +257,12 @@ pub fn run(repo: &Path, args: &[String]) -> Result<Report> {
         .stdout(Stdio::inherit())
         .stderr(Stdio::inherit())
         .status()
-        .map_err(|e| goat_errors::coded("GB-320", format!("could not start ops/secrets/posture.py or ops/scripts/with-secrets: {e}")))?;
+        .map_err(|e| {
+            goat_errors::coded(
+                "GB-320",
+                format!("could not start ops/secrets/posture.py or ops/scripts/with-secrets: {e}"),
+            )
+        })?;
     let code = status.code().unwrap_or(2);
     let mut r = Report::new("secrets", Vec::new(), EXIT_REFUSED);
     r.exit = code;
@@ -216,7 +289,10 @@ mod tests {
             .output()
             .unwrap();
         let text = String::from_utf8_lossy(&out.stdout);
-        assert!(text.contains("EXAMPLE_SECRET") && text.contains("secrets init"), "{text}");
+        assert!(
+            text.contains("EXAMPLE_SECRET") && text.contains("secrets init"),
+            "{text}"
+        );
     }
 
     /// The posture command a dry run prints and a probe starts carries the
@@ -226,9 +302,53 @@ mod tests {
     fn posture_cmd_carries_the_test_lite_config() {
         set_test_lite_config("/nonexistent/goatlite.yaml");
         let c = posture_cmd(&repo(), &["kind"]);
-        let lite: Vec<_> = c.get_envs().filter(|(k, _)| *k == "GOAT_LITE_CONFIG").map(|(_, v)| v.map(|v| v.to_string_lossy().to_string())).collect();
+        let lite: Vec<_> = c
+            .get_envs()
+            .filter(|(k, _)| *k == "GOAT_LITE_CONFIG")
+            .map(|(_, v)| v.map(|v| v.to_string_lossy().to_string()))
+            .collect();
         assert_eq!(lite, vec![Some("/nonexistent/goatlite.yaml".to_string())]);
-        assert_ne!(std::env::var("GOAT_LITE_CONFIG").ok().as_deref(), Some("/nonexistent/goatlite.yaml"));
+        assert_ne!(
+            std::env::var("GOAT_LITE_CONFIG").ok().as_deref(),
+            Some("/nonexistent/goatlite.yaml")
+        );
+    }
+
+    /// A run keeps each probe's output in its record (logs/NNN-probe.log), so the
+    /// presence probe asks for the names its caller reads and nothing else: the
+    /// command names them, and the answer holds only those of them that are set.
+    #[test]
+    fn the_presence_probe_asks_only_for_the_names_its_caller_reads() {
+        let names = vec![
+            "ALPHA_PG_PASS".to_string(),
+            "GH_TOKEN|GHCR_READ_TOKEN".to_string(),
+        ];
+        let line = available_cmd(&repo(), &names).line();
+        assert!(
+            line.ends_with("available ALPHA_PG_PASS 'GH_TOKEN|GHCR_READ_TOKEN'"),
+            "{line}"
+        );
+        let vars = [
+            ("ALPHA_PG_PASS", "x"),
+            ("GHCR_READ_TOKEN", "y"),
+            ("ZZ_UNASKED", "z"),
+            ("GH_TOKEN", ""),
+        ];
+        let got = available_in(
+            &names,
+            vars.iter().map(|(k, v)| (k.to_string(), v.to_string())),
+        );
+        let mut got: Vec<_> = got.into_iter().collect();
+        got.sort();
+        assert_eq!(
+            got,
+            vec!["ALPHA_PG_PASS", "GHCR_READ_TOKEN"],
+            "the fallback answers for the asked names only, and an empty value is not one"
+        );
+        assert!(
+            available_cmd(&repo(), &[]).line().ends_with("available"),
+            "no names: the operator's own listing"
+        );
     }
 
     /// goat's declared store, not a learner's: a goatlite.yaml at the checkout root
@@ -261,7 +381,10 @@ mod tests {
         let lines = hint_lines(&repo(), &["EXAMPLE_SECRET".to_string()]);
         // Every line is a step, and no line is blank: the summary prints them
         // one under the other as the fix.
-        assert!(!lines.is_empty(), "the declared store says how to supply a name");
+        assert!(
+            !lines.is_empty(),
+            "the declared store says how to supply a name"
+        );
         assert!(lines.iter().all(|l| !l.trim().is_empty()), "{lines:?}");
         // goat's declared store keeps references, so its steps are the
         // reference file and the sign-in, not the name itself.

@@ -6,7 +6,6 @@ import (
 	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
-	"crypto/sha1" //nolint:gosec // X.509 SubjectKeyIdentifier per RFC 5280; not used for security.
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
@@ -82,11 +81,10 @@ func GenerateIntermediate(parentSigner ca.Signer, parentCert *x509.Certificate, 
 	}
 
 	now := time.Now().UTC()
-	intSPKIBytes, err := x509.MarshalPKIXPublicKey(intPub)
+	skid, err := subjectKeyID(intPub)
 	if err != nil {
-		return nil, nil, fmt.Errorf("marshal intermediate pubkey: %w", err)
+		return nil, nil, fmt.Errorf("intermediate SubjectKeyId: %w", err)
 	}
-	skid := sha1.Sum(intSPKIBytes) //nolint:gosec // RFC 5280 SubjectKeyIdentifier.
 
 	template := &x509.Certificate{
 		SerialNumber: serial,
@@ -102,7 +100,7 @@ func GenerateIntermediate(parentSigner ca.Signer, parentCert *x509.Certificate, 
 		IsCA:                  true,
 		MaxPathLen:            0,
 		MaxPathLenZero:        true,
-		SubjectKeyId:          skid[:],
+		SubjectKeyId:          skid,
 		AuthorityKeyId:        parentCert.SubjectKeyId,
 	}
 
@@ -181,11 +179,10 @@ func IssueCertViaIntermediate(template *LeafTemplate, intKey *ecdsa.PrivateKey, 
 	}
 
 	now := time.Now().UTC()
-	leafSPKIBytes, err := x509.MarshalPKIXPublicKey(leafPub)
+	leafSKID, err := subjectKeyID(leafPub)
 	if err != nil {
-		return nil, fmt.Errorf("marshal leaf pubkey: %w", err)
+		return nil, fmt.Errorf("leaf SubjectKeyId: %w", err)
 	}
-	leafSPKI := sha1.Sum(leafSPKIBytes) //nolint:gosec // RFC 5280 SubjectKeyIdentifier.
 
 	leafTemplate := &x509.Certificate{
 		SerialNumber: serial,
@@ -203,7 +200,7 @@ func IssueCertViaIntermediate(template *LeafTemplate, intKey *ecdsa.PrivateKey, 
 		DNSNames:              dnsNames,
 		IPAddresses:           ipAddrs,
 		URIs:                  uriSANs,
-		SubjectKeyId:          leafSPKI[:],
+		SubjectKeyId:          leafSKID,
 		AuthorityKeyId:        intCert.SubjectKeyId,
 	}
 

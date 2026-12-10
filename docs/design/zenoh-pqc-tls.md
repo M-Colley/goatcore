@@ -2,9 +2,9 @@
 
 | Field | Value |
 |---|---|
-| Status | Built + wire-proven; **`zenoh-pqc` is now the router role DEFAULT (2026-07-17)** — see §7.1. Adopted as the standard image because it carries the F-253 accept-throttle fix (bare upstream cannot be patched); PQC preferred, classical clients down-negotiate. FIPS goatnets override to `zenoh-pqc-fips`. ([ADR 1079](../adr/1079-zenoh-pqc-hybrid-tls.md)) |
+| Status | Built, measured on the wire; **`zenoh-pqc` is now the router role DEFAULT (2026-07-17)** — see §7.1. Adopted as the standard image because it carries the F-253 accept-throttle fix (bare upstream cannot be patched); PQC preferred, classical clients down-negotiate. FIPS goatnets override to `zenoh-pqc-fips`. ([ADR 1079](../adr/1079-zenoh-pqc-hybrid-tls.md)) |
 | Date | 2026-07-12 |
-| Related | `fips-pqc-path.md`, ADRs [0601](../adr/0601-fips-pqc-boundary-node.md)/[0602](../adr/0602-rosenpass-hybrid-rekey.md)/[0603](../adr/0603-ml-kem-at-boundary.md)/0854 (the parallel PQ paths), [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (image), [`zenoh-version-pinning.md`](zenoh-version-pinning.md), [`universal-deploy-rollback.md`](universal-deploy-rollback.md) |
+| Related | `fips-pqc-path.md`, ADRs [0601](../adr/0601-fips-pqc-boundary-node.md)/[0602](../adr/0602-rosenpass-hybrid-rekey.md)/[0603](../adr/0603-ml-kem-at-boundary.md)/[0607](../adr/0607-wireguard-fips-waiver.md) and [ADR 1303](../adr/1303-the-mesh-takes-netbirds-hybrid-ml-kem-key-after-an-upgrade-and-a-50-peer-load-test.md) (the parallel PQ paths; ADR 1303 supersedes 0602), [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (image), [`zenoh-version-pinning.md`](zenoh-version-pinning.md), [`universal-deploy-rollback.md`](universal-deploy-rollback.md) |
 | Tracking | `../project/zenoh-pqc-tls-implementation.md` |
 
 ## TL;DR
@@ -15,10 +15,12 @@ crate — no zenoh library fork, no protocol change, no config-schema change.
 Unmodified ring-provider clients (the entire current fleet) keep connecting
 classically to a PQ router; PQ-enabled clients negotiate the hybrid group.
 This is real harvest-now-decrypt-later protection at the fabric layer — but
-**for pure security-in-transit it is largely redundant with the
-Rosenpass-on-WireGuard path (ADR 0602)**: all Zenoh TLS traffic already rides
-inside the NetBird WireGuard mesh, and once Rosenpass ships, that outer
-tunnel is PQ-protected end-to-end. The distinct, non-redundant values are
+**for pure security-in-transit it overlaps the mesh's own post-quantum key**:
+all Zenoh TLS traffic already rides inside the NetBird WireGuard mesh, and once
+NetBird's ML-KEM-1024 pre-shared key is on for a goatnet ([ADR 1303](../adr/1303-the-mesh-takes-netbirds-hybrid-ml-kem-key-after-an-upgrade-and-a-50-peer-load-test.md),
+which retires Rosenpass and ADR 0602), that outer tunnel is post-quantum too.
+WireGuard is never counted as a hop's encryption ([ADR 1302](../adr/1302-every-hop-is-encrypted-and-authenticated-on-a-fips-140-3-validated-module.md)
+decision 9), so the Zenoh TLS session remains the hop's encryption either way. The distinct, non-redundant values are
 (1) PQ protection that survives any future deployment where a Zenoh link
 leaves the WG mesh (federated peering, public mTLS crutch tier, relay-hosted
 surfaces), and (2) a **path** to a FIPS-in-software claim without boundary-node
@@ -106,12 +108,14 @@ image built on the validated module exists** (see §5).
 ## 3. Honest framing — why this is (mostly) redundant, and what it's actually for
 
 Every Zenoh TLS link in the fleet today runs **inside** the NetBird WireGuard
-mesh. WireGuard already encrypts the outer path; ADR 0602 (Rosenpass hybrid
-PSK rekey) is the committed plan to make that outer layer PQ-resistant, and
-ADR 0854 waives its FIPS status. Once Rosenpass ships, an adversary
-harvesting fabric traffic must break the PQ-hardened WG tunnel before ever
-seeing a Zenoh TLS record. **For confidentiality-in-transit of today's
-topology, PQ-in-Zenoh-TLS is a second lock on the same door.**
+mesh. WireGuard already encrypts the outer path; ADR 1303 (NetBird's hybrid
+X25519 + ML-KEM-1024 pre-shared key, in place of the retired Rosenpass of
+ADR 0602) makes that outer layer post-quantum, and ADR 0607 waives its FIPS
+status. Once a goatnet has it on, an adversary harvesting fabric traffic must
+break the post-quantum WireGuard tunnel before ever seeing a Zenoh TLS record.
+**For confidentiality in transit, PQ-in-Zenoh-TLS and the post-quantum mesh
+are two locks on the same door**; only the Zenoh TLS lock counts as the hop's
+encryption, because WireGuard never does (ADR 1302 decision 9).
 
 It is *not* redundant in exactly three situations:
 
@@ -120,16 +124,16 @@ It is *not* redundant in exactly three situations:
    or any future surface where a Zenoh TLS endpoint is reachable without a WG
    tunnel. There, Zenoh TLS *is* the only transport crypto, and hybrid PQ is
    the difference between harvest-now-decrypt-later exposure and not.
-2. **Defense-in-depth against a WG/Rosenpass failure** (key-management
-   compromise, implementation break, Rosenpass schedule slip — it is a small
-   upstream and our Block 19 is not deployed fleet-wide yet). The inner layer
+2. **Defense-in-depth against a WireGuard or mesh-key failure** (key-management
+   compromise, implementation break, a slip in the ADR 1303 rollout, which no
+   goatnet has taken yet). The inner layer
    becoming PQ is insurance priced at one image pin.
 3. **The FIPS-in-software aspiration** — a Zenoh TLS stack on a CMVP-validated
    module with ML-KEM in-boundary would carry a software-only FIPS-PQC story
    for fabric traffic, without per-site boundary-node hardware (ADR 0601's
    cost). §5: this is a real path but **not a claim anyone can make today**,
    and even when the certificate issues, the surrounding claim is narrower
-   than ADR 0601's (the WG outer layer stays non-FIPS under ADR 0854; the
+   than ADR 0601's (the WG outer layer stays non-FIPS under ADR 0607; the
    validated boundary would be the Zenoh TLS session only).
 
 **Recommendation (on the merits):** ship the image to the sandbox goatnet's
@@ -141,7 +145,11 @@ either (a) the first off-mesh Zenoh link is scheduled (federated peering /
 crutch tier), or (b) the FIPS-variant image (validated AWS-LC FIPS 3.1.0
 module — its CMVP certificate issued 2026-06, §5) is built and a
 FIPS-in-software claim becomes cashable. Rationale in
-[ADR 1079](../adr/1079-zenoh-pqc-hybrid-tls.md).
+[ADR 1079](../adr/1079-zenoh-pqc-hybrid-tls.md). This recommendation of
+2026-07-12 is overtaken: the PQ image became the router role's default on
+2026-07-17 (§7.1), [ADR 1305](../adr/1305-every-mutual-tls-hop-negotiates-a-post-quantum-key-exchange-inside-its-validated-module.md)
+puts a post-quantum key exchange on every mutual-TLS hop, and ADR 1303 retired
+Rosenpass and Block 19 in favor of NetBird's ML-KEM-1024 pre-shared key.
 
 ## 4. Wire-proof integration test (evidence)
 
@@ -216,6 +224,38 @@ authoritative and shows the certificates issued**:
   the same tag/toolchain; baked into the image, NOT bind-mounted — see the
   Dockerfile.fips header for the role change adoption requires). The probe is
   a fail-closed gate at image build AND a live `--connect` assert in CI smoke.
+- **rustls and rustls-webpki on the hold carry backported fixes.** The FIPS
+  image and fips-probe build rustls 0.23.43 and rustls-webpki 0.103.13, the
+  newest releases that build against aws-lc-rs 1.17.1 (`rustls_fips_hold`
+  and `rustls_webpki_fips_hold` in `ops/upstream/deps/aws-lc-fips.yaml`).
+  Both take them from patched copies: `vendor/rustls` is 0.23.43 with
+  upstream f9d4ee92 (RUSTSEC-2026-0285, released in 0.23.45) and f04804fa
+  (RUSTSEC-2026-0349, released in 0.23.46); `vendor/rustls-webpki` is
+  0.103.13 with upstream bb7dcc8d (RUSTSEC-2026-0382, distrusted emSign
+  intermediates rejected, released in 0.103.16). Both crates are outside the
+  module boundary, so the certificate is unchanged. fips-probe takes the
+  copies through `[patch.crates-io]`; the image build adds the same entries
+  to zenoh's workspace and fails unless the lock holds one of each, at the
+  hold, from the copy. The rocksdb storage backend stage takes the same
+  patched copies, with the same check on its lock. `upstream-pins.yml` (rule kind `vendored`, one rule
+  per copy) fails a second copy, a copy at another version, a
+  `[patch.crates-io]` entry that points elsewhere, and a fips-probe lock that
+  takes either crate from crates.io. The copies go when the hold moves to a
+  certified module that builds with aws-lc-rs 1.18 or later.
+- **SecP256r1MLKEM768 first** ([ADR 1305](../adr/1305-every-mutual-tls-hop-negotiates-a-post-quantum-key-exchange-inside-its-validated-module.md)
+  decision 5 steps 1 and 2): built. The FIPS image's `main()` puts rustls's
+  `SECP256R1MLKEM768` (ECDH P-256 + ML-KEM-768, both approved, `fips=true`)
+  ahead of the FIPS provider's defaults, which stay accepted: order
+  SecP256r1MLKEM768, X25519MLKEM768, P-256, P-384. The listener negotiates it
+  with any client that offers it first; the outbound router-to-router client
+  offers it first. Measured by fips-probe: router to router on loopback at
+  image build, and against the booted router in the CI smoke, `--connect`
+  (its listener) and `--serve` (its outbound client). `--serve-after-classical`
+  answers one outbound dial with P-256 alone and checks that the next dial
+  leads with the same hybrid key share: zenohd builds a new rustls
+  ClientConfig per dial (`zenoh-link-tls` `new_link`, and the QUIC link's),
+  so no group carries from one dial into the next. The non-FIPS image
+  accepts it next after X25519MLKEM768.
 - **The claim package is written** (2026-07-16):
   `../compliance/zenoh-fips-pqc-claim.md`
   — exact permitted language, the certificate→crate→image→container
@@ -384,7 +424,7 @@ aws-lc-rs default, the patch deletes and the image collapses back to the pin.
 
 - It does not adopt PQ TLS fleet-wide (ADR 1079 records the decision when
   taken; §3 recommends the trigger conditions).
-- It does not change the Rosenpass/Block 19 plan (ADR 0602) or the boundary
+- It does not change the mesh's post-quantum key (ADR 1303, which retired the Rosenpass plan of ADR 0602) or the boundary
   node program (ADR 0601) — different layers, different claims.
 - It does not make any FIPS claim (§5).
 - It does not touch QUIC links operationally (the same seam covers them —

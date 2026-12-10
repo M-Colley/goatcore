@@ -130,13 +130,47 @@
 #     Those configs also stay on the websecure entrypoint (they don't define
 #     the enrollment one and don't carry enrollment routers).
 
+{# Front door to backends over mutual TLS (ADR 1302 decision 2), one row per
+   backend. A row is on when the front door's switch (traefik_backend_mtls) and
+   the backend's own listener switch are both on; otherwise its route stays
+   plain. An on row sends the backend's service to https on the row's port
+   through the SPIFFE serversTransport spiffe-<service> (serversTransports
+   below), which accepts only spiffe://<trust domain>/<service>.
+   _backend_mtls maps each on row's service to its port.
+   Each admit door's sign-in (external-service.yml, door: admit) is a row,
+   oauth2-proxy-ext-<name> on 4443, on with the goatnet's admit_door_listener_mtls. #}
+{% set _admit_door_rows = namespace(rows=[]) %}
+{% for _ext_var in (lookup('varnames', '^external_service_', wantlist=True) | sort) %}
+{%   set _ext = lookup('vars', _ext_var) %}
+{%   if _ext is mapping and (_ext.enabled | default(true) | bool) and (_ext.tls | default('edge')) == 'edge' and (_ext.door | default('')) == 'admit' %}
+{%     set _admit_door_rows.rows = _admit_door_rows.rows + [{'service': 'oauth2-proxy-ext-' ~ _ext.name,
+         'on': admit_door_listener_mtls | default(false) | bool, 'port': 4443}] %}
+{%   endif %}
+{% endfor %}
+{% set _backend_mtls_rows = ([
+     {'service': 'goat-id-console',
+      'on': (id_admin_console_enabled | default(false) | bool)
+            and (id_admin_console_frontdoor_tls_enabled | default(false) | bool),
+      'port': id_admin_console_frontdoor_tls_addr | default(':8443') | regex_replace('^.*:', '')},
+     {'service': 'kratos', 'on': ory_backend_mtls | default(false) | bool, 'port': 4433},
+     {'service': 'hydra', 'on': ory_backend_mtls | default(false) | bool, 'port': 4444},
+     {'service': 'relay-metrics-ingest',
+      'on': (relay_health_enabled | default(false) | bool)
+            and (relay_metrics_ingest_frontdoor_tls_enabled | default(false) | bool),
+      'port': relay_metrics_ingest_frontdoor_tls_port | default(8443)},
+   ] + _admit_door_rows.rows) | selectattr('on') | list if (traefik_backend_mtls | default(false) | bool) else [] %}
+{% set _backend_mtls = _backend_mtls_rows | items2dict(key_name='service', value_name='port') %}
 tls:
   options:
+    # TLS 1.3 only, AES-GCM only (ADR 1302 decision 1). Go takes no TLS 1.3
+    # suite list: the AES-GCM rule on TLS 1.3 is the validated Traefik build's
+    # (GODEBUG=fips140=only, ops/traefik-fips), which refuses ChaCha20-Poly1305.
+    # The list below names the suites that build serves.
     default:
-      minVersion: VersionTLS12
+      minVersion: VersionTLS13
       cipherSuites:
         - TLS_AES_256_GCM_SHA384
-        - TLS_CHACHA20_POLY1305_SHA256
+        - TLS_AES_128_GCM_SHA256
 {% if zenoh_door_ingress_enabled | default(false) %}
     # env-doors Tier 2 lane (ADR 1117, env-doors.md §"Tier 2") — mutual-TLS
     # option for the zenoh-door TCP router below. RequireAndVerifyClientCert
@@ -146,7 +180,7 @@ tls:
     # The CA file is installed to the host TLS directory (already mounted ro
     # into the Traefik container by the base compose) by traefik-acme.yml.
     zenoh-door-mtls:
-      minVersion: VersionTLS12
+      minVersion: VersionTLS13
       clientAuth:
         caFiles:
           - {{ goat_host_etc_dir | default('/etc/goat') }}/tls/zenoh-door-client-ca.pem
@@ -378,9 +412,10 @@ http:
         trustForwardHeader: false
 {% endif %}
 
-{% if netbird_dashboard_split_enabled | default(false) | bool %}
-    # Mesh change control (docs/design/mesh-change-control.md §2, ADR 1189):
-    # the catch-all refusal for mgmt-read.<site>, and for group writes and
+{% if (netbird_dashboard_split_enabled | default(false) | bool) or (netbird_dashboard_read_only | default(false) | bool) %}
+    # Mesh change control (docs/design/mesh-change-control.md §2, ADR 1189),
+    # and the read-only dashboard at a site that is not the hub
+    # (netbird_dashboard_read_only): the catch-all refusal for mgmt-read.<site>, and for group writes and
     # non-/api/ paths on mgmt-admin.<site>. No request can come from
     # 255.255.255.255, so every request this middleware sees gets 403.
     mgmt-read-refuse:
@@ -502,6 +537,25 @@ http:
         - mesh-source-allowlist
       tls:
         certResolver: le
+
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # A read-only site (netbird_dashboard_read_only): no write reaches
+    # management's REST API here, from any caller or token. This twin of
+    # mgmt-mesh-apex takes every /api request that is not GET, HEAD or OPTIONS on
+    # the same name, entry points and certificate, at a higher priority, and
+    # answers 403. gRPC (peer login and sync) is outside /api and still passes.
+    mgmt-mesh-apex-api-write-refuse:
+      priority: 70
+      rule: "Host(`{{ public_mgmt_fqdn }}`) && (Path(`/api`) || PathPrefix(`/api/`)) && !(Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - mgmt-read-refuse
+      tls:
+        certResolver: le
+
+{% endif %}
 
 {% if signal_federation_ingress_enabled | default(false) %}
     # mesh-control-path Phase 3 (ADR 1085 Amendment 1) — public federation
@@ -639,8 +693,14 @@ http:
 {%   endif %}
 {% endfor %}
 {# Mesh change control's two dashboard names (mesh-change-control.md §2). #}
+{# mgmt-read's name is the one the dashboard's env calls                  #}
+{# (netbird_dashboard_mgmt_read_url, as the netbird-dashboard role sets it). #}
+{% set _read_host = (netbird_dashboard_mgmt_read_url | default('https://mgmt-read.' ~ site_id ~ '.' ~ site_dns_zone)) | urlsplit('hostname') %}
+{% if netbird_dashboard_read_only | default(false) | bool %}
+{%   set _mesh.names = _mesh.names + [_read_host] %}
+{% endif %}
 {% if netbird_dashboard_split_enabled | default(false) | bool %}
-{%   set _mesh.names = _mesh.names + ['admin-dashboard.' ~ _site_zone, 'mgmt-read.' ~ _site_zone] %}
+{%   set _mesh.names = _mesh.names + ['admin-dashboard.' ~ _site_zone, _read_host] %}
 {%   if warrant_membership_enabled | default(false) | bool %}
 {%     set _mesh.names = _mesh.names + ['mgmt-admin.' ~ _site_zone] %}
 {%   endif %}
@@ -721,6 +781,24 @@ http:
       tls:
         certResolver: le
 
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # A read-only site (netbird_dashboard_read_only): no write reaches
+    # management's REST API here, from any caller or token. This twin of
+    # mgmt-public takes every /api request that is not GET, HEAD or OPTIONS on
+    # the same name, entry points and certificate, at a higher priority, and
+    # answers 403. gRPC (peer login and sync) is outside /api and still passes.
+    mgmt-public-api-write-refuse:
+      priority: 70
+      rule: "Host(`{{ public_mgmt_fqdn }}`) && (Path(`/api`) || PathPrefix(`/api/`)) && !(Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      entryPoints:
+        - enrollment
+      service: noop@internal
+      middlewares:
+        - mgmt-read-refuse
+      tls:
+        certResolver: le
+
+{% endif %}
 {% if relay_health_enabled | default(false) %}
     # ADR 1058 — token-gated relay-metrics ingest. On the ENROLLMENT entrypoint
     # so relays reach it via the rathole :443 path (relays aren't mesh peers →
@@ -783,11 +861,32 @@ http:
         - mesh-source-allowlist
       tls:
         certResolver: le
-{% if netbird_dashboard_split_enabled | default(false) | bool %}
+
+{% if netbird_dashboard_read_only | default(false) | bool %}
+    # A read-only site (netbird_dashboard_read_only): no write reaches
+    # management's REST API here, from any caller or token. This twin of
+    # mgmt-mesh takes every /api request that is not GET, HEAD or OPTIONS on
+    # the same name, entry points and certificate, at a higher priority, and
+    # answers 403. gRPC (peer login and sync) is outside /api and still passes.
+    mgmt-mesh-api-write-refuse:
+      priority: 70
+      rule: "Host(`mgmt.{{ site_id }}.{{ public_mgmt_fqdn }}`) && (Path(`/api`) || PathPrefix(`/api/`)) && !(Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      entryPoints:
+        - websecure
+      service: noop@internal
+      middlewares:
+        - mgmt-read-refuse
+      tls:
+        certResolver: le
+
+{% endif %}
+{% if (netbird_dashboard_split_enabled | default(false) | bool) or (netbird_dashboard_read_only | default(false) | bool) %}
 
     # Mesh change control — two dashboard addresses (docs/design/
     # mesh-change-control.md §2, ADR 1189). Rendered only where
-    # netbird_dashboard_split_enabled.
+    # netbird_dashboard_split_enabled; mgmt-read alone also where
+    # netbird_dashboard_read_only (a site that is not the hub, whose dashboard
+    # only reads).
     #
     # mgmt-read — the everyday dashboard's API endpoint. Reads of the
     # management API only: GET/HEAD/OPTIONS under /api/, forwarded to the same
@@ -796,7 +895,7 @@ http:
     # dashboard.<site>, because nothing but a read reaches the server here.
     mgmt-read:
       priority: 60
-      rule: "Host(`mgmt-read.{{ site_id }}.{{ public_mgmt_fqdn }}`) && PathPrefix(`/api/`) && (Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
+      rule: "Host(`{{ _read_host }}`) && PathPrefix(`/api/`) && (Method(`GET`) || Method(`HEAD`) || Method(`OPTIONS`))"
       entryPoints:
         - websecure
       service: mgmt
@@ -811,7 +910,7 @@ http:
     # before reaching any backend.
     mgmt-read-refuse:
       priority: 1
-      rule: "Host(`mgmt-read.{{ site_id }}.{{ public_mgmt_fqdn }}`)"
+      rule: "Host(`{{ _read_host }}`)"
       entryPoints:
         - websecure
       service: noop@internal
@@ -819,6 +918,8 @@ http:
         - mgmt-read-refuse
       tls:
         certResolver: le
+{% endif %}
+{% if netbird_dashboard_split_enabled | default(false) | bool %}
 
 {%   if warrant_membership_enabled | default(false) | bool %}
     # mgmt-admin — the admin dashboard's API endpoint on a goatnet where
@@ -898,7 +999,9 @@ http:
 {# External-service routers (ADR 1178). One router per enabled declaration.
    mesh-only-allowlist is the edge's whole gate: identity is the SERVICE's
    business (its own fence verifies the goatnet's tokens — `door` in the
-   declaration says what that fence decides), never this router's. #}
+   declaration says what that fence decides), never this router's — except
+   `door: admit` (ADR 1254), where goat's own sign-in door and admission check
+   are the fence and the backend service above points at them. #}
 {% for _ext_var in (lookup('varnames', '^external_service_', wantlist=True) | sort) %}
 {%   set _ext = lookup('vars', _ext_var) %}
 {#   `tls: partner` renders NO router: those names resolve straight to the
@@ -1047,7 +1150,18 @@ http:
         servers:
           # Kratos public API (per docker-compose.ory.yml). Plain HTTP
           # upstream — Kratos doesn't speak gRPC; standard HTTP/1.1 fine.
+{% if 'kratos' in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): Kratos's public listener presents
+          # its SVID and admits only Traefik's (ory_backend_mtls).
+          - url: "https://kratos:{{ _backend_mtls['kratos'] }}"
+{% else %}
           - url: "http://kratos:4433"
+{% endif %}
+{# Its own block after the server list: every if/else branch of this file
+   must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
+{% if 'kratos' in _backend_mtls %}
+        serversTransport: spiffe-kratos
+{% endif %}
 
     selfservice:
       loadBalancer:
@@ -1062,7 +1176,18 @@ http:
       loadBalancer:
         servers:
           # Hydra public OAuth2 endpoint (per docker-compose.ory.yml).
+{% if 'hydra' in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): Hydra's public listener presents
+          # its SVID and admits only Traefik's (ory_backend_mtls).
+          - url: "https://hydra:{{ _backend_mtls['hydra'] }}"
+{% else %}
           - url: "http://hydra:4444"
+{% endif %}
+{# Its own block after the server list: every if/else branch of this file
+   must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
+{% if 'hydra' in _backend_mtls %}
+        serversTransport: spiffe-hydra
+{% endif %}
 
     dashboard:
       loadBalancer:
@@ -1136,7 +1261,21 @@ http:
     {{ _ext.traefik_name | default('ext-' ~ _ext.name) }}:
       loadBalancer:
         servers:
+{#     door: admit (ADR 1254) — the router goes to the service's sign-in door, which
+       passes the admitted request on through door-admit-<name> to backend_url. #}
+{%     if (_ext.door | default('')) == 'admit' and ('oauth2-proxy-ext-' ~ _ext.name) in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): the sign-in's 4443 listener
+          # presents its SVID and admits only Traefik's.
+          - url: "https://oauth2-proxy-ext-{{ _ext.name }}:{{ _backend_mtls['oauth2-proxy-ext-' ~ _ext.name] }}"
+{%     elif (_ext.door | default('')) == 'admit' %}
+          - url: "http://oauth2-proxy-ext-{{ _ext.name }}:4180"
+{%     else %}
           - url: "{{ _ext.backend_url }}"
+{%     endif %}
+{#     Its own block after the server list, as for goat-id-console below. #}
+{%     if ('oauth2-proxy-ext-' ~ _ext.name) in _backend_mtls %}
+        serversTransport: spiffe-oauth2-proxy-ext-{{ _ext.name }}
+{%     endif %}
 {%   endif %}
 {% endfor %}
 
@@ -1156,7 +1295,18 @@ http:
           # Straight to the console's bearer-gated machine realm — NO oauth2
           # sidecar (the onboarding CLI presents a portal/operator key, not an
           # Ory session). The console's onboardAPIGate is the auth boundary.
+{% if 'goat-id-console' in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): the console's front-door listener
+          # presents its SVID and admits only Traefik's.
+          - url: "https://goat-id-console:{{ _backend_mtls['goat-id-console'] }}"
+{% else %}
           - url: "http://goat-id-console:8080"
+{% endif %}
+{# Its own block after the server list: every if/else branch of this file
+   must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
+{% if 'goat-id-console' in _backend_mtls %}
+        serversTransport: spiffe-goat-id-console
+{% endif %}
 {% endif %}
 {% if relay_health_enabled | default(false) %}
     relay-health:
@@ -1173,7 +1323,34 @@ http:
     relay-metrics-ingest:
       loadBalancer:
         servers:
+{% if 'relay-metrics-ingest' in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): the ingest's front-door listener
+          # presents its SVID and admits only Traefik's. :8090 stays for the
+          # standalone relay-health host's Traefik, which has no SPIRE agent.
+          - url: "https://relay-metrics-ingest:{{ _backend_mtls['relay-metrics-ingest'] }}"
+{% else %}
           - url: "http://relay-metrics-ingest:8090"
+{% endif %}
+{% if 'relay-metrics-ingest' in _backend_mtls %}
+        serversTransport: spiffe-relay-metrics-ingest
+{% endif %}
+{% endif %}
+
+{% if _backend_mtls %}
+  # Front door to backends over mutual TLS (ADR 1302 decision 2; design
+  # validated-encryption-every-hop.md §1 row 7). Traefik presents its own SVID
+  # from the SPIRE agent's Workload API (--spiffe.workloadAPIAddr in
+  # docker-compose.acme.yml) and accepts only the backend SPIFFE ID listed. A
+  # SPIFFE transport takes no cipher, version or group settings in Traefik
+  # v3.7.16 (pkg/server/service/transport.go), so the backend's listener sets
+  # them. One transport per on row of _backend_mtls (top of this file).
+  serversTransports:
+{% for service in _backend_mtls %}
+    spiffe-{{ service }}:
+      spiffe:
+        ids:
+          - "spiffe://{{ spire_trust_domain | default(site_id ~ '.' ~ site_dns_zone) }}/{{ service }}"
+{% endfor %}
 {% endif %}
 
 {% if zenoh_door_ingress_enabled | default(false) %}

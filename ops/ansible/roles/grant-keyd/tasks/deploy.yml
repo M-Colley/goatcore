@@ -16,6 +16,15 @@
 #      reloaded — else the bundle PUTs are silently denied.
 #   4. CA root present at {{ grant_keyd_ca_root_src }}.
 
+- name: grant-keyd | the key service is a standby exactly when the site is not the founder
+  ansible.builtin.import_tasks: standby-matches-site.yml
+
+- name: grant-keyd | a standby's image knows standby
+  ansible.builtin.import_tasks: standby-image-known.yml
+
+- name: grant-keyd | the image knows the suite v2 writer options it is given
+  ansible.builtin.import_tasks: writer-suite-known.yml
+
 - name: grant-keyd | pre-flight CA root exists
   ansible.builtin.stat:
     path: "{{ grant_keyd_ca_root_src }}"
@@ -65,13 +74,13 @@
   changed_when: false
   no_log: true
   become: true
-  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0
+  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0 and not (grant_keyd_standby | default(false) | bool)
 
 - name: grant-keyd | use the host-resolved portal token
   ansible.builtin.set_fact:
     grant_keyd_portal_token: "{{ grant_keyd_token_resolved.stdout | trim }}"
   no_log: true
-  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0
+  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0 and not (grant_keyd_standby | default(false) | bool)
 
 - name: grant-keyd | refuse an empty portal token
   ansible.builtin.assert:
@@ -80,9 +89,10 @@
       grant-keyd: could not resolve a portal token on the host. Refusing rather
       than rendering a config the daemon rejects.
     quiet: true
-  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0
+  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0 and not (grant_keyd_standby | default(false) | bool)
 
 - name: grant-keyd | register the token in the portal's service-key directory
+  diff: false
   # Same place and shape as the other service keys (onboard-runner, flashlight,
   # panoscope …). The portal re-reads this directory every 30s, so no portal
   # restart, and no portal redeploy from any laptop can drop it.
@@ -94,7 +104,7 @@
     mode: "0640"
   no_log: true
   become: true
-  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0
+  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0 and not (grant_keyd_standby | default(false) | bool)
 
 - name: grant-keyd | ensure compose + members dirs
   ansible.builtin.file:
@@ -119,6 +129,17 @@
   loop:
     - "{{ grant_keyd_svid_dir }}"
     - "{{ grant_keyd_members_dir }}"
+
+- name: grant-keyd | state dir owned by the daemon UID (member hybrid keys)
+  # The daemon writes its accepted-package record here (mode 0600); nothing else
+  # reads it.
+  ansible.builtin.file:
+    path: "{{ grant_keyd_state_dir }}"
+    state: directory
+    owner: "{{ grant_keyd_spire_uid }}"
+    group: "{{ grant_keyd_spire_uid }}"
+    mode: "0700"
+  when: grant_keyd_member_hybrid_keys | bool
 
 - name: grant-keyd | render spiffe-helper.conf
   ansible.builtin.template:
@@ -156,10 +177,13 @@
   no_log: true
 
 - name: grant-keyd | pull images
-  ansible.builtin.command:
-    cmd: "docker compose pull --ignore-pull-failures"
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose --ignore-pull-failures"
     chdir: "{{ grant_keyd_compose_dir }}"
-  changed_when: true
+    executable: python3
+  register: _grant_keyd_pull
+  changed_when: "'pulled: 0' not in _grant_keyd_pull.stdout"
 
 # Phase 1: start the spiffe-helper first so the SVID exists before grant-keyd
 # (and the self-member staging) needs it.
@@ -199,6 +223,9 @@
   changed_when:
     - "'Started' in grant_keyd_up.stderr or 'Created' in grant_keyd_up.stderr or 'Recreated' in grant_keyd_up.stderr"
 
+- name: grant-keyd | a standby stays up
+  ansible.builtin.import_tasks: standby-running.yml
+
 - name: grant-keyd | container summary
   ansible.builtin.command:
     cmd: "docker compose ps --format json"
@@ -229,7 +256,7 @@
   changed_when: false
   failed_when: false
   no_log: true
-  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0
+  when: (grant_keyd_portal_url | default('', true) | trim) | length > 0 and not (grant_keyd_standby | default(false) | bool)
 
 - name: grant-keyd | fail the deploy if the portal refuses the token
   ansible.builtin.fail:
@@ -241,4 +268,5 @@
       the portal log line "operator keys changed".
   when:
     - (grant_keyd_portal_url | default('', true) | trim) | length > 0
+    - not (grant_keyd_standby | default(false) | bool)
     - grant_keyd_portal_probe.stdout | default('') != '200'

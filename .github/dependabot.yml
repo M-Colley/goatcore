@@ -20,19 +20,29 @@ updates:
       - /ops/base-images/runtime-shell
       - /ops/base-images/runtime-static
       - /ops/base-images/rust-build
+      - /ops/ceremonies/image
+      - /ops/ci/peering-fixtures
+      - /ops/door-admit
       - /ops/e2e/canary
       - /ops/e2e/host
+      - /ops/e2e/vm
       - /ops/goat-id-console
-      - /ops/gatewatch
       - /ops/goat-zenoh-portal
       - /ops/federation-e2e/host
+      - /ops/mgmt-host-bootstrap
       - /ops/netbird
+      - /ops/netbird-relay-fips
+      - /ops/oauth2-proxy-fips
       - /ops/onboard-runner
+      - /ops/ory-fips
       - /ops/postgres/spock
-      - /ops/secwatch
       - /ops/smoketest
       - /ops/snitch
+      - /ops/spire-fips
+      - /ops/traefik-fips
       - /ops/zenoh/loadgen
+      - /ops/zenoh/overlay
+      - /ops/zenoh/pqc-image
       - /signal-server
     schedule:
       interval: weekly
@@ -43,16 +53,33 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
     ignore:
       # Postgres major version bumps are an on-disk upgrade for a replicated
       # Spock fleet (see docs/adr for the Spock HA topology) and need their
       # own reviewed upgrade plan, not a dependabot auto-bump. The pgedge
       # minimal images also drop pg_trgm on major bumps, which breaks
       # 02-spock-extension.sql (see PR #2080 CI failures).
-      # The tags are not semver (`16-spock5-minimal`), so update-types never
-      # matched and Dependabot proposed 16 -> 18 (#59). Pin the major by range.
-      - dependency-name: "ghcr.io/pgedge/pgedge-postgres"
+      # A Postgres major upgrade is a planned migration (pg_upgrade), never a
+      # dependency bump.
+      # Dependabot names a docker image without its registry host (its PRs say
+      # `pgedge/pgedge-postgres`, as they say `chainguard/go`). Written with the
+      # host, this rule matched nothing, so neither update-types (#59) nor the
+      # range stopped the 16 -> 18 proposals (#991).
+      # tests/test_dependabot_ignore_names.py checks each ignore names an image
+      # the way Dependabot does. Digest refreshes of the 16 tag still come through.
+      - dependency-name: "pgedge/pgedge-postgres"
+        update-types: ["version-update:semver-major"]
         versions: [">=17"]
+      # Zenoh and the Rust toolchain that builds our routers move as one unit
+      # through ops/upstream/upstream.py (ADR 1262): the router, the rocksdb
+      # plugin and every client at one version. Dependabot refreshes their
+      # digests at the pinned tag; it never proposes a new version.
+      - dependency-name: "eclipse/zenoh"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
+      - dependency-name: "rust"
+        update-types: ["version-update:semver-major", "version-update:semver-minor", "version-update:semver-patch"]
 
   # Action revisions in workflows are pinned to full
   # commit SHAs with the version in a trailing comment (.github/ACTION-PINS.md).
@@ -69,3 +96,149 @@ updates:
     commit-message:
       prefix: "chore(deps)"
     open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+
+  # Rust and Go dependencies. One directory per Cargo.lock and per go.mod.
+  # Minor and patch updates come as one grouped pull request per ecosystem;
+  # a major update comes on its own. The cooldown lets a release sit for a
+  # week before it is proposed, so a yanked or compromised version is caught
+  # upstream first.
+  - package-ecosystem: cargo
+    directories:
+      - /
+      - /crates
+      - /crates/goat-cli/fuzz
+      - /crates/goatbuilder/fuzz
+      - /goat-relay-protocol/fuzz
+      - /ops/consistency/rust
+      - /ops/consistency/rust/goat-consistency/fuzz
+      - /ops/federation/republisher
+      - /ops/provenance
+      - /ops/relay-auth-probe
+      - /ops/zenoh-ingress-gateway
+      - /ops/zenoh/pqc-image/bench
+      - /ops/zenoh/prov-bench
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      cargo-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      # Zenoh and aws-lc-fips-sys move as one unit through ops/upstream/upstream.py
+      # (ADR 1262, ops/upstream/deps/zenoh.yaml, aws-lc-fips.yaml): every crate at
+      # one exact `=VERSION` pin. Dependabot never proposes them.
+      - dependency-name: "zenoh*"
+      - dependency-name: "aws-lc-fips-sys"
+
+  # The workspaces that build with aws-lc-rs `fips`, on the pin of record in
+  # ops/upstream/deps/aws-lc-fips.yaml. aws-lc-rs moves with aws-lc-fips-sys as
+  # a pair (each aws-lc-rs release raises its aws-lc-fips-sys floor), and rustls
+  # and rustls-webpki there are the patched hold copies under vendor/; all four
+  # move only through `upstream.py bump aws-lc-fips`. Every other crate in these
+  # workspaces is proposed as above.
+  - package-ecosystem: cargo
+    directories:
+      - /ops/grant-crypto/keyd
+      - /ops/grant-crypto/sdk
+      - /ops/zenoh/pqc-image/fips-probe
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      cargo-fips-hold-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "zenoh*"
+      - dependency-name: "aws-lc-fips-sys"
+      - dependency-name: "aws-lc-rs"
+      - dependency-name: "rustls"
+      - dependency-name: "rustls-webpki"
+
+  - package-ecosystem: gomod
+    directories:
+      - /ops/admit-audit
+      - /ops/door-admit
+      - /ops/enrollment
+      - /ops/federation/reference
+      - /ops/goat-id-console
+      - /ops/goat-pod-api
+      - /ops/goat-zenoh-portal
+      - /ops/grant-crypto
+      - /ops/grant-crypto/sdk/bindings/go
+      - /ops/mgmt-host-bootstrap
+      - /ops/onboard-runner
+      - /ops/relay-probe
+      - /ops/signal-federation-probe
+      - /ops/smoketest
+      - /ops/snitch
+      - /ops/time-hygiene
+      - /ops/wg-cp0-mesh-reach
+      - /ops/zenoh/loadgen
+      - /signal-server
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      gomod-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+
+  # npm and pip, one directory per package.json and per requirements*.txt or
+  # pyproject.toml, grouped and cooled down as above. Zenoh moves as one unit
+  # through ops/upstream/upstream.py (ADR 1262, ops/upstream/deps/zenoh.yaml).
+  - package-ecosystem: npm
+    directories:
+      - /ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/playwright
+      - /ops/goat-id-console/web/e2e
+      - /ops/goat-zenoh-portal/web/e2e
+      - /ops/grant-crypto/sdk/bindings/ts
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      npm-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "@eclipse-zenoh/zenoh-ts"
+
+  - package-ecosystem: pip
+    directories:
+      - /ops/ansible
+      - /ops/goat-zenoh-portal
+      - /ops/grant-crypto/sdk/bindings/python
+      - /ops/serve
+      - /ops/smoketest/apptests
+    schedule:
+      interval: weekly
+      day: monday
+    groups:
+      pip-minor-and-patch:
+        update-types: ["minor", "patch"]
+    commit-message:
+      prefix: "chore(deps)"
+    open-pull-requests-limit: 5
+    cooldown:
+      default-days: 7
+    ignore:
+      - dependency-name: "eclipse-zenoh"

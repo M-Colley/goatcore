@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+# spiffe-helper for admit-audit. Fetches admit-audit's X509-SVID from the SPIRE
+# agent's Workload API and writes the certificate, key and this site's trust
+# bundle into /opt/docker-data/admit-audit-svid, which admit-audit mounts read
+# only as /svid. With admit_audit_db_tls, admit-audit's database connection
+# presents this certificate and verifies postgres-a against the bundle
+# (docs/design/validated-encryption-every-hop.md row 5).
+#
+# admit-audit's SPIFFE ID is spiffe://<trust domain>/admit-audit, from the SPIRE
+# registration entry whose selector matches this sidecar's compose label.
+#
+# spiffe-helper writes the key 0600 as its own user. It runs as the admit-audit
+# image's user (65532) and writes into a directory owned by that user, so
+# admit-audit can read the key and no one else can.
+
+agent_address         = "/run/spire/sockets/agent.sock"
+cmd                   = ""
+cmd_args              = ""
+cert_dir              = "/svid"
+svid_file_name        = "admit-audit-cert.pem"
+svid_key_file_name    = "admit-audit-key.pem"
+svid_bundle_file_name = "spire-bundle.pem"
+renew_signal          = ""

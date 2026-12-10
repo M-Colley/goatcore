@@ -1,0 +1,29 @@
+// The partition harness's router config before any org is rendered: the four
+// marker blocks the portal's acl.Render inserts each approved org's stanzas into.
+{
+  mode: "router",
+  access_control: {
+    enabled: true,
+    default_permission: "deny",
+    rules: [
+      // BEGIN: per-vendor write rules
+      // END: per-vendor write rules
+    ],
+    subjects: [
+      // BEGIN: per-vendor subjects
+      // END: per-vendor subjects
+    ],
+    policies: [
+      // BEGIN: per-vendor policies
+      // END: per-vendor policies
+    ],
+  },
+  plugins: {
+    storage_manager: {
+      storages: {
+        // BEGIN: per-vendor storages
+        // END: per-vendor storages
+      },
+    },
+  },
+}

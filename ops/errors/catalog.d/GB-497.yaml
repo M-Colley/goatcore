@@ -1,0 +1,14 @@
+code: GB-497
+tool: goatbuilder
+title: a joining site's founder names no management for the mesh DNS step
+what: "At a joining site's core node, phase 13's mesh DNS step registers the site's nameserver group through the founder's management API, the one writer (ADR 1235). join-node takes that management's name from the founder's own group_vars: public_mgmt_fqdn, else its site_dns_zone (the zone's apex). The founder's group_vars declare neither as a plain value, so join-node has no name for it. It refuses when it makes the plan, before any phase changes the machine; the joining site's own zone is never taken in its place."
+causes:
+  - "the founder's group_vars (group_vars/<founder>_hosts) set neither public_mgmt_fqdn nor site_dns_zone"
+  - "the founder's value is templated ({{ ... }}), which join-node does not resolve"
+fixes:
+  - "set public_mgmt_fqdn in the founder's group_vars to the name its management answers at (on a LAN goatlite, netbird.<zone>), then run join-node again"
+  - "or, where the founder's management is fronted at its zone's apex, set site_dns_zone there"
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+  - "GB-497: "

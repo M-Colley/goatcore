@@ -354,7 +354,7 @@ x-secrets-003-title = kieltäydytään kirjoittamasta salaisia arvoja tiedostoon
 x-secrets-003-what = `secrets init` kirjoittaa arvot selkotekstinä, joten se kieltäytyy polusta, jota ei ole gitignorattu.
 x-secrets-003-cause-1 = --file nimeää repositoryn sisäisen polun, jota .gitignore ei kata
 x-secrets-004-title = bao://-viitteet tarvitsevat OpenBao-injektorin
-x-secrets-004-what = ympäristössä on bao://-viitteitä, eikä ops/secrets/openbao/run (OpenBao-säilön injektori, ADR 1203) ole tässä checkoutissa.
+x-secrets-004-what = ympäristössä on bao://-viitteitä, eikä ops/secrets/openbao/run (OpenBao-säilön injektori, ADR 1212) ole tässä checkoutissa.
 x-secrets-004-cause-1 = .refs-tiedostossa on bao://-rivejä checkoutissa, joka on OpenBao-säilöä vanhempi
 x-secrets-005-title = git-crypt-tiedosto on yhä salattu
 x-secrets-005-what = ilmoitettu säilö on git-crypt, ja sen tiedostoa ei ole avattu tällä kannettavalla, joten arvoja ei voi lukea.
@@ -516,7 +516,7 @@ gb-075-cause-2 = levy on täynnä
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 gb-074-title = julkaisu ei takaa ladatun goatbuilderin aitoutta
-gb-074-what = Ennen kuin mitään muutetaan, update tarkistaa, että pinnan tarjoama <asset>.sha256 täsmää julkaisun SHA256SUMS-tiedostoon, että SHA256SUMS-allekirjoitus todentuu julkaisun työnkulun identiteettiä vastaan (kun cosign on PATH:ssa) ja että ladatun binäärin tiiviste vastaa tätä digestiä. Jokin näistä epäonnistui, joten asennus evättiin; asennettu binääri on ennallaan.
+gb-074-what = Ennen kuin mitään muutetaan, update tarkistaa, että pinnan tarjoama <asset>.sha256 täsmää julkaisun SHA256SUMS-tiedostoon ja että ladatun binäärin tiiviste vastaa tätä digestiä. Jokin näistä epäonnistui, joten asennus evättiin; asennettu binääri on ennallaan. SHA256SUMS-allekirjoituksen tarkistaa binääri itse; allekirjoitus, joka ei todennu, on GB-261, ja vanhempi goatbuilder ilmoittaa sen koodilla GB-074.
 gb-074-cause-1 = pinnan julkaisu on kesken, ja binääri, sen tarkistussumma ja SHA256SUMS ovat eri julkaisuista
 gb-074-cause-2 = latausta on muutettu tai se katkesi matkalla
 gb-074-cause-3 = SHA256SUMS-allekirjoitus ei ole peräisin sen repositorion julkaisutyönkulusta, jonka goatbuilder.yaml nimeää

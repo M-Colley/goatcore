@@ -468,7 +468,7 @@ func (m *routeMux) HandleFunc(pattern string, h func(http.ResponseWriter, *http.
 	if !routeClassifiedVr6w(pattern) {
 		h = refuseUnclassifiedRoute
 	}
-	m.ServeMux.Handle(pattern, withListedActions(pattern, http.HandlerFunc(h)))
+	m.ServeMux.Handle(pattern, withListedActions(pattern, m.s.writeClassGate(pattern, http.HandlerFunc(h))))
 }
 
 func (m *routeMux) Handle(pattern string, h http.Handler) {
@@ -476,7 +476,7 @@ func (m *routeMux) Handle(pattern string, h http.Handler) {
 	if !routeClassifiedVr6w(pattern) {
 		h = http.HandlerFunc(refuseUnclassifiedRoute)
 	}
-	m.ServeMux.Handle(pattern, withListedActions(pattern, h))
+	m.ServeMux.Handle(pattern, withListedActions(pattern, m.s.writeClassGate(pattern, h)))
 }
 
 // refuseUnclassifiedRoute answers every request to a registered pattern that

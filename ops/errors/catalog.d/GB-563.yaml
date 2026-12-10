@@ -1,0 +1,13 @@
+code: GB-563
+tool: goatbuilder
+title: a hub-only Ory write was refused because Spock runs here and no hub is recorded
+what: "A tool that writes Ory data once for the whole goatnet (ory-group-mirror.sh with APPLY=1, an ops/identity backfill with --apply, the ory role's first administrators, or a Hydra OAuth2 client play or role) found that this site's kratos database replicates (it has a Spock node) but records no hub: goat_hub_site is empty, or the hub authority (hub-authority/kratos.sql) is not installed. Without the record the tool cannot tell whether this site is the hub, so it stopped before it wrote anything."
+causes:
+  - "goatnet_hub_site is unset in this site's group_vars"
+  - "ory-narrow-repset has not run since Spock was wired, or ran with ory_spock_platform_admin_ceiling off"
+fixes:
+  - "set goatnet_hub_site in the goatnet's group_vars and run ory-narrow-repset at this site, then run the tool again"
+read: docs/design/island-mode-write-inventory.md
+exit: 2
+matches:
+  - "GB-563: "

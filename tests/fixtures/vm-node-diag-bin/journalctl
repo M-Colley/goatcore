@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+# Stand-in for journalctl in tests/test_vm_node_diag.py: a unit line with a token.
+echo "2026-11-29T00:00:01+00:00 node python3[1]: reload with ADMIN_TOKEN=FAKE-SECRET-FOUR"
+echo "2026-11-29T00:00:02+00:00 node curl[2]: Authorization: Bearer FAKE-SECRET-FIVE"

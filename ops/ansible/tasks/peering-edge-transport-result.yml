@@ -1,0 +1,103 @@
+---
+# Phase 11's edge result for a two-driver peering (drivers: two) over ipsec-fips: what
+# the edge holds once peering-edge.yml converged, written to peering_transport_result on
+# the driver as goatbuilder.phase11-edge/v1. The controller's import checks the two
+# identities are the agreement's, our leaf is our identity's (and, given our IPsec CA,
+# issued by it), the link service is active and the link interface holds our link
+# address, and names the partner CA's sha256 for the operator to read against the
+# partner's (docs/design/federation-two-drivers.md, "Phase 11: the transport, on the
+# edge alone").
+#
+# Only public material is read: our leaf certificate (its subject, fingerprint and the
+# certificate itself) and the partner CA certificate's fingerprint. The private key is
+# never opened.
+- name: peering edge transport result | the peering it is for
+  ansible.builtin.assert:
+    that:
+      - (peering_transport_peering | default('')) | length > 0
+    fail_msg: >-
+      peering_transport_result is set and peering_transport_peering is not: the result
+      names the peering the controller imports it for. The edge driver's goatbuilder
+      passes both.
+
+- name: peering edge transport result | is the link service active
+  ansible.builtin.command:
+    argv: [systemctl, is-active, "goat-peering-link@{{ peering_edge_name }}.service"]
+  register: _petr_service
+  changed_when: false
+  failed_when: false
+
+- name: peering edge transport result | read the link interface's addresses
+  ansible.builtin.command:
+    argv: [ip, -o, -4, addr, show, dev, "{{ peering_edge_link_ifname }}"]
+  register: _petr_addr
+  changed_when: false
+
+- name: peering edge transport result | read our leaf's subject
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ peering_edge_cert_path }}", -noout, -subject, -nameopt, RFC2253]
+  register: _petr_subject
+  changed_when: false
+
+- name: peering edge transport result | read our leaf's fingerprint
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ peering_edge_cert_path }}", -noout, -fingerprint, -sha256]
+  register: _petr_leaf_fp
+  changed_when: false
+
+- name: peering edge transport result | read our leaf certificate
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ peering_edge_cert_path }}", -outform, PEM]
+  register: _petr_leaf_pem
+  changed_when: false
+
+- name: peering edge transport result | read the partner CA's fingerprint
+  ansible.builtin.command:
+    argv: [openssl, x509, -in, "{{ peering_edge_remote_ca_path }}", -noout, -fingerprint, -sha256]
+  register: _petr_ca_fp
+  changed_when: false
+
+- name: peering edge transport result | the folder of the result, on the driver
+  ansible.builtin.file:
+    path: "{{ peering_transport_result | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+
+- name: peering edge transport result | write it on the driver
+  ansible.builtin.copy:
+    content: >-
+      {%- set addrs = [] -%}
+      {%- for line in _petr_addr.stdout_lines -%}
+      {%- set f = line.split() -%}
+      {%- if 'inet' in f -%}{%- set _ = addrs.append(f[f.index('inet') + 1]) -%}{%- endif -%}
+      {%- endfor -%}
+      {%- set subject = _petr_subject.stdout | trim | regex_replace('^subject=\\s*', '') -%}
+      {%- set cn = subject | regex_search('(?:^|,)CN=([^,]+)', '\\1') | default([], true) | first | default('') -%}
+      {{ {
+        'schema': 'goatbuilder.phase11-edge/v1',
+        'peering': peering_transport_peering,
+        'side': 'edge',
+        'transport': 'ipsec-fips',
+        'interface': peering_edge_link_ifname,
+        'link_service': {
+          'unit': 'goat-peering-link@' ~ peering_edge_name ~ '.service',
+          'active': (_petr_service.stdout | trim) == 'active'
+        },
+        'local_id': peering_edge_local_id,
+        'remote_id': peering_edge_remote_id,
+        'leaf': {
+          'subject_cn': cn,
+          'sha256': _petr_leaf_fp.stdout | trim | regex_replace('^[^=]*=', '') | replace(':', '') | lower,
+          'pem': _petr_leaf_pem.stdout | trim
+        },
+        'partner_ca': {
+          'sha256': _petr_ca_fp.stdout | trim | regex_replace('^[^=]*=', '') | replace(':', '') | lower
+        },
+        'addresses': addrs
+      } | to_nice_json }}
+    dest: "{{ peering_transport_result }}"
+    mode: "0644"
+  delegate_to: localhost
+  become: false

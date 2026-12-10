@@ -22,13 +22,41 @@ spock_drift_watch_jitter_sec: 120
 # already exists.
 spock_drift_watch_textfile_dir: /var/lib/node_exporter/textfile
 
-# Peers. A first site has a single postgres-a entry; phase2 gains
+# Peers. Left empty (the default), the role reads this site and every peer
+# site its Spock node wires: spock_mesh_target_peers, from the inventory walk
+# of spock-mesh-peering's tasks/peer-sites.yml, which spock-drift-watch.yml,
+# site-bootstrap's Phase 7B and spock-mesh-peering itself run first. There is
+# no second list. Each is read at its publisher host, port 5432, as the
+# goatnet's replicator login (spock_drift_watch_peer_user), whose password is
+# the one cluster-wide value read under the founder's name
+# (spock_drift_watch_password_env); tasks/peer-grants.yml gives that login
+# SELECT on what drift-watch reads at this site. A list set here is used as it
+# stands, in the form below.
+#
+# A first site has a single postgres-a entry; phase2 gains
 # postgres-b; a multi-site deployment adds peer-site entries.
 # Each peer needs `name`, `host`, `port`, `dbname`, `user`,
 # `password_env` (env var name holding the password). Credentials
 # live in /etc/spock-drift-watch.env and are referenced by env-var
-# name; the script reads them at run time.
+# name; the script reads them at run time. A table entry with `where`
+# (hydra.networks below) is read only as a peer user that is not a
+# superuser: with postgres or another superuser it is skipped with GB-544.
+# A peer user that is a member of a superuser role has every entry of its
+# database skipped with GB-544.
 spock_drift_watch_peers: []
+
+# The login drift-watch reads every site as, when it derives the peers: the
+# replicator (spock-mesh-peering), neither a superuser nor a member of one.
+spock_drift_watch_peer_user: "{{ spock_mesh_replicator_user | default('replicator') }}"
+# The variable that holds its password where the play runs, named as
+# spock-mesh-peering reads it: <FOUNDER>_REPLICATOR_PASS first, this site's
+# own <SITE>_REPLICATOR_PASS when that is empty.
+spock_drift_watch_password_env: >-
+  {{ ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_REPLICATOR_PASS'
+     if lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_REPLICATOR_PASS')
+     else (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS' }}
+# This site's Postgres container, where tasks/peer-grants.yml grants.
+spock_drift_watch_postgres_container: "{{ spock_mesh_postgres_container | default('postgres-a') }}"
 
 # Watched tables. Default reconcile-list matches §5 of
 # docs/design/daily-state-reconciliation.md.
@@ -65,7 +93,34 @@ spock_drift_watch_tables:
   # the pre-seeded shared row (1970, ADR 1010 D7, F-002) must match.
   - { db: hydra,   table: networks, where: "created_at < '2013-01-01'" }
 
+# The portal registry, whose apply log drift-watch counts when a table of it
+# is watched: its database and the schema its tables are in, from
+# goat-zenoh-portal-store's own defaults (tasks/main.yml loads them), so they
+# follow admin_stores_shared_database (ADR 1296): the portal_registry
+# database and public while it is false, goat_admin and schema
+# portal_registry while it is true.
+# Rendered without that include (a static render of the role's defaults, as
+# render-diff does), the same answer comes from the same flag and names.
+spock_drift_watch_apply_db: >-
+  {{ portal_db_database | default((admin_stores_database | default('goat_admin'))
+     if (admin_stores_shared_database | default(false) | bool) else (portal_db_name | default('portal_registry'))) }}
+spock_drift_watch_apply_schema: >-
+  {{ portal_db_tables_schema | default((portal_db_schema | default('portal_registry'))
+     if (admin_stores_shared_database | default(false) | bool) else 'public') }}
+
 # Whether the timer is enabled. Default true; set to false on hosts
 # that should not run drift-watch (e.g. when this role is installed
 # but a different orchestrator is the canonical drift-watch runner).
 spock_drift_watch_enabled: true
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+# `postgresql-client` is the distro-default version (Ubuntu 22.04 → pg14,
+# Ubuntu 24.04 → pg16). The Postgres wire protocol is backward-compatible, so a
+# pg14 client talking to a pg16 server is fine for the drift-watch script's
+# read-only queries. Avoids adding the PGDG apt repo just to pull a
+# version-matched client.
+spock_drift_watch_packages:
+  - postgresql-client
+  - jq
+  - python3

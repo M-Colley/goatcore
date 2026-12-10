@@ -127,6 +127,25 @@
     quiet: true
   when: portal_store == 'postgres'
 
+# portal_db_tls: the certificate comes from the portal role's spiffe-helper,
+# whose image is the digest-pinned fabric_health_spiffe_helper_image from the
+# SPIRE group_vars unless portal_spiffe_helper_image is set; the DSNs it changes
+# exist only on a Postgres store.
+- name: goat-zenoh-portal-store | gate — database TLS needs a Postgres store and a pinned spiffe-helper
+  ansible.builtin.assert:
+    that:
+      - portal_db_tls | string | lower in ['true', 'false']
+      - not (portal_db_tls | bool) or portal_store == 'postgres'
+      - >-
+        not (portal_db_tls | bool)
+        or (portal_spiffe_helper_image | default(fabric_health_spiffe_helper_image | default(''))) is search('@sha256:[0-9a-f]{64}$')
+    fail_msg: >-
+      portal_db_tls is {{ portal_db_tls | to_json }}: it must be true or false,
+      and true needs portal_store postgres (it is {{ portal_store }}) and the
+      spiffe-helper image pinned by digest (fabric_health_spiffe_helper_image
+      from the SPIRE group_vars, or portal_spiffe_helper_image).
+    quiet: true
+
 - name: goat-zenoh-portal-store | gate — summary
   ansible.builtin.debug:
     msg: >-

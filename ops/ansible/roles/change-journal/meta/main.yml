@@ -1,0 +1,28 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+galaxy_info:
+  role_name: change_journal
+  author: goat-maintainer
+  license: Apache-2.0
+  min_ansible_version: "2.14"
+  description: >-
+    Installs the compacted change journal (ADR 1290) into a site's replicated
+    databases, from the checkout or a release, pinned by the digest of its SQL.
+  platforms:
+    - name: Ubuntu
+      versions:
+        - jammy
+        - noble
+
+# Universal deploy-rollback ledger (ADR 1060). The row records the SQL digest
+# installed (change_journal_ref). change-journal-deploy.yml ends a host whose
+# goatnet has not turned the journal on before this role, so no row is written
+# there.
+dependencies:
+  - role: rollback-ledger
+    vars:
+      rollback_component: change-journal
+      # SQL in the database, installed by this role from a pinned file. Undo is
+      # this play with change_journal_state=absent, or an earlier pin.
+      rollback_artifact_type: config
+      rollback_ref: "{{ change_journal_ref }}"

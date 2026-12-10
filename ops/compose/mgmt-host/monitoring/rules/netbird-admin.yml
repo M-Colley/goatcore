@@ -1,0 +1,22 @@
+# NetBird admin alert rules (ADR 1205 D10, ADR 1182 item 7).
+#
+# netbird_admin_reconcile_stray_admins is the NetBird admin reconciler's count
+# of human NetBird admins whose active Kratos identity at this site does not
+# map to admin (roles/netbird-admin-reconcile, node_exporter textfile). The
+# reconciler promotes only the people its own site's Kratos names and never
+# demotes, so a stray admin stays until someone acts: one written into
+# users.role directly, at this site or replicated from another, or one whose
+# platform-admin group was removed without the NetBird role following.
+groups:
+  - name: netbird-admin
+    rules:
+      - alert: NetBirdStrayAdmin
+        expr: netbird_admin_reconcile_stray_admins > 0
+        for: 10m
+        labels:
+          severity: critical
+          component: netbird
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} NetBird admin(s) at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} that no Kratos identity there entitles"
+          description: "The NetBird admin reconciler found human NetBird admins whose active Kratos identity does not hold PLATFORM-ADMIN (the STRAY lines in its journal name them). A NetBird admin that no site's Kratos entitles may have been written into users.role directly, possibly at another site and replicated here (ADR 1205 D10). If the person should not be an admin, run goat admin platform-admin revoke for them, or ops/ansible/netbird-role-realign.yml; if they should, grant PLATFORM-ADMIN at the hub."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/platform-admin-lifecycle.md"

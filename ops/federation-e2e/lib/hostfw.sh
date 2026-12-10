@@ -106,8 +106,9 @@ drill_reach_ip() { echo "$NB.$(octet "$1").$((40 + $(party_pos "$2")))"; }
 # carries the role (an older tree's plays never read these values). One file in the parent
 # group peering_edges, whose children are every peering's edge group: the values are the same
 # for each of this sovereign's peerings (see above), and a tree with no peering yet (scenario
-# nothing-hand-written) gets no peering's group directory. `goatbuilder federate allocate`
-# reads a hand-written file in a peering's edge group as that peering already running (GB-230).
+# nothing-hand-written) gets no peering's group directory, so nothing here can be read as a
+# peering's own values (`goatbuilder federate allocate` reads a hand-written file in a peering's
+# edge group that sets one as that peering already running, GB-230).
 # A unit that changes one edge (units/nodesec.sh) writes that peering's own group, which
 # overrides this one. $1 sovereign, $2 its clone.
 edge_fw_declare() {

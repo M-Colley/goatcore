@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed. Built (the `goat-peering-forwarder` role); not yet run between two real environments. Nothing in a live goatnet changes on merge |
+| Status | Accepted — built: the `goat-peering-forwarder` role and the edge carrier (#30), driven by `goatbuilder federate` (`crates/goatbuilder/src/federate/forwarder.rs`, #343); not yet run between two real environments. Nothing in a live goatnet changes on merge |
 | Date | 2026-11-06 |
 | Deciders | operator |
 | Repo scope | goat core (federation design, runbook, package spec; the forwarder role and its CI guard when built) |

@@ -1,0 +1,14 @@
+code: GB-588
+tool: goatbuilder
+title: a joining site's cert manifest names a CA other than its founder's, or asks for a CA to be minted
+what: "A joining site (goatnet_founder: false and join_founder_site: <founder> in its group_vars) is part of its founder's goatnet, so its leaf certificates are signed by the founder's CA, whose root the plays read at ops/enrollment/ca/<founder>/root-cert.pem. ops/scripts/mint-site-certs.sh refuses a joiner's manifest (ops/enrollment/manifests/<joiner>-certs.yaml) whose ca.root_cert is another path, and never mints a CA for a joiner: a CA minted for it would sign leaves the founder does not trust. Standup phase 4 and join-node phase 13 run the script; nothing was minted."
+causes:
+  - "the joiner's manifest was written from TEMPLATE-certs.yaml with the joiner's own name in its ca block"
+  - "--mint-ca-if-missing was given for a joiner whose founder's CA root or key is not on this machine"
+fixes:
+  - "copy the ca block of ops/enrollment/manifests/<founder>-certs.yaml into ops/enrollment/manifests/<joiner>-certs.yaml, unchanged"
+  - "bring the founder's root (ops/enrollment/ca/<founder>/root-cert.pem) and its age-encrypted key (the manifest's ca.root_key) to this machine, then run again without --mint-ca-if-missing"
+read: docs/tutorials/02-first-federated-node.md
+exit: 1
+matches:
+  - "GB-588: "

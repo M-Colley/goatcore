@@ -16,7 +16,11 @@
 # goat-standup.sh (phase 6) and `goatbuilder standup` / `goatbuilder join-node`
 # run it for a joiner. A site that needs a different seed keeps its own
 # <site>-seed-from-peer.yml; the drivers run that file in place of this one
-# when it exists.
+# when it exists. A copy of this file starts with
+#   # derived-from: site-seed-from-peer.yml sha256:<this file's sha256>
+# and the drivers refuse it (GB-362, ops/scripts/check-site-play-current.py)
+# once this file has changed since: re-derive the copy. A wrapper that imports
+# this play needs no such line.
 #
 # Inputs:
 #   site_id             (-e, required) the joiner's site id. The play targets
@@ -26,12 +30,21 @@
 #                       joiner) the founder's site id. The seed source is the
 #                       first host of <join_founder_site>_hosts, the founder's
 #                       active mgmt node; seed_peer_host names a different one.
+#   seed_schema_wait_retries, seed_schema_wait_delay
+#                       (-e, default 36 x 5 s, three minutes) how long the
+#                       seed waits for the joiner's management server to run
+#                       and its migrated netbird schema to be readable. The
+#                       server makes that schema; with the site's own issuer it
+#                       exits at boot until that issuer (deployed by ory-deploy,
+#                       just before the seed) answers its discovery document.
 #   force_reseed        (-e, default false) re-seed an already-populated
 #                       node: the seed tables (exactly the sets below) are
 #                       emptied first, then loaded. The guard below refuses
-#                       otherwise, and refuses force_reseed on a node that is
-#                       already a Spock node (emptying a subscribed table
-#                       would replicate the deletes to the goatnet).
+#                       otherwise. Unforced, only hydra_jwk is emptied first:
+#                       the joiner's own Hydra wrote its signing keys there
+#                       when ory-deploy started it. Every seed refuses a node
+#                       that is already a Spock node (emptying a subscribed
+#                       table would replicate the deletes to the goatnet).
 #
 # The seed runs on ONE node: the first host of the target group (the active
 # mgmt node), or the node `-l` narrows to. A second node at the joiner site
@@ -61,6 +74,9 @@
     _founder_group: "{{ (join_founder_site | default('')) | replace('-', '_') ~ '_hosts' }}"
     peer_host: "{{ seed_peer_host | default((groups[_founder_group] | default([])) | first | default('')) }}"
     postgres_container: postgres-a
+    management_container: management-a
+    seed_schema_wait_retries: 36
+    seed_schema_wait_delay: 5
     force_reseed: false
     seed_stage_name: "{{ site_id | default('site') }}-seed"
     local_stage_dir: "/tmp/{{ seed_stage_name }}-stage"
@@ -96,6 +112,7 @@
         tables:
           - hydra_client
           - hydra_jwk
+          - goat_revocations      # revocation ledger (ADR 1193)
 
   tasks:
     # The seed loads on one node only: the first of the play's hosts (the
@@ -118,14 +135,34 @@
           {{ _founder_group }} is the source), or pass -e seed_peer_host=<host>.
           The source must be a founder node, not this one.
 
-    - name: "seed | probe local netbird.accounts row count"
-      ansible.builtin.command:
+    # The schema comes from management's AutoMigrate. The management server
+    # may still be restarting when the seed starts: with the site's own issuer
+    # it exits at boot until that issuer, deployed just before the seed,
+    # serves its discovery document. Wait, bounded, for the server to run and
+    # the table to be readable.
+    - name: "seed | wait for {{ management_container }} to run and netbird.accounts to be readable"
+      ansible.builtin.shell:
         cmd: >-
+          state=$(docker inspect -f '{% raw %}{{.State.Status}}{% endraw %}' {{ management_container }} 2>&1);
+          [ "$state" = running ] || { echo "{{ management_container }} is $state" >&2; exit 3; };
           docker exec {{ postgres_container }} psql -U postgres -d netbird -tAc
           "SELECT count(*) FROM accounts"
       register: local_accounts
+      until: local_accounts.rc == 0
+      retries: "{{ seed_schema_wait_retries | int }}"
+      delay: "{{ seed_schema_wait_delay | int }}"
       changed_when: false
       failed_when: false
+
+    - name: "seed | read {{ management_container }}'s state and last log lines (the wait ran out)"
+      ansible.builtin.shell:
+        cmd: >-
+          docker inspect -f '{% raw %}{{.State.Status}} restarts={{.RestartCount}} exit={{.State.ExitCode}}{% endraw %}' {{ management_container }} 2>&1;
+          docker logs --tail 20 {{ management_container }} 2>&1
+      register: management_diag
+      changed_when: false
+      failed_when: false
+      when: local_accounts.rc != 0
 
     - name: "seed | require the netbird schema to already exist (PASS 1 must have run)"
       ansible.builtin.assert:
@@ -133,9 +170,52 @@
           - local_accounts.rc == 0
         fail_msg: >-
           Could not read netbird.accounts on {{ inventory_hostname }}
-          (rc={{ local_accounts.rc }}). The schema is not present yet; run
-          PASS 1 first: site-bootstrap.yml -e participates_in_spock=false. The
-          seed is data-only and needs the migrated (empty) schema to load into.
+          (rc={{ local_accounts.rc }}) after waiting
+          {{ (seed_schema_wait_retries | int) * (seed_schema_wait_delay | int) }} s.
+          The schema is not present yet: {{ management_container }} makes it when
+          it starts. Its probe said: {{ local_accounts.stderr | default('') | trim }}.
+          {{ management_container }}, then its last log lines:
+          {{ management_diag.stdout_lines | default([]) }}. If PASS 1 did not
+          run, run it first: site-bootstrap.yml -e participates_in_spock=false.
+          The seed is data-only and needs the migrated (empty) schema to load
+          into.
+
+    # A resumed join-node (--from 13) runs the seed again on a node it already
+    # seeded. When every seed table still equals the founder's, the seed is
+    # done: nothing is loaded, and the run goes on. A table that differs is
+    # refused below, as before. The comparison is spock-seed-current-check's
+    # own (read-only; only table names and row counts are printed).
+    - name: "seed | a populated node: does every seed table still equal the founder's"
+      ansible.builtin.include_tasks: tasks/spock-seed-compare.yml
+      vars:
+        seed_check_phase: before
+        seed_check_attempt: 1
+        # One comparison, no retry. A node already replicating from the founder
+        # (a resume after the Spock wiring) first waits for the subscriptions
+        # to catch up, as the check play does.
+        seed_check_attempts: 1
+        seed_check_retry_delay: 0
+        seed_check_catch_up_seconds: 120
+        peer_postgres_container: "{{ postgres_container }}"
+      when:
+        - (local_accounts.stdout | trim | int) > 0
+        - not (force_reseed | bool)
+        - peer_host | length > 0
+        - peer_host != inventory_hostname
+
+    - name: "seed | already seeded, and still the founder's: nothing to load"
+      ansible.builtin.debug:
+        msg: >-
+          {{ inventory_hostname }} is already seeded: every seed table equals
+          the founder {{ peer_host }}'s. Nothing is loaded.
+      when: &seeded_and_current
+        - (local_accounts.stdout | trim | int) > 0
+        - not (force_reseed | bool)
+        - seed_check_equal | default(false) | bool
+
+    - name: "seed | end here for this node, already seeded"
+      ansible.builtin.meta: end_host
+      when: *seeded_and_current
 
     - name: "seed | refuse to overwrite a populated account unless -e force_reseed=true"
       ansible.builtin.assert:
@@ -144,11 +224,45 @@
         fail_msg: >-
           netbird.accounts on {{ inventory_hostname }} already has
           {{ local_accounts.stdout | trim }} row(s): this node looks already
-          seeded or already federated. Refusing to re-seed. To overwrite on
-          purpose, re-run with -e force_reseed=true (it empties the seed
-          tables, then loads the dumps).
+          seeded or already federated, and its seed tables differ from the
+          founder's ({{ seed_check_differs | default([]) | join('; ') }}).
+          Refusing to re-seed. To overwrite on purpose, re-run with
+          -e force_reseed=true (it empties the seed tables, then loads the dumps).
 
-    - name: "seed | with force_reseed, probe whether this node is already a Spock node"
+    # The seed's SQL (the guard, the restore) resolves names through each
+    # database's own path, so it runs only in databases postgres owns.
+    - name: "seed | each seed database is owned by postgres, at the peer and here"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, "{{ postgres_container }}", psql, -X, -U, postgres, -d, postgres, -tAc,
+               "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item.1 }}'"]
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ [peer_host, inventory_hostname] | product(seed_databases | map(attribute='db')) | list }}"
+      loop_control:
+        label: "{{ item.0 }} {{ item.1 }}"
+      register: _seed_db_owner
+      changed_when: false
+      failed_when: _seed_db_owner.rc != 0 or (_seed_db_owner.stdout | trim) != 'postgres'
+
+    # Postgres owning the database is not enough on its own: nothing in it (a table,
+    # index, sequence, view or schema) may be owned by a role that is not a superuser
+    # (pg_database_owner, which owns public, stands for postgres here), unless no
+    # login can act as it: a role that cannot log in and has no members, such as
+    # cj_owner, which owns the change journal (ADR 1290).
+    # The failure names each object and its owner.
+    - name: "seed | nothing in each seed database is owned by a login, at the peer and here"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ postgres_container }}", psql, -X, -U, postgres, -d, "{{ item.1 }}", -tAc,
+               "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' AND (r.rolcanlogin OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid)) ORDER BY 1"]
+      delegate_to: "{{ item.0 }}"
+      loop: "{{ [peer_host, inventory_hostname] | product(seed_databases | map(attribute='db')) | list }}"
+      loop_control:
+        label: "{{ item.0 }} {{ item.1 }}"
+      register: _seed_db_objects
+      changed_when: false
+      failed_when: _seed_db_objects.rc != 0 or (_seed_db_objects.stdout | trim | length > 0)
+
+    - name: "seed | probe whether this node is already a Spock node"
+      # psql-search-path: only netbird, kratos, hydra — the play's seed_databases; postgres owns each (checked first)
       ansible.builtin.shell:
         cmd: |
           set -euo pipefail
@@ -167,32 +281,31 @@
         executable: /bin/bash
       register: _spock_local_nodes
       changed_when: false
-      when: force_reseed | bool
 
-    - name: "seed | refuse force_reseed on a node that is already a Spock node"
+    - name: "seed | refuse to seed a node that is already a Spock node"
       ansible.builtin.assert:
         that:
           - _spock_local_nodes.stdout_lines | reject('match', '^[a-z_]+=0$') | list | length == 0
         fail_msg: >-
-          force_reseed empties the seed tables, and {{ inventory_hostname }} is
+          The seed empties seed tables ({{ 'all of them, force_reseed' if force_reseed | bool else 'hydra_jwk' }}), and {{ inventory_hostname }} is
           already a Spock node ({{ _spock_local_nodes.stdout_lines | join(', ') }}):
           the deletes would replicate to every site it subscribes with. A seed
           precedes subscription wiring; re-seeding a federated node is a
           detach-and-rejoin, not a re-run of this play.
         quiet: true
-      when: force_reseed | bool
 
     # Revocation guard (ADR 1193) on BOTH ends before the dump: goat_revocations
     # is in the seed set, so it must exist on the peer to dump and here to
     # restore into. Idempotent. The restore transaction saves and disables
     # triggers only on the seed tables, then restores their exact firing modes.
     - name: "seed | install the revocation guard on the peer and locally"
+      # psql-search-path: only netbird, kratos, hydra — the play's seed_databases; postgres owns each (checked first)
       ansible.builtin.command:
         argv: [docker, exec, -i, -u, postgres, "{{ postgres_container }}",
                psql, -U, postgres, -d, "{{ item.1 }}", -v, ON_ERROR_STOP=1, -q]
         stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../postgres/spock/revocation-guard/' ~ item.1 ~ '.sql') }}"
       delegate_to: "{{ item.0 }}"
-      loop: "{{ [peer_host, inventory_hostname] | product(['netbird', 'kratos']) | list }}"
+      loop: "{{ [peer_host, inventory_hostname] | product(['netbird', 'kratos', 'hydra']) | list }}"
       loop_control:
         label: "{{ item.0 }} {{ item.1 }}"
       changed_when: true
@@ -206,6 +319,18 @@
         argv: [docker, exec, -i, -u, postgres, "{{ postgres_container }}",
                psql, -U, postgres, -d, netbird, -v, ON_ERROR_STOP=1, -q]
         stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../postgres/spock/hub-authority/netbird.sql') }}"
+      delegate_to: "{{ item }}"
+      loop: "{{ [peer_host, inventory_hostname] }}"
+      changed_when: true
+
+    # Network serial floor and setup-key usage count (inventory rule X15) on
+    # BOTH ends, the same file spock-mesh-peering installs: its two tables are
+    # in the netbird seed set, so the data-only load needs them at the joiner.
+    - name: "seed | install the network serial floor on the peer and locally"
+      ansible.builtin.command:
+        argv: [docker, exec, -i, -u, postgres, "{{ postgres_container }}",
+               psql, -U, postgres, -d, netbird, -v, ON_ERROR_STOP=1, -q]
+        stdin: "{{ lookup('ansible.builtin.file', playbook_dir ~ '/../postgres/spock/network-serial/netbird.sql') }}"
       delegate_to: "{{ item }}"
       loop: "{{ [peer_host, inventory_hostname] }}"
       changed_when: true
@@ -265,11 +390,13 @@
           loop_control:
             label: "{{ item.db }}"
 
-        # Save trigger modes, optionally delete, load, and restore the modes in
+        # Save trigger modes, delete (hydra_jwk always, every seed table with
+        # force_reseed), load, and restore the modes in
         # ONE transaction per database. ALWAYS triggers ignore replica mode;
         # disabling them explicitly is required for populated immutable ledgers.
         # A failed load rolls back this database's deletion and trigger changes.
         - name: "seed | restore each dump into the local postgres (data-only)"
+          # psql-search-path: only netbird, kratos, hydra — the play's seed_databases; postgres owns each (checked first)
           ansible.builtin.shell:
             cmd: |
               set -euo pipefail

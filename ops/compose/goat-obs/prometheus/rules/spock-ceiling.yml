@@ -1,0 +1,24 @@
+# A platform-admin grant not made at the hub (ADR 1205 D10, ADR 1240).
+#
+# The guard at each peer applies a replicated grant of PLATFORM-ADMIN without
+# the group and records it in goat_ceiling_refused; spock-drift-watch counts
+# that table per peer into spock_ceiling_refused_rows (node_exporter textfile
+# on each core node). The count is the table as it stands, written hourly, so
+# the alert keys on an increase.
+#
+# One home for both stacks: the mgmt-host stack (observability role) and a
+# site's obs machine (obs-host role, obs_rule_files) install this file, so
+# the alert reaches the Alertmanager of whichever stack scrapes the core node.
+# Safe where drift-watch does not run: no series, no absent(), silence.
+groups:
+  - name: spock-ceiling
+    rules:
+    - alert: SpockCeilingRefused
+      expr: increase(spock_ceiling_refused_rows[2h]) > 0
+      labels:
+        severity: critical
+        component: spock
+      annotations:
+        summary: "Peer {{ $labels.peer }} refused {{ $value | printf \"%.0f\" }} platform-admin grant(s) not made at the hub"
+        description: "The platform-admin guard at peer {{ $labels.peer }} (database {{ $labels.db }}) applied a replicated grant of PLATFORM-ADMIN without the group (ADR 1205 D10). Read goat_ceiling_refused there for the identity, the sending node (origin), the reason, the groups as received and committed_at. Reason not_hub: the sending site made the grant past its own guard; treat that site as broken into and consider the hub's sever_site (ADR 1205 D4). Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason no_hub: goat.hub_site is not set at the peer; set goatnet_hub_site and run the ory-narrow-repset role."
+        runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md"

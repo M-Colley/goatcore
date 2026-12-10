@@ -17,6 +17,52 @@
 {{end}}
 {{if .GroupsError}}<div class="banner error">Group vocabulary unavailable, so Release actions are disabled — {{.GroupsError}}</div>{{end}}
 
+{{with .Census}}
+<section class="census" id="census-band" data-state="{{.State}}">
+  <h2>Machines with no inventory record</h2>
+  {{if eq .State "unset"}}
+    <div class="banner warn" id="census-unset">This console is given no census report ({{.Detail}}), so it cannot say whether every live machine is declared.</div>
+  {{else if eq .State "noreport"}}
+    <div class="banner warn" id="census-noreport">No census report on this host ({{.Detail}}): machine-provenance-guard has not run its census here. Whether every live machine is declared is not known.</div>
+  {{else if eq .State "broken"}}
+    <div class="banner error" id="census-broken">The census report cannot be read — {{.Detail}}. Whether every live machine is declared is not known.</div>
+  {{else if eq .State "unread"}}
+    <div class="banner error" id="census-unread">The last census, at {{.CheckedAtText}}, read nothing — {{.Detail}}. This says nothing about the machines on the goatnet; it is not a clean result.</div>
+  {{else if eq .State "findings"}}
+    <div class="banner error" id="census-findings">{{if .Stale}}As of {{.CheckedAtText}}: {{end}}{{.Undeclared}} live machine{{if ne .Undeclared 1}}s are{{else}} is{{end}} on this goatnet that no record in the inventory on main accounts for (each row says why). Merge the inventory change that declares each one and run machine-provenance-guard.yml again from main, or remove the machine.</div>
+    {{if .Report.Peers}}
+    <table class="census-peers" id="census-peers">
+      <thead><tr><th>Mesh peer ({{.Report.InfraGroup}})</th><th>Mesh address</th><th>Peer ID</th><th>Why</th></tr></thead>
+      <tbody>{{range .Report.Peers}}<tr><td>{{.Name}}</td><td><code>{{.IP}}</code></td><td><code class="muted">{{.ID}}</code></td><td>{{.Reason}}</td></tr>{{end}}</tbody>
+    </table>
+    {{end}}
+    {{if .Report.Nodes}}
+    <table class="census-nodes" id="census-nodes">
+      <thead><tr><th>Spock node</th><th>In databases</th></tr></thead>
+      <tbody>{{range .Report.Nodes}}<tr><td><code>{{.Node}}</code></td><td>{{range $i, $d := .Databases}}{{if $i}}, {{end}}{{$d}}{{end}}</td></tr>{{end}}</tbody>
+    </table>
+    {{end}}
+  {{else if eq .State "stale"}}
+    <div class="banner warn" id="census-stale-result">The last census ran at {{.CheckedAtText}}, {{.AgeHours}} hours ago, and is not a current result: the guard has not completed a run since. Whether every live machine is declared now is not known. Check <code>systemctl list-timers machine-provenance-guard.timer</code> on the management host.</div>
+  {{else}}
+    <p id="census-clean">Every judged peer{{if .Report.SpockRead}} and every Spock node{{end}} is declared in the inventory on main.</p>
+  {{end}}
+  {{if or (eq .State "findings") (eq .State "clean") (eq .State "stale")}}
+  <p class="muted" id="census-checked">
+    Checked at {{.CheckedAtText}} · {{.Report.PeersJudged}} peer{{if ne .Report.PeersJudged 1}}s{{end}} in {{.Report.InfraGroup}} judged ·
+    {{.Report.NotJudged}} peer{{if ne .Report.NotJudged 1}}s{{end}} outside it not judged (people's devices and gear)
+    {{if .Report.SpockRead}}· spock.node read in {{range $i, $d := .Report.SpockDBs}}{{if $i}}, {{end}}{{$d}}{{end}}{{else}}· no Spock node read on this host{{end}}
+  </p>
+  {{end}}
+  {{if .CommitShort}}
+  <p class="muted" id="census-declared">Inventory read from <code>{{.CommitShort}}</code> on {{.Report.DeclaredFrom.Ref}} at {{.DeclaredAtText}}. A machine declared since then still shows here until machine-provenance-guard.yml runs again from main.</p>
+  {{end}}
+  {{if and .Stale (ne .State "stale")}}
+  <div class="banner warn" id="census-stale">This report is {{.AgeHours}} hours old: the guard has not completed a run since. Check <code>systemctl list-timers machine-provenance-guard.timer</code> on the management host.</div>
+  {{end}}
+</section>
+{{end}}
+
 {{if not .RecordsAvailable}}
   <div class="banner error" id="holds-banner-records">Hold records unavailable — {{.RecordsError}}. Rows below come from the mesh alone: a peer in a hold group with no readable record shows kind unknown.</div>
 {{end}}

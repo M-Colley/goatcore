@@ -82,10 +82,19 @@ def all_stores():
     return p.STORES if p else STORES
 
 
+CLUSTER = set()   # the SPEC names marked `cluster`: shared by every site (spec_from_lines)
+
+
 def spec_from_lines(lines):
     spec = {}
+    CLUSTER.clear()
     for line in lines:
-        name, kind, _comment = line.rstrip("\n").split("|", 2)
+        name, kind, rest = line.rstrip("\n").split("|", 2)
+        _comment, _, klass = rest.partition("|")
+        if klass not in ("", "cluster"):
+            raise Failure(f"unknown class for {name}: only `cluster` or none")
+        if klass == "cluster":
+            CLUSTER.add(name)
         if not re.fullmatch(r"[A-Z][A-Z0-9_]*", name) or name in spec:
             raise Failure("invalid or duplicate SPEC name")
         if kind not in {"hex32", "hex40", "hex48", "b64_32", "b64_36", "uuid"} and not kind.startswith("literal:") and not kind.startswith("pair:"):
@@ -133,8 +142,12 @@ def assignments(path, prefix=None):
     names = set()
     if not path.exists():
         return names
-    if not path.is_file() or path.is_symlink():
-        raise Failure("credential path must be a regular file, not a symlink")
+    # A link is followed, as with-secrets and direnv follow it; what it names
+    # must still be a regular file.
+    if not path.is_file():
+        raise Failure("credential path must be a regular file")
+    if prefix is not None and Path(os.path.realpath(path)).suffix != ".refs":
+        raise Failure(f"{path.name}: a link must name a .refs file; no values printed")
     with path.open() as stream:
         for line in stream:
             if not line.strip() or line.lstrip().startswith("#"):
@@ -302,6 +315,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true")
     mode.add_argument("--spec-json", action="store_true")
+    mode.add_argument("--cluster-json", action="store_true",
+                      help="the names every site shares (a joiner takes the founder's), as a JSON list")
     args = parser.parse_args()
     spec = spec_from_lines(sys.stdin)
     handle = args.bootstrap_operator
@@ -312,6 +327,9 @@ def main():
     if args.spec_json:
         print(json.dumps(spec, sort_keys=True))
         return
+    if args.cluster_json:
+        print(json.dumps(sorted(CLUSTER)))
+        return
     store = store_name()
     if store in value_stores() or store == "env":
         main_values(args, spec, handle, store)
@@ -321,15 +339,35 @@ def main():
     root = Path(common).parent
     refs_dir = root / ".envrc.local.d"
     if store == "openbao":
-        refs_dir = refs_dir / "openbao"       # the green reference tree (ADR 1203)
+        refs_dir = refs_dir / "openbao"       # the green reference tree (ADR 1212)
+    # GOAT_REFS_DIR names the reference directory in place of the checkout's
+    # .envrc.local.d, as with-secrets reads it, for every store.
+    loader_dir = root / ".envrc.local.d"
+    if os.environ.get("GOAT_REFS_DIR"):
+        refs_dir = loader_dir = Path(os.environ["GOAT_REFS_DIR"])
     target = args.file or refs_dir / "30-site-services.refs"
     if target.suffix != ".refs":
         raise Failure("--file must name a .refs file; plaintext output is no longer supported")
     prefix = os.environ.get("GOAT_SECRET_REF_PREFIX", "bao://" if store == "openbao" else "op://")
     if not reference_ok(prefix + "test", prefix):
         raise Failure("invalid GOAT_SECRET_REF_PREFIX")
-    if not args.dry_run and (not target.parent.is_dir() or target.parent.is_symlink()):
-        raise Failure("reference directory must already exist and must not be a symlink")
+    # A linked folder or file is written through: the file it names is replaced,
+    # and the link stays.
+    # A link that names nothing, or loops, is refused, and so is one whose file is not
+    # a .refs file.
+    try:
+        if target.is_symlink() or target.exists():
+            target = target.resolve(strict=True)
+        elif target.parent.is_dir():
+            target = target.parent.resolve(strict=True) / target.name
+    except FileNotFoundError:
+        raise Failure("a linked reference file must name one; no write attempted") from None
+    except (OSError, RuntimeError):
+        raise Failure("a linked reference file loops; no write attempted") from None
+    if target.suffix != ".refs":
+        raise Failure("a linked reference file must name a .refs file; no write attempted")
+    if not args.dry_run and not target.parent.is_dir():
+        raise Failure("reference directory must already exist")
     lock = target.with_name(target.name + ".lock")
     locked = False
     try:
@@ -346,8 +384,10 @@ def main():
         paths = [root / ".envrc.local"]
         paths += list((root / ".envrc.local.d").glob("*.envrc"))
         paths += list((root / ".envrc.local.d").glob("*.refs"))
+        if loader_dir != root / ".envrc.local.d":
+            paths += list(loader_dir.glob("*.refs"))
         for path in paths:
-            if path != target:
+            if os.path.realpath(path) != str(target):
                 present |= assignments(path, prefix if path.suffix == ".refs" else None)
         # Existing values in the command environment also belong to the site.
         present |= {name for name in spec if os.environ.get(name)}

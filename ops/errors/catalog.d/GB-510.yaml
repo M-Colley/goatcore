@@ -1,0 +1,14 @@
+code: GB-510
+tool: goatbuilder
+title: another holder has locked this goatnet
+what: 'Another holder holds the goatnet''s mutation lock, unexpired (ADR 1294), so this run was refused before anything changed. The message names the holder, the session, the purpose and when the lock expires.'
+causes:
+- someone is changing the goatnet now and took the lock first
+- a holder finished but did not release the lock, and it has not yet expired
+fixes:
+- 'goatbuilder lock status <environment> shows who holds it, for what and until when; ask the holder, or wait for its release or expiry'
+- 'only when the holder is gone or agrees: goatbuilder lock break <environment> --reason ''<why>'' (the reason is recorded)'
+read: docs/adr/1294-one-holder-changes-a-goatnet-at-a-time.md
+exit: 3
+matches:
+- 'GB-510: '

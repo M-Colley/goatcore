@@ -1,0 +1,14 @@
+code: GB-478
+tool: goatbuilder
+title: a play would get an empty secret through lookup("env")
+what: "A join-node phase passes a secret to its play as lookup(\"env\", \"NAME\") (phase 13 passes the site's Postgres superuser password, NetBird's datastore key and the backup cipher this way), and the play would get no value for it. Under a value store (env-file, git-crypt, sops) ansible-preflight.sh loads the store itself, so only a name the store lacks counts. Under a reference store (1password, openbao, vaultwarden) ansible-preflight.sh resolves only references already in the environment, so a name this environment does not hold reaches the play empty, and the play stops partway through the node (\"Require POSTGRES_SUPERUSER_PASSWORD\"). join-node checks every phase it will run before the first one. No phase has run."
+causes:
+  - "goatbuilder was run outside ops/scripts/with-secrets, from a shell that does not export the checkout's references"
+  - "the secrets posture holds no value or reference for the name"
+fixes:
+  - "ops/scripts/with-secrets goatbuilder join-node <the same arguments>   (the injector reads the checkout's .envrc.local.d/*.refs and resolves each reference)"
+  - "add the name to the secrets posture, as the message says, then re-run with the same --from"
+read: docs/design/goatbuilder.md
+matches:
+  - "GB-478: "
+exit: 2

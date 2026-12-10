@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted — the operator chose the deprecation period on 2026-11-13 (see "The deprecation period") |
+| Status | Accepted — the deprecation period was decided on 2026-11-13 (see "The deprecation period") |
 | Date | 2026-11-12 |
 | Repo scope | goat core (`goatbuilder`) |
 | Supersedes | — |
@@ -124,7 +124,7 @@ rules above hold in full, and removal waits for 2.0.
 A deprecated command, flag, positional argument or configuration field keeps
 working, with its warning, for at least two minor releases **and** at least
 90 days from the release that first warns. Only after both may a major release
-remove it. The operator chose this period on 2026-11-13.
+remove it. This period was decided on 2026-11-13.
 
 A count of releases alone does not protect a deployment that updates less
 often than releases are cut: at the cadence above (a release every two to

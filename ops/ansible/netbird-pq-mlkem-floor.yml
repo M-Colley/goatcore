@@ -1,0 +1,151 @@
+---
+# netbird-pq-mlkem-floor.yml — set the NetBird management account's ML-KEM floor
+# from the goatnet's pq_mlkem_enabled and pq_mlkem_strict (ADR 1303 decision 3,
+# docs/design/netbird-upgrade-and-mlkem.md "Management floor").
+#
+#   ansible-playbook netbird-pq-mlkem-floor.yml -e target=<site>_hosts
+#
+# The floor is the account setting `pq_mlkem_mode` (off, permissive or strict):
+# each NetBird client runs the stricter of the floor and its own flags. The play
+#   1. derives the mode: strict when pq_mlkem_strict, permissive when
+#      pq_mlkem_enabled, off otherwise; Rosenpass on with ML-KEM is refused;
+#   2. reads the account through the management API and stops with GB-669 when
+#      its settings carry no `pq_mlkem_mode` (a management older than v0.85.0);
+#   3. for strict, reads every peer and stops with GB-670 when any runs a client
+#      older than v0.85.0: strict blocks traffic between a strict peer and a peer
+#      that cannot derive the key (ADR 1303, Consequences);
+#   4. writes the mode with PUT /api/accounts/{id}, the account's other settings
+#      unchanged, only when it differs. The API, not the database, so management
+#      pushes the new floor to every connected peer.
+# Rollback lowers the floor first (ADR 1303 decision 7): set the group_vars lower
+# and run this play before re-enrolling peers with fewer flags.
+#
+# Needs <SITE>_NB_API_TOKEN (SITE = site_id upper-cased, hyphens to
+# underscores), a personal access token of an account admin, in the environment.
+# Runs on the operator's machine; nothing is installed on a host.
+
+- name: NetBird ML-KEM floor from the goatnet's settings
+  hosts: "{{ target }}"
+  gather_facts: false
+  run_once: true
+  vars:
+    nb_pq_mode: >-
+      {{ 'strict' if (pq_mlkem_strict | default(false) | bool)
+         else ('permissive' if (pq_mlkem_enabled | default(false) | bool) else 'off') }}
+    nb_api: "https://{{ public_mgmt_fqdn }}/api"
+    nb_token_envvar: "{{ site_id | upper | replace('-', '_') }}_NB_API_TOKEN"
+    nb_token: "{{ lookup('env', nb_token_envvar) }}"
+    # The first NetBird client release with the hybrid ML-KEM exchange (#7098).
+    nb_pq_min_client: "0.85.0"
+  tasks:
+    - name: pq-floor | Rosenpass and ML-KEM are not both on
+      ansible.builtin.assert:
+        that:
+          - not ((rosenpass_enabled | default(false) | bool) and nb_pq_mode != 'off')
+        fail_msg: >-
+          group_vars set rosenpass_enabled with pq_mlkem_enabled or pq_mlkem_strict.
+          ML-KEM replaces Rosenpass (ADR 1303): set rosenpass_enabled: false.
+        quiet: true
+
+    - name: pq-floor | the API token is in the environment
+      ansible.builtin.assert:
+        that:
+          - nb_token | length > 0
+          - public_mgmt_fqdn | default('') | length > 0
+        fail_msg: >-
+          Set {{ nb_token_envvar }} to an account admin's NetBird access token, and
+          public_mgmt_fqdn in the site's group_vars.
+        quiet: true
+
+    - name: pq-floor | read the account
+      ansible.builtin.uri:
+        url: "{{ nb_api }}/accounts"
+        headers:
+          Authorization: "Token {{ nb_token }}"
+        return_content: true
+      register: _pq_accounts
+      delegate_to: localhost
+      become: false
+      no_log: true
+
+    - name: pq-floor | the account and its settings
+      ansible.builtin.set_fact:
+        _pq_account: "{{ _pq_accounts.json | first }}"
+      delegate_to: localhost
+      become: false
+
+    - name: pq-floor | the management holds an ML-KEM floor (GB-669)
+      ansible.builtin.assert:
+        that:
+          - "'pq_mlkem_mode' in _pq_account.settings"
+        fail_msg: >-
+          GB-669: the NetBird management at {{ nb_api }} returned account settings
+          without pq_mlkem_mode, so it is older than v0.85.0 and cannot hold an
+          ML-KEM floor. Upgrade management (ADR 1303 step 3) before this play.
+        quiet: true
+
+    - name: pq-floor | read the peers (strict only)
+      ansible.builtin.uri:
+        url: "{{ nb_api }}/peers"
+        headers:
+          Authorization: "Token {{ nb_token }}"
+        return_content: true
+      register: _pq_peers
+      delegate_to: localhost
+      become: false
+      no_log: true
+      when: nb_pq_mode == 'strict'
+
+    - name: pq-floor | the peers that cannot run strict
+      ansible.builtin.set_fact:
+        _pq_short: >-
+          {%- set out = [] -%}
+          {%- for p in _pq_peers.json -%}
+          {%- set v = (p.version | default('', true) | string | regex_replace('^v', '')) -%}
+          {%- if not (v is match('^[0-9]+\\.[0-9]+\\.[0-9]+$') and v is version(nb_pq_min_client, '>=')) -%}
+          {%- set _ = out.append(p.hostname ~ ' (' ~ (p.version | default('no version', true)) ~ ')') -%}
+          {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+      delegate_to: localhost
+      become: false
+      when: nb_pq_mode == 'strict'
+
+    - name: pq-floor | every peer can run strict (GB-670)
+      ansible.builtin.assert:
+        that:
+          - _pq_short | length == 0
+        fail_msg: >-
+          GB-670: strict was refused: {{ _pq_short | length }} peer(s) run a NetBird
+          client older than v{{ nb_pq_min_client }} or report no version, and a strict
+          peer passes no traffic to them: {{ _pq_short | join(', ') }}. Upgrade those
+          clients, or remove the peers, then run this play again; until then set
+          pq_mlkem_strict: false (permissive).
+        quiet: true
+      when: nb_pq_mode == 'strict'
+
+    - name: pq-floor | write the floor
+      ansible.builtin.uri:
+        url: "{{ nb_api }}/accounts/{{ _pq_account.id }}"
+        method: PUT
+        headers:
+          Authorization: "Token {{ nb_token }}"
+        body_format: json
+        body:
+          settings: "{{ _pq_account.settings | combine({'pq_mlkem_mode': nb_pq_mode}) }}"
+        return_content: true
+      register: _pq_put
+      delegate_to: localhost
+      become: false
+      no_log: true
+      changed_when: true
+      when: _pq_account.settings.pq_mlkem_mode | default('off') != nb_pq_mode
+
+    - name: pq-floor | the floor management now holds
+      ansible.builtin.debug:
+        msg: >-
+          NetBird ML-KEM floor at {{ nb_api }}:
+          {{ (_pq_put.json.settings.pq_mlkem_mode if (_pq_put is not skipped) else _pq_account.settings.pq_mlkem_mode) }}
+          ({{ 'changed' if (_pq_put is not skipped) else 'unchanged' }}).
+      delegate_to: localhost
+      become: false

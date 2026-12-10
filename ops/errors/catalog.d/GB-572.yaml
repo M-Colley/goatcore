@@ -1,0 +1,12 @@
+code: GB-572
+tool: ansible
+title: a site bundle download's dest names a value the host does not declare
+what: "A run with --bundle (standup-bundle-sources.yml) puts each download at the dest its role names. A dest names a host value, such as site_id, that this host's inventory and group_vars do not declare, so the file has no path on this host. The run stopped before anything was placed."
+causes:
+  - "the host is not in the group the run targets, or that group's group_vars do not set the value"
+fixes:
+  - "declare the value the message names in the site's group_vars, then run again"
+read: docs/design/site-bundle.md
+exit: 2
+matches:
+  - "GB-572: "

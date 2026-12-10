@@ -1,0 +1,4 @@
+[zagros_hosts]
+zagros-core-a ansible_host=192.0.2.1
+[zagros_hosts:vars]
+ansible_user=goat

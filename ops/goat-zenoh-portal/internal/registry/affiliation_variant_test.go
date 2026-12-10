@@ -11,13 +11,13 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 func affRegistry(t *testing.T) *registry.Registry {
 	t.Helper()
-	r, err := registry.Open(pgtest.DSN(t))
+	r, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

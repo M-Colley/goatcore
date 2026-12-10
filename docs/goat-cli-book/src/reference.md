@@ -65,6 +65,8 @@ goat — operator-facing CLI composing panoscope-core into one tool: profile ini
 - [`goat services`](#goat-services) — Probe each hosted service in `ops/serve/services.yaml` and render one glyph line per service (or one --json object).
 - [`goat client`](#goat-client) — Wrap the local goat-clientd daemon via its JSON-RPC IPC socket (`~/.goat-client/goat-clientd.sock`): status / up / down / bundle import.
 - [`goat plugin`](#goat-plugin) — PATH-based extension discovery (kubectl-style). Any `goat-<name>` executable on PATH is invokable as `goat <name>`; `goat plugin list` enumerates installed plugins, `goat plugin which <name>` resolves the path.
+- [`goat carriage`](#goat-carriage) — Carriage rules: which pods may forward which sources' data under the sources' own slots (ADR 1251). Register pods, grant, extend, revoke, reactivate and opt out of rules, and ratify a cut-off pod's local rules.
+- [`goat pod`](#goat-pod) — A pod's local authority, over the pod's own API (ADR 1251): connection and rule age, effective rules, local rules with an end date, and the changes waiting for ratification.
 
 ## `goat ca`
 
@@ -149,6 +151,8 @@ Exit 23 means something could not be derived; the list is the output.
 |---|---|---|
 | `--with-transport` | Also derive `transport_offer` — that we are willing to connect |  |
 | `--with-data` | Also derive `data_offer` — that we are willing to exchange |  |
+| `--package-version <PACKAGE_VERSION>` | The package version to emit: v1 (the default) or v2. A peering selects it; both parties select the same one | `v1` |
+| `--next-ca-fingerprint <NEXT_CA_FINGERPRINT>` | Our next CA's fingerprint (`sha256:<hex>`), announced in a v2 package as `identity.ca_fingerprint_next` while our CA's rotation is announced (ADR 1242). A v1 package carries one CA, so it is refused there |  |
 | `--signing-key <SIGNING_KEY>` | Our Ed25519 signing key: 64 hex characters (the RFC 8032 seed) or 44 base64 characters. Without it this prints the exact bytes to sign and stops — it will not invent a key |  |
 | `--out <OUT>` | Write the package's canonical bytes here |  |
 | `--json` | One JSON object instead of the glyph lines |  |
@@ -201,8 +205,10 @@ Reads two files and the keys you pass. No network, no credentials, no host acces
 | `--keyring <KEYRING>` | A JSON file of bound keys, `{"<sovereign_id>": "<base64>"}`. Convenient for several partners; it establishes nothing that --key does not |  |
 | `--now <NOW>` | The evaluation date, `YYYY-MM-DD`. Defaults to today in UTC — never the local date, which would let two parties either side of local midnight reach different verdicts on the day a package falls due |  |
 | `--out <OUT>` | Write the agreement's canonical bytes here — no trailing newline, no byte-order mark, because that is the digest input |  |
+| `--package-version <PACKAGE_VERSION>` | The package version this peering selected: v1 (the default) composes only a v1 pair, by v1's literal pin; v2 composes only a v2 pair. Both parties select the same one, so any other pair is refused | `v1` |
 | `--print` | Print the agreement's canonical form on stdout |  |
 | `--json` | One JSON object instead of the glyph lines |  |
+| `--party <PARTIES>` | A party the agreement must be between, by `sovereign_id`: once or twice (ours, the counterparty's). Every party named must be one of the two packages' parties, or compose refuses (GB-191) and writes nothing. A keyring can bind more parties than the two of one peering; this holds the agreement to the two it is for |  |
 
 ## `goat federate diff`
 
@@ -975,7 +981,13 @@ Enroll one machine (system principal) against a custodian's grant: mints its OWN
 | `--custodian <CUSTODIAN>` | Custodian handle. Omit for self-service (your own identity is used); required when an operator enrolls on someone's behalf, or for any infrastructure node-class. In `--bulk` mode it names the ONE custodian the whole act draws down |  |
 | `--display-name <DISPLAY_NAME>` | Optional display name (defaults to the handle) |  |
 | `--workloads <WORKLOADS>` | PLATFORM sub-workload composition: a comma-separated list of the composable gear functions the box performs (e.g. `effector-cue,effector-arbiter`); its mesh groups are their union. POD and MOON are standalone classes, not PLATFORM workloads. Valid only when `--node-class PLATFORM`. Case-insensitive |  |
-| `--bulk <BULK>` | Bulk mode: read a YAML or JSON LIST of machine specs (`machine_handle`, `node_class`, `autonomy`, optional `display_name` / `workloads`) from a file — or stdin with `-` — and enroll them all in one act (`POST /api/machines/enroll-bulk`): N independent mints, one custodian, one single-use mesh key each. An entry may also list `topics` (`key` relative to the machine's slot, `format`, optional `description`): each minted machine then registers them with its OWN new key, in the same command, so its catalog exists before anyone needs a context for it |  |
+| `--keyless` | Enroll a keyless source (ADR 1251): a slot and custody, no key or certificate. Needs at least one `--adapter` |  |
+| `--adapter <ADAPTERS>` | An ingress adapter's slot that may publish for this keyless source. Repeatable |  |
+| `--receive-iface <RECEIVE_IFACE>` | How the keyless source is received: the interface (`udp`). Give with --receive-port and --sender |  |
+| `--receive-port <RECEIVE_PORT>` | The port the adapter listens on for this source |  |
+| `--sender <SENDER>` | The one sender address (`host:port`) the adapter accepts |  |
+| `--pod <PODS>` | A pod's slot asked to carry this machine (a named carriage rule request). Repeatable |  |
+| `--bulk <BULK>` | Bulk mode: read a YAML or JSON LIST of machine specs (`machine_handle`, `node_class`, `autonomy`, optional `display_name` / `workloads`) from a file — or stdin with `-` — and enroll them all in one act (`POST /api/machines/enroll-bulk`): N independent mints, one custodian, one single-use mesh key each. An entry may also list `topics` (`key` relative to the machine's slot, `format`, optional `description`): each minted machine then registers them with its OWN new key, in the same command, so its catalog exists before anyone needs a context for it. ADR 1251: `keyless: true` with `adapters` (slots) and `receive` (`interface`, `port`, `sender`) enrolls a keyless source (a slot and custody, no key); `pods` (slots) asks for named carriage rules |  |
 | `--exercise <EXERCISE>` | Scope every minted MESH KEY to an exercise's synthetic-site groups (`EX-<PREFIX>-<class>`) instead of the goatnet site scope. The name must be in the portal's exercise map; identity is untouched — the exercise is a key scope, not a cert attribute |  |
 | `--json` | Emit the raw JSON bundle instead of the human summary |  |
 
@@ -1713,6 +1725,7 @@ Publish a payload to a topic key.
 | `--key-service-bundle <KEY_SERVICE_BUNDLE>` | (with --sealed/--open) The key service's SPIRE trust bundle PEM — the root grant-keyd's bundle-signing SVID chains to. Fail-closed: an unverifiable signer is refused |  |
 | `--trust-domain <TRUST_DOMAIN>` | (with --sealed/--open) The goatnet's SPIFFE trust domain (e.g. zagros.zagros.example) |  |
 | `--key-service-id <KEY_SERVICE_ID>` | (with --sealed/--open) The key service's SPIFFE id. Defaults to spiffe://<trust-domain>/grant-keyd |  |
+| `--sign` | Sign the sample with this profile's leaf key: device-signed provenance in the sample attachment (ADR 1251). The key must be under your own slot. Your certificate is published once on `<anchor>/_goat/prov/cert` so subscribers can verify (`goat sub --provenance`) |  |
 
 ## `goat sub`
 
@@ -1741,6 +1754,7 @@ Subscribe to a topic key expression.
 | `--trust-domain <TRUST_DOMAIN>` | (with --open) The goatnet's SPIFFE trust domain |  |
 | `--key-service-id <KEY_SERVICE_ID>` | (with --open) The key service's SPIFFE id (default spiffe://<td>/grant-keyd) |  |
 | `--literal` | Subscribe on the key exactly as written — skip slot-alias resolution of the leading segment. For a namespace that is not a slot anchor on a slot-pool goatnet: a seeded per-vendor prefix such as `airdefenders/` (seeded beside the slot pool), where the resolver would refuse the segment as an unknown alias. Read-only, so a typo costs an empty tail, never a phantom write prefix (the F-177 case the fail-closed resolver exists for). `goat demo` sets this for its generated key |  |
+| `--provenance` | Show each sample's provenance grade and verify its signature (ADR 1251): device-signed, adapter-attested, pod-vouched only, unsigned, or INVALID with the reason. Signer certificates are fetched from `<anchor>/_goat/prov/cert` once and cached; they must chain to this profile's goatnet CA |  |
 
 ## `goat inspect`
 
@@ -1872,9 +1886,10 @@ Operator-only administration: org lifecycle, onboard/revoke/rotate, mesh-peer cu
 - [`goat admin client`](#goat-admin-client) — goat-client device lifecycle (admin-gated). Today: bundle minting via `goat admin client onboard <handle>` which reads the per-device manifest at `ops/devices/<handle>.yml` and translates it into a `bundle-create` invocation. Per-site fleet config (CA-id, mode, age-identity / piv-slot) comes from CLI flags + env vars, NOT the per-device manifest
 - [`goat admin peer`](#goat-admin-peer) — Mesh-peer lifecycle — the authoritative mesh-first cut. `ls` lists mesh peers; `cut` ejects one (deletes its NetBird peer, so its WireGuard tunnel drops). On a brokerless slot-pool fabric the Zenoh write-ACL is pre-baked for the whole pool, so deleting an org record does NOT stop a flooder — removing the *peer* does (a cert is inert without a mesh path). This is the one-command emergency cut: `goat health` finds the hog, `goat admin peer cut` ejects it. Needs the NetBird admin token in the environment ($<CONTEXT>_NB_API_TOKEN, e.g. ZAGROS_NB_API_TOKEN, or $GOAT_NB_API_TOKEN)
 - [`goat admin platform-admin`](#goat-admin-platform-admin) — Make someone a platform admin on a goatnet, or stop them being one, on every plane at once: Ory login group, NetBird dashboard role, their peers' mesh groups, host SSH keys, operator key, sponsorship, and the 1Password Platform group. `status` reads; `grant` / `revoke` plan and, with --apply, execute and re-read. Revoke demotes to developer by default; --full offboards. Canon: docs/design/platform-admin-lifecycle.md
+- [`goat admin offboard`](#goat-admin-offboard) — Offboard a person on every plane of every goatnet, with the departure record, or change their role instead (ADR 1187, ADR 1272). Runs the checkout's `ops/scripts/offboard.sh` with these arguments unchanged, so the CLI and the script are one driver (ADR 1201). Examples: `goat admin offboard alice --all-goatnets` (plan), `goat admin offboard alice --finish` (complete a console departure), `goat admin offboard alice --transition developer --goatnet g --confirmed-by bob --apply`. `goat admin offboard alice --help` lists the driver's flags
 - [`goat admin members`](#goat-admin-members) — Membership transfer engine (ADR 1088): move entities between canonical and satellite groups (probation, quarantine, exercise sets) — audited, coverage-gated, mirror-first, idempotent; dry-run by default
 - [`goat admin operator`](#goat-admin-operator) — Backend-OPERATOR tier provisioning (admin-gated). Distinct from `onboard` (the participant tier): `operator onboard <handle>` wraps `ops/ansible/operator-tier-onboard.yml` to mint the operator's `operator-trial-peer` Zenoh leaf (writes `ops/**`), install their host SSH key, grant the Ory admin group on their existing identity, render the operator bundle, and PRINT the two blast-radius additions (portal key, age recipient — never auto-edited). The manifest must carry an `operator:` block. See docs/operations/admin-operator-guide.md
-- [`goat admin pqc`](#goat-admin-pqc) — Toggle PQC on an ALREADY-ENROLLED peer at BOTH layers — the Zenoh kx-mode state file (F-259 Tier 1 kill-switch, `/var/lib/goat/pqc-mode`; new processes latch it, long-running surfaces flip on restart) and intra-mesh Rosenpass (ADR 0602) — no setup key, no re-mint. The rosenpass leg runs `netbird down` then `netbird up` with the explicit flag (`--enable-rosenpass --rosenpass-permissive` for `on`, `--enable-rosenpass=false` for `off`). Both the `down` and the explicit-`false` matter: a bare `up` no-ops on a connected peer AND persists the prior setting, so it silently changes nothing. The toggle briefly drops + re-establishes the tunnel. Permissive means `on` never breaks connectivity to not-yet-enabled peers, and PQC only actually engages between two Rosenpass-enabled peers — so a mixed fleet is safe
+- [`goat admin pqc`](#goat-admin-pqc) — Toggle PQC on an ALREADY-ENROLLED peer at BOTH layers — the Zenoh kx-mode state file (F-259 Tier 1 kill-switch, `/var/lib/goat/pqc-mode`; new processes latch it, long-running surfaces flip on restart) and NetBird's hybrid ML-KEM pre-shared key (ADR 1303), which replaces Rosenpass — no setup key, no re-mint. The mesh leg runs `netbird down` then `netbird up` with every flag explicit: `on` = `--enable-pq-mlkem` (permissive), `strict` adds `--pq-mlkem-strict`, `off` = `--enable-pq-mlkem=false`; Rosenpass is always `--enable-rosenpass=false`. Both the `down` and the explicit `false` matter: a bare `up` no-ops on a connected peer AND persists the prior setting. The toggle briefly drops and re-establishes the tunnel. `on` and `strict` need a NetBird client of v0.85.0 or later and are refused, changing nothing, on an older one. Permissive never breaks connectivity to peers without the key; strict passes no traffic to them. The management account's floor (netbird-pq-mlkem-floor.yml) can raise a peer above what it asks here
 - [`goat admin storm`](#goat-admin-storm) — Control-plane storm resilience (ADR 1081). Today: `storm brake` — the MANUAL operator brake fired when the relay-health host-net band shows a signaling storm (futility ratio ≥0.5 at ≥100 msgs/min). It flushes the signal container, tightens L2 limits (if deployed), sheds declared non-essential publishers, and records one audited operator action. Reaches the mgmt host over SSH (host+user from the goat context). NO automation / timers — auto-engage is a separately-gated follow-on. See docs/operations/storm-brake-runbook.md
 
 ## `goat admin org`
@@ -2473,7 +2488,7 @@ Compare the record against the directory the portal actually reads. Dry by defau
 
 REVOKE an operator / org by handle — the live offboarding path (ADR 1031).
 
-The ENROLL direction is RETIRED (July 2026, ADR 1062 cutover) and refuses. It minted every surface from a hand-authored manifest and wrote an out-of-band bundle carrying the person's private key; the live path never puts a key in an operator's hands. Bring people on with `goat admin invite --env <goatnet>` and the three-stage candidate flow, then reconcile the roster with ops/scripts/sync-onboarded-manifests.py. The refusal names the override if you genuinely need it.
+The ENROLL direction is RETIRED (July 2026, ADR 1062 cutover) and refuses. It minted every surface from a hand-authored manifest and wrote an out-of-band bundle carrying the person's private key; the live path never puts a key in an operator's hands. Bring people on with `goat admin invite --env <goatnet>` and the three-stage candidate flow, then reconcile the roster with ops/scripts/sync-onboarded-manifests.py. The refusal names the override if you genuinely need it. Under that override, a person whose identity already exists and records an owner site gets no recovery link from this command, at the owner site too: mint it from the owner site's id console (ADR 1286).
 
 Two implementations underneath, both fenced for enroll and both live for revoke: a native fast path (portal + NetBird API + Ory over SSH, seconds) which is the DEFAULT when the manifest is native-serviceable, and `ops/scripts/ansible-preflight.sh operator-onboard.yml` otherwise. `--native` / `--ansible` force one. Streams child output line-by-line; SIGINT propagates via the process group (tokio::process default).
 
@@ -2494,7 +2509,7 @@ Two implementations underneath, both fenced for enroll and both live for revoke:
 | `--purge` | With `--revoke`: terminally DELETE the Ory identity instead of the default reversible deactivate (state=inactive). Irreversible — use for a hard offboard where the login must not be recoverable. The Zenoh slot + NetBird peer are cut either way. Mirrors the playbook's `-e revoke_purge=true` (Phase R2.3) |  |
 | `--from <FROM>` | With `--revoke`: batch-revoke every handle listed in FILE (one kebab-case handle per line; `#` comments and blanks ignored). Each is revoked natively and independently — a per-handle failure is reported, never aborts the batch. The generalized cohort-revoke path (the sweep tool). Mutually exclusive with a positional handle and `--org` |  |
 | `--repair` | Re-mint a partial bundle in place: run the (hardened) revoke leg then the enroll leg as one operation, so every surface is freshly minted and rendered into one complete bundle. The all-or-nothing render means a half-provisioned bundle can't be completed by a plain re-run — this is the supported repair. The revoke leg frees the surfaces but leaves the manifest `status: active` (via `-e onboard_repair=true`) so the enroll leg re-mints onto it. See P1.5 in docs/design/onboard-rotate-revoke-streamlining.md. Mutually exclusive with --revoke |  |
-| `--reissue-handset-key` | Revoke every live HANDSET key this person holds on the goatnet and mint a fresh one (a lost or replaced phone, ADR 1175). Touches nothing else: the device key, the Ory login and the Zenoh slot stay as they are, and no bundle is rendered. Native only. Refuses when the manifest says `netbird.handset_limit: 0` |  |
+| `--reissue-handset-key` | Revoke every live HANDSET key this person holds on the goatnet and mint a fresh one (a lost or replaced phone, ADR 1175). Touches nothing else: the device key, the Ory login and the Zenoh slot stay as they are, and no bundle is rendered. Native only. Refuses when the manifest's `netbird.handset_limit` is 0 or absent (the default is 0) |  |
 | `--reissue-device-key` | Mint a fresh DEVICE setup key for an already-onboarded person whose key has expired or been used up, and revoke any device key of theirs that is still live, so the person holds exactly one. Touches nothing else: enrolled peers, the handset key, the Ory login and the Zenoh slot stay as they are, and no bundle is rendered. Groups and the key name come from the manifest; with no manifest on this machine they come from the person's most recent device key on the goatnet (what they were actually granted), and the command says which it used. Records an operator-action audit event naming the operator, the person and the key. Native only. Console: "Reissue device key" |  |
 | `--uses <USES>` | With `--reissue-device-key`: how many enrollments the fresh key allows (1-100). Default: the manifest's `netbird.usage_limit`, else 5 |  |
 | `--requested-by <REQUESTED_BY>` | With either reissue flag: who asked for the key (the console user's email when the onboard-runner runs it on their behalf). Recorded on the audit event beside the operator who ran the command |  |
@@ -2726,6 +2741,22 @@ Stop the person being a platform admin on this goatnet. Default is a DEMOTE to d
 | `--apply` | Execute. Without it: plan only, nothing touched |  |
 | `--write-entry` | On a goatnet governed by warrant, write the mesh leg's entries into `ops/warrant/membership/<env>/` (in place where a peer already has an entry, else `people.yaml`) for a PR. Needs a checkout |  |
 
+## `goat admin offboard`
+
+Offboard a person on every plane of every goatnet, with the departure record, or change their role instead (ADR 1187, ADR 1272). Runs the checkout's `ops/scripts/offboard.sh` with these arguments unchanged, so the CLI and the script are one driver (ADR 1201). Examples: `goat admin offboard alice --all-goatnets` (plan), `goat admin offboard alice --finish` (complete a console departure), `goat admin offboard alice --transition developer --goatnet g --confirmed-by bob --apply`. `goat admin offboard alice --help` lists the driver's flags
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ARGS>` | The person (email or handle), then the driver's arguments |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--repo-root <REPO_ROOT>` | The checkout to run from (default: the nearest `.git` ancestor of the current directory) |  |
+
 ## `goat admin members`
 
 Membership transfer engine (ADR 1088): move entities between canonical and satellite groups (probation, quarantine, exercise sets) — audited, coverage-gated, mirror-first, idempotent; dry-run by default
@@ -2790,15 +2821,15 @@ Provision the operator tier for `<handle>` (a participant manifest that also car
 
 ## `goat admin pqc`
 
-Toggle PQC on an ALREADY-ENROLLED peer at BOTH layers — the Zenoh kx-mode state file (F-259 Tier 1 kill-switch, `/var/lib/goat/pqc-mode`; new processes latch it, long-running surfaces flip on restart) and intra-mesh Rosenpass (ADR 0602) — no setup key, no re-mint. The rosenpass leg runs `netbird down` then `netbird up` with the explicit flag (`--enable-rosenpass --rosenpass-permissive` for `on`, `--enable-rosenpass=false` for `off`). Both the `down` and the explicit-`false` matter: a bare `up` no-ops on a connected peer AND persists the prior setting, so it silently changes nothing. The toggle briefly drops + re-establishes the tunnel. Permissive means `on` never breaks connectivity to not-yet-enabled peers, and PQC only actually engages between two Rosenpass-enabled peers — so a mixed fleet is safe.
+Toggle PQC on an ALREADY-ENROLLED peer at BOTH layers — the Zenoh kx-mode state file (F-259 Tier 1 kill-switch, `/var/lib/goat/pqc-mode`; new processes latch it, long-running surfaces flip on restart) and NetBird's hybrid ML-KEM pre-shared key (ADR 1303), which replaces Rosenpass — no setup key, no re-mint. The mesh leg runs `netbird down` then `netbird up` with every flag explicit: `on` = `--enable-pq-mlkem` (permissive), `strict` adds `--pq-mlkem-strict`, `off` = `--enable-pq-mlkem=false`; Rosenpass is always `--enable-rosenpass=false`. Both the `down` and the explicit `false` matter: a bare `up` no-ops on a connected peer AND persists the prior setting. The toggle briefly drops and re-establishes the tunnel. `on` and `strict` need a NetBird client of v0.85.0 or later and are refused, changing nothing, on an older one. Permissive never breaks connectivity to peers without the key; strict passes no traffic to them. The management account's floor (netbird-pq-mlkem-floor.yml) can raise a peer above what it asks here.
 
-This is the OTHER-peer surface — admin-gated (needs the NetBird API token plus SSH). To toggle THIS host, use `goat client pqc` instead (self-service, no admin token). Here you MUST pass `--peer` or `--fleet`. With `--peer <sel>` it SSHes to a mesh peer (the one-command "PQC-ify everything hosted on a mgmt-host" — e.g. Thor's own peer PQ-secures every service riding it). With `--fleet` it prints the per-peer plan for the whole mesh (each peer holds its OWN setting, so a fleet flip is a per-peer re-up, not an instant switch; the durable path is the `rosenpass_enabled` ansible group_var + re-onboard). See docs/design/rosenpass-intra-mesh-pqc.md.
+This is the OTHER-peer surface — admin-gated (needs the NetBird API token plus SSH). To toggle THIS host, use `goat client pqc` instead (self-service, no admin token). Here you MUST pass `--peer` or `--fleet`. With `--peer <sel>` it SSHes to a mesh peer (the one-command "PQC-ify everything hosted on a mgmt-host" — e.g. Thor's own peer PQ-secures every service riding it). With `--fleet` it prints the per-peer plan for the whole mesh (each peer holds its OWN setting, so a fleet flip is a per-peer re-up, not an instant switch; the durable path is the `pq_mlkem_enabled` / `pq_mlkem_strict` group_vars + re-onboard, with the management floor). See docs/design/netbird-upgrade-and-mlkem.md.
 
 **Arguments**
 
 | Argument | Description |
 |---|---|
-| `<STATE>` | `on` (enable Rosenpass) or `off` (revert to classical WireGuard) |
+| `<STATE>` | `on` (ML-KEM permissive), `strict` (ML-KEM strict) or `off` (classical WireGuard) |
 
 **Options**
 
@@ -2877,7 +2908,7 @@ Wrap the local goat-clientd daemon via its JSON-RPC IPC socket (`~/.goat-client/
 - [`goat client trust-roots`](#goat-client-trust-roots) — Inspect the offline-CA trust roots the daemon verifies bundles against. Reads the trust-roots.pem from disk (no daemon RPC)
 - [`goat client mesh`](#goat-client-mesh) — Inspect and control the inner mesh (the netbird embed, active in netbird-only / combined mode)
 - [`goat client diagnostics`](#goat-client-diagnostics) — Daemon / outer-tunnel diagnostics: uptime, last connect attempt, last error, and the recent log tail. Wraps getDiagnostics. (The netbird-style `debug bundle` tarball needs a daemon debugBundle RPC that v0.1.2 doesn't expose — tracked as daemon-side work.)
-- [`goat client pqc`](#goat-client-pqc) — Toggle post-quantum protection on THIS host at BOTH layers — self-service, no admin token (you're just reconfiguring your own host). Writes the Zenoh kx-mode state file (F-259 Tier 1 kill-switch: new goat/zenoh processes latch it; restart long-running surfaces), then flips Rosenpass (ADR 0602): `on` runs `netbird down` then re-ups with the Rosenpass flags; `off` re-ups with `--enable-rosenpass=false` (a bare re-up persists the prior setting, so the disable must be explicit). Briefly bounces the tunnel; reads back the verified `netbird status` line. To toggle OTHER peers, use `goat admin pqc --peer\|--fleet`
+- [`goat client pqc`](#goat-client-pqc) — Toggle post-quantum protection on THIS host at BOTH layers — self-service, no admin token (you're just reconfiguring your own host). Writes the Zenoh kx-mode state file (F-259 Tier 1 kill-switch: new goat/zenoh processes latch it; restart long-running surfaces), then flips NetBird's ML-KEM pre-shared key (ADR 1303): `netbird down`, then `netbird up` with every flag explicit (`on` = `--enable-pq-mlkem`, `strict` adds `--pq-mlkem-strict`, `off` = `--enable-pq-mlkem=false`; Rosenpass always `--enable-rosenpass=false`), because a bare re-up persists the prior setting. `on` and `strict` need a NetBird client of v0.85.0 or later. Briefly bounces the tunnel; reads back the verified `netbird status` line. To toggle OTHER peers, use `goat admin pqc --peer\|--fleet`
 
 ## `goat client status`
 
@@ -3052,13 +3083,13 @@ Daemon / outer-tunnel diagnostics: uptime, last connect attempt, last error, and
 
 ## `goat client pqc`
 
-Toggle post-quantum protection on THIS host at BOTH layers — self-service, no admin token (you're just reconfiguring your own host). Writes the Zenoh kx-mode state file (F-259 Tier 1 kill-switch: new goat/zenoh processes latch it; restart long-running surfaces), then flips Rosenpass (ADR 0602): `on` runs `netbird down` then re-ups with the Rosenpass flags; `off` re-ups with `--enable-rosenpass=false` (a bare re-up persists the prior setting, so the disable must be explicit). Briefly bounces the tunnel; reads back the verified `netbird status` line. To toggle OTHER peers, use `goat admin pqc --peer|--fleet`
+Toggle post-quantum protection on THIS host at BOTH layers — self-service, no admin token (you're just reconfiguring your own host). Writes the Zenoh kx-mode state file (F-259 Tier 1 kill-switch: new goat/zenoh processes latch it; restart long-running surfaces), then flips NetBird's ML-KEM pre-shared key (ADR 1303): `netbird down`, then `netbird up` with every flag explicit (`on` = `--enable-pq-mlkem`, `strict` adds `--pq-mlkem-strict`, `off` = `--enable-pq-mlkem=false`; Rosenpass always `--enable-rosenpass=false`), because a bare re-up persists the prior setting. `on` and `strict` need a NetBird client of v0.85.0 or later. Briefly bounces the tunnel; reads back the verified `netbird status` line. To toggle OTHER peers, use `goat admin pqc --peer|--fleet`
 
 **Arguments**
 
 | Argument | Description |
 |---|---|
-| `<STATE>` | `on` (enable Rosenpass) or `off` (revert to classical WireGuard) |
+| `<STATE>` | `on` (ML-KEM permissive), `strict` (ML-KEM strict) or `off` (classical WireGuard) |
 
 **Options**
 
@@ -3097,4 +3128,340 @@ Print the path of the executable `goat <name>` would dispatch to. Exits non-zero
 | Argument | Description |
 |---|---|
 | `<NAME>` | Plugin subcommand name (the `<X>` in `goat <X>`) |
+
+## `goat carriage`
+
+Carriage rules: which pods may forward which sources' data under the sources' own slots (ADR 1251). Register pods, grant, extend, revoke, reactivate and opt out of rules, and ratify a cut-off pod's local rules.
+
+**Subcommands**
+
+- [`goat carriage pod`](#goat-carriage-pod) — Register pods for an org (operator) and list registered pods
+- [`goat carriage allow`](#goat-carriage-allow) — Grant a named or temporary rule: a pod (or an org's pods) may carry a source (or an org's sources). The source's custodian grants; the pod's custodian accepts. `<source>` and `--pod` take a 32-hex slot, or `org:<org>` for every source or pod of that org
+- [`goat carriage ls`](#goat-carriage-ls) — List carriage rules, optionally for one pod or one source
+- [`goat carriage extend`](#goat-carriage-extend) — Move a rule's end date. The rule's owner only; never past the longest rule length
+- [`goat carriage revoke`](#goat-carriage-revoke) — End a rule now; it is archived, not deleted
+- [`goat carriage reactivate`](#goat-carriage-reactivate) — Bring back an archived rule, inside the goatnet's reactivation window (six months by default). After the window, grant a new rule
+- [`goat carriage accept`](#goat-carriage-accept) — Accept a proposed rule as the pod's custodian. A rule granted by someone who is not also the pod's custodian stays `proposed` until then
+- [`goat carriage opt-out`](#goat-carriage-opt-out) — Take a source out of its org's default rule (pods of its org stop carrying it), or with `--undo` put it back. The source's custodian only
+- [`goat carriage pending`](#goat-carriage-pending) — Local rules a cut-off pod made, waiting for an org lead to ratify or let lapse
+- [`goat carriage ratify`](#goat-carriage-ratify) — Ratify a pod's local rule (org lead of the pod's org)
+- [`goat carriage lapse`](#goat-carriage-lapse) — Let a pod's local rule lapse (org lead of the pod's org)
+
+## `goat carriage pod`
+
+Register pods for an org (operator) and list registered pods
+
+**Subcommands**
+
+- [`goat carriage pod add`](#goat-carriage-pod-add) — Register a pod for an org (operator). Creates the org rule: the pod may carry every source of that org that has not opted out
+- [`goat carriage pod ls`](#goat-carriage-pod-ls) — List registered pods
+
+## `goat carriage pod add`
+
+Register a pod for an org (operator). Creates the org rule: the pod may carry every source of that org that has not opted out
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<POD_SLOT>` | The pod's 32-hex slot |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--org <ORG>` | The org that runs the pod |  |
+| `--json` |  |  |
+
+## `goat carriage pod ls`
+
+List registered pods
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--json` | Emit `{"pods":[…]}` as JSON |  |
+
+## `goat carriage allow`
+
+Grant a named or temporary rule: a pod (or an org's pods) may carry a source (or an org's sources). The source's custodian grants; the pod's custodian accepts. `<source>` and `--pod` take a 32-hex slot, or `org:<org>` for every source or pod of that org
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<SOURCE>` | The source: a 32-hex slot, or `org:<org>` |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--pod <POD>` | The pod: a 32-hex slot, or `org:<org>` |  |
+| `--until <UNTIL>` | End of the rule: an RFC 3339 time, or a length from now (`4h`, `24h`, `72h`, `30d`). At most the goatnet's longest rule length (90 days by default) |  |
+| `--reason <REASON>` | Why the rule exists; recorded with the rule |  |
+| `--kind <KIND>` | `named` (one pod, one source) or `temporary` (for example an exercise's pods carrying an org's devices) | `named` |
+| `--json` | Emit the rule as JSON |  |
+
+## `goat carriage ls`
+
+List carriage rules, optionally for one pod or one source
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--pod <POD>` | Only rules for this pod slot |  |
+| `--source <SOURCE>` | Only rules for this source slot |  |
+| `--state <STATE>` | `proposed`, `active` (the portal default) or `archived` |  |
+| `--json` | Emit `{"rules":[…]}` as JSON |  |
+
+## `goat carriage extend`
+
+Move a rule's end date. The rule's owner only; never past the longest rule length
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<RULE>` | The rule id (`cr_…`) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--until <UNTIL>` | New end: an RFC 3339 time, or a length from now (`72h`, `30d`) |  |
+| `--json` |  |  |
+
+## `goat carriage revoke`
+
+End a rule now; it is archived, not deleted
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<RULE>` | The rule id (`cr_…`) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--json` |  |  |
+
+## `goat carriage reactivate`
+
+Bring back an archived rule, inside the goatnet's reactivation window (six months by default). After the window, grant a new rule
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<RULE>` | The rule id (`cr_…`) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--until <UNTIL>` | New end (RFC 3339 or a length such as `30d`). Default: the portal gives the rule its original length again |  |
+| `--json` |  |  |
+
+## `goat carriage accept`
+
+Accept a proposed rule as the pod's custodian. A rule granted by someone who is not also the pod's custodian stays `proposed` until then
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<RULE>` | The rule id (`cr_…`) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--json` |  |  |
+
+## `goat carriage opt-out`
+
+Take a source out of its org's default rule (pods of its org stop carrying it), or with `--undo` put it back. The source's custodian only
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<SOURCE>` | The source's 32-hex slot |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--undo` | Opt back in to the org rule |  |
+| `--json` |  |  |
+
+## `goat carriage pending`
+
+Local rules a cut-off pod made, waiting for an org lead to ratify or let lapse
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--state <STATE>` | `pending` (default), `ratified`, `lapsed` or `all` | `pending` |
+| `--json` | Emit `{"local_rules":[…]}` as JSON |  |
+
+## `goat carriage ratify`
+
+Ratify a pod's local rule (org lead of the pod's org)
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ID>` | The local rule id |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--json` |  |  |
+
+## `goat carriage lapse`
+
+Let a pod's local rule lapse (org lead of the pod's org)
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ID>` | The local rule id |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--json` |  |  |
+
+## `goat pod`
+
+A pod's local authority, over the pod's own API (ADR 1251): connection and rule age, effective rules, local rules with an end date, and the changes waiting for ratification.
+
+**Subcommands**
+
+- [`goat pod status`](#goat-pod-status) — Connected or cut off, rule generation and its age, sources connected, and carriage health per source
+- [`goat pod rules`](#goat-pod-rules) — The pod's rules: central and local, with end dates and origin
+- [`goat pod pending`](#goat-pod-pending) — Local changes waiting for an org lead to ratify or let lapse
+
+## `goat pod status`
+
+Connected or cut off, rule generation and its age, sources connected, and carriage health per source
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--json` |  |  |
+
+## `goat pod rules`
+
+The pod's rules: central and local, with end dates and origin
+
+**Subcommands**
+
+- [`goat pod rules ls`](#goat-pod-rules-ls) — Effective rules, central and local, with end dates and origin
+- [`goat pod rules allow`](#goat-pod-rules-allow) — A local rule letting a source use this pod until a set time
+- [`goat pod rules extend`](#goat-pod-rules-extend) — Move a rule's end date
+- [`goat pod rules revoke`](#goat-pod-rules-revoke) — Cut a source off this pod at once
+- [`goat pod rules reactivate`](#goat-pod-rules-reactivate) — Bring back an archived rule on this pod
+
+## `goat pod rules ls`
+
+Effective rules, central and local, with end dates and origin
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--json` | Emit `{"rules":[…]}` as JSON |  |
+
+## `goat pod rules allow`
+
+A local rule letting a source use this pod until a set time
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<SOURCE>` | The source's 32-hex slot |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--until <UNTIL>` | End: an RFC 3339 time, or a length from now (`4h`, `24h`, `72h`). No later than the pod's longest rule length |  |
+| `--reason <REASON>` | Why; recorded in the pod's ledger |  |
+| `--json` |  |  |
+
+## `goat pod rules extend`
+
+Move a rule's end date
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<RULE>` | The rule id |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--until <UNTIL>` | New end: an RFC 3339 time, or a length from now |  |
+| `--reason <REASON>` |  |  |
+| `--json` |  |  |
+
+## `goat pod rules revoke`
+
+Cut a source off this pod at once
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<SOURCE>` | The source's 32-hex slot |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--reason <REASON>` | Why; recorded in the pod's ledger |  |
+| `--json` |  |  |
+
+## `goat pod rules reactivate`
+
+Bring back an archived rule on this pod
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<RULE>` | The rule id |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--until <UNTIL>` | New end: an RFC 3339 time, or a length from now |  |
+| `--reason <REASON>` |  |  |
+| `--json` |  |  |
+
+## `goat pod pending`
+
+Local changes waiting for an org lead to ratify or let lapse
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--json` | Emit `{"pending":[…]}` as JSON |  |
 

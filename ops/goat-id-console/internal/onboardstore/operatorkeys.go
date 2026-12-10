@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -372,18 +373,48 @@ func (s *Store) RequestOperatorKey(ctx context.Context, k *OperatorKey) (*Operat
 	if row.RequestedBy == "" {
 		row.RequestedBy = operatorKeyRequesterDirect
 	}
-	// The filer is written first: a key row without one is refused, never
-	// decided under a weaker rule.
-	if _, err := s.db.ExecContext(ctx, `INSERT INTO operator_key_requesters (id, requested_by) VALUES ($1, $2)`,
+	// The filer row and the key row commit together, filer first: a key row
+	// without a filer is refused, never decided under a weaker rule, and a
+	// refused key row leaves no filer behind.
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("begin operator key request: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	// One live key per person and goatnet is a check under a lock on the
+	// pair, not a unique index: a store opened with a site has no index
+	// (migration version 4), so two sites cut off from each other each take
+	// a request, both rows replicate, and value_collisions lists the pair for
+	// the operator. At one site the lock makes the check and the insert one
+	// step, as the index did.
+	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended('operator_keys live' || chr(10) || $1 || chr(10) || $2, 0))`,
+		row.Handle, row.Env); err != nil {
+		return nil, fmt.Errorf("lock operator key request: %w", err)
+	}
+	var liveID string
+	err = tx.GetContext(ctx, &liveID, `SELECT id FROM `+s.operatorKeysFrom()+` WHERE handle = $1 AND env = $2 AND status IN ($3, $4)
+		ORDER BY created_at DESC, id LIMIT 1`, row.Handle, row.Env, OperatorKeyRequested, OperatorKeyActive)
+	switch {
+	case err == nil:
+		_ = tx.Rollback()
+		return s.OperatorKey(ctx, liveID)
+	case !errors.Is(err, sqlErrNoRows()):
+		return nil, fmt.Errorf("read live operator key: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO operator_key_requesters (id, requested_by) VALUES ($1, $2)`,
 		row.ID, row.RequestedBy); err != nil {
 		return nil, fmt.Errorf("record operator key requester: %w", err)
 	}
-	_, err = s.db.ExecContext(ctx, `
-		INSERT INTO operator_keys (id, created_at, handle, email, env, reason, status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7)`,
-		row.ID, row.CreatedAt, row.Handle, row.Email, row.Env, row.Reason, row.Status)
-	if err != nil {
+	// With a site configured the new row is owned by this site (owner.go).
+	col, ph, args := s.ownerInsert([]any{row.ID, row.CreatedAt, row.Handle, row.Email, row.Env, row.Reason, row.Status})
+	if _, err := tx.ExecContext(ctx, `
+		INSERT INTO operator_keys (id, created_at, handle, email, env, reason, status`+col+`)
+		VALUES ($1, $2, $3, $4, $5, $6, $7`+ph+`)`,
+		args...); err != nil {
 		return nil, fmt.Errorf("insert operator key: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("commit operator key request: %w", err)
 	}
 	return row, nil
 }
@@ -401,6 +432,14 @@ func (s *Store) RequestOperatorKey(ctx context.Context, k *OperatorKey) (*Operat
 // again by anybody, so answering "that is your own request" to an owner
 // re-clicking a stale Approve button would name the wrong reason — the two-
 // person rule is about who may decide, not about a decision already made.
+// operatorKeyRevokeAfterRead, when set (tests only), runs between a revoke's
+// read of the key and its write.
+var operatorKeyRevokeAfterRead func(id string)
+
+// operatorKeyBeforeDecisionWrite, when set (tests only), runs between a
+// decision's read of the key and its write.
+var operatorKeyBeforeDecisionWrite func(id string)
+
 func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, deciderIDs []string) (*OperatorKey, error) {
 	row, err := s.OperatorKey(ctx, id)
 	if err != nil {
@@ -417,17 +456,76 @@ func (s *Store) ApproveOperatorKey(ctx context.Context, id, decidedBy string, de
 	if err := s.OperatorKeyDecisionCheck(ctx, row, append([]string{decidedBy}, deciderIDs...)); err != nil {
 		return nil, err
 	}
+	// With a site configured only the owner site decides (owner.go). Checked
+	// after the decision check, so a refused self-decision is refused as such
+	// at every site, and before anything is minted; the UPDATE's own filter
+	// checks again.
+	if err := s.requireOwner(ctx, "operator_keys", id); err != nil {
+		return nil, err
+	}
+	// Two requests for one person and goatnet can both exist after two sites
+	// each took one while cut off (value_collisions lists the pair). Only one
+	// of them may become a key; the UPDATE below checks again.
+	if other, err := s.activeOperatorKeyBeside(ctx, row); err != nil {
+		return nil, err
+	} else if other != "" {
+		return nil, fmt.Errorf("%w: %s already holds active key %s on %q; revoke it or reject this request",
+			ErrOperatorKeyWrongState, row.Handle, other, row.Env)
+	}
 	secret, err := mintOperatorSecret()
 	if err != nil {
 		return nil, err
 	}
 	now := time.Now().Unix()
-	if _, err := s.db.ExecContext(ctx, `
+	if operatorKeyBeforeDecisionWrite != nil {
+		operatorKeyBeforeDecisionWrite(id)
+	}
+	// Only while the key is still requested, and with a site configured only
+	// at its owner site: a revoke or another decision made since the read
+	// above is kept, and reported as the state found.
+	// With a ledger (ledger.go) a key revoked there is not approved, and
+	// another key counts as active only if the ledger has not revoked it.
+	// With operator_key_secrets (version 9) the replicated row's secret stays
+	// empty and the secret waits at this site, written in the same
+	// transaction as the decision (operatorkey_secret.go).
+	rowSecret := secret
+	if s.localSecrets {
+		rowSecret = ""
+	}
+	owned, args := s.ownerFilter("owner_site", []any{OperatorKeyActive, rowSecret, OperatorKeyFingerprint(secret), decidedBy, now, id, OperatorKeyRequested})
+	notRevoked := ""
+	if s.hasLedger() {
+		notRevoked = ` AND NOT goat_revoked('console.operator_key', operator_keys.id)`
+	}
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("approve operator key: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	res, err := tx.ExecContext(ctx, `
 		UPDATE operator_keys
 		   SET status = $1, secret = $2, fingerprint = $3, decided_by = $4, decided_at = $5
-		 WHERE id = $6`,
-		OperatorKeyActive, secret, OperatorKeyFingerprint(secret), decidedBy, now, id); err != nil {
+		 WHERE id = $6 AND status = $7
+		   AND NOT EXISTS (SELECT 1 FROM `+s.operatorKeysView()+` o
+		                    WHERE o.handle = operator_keys.handle AND o.env = operator_keys.env
+		                      AND o.status = $1 AND o.id <> operator_keys.id)`+notRevoked+owned,
+		args...)
+	if err != nil {
 		return nil, fmt.Errorf("approve operator key: %w", err)
+	}
+	if err := s.ownedWriteLanded(ctx, "operator_keys", id, res); err != nil {
+		return nil, err
+	}
+	if err := s.operatorKeyDecisionLanded(ctx, id, res); err != nil {
+		return nil, err
+	}
+	if s.localSecrets {
+		if err := holdOperatorKeySecret(ctx, tx, id, secret); err != nil {
+			return nil, err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("approve operator key: commit: %w", err)
 	}
 	return s.OperatorKey(ctx, id)
 }
@@ -446,10 +544,26 @@ func (s *Store) RejectOperatorKey(ctx context.Context, id, decidedBy, note strin
 	if err := s.OperatorKeyDecisionCheck(ctx, row, append([]string{decidedBy}, deciderIDs...)); err != nil {
 		return nil, err
 	}
-	if _, err := s.db.ExecContext(ctx, `
-		UPDATE operator_keys SET status = $1, decided_by = $2, decided_at = $3, note = $4 WHERE id = $5`,
-		OperatorKeyRejected, decidedBy, time.Now().Unix(), strings.TrimSpace(note), id); err != nil {
+	// With a site configured only the owner site decides (owner.go), after
+	// the decision check.
+	if err := s.requireOwner(ctx, "operator_keys", id); err != nil {
+		return nil, err
+	}
+	if operatorKeyBeforeDecisionWrite != nil {
+		operatorKeyBeforeDecisionWrite(id)
+	}
+	owned, args := s.ownerFilter("owner_site", []any{OperatorKeyRejected, decidedBy, time.Now().Unix(), strings.TrimSpace(note), id, OperatorKeyRequested})
+	res, err := s.db.ExecContext(ctx, `
+		UPDATE operator_keys SET status = $1, decided_by = $2, decided_at = $3, note = $4 WHERE id = $5 AND status = $6`+owned,
+		args...)
+	if err != nil {
 		return nil, fmt.Errorf("reject operator key: %w", err)
+	}
+	if err := s.ownedWriteLanded(ctx, "operator_keys", id, res); err != nil {
+		return nil, err
+	}
+	if err := s.operatorKeyDecisionLanded(ctx, id, res); err != nil {
+		return nil, err
 	}
 	return s.OperatorKey(ctx, id)
 }
@@ -459,64 +573,72 @@ func (s *Store) RejectOperatorKey(ctx context.Context, id, decidedBy, note strin
 // One-time delivery is what keeps a live bearer token out of the database for
 // longer than it takes to hand it over. A second attempt gets
 // ErrOperatorKeyAlreadyDelivered rather than silence, so a person who lost the
-// key learns they need a new one instead of concluding the page is broken.
+// key learns they need a new one instead of concluding the page is broken. It
+// is CollectOperatorKeyAs with no holder identity, so both take the same
+// checks.
 func (s *Store) CollectOperatorKey(ctx context.Context, id, handle string) (string, error) {
-	// One transaction, row locked from the read to the write: two concurrent
-	// collections cannot both see the secret (single delivery). On SQLite the
-	// single connection gave this.
-	tx, err := s.db.BeginTxx(ctx, nil)
-	if err != nil {
-		return "", fmt.Errorf("collect operator key: begin: %w", err)
-	}
-	defer func() { _ = tx.Rollback() }()
-	row := &OperatorKey{}
-	err = tx.GetContext(ctx, row, `SELECT id, created_at, handle, email, env, reason, status, fingerprint,
-	             secret, decided_by, decided_at, delivered_at, revoked_by, revoked_at, note
-	        FROM operator_keys WHERE id = $1 FOR UPDATE`, id)
-	if errors.Is(err, sqlErrNoRows()) {
-		return "", ErrNotFound
-	}
-	if err != nil {
-		return "", fmt.Errorf("collect operator key: %w", err)
-	}
-	// Collection is bound to the requester. Without this, any signed-in person
-	// who could name an id would be handed somebody else's credential.
-	if !strings.EqualFold(row.Handle, handle) {
-		return "", ErrNotFound
-	}
-	if row.Status != OperatorKeyActive {
-		return "", fmt.Errorf("%w: %s", ErrOperatorKeyWrongState, row.Status)
-	}
-	if row.Secret == "" || row.DeliveredAt != 0 {
-		return "", ErrOperatorKeyAlreadyDelivered
-	}
-	if _, err := tx.ExecContext(ctx, `
-		UPDATE operator_keys SET secret = '', delivered_at = $1 WHERE id = $2`,
-		time.Now().Unix(), id); err != nil {
-		return "", fmt.Errorf("mark operator key delivered: %w", err)
-	}
-	if err := tx.Commit(); err != nil {
-		return "", fmt.Errorf("mark operator key delivered: commit: %w", err)
-	}
-	return row.Secret, nil
+	return s.CollectOperatorKeyAs(ctx, id, handle, "")
 }
 
 // RevokeOperatorKey ends a key's life. The caller removes the key file; the
 // portal stops accepting it within one reload interval.
+//
+// With a site configured the revocation is also a row of the ledger
+// goat_revocations (ledger.go), written in the same transaction and once per
+// key however often it is revoked, here or at another site. Every read takes
+// the key's revocation from the ledger, so another site's later write to the
+// row does not make the key active again.
 func (s *Store) RevokeOperatorKey(ctx context.Context, id, revokedBy, note string) (*OperatorKey, error) {
-	row, err := s.OperatorKey(ctx, id)
+	// One transaction with the row locked from the read to the write: a
+	// decision racing the revoke waits, then finds the key revoked and reports
+	// that (ErrOperatorKeyWrongState), so a revoke always wins.
+	tx, err := s.db.BeginTxx(ctx, nil)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("revoke operator key: begin: %w", err)
 	}
-	if row.Status == OperatorKeyRevoked {
-		return row, nil // idempotent: revoking twice is not an error worth raising
+	defer func() { _ = tx.Rollback() }()
+	var status string
+	err = tx.GetContext(ctx, &status, `SELECT status FROM operator_keys WHERE id = $1 FOR UPDATE`, id)
+	if errors.Is(err, sqlErrNoRows()) {
+		return nil, ErrNotFound
 	}
-	if _, err := s.db.ExecContext(ctx, `
+	if err != nil {
+		return nil, fmt.Errorf("revoke operator key: %w", err)
+	}
+	if s.hasLedger() {
+		if err := s.writeRevocation(ctx, tx, LedgerOperatorKey, id, revokedBy); err != nil {
+			return nil, err
+		}
+	}
+	if s.localSecrets {
+		if err := dropOperatorKeySecret(ctx, tx, id); err != nil {
+			return nil, err
+		}
+	}
+	if status == OperatorKeyRevoked {
+		if err := tx.Commit(); err != nil {
+			return nil, fmt.Errorf("revoke operator key: commit: %w", err)
+		}
+		return s.OperatorKey(ctx, id) // idempotent: revoking twice is not an error worth raising
+	}
+	if operatorKeyRevokeAfterRead != nil {
+		operatorKeyRevokeAfterRead(id)
+	}
+	res, err := tx.ExecContext(ctx, `
 		UPDATE operator_keys
 		   SET status = $1, secret = '', revoked_by = $2, revoked_at = $3, note = $4
-		 WHERE id = $5`,
-		OperatorKeyRevoked, revokedBy, time.Now().Unix(), strings.TrimSpace(note), id); err != nil {
+		 WHERE id = $5 AND status = $6`,
+		OperatorKeyRevoked, revokedBy, time.Now().Unix(), strings.TrimSpace(note), id, status)
+	if err != nil {
 		return nil, fmt.Errorf("revoke operator key: %w", err)
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return nil, fmt.Errorf("revoke operator key: count affected rows: %w", err)
+	} else if n != 1 {
+		return nil, fmt.Errorf("%w: changed since it was read", ErrOperatorKeyWrongState)
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("revoke operator key: commit: %w", err)
 	}
 	return s.OperatorKey(ctx, id)
 }
@@ -531,6 +653,21 @@ func (s *Store) OperatorKey(ctx context.Context, id string) (*OperatorKey, error
 		return nil, ErrNotFound
 	}
 	return rows[0], nil
+}
+
+// activeOperatorKeyBeside returns the id of another active key for row's
+// handle and env, or "".
+func (s *Store) activeOperatorKeyBeside(ctx context.Context, row *OperatorKey) (string, error) {
+	var id string
+	err := s.db.GetContext(ctx, &id, `SELECT id FROM `+s.operatorKeysFrom()+` WHERE handle = $1 AND env = $2 AND status = $3 AND id <> $4
+		ORDER BY id LIMIT 1`, row.Handle, row.Env, OperatorKeyActive, row.ID)
+	if errors.Is(err, sqlErrNoRows()) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read active operator keys: %w", err)
+	}
+	return id, nil
 }
 
 // LiveOperatorKeyFor returns the requested-or-active row for a handle in an
@@ -572,7 +709,7 @@ func (s *Store) queryOperatorKeys(ctx context.Context, where string, args ...any
 	q := `SELECT id, created_at, handle, email, env, reason, status, fingerprint,
 	             secret, decided_by, decided_at, delivered_at, revoked_by, revoked_at, note,
 	             COALESCE((SELECT r.requested_by FROM operator_key_requesters r WHERE r.id = operator_keys.id), '')
-	        FROM operator_keys ` + where
+	        FROM ` + s.operatorKeysFrom() + ` ` + where
 	rows, err := s.db.QueryContext(ctx, q, args...)
 	if err != nil {
 		return nil, fmt.Errorf("query operator keys: %w", err)
@@ -646,7 +783,7 @@ func (s *Store) UncollectedOperatorKeys(ctx context.Context, olderThan int64) ([
 	err := s.db.SelectContext(ctx, &out,
 		`SELECT id, created_at, handle, email, env, reason, status, fingerprint,
 		        secret, decided_by, decided_at, delivered_at, revoked_by, revoked_at, note
-		   FROM operator_keys
+		   FROM `+s.operatorKeysFrom()+`
 		   WHERE status = $1 AND delivered_at = 0 AND secret <> '' AND decided_at < $2
 		   ORDER BY decided_at ASC`,
 		OperatorKeyActive, olderThan)
@@ -681,4 +818,22 @@ func (s *Store) KnownHandles(ctx context.Context, env string) ([]string, error) 
 		}
 	}
 	return out, nil
+}
+
+// operatorKeyDecisionLanded returns nil when a decision's guarded UPDATE
+// changed the row, and ErrOperatorKeyWrongState with the key's current state
+// when the key was no longer requested.
+func (s *Store) operatorKeyDecisionLanded(ctx context.Context, id string, res sql.Result) error {
+	n, err := res.RowsAffected()
+	if err != nil {
+		return fmt.Errorf("operator key decision: count affected rows: %w", err)
+	}
+	if n == 1 {
+		return nil
+	}
+	row, err := s.OperatorKey(ctx, id)
+	if err != nil {
+		return err
+	}
+	return fmt.Errorf("%w: %s", ErrOperatorKeyWrongState, row.Status)
 }

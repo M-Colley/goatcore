@@ -1,0 +1,14 @@
+code: GB-607
+tool: goatbuilder
+title: a file of the assembled tree differs from the overlay commit it was assembled from
+what: "A deploy from an assembled tree (goatcore plus a deployment's overlay) renders only what a commit records. The files listed differ from the overlay commit the tree was assembled from, or are missing: a hand edit in the tree, or a file a tool wrote into it that is tracked in the overlay. A file a stand-up step recorded writing (the rendered door inventories, a mesh address) is named in a warning instead and does not stop the run. Refused before any host is touched. Nothing was changed."
+causes:
+  - "a file was edited in the assembled tree after assembly instead of in the overlay"
+  - "a tool wrote a file the overlay tracks and did not record it as the stand-up's own write"
+fixes:
+  - "copy each listed file from the tree into the overlay, commit it there, and assemble again"
+  - "or, for a change that was not meant, assemble again from the overlay commit to undo it"
+read: docs/design/goatbuilder-conformance.md
+exit: 1
+matches:
+  - "GB-607 REFUSE"

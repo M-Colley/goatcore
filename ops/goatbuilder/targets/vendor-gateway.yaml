@@ -1,0 +1,29 @@
+# A vendor gateway (docs/design/goatbuilder-build-targets.md sections 3.2 and 4.4;
+# ADR 1255): it runs the vendor bridges, one release component per vendor, each a
+# bridge from the goat fabric to a vendor's system. join-node builds it by push
+# from a reachable Ubuntu 24.04 host: a small computer or a host-class machine.
+#
+# vendor-bridges, the bridges' own repository, publishes one archive per bridge
+# and architecture, listed in a SHA256SUMS its release workflow signs, with the
+# bridge's install.sh (packaging/INSTALL.md there). The release component
+# vendor-bridge-picogrid-ecn of ops/pins/fleet-pins.yaml carries one, with its
+# play (ops/ansible/vendor-bridge-deploy.yml); the goatnet supplies each bridge's
+# configuration (GB-469).
+# Phase 13 installs it where the pins have a pin for the machine's group, and is a
+# declared skip that says why where they have none. No site declares one yet, so
+# standup builds none.
+schema: goatbuilder-target/v1
+type: vendor-gateway
+families: [small-computer, host-class]
+# Its NetBird group (ADR 1275 2f): VENDOR-GATEWAY, never delegable. It initiates
+# only to the core router's fabric port and the mesh nameserver, and
+# PLATFORM-ADMIN reaches it on tcp 22. The site's rule intents carry those rules.
+mesh_groups: [VENDOR-GATEWAY]
+phases:
+  - label: "vendor bridge picogrid-ecn (its archive at the pinned, signed release, installed by its own install.sh)"
+    component: vendor-bridge-picogrid-ecn
+    skip: "the picogrid-ecn vendor bridge installs at a pinned, signed release, and it has no pin here: nothing is installed, and this machine bridges nothing"
+# doctor --target vendor-gateway --live reads each machine: for each bridge its
+# vendor_bridges names, the installed version, the release it came from, its
+# configuration files and its service.
+checks: [vendor-bridges]

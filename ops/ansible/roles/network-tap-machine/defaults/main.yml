@@ -1,0 +1,13 @@
+---
+# What a network tap needs on the machine before goatrope installs the tap
+# (docs/design/goatbuilder-build-targets.md section 3.8). goatrope's play installs no
+# package, and goatrope refuses without tcpdump and ethtool; its check fails without a
+# hardware watchdog device (/dev/watchdog0).
+#
+# A machine whose watchdog driver is a kernel module the kernel does not load by itself
+# declares it in its host_vars: `tap_watchdog_module: <module>` (a QEMU VM's is
+# i6300esb). It has no default: a machine whose firmware gives it the device declares
+# nothing.
+network_tap_machine_packages:
+  - tcpdump
+  - ethtool

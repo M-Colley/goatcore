@@ -73,6 +73,11 @@ on:
       - 'ops/ci/check-node-class-membership.sh'
       - 'ops/ci/test-machine-provenance-guard-wrapper.sh'
       - 'ops/ansible/roles/machine-provenance-guard/**'
+      # The guard's census legs: the check it runs, and the task whose node-name
+      # expression its render reads.
+      - 'ops/scripts/host-census-reconcile.py'
+      - 'ops/scripts/test_host_census_reconcile.py'
+      - 'ops/ansible/roles/spock-mesh-peering/tasks/peer-sites.yml'
       - 'ops/ansible/filter_plugins/**'
       - 'tests/ansible_filter_plugins/test_acl_scope.py'
       - '.github/workflows/netbird-acl-parity.yml'
@@ -89,20 +94,21 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
-      - name: Install PyYAML and pytest
-        run: pip install --no-input pyyaml pytest
-      # WHERE THE OTHER THREE RUN. check-netbird-acl-parity.py,
-      # test-netbird-acl-parity-qualified.py and test-gear-acting-group-scope.py
-      # judge a goatnet's REAL pair: its taxonomy and the matrix generated from
-      # its own ops/warrant policy, with that policy's exercise rule templates.
-      # This tree carries the example taxonomy and a matrix generated from
-      # ops/warrant/demo, a policy for a different, smaller cast of groups, so
-      # the pair disagrees by construction. Those three run on the assembled
-      # tree of the repository that holds a goatnet's overlay.
+      - name: Install PyYAML, Jinja2, ansible-core and pytest
+        run: pip install --no-input pyyaml jinja2 ansible-core pytest
+      # On this tree they judge the example taxonomy and the matrix generated
+      # from ops/warrant/demo; a goatnet's environment repository runs them
+      # again on its own pair.
+      - name: taxonomy and matrix both configure every site
+        run: python3 ops/ci/check-netbird-acl-parity.py
+      - name: the parity guard refuses each ADR 1124 qualified-source defect
+        run: python3 ops/ci/test-netbird-acl-parity-qualified.py
+      - name: the gear-scope guard refuses a broken scope template
+        run: python3 ops/ci/test-gear-acting-group-scope.py
       # ADR 1124. The resolver is shared by the cutover playbook and the guard
       # above; these two prove it behaves and that every constraint it claims to
       # enforce actually refuses something. A guard that passes but never fails
@@ -131,3 +137,7 @@ jobs:
         run: python3 ops/ci/test_membership_reconcile.py
       - name: machine-provenance-guard wrapper exit-code contract (ADR 1130) — previously run by nothing
         run: bash ops/ci/test-machine-provenance-guard-wrapper.sh
+      # Its census legs: every infra-group peer and every spock.node row
+      # against the inventory on main, with fixtures of the example goatnet.
+      - name: machine-provenance-guard census — undeclared machines, fail-closed reads, render only from main
+        run: python3 -W error::ResourceWarning ops/scripts/test_host_census_reconcile.py -v

@@ -28,6 +28,12 @@ answer file below; the Raspberry Pi path differs and is called out where it does
 - A LUKS passphrase for this box, stored in `.envrc.local.d/20-host-access.envrc`
   as `<SITE>_<ROLE>_LUKS_PASS` **before** you install — you type it at first boot
   until TPM2 auto-unlock is enrolled by the standup's LUKS role.
+- The machine's name, assigned in the site inventory before power-on
+  ([ADR 1282](../adr/1282-machine-names-and-labels.md): `<role>-<a|b|nn>-<env>-<site>-<hw>`),
+  and its label from the site's label sheet.
+- A label printer with durable (laminated) tape. Every network technician or administrator
+  and every platform engineer or administrator carries one for site work. Label the machine
+  at unboxing (section 5), never later.
 
 ## 1. BIOS / firmware — three settings that matter
 
@@ -77,8 +83,9 @@ SSH-reachable host on the LAN, key-only, with `~1.8 TB` free in the encrypted VG
 
 From your laptop — resolve each box by its **hostname**, never a pinned address.
 DHCP roams the IP, and matching by MAC is easy to get wrong. SSH to a
-candidate and read `hostname`; the node is whichever answers to `<site>-core-a` /
-`<site>-obs-b` / etc., wherever DHCP put it:
+candidate and read `hostname`; the node is whichever answers to its name (`core-a-<env>-<site>-<hw>`,
+`obs-b-<env>-<site>-<hw>`, … per [ADR 1282](../adr/1282-machine-names-and-labels.md)),
+wherever DHCP put it:
 
 ```
 ssh <user>@<lan-ip> 'hostname; lsblk -o NAME,SIZE,FSTYPE,TYPE,MOUNTPOINT; ls /dev/tpm*; vgs'
@@ -92,9 +99,13 @@ reachable, so a miss fails there rather than mid-play.
 
 You want: the hostname you set, `nvme0n1p3` as `crypto_LUKS` over an `ubuntu-vg`
 with free space, `/dev/tpm0` present, and key-auth working. That is the exact
-state `seed-ssh-key.sh` → `mgmt-host-baseline.yml` → `mgmt-host-luks.yml` (which
-enrolls TPM2 and carves the `docker-data` LV) → `goat-standup.sh <site>` take over
-from. **Do not** enable TPM2 auto-unlock by hand here — the LUKS node class does
+state `seed-ssh-key.sh` → `site-cache-client.yml` → `tang-server.yml` →
+`mgmt-host-luks.yml` (which enrolls TPM2 and carves the `docker-data` LV) →
+`mgmt-host-baseline.yml` (which installs Docker onto the mounted LV) →
+`mgmt-host-luks.yml` again (which reopens what the baseline's reboot locked) →
+`goat-standup.sh <site>` take over from; the standup's phase 2 runs the same
+order. The LUKS role refuses to mount the LV over a `/opt/docker-data` that
+already holds files, so the baseline must not run first. **Do not** enable TPM2 auto-unlock by hand here — the LUKS node class does
 it idempotently and records it.
 
 ## 5. Standards for every node: it will move
@@ -108,7 +119,8 @@ Nodes are built at one site and run at another. Each of these is checked before 
 | **The disk passphrase is in the team store before the disk is encrypted** | Put it in the store first, install second, then prove the stored value with `cryptsetup open --test-passphrase` before the node leaves the bench. Automatic unlock (TPM, Tang) hides a missing passphrase until the day it is needed. |
 | **No login lives only in a file** | Build and console logins go into the team store with the node's name; local env files hold references only. |
 | **Every MAC and the port map are recorded** | All NIC MACs (not just the cabled one), which interface is which case port, and which port is cabled, in the site inventory in the team store. |
-| **Labels survive handling** | Hostname and first MAC on the case, durable (engraved or laminated), and the same on the box. A hardware key (YubiKey) is labelled with the node it unlocks and its serial is recorded against that node. |
+| **Every machine wears its name and its cabled port's MAC** | A durable label (laminated label-printer tape, or engraved) on the front and the top of the case, and the same on the box: the machine's name ([ADR 1282](../adr/1282-machine-names-and-labels.md)), its role in words, the rung, site and location, and the persistent wired port it is cabled on with that port's MAC (Karbon 801/802: case port 1, `enp5s0`; Raspberry Pi: its one wired port). A machine built before ADR 1282 also carries "host name today: <host name>". The box label adds the model and the serial. A hardware key (YubiKey) is labelled with the node it unlocks and its serial is recorded against that node. |
+| **The label is applied at its step** | The platform engineer assigns the name in the site inventory and generates the label sheet before power-on. The site's technician applies the name label at unboxing. After power-on the platform engineer matches the MAC to the name from the installer's boot log and tells the technician, who adds the MAC line and sends one photo per labelled machine. The platform engineer records name, serial, MAC, switch port and photo in the site inventory and the team store. A machine is not built until its label is verified against its photo. |
 | **Operator keys on every node** | Every platform admin's SSH key on the node and in its unlock shell, so any of them can reach it from a jump host on the same switch. |
 | **One setting per goatnet** | Mesh client settings such as quantum resistance match the goatnet's declared value on every node. |
 
@@ -119,11 +131,33 @@ A site's nodes travel as one set, arrive as one set, and come up one at a time a
 | Step | Rule |
 |---|---|
 | **Before packing** | Every node meets section 5. The site's manifest is in the team store: node name, hardware, every MAC and the port map, disk-unlock method, hardware-key serials, logins by reference. |
-| **One box per site** | Never mix two sites' nodes, or built and unbuilt machines, in one box. Label the box with the site and the node list. |
+| **One box per site** | Never mix two sites' nodes, or built and unbuilt machines, in one box. Label the box with the site and the node list, and each machine's box with its own label (section 5). |
 | **Keys stay with their node** | A hardware key (YubiKey) travels in a labelled bag taped to its node, or stays in custody with the store recording which node it unlocks. A key is never pulled loose. |
 | **Borrowing a node** | A node taken for another use is recorded in the store (who, where, what changed) and is rebuilt before it rejoins its site. |
-| **On arrival** | Cable and power one node at a time; match each to the manifest by MAC and label before the next. Report each node as it comes up. |
+| **On arrival** | Cable and power one node at a time; match each to the manifest by its label and MAC before the next; a machine with no label is labelled before it is cabled. Report each node as it comes up. |
 | **Unbuilt machines** | Do not image a machine on arrival. Imaging follows the documented build, on a plan agreed by the platform admins, once the site's assigned nodes are up. |
+
+## 6a. Reinstall a running x86 node remotely, with no USB and no hands
+
+When a node is already installed without the LUKS layout (or must be rebuilt) and nobody is at the site, it can reinstall itself from its own disk. It needs a login with sudo on the running system and one other machine on the same LAN to serve the installer. Firmware is not touched: no network boot, no boot-order change. Measured on four OnLogic Karbon 801s (about 40 minutes for one machine, about 55 for three at once on a 100 Mb/s LAN).
+
+1. **Installer media on the serving machine.** Download `ubuntu-24.04.x-live-server-amd64.iso`, verify `SHA256SUMS` with its signature (`gpg --verify SHA256SUMS.gpg SHA256SUMS` against `ubuntu-archive-keyring.gpg`) and `sha256sum -c`. Copy `casper/vmlinuz` and `casper/initrd` out of the ISO.
+2. **Answer file.** Start from §3's `user-data.yaml`. Add `dropbear-initramfs` to `packages`, write the operator keys to `/target/etc/dropbear/initramfs/authorized_keys`, set `DROPBEAR_OPTIONS="-p 2222 -s -j -k"` and `IP=dhcp` in `initramfs.conf`, and run `curtin in-target -- update-initramfs -u -k all` in `late-commands`, so the first boot can be unlocked over SSH. Use a one-time LUKS passphrase here; it is replaced after the first unlock.
+3. **Serve it** for the install window only: a directory with a random path per machine, `user-data`, an empty `meta-data` and an empty `vendor-data` (the installer asks for it repeatedly when it is missing), the ISO, and an empty index at the root. For example `systemd-run --unit install-http --property=RuntimeMaxSec=7200 python3 -m http.server 8099 --bind <LAN address> --directory <dir>`. Python's server ignores `Range`: probe with `HEAD`.
+4. **One-time boot entry on the node.** The ISO is larger than a 2 GB `/boot`, so the installer fetches it into RAM (`url=`; 16 GB of RAM is enough for a 4 GB ISO). Copy `vmlinuz` and `initrd` to `/boot/<dir>/`, add `/etc/grub.d/09_autoinstall`:
+   ```
+   menuentry 'autoinstall' --id autoinstall {
+     search --no-floppy --fs-uuid --set=root <UUID of /boot>
+     linux /<dir>/vmlinuz ip=dhcp url=http://<server>/<token>/ubuntu.iso autoinstall 'ds=nocloud;s=http://<server>/<token>/' ---
+     initrd /<dir>/initrd
+   }
+   ```
+   then set `GRUB_DEFAULT=saved`, `update-grub`, `grub-set-default` to the installed system, `grub-reboot autoinstall`, and reboot. If the installer never starts, the next power cycle boots the old system.
+5. **Expect** three full ISO transfers before the installer reads the answer file, and a new DHCP address at each boot stage (installer, initramfs, installed system). Find the machine by its cabled port's MAC.
+6. **Unlock** when port 2222 answers: `printf '%s' <passphrase> | ssh -p 2222 root@<address> cryptroot-unlock`. Send it without a trailing newline: a piped newline makes `cryptroot-unlock` refuse the passphrase.
+7. **Replace the one-time passphrase** with the permanent one from the team store (`cryptsetup luksAddKey`, `cryptsetup open --test-passphrase`, `cryptsetup luksRemoveKey`), then bind the TPM and carve docker-data with `mgmt-host-luks.yml` narrowed to the node.
+
+Before the window, check the team store's CLI is signed in: every passphrase read fails once it locks.
 
 ## Raspberry Pi (arm64, no TPM)
 

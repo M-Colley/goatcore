@@ -1,13 +1,19 @@
 name: codeql
 
 # Keep the same language categories on pull requests and main so GitHub can
-# compare every baseline configuration. No path filter: every pull request
-# and every push to main is analyzed, so every merged commit carries a
-# code-scanning result. Go builds every module and Python/JavaScript read source.
+# compare every baseline configuration, except Rust on a pull request that
+# changes no Rust (detect, below). No path filter: every pull request and every
+# push to main is analyzed, so every merged commit carries a code-scanning
+# result. Go builds every module; Python, JavaScript, Actions and Rust read source.
 # The separately managed Code Quality scan may also run until disabled by an admin.
+# codeql-result (last job) is the one check a ruleset requires: it fails when an
+# analysis failed or was cancelled. In a merge group nothing is analyzed (code
+# scanning protects pull requests, not the queue) and codeql-result passes, so a
+# ruleset that requires it does not hold the queue. docs/design/codeql-coverage.md.
 
 on:
   pull_request:
+  merge_group:
   push:
     branches: [main]
   schedule:
@@ -25,15 +31,18 @@ concurrency:
 jobs:
   detect:
     name: select baseline languages
+    if: github.event_name != 'merge_group'
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       languages: ${{ steps.pick.outputs.languages }}
       go_modules: ${{ steps.pick.outputs.go_modules }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
+      - name: The database coverage check proves itself on fixtures
+        run: python3 ops/ci/check-codeql-database-coverage.py --self-test
       - name: Select the same languages and Go modules as main
         id: pick
         shell: bash
@@ -43,16 +52,40 @@ jobs:
           set -euo pipefail
           # Every tracked Go module, as the directory holding its go.mod.
           all_modules=$(git ls-files -- '*/go.mod' 'go.mod' | xargs -n1 dirname | sort -u)
-          echo 'languages=["go","python","javascript-typescript"]' >> "$GITHUB_OUTPUT"
           echo "go_modules=$(tr '\n' ' ' <<<"$all_modules")" >> "$GITHUB_OUTPUT"
-          echo "full baseline coverage ($EVENT)"
+          # Rust is the longest analysis (about 24 minutes on a pull request).
+          # A pull request whose diff holds no Rust input leaves it out: no .rs
+          # file, Cargo manifest or lock file, toolchain file or .cargo/ entry
+          # anywhere, nothing under crates/, and neither this workflow nor the
+          # CodeQL config. Pushes to main, the schedule and manual runs analyze
+          # every language, so main's Rust baseline stays current. A diff that
+          # cannot be read keeps Rust in.
+          rust=true
+          if [ "$EVENT" = pull_request ] && files=$(git diff --name-only HEAD^1 HEAD); then
+            rust=false
+            while IFS= read -r f; do
+              case "$f" in
+                *.rs|Cargo.toml|*/Cargo.toml|Cargo.lock|*/Cargo.lock|rust-toolchain*|*/rust-toolchain*|.cargo/*|*/.cargo/*|crates/*|.github/codeql/*|.github/workflows/codeql.yml)
+                  rust=true; echo "Rust input: $f" ;;
+              esac
+            done <<< "$files"
+          fi
+          if [ "$rust" = true ]; then
+            echo 'languages=["go","python","javascript-typescript","actions","rust"]' >> "$GITHUB_OUTPUT"
+            echo "full baseline coverage ($EVENT)"
+          else
+            echo 'languages=["go","python","javascript-typescript","actions"]' >> "$GITHUB_OUTPUT"
+            echo "no Rust input in this pull request: Rust left out ($EVENT)"
+          fi
 
   analyze:
     name: Analyze (${{ matrix.language }})
     needs: detect
-    if: ${{ needs.detect.outputs.languages != '[]' }}
+    if: ${{ github.event_name != 'merge_group' && needs.detect.outputs.languages != '[]' }}
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # Rust is the largest language here and took 11 to 19 minutes under
+    # GitHub's default setup; the others take under five.
+    timeout-minutes: ${{ matrix.language == 'rust' && 50 || 30 }}
     permissions:
       contents: read
       actions: read
@@ -62,25 +95,51 @@ jobs:
       matrix:
         language: ${{ fromJSON(needs.detect.outputs.languages) }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: ./.github/actions/setup-go-main-cache
         if: matrix.language == 'go'
         with:
           go-version: '1.26.11'
           cache-dependency-path: '**/go.sum'
 
-      - uses: github/codeql-action/init@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+      # What every tracked module needs to build, so none is missing from the
+      # database: the PC/SC headers for the go-piv modules (ops/enrollment,
+      # ops/wg-cp0-mesh-reach; go-vuln in ci.yml installs the same package) and
+      # signal-server's generated proto bindings (as signal-server.yml makes them).
+      - uses: ./.github/actions/apt-failover
+        if: matrix.language == 'go'
+      - name: Go build prerequisites (PC/SC headers, protoc)
+        if: matrix.language == 'go'
+        timeout-minutes: 8
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120 update
+          sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq --no-install-recommends libpcsclite-dev protobuf-compiler
+          go install google.golang.org/protobuf/cmd/protoc-gen-go@v1.34.2
+          go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@v1.5.1
+      - name: Generate signal-server's proto bindings
+        if: matrix.language == 'go'
+        working-directory: signal-server
+        run: |
+          protoc -I proto \
+            --go_out=. --go_opt=module=github.com/usareur-af/goatcore/signal-server \
+            --go-grpc_out=. --go-grpc_opt=module=github.com/usareur-af/goatcore/signal-server \
+            proto/signalexchange.proto proto/federation.proto
+
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        id: init
         with:
           languages: ${{ matrix.language }}
-          # Go's extractor traces a real build; the other two read source.
+          # Go's extractor traces a real build; the others read source.
           build-mode: ${{ matrix.language == 'go' && 'manual' || 'none' }}
           queries: security-and-quality
+          config-file: ./.github/codeql/codeql-config.yml
 
       # Build the same modules on pull requests and main for comparable coverage.
-      # A module that does not build is reported and left out of the
-      # database rather than failing the scan: the build gate for a module is
-      # its own workflow, not this one.
+      # Every module is built, then the step fails if any did not: a module
+      # that does not build would be missing from the database, and the scan
+      # would report no alerts for code it never read
+      # (docs/design/codeql-coverage.md, "A module missing from the database").
       - name: Build all Go modules under the CodeQL tracer
         if: matrix.language == 'go'
         shell: bash
@@ -88,16 +147,61 @@ jobs:
           MODULES: ${{ needs.detect.outputs.go_modules }}
         run: |
           set -uo pipefail
+          failed=""
           for m in $MODULES; do
             echo "::group::go build $m"
             if (cd "$m" && go build ./...); then
               echo "built $m"
             else
-              echo "::warning::$m did not build and is not in the CodeQL database"
+              failed="$failed $m"
             fi
             echo "::endgroup::"
           done
+          if [ -n "$failed" ]; then
+            for m in $failed; do
+              echo "::error::$m did not build, so it would be missing from the CodeQL database"
+            done
+            exit 1
+          fi
 
-      - uses: github/codeql-action/analyze@33d7b85da1a04171e211befe2c739303b9a4c066 # v4
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
+        id: analyze
         with:
           category: "/language:${{ matrix.language }}"
+
+      # The database holds what was extracted, not what was configured: a
+      # language whose extractor read no file, or a Go module that left no
+      # source in the database, fails the run here instead of passing with
+      # nothing analyzed.
+      - name: Every configured language, and every Go module, is in the database
+        shell: bash
+        env:
+          CODEQL: ${{ steps.init.outputs.codeql-path }}
+          DB_LOCATIONS: ${{ steps.analyze.outputs.db-locations }}
+          LANGUAGE: ${{ matrix.language }}
+          MODULES: ${{ needs.detect.outputs.go_modules }}
+        run: python3 ops/ci/check-codeql-database-coverage.py
+
+  # One check for the whole analysis, so a ruleset can require it with a single
+  # name. It fails when detect or any Analyze job failed or was cancelled; a job
+  # skipped by its `if:` counts as passed. In a merge group both are skipped and
+  # it passes: the pull request's own run carried the analysis.
+  codeql-result:
+    if: always()
+    needs: [detect, analyze]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: every analysis passed or was skipped
+        env:
+          EVENT: ${{ github.event_name }}
+          RESULTS: ${{ join(needs.*.result, ' ') }}
+        run: |
+          echo "event: ${EVENT}; results: ${RESULTS}"
+          if [ "${EVENT}" = merge_group ]; then
+            echo "merge group: no CodeQL analysis runs in the queue; the pull request's run carried it"
+            exit 0
+          fi
+          case " ${RESULTS} " in
+            *" failure "*|*" cancelled "*) echo "::error title=codeql-result::a CodeQL job failed or was cancelled"; exit 1 ;;
+          esac

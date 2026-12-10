@@ -16,10 +16,9 @@ it was meant for.
 
 ## Decision
 
-Operator's words, 2026-10-30: "each sovereign would only run their own data in their own network and
-share only through deliberate relase"; "encrypt
-for grants so that if a message were inadvertently forwarded, only the [original intended] receiver
-should decrypt".
+Decided 2026-10-30: each sovereign runs its own data only in its own network and shares
+only by deliberate release; data is encrypted for its grants, so that a message forwarded
+by mistake can be decrypted only by its intended receiver.
 
 1. **One sovereign, one environment.** Each sovereign's data runs in that sovereign's own
    environment, with its own CA, management plane and identity domain.

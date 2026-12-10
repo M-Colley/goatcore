@@ -1,3 +1,105 @@
-# CODEOWNERS — review routing. Branch protection requires one approving review
-# from a code owner; the last matching line wins, so broad rules come first.
-*                                   @USAREUR-AF/goat-owners
+# CODEOWNERS — the paths where a change can reach a secret, publishing or signing
+# (ADR 1324 decision 2, docs/design/upstream-supply-chain-defense.md section 3).
+#
+# Only these paths have an owner. When the main ruleset requires review from code
+# owners, a change to one of them needs one approving review from a member of
+# goat-owners who is not its author; goat-owners has four members. Every other file
+# has no owner and an ordinary pull request merges as before. Other changes under
+# .github/ are reviewed by the automated reviewer, zizmor and actionlint.
+#
+# CODEOWNERS matches paths, not contents, so each workflow that uses an environment
+# or a secret, publishes, signs, releases, or runs on pull_request_target or
+# workflow_run is named below. ops/ci/check-sensitive-workflows-owned.py fails CI
+# when such a workflow is missing here, when such a workflow runs a local action or
+# script from a job holding a secret or a write scope and that code is not owned,
+# or when a line names a workflow that no longer exists.
+
+# This file and Dependabot's configuration
+/CODEOWNERS                                                 @USAREUR-AF/goat-owners
+/.github/dependabot.yml                                     @USAREUR-AF/goat-owners
+
+# The upstream intake tool, its manifests, and the workflow that checks them and this list
+/ops/upstream/                                              @USAREUR-AF/goat-owners
+/.github/workflows/upstream-pins.yml                        @USAREUR-AF/goat-owners
+/ops/ci/check-sensitive-workflows-owned.py                  @USAREUR-AF/goat-owners
+
+# Image pins: the fleet and lite pin files, which hold the third-party digests
+/ops/pins/fleet-pins.yaml                                   @USAREUR-AF/goat-owners
+/ops/pins/lite-pins.yaml                                    @USAREUR-AF/goat-owners
+
+# Signing and deploy-verification code
+/crates/goatbuilder/src/update/                             @USAREUR-AF/goat-owners
+/crates/goatbuilder/src/provenance_claim.rs                 @USAREUR-AF/goat-owners
+
+# Code that a job holding a secret or a write scope runs: every local action, the
+# pull_request_target checks' scripts, and each script such a job calls. The check
+# below fails when a workflow listed here runs an unowned one from such a job.
+/.github/actions/                                           @USAREUR-AF/goat-owners
+/.github/leak-gate/                                         @USAREUR-AF/goat-owners
+/.github/dco/                                               @USAREUR-AF/goat-owners
+/.github/contributor-trust/                                 @USAREUR-AF/goat-owners
+/ops/base-images/base-images.py                             @USAREUR-AF/goat-owners
+/ops/release/stable.py                                      @USAREUR-AF/goat-owners
+/ops/scripts/translate-ftl.py                               @USAREUR-AF/goat-owners
+/ops/postgres/spock/ci-image.sh                             @USAREUR-AF/goat-owners
+/ops/zenoh/pqc-image/smoke-fips.sh                          @USAREUR-AF/goat-owners
+/ops/ory-consent/tests/verify-patched.sh                    @USAREUR-AF/goat-owners
+/ops/ci/peering-fixtures.sh                                 @USAREUR-AF/goat-owners
+/ops/ci/ansible-collections.sh                              @USAREUR-AF/goat-owners
+/ops/ci/check-no-agent-references.sh                        @USAREUR-AF/goat-owners
+/ops/ci/check-no-agent-references-in-commits.sh             @USAREUR-AF/goat-owners
+/.github/workflows/_reproduce-binary.yml                    @USAREUR-AF/goat-owners
+/ops/ci/goatbuilder-update-gate.py                          @USAREUR-AF/goat-owners
+/ops/ci/reproduce/                                          @USAREUR-AF/goat-owners
+# Scripts that the owned scripts above call
+/ops/ci/check-error-catalog.py                              @USAREUR-AF/goat-owners
+/ops/ci/docker-build-mirror-fallback.sh                     @USAREUR-AF/goat-owners
+/ops/ci/ansible-galaxy-install.sh                           @USAREUR-AF/goat-owners
+
+# Workflows that can reach a secret, publish or sign
+/.github/workflows/_image-build.yml                         @USAREUR-AF/goat-owners
+/.github/workflows/_release-binary.yml                      @USAREUR-AF/goat-owners
+/.github/workflows/admit-audit-image.yml                    @USAREUR-AF/goat-owners
+/.github/workflows/agent-references.yml                     @USAREUR-AF/goat-owners
+/.github/workflows/ansible-collections.yml                  @USAREUR-AF/goat-owners
+/.github/workflows/commit-identity.yml                      @USAREUR-AF/goat-owners
+/.github/workflows/consistency-console-image.yml            @USAREUR-AF/goat-owners
+/.github/workflows/consistency-health-image.yml             @USAREUR-AF/goat-owners
+/.github/workflows/contributor-trust.yml                    @USAREUR-AF/goat-owners
+/.github/workflows/dco.yml                                  @USAREUR-AF/goat-owners
+/.github/workflows/docs-translation-gate.yml                @USAREUR-AF/goat-owners
+/.github/workflows/door-admit-image.yml                     @USAREUR-AF/goat-owners
+/.github/workflows/e2e-canary-image.yml                     @USAREUR-AF/goat-owners
+/.github/workflows/goat-fed-republisher-image.yml           @USAREUR-AF/goat-owners
+/.github/workflows/goat-id-console-image.yml                @USAREUR-AF/goat-owners
+/.github/workflows/goat-pod-api-release.yml                 @USAREUR-AF/goat-owners
+/.github/workflows/goat-relay-image.yml                     @USAREUR-AF/goat-owners
+/.github/workflows/goat-release.yml                         @USAREUR-AF/goat-owners
+/.github/workflows/goat-zenoh-portal-image.yml              @USAREUR-AF/goat-owners
+/.github/workflows/goatbuilder-release.yml                  @USAREUR-AF/goat-owners
+/.github/workflows/grant-crypto-sdk-release.yml             @USAREUR-AF/goat-owners
+/.github/workflows/grant-keyd-image.yml                     @USAREUR-AF/goat-owners
+/.github/workflows/leak-gate-push.yml                       @USAREUR-AF/goat-owners
+/.github/workflows/leak-gate.yml                            @USAREUR-AF/goat-owners
+/.github/workflows/mgmt-host-bootstrap.yml                  @USAREUR-AF/goat-owners
+/.github/workflows/netbird-mgmt-fips-image.yml              @USAREUR-AF/goat-owners
+/.github/workflows/netbird-mgmt.yml                         @USAREUR-AF/goat-owners
+/.github/workflows/netbird-relay-fips-image.yml             @USAREUR-AF/goat-owners
+/.github/workflows/oauth2-proxy-fips-image.yml              @USAREUR-AF/goat-owners
+/.github/workflows/onboard-runner-image.yml                 @USAREUR-AF/goat-owners
+/.github/workflows/ory-consent-image.yml                    @USAREUR-AF/goat-owners
+/.github/workflows/ory-fips-image.yml                       @USAREUR-AF/goat-owners
+/.github/workflows/peering-fixtures.yml                     @USAREUR-AF/goat-owners
+/.github/workflows/postgres-spock.yml                       @USAREUR-AF/goat-owners
+/.github/workflows/rc-validate.yml                          @USAREUR-AF/goat-owners
+/.github/workflows/scorecard.yml                            @USAREUR-AF/goat-owners
+/.github/workflows/signal-federation-probe-image.yml        @USAREUR-AF/goat-owners
+/.github/workflows/signal-server.yml                        @USAREUR-AF/goat-owners
+/.github/workflows/snitch.yml                               @USAREUR-AF/goat-owners
+/.github/workflows/spire-fips-image.yml                     @USAREUR-AF/goat-owners
+/.github/workflows/stable-guard.yml                         @USAREUR-AF/goat-owners
+/.github/workflows/stable.yml                               @USAREUR-AF/goat-owners
+/.github/workflows/traefik-fips-image.yml                   @USAREUR-AF/goat-owners
+/.github/workflows/wg-cp0-release.yml                       @USAREUR-AF/goat-owners
+/.github/workflows/zenoh-pqc-fips-image.yml                 @USAREUR-AF/goat-owners
+/.github/workflows/zenoh-pqc-image.yml                      @USAREUR-AF/goat-owners

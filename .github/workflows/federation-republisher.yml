@@ -21,10 +21,12 @@ on:
     branches: [main]
     paths:
       - 'ops/federation/republisher/**'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/federation-republisher.yml'
   pull_request:
     paths:
       - 'ops/federation/republisher/**'
+      - 'vendor/zenoh-link-tls/**'
       - '.github/workflows/federation-republisher.yml'
   workflow_dispatch:
 
@@ -43,15 +45,16 @@ jobs:
       packages: read
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt-failover
 
       - name: Install protoc
         timeout-minutes: 5
         run: sudo apt-get update && sudo apt-get install -y protobuf-compiler
 
-      - uses: dtolnay/rust-toolchain@d5e4d57b030548f435d0befec15ff413a2c60eff # 1.100.0
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.100.0
           components: rustfmt, clippy
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -64,8 +67,8 @@ jobs:
 
       - name: cargo clippy
         working-directory: ops/federation/republisher
-        run: cargo clippy --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
 
       - name: cargo test
         working-directory: ops/federation/republisher
-        run: cargo test --all-features
+        run: cargo test --locked --all-features

@@ -58,6 +58,7 @@
       promote-pending.py
       {{ rollback_ledger_path | quote }}
       {{ rollback_ref | quote }}
+      {{ '--action rollback' if (rollback_row_action | default('deploy')) == 'rollback' else '' }}
     executable: /usr/bin/python3
   become: true
   changed_when: false

@@ -1,0 +1,14 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# Parse-only syntax check fixture per ADR 50H (Ansible role test parity).
+# Verifies the role's tasks parse cleanly; does NOT run them. The rendered
+# behaviour is tested by tests/test_oauth2_proxy_trusts_the_site_ca.py.
+
+- name: oauth2-proxy-provider-ca | parse-only fixture
+  hosts: localhost
+  gather_facts: false
+  vars:
+    site_id: "fixture"
+    oauth2_proxy_provider_ca_service: "oauth2-proxy-fixture"
+  roles:
+    - role: ../..

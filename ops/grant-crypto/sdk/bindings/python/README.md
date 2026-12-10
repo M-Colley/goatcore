@@ -67,7 +67,7 @@ with gc.Identity("example-set/con", member_scalar) as ident:
 
 | Symbol | Purpose |
 | --- | --- |
-| `Identity(member_id, scalar32)` | member id + private key; `.rotate(new_scalar32, keep_access=False, bundles_json=b"[]")` |
+| `Identity(member_id, scalar32)` | member id + private key; `.set_hybrid(seed32)` adds the member's hybrid (X-Wing, suite `v2-x25519-mlkem768`) key so its v2 slots open too; `.rotate(new_scalar32, keep_access=False, bundles_json=b"[]")` |
 | `KeyStore()` | `.admit(identity, bundle_json) -> bool`, `.open(keyexpr, envelope_json) -> bytes` |
 | `StreamKey.acquire(bundles_json, rs, identity)` | `.seal(keyexpr, plaintext) -> bytes`, `.remaining`, `.set_cap(n)` |
 | `verify_bundle(bundle_json, vk_spki_der)` | raises on bad signature / malformed |

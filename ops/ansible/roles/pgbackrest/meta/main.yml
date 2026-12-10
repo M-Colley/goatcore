@@ -15,5 +15,11 @@ dependencies:
   - role: rollback-ledger
     vars:
       rollback_component: pgbackrest
-      rollback_artifact_type: image
-      rollback_ref: "{{ pgbackrest_image }}"
+      # The role deploys configuration (pgbackrest.conf, the cron schedule).
+      # The binary ships in the postgres-spock image, which this role does
+      # not pin, so this row is config, not an image.
+      rollback_artifact_type: config
+      rollback_ref: "pgbackrest.conf stanza={{ pgbackrest_stanza }}"
+    # wal-retention-governor-deploy.yml installs the governor alone and none
+    # of the configuration this row records, so it writes no pgbackrest row.
+    when: not (pgbackrest_governor_only | default(false) | bool)

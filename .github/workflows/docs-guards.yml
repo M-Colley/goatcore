@@ -23,14 +23,17 @@ on:
       - 'ops/goat-id-console/**'
       - 'ops/goat-zenoh-portal/**'
       - 'ops/onboard-runner/**'
+      - 'ops/fieldkit/**'
       - 'README.md'
       - '.github/release-notes/**'
       - 'ops/postgres/spock/README.md'
+      - 'ops/postgres/spock/tests/partition-harness/scenarios/**'
+      - '.github/workflows/partition-harness.yml'
+      - 'ops/ansible/files/island-write-class-g3.json'
       - 'ops/postgres/spock/conf/postgresql.conf'
       - 'ops/compose/mgmt-host/monitoring/**'
       - 'crates/goatbuilder/CHANGELOG.md'
       - 'crates/goatbuilder/changelog.d/**'
-      - 'crates/goatbuilder/tests/fixtures/full-plans.golden.json'
       - 'ops/release/changelog.py'
       - '.github/workflows/_release-binary.yml'
       - '.github/workflows/*-release.yml'
@@ -48,12 +51,12 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # The whole history and the tags: the changelog checks below compare with a
           # merge base and with each goatbuilder release (ops/release/changelog.py).
           fetch-depth: 0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
 
       # A single GraphQL request compares newly claimed ADR/finding IDs across
       # open PRs. Confirmed collisions fail; API or pagination gaps warn open.
@@ -86,10 +89,21 @@ jobs:
         run: ops/ci/check-adr-status-vs-code.sh
 
       # Links and citations
+      # Fieldkit scope guard (docs/design/fieldkit-and-bleating-edge.md §3): a Fieldkit tool
+      # declares no action without an allowed goat CLI verb, and every allowed verb exists in
+      # the CLI. The CLI's command tree is read from docs/goat-cli-book/src/reference.md, the
+      # committed `goat docs --markdown`; goat-cli's own test
+      # (the_book_reference_is_in_sync_with_the_command_tree) fails when it differs from the
+      # clap tree, so a renamed or removed `goat pod` verb fails one check or the other.
+      - name: Fieldkit scope guard self-test
+        run: python3 ops/ci/check-fieldkit-scope.py --self-test
+      - name: every Fieldkit action equals an allowed goat command the CLI defines
+        run: python3 ops/ci/check-fieldkit-scope.py --docs docs/goat-cli-book/src/reference.md
       - name: relative .md links resolve
         run: python3 ops/ci/check-doc-links.py
       - name: every `path:line` citation is within its file
         run: ./ops/ci/check-doc-code-citations.sh
+      # Gate G3 per write class: .github/workflows/island-g3-record.yml.
 
       # The by-hand signature check in the documents: its cosign identity is the
       # one the release workflows sign with (read from .github/workflows).
@@ -98,14 +112,6 @@ jobs:
           pip install --quiet pyyaml
           python3 ops/ci/check-doc-signer-identity.py --self-test
           python3 ops/ci/check-doc-signer-identity.py
-
-      # A pull request that records the full standup plans on a base older than a change
-      # to what they are made from turns main red once merged (14 Nov); it is rebased and
-      # the record regenerated. HEAD is GitHub's merge: base first, the head second.
-      - name: a pull request that changes the full-plans record is on a base holding what it records
-        run: |
-          python3 ops/ci/test_check_golden_base_current.py
-          python3 ops/ci/check-golden-base-current.py --base HEAD^1 --head HEAD^2
 
       # The Unreleased section is one pointer line, never a render: a committed render made
       # every merge conflict with every other open pull request that adds an entry. The

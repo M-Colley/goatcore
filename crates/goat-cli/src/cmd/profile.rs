@@ -649,7 +649,10 @@ mod tests {
             config.contains("current_context = \"default\""),
             "second context must not steal current_context; got: {config}"
         );
-        assert!(p_other.is_initialized(), "site-a context should be installed");
+        assert!(
+            p_other.is_initialized(),
+            "site-a context should be installed"
+        );
     }
 
     #[test]

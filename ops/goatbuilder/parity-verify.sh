@@ -45,6 +45,8 @@ for line in sys.stdin:
     if line.startswith("deploy-component: "): print("refused", line[len("deploy-component: "):]); continue
     m = re.match(r"goatnet \S+ \(\S+\): groups \[(.*)\] via (\w+)", line)
     if m: print("groups", m.group(1)); print("transport", m.group(2)); continue
+    m = re.match(r"playbook none: .*; ledger component (\S+)$", line)
+    if m: print("play none"); print("ledger", m.group(1)); continue
     m = re.match(r"playbook (\S+) (.*?)<group>; ledger component (\S+)", line)
     if m: print("play", m.group(1)); print("flag", m.group(2).strip()); print("ledger", m.group(3)); continue
     m = re.match(r"(\S+): deploying (\S+)", line)
@@ -73,6 +75,8 @@ for c in r["checks"]:
     n, d = c["name"], c["detail"]
     if n.endswith("/transport"):
         m = re.match(r"groups \[(.*)\] via (\w+)", d); print("groups", m.group(1)); print("transport", m.group(2))
+    elif n.endswith("/playbook") and d.startswith("none: "):
+        m = re.search(r"; ledger component (\S+)$", d); print("play none"); print("ledger", m.group(1))
     elif n.endswith("/playbook"):
         m = re.match(r"(\S+) (.*?)<group>; ledger component (\S+)", d); print("play", m.group(1)); print("flag", m.group(2).strip()); print("ledger", m.group(3))
     elif n.endswith("/deploy"):

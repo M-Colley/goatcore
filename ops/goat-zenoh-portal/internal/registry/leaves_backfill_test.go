@@ -1,46 +1,13 @@
 package registry_test
 
 import (
-	"archive/tar"
-	"bytes"
-	"compress/gzip"
 	"context"
-	"crypto/ecdsa"
-	"crypto/elliptic"
-	"crypto/rand"
-	"crypto/x509"
-	"crypto/x509/pkix"
-	"encoding/pem"
-	"math/big"
-	"os"
-	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
-
-func writeBundle(t *testing.T, dir, name, member, cn string, serial int64, notAfter time.Time) {
-	t.Helper()
-	key, _ := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
-	tmpl := &x509.Certificate{SerialNumber: big.NewInt(serial), Subject: pkix.Name{CommonName: cn},
-		NotBefore: notAfter.Add(-365 * 24 * time.Hour), NotAfter: notAfter}
-	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
-	if err != nil {
-		t.Fatal(err)
-	}
-	body := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	var buf bytes.Buffer
-	gz := gzip.NewWriter(&buf)
-	tw := tar.NewWriter(gz)
-	_ = tw.WriteHeader(&tar.Header{Name: member, Mode: 0o644, Size: int64(len(body))})
-	_, _ = tw.Write(body)
-	_ = tw.Close()
-	_ = gz.Close()
-	if err := os.WriteFile(filepath.Join(dir, name), buf.Bytes(), 0o644); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // Migration step 2: leaves still in onboarding tarballs are recorded with
 // their serial and validity; a tarball without a slot leaf is skipped.
@@ -56,9 +23,9 @@ func TestBundleLeafBackfill(t *testing.T) {
 	}
 	dir := t.TempDir()
 	exp := time.Now().Add(100 * 24 * time.Hour).Truncate(time.Second)
-	writeBundle(t, dir, "goat-onboarding-"+a0+"-1.tar.gz", a0+"-cert.pem", a0, 0xabc, exp)
-	writeBundle(t, dir, "goat-onboarding-other.tar.gz", "vendor-cert.pem", "acme-trial-peer", 1, exp)
-	writeBundle(t, dir, "goat-onboarding-unknown.tar.gz", "ffffffffffffffffffffffffffffffff-cert.pem", "ffffffffffffffffffffffffffffffff", 2, exp)
+	registrytest.WriteBundle(t, dir, "goat-onboarding-"+a0+"-1.tar.gz", a0+"-cert.pem", a0, 0xabc, exp)
+	registrytest.WriteBundle(t, dir, "goat-onboarding-other.tar.gz", "vendor-cert.pem", "acme-trial-peer", 1, exp)
+	registrytest.WriteBundle(t, dir, "goat-onboarding-unknown.tar.gz", "ffffffffffffffffffffffffffffffff-cert.pem", "ffffffffffffffffffffffffffffffff", 2, exp)
 	leaves, skipped, err := registry.ReadBundleLeaves(dir)
 	if err != nil || len(leaves) != 2 || skipped != 1 {
 		t.Fatalf("ReadBundleLeaves = %d leaves, %d skipped, %v; want 2, 1", len(leaves), skipped, err)

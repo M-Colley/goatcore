@@ -1,0 +1,54 @@
+---
+# site-cache-client.yml — point a host's apt at the site cache before anything
+# else installs packages on it: the baseline's own site-cache-client role
+# (docs/design/goatbuilder-speed.md sink 6), as a play of its own.
+#
+# join-node phase 5 and standup phase 2 run it before mgmt-host-luks.yml, whose role installs
+# cryptsetup and clevis: a site that reaches apt only through its cache would
+# otherwise fail there. mgmt-host-baseline.yml still runs the same role.
+# Nothing is overridden: with site_cache_host empty the role removes its two
+# files and the host's apt is as before.
+#
+# Usage:
+#   cd ops/ansible
+#   ansible-playbook -i inventory/mgmt-hosts.ini site-cache-client.yml \
+#     -e target=<site>_hosts -l <host>
+
+- name: "blast-radius gate — refuse an unnarrowed fleet-wide run"
+  # This play mirrors the working plays' `hosts:` rather than using `localhost`,
+  # because `--limit` applies to EVERY play: a localhost gate play resolves to
+  # zero hosts under any --limit and is silently skipped, and a gate that cannot
+  # run is not a gate. run_once + delegate_to keeps it to one local execution.
+  hosts: "{{ target | mandatory }}"
+  gather_facts: false
+  become: false
+  tasks:
+    - name: F-376 — the run must name one site, or declare itself fleet-wide
+      run_once: true
+      delegate_to: localhost
+      ansible.builtin.assert:
+        that:
+          - (target is defined and (target | string | length) > 0)
+            or (ansible_limit | default('') | string not in ['', 'all', '*', 'mgmt_hosts'])
+            or (fleet_wide | default(false) | bool)
+        fail_msg: >-
+          Unnarrowed run refused. Without `target`, or a `--limit` that
+          names something narrower than the fleet, this playbook resolves to the
+          umbrella group `mgmt_hosts` — every mgmt host on every goatnet,
+          production included — and it rewrites apt's proxy setting on what they resolve to. Re-run with
+          `-e target=<site>_hosts` (e.g. `-e target=zagros_hosts`) or
+          `--limit <host>`. If a fleet-wide run really is what you want, say it
+          out loud: `-e fleet_wide=true`.
+        success_msg: >-
+          scope declared —
+          {{ 'target=' ~ target if target is defined
+             else ('--limit ' ~ ansible_limit
+                   if ansible_limit | default('') | string | length > 0
+                   else 'fleet_wide=true (deliberate)') }}
+
+- name: Point apt at the site cache (falls back to upstream when it does not answer)
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: false
+  roles:
+    - role: site-cache-client

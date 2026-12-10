@@ -1,0 +1,40 @@
+{{define "content"}}
+{{$d := .Departures}}
+<h1 class="page-title">Departures</h1>
+<p class="muted">
+  Everyone whose access cut was queued, is running, finished or failed on this
+  goatnet, with why they left and when. Start a cut with the Offboard button on
+  the <a href="/onboarding">Onboarding</a> page. <strong>Verify</strong> reads
+  every plane this console can see for that person.
+</p>
+<p class="muted">
+  The button cuts what this goatnet's runner holds credentials for: mesh devices,
+  setup keys, the NetBird user, the fabric slot, sign-in and operator keys. The
+  <strong>finish step</strong> covers the rest (host SSH keys, the directories,
+  the password manager, GitHub, the declared accounts and every other goatnet).
+  An admin runs it once on their own computer, with their own logins, from the
+  deployment's checkout. A departure is closed when both are done.
+</p>
+{{if $d.Err}}<p class="error">{{$d.Err}}</p>{{end}}
+<p data-departures-open="{{$d.Open}}"><strong>{{$d.Open}}</strong> open; {{len $d.Rows}} in all.</p>
+<table class="matrix">
+  <thead>
+    <tr><th>Person</th><th>Reason</th><th>Effective</th><th>Cut here</th><th>Finish step</th><th>Asked by</th><th></th></tr>
+  </thead>
+  <tbody>
+  {{range $d.Rows}}
+    <tr data-departure="{{.Handle}}" data-state="{{.State}}" data-status="{{.Status}}" data-reason="{{.ReasonClass}}">
+      <td>{{.Handle}}{{if .Env}} <span class="muted">({{.Env}})</span>{{end}}</td>
+      <td>{{if .ReasonClass}}{{.ReasonClass}}{{if .ReasonText}}: {{.ReasonText}}{{end}}{{else}}<span class="muted">not recorded</span>{{end}}</td>
+      <td>{{if .Effective}}{{.Effective}}{{else}}<span class="muted">not recorded</span>{{end}}</td>
+      <td>{{if eq .Status "offboarded"}}cut{{else}}<strong>open</strong> ({{.Status}}){{if .Note}}: {{.Note}}{{end}}{{end}}</td>
+      <td data-finish="{{.FinishState}}">{{if eq .FinishState "done"}}done by {{.FinishedBy}}{{else}}<strong>{{.FinishState}}</strong>{{if .FinishSummary}}: {{.FinishSummary}}{{end}}<br><code>{{.FinishCommand}}</code>{{end}}</td>
+      <td>{{.RequestedBy}}</td>
+      <td><a href="/offboard-verify?person={{.Handle}}">Verify</a></td>
+    </tr>
+  {{else}}
+    <tr><td colspan="7" class="muted">No departures recorded.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}

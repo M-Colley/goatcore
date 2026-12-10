@@ -1,0 +1,24 @@
+diff --git a/pkg/http/server.go b/pkg/http/server.go
+index 1771dc9..4220367 100644
+--- a/pkg/http/server.go
++++ b/pkg/http/server.go
+@@ -115,6 +115,19 @@ func (s *server) setupTLSListener(opts Opts) error {
+ 		MinVersion: tls.VersionTLS12, // default, override below
+ 		MaxVersion: tls.VersionTLS13,
+ 		NextProtos: []string{"http/1.1"},
++		// goat: the groups this listener accepts. Go 1.26 applies its own
++		// preference order to this list, which takes a post-quantum group
++		// whenever the client lists one: a client listing SecP256r1MLKEM768
++		// ends on it, and a classical-only client still connects.
++		// X25519MLKEM768 is left out (ADR 1305 decision 1); X25519 drops out
++		// under fips140.
++		CurvePreferences: []tls.CurveID{
++			tls.SecP256r1MLKEM768,
++			tls.CurveP256,
++			tls.CurveP384,
++			tls.CurveP521,
++			tls.X25519,
++		},
+ 	}
+ 	if opts.TLS == nil {
+ 		return errors.New("no TLS config provided")

@@ -28,13 +28,24 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+# A build handed the runner's mirror retries once without it if the mirror dies mid-install.
+# shellcheck source=ops/ci/docker-build-mirror-fallback.sh
+. "$ROOT/ops/ci/docker-build-mirror-fallback.sh"
 KEEP=0
 [ "${1:-}" = "--keep" ] && KEEP=1
-IMAGE="${PF_E2E_IMAGE:-ubuntu:24.04}"
+# PF_E2E_IMAGE: build ops/ci/peering-fixtures/forwarder-e2e.Dockerfile from this base
+# instead of the published fixture image.
+IMAGE="${PF_E2E_IMAGE:-}"
 P="pf-e2e-$$"
 WORK="$(mktemp -d)"
 WAN=198.51.100
 LAN=203.0.113
+# The WireGuard ports the hosts bind: 51820 (peering), 51821 (the forwarder's
+# carrier), 51822 (the edge's carrier). Each container reserves them, so no
+# ephemeral socket takes one first: docker's embedded resolver binds a random UDP
+# port in every container on a user-defined network, and one that draws a port
+# here makes `ip link set <wg> up` fail with "Address already in use".
+WG_PORTS=51820-51822
 
 log() { printf '[peering-forwarder-e2e] %s\n' "$*"; }
 fail() { printf '[peering-forwarder-e2e] FAIL: %s\n' "$*" >&2; exit 1; }
@@ -58,27 +69,39 @@ x() { local c="$1"; shift; docker exec "$P-$c" sh -c "$*"; }
 
 log "image"
 IMG="pf-e2e:$P"
-docker build --progress=plain --build-arg UBUNTU_MIRROR="${UBUNTU_MIRROR:-}" -t "$IMG" - <<EOF || fail "building the test image"
-FROM $IMAGE
-ARG UBUNTU_MIRROR=
-# CI passes the runner's Ubuntu mirror (.github/actions/apt-failover); unset, the image's sources stay.
-RUN if [ -n "\$UBUNTU_MIRROR" ] && [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
-      sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#\$UBUNTU_MIRROR/#" /etc/apt/sources.list.d/ubuntu.sources; fi
-# Retry transient mirror failures, but never build from a partial index refresh.
-RUN printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' > /etc/apt/apt.conf.d/80-ci-network
-RUN apt-get update -o APT::Update::Error-Mode=any && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      wireguard-tools nftables iproute2 iputils-ping && rm -rf /var/lib/apt/lists/*
-EOF
+if [ -n "$IMAGE" ]; then
+  sed "s|^FROM .*|FROM $IMAGE|" "$ROOT/ops/ci/peering-fixtures/forwarder-e2e.Dockerfile" \
+    | build_with_mirror_fallback --progress=plain -t "$IMG" - || fail "building the test image"
+else
+  "$ROOT/ops/ci/peering-fixtures.sh" image forwarder-e2e "$IMG" || fail "getting the test image"
+fi
 
 log "networks and containers"
 docker network create --subnet "$WAN.0/24" "$P-wan" >/dev/null
 docker network create --subnet "$LAN.0/24" "$P-lan" >/dev/null
-run() { docker run -d --privileged --name "$P-$1" --hostname "$1" --network "$P-$2" --ip "$3" "$IMG" sleep infinity >/dev/null; }
+run() { docker run -d --privileged --name "$P-$1" --hostname "$1" --network "$P-$2" --ip "$3" \
+  --sysctl "net.ipv4.ip_local_reserved_ports=$WG_PORTS" "$IMG" sleep infinity >/dev/null; }
 run forwarder wan "$WAN.10"
 run partner wan "$WAN.20"
 run nat wan "$WAN.30"
 docker network connect --ip "$LAN.2" "$P-lan" "$P-nat"
 run edge lan "$LAN.10"
+
+# Nothing in a host holds a WireGuard port before its interface comes up.
+held_wg_port() { # host: prints a WireGuard port some socket already holds
+  x "$1" 'cat /proc/net/udp /proc/net/udp6 2>/dev/null' | awk 'NR>0 && $2 ~ /:/ {print $2}' |
+    while IFS= read -r local; do
+      port=$((16#${local##*:}))
+      if [ "$port" -ge "${WG_PORTS%-*}" ] && [ "$port" -le "${WG_PORTS#*-}" ]; then echo "$port"; fi
+    done
+}
+for h in forwarder partner edge; do
+  reserved=$(x "$h" 'cat /proc/sys/net/ipv4/ip_local_reserved_ports')
+  [ "$reserved" = "$WG_PORTS" ] \
+    || fail "0: $h reserves '$reserved', not the WireGuard ports $WG_PORTS"
+  held=$(held_wg_port "$h")
+  [ -z "$held" ] || fail "0: on $h a socket already holds WireGuard port $held"
+done
 
 # Our edge has no public address: everything leaves through nat, which masquerades
 # and forwards nothing inward.

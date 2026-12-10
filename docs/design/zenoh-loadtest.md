@@ -1,10 +1,10 @@
 # Zenoh fabric load-testing apparatus
 
-> **60-second summary:** A reusable apparatus for measuring the throughput ceiling and persistence behaviour of the goat Zenoh data fabric, run against the **real** nova-a router. Load traffic lives in a dedicated `loadtest/**` namespace whose persistence sinks — one rocksdb storage subdir and one ephemeral, quota-capped MinIO bucket served by a second instance of the real audit-subscriber binary — are dedicated and whole-unit wipeable. Real vendor data is never in the delete path. The apparatus measures the four ADR 1012 points (throughput ceiling, latency percentiles, density ceiling, behaviour past saturation) plus the two persistence questions the operator asked for: do rocksdb and MinIO get **complete copies** without blocking the publish path, and what is the **publish→storage delay** for each. Output is a self-contained HTML report with charts plus a committed `M-NNN` measurement, readable cold.
+> **60-second summary:** A reusable apparatus for measuring the throughput ceiling and persistence behaviour of the goat Zenoh data fabric, run against the **real** nova-a router. Load traffic lives in a dedicated `loadtest/**` namespace whose persistence sinks — one rocksdb storage subdir and one ephemeral, quota-capped MinIO bucket served by a second instance of the real audit-subscriber binary — are dedicated and whole-unit wipeable. Real vendor data is never in the delete path. The apparatus measures the four ADR 1012 points (throughput ceiling, latency percentiles, density ceiling, behaviour past saturation) plus two persistence questions: do rocksdb and MinIO get **complete copies** without blocking the publish path, and what is the **publish→storage delay** for each. Output is a self-contained HTML report with charts plus a committed `M-NNN` measurement, readable cold.
 
 | Field | Value |
 | --- | --- |
-| Status | Design (2026-06-03). Apparatus build in flight on track `zenoh-loadtest-apparatus`. |
+| Status | Built (designed 2026-06-03, track `zenoh-loadtest-apparatus`): `ops/loadtest/` (run, ceiling, RCA decomposition, probes, wipe, summarize), `ops/ansible/zenoh-loadtest.yml`, load generator goatstuff `ops/zenoh-trial-peers/loadgen/`. |
 | Anchor ADRs | [ADR 1012](../adr/1012-load-testing-discipline.md) (load testing as a required test class — this apparatus is its first Zenoh-fabric instance), [ADR 1008](../adr/1008-soak-testing-discipline.md) (soak sibling), [ADR 0844](../adr/0844-zenoh-deployment-topology-and-acl-v1.md) (router topology + ACL), [ADR 0811](../adr/0811-audit-log-integrity.md) (Object-Lock storage tiers), [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (external audit-subscriber) |
 | Reference designs | `zenoh-data-fabric.md`, [`zenoh-audit-external-subscriber.md`](zenoh-audit-external-subscriber.md), [`audit-cold-storage-offload.md`](audit-cold-storage-offload.md), [`zenoh-trial-fabric-synth-vendors.md`](https://github.com/usareur-af/goatstuff/blob/main/docs/design/zenoh-trial-fabric-synth-vendors.md) |
 | First target host | nova-a (one host, trial fabric) |
@@ -14,7 +14,7 @@
 
 ## Why this exists
 
-The fabric is on the [ADR 1012](../adr/1012-load-testing-discipline.md) load-bearing list (data path for mesh/fabric traffic) but has no throughput-ceiling measurement. The operator's ask: stand up a simple apparatus we can use to **extrapolate throughput capacity**, and while doing it, confirm that the two durable sinks behind the router — rocksdb and MinIO — keep up without blocking the publishers and capture complete copies, and measure the lag from a sample reaching the router to it landing in each store.
+The fabric is on the [ADR 1012](../adr/1012-load-testing-discipline.md) load-bearing list (data path for mesh/fabric traffic) but has no throughput-ceiling measurement. The requirement: a simple apparatus we can use to **extrapolate throughput capacity**, and while doing it, confirm that the two durable sinks behind the router — rocksdb and MinIO — keep up without blocking the publishers and capture complete copies, and measure the lag from a sample reaching the router to it landing in each store.
 
 Two constraints shape every decision below:
 

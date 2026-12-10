@@ -1,6 +1,6 @@
 # goat CLI — onboarding, sandbox, and delight
 
-Status: proposed (design). Builds on `goat-cli.md` ([ADR 1019](../adr/1019-goat-cli-unified-operator-binary.md)) and the i18n surface ([`goat-cli-i18n.md`](goat-cli-i18n.md), ADR 1024).
+Status: built: P1 `goat hello`, the delight touches and the `Substrate` seam (`crates/goat-cli/src/cmd/hello.rs`, `src/fun.rs`, `src/substrate.rs`), P2 `goat init` (`src/cmd/init.rs`) and P3 `goat tutor` (`src/cmd/tutor.rs`). Builds on `goat-cli.md` ([ADR 1019](../adr/1019-goat-cli-unified-operator-binary.md)) and the i18n surface ([`goat-cli-i18n.md`](goat-cli-i18n.md), ADR 1024).
 
 ## Why
 

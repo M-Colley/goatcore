@@ -45,7 +45,7 @@ ansible-playbook site.yml
 | Tier | Playbook | What it covers |
 |---|---|---|
 | 1. Infrastructure | `site-infra.yml` | VPS relays, network host firewall, mesh DNS, network host relay clients |
-| 2. Services | `site-services.yml` | Caddy hosting, status page, smoketest, secwatch, airdefenders |
+| 2. Services | `site-services.yml` | Site-wide services imported by the playbook |
 | 3. Bridge | `bridge.yml` | Bridge VPSes for partner connectivity (requires `-e netbird_setup_key`) |
 | 4. TAK | `tak-server.yml` | TAK Server (requires hardware + Docker image from tak.gov) |
 
@@ -75,7 +75,6 @@ Tiers 3 and 4 skip cleanly if their inventory groups are empty.
 |---|---|---|
 | `nethost-serve.yml` | `nethost` | Caddy reverse proxy for static apps. Config generated from `ops/serve/services.yaml` via `generate.py`. |
 | `nethost-status.yml` | `nethost` | Status page (`isitup.netbird.legacy.example`) — health checks every 5 min, 30-day history. |
-| `nethost-smoketest.yml` | `nethost` | Smoketest dashboard — automated service validation. |
 | `nethost-secwatch.yml` | `nethost` | Security scanner deployment. |
 
 > `efforts.yml` was archived and is not part of this repository.
@@ -94,7 +93,7 @@ Tiers 3 and 4 skip cleanly if their inventory groups are empty.
 |---|---|
 | `site.yml` | All tiers in order (infra → services → bridge → TAK) |
 | `site-infra.yml` | Tier 1: `relay-server` → `nethost-firewall` → `nethost-dns` → `nethost-relay` |
-| `site-services.yml` | Tier 2: `nethost-serve` → `nethost-status` → `nethost-smoketest` → `nethost-secwatch` → `airdefenders` |
+| `site-services.yml` | Parameterized site service tier; see the playbook for its ordered imports. |
 
 ## Inventory
 
@@ -126,6 +125,64 @@ ansible-playbook bridge.yml --limit bridge-rla
 ansible-playbook site.yml --limit relay-rlb,nethost
 ```
 
+## Azure DNS-01 for the mgmt host's public TLS (`traefik-acme.yml`)
+
+`traefik-acme.yml` issues the mgmt host's Let's Encrypt certificate by DNS-01 through
+Cloudflare (default) or Azure DNS. A site picks Azure in its target group's group_vars;
+unset, the play and its render are the Cloudflare path. Azure uses Traefik's lego
+`azuredns` provider with an Entra service principal (client secret), so it works on hosts
+with no managed identity, such as on-premises machines. The secret reaches the host only
+through `/opt/mgmt-host/.env` (0600), never a rendered file or a command line.
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `traefik_acme_dns_provider` | `cloudflare` | `azure` selects Azure DNS |
+| `traefik_acme_azure_tenant_id` | required | Entra tenant of the service principal |
+| `traefik_acme_azure_client_id` | required | Application (client) ID |
+| `traefik_acme_azure_client_secret` | required | Secret: declare as `"{{ lookup('env', 'AZURE_DNS_CLIENT_SECRET_<SITE>') }}"` |
+| `traefik_acme_azure_subscription_id` | required | Subscription holding the zone |
+| `traefik_acme_azure_resource_group` | required | Resource group holding the zone |
+| `traefik_acme_azure_zone_name` | lego finds it by SOA | Pins the zone; every requested name must sit in it |
+| `traefik_acme_azure_environment` | `public` | `usgovernment` or `china` for those clouds |
+| `acme_dns_resolvers` | `["1.1.1.1:53", "8.8.8.8:53"]` | DNS-01 resolvers, either provider (see the template) |
+
+The pre-flight names any empty Azure value and refuses before touching the host.
+`goat-standup.sh` phase 7 (and `goatbuilder standup`) then needs
+`AZURE_DNS_CLIENT_SECRET_<SITE>` set instead of `CLOUDFLARE_API_TOKEN_<SITE>`; with
+`posture.py init`, `AZURE` names are left for an outside value, never generated.
+
+**Admin step, once per zone:** an Entra app registration with a client secret, and the
+DNS Zone Contributor role for its service principal scoped to the DNS zone (not the
+resource group or subscription).
+
+**Status:** rendered and pre-flight tested offline; not yet run against a real Azure DNS zone.
+
+## Azure DNS-01 for the relays' certificates (`goat-relay-deploy.yml`, `relay-server.yml`)
+
+A relay group with `relay_dns01_provider: azure` answers its relays' DNS-01 challenge
+through Azure DNS instead of Cloudflare; unset, both plays are the Cloudflare path. certbot
+runs in manual mode with a standard-library hook (`tasks/relay-dns01-azure.yml`), signed in
+as an Entra service principal, which may be the mgmt host's when the relay names sit in the
+same zone. Variables, in the relay group's vars:
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `relay_dns01_provider` | `cloudflare` | `azure` selects Azure DNS |
+| `relay_dns01_azure_tenant_id` | required | Entra tenant of the service principal |
+| `relay_dns01_azure_client_id` | required | Application (client) ID |
+| `relay_dns01_azure_client_secret` | required | Secret: declare as `"{{ lookup('env', 'AZURE_DNS_CLIENT_SECRET_<SITE>') }}"` |
+| `relay_dns01_azure_subscription_id` | required | Subscription holding the zone |
+| `relay_dns01_azure_resource_group` | required | Resource group holding the zone |
+| `relay_dns01_azure_zone_name` | required | The zone; every `relay_dns_name` must sit in it |
+| `relay_dns01_azure_environment` | `public` | `usgovernment` or `china` for those clouds |
+
+The pre-flight names any empty value and refuses before certbot runs; on the relay,
+`goat-certbot-azure-dns01 check` proves the service principal can read the zone. The admin
+step is the one above. A relay switched from Cloudflare is issued again once, onto the Azure
+hook; to switch back, `certbot delete --cert-name <relay_dns_name>` on the relay first.
+**Status:** pre-flight and hook tested offline; not yet run against a
+real Azure DNS zone.
+
 ## SSM Prerequisites
 
 The SSM connection plugin requires:
@@ -148,7 +205,6 @@ ops/ansible/
 ├── nethost-relay.yml                       # Network host rathole clients + STUN/relay registration
 ├── nethost-serve.yml                       # Caddy hosting layer
 ├── nethost-status.yml                      # Status page + health checker
-├── nethost-smoketest.yml                   # Smoketest dashboard
 ├── nethost-secwatch.yml                    # Security scanner
 ├── nethost-strip-headers.yml               # Strip server identification headers
 ├── bridge.yml                           # Bridge VPSes (Netbird + socat)

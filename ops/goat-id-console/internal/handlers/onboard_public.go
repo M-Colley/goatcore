@@ -467,6 +467,14 @@ func (s *Server) handleOnboardSubmit(w http.ResponseWriter, r *http.Request) {
 		onboardError(w, http.StatusConflict, "used_link", "this link has already been used")
 		return
 	}
+	// The link belongs to the site that issued it (onboardstore.ConsumeInvite
+	// refuses it anywhere else). Refuse it here, before the checks below, so a
+	// holder of the token learns nothing more at another site; and the holder
+	// is not told which site that is.
+	if !s.Onboard.Owns(inv.OwnerSite) {
+		onboardError(w, http.StatusConflict, codeNotOwner, "this link was issued at another site; open it from the address it was sent from")
+		return
+	}
 
 	// The form has no handle input: the handle is derived from the email,
 	// never taken from the JSON (GHSA-mxf4-8rv7-774w).
@@ -637,6 +645,11 @@ func (s *Server) handleOnboardSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	case errors.Is(err, onboardstore.ErrInviteConsumed):
 		onboardError(w, http.StatusConflict, "used_link", "this link has already been used")
+		return
+	case errors.Is(err, onboardstore.ErrNotOwnerSite):
+		// The link belongs to the site that issued it; the holder is not told
+		// which site that is.
+		onboardError(w, http.StatusConflict, codeNotOwner, "this link was issued at another site; open it from the address it was sent from")
 		return
 	default:
 		onboardError(w, http.StatusInternalServerError, "submit_error", "could not submit your details")

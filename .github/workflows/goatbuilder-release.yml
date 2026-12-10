@@ -21,6 +21,8 @@ jobs:
     permissions:
       contents: write
       id-token: write
+      # The shared workflow attests each asset's provenance and SBOM (ADR 1318).
+      attestations: write
       # The shared workflow's docs job pulls the package cache image when the
       # distribution archive does not answer; a called workflow cannot ask for
       # more than its caller grants, and asking fails the run before it starts.
@@ -36,3 +38,5 @@ jobs:
       docs_asset: goatbuilder-docs.tar.gz
       # goatbuilder drives Unix hosts and does not build for Windows.
       windows: false
+      # Earlier goatbuilder releases must update to this one before it is published.
+      update_gate: true

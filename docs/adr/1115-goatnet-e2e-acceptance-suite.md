@@ -1,6 +1,6 @@
 # ADR 1115: Goatnet e2e acceptance suite — manifest-driven live tests, deploy-ledger triggered
 
-**Status:** Proposed (2026-08-04, design)
+**Status:** Accepted (2026-08-04) — built in part: the row manifest `ops/validation/acceptance-tests.yaml`, the probe library `ops/validation/probes.py` and the honesty-graded runner `ops/validation/run-acceptance.py` with its red-first `--self-test` (decisions 1, 3, 5), run as the standup's acceptance phase by `ops/scripts/goat-standup.sh` and `goatbuilder assay` (`crates/goatbuilder/src/assay.rs`), from the initial imports dc12db1c0 and a106302df; the acceptance phase is phase 13, not 14; there is no `goat validate` verb, and the v2 ledger watcher is not built
 
 ## Context
 

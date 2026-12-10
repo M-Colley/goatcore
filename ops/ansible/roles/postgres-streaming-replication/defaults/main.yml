@@ -16,17 +16,16 @@
 # Required env (passed via -e at playbook invocation):
 #   - postgres_replicator_password (the `replicator` role password)
 
-# Postgres major version. The basebackup client image MUST match the
-# server major version — postgres:14-alpine cannot pg_basebackup against
-# a 16.x server (incompatible_protocol).
-postgres_major_version: 16
-
 # pg_basebackup client image. postgres:<major>-alpine is the cheapest
 # tool image — small, ephemeral, runs as UID 70 alpine. NOTE: the
 # pgdata-a host volume is owned by UID 26 (postgres-spock RHEL UID), so
 # this role chowns post-basebackup. Same image works against any
 # postgres-spock {major} server.
-postgres_basebackup_client_image: "postgres:{{ postgres_major_version }}-alpine"
+# Its major MUST match the server's: postgres:14-alpine cannot
+# pg_basebackup against a 16.x server (incompatible_protocol). Pinned by
+# digest for major 16 (ADR 0703); an environment on another major sets
+# this to that major's image, pinned the same way.
+postgres_basebackup_client_image: "postgres:16-alpine@sha256:a0aa83bb6b608d6d3471e79745b6be0fd25f09d1ae6a2ad87bb4b0074816ffbf"
 
 # UID:GID expected on pgdata-a by the postgres-spock runtime.
 # RHEL-family postgres user is UID 26.
@@ -146,7 +145,7 @@ postgres_max_slot_wal_keep_size: "6GB"
 # 300 is the operating point: 100 base + headroom for Hydra
 # (10) + Kratos (10) + management-a (10) + signal-a (5) + admit-audit
 # (3) + pgBackRest backups (~5) + ops queries (~10) + Spock workers
-# (4-12 depending on subscription count) + replication slots (~10) +
+# (4-12 depending on subscription count) + replication slots (up to 32) +
 # Spock apply workers (~10) + headroom for spike-class events. Tune
 # up if a future workload (e.g. zenoh-bridge-dds) brings 50+ extra
 # connections; tune down only after measuring `pg_stat_activity`

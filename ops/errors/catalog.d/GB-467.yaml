@@ -1,0 +1,18 @@
+code: GB-467
+tool: goatbuilder
+title: a joining site and its founder do not declare SPIRE federation with each other
+what: "Every site runs its own SPIRE trust domain, and the sites of one goatnet recognise each other by SPIRE federation (ADR 1164 D2): each server serves its public bundle on its bundle endpoint and refreshes the other's from it. join-node at a joining site's core node deploys the site's own server, then the founder's again, so each federates with the other and takes the other's bundle from its server over the control path, once. The two sites' group_vars do not both declare it: federation on, the bundle endpoint published (spire_federation_publish_bundle_endpoint) on the host's own mesh address, and an entry for the other site's trust domain naming its server's SPIFFE id, its bundle endpoint and the inventory host its bundle is taken from. The message names each line to add, and in which site's group_vars. join-node refuses when it makes the plan, before any phase changes a machine."
+causes:
+  - "the joining site's spire.yml, or the founder's, declares no federation with the other"
+  - "an entry's bootstrap_from is not a plain inventory host name (a pattern, a group or an @ file is refused), or is not one of the other site's inventory hosts"
+  - "an entry's bundle_endpoint_url does not name the port the other site publishes its bundle endpoint on (spire_federation_bundle_host_port, 8444 by default)"
+  - "two spire_federates_with entries name the same trust domain"
+  - "the founder's entry, as Ansible resolves it for the joining node (host_vars, the inventory line, any group), carries bundle_b64 or names no bootstrap_from: refused by join-node's phase 13 gate and by the spire role at a joining site"
+  - "a sibling site's entry also carries bundle_b64: its bundle is read from bootstrap_from, so an entry names one source"
+  - "spire_federation_bundle_host_bind is left on loopback, where the other site's server cannot reach the bundle endpoint"
+fixes:
+  - "add the lines the message names to each site's group_vars/<site>_hosts/spire.yml, then run join-node again"
+read: docs/design/federated-trust-model.md
+exit: 1
+matches:
+  - "GB-467: "

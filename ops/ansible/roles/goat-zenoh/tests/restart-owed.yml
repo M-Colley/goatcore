@@ -1,0 +1,18 @@
+---
+# Runs the role's real handlers (handlers/main.yml) on localhost: one task notifies
+# "Restart zenoh router", as the admission task and every render do. With a stand-in
+# docker on PATH and a stand-in REST endpoint, test-restart-owed.sh checks which
+# handler ran: the restart and its wait, or the owed mark alone.
+- name: goat-zenoh router restart, run now or owed
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  handlers:
+    - name: The role's handlers
+      ansible.builtin.import_tasks: ../handlers/main.yml
+  tasks:
+    - name: Notify the router restart
+      ansible.builtin.debug:
+        msg: "notify the restart"
+      changed_when: true
+      notify: Restart zenoh router

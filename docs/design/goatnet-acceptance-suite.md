@@ -1,6 +1,6 @@
 # Goatnet e2e acceptance suite — every provisioned aspect proves itself live
 
-**Status:** built (ADR [1115](../adr/1115-goatnet-e2e-acceptance-suite.md)): 78 rows,
+**Status:** built (ADR [1115](../adr/1115-goatnet-e2e-acceptance-suite.md)): 96 rows in `ops/validation/acceptance-tests.yaml`,
 the runner, value derivation, standup phase 13 in both avenues, and the verb
 `goatbuilder assay <site>` (2026-10-29), and every probe type in the library,
 `oidc-flow`, `bus-roundtrip` and `enroll-probe` included (§"The three live-plane
@@ -26,6 +26,7 @@ Exit 0 only when every applicable row is PASS; 3 while any row FAILs or is
 UNKNOWN, or none passed (GB-048); 1 when it cannot run (GB-049). The same
 commands without the binary:
 `python3 ops/validation/generate-values.py <site> && python3 ops/validation/run-acceptance.py --env <site> --values ops/validation/values-<site>.yaml --all-eligible --by-layer`.
+`generate-values.py` reads the site's `group_vars/<site>_hosts/` directory as Ansible does: every `.yml` and `.yaml` file, in lexical order, a later value (and a repeated key's last value) winning. A value a site sets in a sibling file is one the plays honour, so the rows read it too (built, `tests/test_generate_values_reads_the_group_dir.py`).
 
 **Layers and rows** (layer = the first segment of a row's `aspect`):
 
@@ -40,7 +41,7 @@ commands without the binary:
 | fabric | 13 | router identity and storages, a mesh beat under the site's own key, `goat status` chain, a `goat hello` round trip, a put/subscribe round trip, presence, fabric and presence health, the adminspace refuses a write |
 | time | 1 | `goat health --domain time` green and fresh |
 | observability | 6 | scrape targets up, alert rules loaded, Alertmanager reached, the deadman firing and routed outside |
-| deploy | 2 | every declared component's ledger names main's ref (`goatbuilder diff`); `goat health --domain consistency` |
+| deploy | 3 | every component declared for this site has a ledger naming the declared ref (`goatbuilder diff --group <site group>`); the same across the goatnet's every site, at `severity: warn`; `goat health --domain consistency` |
 | federation | 9 | joiner only: replication both ways, seeded from the founder, a sample from the joiner received through the founder's router, site-local tables kept out of the replicated set |
 | others | 20 | onboarding intake and review gate, portal, microscope, surfaces, services, audit, data, rescue nodes, enrolment |
 
@@ -68,11 +69,15 @@ UNKNOWN with the reason:
 | a goat older than the row's `min_goat` (default 0.5.4), or one without the verb or flag | — | UNKNOWN, naming `goat update` |
 | the portal answered 404, 429, 5xx, or refused | `E_PORTAL_NOT_FOUND`, `E_PORTAL_RATE_LIMITED`, `E_PORTAL_SERVER_ERROR` (7, 8, 9), `E_PORTAL_REFUSED`, … | FAIL with the code |
 | a clean exit whose JSON does not satisfy the row | `expect_jq` false | FAIL |
+| the same, on a row with `reread_after_s` (every `goat health` row: 30 s) | `expect_jq` false twice | the second read decides: a first beat taken soon after a restart is read again before it fails |
 | an answer that cannot grade the row either way (an empty presence set: idle, or a silently denied query, F-177) | `unknown_jq` true | UNKNOWN, with the row's `unknown_reason` |
 | a verb whose exit code summarises legs the row grades one by one (`goat status`) | `expect_rc: graded-by-json` | the JSON decides; no JSON is FAIL |
 
 A goat older than #2111 prints no code; its exit decides (3–6 UNKNOWN, 7–9 FAIL).
-A health beat nobody publishes is FAIL, never green. A control-node Python
+A health beat nobody publishes is FAIL, never green. The fabric, presence and
+consistency rows accept `idle` beside `green`: a site that has produced no events
+in that domain yet can report nothing else. The mesh, time and net rows accept
+`green` only. A control-node Python
 probe runs under the assay runner's own interpreter (which imports PyYAML), and
 a module missing on the probing machine is UNKNOWN with X-PY-001, never a FAIL
 of the goatnet.
@@ -88,12 +93,12 @@ so the probe is an infra peer like fabric-health or mesh-health.
 
 | Fact | Where |
 |---|---|
-| Declared | `assay_probe_enabled: true` in the goatnet's `group_vars/<site>_hosts/vars.yml`; `generate-values.py` then sets `probe_context: assay-probe` and `probe_via: <first-mgmt-node>` |
+| Declared | `assay_probe_enabled: true` in the goatnet's `group_vars/<site>_hosts/vars.yml`; `generate-values.py` then sets `probe_context: assay-probe` and `probe_via: <first-mgmt-node>`; `goatbuilder doctor` then requires `goat` on the operator's machine (row `site:<site>:goat`), because `create-assay-probe-identity.sh` installs that version's goat-cli release on a management machine that has none, and stops with `goat is not on PATH` without it (built) |
 | Leaf | row `assay-probe` in `ops/enrollment/manifests/<site>-certs.yaml`, URI `urn:goat:<site>:infra:assay-probe`, from the goatnet's offline CA |
-| Read | the universal read (on a partitioned goatnet, the CN in `zenoh_universal_read_cns`), which keeps the operator-audit deny |
+| Read | the universal read (where the router names its universal readers, the CN in `zenoh_universal_read_cns`: a partitioned goatnet, and one whose router runs the per-uuid-slot-pool model, as every goatlite does; the goatlite render lists it, and `ops/ci/check-assay-probe-identity.py` refuses a goatnet that leaves it out: built), which keeps the operator-audit deny |
 | Write | rule `infra-w-assay-probe`, bound alone to subject `infra-assay-probe` (roles/goat-zenoh): `hello/assay-probe` and `volatile/goat-assay/**`, nothing else |
 | Portal, NetBird | none: the context's `portal.token` is an empty file (goat requires the file to exist), so requests carry no key; every row it runs reads the portal's public endpoints or degrades without one |
-| Installed | `ops/scripts/create-assay-probe-identity.sh <site>`: mints the leaf (idempotent), writes the context on the management machine over ssh with the key in a 0600 file, and proves it with `goat --context assay-probe status --json`. Operator-run, never a playbook side effect |
+| Installed | `ops/scripts/create-assay-probe-identity.sh <site>`: mints the leaf (idempotent), writes the context on the management machine over ssh with the key in a 0600 file, and proves it with `goat --context assay-probe status --json`. On a management machine with no `goat` it first installs the goat-cli release of the operator machine's `goat`, checked against the release's `.sha256`. Operator-run, never a playbook side effect: `standup` runs it as a named phase-12 step for a site it stands up, and `join-node` as a phase-14 step for a joining site, before its phase-15 acceptance rows run `goat` there (built) |
 | Revoked | `create-assay-probe-identity.sh <site> --revoke` removes the context; the ACL half is the CN leaving the universal read and the subject, then a router deploy |
 | Gated | `ops/ci/check-assay-probe-identity.py` (coupled-fact-guards): a goatnet that declares the probe carries all four facts above |
 
@@ -125,7 +130,15 @@ config (`assert_nonempty` + `config_file`: NetBird's `HttpConfig.AuthIssuer` and
 (`token_client` + `token_secret_env`, a wrong secret refused).
 `clients_from_containers: true` takes the clients from the running fences, every
 container whose `*CLIENT_ID` env names a client of this issuer, so the row
-follows what is deployed. Writes only login requests that expire unused.
+follows what is deployed. A cloud credential that happens to end in
+`CLIENT_ID` is not a fence: `AZURE_CLIENT_ID`, the Entra application ID a
+DNS-01 solver for Azure DNS carries, is never counted (built). Under the site's end-state model (`--endstate`) the
+runner also hands the probe the clients the model expects of the services
+present and built at the site, and those declared but not yet built. When no
+container names a client: a client the model expects is FAIL, naming it; none
+expected and some in a gap is SKIPPED with the gap's gate row; none at all is
+N/A. Without a model, none found is FAIL (built). Writes only login requests
+that expire unused.
 
 **`bus-roundtrip`** proves the fabric carries a sample to a reader under the key
 it should. `subscribe: <key>` waits for one sample and checks `expect_field` on
@@ -204,6 +217,10 @@ probe type only when no existing one fits.
 capability flags + fleet-pins components + cloud-parity rows — decide which rows apply to
 which goatnet. A row whose `applies_when` is false renders N/A, not green.
 
+**Declared off** (built): a row with `declared_off_by: <key>` reads SKIP when the site sets that key to a reason, and the report prints the reason whole; with no reason the row runs, so leaving the key out never passes. A row's `declared_on_by: <key>` wins over the reason: a site that sets it is checked. `fed-signal-federation-proven` uses `signal_federation_absent_reason` (`ops/validation/run-acceptance.py`; `tests/test_assay_checkpoint_3_signal_federation.py` holds this). `breakglass-node-is-on-the-mesh` uses `breakglass_node_unbuilt`, which `generate-values.py` sets when the site declares `has_breakglass_node: true` and its break-glass inventory group holds no machine yet: the row reads SKIP with the reason standup's phase 14 prints for the same state, declared and not yet built, never FAIL on the absence. The two out-of-band rows, which ask the node itself, apply only where a machine is in that group: an interface declared before the machine exists leaves them N/A (`tests/test_acceptance_rows_judge_the_site_being_stood_up.py`).
+
+**Severity** (built): a row's `severity` is `gate` (the default) or `warn`. A failing `warn` row is recorded as WARN, listed with its evidence, and counted in its own column and on the GATE line; it does not fail the gate (`ops/validation/run-acceptance.py`, `warn_rows`) or `goatbuilder assay` (`crates/goatbuilder/src/assay.rs`). A failing `gate` row is FAIL and fails both. `tests/test_acceptance_severity_warn.py` holds this.
+
 ## Triggering — the deploy ledger is the event source
 
 ADR 1060 already gives every deploy a universal, CI-ratcheted ledger write (repo ledger +
@@ -238,6 +255,25 @@ the path users actually traverse). Probes needing host-side context delegate via
 (`cmd-assert`). Probe credentials are least-privilege: a dedicated acceptance leaf cert
 (one manifest row in `<env>-certs.yaml`) + read-only tokens; never operator-admin
 credentials inside probe code.
+
+**A controller that is not on the mesh** (a person standing a goatnet up before
+their own machine is enrolled, or working one goatnet while enrolled in another)
+reaches no mesh name and no mesh address, and every HTTP, DNS and TLS row would
+read UNKNOWN. `run-acceptance.py --vantage` says where those probes look from:
+
+| `--vantage` | The HTTP, DNS and TLS probes run |
+|---|---|
+| `auto` (default) | here when the first management machine's mesh address answers on 443 from here; otherwise on that machine, over the same key-only ssh the host rows use |
+| `here` | on this machine, always |
+| `user@host` | on that machine |
+
+On the vantage the probes use the tools they use here (`curl`, `dig`,
+`openssl`), and each verdict says where it was asked from. The controller on
+the mesh stays the preferred locus, for the F-189 reason above; the vantage
+turns a row that could not be asked into one that is asked from inside the
+mesh. A call that carries a header or a body (an API token, a client secret)
+never moves to the vantage. A `cmd-assert` row with `host: vantage` runs its
+command at the same place. Built; proven red then green by `--self-test`.
 
 ## Seeding — today's defects are the first corpus
 

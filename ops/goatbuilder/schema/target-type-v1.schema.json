@@ -1,0 +1,280 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "goatbuilder target type (ops/goatbuilder/targets/<type>.yaml)",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "type",
+    "families"
+  ],
+  "properties": {
+    "schema": {
+      "const": "goatbuilder-target/v1"
+    },
+    "type": {
+      "$ref": "#/definitions/name"
+    },
+    "families": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/name"
+      }
+    },
+    "group": {
+      "type": "string",
+      "pattern": "^[a-z0-9_{}]+$"
+    },
+    "preflight": {
+      "type": "string",
+      "pattern": "^[A-Za-z0-9_{} -]+$"
+    },
+    "inventory": {
+      "type": "string",
+      "pattern": "^inventory/[A-Za-z0-9_{}-]+\\.ini$"
+    },
+    "converges_as": {
+      "$ref": "#/definitions/name"
+    },
+    "reach": {
+      "description": "How join-node reaches a machine of the type once it is enrolled (phases 11 to 14). mesh (the default): at the mesh address phase 10 records. declared: at the address the site declares for the machine in the type's own inventory (ansible_host), for a machine nothing may reach over the mesh (ADR 1131).",
+      "enum": [
+        "mesh",
+        "declared"
+      ]
+    },
+    "encryption": {
+      "description": "The minimum encryption scope a machine of the type requires (design section 3.1). doctor --target names it; the checkout cannot show a machine's disks, so it is not checked there.",
+      "enum": [
+        "root"
+      ]
+    },
+    "declares": {
+      "description": "What a machine of the type must declare in its host_vars, besides platform_family. tap: the network tap's mode, source, ports and management interface (design section 3.8). sensors: a Billie node's billie_sensors, each sensor's kid, listener, transport, port, bind address, source network and, optionally, its link's interface and address (design section 3.4); none is a node with no sensor. decode-and-send: a goatrope machine's goatrope_extra_toml, the [[send]] and [[decode]] tables of goatrope's declaration, at least one, and no [relay], [tap] or key before its first table.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "tap",
+          "sensors",
+          "decode-and-send"
+        ]
+      }
+    },
+    "checks": {
+      "description": "What doctor --target --live reads on each machine of the type and holds to its rule. automatic-updates: the machine installs security updates by itself (unattended-upgrades enabled, its apt timers on, APT::Periodic asking for both). billie: every kid a declared sensor (billie_sensors) names running, a running kid no sensor names reported as a warning, and the platform's own billie verify passing. simple-boundary: the sender and the boundary monitor running, the receiver file root's alone, the monitor on the mesh address only, and the declared encryption stage's tunnel up. first-bite: first-bite's release is in place, its settings capture on the declared first_bite_interface, which is on the machine, and decode with the installed dictionary when one is declared, and its service is running. scapegoat: the release in place is the one the play last installed (/opt/scapegoat/goat-release), the installed program carries that release's version, /etc/scapegoat/scapegoat.toml is there and not empty, and scapegoat.service is running. vendor-bridges: for each bridge the machine's vendor_bridges names, an installed version under /opt/vendor-bridges that is the version of its release in place, its configuration files root's with group vendor-bridges and mode 640, and its service enabled and running as vendor-bridges.",
+      "type": "array",
+      "uniqueItems": true,
+      "items": {
+        "enum": [
+          "automatic-updates",
+          "billie",
+          "first-bite",
+          "scapegoat",
+          "simple-boundary",
+          "vendor-bridges"
+        ]
+      }
+    },
+    "mesh_groups": {
+      "description": "The NetBird groups a machine of the type joins, as suffixes of the site's taxonomy prefix (<PREFIX>-<SUFFIX>, ops/ansible/netbird_acl_taxonomy.yml). join-node phase 10 mints the node's setup key with exactly these groups. A type without it takes the founder peer's groups only when it is core or phone; any other is refused (GB-430). Declarable: BREAKGLASS, by the breakglass type only; INFRA, by the obs type only (ADR 1275); NETWORK-JUMP, by the network-jump type only (ADR 1280). Each must be in the site's taxonomy; BREAKGLASS and INFRA must be declared reachable from PLATFORM-ADMIN by a one-way rule, and NETWORK-JUMP reachable by no rule, else GB-431.",
+      "type": "array",
+      "uniqueItems": true,
+      "minItems": 1,
+      "items": {
+        "type": "string",
+        "pattern": "^[A-Z][A-Z0-9-]*$"
+      }
+    },
+    "inputs": {
+      "description": "Values a machine of the type needs from the site's configuration before it is changed: each an Ansible variable, read where Ansible would for the machine (its host_vars, its inventory line, its group's group_vars, group_vars/all, the [group:vars] sections). One that is not set, is one of `refuse`, or (for `kind: list`) is an empty list or not a list, is refused before any phase (GB-414); a templated value is taken as set.",
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["var", "why"],
+        "properties": {
+          "var": { "type": "string", "pattern": "^[a-z_][a-z0-9_]*$" },
+          "refuse": { "type": "array", "items": { "type": "string" } },
+          "why": { "type": "string", "minLength": 1, "pattern": "^[^\\n\\r]+$" },
+          "kind": { "description": "string (the default): one value; list: a YAML list in host_vars or group_vars with at least one entry, where an empty list is refused as the role's default; mapping: a YAML mapping in host_vars or group_vars with at least one key, where an empty one is refused", "enum": ["string", "list", "mapping"] }
+        }
+      }
+    },
+    "site": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "declared_by",
+        "standup"
+      ],
+      "properties": {
+        "declared_by": {
+          "$ref": "#/definitions/key"
+        },
+        "absent_reason": {
+          "$ref": "#/definitions/key"
+        },
+        "standup": {
+          "enum": [
+            "phase-14",
+            "obs-legs"
+          ]
+        }
+      }
+    },
+    "services": {
+      "description": "Components of ops/pins/fleet-pins.yaml the machine runs (design section 3.9): join-node deploys each to it after the phases, and standup's phase 14 to the type's machines at the site, through deploy itself. Not for a type standup builds in obs-legs.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/name"
+      }
+    },
+    "may_run": {
+      "description": "Components of ops/pins/fleet-pins.yaml a machine of the type may also run (a tap that runs first-bite, design section 3.8): the type's group carries their pins, and `goatbuilder deploy` puts one on a machine. join-node installs none of them.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/name"
+      }
+    },
+    "carries": {
+      "description": "Components of ops/pins/fleet-pins.yaml whose pins the type's own phases read (a builtin or a play installs them, such as the network-jump machine's SPIRE agent): the type's group carries their pins. Neither join-node nor `goatbuilder deploy` puts them on a machine as components.",
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": {
+        "$ref": "#/definitions/name"
+      }
+    },
+    "source": {
+      "description": "The repository the type's plays from: source are in, pinned by a full commit or by a tag and the SSH key that signs it (design section 3.10). A run fetches it with the person's own git access and holds the kept copy to it; the loader checks the URL holds no credential and that exactly one of commit and tag pins it.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "repository"
+      ],
+      "properties": {
+        "repository": {
+          "type": "string",
+          "minLength": 1
+        },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{40}$"
+        },
+        "tag": {
+          "type": "string",
+          "minLength": 1
+        },
+        "signer": {
+          "type": "string",
+          "minLength": 1
+        }
+      }
+    },
+    "phases": {
+      "type": "array",
+      "minItems": 1,
+      "items": {
+        "$ref": "#/definitions/phase"
+      }
+    }
+  },
+  "definitions": {
+    "name": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9-]*$"
+    },
+    "key": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "line": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^[^\\n\\r]+$"
+    },
+    "when": {
+      "enum": [
+        "founder",
+        "joiner",
+        "standby"
+      ]
+    },
+    "play": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "play",
+        "args"
+      ],
+      "properties": {
+        "play": {
+          "type": "string",
+          "description": "A file of ops/ansible, or for a play from: source its path inside the source repository.",
+          "pattern": "^([A-Za-z0-9_][A-Za-z0-9_.-]*/)*[A-Za-z0-9_][A-Za-z0-9_.-]*\\.ya?ml$"
+        },
+        "args": {
+          "description": "Words for ansible-playbook. No shell syntax. It must limit the play to a group: -e target={group}.",
+          "type": "string",
+          "pattern": "^-[A-Za-z0-9_.,:/=@+{} -]+$"
+        },
+        "from": {
+          "description": "Where the play lives when it is not in this repository: overlay, source (the type's own source:), or owner/repository.",
+          "type": "string",
+          "pattern": "^(overlay|source|[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)$"
+        }
+      }
+    },
+    "phase": {
+      "description": "Exactly one of plays, builtin, component and skip; a component has a skip beside it, the reason when no pin for it exists (checked by the loader).",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "tag": {
+          "$ref": "#/definitions/line"
+        },
+        "label": {
+          "$ref": "#/definitions/line"
+        },
+        "when": {
+          "$ref": "#/definitions/when"
+        },
+        "leg": {
+          "enum": [
+            "baseline",
+            "utility",
+            "stack"
+          ]
+        },
+        "plays": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "$ref": "#/definitions/play"
+          }
+        },
+        "builtin": {
+          "$ref": "#/definitions/name"
+        },
+        "component": {
+          "description": "A release component of the pins (artifact_type: release): installed at its pin, or skipped with the reason in skip.",
+          "$ref": "#/definitions/name"
+        },
+        "sensor_kid": {
+          "description": "For a component entry of a type that declares sensors: the kid it installs. The entry runs only where a sensor the machine declares (billie_sensors) names this kid, and is a declared skip elsewhere (checked by the loader).",
+          "$ref": "#/definitions/name"
+        },
+        "skip": {
+          "$ref": "#/definitions/line"
+        }
+      }
+    }
+  }
+}

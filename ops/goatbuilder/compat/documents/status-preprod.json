@@ -9,5 +9,15 @@
       "ok": true,
       "detail": "converged on ghcr.io/example-org/portal:v1.3.2@sha256:9f8e7d6c5b4a…"
     }
+  ],
+  "machines": [
+    {
+      "environment": "preprod",
+      "host": "preprod-core-a",
+      "component": "portal",
+      "state": "converged",
+      "reason": "declared",
+      "check": "preprod/preprod-core-a/portal"
+    }
   ]
 }

@@ -29,6 +29,9 @@ func (s *Store) MergeOrg(loserName, winnerName, actor, justification string, ack
 	if !acknowledgedGovernanceUnion {
 		return fmt.Errorf("%w: merge requires explicit acknowledgment of the combined governance/grant authority set (fetch both orgs' authority sets and acknowledge)", ErrValidation)
 	}
+	if err := s.refuseWhileCutOff(context.Background(), "merge"); err != nil {
+		return err
+	}
 	loser, err := s.Resolve(loserName)
 	if err != nil {
 		return err
@@ -129,6 +132,9 @@ func (s *Store) MergeOrg(loserName, winnerName, actor, justification string, ack
 // Aliases that belonged to the loser before the merge stay with the winner
 // for the same reason (each is re-pointable individually).
 func (s *Store) UnmergeOrg(loserName, actor string) error {
+	if err := s.refuseWhileCutOff(context.Background(), "unmerge"); err != nil {
+		return err
+	}
 	// The loser id is currently an alias — resolve it literally, not through
 	// the alias table.
 	var status string

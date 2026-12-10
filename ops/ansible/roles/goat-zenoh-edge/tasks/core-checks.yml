@@ -1,0 +1,115 @@
+---
+# The edge play's read-only checks against our core router: that the core's key
+# storage is covered by the key-bundle grant (key-storage-check.yml) and that each
+# admitted ingress scope has a receive store on the core (ingress-storage-check.yml).
+# Both find the core through find-core.yml. main.yml reaches the core only here.
+#
+# Two drivers (docs/design/federation-two-drivers.md, "Phase 12"): the edge driver
+# has no route to the core, so the controller runs this file on <with>_core before
+# phase 12's stop, with goat_zenoh_edge_core_checks_out naming the file it writes:
+# the digest of the grant it checked and the sha256 of the core configuration it
+# read. The stop passes that grant digest to the edge play as
+# goat_zenoh_edge_core_checked; the edge then skips the checks for that grant only
+# and refuses any other (GB-550), before the role writes anything.
+
+- name: edge | the grant the core checks read, as a digest
+  ansible.builtin.set_fact:
+    _ze_core_grant_digest: >-
+      sha256:{{ {
+        'goat_zenoh_edge_ingress_key_exprs': goat_zenoh_edge_ingress_key_exprs | default([]) | list,
+        'goat_zenoh_edge_ingress_scope_check': goat_zenoh_edge_ingress_scope_check | default(true) | bool,
+        'goat_zenoh_edge_key_bundle_key_exprs': goat_zenoh_edge_key_bundle_key_exprs | default([]) | list,
+        'goat_zenoh_edge_key_scope_check': goat_zenoh_edge_key_scope_check | default(true) | bool,
+      } | to_json(sort_keys=True, separators=[',', ':']) | hash('sha256') }}
+    _ze_core_checked_given: "{{ goat_zenoh_edge_core_checked | default('', true) | string }}"
+
+# The controller's record says the core was checked for this grant, so the run
+# that writes it must be the one that checks.
+- name: edge | the controller's run checks the core itself
+  ansible.builtin.assert:
+    that:
+      - _ze_core_checked_given | length == 0
+    fail_msg: >-
+      goat_zenoh_edge_core_checks_out and goat_zenoh_edge_core_checked are both set.
+      The run that writes the controller's record must read the core itself: unset
+      goat_zenoh_edge_core_checked for the controller's play. Nothing was written.
+    quiet: true
+  when: goat_zenoh_edge_core_checks_out | default('', true) | length > 0
+
+- name: edge | refuse a grant other than the one the controller checked
+  ansible.builtin.assert:
+    that:
+      - _ze_core_checked_given == _ze_core_grant_digest
+    fail_msg: >-
+      GB-550: goat_zenoh_edge_core_checked is {{ _ze_core_checked_given }}, and the
+      grant this edge play would admit is {{ _ze_core_grant_digest }}
+      (goat_zenoh_edge_ingress_key_exprs, goat_zenoh_edge_key_bundle_key_exprs and
+      their two check switches). The controller checked our core router for the
+      first grant only, so this one is not checked: the files carried to the edge
+      or its group_vars differ from the stop's. Run the controller's phase 12 again
+      for a new stop, and run its command as written. Nothing was written.
+    quiet: true
+  when: _ze_core_checked_given | length > 0
+
+- name: edge | the core checks were run by the controller
+  ansible.builtin.debug:
+    msg: >-
+      The core checks for grant {{ _ze_core_grant_digest }} were checked by the
+      controller before this stop, against our core router; this edge play reads
+      no core.
+  when: _ze_core_checked_given | length > 0
+
+- name: edge | find the core router the checks below read
+  ansible.builtin.include_tasks: find-core.yml
+  when:
+    - _ze_core_checked_given | length == 0
+    - >-
+      goat_zenoh_edge_key_bundle_key_exprs | default([]) | length > 0
+      or (goat_zenoh_edge_ingress_key_exprs | default([]) | length > 0
+          and goat_zenoh_edge_ingress_scope_check | default(true) | bool)
+
+- name: edge | compare the core's key storage with the key-bundle grant
+  ansible.builtin.include_tasks: key-storage-check.yml
+  when:
+    - _ze_core_checked_given | length == 0
+    - goat_zenoh_edge_key_bundle_key_exprs | default([]) | length > 0
+
+- name: edge | require a receive store on the core for each admitted ingress scope
+  ansible.builtin.include_tasks: ingress-storage-check.yml
+  when:
+    - _ze_core_checked_given | length == 0
+    - goat_zenoh_edge_ingress_key_exprs | default([]) | length > 0
+
+# The controller's record, written only after every check above passed. The
+# configuration itself stays hidden (it can hold credentials); only its sha256 is
+# kept, from whichever check read it: the sha256 of the text the read returned,
+# without its final newline.
+- name: edge | the folder of the controller's record
+  ansible.builtin.file:
+    path: "{{ goat_zenoh_edge_core_checks_out | dirname }}"
+    state: directory
+    mode: "0755"
+  delegate_to: localhost
+  become: false
+  when:
+    - goat_zenoh_edge_core_checks_out | default('', true) | length > 0
+    - _ze_core_checked_given | length == 0
+
+- name: edge | record the grant and the core configuration the checks read
+  vars:
+    _read: >-
+      {{ (_edge_ingress_core_config | default({})).stdout
+         | default((_edge_core_key_config | default({})).stdout | default(''), true) }}
+  ansible.builtin.copy:
+    dest: "{{ goat_zenoh_edge_core_checks_out }}"
+    mode: "0644"
+    content: >-
+      {{ {'schema': 'goatbuilder.phase12-core-checks/v1',
+          'grant': _ze_core_grant_digest,
+          'core_config': ('sha256:' ~ (_read | hash('sha256'))) if _read | length > 0 else ''}
+         | to_json(sort_keys=True) }}
+  delegate_to: localhost
+  become: false
+  when:
+    - goat_zenoh_edge_core_checks_out | default('', true) | length > 0
+    - _ze_core_checked_given | length == 0

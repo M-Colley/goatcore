@@ -32,11 +32,14 @@ func TestResolvePrincipal_AnonymousFailuresDoNotLockOutLegacyKey(t *testing.T) {
 	if p == nil || p.Vendor != "lockout-victim" {
 		t.Fatalf("correct key after anonymous failures resolved to %+v; want vendor lockout-victim", p)
 	}
-	v, err := reg.GetVendor(t.Context(), "lockout-victim")
-	if err != nil {
+	// The digest is learnt at this site (vendor_api_key_digests, schema
+	// version 5), so the key never pays for bcrypt here again.
+	var learnt int
+	if err := reg.DB().GetContext(t.Context(), &learnt,
+		`SELECT count(*) FROM vendor_api_key_digests WHERE api_key_sha256 = $1`, apiKeyDigest(key)); err != nil {
 		t.Fatal(err)
 	}
-	if v.APIKeySHA256 != apiKeyDigest(key) {
-		t.Fatalf("row not backfilled after the correct key: digest=%q", v.APIKeySHA256)
+	if learnt != 1 {
+		t.Fatalf("digest not learnt after the correct key: %d rows", learnt)
 	}
 }

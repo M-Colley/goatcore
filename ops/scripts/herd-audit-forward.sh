@@ -27,7 +27,39 @@ BATCH="${HERD_AUDIT_BATCH:-200}"
 GOAT="${GOAT_BIN:-goat}"
 CONTEXT="${GOAT_CONTEXT:-${ENV_NAME}-op}"
 
-psql() { docker exec -i "$PG_CONTAINER" psql -qtAX -U "$PG_USER" -d "$PG_DB" "$@"; }
+# The rows are read and marked as the herd database's own login, never as
+# postgres or another superuser: HERD_PG_USER=postgres is refused, and so is a
+# login that is a superuser or a member (directly or through other roles) of a
+# superuser role. Names resolve only from pg_catalog, and the table is named with
+# its schema.
+if [ "$PG_USER" = postgres ]; then
+  echo "$0: HERD_PG_USER is postgres; set it to the herd database's own login (default herd)" >&2
+  exit 1
+fi
+# The session options above need Postgres 16.4 (server_version_num 160004) or later.
+pg_floor() { # pg_floor <server name> <psql command...>: read in the postgres database
+  local v
+  v="$("${@:2}" -d postgres -tAq -c "SELECT current_setting('server_version_num') || '|' || current_setting('server_version')" </dev/null)" \
+    || { echo "$0: cannot read the server version of $1" >&2; return 1; }
+  case "${v%%|*}" in ''|*[!0-9]*) echo "$0: cannot read the server version of $1" >&2; return 1 ;; esac
+  [ "${v%%|*}" -ge 160004 ] && return 0
+  echo "GB-498: the Postgres server $1 runs version ${v#*|} (server_version_num ${v%%|*}); this script's sessions start with restrict_nonsystem_relation_kind, which needs 16.4 (160004) or later" >&2
+  return 1
+}
+pg_floor "$PG_CONTAINER" docker exec "$PG_CONTAINER" psql -X -U "$PG_USER" || exit 1
+su="$(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' "$PG_CONTAINER" \
+  psql -X -U "$PG_USER" -d postgres -tAq -c "SELECT CASE WHEN r.rolsuper THEN 'superuser' WHEN EXISTS (SELECT 1 FROM pg_catalog.pg_roles a WHERE a.rolsuper AND pg_catalog.pg_has_role(current_user, a.oid, 'MEMBER')) THEN 'member' ELSE 'f' END FROM pg_catalog.pg_roles r WHERE r.rolname = current_user" </dev/null)" \
+  || { echo "$0: cannot read whether $PG_USER is a superuser on $PG_CONTAINER" >&2; exit 1; }
+case "$su" in
+  f) ;;
+  member)
+    echo "$0: HERD_PG_USER $PG_USER is a member of a superuser role on $PG_CONTAINER; set it to the herd database's own login (default herd)" >&2
+    exit 1 ;;
+  *)
+    echo "$0: HERD_PG_USER $PG_USER is a superuser on $PG_CONTAINER; set it to the herd database's own login (default herd)" >&2
+    exit 1 ;;
+esac
+psql() { docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' "$PG_CONTAINER" psql -qtAX -U "$PG_USER" -d "$PG_DB" "$@"; }
 
 # Oldest first: an audit trail read in order is worth more than a fast one, and
 # a partial batch should leave the OLDEST unforwarded rows behind, not a random
@@ -35,7 +67,7 @@ psql() { docker exec -i "$PG_CONTAINER" psql -qtAX -U "$PG_USER" -d "$PG_DB" "$@
 rows=$(psql -c "
   SELECT id, COALESCE(actor,''), COALESCE(action,''), COALESCE(target,''),
          COALESCE(outcome,''), COALESCE(\"errorMsg\",''), COALESCE(\"argsDigest\",'')
-  FROM \"AuditLog\"
+  FROM public.\"AuditLog\"
   WHERE \"forwardedAt\" IS NULL AND actor IS NOT NULL AND actor <> ''
   ORDER BY \"createdAt\" ASC
   LIMIT ${BATCH};" | sed 's/\r$//')
@@ -56,7 +88,9 @@ while IFS='|' read -r id actor action target outcome errmsg digest; do
     # Marked ONLY here. A row that failed to emit stays unforwarded and is
     # retried on the next tick — at-least-once, because a duplicated audit
     # record is recoverable and a dropped one is not.
-    psql -c "UPDATE \"AuditLog\" SET \"forwardedAt\" = now() WHERE id = '${id}';" >/dev/null
+    # The id goes to psql as a variable (:'id' quotes it), never into the SQL text.
+    printf '%s\n' "UPDATE public.\"AuditLog\" SET \"forwardedAt\" = now() WHERE id = :'id';" \
+      | psql -v ON_ERROR_STOP=1 -v "id=${id}" >/dev/null
     sent=$((sent + 1))
   else
     failed=$((failed + 1))

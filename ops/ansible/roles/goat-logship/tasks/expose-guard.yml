@@ -9,7 +9,7 @@
   block:
     - name: goat-logship | nftables is present (exposure guard)
       ansible.builtin.apt:
-        name: nftables
+        name: "{{ goat_logship_packages }}"
         state: present
         update_cache: true
         cache_valid_time: 3600
@@ -45,6 +45,30 @@
           {{ (_logship_counter_check.rc | default(1) == 0)
              if (logship_expose_guard_counter | string == 'auto')
              else (logship_expose_guard_counter | bool) }}
+
+    # Some kernels are built without nft conntrack (the Jetson Tegra kernel:
+    # CONFIG_NFT_CT is not set), and a rule that uses a ct expression fails to
+    # load with "No such file or directory". nft -c only checks.
+    - name: goat-logship | the kernel has nft conntrack (check only)
+      ansible.builtin.command:
+        argv: [/usr/sbin/nft, -c, -f, "-"]
+        stdin: |
+          table inet goat_logship_ct_check {
+          	chain c {
+          		ct direction original accept
+          	}
+          }
+      register: _logship_ct_check
+      changed_when: false
+      failed_when: false
+      when: logship_expose_guard_ct | string == 'auto'
+
+    - name: goat-logship | exposure guard matches the DNAT path where the kernel can
+      ansible.builtin.set_fact:
+        _logship_guard_ct: >-
+          {{ (_logship_ct_check.rc | default(1) == 0)
+             if (logship_expose_guard_ct | string == 'auto')
+             else (logship_expose_guard_ct | bool) }}
 
     - name: goat-logship | exposure guard ruleset
       ansible.builtin.template:

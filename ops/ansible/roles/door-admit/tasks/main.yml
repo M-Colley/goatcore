@@ -4,9 +4,70 @@
     that:
       - door_admit_name is match('^[a-z0-9][a-z0-9-]{0,62}$')
       - door_admit_state in ['present', 'absent']
-      - door_admit_state == 'absent' or (door_admit_upstream is match('^http://'))
+      - door_admit_state == 'absent' or (door_admit_upstream is match('^https?://'))
+      # An https upstream is dialled with door-admit's SVID, which only the mutual-TLS mode has.
+      - >-
+        door_admit_state == 'absent' or door_admit_upstream is not match('^https://')
+        or (door_admit_mtls | bool and door_admit_upstream_server_name | length > 0
+            and door_admit_upstream_spiffe_id is match('^spiffe://'))
       - door_admit_state == 'absent' or (door_admit_rules.admit is defined)
-    fail_msg: "door-admit needs a name, an http:// upstream and an expanded rule document (state={{ door_admit_state }})."
+      - door_admit_state == 'absent' or door_admit_image is search('@sha256:[0-9a-f]{64}$')
+      - >-
+        door_admit_state == 'absent' or not (door_admit_mtls | bool)
+        or (door_admit_spiffe_helper_image | default(fabric_health_spiffe_helper_image | default(''))) is search('@sha256:')
+    fail_msg: >-
+      door-admit needs a name, an http:// or https:// upstream (https only with
+      door_admit_mtls, door_admit_upstream_server_name and door_admit_upstream_spiffe_id),
+      an expanded rule document, door_admit_image pinned by digest and, with door_admit_mtls,
+      the spiffe-helper image pinned by digest (fabric_health_spiffe_helper_image from the
+      SPIRE group_vars, or door_admit_spiffe_helper_image) (state={{ door_admit_state }}).
+
+# door_admit_mtls needs SPIRE on this host: the agent's Workload API socket for the
+# spiffe-helper, and the server for the registration entry. Without door_admit_mtls
+# the role only removes the entry an earlier run made, where a SPIRE server answers.
+- name: door-admit | SPIRE agent socket (door_admit_mtls)
+  ansible.builtin.stat:
+    path: "{{ door_admit_spire_socket_dir }}/agent.sock"
+  register: door_admit_agent_sock
+  become: true
+  when: door_admit_state == 'present' and door_admit_mtls | bool
+
+- name: door-admit | SPIRE server answers
+  ansible.builtin.command:
+    argv: [docker, exec, spire-server, "{{ spire_bin_dir | default('/opt/spire/bin') }}/spire-server", healthcheck]
+  register: door_admit_spire_server
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: door-admit | refuse door_admit_mtls without SPIRE
+  ansible.builtin.assert:
+    that:
+      - door_admit_agent_sock.stat.exists | default(false) and door_admit_agent_sock.stat.issock | default(false)
+      - door_admit_spire_server.rc | default(1) == 0
+    fail_msg: >-
+      door-admit-{{ door_admit_name }}: door_admit_mtls is true, but SPIRE is not running here
+      (agent socket {{ door_admit_spire_socket_dir }}/agent.sock:
+      {{ 'present' if (door_admit_agent_sock.stat.issock | default(false)) else 'missing' }};
+      spire-server healthcheck: {{ 'ok' if (door_admit_spire_server.rc | default(1)) == 0 else 'failed' }}).
+      Deploy SPIRE on this host first, or leave door_admit_mtls false.
+    quiet: true
+  when: door_admit_state == 'present' and door_admit_mtls | bool
+
+# door-admit's SVID: spiffe://<trust domain>/door-admit-<name>, issued to the
+# spiffe-helper sidecar by its compose label; the first DNS name is the Subject CN.
+- name: door-admit | SPIRE registration entry
+  ansible.builtin.include_tasks: "{{ playbook_dir }}/roles/spire/tasks/entry.yml"
+  vars:
+    spire_entry_spiffe_id: "door-admit-{{ door_admit_name }}"
+    spire_entry_selector: "docker:label:com.docker.compose.service:door-admit-{{ door_admit_name }}-spiffe-helper"
+    spire_entry_dns_name: "door-admit-{{ door_admit_name }}"
+    spire_entry_state: "{{ 'present' if (door_admit_state == 'present' and door_admit_mtls | bool) else 'absent' }}"
+  # Present with door_admit_mtls; removed when it goes back to false or the door is
+  # removed, if this host's SPIRE server answers (a goatnet without SPIRE has no entry).
+  when: >-
+    (door_admit_state == 'present' and door_admit_mtls | bool)
+    or (door_admit_spire_server.rc | default(1)) == 0
 
 - name: door-admit | compose directory
   ansible.builtin.file:
@@ -18,15 +79,35 @@
   become: true
   when: door_admit_state == 'present'
 
-- name: door-admit | the script (standard library only)
-  ansible.builtin.copy:
-    src: "{{ playbook_dir }}/../door-admit/door_admit.py"   # one home: ops/door-admit/
-    dest: "{{ door_admit_root }}/door-admit-{{ door_admit_name }}/door_admit.py"
+# The SVID directory: owned by the UID both containers run as, so the key the
+# helper writes 0600 is readable by door-admit and by no one else.
+- name: door-admit | SVID directory
+  ansible.builtin.file:
+    path: "{{ door_admit_root }}/door-admit-{{ door_admit_name }}/svid"
+    state: directory
+    owner: "{{ door_admit_spire_uid }}"
+    group: "{{ door_admit_spire_uid }}"
+    mode: "0700"
+  become: true
+  when: door_admit_state == 'present' and door_admit_mtls | bool
+
+- name: door-admit | spiffe-helper configuration
+  ansible.builtin.template:
+    src: spiffe-helper.conf.j2
+    dest: "{{ door_admit_root }}/door-admit-{{ door_admit_name }}/spiffe-helper.conf"
     owner: root
     group: root
     mode: "0644"
   become: true
   notify: "restart door-admit"
+  when: door_admit_state == 'present' and door_admit_mtls | bool
+
+# The Python program this image replaces was copied here by earlier versions of the role.
+- name: door-admit | remove the old script
+  ansible.builtin.file:
+    path: "{{ door_admit_root }}/door-admit-{{ door_admit_name }}/door_admit.py"
+    state: absent
+  become: true
   when: door_admit_state == 'present'
 
 # World-readable on purpose: the container runs as nobody. It holds organization ids,
@@ -58,23 +139,35 @@
     project_src: "{{ door_admit_root }}/door-admit-{{ door_admit_name }}"
     state: present
     pull: missing
+    remove_orphans: true   # the spiffe-helper, when door_admit_mtls goes back to false
   become: true
   when: door_admit_state == 'present'
 
 - name: door-admit | flush handlers so the check sees the current rule
   ansible.builtin.meta: flush_handlers
 
+# `door-admit health` asks the loopback health listener inside the container: it
+# answers once door-admit has loaded its rules, its SVID (door_admit_mtls) and its listeners.
 - name: door-admit | the container is running and answers its health path
   ansible.builtin.command:
-    cmd: >-
-      docker exec door-admit-{{ door_admit_name }} python3 -c
-      "import urllib.request;print(urllib.request.urlopen('http://127.0.0.1:8080/door-admit/healthz',timeout=3).read().decode().strip())"
+    cmd: docker exec door-admit-{{ door_admit_name }} /usr/local/bin/door-admit health
   register: door_admit_health
-  retries: 10
+  retries: 20
   delay: 3
   until: door_admit_health.rc == 0 and door_admit_health.stdout == 'ok'
   changed_when: false
   become: true
+  when: door_admit_state == 'present'
+
+# rollback_promote_mode: explicit (meta/main.yml): the pending ledger row is
+# promoted here, once the container answers its health path, never before.
+- name: door-admit | record deploy convergence in the ledger after the health check
+  ansible.builtin.include_role:
+    name: rollback-ledger
+    tasks_from: promote
+  vars:
+    rollback_component: door-admit
+    rollback_ref: "{{ door_admit_image }}"
   when: door_admit_state == 'present'
 
 - name: door-admit | down (absent)

@@ -1,6 +1,6 @@
 # ADR 1036 — Environment health surface: generalize fabric health into a cross-domain on-bus viewing contract; time as the second domain
 
-**Status:** Proposed (2026-06-09)
+**Status:** Accepted (2026-06-09) — built: the `ops/time/attest` publisher (goatstuff `ops/zenoh-trial-peers/ntp-health-pub/`), the `goat-time-health` roll-up (goatstuff `ops/zenoh-trial-peers/time-health/`, role `ops/ansible/roles/time-health/`), `goat health --domain` (`crates/goat-cli/src/cmd/health.rs`) and the panoscope band (goatstuff `ops/panoscope/src/health_wire.rs`). A stethoscope environment target was not found.
 **Repo scope:** goat core (`EnvHealthV1` contract, `goat-time-health` roll-up, `ntp-health-agent` Zenoh publisher, `goat health` consumer, panoscope + stethoscope renderers)
 **Related:** [ADR 1034](1034-fabric-health-surface.md) (the fabric health surface this generalizes — its first domain) · [ADR 1033](1033-zenoh-qos-prioritization-reserved-mission-slice.md) (the QoS umbrella; this is its Reveal pillar, widened past fabric) · [ADR 0844](0844-zenoh-deployment-topology-and-acl-v1.md) / [ADR 1035](1035-operator-namespace-ops-canonical.md) (the canonical `ops/` namespace the topics live in) · [`environment-health-surface.md`](../design/environment-health-surface.md) (the design) · [`universal-ntp-hygiene.md`](../design/universal-ntp-hygiene.md) (the time-domain policy + the `ops/time/attest` feed) · F-184 (the time-on-bus gap this closes)
 
@@ -131,5 +131,5 @@ this condition picture), and the deep-link contract (one new param).
 
 ## Status
 
-**Proposed** pending ratification. Generalizes [ADR 1034](1034-fabric-health-surface.md); first build
+**Accepted.** Generalizes [ADR 1034](1034-fabric-health-surface.md); first build
 increment closes F-184.

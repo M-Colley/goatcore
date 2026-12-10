@@ -52,7 +52,7 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
         Source::arg("-C, else the current directory"),
     ));
     let usb = o.via == "usb";
-    let phone = o.class == "phone";
+    let phone = joinnode::on_phone(o.class);
     match o.address {
         Some(a) => v.push(Input::new("address", a, Source::arg("--address"))),
         // A node reached over USB has no LAN address, and the run takes none.
@@ -109,7 +109,9 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
 
     // The groups and inventories.
     let site_group = format!("{site_us}_hosts");
-    let group = joinnode::group_of(site, o.class);
+    let targets = crate::targets::load(repo).ok();
+    let target = targets.as_ref().and_then(|t| t.get(o.class));
+    let group = target.map(|t| t.group(site)).unwrap_or_default();
     v.push(Input::new(
         "site_group",
         site_group.clone(),
@@ -136,33 +138,45 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
             ),
         ));
     }
-    for (class, suffix) in [
-        ("breakglass", "breakglass-nodes"),
-        ("network-jump", "network-jump"),
-    ] {
-        if o.class == class {
-            let g = format!("{site_us}_{}_hosts", class.replace('-', "_"));
-            v.push(Input::new(
-                "rescue_group",
-                g,
-                site_rule(&format!("<site>_{}_hosts", class.replace('-', "_"))),
-            ));
-            v.push(Input::new(
-                "rescue_inventory",
-                format!("inventory/{site}-{suffix}.ini"),
-                site_rule(&format!("inventory/<site>-{suffix}.ini")),
-            ));
-        }
+    if let Some((t, template)) = target.and_then(|t| Some((t, t.inventory.as_deref()?))) {
+        v.push(Input::new(
+            "rescue_group",
+            group.clone(),
+            site_rule(
+                &t.group_template()
+                    .replace("{site_us}", "<site>")
+                    .replace("{site}", "<site>"),
+            ),
+        ));
+        v.push(Input::new(
+            "rescue_inventory",
+            t.inventory(site).unwrap_or_default(),
+            site_rule(
+                &template
+                    .replace("{site_us}", "<site, - as _>")
+                    .replace("{site}", "<site>"),
+            ),
+        ));
     }
 
-    // The project's SSH user and AWS profile.
-    match crate::settings::ssh_user(repo) {
+    // The account the node is reached as, and the AWS profile: the node's own
+    // ansible_user when the checkout declares one, else the project's SSH user.
+    let project_user = crate::settings::ssh_user(repo);
+    let login = target
+        .and_then(|t| crate::joinnode::node_login(repo, t, site, o.node))
+        .or_else(|| project_user.clone());
+    match login {
         Some(u) => {
             // settings::ssh_user's order: deploy.ssh_user when it names a user,
             // else lite.ssh_user.
-            let src = super::setting_line(repo, &["deploy", "ssh_user"])
-                .or_else(|| super::setting_line(repo, &["lite", "ssh_user"]))
-                .unwrap_or_else(|| Source::derived("settings::ssh_user", "the project's SSH user"));
+            let node_declared = target.and_then(|t| crate::joinnode::node_declared_login(repo, t, site, o.node)).is_some();
+            let src = if node_declared {
+                Source::derived(format!("{}'s ansible_user", o.node), "host_vars, its inventory line, its group_vars, then [<group>:vars], before deploy.ssh_user")
+            } else {
+                super::setting_line(repo, &["deploy", "ssh_user"])
+                    .or_else(|| super::setting_line(repo, &["lite", "ssh_user"]))
+                    .unwrap_or_else(|| Source::derived("settings::ssh_user", "the project's SSH user"))
+            };
             v.push(Input::new("ssh_user", u.clone(), src));
             if usb {
                 v.push(Input::new(
@@ -183,7 +197,7 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
         }
         None => v.push(Input::unset(
             "ssh_user",
-            "set deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml",
+            "set the node's ansible_user in the inventory, or deploy.ssh_user in ops/goatbuilder/goatbuilder.yaml",
         )),
     }
     let aws_src = super::aws_profile_source(repo, env);
@@ -261,16 +275,84 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
     // Phase 13's mesh DNS step for a joiner's core node (ADR 1235).
     if joiner && (o.class == "core" || phone) && !founder.is_empty() {
         if let Ok(m) = joinnode::mesh_dns_values(repo, &gv_path, site, &founder) {
-            let zone_rule = || Source::derived(
+            let zone_rule = || {
+                Source::derived(
                 format!("site_dns_zone {} (this site's, else the founder's)", m.zone),
                 "the ops/dns/<dir>/mesh-hosts whose records carry the zone, as generate-mesh-hosts.py finds it",
-            );
-            v.push(Input::new("mesh_dns_zone_dir_name", m.dir.clone(), zone_rule()));
-            v.push(Input::new("mesh_coredns_smoke_test_name", m.first_name.clone(), zone_rule()));
-            v.push(Input::new("netbird_nameserver_group_name", m.group_name.clone(), site_rule("<site>-mesh-dns, the site's own nameserver group (ADR 1235)")));
-            v.push(Input::new("netbird_api", m.api.clone(), Source::derived("site_dns_zone of the founder (else this site's)", "https://<zone>/api, the founder's management: the one writer")));
+            )
+            };
+            v.push(Input::new(
+                "mesh_dns_zone_dir_name",
+                m.dir.clone(),
+                zone_rule(),
+            ));
+            v.push(Input::new(
+                "mesh_coredns_smoke_test_name",
+                m.first_name.clone(),
+                zone_rule(),
+            ));
+            v.push(Input::new(
+                "netbird_nameserver_group_name",
+                m.group_name.clone(),
+                site_rule("<site>-mesh-dns, the site's own nameserver group (ADR 1235)"),
+            ));
+            v.push(Input::new("netbird_api", m.api.clone(), Source::derived("public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars", "https://<that name>/api, the founder's management: the one writer")));
             v.push(Input::new("mesh_dns_api_token_var", m.token.clone(), Source::derived("join_founder_site (above)", "<FOUNDER, - as _, upper>_NB_API_TOKEN, resolved through with-secrets in phase 13")));
-            v.push(Input::new("mesh_dns_peer_replica_group", m.peer_group.clone(), Source::derived("join_founder_site (above)", "<founder, - as _>_hosts: its first host is the second replica")));
+            v.push(Input::new(
+                "mesh_dns_peer_replica_group",
+                m.peer_group.clone(),
+                Source::derived(
+                    "join_founder_site (above)",
+                    "<founder, - as _>_hosts: its first host is the second replica",
+                ),
+            ));
+        }
+    }
+    // Phase 13's agent-only SPIRE step, for a type that names it (ADR 1164).
+    let names_agent = crate::targets::load(repo)
+        .ok()
+        .and_then(|t| {
+            t.get(o.class).map(|t| {
+                t.phases
+                    .iter()
+                    .any(|e| e.builtin.as_deref() == Some("site-spire-agent"))
+            })
+        })
+        .unwrap_or(false);
+    if names_agent {
+        let site_group = format!("{}_hosts", site.replace('-', "_"));
+        if let Ok(a) = joinnode::spire_agent_values(
+            repo,
+            site,
+            &site_group,
+            &founder,
+            o.node,
+            "a network-jump machine",
+        ) {
+            v.push(Input::new(
+                "spire_agent_ca_holder",
+                a.server.clone(),
+                Source::derived(
+                    format!("inventory/mgmt-hosts.ini [{site_group}]"),
+                    "its one router_role A host, else its one host: the site's SPIRE server",
+                ),
+            ));
+            v.push(Input::new("spire_agent_server_port", a.port.to_string(), Source::derived(format!("spire_server_host_port where Ansible reads it for the server (host_vars, inventory line, group_vars/{site_group}, all), else the spire role's default"), "the host port the site's SPIRE server publishes its attestation port on")));
+            v.push(Input::new(
+                "spire_agent_server_address",
+                format!(
+                    "{{{{ hostvars[\"{}\"].spire_server_bind_address }}}}",
+                    a.server
+                ),
+                Source::derived(
+                    "spire_agent_ca_holder (above)",
+                    "the server's own spire_server_bind_address, which Ansible resolves for it",
+                ),
+            ));
+            v.push(Input::new("spire_mesh_rule_api", format!("https://{}", a.api), Source::derived("public_mgmt_fqdn of the founder, else its site_dns_zone, in the founder's own group_vars", "https://<that name>, the founder's management, whose live NetBird policy the gate reads, verified against the founder's root (--ca-site)")));
+            v.push(Input::new("spire_mesh_rule_token_var", a.token, Source::derived("join_founder_site, else this site", "<FOUNDER, - as _, upper>_NB_API_TOKEN, resolved through with-secrets in phase 13")));
+            v.push(Input::new("spire_mesh_addresses_inventory", "inventory/mgmt-hosts-mesh.ini", Source::default("where phase 12 records each machine's mesh address; the gate reads every network-jump machine of the site and the server from it, whatever the run's transport")));
+            v.push(Input::new("spire_agent_site_id", a.site_id.clone(), Source::derived(format!("site_id in group_vars/{site_group}, else the site"), "the site the CA holder's own site_id must be (an extra var that sets no host's site_id)")));
         }
     }
     if plain("intra_site_pair").as_deref() == Some("true") {
@@ -322,6 +404,15 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
     for i in fixed(site) {
         push(&mut v, i);
     }
+    push(&mut v, Input::new("tags hub-directives", "hub-directives", Source::default("join-node phase 13 installs the hub-directive applier at the founder, site-bootstrap's play tagged hub-directives (ADR 1311)".to_string())));
+    // Phase 13's seed check at a joiner (GB-367): once before Spock is wired,
+    // once after.
+    for (value, why) in [
+        ("before", "phase 13 compares the joiner's seed tables with the founder's before pass 3 wires Spock"),
+        ("after", "phase 13 compares them again once the subscriptions from the founder have caught up"),
+    ] {
+        push(&mut v, Input::new(format!("seed_check_phase {value}"), value, Source::default(why.to_string())));
+    }
     // Phase 3's clock budget (join-node-clock-check.py reads it).
     let budget = "JOIN_NODE_CLOCK_BUDGET_MS";
     v.push(match set(env, budget) {
@@ -330,12 +421,6 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
     });
 
     // What the phases read from their environment.
-    let store = crate::secrets::available(repo);
-    let store_name = if store.is_empty() {
-        String::new()
-    } else {
-        crate::secrets::store(repo)
-    };
     // A phone node's phase 2 prepares the VM over the Android debug bridge;
     // it reads no first-login password.
     let mut reads: Vec<(String, bool, &str)> = vec![
@@ -344,9 +429,33 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
             true,
             "phase 2 (seed-ssh-key.sh), unless key auth already works",
         ),
-        (format!("{upper}_PG_PASS"), true, "phase 13 (core)"),
-        (format!("{upper}_NB_ENCKEY"), true, "phase 13 (core)"),
-        (format!("{upper}_BKP_KEY"), true, "phase 13 (core)"),
+        (
+            format!("{upper}_PG_PASS"),
+            true,
+            if joiner {
+                "phase 13 (core); minted in phase 3 when missing (join-site-secrets.py)"
+            } else {
+                "phase 13 (core)"
+            },
+        ),
+        (
+            format!("{upper}_NB_ENCKEY"),
+            true,
+            if joiner {
+                "phase 13 (core); taken from the founder's in phase 3 (join-site-secrets.py)"
+            } else {
+                "phase 13 (core)"
+            },
+        ),
+        (
+            format!("{upper}_BKP_KEY"),
+            true,
+            if joiner {
+                "phase 13 (core); minted in phase 3 when missing (join-site-secrets.py)"
+            } else {
+                "phase 13 (core)"
+            },
+        ),
         (
             "OWNER_EMAIL".to_string(),
             false,
@@ -360,8 +469,24 @@ pub fn inputs(repo: &Path, o: &Options, env: Env) -> Vec<Input> {
             true,
             "phase 13 (a joiner's core node): the founder's management API token, which registers the site's mesh DNS nameserver group",
         ));
+        reads.push((
+            format!("{upper}_SPIRE_DB_PASS"),
+            true,
+            "phase 13 (a joiner's core node): the site's own SPIRE datastore role (ADR 1164); minted in phase 3 when missing (join-site-secrets.py)",
+        ));
     }
-    for (name, secret, when) in reads.into_iter().skip(usize::from(phone)) {
+    let reads: Vec<(String, bool, &str)> = reads.into_iter().skip(usize::from(phone)).collect();
+    // Asked for these names only: the probe's answer is kept in the run record.
+    let store = crate::secrets::available(
+        repo,
+        &reads.iter().map(|(n, _, _)| n.clone()).collect::<Vec<_>>(),
+    );
+    let store_name = if store.is_empty() {
+        String::new()
+    } else {
+        crate::secrets::store(repo)
+    };
+    for (name, secret, when) in reads {
         let from_store = store.contains(&name).then(|| {
             Source::derived(
                 format!("the declared secrets store ({store_name})"),
@@ -400,15 +525,44 @@ mod tests {
         let mut vars =
             String::from("site_id: zagros-b\nsite_enrollment_dns: mesh.zagros.example.org\n");
         if joiner {
-            vars.push_str("goatnet_founder: false\njoin_founder_site: zagros-a\nsite_dns_zone: zagros.example.org\n");
+            // A joining site's key service is a standby it declares (GB-487).
+            vars.push_str("goatnet_founder: false\njoin_founder_site: zagros-a\nsite_dns_zone: zagros.example.org\ngrant_keyd_standby: true\n");
         }
         std::fs::write(gv.join("vars.yml"), vars).unwrap();
+        // The site's one host, and the LAN address its SPIRE server publishes
+        // its attestation port on, for a network-jump machine (GB-490).
+        std::fs::write(
+            gv.join("spire.yml"),
+            "spire_server_bind_address: 192.0.2.20\n",
+        )
+        .unwrap();
+        // The founder names its management, whose API that machine's SPIRE
+        // gate (GB-491) and a joiner's mesh DNS step (GB-497) read.
+        for founder in ["zagros_hosts", "zagros_a_hosts", "zagros_b_hosts"] {
+            let f = root.join("ops/ansible/group_vars").join(founder);
+            std::fs::create_dir_all(&f).unwrap();
+            std::fs::write(
+                f.join("mgmt.yml"),
+                "public_mgmt_fqdn: netbird.zagros.example.org\n",
+            )
+            .unwrap();
+        }
+        std::fs::create_dir_all(root.join("ops/ansible/inventory")).unwrap();
+        std::fs::write(
+            root.join("ops/ansible/inventory/mgmt-hosts.ini"),
+            "[zagros_b_hosts]\nmgmt-zagros-b-01\n",
+        )
+        .unwrap();
         // The site's leaf-cert manifest, which a joiner's certificate steps read.
         std::fs::create_dir_all(root.join("ops/enrollment/manifests")).unwrap();
         std::fs::write(root.join("ops/enrollment/manifests/zagros-b-certs.yaml"), "site_id: zagros-b\nleaves:\n  - name: router\n    cn: goat-zenoh-router\n  - name: fabric-health\n    cn: fabric-health-trial-peer\n").unwrap();
         // The goatnet's mesh zone, which a joiner's core node serves.
         std::fs::create_dir_all(root.join("ops/dns/zagros-a")).unwrap();
-        std::fs::write(root.join("ops/dns/zagros-a/mesh-hosts"), "100.127.0.1 isitup.zagros-a.zagros.example.org\n").unwrap();
+        std::fs::write(
+            root.join("ops/dns/zagros-a/mesh-hosts"),
+            "100.127.0.1 isitup.zagros-a.zagros.example.org\n",
+        )
+        .unwrap();
         std::fs::create_dir_all(root.join("ops/goatbuilder")).unwrap();
         std::fs::write(
             root.join("ops/goatbuilder/goatbuilder.yaml"),
@@ -429,6 +583,7 @@ mod tests {
         std::fs::create_dir_all(cfg.parent().unwrap()).unwrap();
         let none = |_: &str| None;
         let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             node: "mgmt-zagros-b-02",
@@ -438,7 +593,10 @@ mod tests {
             via: "mesh",
             from: 1,
             to: 15,
+            parallel: false,
+            graph: crate::standup::GraphView::Main,
             dry_run: true,
+            bundle: None,
         };
         let src = |text: &str| {
             std::fs::write(&cfg, text).unwrap();
@@ -474,9 +632,10 @@ mod tests {
         let env = |_: &str| None;
         for joiner in [false, true] {
             let repo = checkout(joiner);
-            for class in joinnode::CLASSES {
+            for class in crate::targets::load(&repo).unwrap().names() {
                 for via in joinnode::VIAS {
                     let o = Options {
+                        ack: "",
                         env: "zagros",
                         site: "zagros-b",
                         node: "mgmt-zagros-b-02",
@@ -486,7 +645,10 @@ mod tests {
                         via,
                         from: 1,
                         to: 15,
+                        parallel: false,
+                        graph: crate::standup::GraphView::Main,
                         dry_run: true,
+                        bundle: None,
                     };
                     let inputs = inputs(&repo, &o, &env);
                     let mut missing = Vec::new();
@@ -521,6 +683,7 @@ mod tests {
         let repo = checkout(true);
         let env = |k: &str| (k == "ZAGROS_B_NODE_PASS").then(|| "hunter2".to_string());
         let o = Options {
+            ack: "",
             env: "zagros",
             site: "zagros-b",
             node: "mgmt-zagros-b-02",
@@ -530,7 +693,10 @@ mod tests {
             via: "mesh",
             from: 1,
             to: 15,
+            parallel: false,
+            graph: crate::standup::GraphView::Main,
             dry_run: true,
+            bundle: None,
         };
         let inputs = inputs(&repo, &o, &env);
         let render = |n: &str| {

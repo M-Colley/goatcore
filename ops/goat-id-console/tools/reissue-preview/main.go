@@ -24,6 +24,7 @@ func main() {
 		tagline   = flag.String("tagline", "", "NOTIFY_GOATNET_TAGLINE")
 		purpose   = flag.String("purpose", "", "NOTIFY_GOATNET_PURPOSE")
 		rosenpass = flag.Bool("rosenpass", false, "NOTIFY_ROSENPASS")
+		pqMlkem   = flag.String("pq-mlkem", "", "NOTIFY_PQ_MLKEM (off|permissive|strict)")
 		asHTML    = flag.Bool("html", false, "print the HTML part instead of the text part")
 		name      = flag.String("name", "", "recipient display name")
 		handle    = flag.String("handle", "", "operator handle")
@@ -46,6 +47,7 @@ func main() {
 
 	cat := welcome.DeriveCatalog(*env, *mgmt, *get, *portal)
 	cat.RosenpassEnabled = *rosenpass
+	cat.PqMlkem = *pqMlkem
 	cat.Tagline = *tagline
 	cat.Purpose = *purpose
 

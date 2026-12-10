@@ -98,6 +98,18 @@ Phase 14 (`ops/federation/standup/acceptance.sh`) runs it once per set we offer,
 partner's surface is reachable (a drill), once per set they offer in the other direction. It
 streams `fedcheck.sh` to the host that runs it (`bash -s` over ssh); nothing is copied there.
 
+Phase 14 also starts our responder for the partner, before its checks, by streaming
+`responder-start.sh` followed by `responder.py` over the same ssh:
+
+```bash
+{ cat responder-start.sh responder.py; } | BASE=<our REST> bash -s -- from/<them> release/<one of our sets>
+```
+
+The responder runs detached as `goat-fed-responder.py:from/<them>:<sha256 of responder.py, 12 hex>`
+and outlives the run, so the partner's phase 14 finds it whenever it runs. A second start keeps
+the running one; a changed `responder.py` replaces it. Its output is discarded.
+`FED_ACCEPTANCE_RESPONDER=0` leaves the responder to the operator.
+
 ## Measured
 
 On a live two-region peering:

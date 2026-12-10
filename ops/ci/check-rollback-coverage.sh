@@ -42,6 +42,9 @@ note() { echo "$*"; }
 #       folded/handler forms where `up -d` / `up --…` sits on its own line, the
 #       `--force-recreate` CLI flag / `force_recreate` module param, and the
 #       docker_compose/docker_container modules. Bare `restart` is excluded.
+#       A command given as a YAML list (`argv: [docker, compose, up, ...]`,
+#       inline or one word per line) is not a line any pattern sees:
+#       rollback-coverage-argv.py reads the task files and adds those roles.
 #   (B) roles that already carry an in-repo deploy-history.yml — the strongest
 #       human-curated "this role deploys" signal (a 0859-adopted deployer).
 #       Unioning (B) guarantees the ratchet never regresses below existing
@@ -51,7 +54,8 @@ deploying_roles() {
   {
     command grep -rlnE "$ROLLBACK_DEPLOY_PATTERN" \
       "$ROLES_DIR"/*/tasks/ "$ROLES_DIR"/*/handlers/ 2>/dev/null \
-      | awk -F/ '{for(i=1;i<=NF;i++) if($i=="roles"){print $(i+1); break}}'
+      | awk -F/ '{for(i=1;i<=NF;i++) if($i=="roles"){print $(i+1); break}}' || true
+    python3 "$(dirname "$0")/rollback-coverage-argv.py" "$ROLES_DIR"
     command find "$ROLES_DIR" -name deploy-history.yml \
       | awk -F/ '{for(i=1;i<=NF;i++) if($i=="roles"){print $(i+1); break}}'
   } | sort -u

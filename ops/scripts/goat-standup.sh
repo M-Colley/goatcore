@@ -18,7 +18,8 @@
 # Alertmanager + Grafana, plus Forgejo — the pub/sub state-of-record primary) is
 # part of THIS path, not a prod-only extra: when the site declares one and it is
 # identified + prepped (see "The obs leg" below) the driver builds it in
-# PARALLEL with the core host, automatically. A SECOND HOST SITE joining an
+# PARALLEL with the core host under --mode max-speed, the default (in line
+# under --mode sequential). A SECOND HOST SITE joining an
 # existing goatnet (goatnet_founder:false, ADR 1084) IS part of this path: when
 # the site's group_vars declare it a joiner the driver runs the three-pass Spock
 # join (pass 1 bootstrap without Spock, pass 2 seed-from-peer, pass 3 bootstrap)
@@ -102,7 +103,8 @@
 # own CA when none exists (mint-site-certs.sh --mint-ca-if-missing). Same fourteen
 # phases, same plays, same gates — a preset, not a second procedure (doctrine P1).
 #
-# The observability leg — runs in PARALLEL with the phases above, automatically,
+# The observability leg — runs in PARALLEL with the phases above under --mode
+# max-speed (joined where it starts under --mode sequential),
 # when ALL of these hold ("identified and prepped"):
 #   - group_vars/<site>_hosts/vars.yml says `has_obs_host: true`
 #   - group_vars/<site>_obs_hosts/ exists (the obs host's config surface —
@@ -135,7 +137,8 @@ if [ -f "$_keep_awake" ]; then . "$_keep_awake"; goat_keep_awake; fi
 
 SITE="${1:-}"; [ -n "$SITE" ] || { echo "usage: goat-standup.sh <site-id> [--plan] [--from N] [--to N]"; exit 1; }
 shift || true
-PLAN=0; FROM=1; TO=14; PROFILE_OVERRIDE=""; SKIP_OBS=0; OBS_ONLY=0; PARALLEL=0; CHECK=0
+ARGS_IN=("$@")   # the arguments after the site, for the drawing's own --plan pass
+PLAN=0; FROM=1; TO=14; PROFILE_OVERRIDE=""; SKIP_OBS=0; OBS_ONLY=0; PARALLEL=0; CHECK=0; MODE=""; BUNDLE=""; GRAPH=""
 while [ $# -gt 0 ]; do case "$1" in
   --plan) PLAN=1; shift ;;
   --profile) PROFILE_OVERRIDE="$2"; shift 2 ;;
@@ -143,11 +146,56 @@ while [ $# -gt 0 ]; do case "$1" in
   --to)   TO="$2"; shift 2 ;;
   --skip-obs) SKIP_OBS=1; shift ;;
   --obs-only) OBS_ONLY=1; shift ;;
-  --parallel) PARALLEL=1; shift ;;   # phase 12's independent steps in waves (ops/goatbuilder/standup-dag.yaml)
+  --mode) MODE="${2:-}"; shift 2 ;;   # max-speed (the default) | sequential (docs/design/goatbuilder-run-graph.md)
+  --parallel) PARALLEL=1; shift ;;   # kept for one release: --mode max-speed
+  --graph) GRAPH="${2:-}"; shift 2 ;;   # main | detailed: the drawing before the first step (detailed with --plan, main otherwise)
+  --bundle) BUNDLE="${2:-}"; shift 2 ;;   # a site bundle (goatbuilder bundle): its images loaded before the pull
   --check) CHECK=1; shift ;;         # a goatlite runs phase 13 (acceptance) only when asked
   --offline) export GOAT_DEPLOY_OFFLINE=1; shift ;;   # an islanded site: judged against the cached trunk (C3)
   *) echo "unknown arg: $1"; exit 1 ;;
 esac; done
+# The run's mode (docs/design/goatbuilder-run-graph.md). sequential: one step at a
+# time, the observability legs and the image pull included, each joined where it
+# starts. max-speed: what the graph allows side by side today, the legs and the
+# pull beside the phases and phase 12 in waves (ops/goatbuilder/standup-dag.yaml).
+case "$MODE" in
+  "") ;;
+  sequential) [ "$PARALLEL" = 0 ] || { echo "goat-standup: --parallel is --mode max-speed; it cannot be given with --mode sequential"; exit 1; } ;;
+  max-speed) PARALLEL=1 ;;
+  *) echo "goat-standup: --mode is sequential or max-speed, not '$MODE'"; exit 1 ;;
+esac
+case "$GRAPH" in
+  ""|main|detailed) ;;
+  *) echo "goat-standup: --graph is main or detailed, not '$GRAPH'"; exit 1 ;;
+esac
+# --bundle: refused before phase 1 when it is not this site's bundle (GB-458),
+# as the binary refuses it.
+BUNDLE_ARG=""
+if [ -n "$BUNDLE" ]; then
+  why=$(python3 - "$BUNDLE" "$SITE" <<'PYB'
+import json, os, sys
+d, site = sys.argv[1], sys.argv[2]
+try:
+    m = json.load(open(os.path.join(d, "manifest.json")))
+except OSError as e:
+    print(f"its manifest.json cannot be read ({e.strerror})"); sys.exit()
+except ValueError:
+    print("its manifest.json is not JSON"); sys.exit()
+if m.get("schema") != "goatbuilder.site-bundle/v1":
+    print("it is not a site bundle (manifest schema goatbuilder.site-bundle/v1)")
+elif m.get("site") != site:
+    print(f"it was built for {m.get('env', '?')}/{m.get('site', '?')}, and this run is for site {site}")
+elif not os.path.isfile(os.path.join(d, "images", "index.json")):
+    print("it holds no image layout (images/index.json)")
+PYB
+)
+  [ -z "$why" ] || { echo "GB-458: --bundle $BUNDLE: $why. Nothing was changed." >&2; exit 1; }
+  BUNDLE_ARG=" -e standup_bundle=$(printf '%q' "$BUNDLE")"
+fi
+if [ "$PARALLEL" = 1 ] && [ "$MODE" != max-speed ]; then
+  echo "goat-standup: --parallel is --mode max-speed, and is kept for one release; use --mode max-speed" >&2
+fi
+[ -n "$MODE" ] || PARALLEL=1   # max-speed is the default; --mode sequential runs one step at a time
 
 # Phases are 1..14, whole numbers. A lettered id (6b, 7b, 12m, ...) is from the
 # numbering previously : refuse it and name the phase it became.
@@ -225,7 +273,7 @@ fi
 
 # Phase 12's dependency graph, the same file `goatbuilder standup` reads
 # (ops/goatbuilder/standup-dag.yaml). Every plan prints each step's needs; with
-# --parallel the steps run in waves. Without python3 + PyYAML the graph is empty
+# --mode max-speed the steps run in waves. Without python3 + PyYAML the graph is empty
 # and every step runs serially, as it always did.
 DAG_N=0
 eval "$(python3 "$REPO/ops/goatbuilder/standup-dag.py" --shell 2>/dev/null)" || DAG_N=0
@@ -241,6 +289,16 @@ Q_N=0
 SITE_UPPER="$(printf '%s' "${SITE//-/_}" | tr '[:lower:]' '[:upper:]')"  # env-var prefix, e.g. DEMO
 INV=(-i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini)
 OBS_GROUP="${SITE//-/_}_obs_hosts"
+RH_GROUP="${SITE//-/_}_relay_health"
+# The plays that run on the site's first host alone limit to it. The check each
+# runs first reads the two management inventories for that host into
+# FOUNDER_HOST: the host of the site's group whose line declares router_role=A
+# (ADR 1282's core-a-...), else the hosts named mgmt-<site>-01*. The host is
+# found by its declared role, not its name. When none is found the play is
+# refused (GB-355): a limit that selects no host of the group let ansible skip
+# the play and exit 0.
+FOUNDER_LIMIT='"$FOUNDER_HOST"'
+FOUNDER_CHECK="FOUNDER_HOST=\"\$(python3 ../scripts/inventory-hosts.py $GROUP --inventory inventory/mgmt-hosts.ini --inventory inventory/mgmt-hosts-mesh.ini --first-host $SITE --require GB-355)\""
 # Where this machine keeps the project's local state (run logs, CA keys): the
 # deploy.state_dir the checkout declares in ops/goatbuilder/goatbuilder.yaml
 # (read by project-setting.sh), else ~/.goat/state. The builder reads the same
@@ -354,25 +412,71 @@ AWS_MODE_STANDUP=""
 [[ "${LITE}" == 1 && "$PROFILE" == lan ]] && AWS_MODE_STANDUP="GOAT_AWS_MODE=none "
 ANSIBLE_PRE="OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ${AWS_MODE_STANDUP}../scripts/with-aws $(sh_word "$AWS_PROFILE_STANDUP") -- ../scripts/ansible-preflight.sh"
 
-# Founder or joiner (ADR 1084). goatnet_founder:false in the site's group_vars
-# makes site-bootstrap auto-skip the account seed (the account arrives by Spock
-# replication instead); this driver then adds the three-pass join + founder-side
-# mirror below. Read it from config, never the command line — setting it wrong on
-# a joiner seeds a second account into a replicated schema. join_founder_site is
-# the founder's site-id (the goatnet being joined) — the peer to seed
-# from and to mirror onto.
+# Founder or joiner (ADR 1084), read from config, never the command line: this
+# driver builds a founder site, and a site whose group_vars say
+# goatnet_founder: false is join-node's.
 JOINER=0; JOIN_FOUNDER_SITE=""; JOIN_FOUNDER_GROUP=""
 GV_FILE="$REPO/ops/ansible/group_vars/$GROUP/vars.yml"
 if grep -qE '^[[:space:]]*goatnet_founder:[[:space:]]*false' "$GV_FILE" 2>/dev/null; then
-  JOINER=1
-  # `|| true` is not decoration. Under `set -e` a command substitution whose
-  # pipeline exits non-zero kills the script, so a joiner site that declares
-  # goatnet_founder:false and no join_founder_site made this driver EXIT
-  # silently, printing no phases and returning success. A driver that does nothing must never look like a
-  # driver that did everything.
-  JOIN_FOUNDER_SITE="$(grep -E '^[[:space:]]*join_founder_site:' "$GV_FILE" 2>/dev/null | head -1 | awk '{print $2}' | tr -d '"'\''' || true)"
-  [ -n "$JOIN_FOUNDER_SITE" ] && JOIN_FOUNDER_GROUP="${JOIN_FOUNDER_SITE//-/_}_hosts"
+  # A joining site's first machine, and every later one, is join-node's
+  # (phases 1 to 15); this driver builds a founder site only. Refused before any
+  # phase, as the binary does.
+  echo "GB-611: group_vars/$GROUP/vars.yml declares goatnet_founder: false, so $SITE joins a goatnet that has a founder: join-node builds its first machine and every later one, and standup builds only a founder site. Run: goatbuilder join-node <env> --site $SITE --node <first core> --class core --dry-run, then the same without --dry-run (docs/tutorials/02-first-federated-node.md)" >&2
+  exit 2
 fi
+
+# Phase 11 automated (ADR 1274): a founder that declares goatnet_founder: true,
+# under a posture that keeps a store copy, mints the bootstrap NetBird identity
+# itself; everywhere else phase 11 stays the person's step below.
+PHASE11_MINT=0
+if [ "$JOINER" = 0 ] && grep -qE '^[[:space:]]*goatnet_founder:[[:space:]]*true' "$GV_FILE" 2>/dev/null; then
+  # A posture that cannot answer plans the person's step (fails closed).
+  case "$(python3 "$REPO/ops/secrets/posture.py" store 2>/dev/null || true)" in
+    env-file|sops|git-crypt|1password) PHASE11_MINT=1 ;;
+  esac
+fi
+phase11_mint_steps() {
+  step 11 T "the bootstrap NetBird identity: made with the management image's own service-user commands, its token stored under the declared posture and read back before it is switched on (ADR 1274)" \
+    "python3 '$REPO/ops/scripts/standup-bootstrap-token.py' $SITE --group $GROUP --profile $PROFILE --resume 'ops/scripts/goat-standup.sh $SITE --from 12' --owner $OWNER_EMAIL_PH11"
+  step 11 GATE "the bootstrap NetBird token authenticates as its service user" \
+    "python3 '$REPO/ops/scripts/netbird-service-identities.py' $SITE --group $GROUP --live --only netbird-infra"
+}
+
+# A joining site's bootstrap NetBird token is the founder's (ADR 1274: NetBird's users
+# and tokens replicate from the founder, so a joiner never logs in first and never
+# mints one). Phase 11 waits on the founder's token, or the site's own where it holds
+# one. standup-phase-run hands the founder's value to each phase under the site's own
+# name, after the store is loaded; a phase this shell runs itself (a reference store)
+# gets it here, in this shell's environment only. Names only are exported otherwise.
+NB_TOKEN_NAMES="${SITE_UPPER}_NB_API_TOKEN"; FOUNDER_NB_TOKEN=""
+if [ "$JOINER" = 1 ] && [ -n "$JOIN_FOUNDER_SITE" ]; then
+  FOUNDER_NB_TOKEN="$(printf '%s' "${JOIN_FOUNDER_SITE//-/_}" | tr '[:lower:]' '[:upper:]')_NB_API_TOKEN"
+  # The same name check standup-phase-run applies: a name is read indirectly below,
+  # so one that is not a <SITE>_NB_API_TOKEN variable is refused, never expanded.
+  nb_token_name='^[A-Z][A-Z0-9_]*_NB_API_TOKEN$'
+  if ! [[ "$FOUNDER_NB_TOKEN" =~ $nb_token_name ]]; then
+    echo "goat-standup: join_founder_site '$JOIN_FOUNDER_SITE' in group_vars/$GROUP/vars.yml is not a site id: this run reads the token variable $FOUNDER_NB_TOKEN named after it, so it may hold only letters, digits, - and _, starting with a letter" >&2
+    exit 2
+  fi
+  if ! [[ "${SITE_UPPER}_NB_API_TOKEN" =~ $nb_token_name ]]; then
+    echo "goat-standup: the site '$SITE' is not a site id: this run reads the token variable ${SITE_UPPER}_NB_API_TOKEN named after it, so it may hold only letters, digits, - and _, starting with a letter" >&2
+    exit 2
+  fi
+  NB_TOKEN_NAMES="$NB_TOKEN_NAMES $FOUNDER_NB_TOKEN"
+  export GOAT_JOINER_NB_TOKEN_AS="${SITE_UPPER}_NB_API_TOKEN" GOAT_JOINER_NB_TOKEN_FROM="$FOUNDER_NB_TOKEN"
+  if [ -z "${!GOAT_JOINER_NB_TOKEN_AS:-}" ] && [ -n "${!FOUNDER_NB_TOKEN:-}" ]; then
+    export "$GOAT_JOINER_NB_TOKEN_AS=${!FOUNDER_NB_TOKEN}"
+  fi
+fi
+nb_token_available() {
+  # shellcheck disable=SC2086  # one variable name per word
+  python3 "$REPO/ops/secrets/posture.py" available $NB_TOKEN_NAMES 2>/dev/null | grep -q .
+}
+joiner_phase11_step() {
+  step 11 MANUAL "[joiner] the founder's bootstrap NetBird token" \
+    "a joining site takes the founder's bootstrap NetBird token (ADR 1274): NetBird's users and tokens replicate from the founder, so this site never logs in first and never mints one. Store $FOUNDER_NB_TOKEN under the declared secrets posture (goatbuilder secrets hint $FOUNDER_NB_TOKEN says where); the founder site's standup made it in its phase 11. Each later phase of this run reads it as ${SITE_UPPER}_NB_API_TOKEN, in its own environment only. THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"
+}
+
 
 # A joining internet site serves the goatnet's mesh zone as its own nameserver
 # group (ADR 1235), as standup.rs read_site derives it: the zone is the site's
@@ -403,9 +507,102 @@ if [ "$JOINER" = 1 ] && [ "$PROFILE" = internet ] && [ -n "$JOIN_FOUNDER_SITE" ]
   fi
   [ -n "$FOUNDER_ZONE" ] || FOUNDER_ZONE="$MESH_DNS_ZONE"
   MESH_DNS_GROUP_NAME="$SITE-mesh-dns"
-  MESH_DNS_API="https://$FOUNDER_ZONE/api"
   MESH_DNS_TOKEN="$(printf '%s' "$FOUNDER_US" | tr '[:lower:]' '[:upper:]')_NB_API_TOKEN"
   MESH_DNS_PEER_GROUP="${FOUNDER_US}_hosts"
+  # The founder's management and, on a goatnet that names a hub, where the
+  # site's nameserver group is written (class 5, GB-560), as joinnode.rs
+  # mesh_dns_values, declared_hub and mesh_dns_at_hub read them: a key's value
+  # is the last of the group's files that sets it, taken only as a plain string
+  # (group_value). Printed as shell assignments, each value quoted.
+  mesh_dns_hub_vars="$(python3 - "$REPO/ops/ansible/group_vars" "$GROUP" "${FOUNDER_US}_hosts" "$SITE" <<'PY'
+import glob, os, shlex, sys
+import yaml
+gv, group, founder_group, site = sys.argv[1:]
+def docs(g):
+    files = [os.path.join(gv, g + ".yml"), os.path.join(gv, g + ".yaml")]
+    d = os.path.join(gv, g)
+    if os.path.isdir(d):
+        files += sorted(p for p in glob.glob(os.path.join(d, "*")) if p.endswith((".yml", ".yaml")))
+    out = []
+    for f in reversed(files):
+        try:
+            with open(f) as fh:
+                out.append(yaml.safe_load(fh))
+        except Exception:
+            continue
+    return [x for x in out if isinstance(x, dict)]
+def value(g, k):
+    for x in docs(g):
+        if k in x:
+            return x[k]
+    return None
+def plain(g, k):
+    v = value(g, k)
+    return v.strip() if isinstance(v, str) and v.strip() and "{{" not in v else None
+def abool(v):
+    if isinstance(v, bool):
+        return v
+    if isinstance(v, (int, float)):
+        return v == 1
+    return isinstance(v, str) and v.lower() in ("yes", "on", "1", "true")
+def first(path, key):
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return ""
+    for l in lines:
+        s = l.lstrip()
+        if s.startswith(key + ":"):
+            w = s[len(key) + 1:].split()
+            return (w[0] if w else "").replace('"', "").replace("'", "")
+    return ""
+def pair(path):
+    try:
+        lines = open(path).read().splitlines()
+    except OSError:
+        return False
+    return any(l.lstrip().startswith("intra_site_pair:") and l.lstrip()[len("intra_site_pair:"):].lstrip().startswith("true") for l in lines)
+def hub_group(hub):
+    found = []
+    for e in sorted(os.listdir(gv)) if os.path.isdir(gv) else []:
+        vars_ = os.path.join(gv, e, "vars.yml")
+        i = first(vars_, "site_id").replace("-", "_")
+        if i and e == i + "_hosts" and (first(vars_, "spock_node_name") or i + ("_a" if pair(vars_) else "")) == hub:
+            found.append(e)
+    return found[0] if len(found) == 1 else None
+say = lambda k, v: print(f"{k}={shlex.quote(v)}")
+api_zone = plain(founder_group, "public_mgmt_fqdn") or plain(founder_group, "site_dns_zone")
+if not api_zone:
+    print(f"GB-497: {site}'s mesh DNS step registers its nameserver group through {founder_group.removesuffix('_hosts').replace('_', '-')}'s management API, and group_vars/{founder_group} names that management neither by public_mgmt_fqdn nor by site_dns_zone. Declare one there (public_mgmt_fqdn: the name the founder's management answers at), then run again", file=sys.stderr)
+    sys.exit(3)
+say("MESH_DNS_API", f"https://{api_zone}/api")
+hub = plain(group, "goatnet_hub_site") or plain("all", "goatnet_hub_site")
+hg = hub_group(hub) if hub else None
+if not hg or hg == group:
+    sys.exit(0)
+if hg == founder_group:
+    api, token = f"https://{api_zone}/api", founder_group.removesuffix("_hosts").upper() + "_NB_API_TOKEN"
+else:
+    z = plain(hg, "public_mgmt_fqdn") or plain(hg, "site_dns_zone")
+    if not z:
+        print(f"GB-497: {site}'s nameserver group is written through the goatnet's hub's management ({hub}), and group_vars/{hg} names that management neither by public_mgmt_fqdn nor by site_dns_zone. Declare one there, then run again", file=sys.stderr)
+        sys.exit(3)
+    api, token = f"https://{z}/api", hg.removesuffix("_hosts").upper() + "_NB_API_TOKEN"
+own, allv = value(group, "handset_dns_enabled"), value("all", "handset_dns_enabled")
+if abool(own if own is not None else allv):
+    prefix = plain(group, "netbird_site_prefix") or site.upper()
+    handset = f"-e handset_dns_enabled=true -e handset_dns_group_name={site}-handset-dns -e handset_dns_group_member={prefix}-HANDSET"
+else:
+    handset = "-e handset_dns_enabled=false"
+say("MESH_DNS_HUB", hub)
+say("MESH_DNS_HUB_GROUP", hg)
+say("MESH_DNS_HUB_API", api)
+say("MESH_DNS_HUB_TOKEN", token)
+say("MESH_DNS_HUB_HANDSET", handset)
+PY
+)" || exit 1
+  MESH_DNS_HUB=""; MESH_DNS_HUB_GROUP=""; MESH_DNS_HUB_API=""; MESH_DNS_HUB_TOKEN=""; MESH_DNS_HUB_HANDSET=""
+  eval "$mesh_dns_hub_vars"
 fi
 
 # The NetBird ACL this standup applies and checks (ADR 1185). A founder applies
@@ -429,8 +626,31 @@ ACL_SITE_Q="$(sh_quote "$ACL_SITE")"
 MGMT_URL_W="$(sh_word "https://$MGMT_FQDN")"
 JFS_Q="$(sh_quote "$JOIN_FOUNDER_SITE")"; JFG_Q="$(sh_quote "$JOIN_FOUNDER_GROUP")"; JFG_W="$(sh_word "$JOIN_FOUNDER_GROUP")"
 RELAY_HOSTS_W="$(sh_word "inventory/hosts-$JOIN_FOUNDER_SITE.ini")"
+JFS_W="$(sh_word "$JOIN_FOUNDER_SITE")"; JFS_TF_W="$(sh_word "terraform-$JOIN_FOUNDER_SITE")"
 RELAY_ALIAS_W="$(sh_word "inventory/$JOIN_FOUNDER_SITE-goat-relay-alias.ini")"
 FOUNDER_SITE_W="$(sh_word "founder_site=$JOIN_FOUNDER_SITE")"
+# Phase 11's /etc/hosts step, as standup.rs's dashboard_hosts_step writes it:
+# the four names a dashboard sign-in resolves, at the first host's mesh address.
+SITE_DNS_ZONE="$(grep -E '^[[:space:]]*site_dns_zone:' "$GV_FILE" 2>/dev/null | head -1 | awk '{print $2}' | tr -d "\"'" || true)"
+DASH_ZONE="$SITE_DNS_ZONE"; [ -n "$DASH_ZONE" ] || DASH_ZONE="<site_dns_zone>"
+DASHBOARD_HOSTS_STEP="pin the four dashboard hosts in /etc/hosts as one line at the first host's mesh address (mesh_ip_a in group_vars/$GROUP/vars.yml): '<mesh_ip_a> dashboard.$SITE.$DASH_ZONE mgmt.$SITE.$DASH_ZONE oauth2.$SITE.$DASH_ZONE auth.$SITE.$DASH_ZONE'"
+# Island mode (inter_site_spock_topology: explicit): the peers besides the
+# founder a joiner names in inter_site_spock_peers, each owed the mirror
+# (standup.rs spock_mirror_peers).
+SPOCK_PEERS=()
+if [ "$JOINER" = 1 ]; then
+  while IFS= read -r _peer; do [ -n "$_peer" ] && SPOCK_PEERS+=("$_peer"); done < <(python3 -c '
+import sys, yaml
+try:
+    d = yaml.safe_load(open(sys.argv[1])) or {}
+except (OSError, yaml.YAMLError):
+    sys.exit(0)
+if isinstance(d, dict) and d.get("inter_site_spock_topology") == "explicit":
+    for p in d.get("inter_site_spock_peers") or []:
+        if isinstance(p, str) and p and p not in sys.argv[2:4]:
+            print(p)
+' "$GV_FILE" "$SITE" "$JOIN_FOUNDER_SITE" 2>/dev/null || true)
+fi
 RELAY_MISSING_Q="$(sh_quote "founder relay inventory inventory/hosts-$JOIN_FOUNDER_SITE.ini missing — generate it first: inventory/generate-relays.sh $JOIN_FOUNDER_SITE terraform-$JOIN_FOUNDER_SITE")"
 
 # intra_site_pair: an A/B core pair runs A->B streaming replication (inside
@@ -443,6 +663,12 @@ RELAY_MISSING_Q="$(sh_quote "founder relay inventory inventory/hosts-$JOIN_FOUND
 INTRA_PAIR=0
 grep -qE '^[[:space:]]*intra_site_pair:[[:space:]]*true' "$GV_FILE" 2>/dev/null && INTRA_PAIR=1
 
+# A dashboard fence the site turns on (dashboard_oauth2_proxy_enabled or
+# netbird_dashboard_split_enabled): phase 10 then runs dashboard-fence-deploy.yml
+# after the dashboard. A site without either (a goatlite) gets no step.
+FENCED=0
+grep -qE '^[[:space:]]*(dashboard_oauth2_proxy_enabled|netbird_dashboard_split_enabled):[[:space:]]*true' "$GV_FILE" 2>/dev/null && FENCED=1
+
 # A value store's values are read afresh per phase in a child process
 # (standup-phase-run); a reference store keeps this shell's own eval, as before.
 phase_in_subshell() {
@@ -450,6 +676,45 @@ phase_in_subshell() {
     env-file|sops|git-crypt) return 0 ;;
   esac
   return 1
+}
+
+# pins_absent <component>: the SKIPPED reason when ops/pins/fleet-pins.yaml
+# declares the component absent for this site's group or its goatnet, as
+# goatbuilder reads it (crate::pins::declared_absent, for the components phase 12
+# asks about, none of them opt-in); nothing when the group runs it, its goatnet
+# is a goatlite's (the sidecar marks a component with no fleet value absent while
+# its group_vars pin the image), or the table cannot be read.
+pins_absent() {
+  python3 - "$REPO" "$1" "$GROUP" <<'PY' 2>/dev/null || true
+import sys, yaml
+from pathlib import Path
+repo, comp, group = Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+def load(p):
+    return (yaml.safe_load(p.read_text()) or {}) if p.is_file() else {}
+fleet = load(repo / "ops/pins/fleet-pins.yaml")
+goatnets = dict(fleet.get("goatnets") or {})
+spec = dict((fleet.get("components") or {}).get(comp) or {})
+if not spec:
+    sys.exit(0)
+devs = dict(spec.get("deviations") or {})
+gn = next((n for n, g in goatnets.items() if group in ((g or {}).get("members") or [])), None)
+if gn is None:
+    sys.exit(0)
+dev = next((devs[s] for s in (group, gn) if s in devs), None)
+if isinstance(dev, dict) and dev.get("absent") is True:
+    print(f"SKIPPED — ops/pins/fleet-pins.yaml declares {comp} absent on {group}")
+PY
+}
+# step12_unless_absent <skip reason or empty> <label> <command>: the phase-12 row,
+# or its SKIPPED line when the pins declare the component absent here.
+step12_unless_absent() {
+  if [ -n "$1" ]; then
+    if [ 12 -ge "$FROM" ] && [ 12 -le "$TO" ]; then
+      printf '\n=== Phase 12 [A] %s ===\n    %s\n' "$2" "$1"
+    fi
+  else
+    step 12 A "$2" "$3"
+  fi
 }
 
 step() {   # step <n> <kind> <label> <command...>
@@ -555,7 +820,7 @@ dag_flush() {
       if [ "${Q_W[$i]}" = "$w" ]; then
         local log="$STATE_DIR/standup-$SITE-12-${Q_ID[$i]}.log" rcf="$STATE_DIR/standup-$SITE-12-${Q_ID[$i]}.rc"
         rm -f "$rcf"
-        ( t0=$(date +%s); "$REPO/ops/scripts/standup-phase-run" "${Q_CMD[$i]}"; rc=$?; echo "$rc $(( $(date +%s) - t0 ))" > "$rcf" ) >"$log" 2>&1 &
+        ( t0=$(date +%s); "$REPO/ops/scripts/standup-phase-run" "${Q_CMD[$i]}"; rc=$?; echo "$rc $(( $(date +%s) - t0 ))" > "$rcf" ) </dev/null >"$log" 2>&1 &
         Q_PID[$i]=$!
       fi
       i=$((i+1))
@@ -597,24 +862,54 @@ RECOVER
 # background (leg_start) and are joined (leg_join) at the phase that needs
 # them; --obs-only runs all three in the foreground and exits. Every leg is
 # idempotent, so a re-run is always safe.
-OBS_LEG_BASELINE="cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} mgmt-host-baseline.yml -e target=$OBS_GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} tang-server.yml -e target=$OBS_GROUP && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$OBS_GROUP -e site_id=$SITE"
+OBS_LEG_BASELINE="cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} site-cache-client.yml -e target=$OBS_GROUP && $ANSIBLE_PRE ${INV[*]} tang-server.yml -e target=$OBS_GROUP && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$OBS_GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} mgmt-host-baseline.yml -e target=$OBS_GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$OBS_GROUP -e site_id=$SITE"
 # utility-host-bootstrap pins the docker data-root on the NVMe itself (its
 # first play step, the same docker-engine role obs-host-bootstrap runs) BEFORE Forgejo,
 # so Forgejo's containers are born on the encrypted root and a later data-root
 # move cannot orphan them.
 OBS_LEG_UTILITY="cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} utility-host-bootstrap.yml -e target=$OBS_GROUP"
 OBS_LEG_STACK="cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} obs-host-bootstrap.yml -e target=$OBS_GROUP"
+# The stack publishes on the host's mesh address (roles/obs-host), and phase 8
+# enrols the site's core group only. On an internet site the stack leg
+# therefore enrols the obs hosts first, with a single-use key minted on the
+# site's first host, where the obs group declares mesh_enrollment_url. A host
+# already enrolled mints nothing. An obs group that declares none is left as it
+# is: its stack needs obs_bind_address or obs_bind_all.
+OBS_MESH_IPS="$STATE_DIR/standup-$SITE-obs-mesh-ips.json"
+OBS_LEG_ENROL=""
+if [ "$PROFILE" = internet ]; then
+  OBS_LEG_ENROL="cd '$REPO/ops/ansible' && if grep -qsE '^[[:space:]]*mesh_enrollment_url:' group_vars/$OBS_GROUP/*.yml; then $ANSIBLE_PRE ${INV[*]} mesh-enroll-host.yml -e target=$OBS_GROUP -e mesh_enroll_mint_group=$GROUP -e mesh_ips_out=$(sh_quote "$OBS_MESH_IPS"); else echo 'group_vars/$OBS_GROUP declares no mesh_enrollment_url — the obs hosts are not enrolled on the mesh'; fi && "
+fi
+# Phase 12 puts the site's own hosts' peers in its INFRA group; the obs hosts
+# enrolled above go with them, or the declared ACL leaves them reaching nothing.
+# The relay-health box enrolled in phase 8 joins the INFRA group with them.
+RH_INFRA=""
+if [ "$PROFILE" = internet ] && [ "$JOINER" = 0 ]; then
+  RH_INFRA=" && if [ -f inventory/$SITE-relay-health.ini ]; then $ANSIBLE_PRE -i localhost, ${INV[*]} -i inventory/$SITE-relay-health.ini netbird-infra-peers.yml -e target_site=$SITE -e site_group=$RH_GROUP -e netbird_mgmt_url=$MGMT_URL_W; fi"
+fi
+OBS_INFRA=""
+if [ "$OBS" = 1 ] && [ "$PROFILE" = internet ]; then
+  OBS_INFRA=" && if grep -qsE '^[[:space:]]*mesh_enrollment_url:' group_vars/$OBS_GROUP/*.yml; then $ANSIBLE_PRE -i localhost, ${INV[*]} netbird-infra-peers.yml -e target_site=$SITE -e site_group=$OBS_GROUP -e netbird_mgmt_url=$MGMT_URL_W; fi"
+fi
 
 leg_start() {  # leg_start <leg> <label> <command...>  — background, logged
   local leg="$1" label="$2"; shift 2
   local log="$STATE_DIR/standup-$SITE-obs-$leg.log"
   printf '\n=== Observability leg "%s" [A ∥] %s ===\n    %s\n    (log: %s)\n' "$leg" "$label" "$*" "$log"
-  [ "$PLAN" = 1 ] && return 0
-  ( "$REPO/ops/scripts/standup-phase-run" "$*" ) >"$log" 2>&1 &
-  eval "LEG_PID_$leg=$!"
+  if [ "$PLAN" != 1 ]; then
+    ( "$REPO/ops/scripts/standup-phase-run" "$*" ) </dev/null >"$log" 2>&1 &
+    eval "LEG_PID_$leg=$!"
+  fi
+  # Sequential: the leg is joined where it starts, before the next step.
+  [ "$PARALLEL" = 1 ] || leg_join "$leg" "$(leg_join_phase "$leg")"
+}
+leg_join_phase() {  # leg_join_phase <leg>: the phase that needs it
+  case "$1" in host) echo 12 ;; stack) echo 13 ;; esac
 }
 leg_join() {   # leg_join <leg> <join-phase>  — wait, print the tail, fail like a phase
-  local leg="$1" at="$2" pid rc
+  local leg="$1" at="$2" pid rc joined
+  eval "joined=\${LEG_JOINED_$leg:-}"; [ -z "$joined" ] || return 0
+  eval "LEG_JOINED_$leg=1"
   [ "$PLAN" = 1 ] && { printf '\n=== join observability leg "%s" before phase %s ===\n' "$leg" "$at"; return 0; }
   eval "pid=\${LEG_PID_$leg:-}"; [ -n "$pid" ] || return 0
   printf '\n=== join observability leg "%s" before phase %s (waiting) ===\n' "$leg" "$at"
@@ -642,14 +937,18 @@ pull_start() {  # pull_start <label> <command...>  — background, logged
   local label="$1"; shift
   [ "$FROM" -le 5 ] && [ "$TO" -ge 5 ] || return 0
   printf '\n=== Image pull [A ∥] %s ===\n    %s\n    (log: %s)\n' "$label" "$*" "$PULL_LOG"
-  [ "$PLAN" = 1 ] && { PULL_PID=planned; return 0; }
-  ( "$REPO/ops/scripts/standup-phase-run" "$*" ) >"$PULL_LOG" 2>&1 &
-  PULL_PID=$!
+  if [ "$PLAN" = 1 ]; then PULL_PID=planned
+  else
+    ( "$REPO/ops/scripts/standup-phase-run" "$*" ) </dev/null >"$PULL_LOG" 2>&1 &
+    PULL_PID=$!
+  fi
+  # Sequential: the pull is joined where it starts, before the next step.
+  [ "$PARALLEL" = 1 ] || pull_join 5
 }
 pull_join() {   # pull_join <join-phase>  — wait, print the tail, fail like a phase
   local at="$1" rc
   [ -n "$PULL_PID" ] || return 0
-  [ "$PLAN" = 1 ] && { printf '\n=== join the image pull before phase %s ===\n' "$at"; return 0; }
+  [ "$PLAN" = 1 ] && { printf '\n=== join the image pull before phase %s ===\n' "$at"; PULL_PID=""; return 0; }
   printf '\n=== join the image pull before phase %s (waiting) ===\n' "$at"
   wait "$PULL_PID"; rc=$?; PULL_PID=""
   tail -n 25 "$PULL_LOG" | sed 's/^/    | /'
@@ -666,20 +965,117 @@ RECOVER
     exit "$rc"
   fi
 }
+
+# The relay's unattended-renewal proof (ops/ansible/relay-renewal-proof.yml:
+# certbot renew --dry-run, a full ACME round trip) on an internet site. When the
+# run reaches acceptance, phase 7's relay tier leaves it
+# (relay_renewal_proof_later=true), it starts right after that step, and it is
+# joined before phase 13, so its result still stops the run before acceptance.
+# A resume from 8 to 12 proves it again from its first step. The proof runs in
+# its own process group, and leaving the run before the join (a failed phase, the
+# person's step, Ctrl-C, a closed terminal) kills that group.
+RENEWAL_LOG="$STATE_DIR/standup-$SITE-relay-renewal.log"; RENEWAL_PID=""
+RENEWAL_ON=0; RENEWAL_LATER=""
+if [ "$FROM" -le 12 ] && [ "$TO" -ge 13 ]; then RENEWAL_ON=1; fi
+if [ "$FROM" -le 7 ] && [ "$TO" -ge 13 ]; then RENEWAL_LATER=" -e relay_renewal_proof_later=true"; fi
+renewal_kill() {
+  case "$RENEWAL_PID" in ''|planned) ;; *) kill -s TERM -- "-$RENEWAL_PID" 2>/dev/null || true ;; esac
+  RENEWAL_PID=""
+}
+renewal_start() {  # renewal_start <label> <command...>  — background, logged
+  local label="$1"; shift
+  [ "$RENEWAL_ON" = 1 ] || return 0
+  printf '\n=== Relay renewal proof [A ∥] %s ===\n    %s\n    (log: %s)\n' "$label" "$*" "$RENEWAL_LOG"
+  if [ "$PLAN" = 1 ]; then RENEWAL_PID=planned
+  else
+    set -m
+    ( "$REPO/ops/scripts/standup-phase-run" "$*" ) </dev/null >"$RENEWAL_LOG" 2>&1 &
+    RENEWAL_PID=$!
+    set +m
+    trap renewal_kill EXIT
+    trap 'exit 130' INT
+    trap 'exit 143' TERM HUP
+  fi
+  # Sequential: the proof is joined where it starts, before the next step.
+  [ "$PARALLEL" = 1 ] || renewal_join 13
+}
+renewal_join() {   # renewal_join <join-phase>  — wait, print the tail, fail like a phase
+  local at="$1" rc
+  [ -n "$RENEWAL_PID" ] || return 0
+  [ "$PLAN" = 1 ] && { printf '\n=== join the relay renewal proof before phase %s ===\n' "$at"; RENEWAL_PID=""; return 0; }
+  printf '\n=== join the relay renewal proof before phase %s (waiting) ===\n' "$at"
+  wait "$RENEWAL_PID"; rc=$?; RENEWAL_PID=""
+  tail -n 25 "$RENEWAL_LOG" | sed 's/^/    | /'
+  if [ "$rc" -ne 0 ]; then
+    cat >&2 <<RECOVER
+
+  !! Relay renewal proof FAILED — exit $rc (full log: $RENEWAL_LOG).
+     The relay's certificate cannot be renewed unattended; phases up to $at have
+     run, and the run stops before acceptance. Fix the cause the log names (the
+     DNS-01 token's scope or the challenge record are the usual ones), then
+     resume: ops/scripts/goat-standup.sh $SITE --from 7 $( [ "$PROFILE" != lan ] && echo "--profile $PROFILE" )
+RECOVER
+    exit "$rc"
+  fi
+}
 run_obs_leg_fg() {  # --obs-only: the three legs, in order, foreground, phase-style
+step 1 GATE "the goatnet's mutation lock is free or yours (ADR 1294)" \
+  "python3 '$REPO/ops/scripts/goatnet-lock.py' --repo '$REPO' check-groups $GROUP"
   step 2 A "[obs] observability host: baseline + LUKS" "$OBS_LEG_BASELINE"
   step 2 A "[obs] observability host: utility (Forgejo)" "$OBS_LEG_UTILITY"
-  step 9 A "[obs] observability host: stack (Prometheus/Alertmanager/Grafana)" "$OBS_LEG_STACK"
+  step 9 A "[obs] observability host: stack (Prometheus/Alertmanager/Grafana)" "$OBS_LEG_ENROL$OBS_LEG_STACK"
 }
 
 echo "goat-standup: site=$SITE  group=$GROUP  profile=$PROFILE  obs=$( [ "$OBS" = 1 ] && echo "$OBS_GROUP (parallel leg)" || echo "none — $OBS_WHY" )  $( [ "$PLAN" = 1 ] && echo '(PLAN — nothing executes)')"
 if [ "$OBS_ONLY" = 1 ]; then FROM=1; TO=14; run_obs_leg_fg; echo; echo "obs leg complete for $SITE."; exit 0; fi
+# The run's graph, before its first step: the same drawing
+# `goatbuilder standup` prints (docs/design/goatbuilder-run-graph.md), drawn by
+# standup-dag.py from this script's own --plan pass. Detailed with --plan, the
+# main stages otherwise, as the binary.
+if [ -z "${GOAT_STANDUP_NO_DRAWING:-}" ]; then
+  view="$GRAPH"; [ -n "$view" ] || { if [ "$PLAN" = 1 ]; then view=detailed; else view=main; fi; }
+  drawn_mode="sequential"; if [ "$PARALLEL" = 1 ]; then drawn_mode="max-speed"; fi
+  echo
+  GOAT_STANDUP_NO_DRAWING=1 "$0" "$SITE" ${ARGS_IN[@]+"${ARGS_IN[@]}"} --plan 2>&1 \
+    | PYTHONCOERCECLOCALE=0 python3 "$REPO/ops/goatbuilder/standup-dag.py" --draw --site "$SITE" --mode "$drawn_mode" --graph "$view" --from "$FROM" --to "$TO" || true
+fi
+
+# The goatnet's mutation lock (ADR 1294). A run that starts past phase 1 skips
+# phase 1's gate, so the lock is checked here, before any step; phase 12's
+# ACL play runs on this machine, not through ansible-preflight, so the check goes
+# in front of it too. A goatlite (one box, one operator) has none.
+LOCK_CHECK="python3 '$REPO/ops/scripts/goatnet-lock.py' --repo '$REPO' check-groups $GROUP"
+LOCK_FIRST=""; [ "$LITE" = 0 ] && LOCK_FIRST="$LOCK_CHECK && "
+if [ "$PLAN" != 1 ] && [ "$LITE" = 0 ] && [ "$FROM" -gt 1 ]; then
+  if ! out="$(eval "$LOCK_CHECK" 2>&1)"; then
+    printf '%s\n' "$out" >&2
+    echo "goat-standup: REFUSE — the goatnet lock, above, is checked before any step of a run that starts past phase 1. Nothing was run." >&2
+    exit 1
+  fi
+fi
 
 # A run resumed after the operator step closes that step's open row first,
 # with the wall time the person took (ops/scripts/standup-timings-close.py).
 if [ "$PLAN" != 1 ]; then
   OPERATOR_SECS="$(python3 "$REPO/ops/scripts/standup-timings-close.py" "$STATE_DIR/standup-$SITE-timings.tsv" "$FROM" 2>/dev/null || true)"
   if [ -n "$OPERATOR_SECS" ]; then printf '    phase 11 (the operator step) took %ss\n' "$OPERATOR_SECS"; fi
+fi
+
+# The controller is a measured input (docs/design/goatbuilder-speed.md): its cores,
+# load and free memory go into the timings file as the run's first row, with a
+# warning when its load would slow the run. Each step keeps a start-up trace in
+# $STATE_DIR/standup-$SITE-startup/ (layer names and times only; standup-phase-run).
+if [ "$PLAN" != 1 ]; then
+  CONTROLLER="$("$REPO/ops/scripts/controller-facts.sh" 2>/dev/null || true)"
+  CONTROLLER_FACTS="$(printf '%s\n' "$CONTROLLER" | sed -n 1p)"
+  CONTROLLER_WARN="$(printf '%s\n' "$CONTROLLER" | sed -n 's/^warn: //p')"
+  if [ -n "$CONTROLLER_FACTS" ]; then
+    mkdir -p "$STATE_DIR" 2>/dev/null || true
+    printf '%s\t%s\t%s\t%s\t%s\t%s\n' "$(date -u +%Y%m%dT%H%M%SZ)" "$FROM" "controller: $CONTROLLER_FACTS" 0 0 controller >> "$STATE_DIR/standup-$SITE-timings.tsv" 2>/dev/null || true
+    echo "goat-standup: controller: $CONTROLLER_FACTS"
+  fi
+  [ -z "$CONTROLLER_WARN" ] || echo "goat-standup: WARN — the controller would slow this run: $CONTROLLER_WARN" >&2
+  GOAT_STARTUP_TRACE_DIR="$STATE_DIR/standup-$SITE-startup"; export GOAT_STARTUP_TRACE_DIR
 fi
 
 # A site whose config surface does not exist yet is the NORMAL state for a new
@@ -718,6 +1114,14 @@ step 1 GATE "goatlite: create the local secrets store (strong random values; a v
   "python3 '$REPO/ops/secrets/posture.py' init --if-env-file --env $SITE"
 fi
 
+# The goatnet's mutation lock (ADR 1294): another holder's unexpired lock on a
+# goatnet this site's group belongs to stops the run here, before anything
+# changes. A goatlite is one box and one operator: no lock gate.
+if [ "$LITE" = 0 ]; then
+step 1 GATE "the goatnet's mutation lock is free or yours (ADR 1294)" \
+  "python3 '$REPO/ops/scripts/goatnet-lock.py' --repo '$REPO' check-groups $GROUP"
+fi
+
 # Pre-flight gate (fail-closed): config surface + values ready before any host.
 step 1 GATE "config preflight (fail-closed)" \
   "python3 '$REPO/ops/scripts/standup-config-preflight.py' $GROUP $( [ "$OBS" = 1 ] && echo "--obs $OBS_GROUP" )"
@@ -742,6 +1146,12 @@ step 1 GATE "every input the phases before the manual step will reach is set (on
 # ADR 1117 / docs/design/env-doors.md. The finish gate re-asserts it (--check).
 step 1 GATE "the NetBird ACL for ${ACL_SITE:-?} is declared, with no Default All->All (ADR 1185)" \
   "python3 '$REPO/ops/scripts/netbird-policy-posture.py' $ACL_SITE_Q --declared"
+# Every binary a later phase would compile on this machine, built here with
+# its time printed: a stand-up does not compile inside a phase.
+# A goatlite's first run has a step budget of its own and gains no step here.
+[ "$LITE" = 1 ] || \
+step 1 GATE "controller builds: every binary a later phase would compile is built here, each timed (a current one costs nothing)" \
+  "'$REPO/ops/scripts/controller-builds.sh'"
 step 1 GATE "establish the env-door (off-profile transport)" \
   "python3 '$REPO/ops/scripts/generate-door-inventory.py' $SITE"
 
@@ -782,28 +1192,48 @@ step 1 GATE "host preflight (measure the targets; changes nothing)" \
 # this chain installed those servers — they were set up by hand, and the hand
 # config carried the boot ordering cycle that can lock a goatnet for days.
 # Hosts declaring no Tang listener are skipped by the playbook itself.
+# All of it runs BEFORE mgmt-host-baseline.yml, which installs Docker: each host
+# is encrypted first, so Docker's data-root is created on the mounted encrypted
+# LV (luks-unlock refuses to mount over a directory that already holds files).
+# site-cache-client.yml goes first so apt reaches the site cache before the
+# Tang and LUKS roles install their packages. mgmt-host-luks.yml runs again
+# after the baseline, which reboots a host whose upgrade asks for it: that
+# locks a volume that does not unlock at boot (passphrase or FIDO2), and only
+# the LUKS play reopens and mounts it.
+# A goatlite has no obs host, so no site cache: it skips the cache step.
+if [ "$LITE" = 1 ]; then SITE_CACHE_STEP=""; else SITE_CACHE_STEP="$ANSIBLE_PRE ${INV[*]} site-cache-client.yml -e target=$GROUP && "; fi
 step 2 A "host baseline + LUKS (this site's nodes only)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} mgmt-host-baseline.yml -e target=$GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} tang-server.yml -e target=$GROUP && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$GROUP -e site_id=$SITE"
+  "cd '$REPO/ops/ansible' && ${SITE_CACHE_STEP}$ANSIBLE_PRE ${INV[*]} tang-server.yml -e target=$GROUP && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} mgmt-host-baseline.yml -e target=$GROUP -e site_id=$SITE && $ANSIBLE_PRE ${INV[*]} mgmt-host-luks.yml -e target=$GROUP -e site_id=$SITE"
 
 # The obs leg's host-level half starts NOW, in parallel with everything below:
 # baseline + LUKS on the obs host, then Forgejo. Neither needs the core host.
-if [ "$OBS" = 1 ]; then
+# A run that stops before phase 2 (--to 1: the gates alone) starts no leg.
+if [ "$OBS" = 1 ] && [ "$TO" -ge 2 ]; then
   leg_start host "observability host: baseline + LUKS, then utility (Forgejo)" "$OBS_LEG_BASELINE && $OBS_LEG_UTILITY"
 fi
 
 # Every pinned image, pulled on the box in parallel with phases 3 and 4; joined
 # before phase 5. The binary's lines are the same (parity gate).
 pull_start "every pinned image for $GROUP, pulled on its hosts in parallel (joined before phase 5)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} standup-image-pull.yml -e target=$GROUP"
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} standup-image-pull.yml -e target=$GROUP$BUNDLE_ARG"
 
 # Phase 3. Per-instance secrets (operator machine; idempotent; store values + local references).
-step 3 T "generate per-instance secrets" \
-  "'$REPO/ops/scripts/newsite-secrets.sh' $SITE"
+#    A joiner takes the values every site shares from its founder with join-node's
+#    step and mints only its own (docs/design/join-node-site-secrets.md); the
+#    label is joinnode.rs joiner_site_secrets_step's, word for word (parity gate).
+if [ "$JOINER" = 1 ]; then
+  step 3 T "the site's secrets: the values every site shares (newsite-secrets.sh --cluster-json: NetBird's datastore key, the replicator, the relay secret, the relays' metrics bearer, Ory's network id, the Kratos cipher, the Hydra system secret) are taken from ${JOIN_FOUNDER_SITE}'s, as references or under a value store; newsite-secrets.sh mints the site's own; each shared value is compared with the founder's, by digest. Nothing is overwritten: a joiner value that differs is refused (GB-353)" \
+    "python3 '$REPO/ops/scripts/join-site-secrets.py' $SITE --founder $JOIN_FOUNDER_SITE"
+else
+  step 3 T "generate per-instance secrets" \
+    "'$REPO/ops/scripts/newsite-secrets.sh' $SITE"
+fi
 
 # Phase 4. Mint every leaf cert from the manifest (operator machine; idempotent).
 #    goatlite mints the goatnet's own CA first when none exists (ADR 1213 D4,
 #    goatlite.md §5 row 5): the dev blob is no longer out-of-band from anyone.
-MINT_CA_FLAG=""; [ "$LITE" = 1 ] && MINT_CA_FLAG=" --mint-ca-if-missing"
+#    A joiner's leaves are signed by its founder's CA: it never asks for one (GB-588).
+MINT_CA_FLAG=""; [ "$LITE" = 1 ] && [ "$JOINER" = 0 ] && MINT_CA_FLAG=" --mint-ca-if-missing"
 step 4 T "mint leaf certs" \
   "'$REPO/ops/scripts/mint-site-certs.sh' $SITE$MINT_CA_FLAG"
 
@@ -832,15 +1262,40 @@ step 4 T "name-fallback snapshot (generate + sign)" \
 #    (--skip-tags stack). Each play runs once; no phase stops on purpose.
 OWNER_EMAIL_STANDUP="\$OWNER_EMAIL"
 OWNER_EMAIL_ARG="\"\$OWNER_EMAIL\""
-if [[ "${LITE}" == 1 && -n "${lite_admin:-}" ]]; then
+# The declared administrator: a goatlite's lite.admin, or, on a grown goatnet with no
+# OWNER_EMAIL exported (an exported one wins), deploy.owner in
+# ops/goatbuilder/goatbuilder.yaml, which goatbuilder grow writes from lite.admin.
+# goatbuilder standup plans the same owner (crates/goatbuilder/src/standup.rs).
+declared_owner=""
+if [[ "${LITE}" == 1 ]]; then
+  declared_owner="${lite_admin:-}"
+elif [[ -z "${OWNER_EMAIL:-}" && -f "$REPO/ops/goatbuilder/goatbuilder.yaml" ]]; then
+  declared_owner="$(python3 - "$REPO/ops/goatbuilder/goatbuilder.yaml" <<'PY'
+import sys
+try:
+    import yaml
+except ImportError:
+    print("goat-standup: reading deploy.owner in ops/goatbuilder/goatbuilder.yaml needs PyYAML (pip install pyyaml)", file=sys.stderr)
+    sys.exit(3)
+d = yaml.safe_load(open(sys.argv[1])) or {}
+dep = d.get("deploy") if isinstance(d, dict) else None
+print(str((dep or {}).get("owner") or "").strip() if isinstance(dep, dict) else "")
+PY
+)" || { echo "goat-standup: refusing to plan: ops/goatbuilder/goatbuilder.yaml is not readable for deploy.owner" >&2; exit 2; }
+fi
+if [[ -n "$declared_owner" ]]; then
   # The declared address reaches the bootstrap phases as data: exported, and read
   # on the command line inside double quotes with printenv, so the phase's shell
   # expands it once and never parses the address, and standup-phase-run refuses
   # it by name when it is empty (goatbuilder's owner_word does the same).
-  OWNER_EMAIL_STANDUP="$lite_admin"
-  export GOAT_BOOTSTRAP_OWNER_EMAIL="$lite_admin"
+  OWNER_EMAIL_STANDUP="$declared_owner"
+  export GOAT_BOOTSTRAP_OWNER_EMAIL="$declared_owner"
   OWNER_EMAIL_ARG="\"\$(printenv GOAT_BOOTSTRAP_OWNER_EMAIL)\""
 fi
+# Phase 11's step names the owner only in its manual steps: a declared address
+# as data, else the placeholder itself, quoted, so it needs no OWNER_EMAIL.
+OWNER_EMAIL_PH11="'\$OWNER_EMAIL'"
+if [[ -n "$declared_owner" ]]; then OWNER_EMAIL_PH11="$OWNER_EMAIL_ARG"; fi
 BOOTSTRAP_SECRETS_EV="-e bootstrap_owner_email=$OWNER_EMAIL_ARG -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"${SITE_UPPER}_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"${SITE_UPPER}_BKP_KEY\") }}'"
 # A joiner's bootstrap carries site_id as a PLAY variable: its own
 # $SITE-bootstrap.yml when it keeps one (that play sets site_id), else the
@@ -894,8 +1349,23 @@ step 5 A "mgmt-stack (site-bootstrap up to the account seed; the seed needs Ory 
 if [ "$PROFILE" = internet ]; then
 RATHOLE_PLAY=site-rathole-client.yml
 [ -f "$REPO/ops/ansible/${SITE}-rathole-client.yml" ] && RATHOLE_PLAY="${SITE}-rathole-client.yml"
+# The relay inventory first: generate-relays.sh reads the terraform `relays`
+# output and writes inventory/hosts-<site>.ini, which this phase's relay
+# connection and phase 7's relay tier both pass to ansible. It was a phase-7
+# step, after the first play that needs its file.
+# A joiner owns no relays: it shares its founder's fleet (ADR 1085), so it
+# connects to them from the founder's relay inventory.
+if [ "$JOINER" = 1 ]; then
+step 5 T "[joiner] generate the founder's (${JOIN_FOUNDER_SITE:-?}) relay inventory from terraform" \
+  "{ [ -n $JFS_Q ] || { echo 'joiner: join_founder_site not set in group_vars/$GROUP/vars.yml'; exit 1; }; } && '$REPO/ops/ansible/inventory/generate-relays.sh' $JFS_W $JFS_TF_W"
+step 5 A "[joiner] relay-connect to the founder's (${JOIN_FOUNDER_SITE:-?}) relays (rathole-client, $RATHOLE_PLAY)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i $RELAY_HOSTS_W ${INV[*]} $RATHOLE_PLAY -e rathole_client_target=$GROUP"
+else
+step 5 T "[internet] generate relay inventory from terraform" \
+  "'$REPO/ops/ansible/inventory/generate-relays.sh' $SITE terraform-$SITE"
 step 5 A "[internet] relay-connect (rathole-client, $RATHOLE_PLAY)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-${SITE}.ini ${INV[*]} $RATHOLE_PLAY -e rathole_client_target=$GROUP"
+fi
 fi
 
 # Phase 6. Ory (must precede account-seed). ory-deploy.yml is `hosts: all` and reads
@@ -916,6 +1386,12 @@ step 6 A "ory (kratos/hydra/ui)" \
 if [ "$JOINER" = 1 ]; then
 SEED_PLAY=site-seed-from-peer.yml
 [ -f "$REPO/ops/ansible/${SITE}-seed-from-peer.yml" ] && SEED_PLAY="${SITE}-seed-from-peer.yml"
+# A site's own copy must have been derived from the generic play as it is now
+# (or import it); goatbuilder's standup plans the same check (GB-362).
+if [ "$SEED_PLAY" != site-seed-from-peer.yml ]; then
+step 6 GATE "ops/ansible/$SEED_PLAY was derived from the current site-seed-from-peer.yml (GB-362)" \
+  "python3 '$REPO/ops/scripts/check-site-play-current.py' --repo '$REPO' $SITE seed-from-peer.yml"
+fi
 step 6 A "[joiner] seed-from-peer (pass 2 — data-only copy from founder ${JOIN_FOUNDER_SITE:-?}; guarded)" \
   "cd '$REPO/ops/ansible' && { [ -n $JFS_Q ] || { echo 'joiner: group_vars/$GROUP/vars.yml must set join_founder_site (the founder site-id to seed from)'; exit 1; }; } && $ANSIBLE_PRE ${INV[*]} $SEED_PLAY -e site_id=$SITE"
 fi
@@ -924,15 +1400,15 @@ fi
 #     for the netbird schema (bounded: netbird_schema_wait_seconds, default 300 s,
 #     and the rescue names the cause), seeds the account and prints the single-use
 #     bootstrap setup key — SAVE IT (phase 11 needs it; phase 8 mints its own); then the plays after
-#     it. A founder runs only that part (--skip-tags stack). A joiner runs the whole
-#     file again: its pass 3 turns Spock on, which the stack plays configure.
+#     it (--skip-tags stack). A joiner's pass 3 does the same with Spock on: only
+#     the after-ory plays read it, so the stack plays would only repeat pass 1.
 #     Ory (Phase 7D) is staged across both sides so each step passes: pass 3
 #     builds the joiner's Ory node and repset only (ory_spock_wire_subscriptions=
 #     false), the founder mirror below subscribes without reconciling history,
 #     then the joiner's spock-mesh-wire subscribes and reconciles both ways.
 if [ "$JOINER" = 1 ]; then
 step 6 A "[joiner] re-run site-bootstrap with Spock on (pass 3; Ory node + repset only; prints + saves the setup key)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} $SB $BOOTSTRAP_EV -e ory_spock_wire_subscriptions=false"
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} $SB $BOOTSTRAP_EV -e ory_spock_wire_subscriptions=false --skip-tags stack"
 else
 step 6 A "the rest of site-bootstrap: wait for the netbird schema, seed the account, print + save the setup key" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} site-bootstrap.yml $BOOTSTRAP_EV --skip-tags stack"
@@ -959,15 +1435,40 @@ fi
 if [ "$JOINER" = 1 ]; then
 step 6 A "[joiner] founder-side mirror (spock-mesh-wire on ${JOIN_FOUNDER_GROUP:-?}, peer=$SITE only — both-direction subscriptions)" \
   "cd '$REPO/ops/ansible' && { [ -n $JFG_Q ] || { echo 'joiner: join_founder_site not set in group_vars/$GROUP/vars.yml'; exit 1; }; } && $ANSIBLE_PRE ${INV[*]} spock-mesh-wire.yml --limit $JFG_W -e '{\"inter_site_spock_peers\":[\"$SITE\"],\"ory_spock_reconcile_history\":false}'"
+# Island mode: every other peer the joiner names gets the same mirror, since
+# the joiner's wiring next asserts each one's reverse subscription.
+for _peer in ${SPOCK_PEERS[@]+"${SPOCK_PEERS[@]}"}; do
+  _pg="${_peer//-/_}_hosts"
+  step 6 A "[joiner] peer-side mirror (spock-mesh-wire on $_pg, peer=$SITE only — both-direction subscriptions; inter_site_spock_peers in group_vars/$GROUP/vars.yml names it)" \
+    "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} spock-mesh-wire.yml --limit $(sh_word "$_pg") -e '{\"inter_site_spock_peers\":[\"$SITE\"],\"ory_spock_reconcile_history\":false,\"spock_peer_owed_if_down\":true}'"
+done
 step 6 A "[joiner] the joiner's Spock wiring again, now that the founder's half exists (Ory subscription + history reconcile)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} spock-mesh-wire.yml --limit $GROUP"
 fi
 
-# Phase 7. [internet] Public TLS via ACME (traefik-acme.yml). DNS-01 through Cloudflare;
-#    needs the site's CF API token from the env.
+# Phase 7. [internet] Public TLS via ACME (traefik-acme.yml). DNS-01 through Cloudflare
+#    by default; needs the site's CF API token from the env. A site whose
+#    group_vars set `traefik_acme_dns_provider: azure` uses Azure DNS instead:
+#    the play reads the service principal from the group's own env lookups, so
+#    the command passes no credential. The `test -n "$(printenv ...)"` is there
+#    so standup-phase-run refuses an empty client secret by name before the
+#    play starts; `test` is a builtin, so the value never reaches an argv.
+ACME_DNS_PROVIDER="$(grep -E '^[[:space:]]*traefik_acme_dns_provider:' "$GV_FILE" 2>/dev/null | head -1 | awk '{print $2}' | tr -d "\"'" || true)"
 if [ "$PROFILE" = internet ]; then
-step 7 A "[internet] public TLS certificate (traefik-acme)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} traefik-acme.yml -e target=$GROUP -e 'cf_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'"
+# A joiner's certificate is under its founder's zone: the credential is the one
+# its own group_vars declare (cloudflare_api_token, or the Azure service
+# principal), which traefik-acme.yml reads when no -e names another.
+if [ "$ACME_DNS_PROVIDER" = azure ]; then
+  ACME_NEED="test -n \"\$(printenv AZURE_DNS_CLIENT_SECRET_${SITE_UPPER})\" && "
+  [ "$JOINER" = 1 ] && ACME_NEED=""
+  step 7 A "[internet] public TLS certificate (traefik-acme)" \
+    "cd '$REPO/ops/ansible' && $ACME_NEED$ANSIBLE_PRE ${INV[*]} traefik-acme.yml -e target=$GROUP"
+else
+  CF_TOKEN_E=" -e 'cf_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'"
+  [ "$JOINER" = 1 ] && CF_TOKEN_E=""
+  step 7 A "[internet] public TLS certificate (traefik-acme)" \
+    "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} traefik-acme.yml -e target=$GROUP$CF_TOKEN_E"
+fi
 fi
 
 # Phase 7. [internet] RELAY TIER — inventory, then deploy. The phase this script did
@@ -982,16 +1483,19 @@ fi
 #     that cannot form direct P2P falls back to; without it a goatnet works
 #     until two peers happen to sit behind unfriendly NAT, and then does not.
 #
-#     Two steps on purpose. generate-relays.sh reads the terraform `relays`
-#     output and writes inventory/hosts-<site>.ini; relay-server.yml then
-#     installs coturn, rathole and the certbot renewal path onto those hosts.
-#     Running the second without the first silently matches zero hosts.
+#     goat-relay-colocated.yml deploys goat-relay (with the certbot deploy hook
+#     that restarts it on every renewal), coturn STUN and rathole onto the hosts
+#     of inventory/hosts-<site>.ini, which phase 5 generated (generate-relays.sh),
+#     through inventory/<site>-goat-relay-alias.ini, which names them
+#     goat_relay_hosts. The overlay may keep its own alias; a site with none gets
+#     the one-line file here. Without the relay inventory the play matches zero
+#     hosts. On a goatnet whose relays run the NetBird relay container, the
+#     goat-relay role replaces it on the same certificate.
 #
 #     LAN goatnets have no relay tier and skip this whole block: enrollment is
-#     on the LAN and there is nothing to relay through.
-if [ "$PROFILE" = internet ]; then
-step 7 T "[internet] generate relay inventory from terraform" \
-  "'$REPO/ops/ansible/inventory/generate-relays.sh' $SITE terraform-$SITE"
+#     on the LAN and there is nothing to relay through. A joiner has none of its
+#     own either: it shares its founder's (below).
+if [ "$PROFILE" = internet ] && [ "$JOINER" = 0 ]; then
 
 # The token is asserted by the play itself (>= 30 chars, F-500), and
 # standup-phase-run refuses the phase when a variable the play reads is empty:
@@ -1001,8 +1505,14 @@ step 7 T "[internet] generate relay inventory from terraform" \
 # Standup passes secrets through the environment, not the command line: each
 # `-e` carries the play's own lookup("env", ...) inside single quotes, so the
 # shell expands nothing and no value is written to a file or an argument list.
-step 7 A "[internet] relay tier (coturn + rathole + TLS renewal)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-$SITE.ini relay-server.yml -e 'nb_relay_auth_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'relay_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'"
+RELAY_ALIAS_OWN="$(sh_word "inventory/$SITE-goat-relay-alias.ini")"
+RELAY_HOSTS_INV="$(sh_word "inventory/hosts-$SITE.ini")"
+step 7 T "[internet] the relay hosts as goat_relay_hosts (inventory/$SITE-goat-relay-alias.ini, kept when it exists)" \
+  "'$REPO/ops/scripts/standup-relay-alias.sh' $SITE"
+step 7 A "[internet] relay tier (goat-relay + coturn + rathole + TLS renewal)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i $RELAY_HOSTS_INV -i $RELAY_ALIAS_OWN goat-relay-colocated.yml --skip-tags archive_load -e target=goat_relay_hosts -e deploy_coturn=true -e goat_relay_le_http01=true -e 'relay_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}' -e 'cloudflare_api_token={{ lookup(\"env\", \"CLOUDFLARE_API_TOKEN_${SITE_UPPER}\") }}'$RENEWAL_LATER"
+renewal_start "the relay's unattended TLS renewal proven (certbot --dry-run), beside the phases up to 12 (joined before phase 13)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i inventory/hosts-$SITE.ini relay-renewal-proof.yml -e goat_relay_le_http01=true -e 'nb_relay_auth_secret={{ lookup(\"env\", \"${SITE_UPPER}_RELAY_SECRET\") }}'"
 fi
 
 # Phase 7. [joiner+internet] Wire this site into the FOUNDER's relay ingress dispatch
@@ -1030,6 +1540,10 @@ fi
 #     goes UP, not just wired — is the existing client play:
 #       <founder>-rathole-client.yml -e rathole_client_target=<site>_hosts
 if [ "$JOINER" = 1 ] && [ "$PROFILE" = internet ]; then
+# The founder's relay inventory first: the wiring below passes it to ansible,
+# and it is a generated, uncommitted file a fresh checkout does not hold.
+step 7 T "[joiner] generate the founder's (${JOIN_FOUNDER_SITE:-?}) relay inventory from terraform" \
+  "{ [ -n $JFS_Q ] || { echo 'joiner: join_founder_site not set in group_vars/$GROUP/vars.yml'; exit 1; }; } && '$REPO/ops/ansible/inventory/generate-relays.sh' $JFS_W $JFS_TF_W"
 step 7 A "[joiner] wire $SITE into the founder (${JOIN_FOUNDER_SITE:-?}) relay ingress + re-render" \
   "cd '$REPO/ops/ansible' && { [ -n $JFS_Q ] || { echo 'joiner: join_founder_site not set in group_vars/$GROUP/vars.yml'; exit 1; }; } && { ls $RELAY_HOSTS_W >/dev/null 2>&1 || { echo $RELAY_MISSING_Q; exit 1; }; } && $ANSIBLE_PRE -i $RELAY_HOSTS_W -i $RELAY_ALIAS_W ${INV[*]} relay-ingress-add-site.yml -e target=goat_relay_hosts -e $FOUNDER_SITE_W -e join_site=$SITE"
 fi
@@ -1045,10 +1559,22 @@ fi
 #     cert is already final from phase 4 (bound to the LAN IP).
 if [ "$PROFILE" = internet ]; then
 MESH_IPS="$STATE_DIR/standup-$SITE-mesh-ips.json"
+RH_MESH_IPS="$STATE_DIR/standup-$SITE-relay-health-mesh-ips.json"
 step 8 A "[internet] mesh-enroll the hosts (a single-use key each, the declared enrolment URL)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} mesh-enroll-host.yml -e target=$GROUP -e mesh_ips_out=$(sh_quote "$MESH_IPS")"
 step 8 T "[internet] record the mesh IPs (group_vars, mesh inventory, cert manifest) and re-mint the router cert" \
   "python3 '$REPO/ops/scripts/standup-mesh-record.py' $SITE --ips $(sh_quote "$MESH_IPS")"
+# The goatnet's own relay-health box (ADR 1058: one per goatnet, a cloud host
+# outside every site; group <site>_relay_health in inventory/<site>-relay-health.ini).
+# A new goatnet's box cannot enrol before the goatnet exists, so a founder
+# enrols it here, with a key minted on the first host, and records its mesh
+# address where the box's services and the obs hosts' heartbeat read it.
+if [ "$JOINER" = 0 ]; then
+step 8 A "[internet] mesh-enroll the goatnet's relay-health box (only where the goatnet declares one)" \
+  "cd '$REPO/ops/ansible' && if [ -f inventory/$SITE-relay-health.ini ]; then $ANSIBLE_PRE ${INV[*]} -i inventory/$SITE-relay-health.ini mesh-enroll-host.yml -e target=$RH_GROUP -e mesh_enroll_mint_group=$GROUP -e mesh_ips_out=$(sh_quote "$RH_MESH_IPS") ; else echo 'no inventory/$SITE-relay-health.ini — this goatnet declares no relay-health box; skipping'; fi"
+step 8 T "[internet] record the relay-health box's mesh address (its inventory line, relay_health_mesh_ip)" \
+  "if [ -f '$REPO/ops/ansible/inventory/$SITE-relay-health.ini' ]; then python3 '$REPO/ops/scripts/standup-relay-health-record.py' $SITE --ips $(sh_quote "$RH_MESH_IPS") ; else echo 'no relay-health box declared; nothing to record'; fi"
+fi
 fi
 
 # Phase 9. [joiner] Signal federation with the founder (signal-federation-pair.md),
@@ -1089,8 +1615,11 @@ if [ "$JOINER" = 1 ]; then
 fi
 
 # Phase 9. Per-uuid Zenoh router (binds the mesh IP on internet, LAN IP on lan; cert from phase 4/8).
+#      The portal comes in phase 12, so a fresh site has no slot fragment yet: the
+#      play renders without one only when no holder can be cut off
+#      (ops/ansible/tasks/zenoh-slot-fragment-first-render.yml).
 step 9 A "zenoh router" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} zenoh-deploy.yml -e target=$GROUP"
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} zenoh-deploy.yml -e target=$GROUP -e zenoh_slot_fragment_bootstrap_if_unassigned=true"
 
 # Phase 9. SPIRE workload identity (core tier, service-criticality-tiers.md). The
 #      founder is the goatnet's SPIRE server: it mints the SVIDs that the portal
@@ -1098,14 +1627,16 @@ step 9 A "zenoh router" \
 #      role does nothing on a host not declared the CA holder, so the founder is
 #      declared here rather than relying on a host_vars line a new goatnet may
 #      not have (SPIRE was reached only by a hand-run play).
-step 9 A "SPIRE server on the founder (workload identity)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} spire-deploy.yml -e target=$GROUP -l 'mgmt-${SITE}-01*' -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
+SPIRE_LABEL="SPIRE server on this site, the founder (workload identity)"
+[ "$JOINER" = 1 ] && SPIRE_LABEL="SPIRE server on this site (workload identity)"
+step 9 A "$SPIRE_LABEL" \
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} spire-deploy.yml -e target=$GROUP -l $FOUNDER_LIMIT -e spire_enabled=true -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
 
 # The obs STACK starts now: the router is up, and on an internet site phase 8
 # has just produced the core host's mesh address that obs_scrape_targets names.
 # Runs in parallel with 10..12; joined before the acceptance gate.
-if [ "$OBS" = 1 ]; then
-  leg_start stack "observability host: stack (Prometheus/Alertmanager/Grafana) — needs obs_scrape_targets" "$OBS_LEG_STACK"
+if [ "$OBS" = 1 ] && [ "$TO" -ge 9 ]; then
+  leg_start stack "observability host: stack (Prometheus/Alertmanager/Grafana) — needs obs_scrape_targets" "$OBS_LEG_ENROL$OBS_LEG_STACK"
 fi
 
 # Phase 10. Service surface — this is where the profiles diverge.
@@ -1118,12 +1649,20 @@ fi
 #   internet: the dashboard on its own, then the OIDC clients (per-env file).
 if [ "$PROFILE" = lan ]; then
 step 10 A "[lan] LAN service surface (dashboard + DNS + TLS routes + STUN)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} -l 'mgmt-${SITE}-01*' site-services.yml --tags lan-dns,traefik,stun -e target=$GROUP -e site_id=$SITE -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"${SITE_UPPER}_NB_ENCKEY\") }}'"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT site-services.yml --tags lan-dns,traefik,stun -e target=$GROUP -e site_id=$SITE -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"${SITE_UPPER}_NB_ENCKEY\") }}'"
 
 step 10 A "[lan] TLS routes for the mgmt stack (file certs)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} -l 'mgmt-${SITE}-01*' lan-traefik-routes.yml -e target=$GROUP -e site_id=$SITE"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT lan-traefik-routes.yml -e target=$GROUP -e site_id=$SITE"
 step 10 A "[lan] dashboard" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} -l 'mgmt-${SITE}-01*' dashboard-deploy.yml -e site_id=$SITE"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT dashboard-deploy.yml -e site_id=$SITE"
+# The dashboard's fences, only where the site turns one on (FENCED above):
+# Traefik already sends the dashboard through the everyday fence where the site
+# sets dashboard_oauth2_proxy_enabled, and each fence ends at once where its
+# switch is off.
+if [ "$FENCED" = 1 ]; then
+step 10 A "[lan] fences in front of the dashboard (each only where its switch is on: dashboard_oauth2_proxy_enabled, netbird_dashboard_split_enabled)" \
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT dashboard-fence-deploy.yml -e target=$GROUP"
+fi
 
 # Phase 11. [lan] The same browser step the internet profile has, for EVERY LAN
 #      site (goatlite.md §5 row 6): the bootstrap NetBird token exists only once
@@ -1132,27 +1671,43 @@ step 10 A "[lan] dashboard" \
 #      hold <SITE>_NB_API_TOKEN (posture.py available), so a resumed or re-run
 #      standup walks straight into phase 12. On a LAN site the dashboard names
 #      live under the site's own zone, served by the host's LAN CoreDNS.
-if ! python3 "$REPO/ops/secrets/posture.py" available 2>/dev/null | grep -qx "${SITE_UPPER}_NB_API_TOKEN"; then
+if [ "$PHASE11_MINT" = 1 ]; then
+phase11_mint_steps
+elif ! nb_token_available; then
+if [ -n "$FOUNDER_NB_TOKEN" ]; then
+joiner_phase11_step
+else
 step 11 MANUAL "[lan] first login, admin-promote, the bootstrap NetBird token" \
-  "handbook §'Phase 11' has the exact block; on a LAN site the dashboard is the dashboard.* name under this site's zone (site_dns_zone in group_vars/$GROUP/vars.yml), resolved by the host's LAN CoreDNS: point the laptop's DNS at the host or pin the names in /etc/hosts. Read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL_STANDUP.txt on the host, log in; re-run the phase-10 LAN service line ONCE (promotes you to admin — the UI 403s until then); create service user svc-${SITE}-netbird-infra (Team > Service Users, role admin), create its token, and store it as ${SITE_UPPER}_NB_API_TOKEN under the declared secrets posture (posture.py hint ${SITE_UPPER}_NB_API_TOKEN says where). THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"
+  "handbook §'Phase 11' has the exact block; on a LAN site the dashboard is the dashboard.* name under this site's zone (site_dns_zone in group_vars/$GROUP/vars.yml), resolved by the host's LAN CoreDNS: point the laptop's DNS at the host or pin the names in /etc/hosts. Read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL_STANDUP.txt on the host, log in; re-run the phase-10 LAN service line ONCE (promotes you to admin — the UI 403s until then); create service user svc-${SITE}-netbird-infra (Team > Service Users, role admin), create its token, and store it as ${SITE_UPPER}_NB_API_TOKEN under the declared secrets posture (goatbuilder secrets hint ${SITE_UPPER}_NB_API_TOKEN says where). THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"
+fi
 fi
 else
 step 10 A "[internet] dashboard" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} -l 'mgmt-${SITE}-01*' dashboard-deploy.yml -e site_id=$SITE"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT dashboard-deploy.yml -e site_id=$SITE"
 # site-oidc-clients.yml is the generic play; a site that keeps its own
 # $SITE-oidc-clients.yml gets that one instead.
 OIDC_PLAY=site-oidc-clients.yml
 [ -f "$REPO/ops/ansible/${SITE}-oidc-clients.yml" ] && OIDC_PLAY="${SITE}-oidc-clients.yml"
 step 10 A "[internet] register OIDC clients ($OIDC_PLAY)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} $OIDC_PLAY -e target=$GROUP"
+if [ "$FENCED" = 1 ]; then
+step 10 A "[internet] fences in front of the dashboard (each only where its switch is on: dashboard_oauth2_proxy_enabled, netbird_dashboard_split_enabled)" \
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT dashboard-fence-deploy.yml -e target=$GROUP"
+fi
 
 # Phase 11. [internet] The browser step: first login, the admin promotion, and the ONE
 #      NetBird token a human has to mint — the bootstrap service identity, which
 #      only exists once someone can sign in to the dashboard. Every other NetBird
 #      identity is minted from it by phase 12, and every phase-12 service reads
 #      one, which is why this pause is phase 11 and not later.
+if [ "$PHASE11_MINT" = 1 ]; then
+phase11_mint_steps
+elif [ -n "$FOUNDER_NB_TOKEN" ]; then
+nb_token_available || joiner_phase11_step
+else
 step 11 MANUAL "[internet] first login, admin-promote, the bootstrap NetBird token" \
-  "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), pin the three dashboard hosts in /etc/hosts, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL_STANDUP.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-${SITE}-netbird-infra (Team > Service Users, role admin), create its token, add 'export ${SITE_UPPER}_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as ${SITE}-netbird / api_token. THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"
+  "handbook §'Phase 11' has the exact block. In short: enroll YOUR laptop (netbird up), $DASHBOARD_HOSTS_STEP, read the one-time password from /opt/mgmt-host/.bootstrap-passwords/$OWNER_EMAIL_STANDUP.txt, log in; re-run the phase-10 dashboard-deploy line ONCE (promotes you to admin — the UI 403s until then); create service user svc-${SITE}-netbird-infra (Team > Service Users, role admin), create its token, add 'export ${SITE_UPPER}_NB_API_TOKEN=<token>' to .envrc.local.d/30-site-services.envrc and store it in 1Password as ${SITE}-netbird / api_token. THEN resume: ops/scripts/goat-standup.sh $SITE --from 12"
+fi
 fi
 
 # Phase 12. THE DECLARED ACL, FIRST (ADR 1185). NetBird's own Default All->All is off
@@ -1167,7 +1722,21 @@ fi
 #     token from phase 11. A joiner applies nothing: its account IS the founder's.
 if [ "$JOINER" = 0 ]; then
 step 12 A "declared NetBird ACL: groups, then policies, then enforce (one play run)" \
-  "cd '$REPO/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=$SITE -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=$MGMT_URL_W"
+  "${LOCK_FIRST}cd '$REPO/ops/ansible' && ansible-playbook -i localhost, --connection local netbird-acl-bootstrap.yml netbird-acl-cutover.yml -e target_site=$SITE -e mode=enforce -e confirm_cutover=YES -e netbird_mgmt_url=$MGMT_URL_W"
+fi
+# Phase 12. join-node phase 10 mints a new node's key with the groups the founder's
+#     own peer holds, and the ACL step makes the groups with no peers: the site's
+#     own hosts go in its INFRA group here. A LAN site has no phase 8, so its hosts
+#     are enrolled first. Both only where the site declares where its hosts enrol
+#     (mesh_enrollment_url); a goatlite declares none.
+if [ "$JOINER" = 0 ] && grep -rqsE '^mesh_enrollment_url:[[:space:]]*"?https://' "$REPO/ops/ansible/group_vars/$GROUP/"; then
+if [ "$PROFILE" != internet ]; then
+MESH_IPS="$STATE_DIR/standup-$SITE-mesh-ips.json"
+step 12 A "[lan] enrol the site's own hosts on its mesh (a single-use key each; a LAN site has no phase 8)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} mesh-enroll-host.yml -e target=$GROUP -e mesh_ips_out=$(sh_quote "$MESH_IPS")"
+fi
+step 12 A "the site's own hosts' peers in its INFRA group (join-node mints a new node's key with the founder peer's groups)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE -i localhost, ${INV[*]} netbird-infra-peers.yml -e target_site=$SITE -e site_group=$GROUP -e netbird_mgmt_url=$MGMT_URL_W$OBS_INFRA$RH_INFRA"
 fi
 step 12 GATE "the live NetBird account holds only the declared ACL for $ACL_SITE, and no All-group rule" \
   "python3 '$REPO/ops/scripts/netbird-policy-posture.py' $ACL_SITE_Q --url $MGMT_URL_W --token-env $(sh_word "${ACL_UPPER}_NB_API_TOKEN")"
@@ -1182,18 +1751,56 @@ step 12 GATE "the live NetBird account holds only the declared ACL for $ACL_SITE
 #     capability — a portal without it refuses every machine enrollment.
 step 12 T "mint the NetBird service identities this goatnet needs (creates only what is missing)" \
   "python3 '$REPO/ops/scripts/netbird-service-identities.py' $SITE --group $GROUP --mint"
+# The mint stored each new token and wrote a reference; the steps after it read
+# their environment, and a run whose shell already holds resolved values reads
+# no new reference. Take the tokens from the tool that made them, over a pipe,
+# into this run's environment: never a file, never printed. With --parallel the
+# mint is queued, and the same call follows the waves' flush.
+carry_minted_tokens() {
+  [ "$PLAN" = 1 ] && return 0
+  [ "$TO" -ge 12 ] || return 0
+  local rec
+  if [ "$FROM" -gt 12 ]; then
+    # A run that starts past the mint runs no step that makes the tokens, and
+    # the acceptance reads them: every required one, or stop here, named (GB-394).
+    [ "$TO" -ge 13 ] || return 0
+    # The tool ends a complete answer with one marker record; without it the
+    # answer is a refusal, already printed. Values pass over the pipe only.
+    local complete=0
+    while IFS= read -r -d '' rec; do
+      if [ "$rec" = "GOAT_EMIT_COMPLETE=1" ]; then complete=1; continue; fi
+      # shellcheck disable=SC2163  # rec is one NAME=value record: this exports NAME with its value.
+      case "$rec" in [A-Z]*=?*) export "$rec" ;; esac
+    done < <(python3 "$REPO/ops/scripts/netbird-service-identities.py" "$SITE" --group "$GROUP" --emit-env --require-all </dev/null || true)
+    [ "$complete" = 1 ] || exit 1
+    return 0
+  fi
+  while IFS= read -r -d '' rec; do
+    # shellcheck disable=SC2163  # rec is one NAME=value record: this exports NAME with its value.
+    case "$rec" in [A-Z]*=?*) export "$rec" ;; esac
+  done < <(python3 "$REPO/ops/scripts/netbird-service-identities.py" "$SITE" --group "$GROUP" --emit-env </dev/null 2>/dev/null || true)
+}
+[ "$PARALLEL" = 1 ] || carry_minted_tokens
 step 12 GATE "every required NetBird service identity is present and verified" \
   "python3 '$REPO/ops/scripts/netbird-service-identities.py' $SITE --group $GROUP --live"
+# With phase 11 automated nobody signs in during the standup: a person in the
+# Ory admin group who signs in afterwards is promoted by the reconcile timer.
+if [ "$PHASE11_MINT" = 1 ]; then
+step 12 A "the dashboard's admin reconcile: a person in the Ory admin group (PLATFORM-ADMIN) who signs in becomes a NetBird admin (the netbird-admin-reconcile timer, installed and run once; ADR 1274)" \
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} -l $FOUNDER_LIMIT netbird-admin-reconcile.yml -e target=$GROUP"
+fi
 
 # Phase 12. netbird account baseline: the mesh-DNS nameserver group, and no policy
 #     (ADR 1185). FOUNDERS ONLY — a joiner's NetBird store is the founder's
 #     account, replicated, and this play writes rows into it: the
 #     play would put an enabled All->All into the live founder account. The play
 #     itself also refuses a joiner. Like Ory it is
-#     `hosts: all` and reads no `target` — narrow it with `--limit`.
+#     `hosts: all` and reads no `target`, so it is narrowed to the founder host,
+#     the one holding the NetBird store (postgres-a): a node join-node added to
+#     this site's own group has none, and a rerun of phase 12 failed on it.
 if [ "$JOINER" = 0 ]; then
 step 12 A "netbird account baseline (mesh-DNS nameserver group; no policy)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} goat-netbird-account-init.yml --limit $GROUP"
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} goat-netbird-account-init.yml --limit $FOUNDER_LIMIT"
 fi
 
 # Phase 12. [internet] Mesh CoreDNS, after the account baseline created the mesh-DNS
@@ -1209,7 +1816,21 @@ fi
 #      A joining site serves the goatnet's zone as its own nameserver group,
 #      this replica first and the founder's second, written through the
 #      founder's management (ADR 1235), after a gate on the founder's API token.
-if [ "$PROFILE" = internet ] && [ "$MESH_DNS" = 1 ]; then
+#      On a goatnet that names a hub, only the hub creates a nameserver group
+#      (class 5, GB-560): the site's run deploys the replica and writes no
+#      NetBird object, and the group is written by the play's NetBird part run
+#      on the hub's group, as join-node and goatbuilder standup do; the run names
+#      the joining site (mesh_dns_group_site), so the group's description names
+#      the site whose replicas it lists, not the hub.
+if [ "$PROFILE" = internet ] && [ "$MESH_DNS" = 1 ] && [ -n "$MESH_DNS_HUB" ]; then
+mesh_dns_servers='{"mesh_dns_servers": [{"host": "{{ groups[\"'"$GROUP"'\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"'"$GROUP"'\"][0]].mesh_ip_a }}"}, {"host": "{{ groups[\"'"$MESH_DNS_PEER_GROUP"'\"][0] }}", "mesh_ip": "{{ hostvars[groups[\"'"$MESH_DNS_PEER_GROUP"'\"][0]].mesh_ip_a }}"}]}'
+step 12 GATE "[internet, joiner] the hub's management API token ($MESH_DNS_HUB_TOKEN) resolves, before the site changes; the play asserts it on every run" \
+  "'$REPO/ops/scripts/with-secrets' '$REPO/ops/scripts/require-secret.sh' GB-281 $(sh_word "$MESH_DNS_HUB_TOKEN") $(sh_quote "the mesh DNS step registers this site's nameserver group through the founder's management API with it")"
+step 12 A "[internet, joiner] mesh CoreDNS: a replica of the goatnet's zone ($MESH_DNS_ZONE, ops/dns/$MESH_DNS_DIR/mesh-hosts); it writes no NetBird object: the site's nameserver group is written at the goatnet's hub, next" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} goat-coredns.yml --limit $GROUP -e mesh_dns_zone_dir_name=$(sh_word "$MESH_DNS_DIR") -e mesh_coredns_smoke_test_name=$(sh_word "$MESH_DNS_NAME") -e netbird_api_token_envvar=$(sh_word "$MESH_DNS_HUB_TOKEN") -e mesh_dns_register_group=false"
+step 12 A "[internet, joiner] the site's own nameserver group $MESH_DNS_GROUP_NAME, its replica first and $JOIN_FOUNDER_SITE's second, written at the goatnet's hub ($MESH_DNS_HUB, $MESH_DNS_HUB_GROUP; goat-coredns.yml's NetBird part, whose class-5 check judges the hub)" \
+  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} goat-coredns.yml -l $MESH_DNS_HUB_GROUP --tags netbird-nameserver -e netbird_nameserver_group_name=$(sh_word "$MESH_DNS_GROUP_NAME") -e mesh_dns_group_site=$(sh_word "$SITE") -e netbird_nameserver_domain=$(sh_word "$MESH_DNS_ZONE") -e netbird_api=$(sh_word "$MESH_DNS_HUB_API") -e netbird_api_token_envvar=$(sh_word "$MESH_DNS_HUB_TOKEN") $MESH_DNS_HUB_HANDSET -e $(sh_quote "$mesh_dns_servers")"
+elif [ "$PROFILE" = internet ] && [ "$MESH_DNS" = 1 ]; then
 step 12 GATE "[internet, joiner] the founder's management API token ($MESH_DNS_TOKEN) resolves, before anything registers the site's nameserver group" \
   "'$REPO/ops/scripts/with-secrets' '$REPO/ops/scripts/require-secret.sh' GB-281 $(sh_word "$MESH_DNS_TOKEN") $(sh_quote "the mesh DNS step registers this site's nameserver group through the founder's management API with it")"
 step 12 A "[internet, joiner] mesh CoreDNS: a replica of the goatnet's zone ($MESH_DNS_ZONE, ops/dns/$MESH_DNS_DIR/mesh-hosts), as the site's own nameserver group $MESH_DNS_GROUP_NAME, this replica first and $JOIN_FOUNDER_SITE's second, written through $JOIN_FOUNDER_SITE's management (ADR 1235)" \
@@ -1223,8 +1844,11 @@ fi
 #      the rest of phase 12 depends on (onboarding intake + runner, grant-keyd).
 #      It was reached only by a hand-run portal-deploy.yml, so a
 #      standup that followed this script got a goatnet with no portal.
-step 12 A "portal (registry, certificate minting, grant rows)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} portal-deploy.yml -e target=$GROUP -l 'mgmt-${SITE}-01*' -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
+#      A component ops/pins/fleet-pins.yaml declares absent for the site's
+#      group or goatnet is a SKIPPED line here, as in goatbuilder.
+PORTAL_ABSENT="$(pins_absent portal)"
+step12_unless_absent "$PORTAL_ABSENT" "portal (registry, certificate minting, grant rows)" \
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} portal-deploy.yml -e target=$GROUP -l $FOUNDER_LIMIT -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}'"
 
 # Phase 12. pub/sub state-of-record Repl (Block 86) — mirror the portal registry to
 #      Forgejo (+ MinIO shadow) so a rebuild restores fabric STRUCTURE, not just
@@ -1237,7 +1861,7 @@ step 12 A "portal (registry, certificate minting, grant rows)" \
 # Forgejo must be up (leg O1O2) and the mirror bot minted before the mirror
 # deploys. The mint is once-per-goatnet and writes FORGEJO_PUBSUB_TOKEN to the
 # operator envrc; it is skipped when the token is already in the environment.
-if [ "$OBS" = 1 ]; then
+if [ "$OBS" = 1 ] && [ "$TO" -ge 12 ]; then
   leg_join host 12
 fi
 # The bot lives on the goatnet's Forgejo, which goatcore does not deploy: a
@@ -1273,13 +1897,13 @@ step 12 A "pubsub-state Repl mirror (Block 86)" \
 #      onboarding a whole cohort. Respects
 #      onboard_intake_enabled; needs intake.<public> DNS — an A round-robin over
 #      the relay EIPs (Cloudflare), NOT a CNAME onto the netbird apex (GH #151).
-step 12 A "onboarding intake front desk (public, ADR 1062 stage 1)" \
+step12_unless_absent "${PORTAL_ABSENT:+$PORTAL_ABSENT, and the intake forwards to that portal}" "onboarding intake front desk (public, ADR 1062 stage 1)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} onboard-intake-deploy.yml -e target=$GROUP -e site_id=$SITE"
 
 # Phase 12. onboard-runner (ADR 1062 stage 3) — the daemon that turns an admin
 #      approval into an automatic mint + welcome email. Respects
 #      onboard_runner_enabled. Without it, stage-3 approvals never mint.
-step 12 A "onboard-runner (auto-mint on approval, ADR 1062 stage 3)" \
+step12_unless_absent "$(pins_absent onboard-runner)" "onboard-runner (auto-mint on approval, ADR 1062 stage 3)" \
   "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} onboard-runner-deploy.yml -e target=$GROUP -e site_id=$SITE"
 
 # Phase 12. grant-keyd — grant-keyed encryption key distribution (ADRs 1094/1106).
@@ -1287,8 +1911,25 @@ step 12 A "onboard-runner (auto-mint on approval, ADR 1062 stage 3)" \
 #      Needs the portal (above) and SPIRE (phase 9). Its token is resolved on the
 #      host and registered in the portal's key directory; the play fails unless
 #      the portal accepts it. Single-homed on the founder.
-step 12 A "grant-keyd (encryption key distribution)" \
-  "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} grant-keyd-deploy.yml -e target=$GROUP -l 'mgmt-${SITE}-01*'"
+step12_unless_absent "$(pins_absent grant-keyd)" "grant-keyd (encryption key distribution)" \
+  "cd '$REPO/ops/ansible' && $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} grant-keyd-deploy.yml -e target=$GROUP -l $FOUNDER_LIMIT"
+
+# Phase 12. The site services site-services.yml imports that no earlier phase
+#      runs: phase 10 runs that file only on LAN and only for its lan-dns,
+#      traefik and stun tags, so a site that enabled the id-admin console or
+#      isitup got neither, and the phase-13 declared-service-actually-deployed
+#      row failed. Each runs only when a file of the site's group_vars sets its flag true
+#      (the roles refuse otherwise), and on the founder mgmt host only (behind
+#      the GB-355 founder check): the console is an admin-write surface
+#      (ADR 1084 §D3), and isitup is graded there. A failed play fails the step; only an unset flag skips. Not on a
+#      goatlite: its first run does not grow (goatlite-growth.md §8). The
+#      console after the portal it reads; isitup last, after the surfaces it lists.
+if [ "$LITE" = 0 ]; then
+step12_unless_absent "$(pins_absent id-admin-console)" "id-admin console (single-homed admin surface; opt-in via id_admin_console_enabled)" \
+  "cd '$REPO/ops/ansible' && if grep -qE '^[[:space:]]*id_admin_console_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/${GROUP}/*.yml 2>/dev/null; then $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} id-admin-console-deploy.yml -e target=$GROUP -l $FOUNDER_LIMIT; else echo 'id_admin_console_enabled not true for ${GROUP} — console not requested, skipping'; fi"
+step12_unless_absent "$(pins_absent isitup)" "isitup status page (opt-in via isitup_enabled)" \
+  "cd '$REPO/ops/ansible' && if grep -qE '^[[:space:]]*isitup_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/${GROUP}/*.yml 2>/dev/null; then $FOUNDER_CHECK && $ANSIBLE_PRE ${INV[*]} isitup-deploy.yml -e target=$GROUP -l $FOUNDER_LIMIT; else echo 'isitup_enabled not true for ${GROUP} — status page not requested, skipping'; fi"
+fi
 
 # Phase 12. notional publishers/subscribers (synthetic demo traffic) — OPTIONAL per
 #      goatnet. A dev/demo goatnet opts in with synth_vendors_enabled: true in
@@ -1298,17 +1939,47 @@ step 12 A "grant-keyd (encryption key distribution)" \
 #      staged first when the router endpoint is tls/.
 #      Uses the per-uuid-slot-pool onboarder (the slot-pool synth-vendors deploy play)
 #      that mints a slot anchor + cert per synth peer via the portal — the model
-#      every modern goatnet uses. (A flat-vendor goatnet uses
-#      zenoh-synth-vendors-deploy.yml instead.) Needs PORTAL_OPERATOR_API_KEY.
+#      every modern goatnet uses. It runs only where the site's group_vars set
+#      portal_identity_model: per-uuid-slot-pool (the play refuses any other
+#      model); elsewhere the step says so in one line and skips. A per-vendor
+#      goatnet runs zenoh-synth-vendors-deploy.yml with
+#      bootstrap-notional-portal.sh by hand. Needs PORTAL_OPERATOR_API_KEY.
 
 step 12 A "notional pub/sub (synthetic vendors — opt-in via synth_vendors_enabled)" \
-  "cd '$REPO/ops/ansible' && { [ ! -e group_vars/${GROUP}/synth-vendors.yml ] || [ -r group_vars/${GROUP}/synth-vendors.yml ] || { echo 'cannot read group_vars/${GROUP}/synth-vendors.yml' >&2; false; }; } && if grep -qE '^[[:space:]]*synth_vendors_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/${GROUP}/synth-vendors.yml 2>/dev/null; then $ANSIBLE_PRE ${INV[*]} zenoh-synth-vendors-slot-pool-deploy.yml -e target=$GROUP; else echo 'synth_vendors_enabled not true for ${GROUP} — notional pub/sub not requested, skipping'; fi"
+  "cd '$REPO/ops/ansible' && { [ ! -e group_vars/${GROUP}/synth-vendors.yml ] || [ -r group_vars/${GROUP}/synth-vendors.yml ] || { echo 'cannot read group_vars/${GROUP}/synth-vendors.yml' >&2; false; }; } && if grep -qE '^[[:space:]]*synth_vendors_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' group_vars/${GROUP}/synth-vendors.yml 2>/dev/null && grep -qsE '^[[:space:]]*portal_identity_model:[[:space:]]*.?per-uuid-slot-pool.?[[:space:]]*(#.*)?$' group_vars/${GROUP}/*.yml; then $ANSIBLE_PRE ${INV[*]} zenoh-synth-vendors-slot-pool-deploy.yml -e target=$GROUP; else echo 'synth_vendors_enabled not true for ${GROUP}, or its portal_identity_model is not per-uuid-slot-pool (the slot-pool synth play onboards into a slot pool only, and a per-vendor goatnet runs its synth path by hand) — skipping'; fi"
+
+# Phase 12. the dead-man watcher, on the goatnet's relay-health box. The obs
+#      hosts send their always-firing Watchdog to a receiver OFF the site
+#      (roles/deadman-watch): a watcher on a machine of the same site goes dark
+#      with the site. The box was enrolled in phase 8; the role does nothing
+#      unless the box's group declares deadman_watch_enabled. A goatnet with no
+#      relay-health box skips.
+if [ "$PROFILE" = internet ] && [ "$JOINER" = 0 ]; then
+step 12 A "[internet] dead-man watcher on the goatnet's relay-health box (only where its group declares deadman_watch_enabled)" \
+  "cd '$REPO/ops/ansible' && if [ -f inventory/$SITE-relay-health.ini ]; then $ANSIBLE_PRE -i inventory/$SITE-relay-health.ini deadman-watch-deploy.yml -e target=$RH_GROUP; else echo 'no inventory/$SITE-relay-health.ini — this goatnet declares no relay-health box; skipping'; fi"
+fi
+
+# Phase 12. the acceptance probe identity. Phase 13's goat rows speak for the
+#      goatnet as its non-person probe (goatnet-acceptance-suite.md §"The probe
+#      identity"): a leaf from this goatnet's CA, installed as the goat context
+#      assay-probe on the first management machine. A goatnet that declares
+#      assay_probe_enabled gets it here, so the gate that follows has a probe
+#      that can answer; without it those rows read UNKNOWN (E_PROFILE_MISSING).
+#      Idempotent: an existing leaf and a context that already holds it are
+#      left alone. --from-config derives the values afresh into a temporary file
+#      (the mesh address phase 8 recorded), never into the tree. On a
+#      goatlite it runs with phase 13 (--check), not before.
+if [ "$LITE" = 0 ] || [ "$CHECK" = 1 ]; then
+step 12 T "the acceptance probe identity on the first management machine (only where the goatnet declares assay_probe_enabled)" \
+  "if grep -qE '^[[:space:]]*assay_probe_enabled:[[:space:]]*.?(true|True|TRUE|yes|Yes|YES|on|On|ON|1).?[[:space:]]*(#.*)?$' '$REPO/ops/ansible/group_vars/${GROUP}/vars.yml' 2>/dev/null; then '$REPO/ops/scripts/create-assay-probe-identity.sh' $SITE --from-config; else echo 'assay_probe_enabled not true for ${GROUP} — no probe identity requested, skipping'; fi"
+fi
 
 # --parallel: run the queued phase-12 steps in their waves, before anything of phase 13.
 dag_flush
 
 # Obs stack joined before the gate (its observability rows are part of the verdict).
-if [ "$OBS" = 1 ]; then leg_join stack 13; fi
+if [ "$OBS" = 1 ] && [ "$TO" -ge 13 ]; then leg_join stack 13; fi
+renewal_join 13
 
 # Phase 13. ACCEPTANCE GATE — prove every provisioned aspect is live + functional.
 #     First DERIVE the value set from this goatnet's own config (generate-values.py):
@@ -1382,9 +2053,11 @@ rescue_phase() {  # rescue_phase <flag> <reason-key> <group-suffix> <extra-inv> 
       "$label" "$flag" "$rgroup"
     return 0
   fi
+  # The type's own inventory after the base and before the mesh override,
+  # which is loaded last so the machine is reached by it (as goatbuilder passes them).
   local inv_extra=""
-  [ -n "$extra_inv" ] && [ -f "$REPO/ops/ansible/$extra_inv" ] && inv_extra="-i $extra_inv"
-  step 14 A "$label" "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[*]} $inv_extra $* -e target=$rgroup"
+  [ -n "$extra_inv" ] && [ -f "$REPO/ops/ansible/$extra_inv" ] && inv_extra=" -i $extra_inv"
+  step 14 A "$label" "cd '$REPO/ops/ansible' && $ANSIBLE_PRE ${INV[0]} ${INV[1]}$inv_extra ${INV[2]} ${INV[3]} $* -e target=$rgroup"
 }
 
 rescue_phase has_breakglass_node breakglass_absent_reason breakglass \
@@ -1394,26 +2067,39 @@ rescue_phase has_breakglass_node breakglass_absent_reason breakglass \
 
 rescue_phase has_network_jump_node network_jump_absent_reason network_jump \
   "inventory/${SITE}-network-jump.ini" \
-  "network-jump host (ADR 1131 — reach to switch, router and out-of-band gear; herd-connector has no public image: set herd_connector_image in group_vars to an image you supply, or the play refuses)" \
+  "network-jump host (ADR 1131 — reach to switch, router and out-of-band gear)" \
   "herd-connector-deploy.yml -e herd_connector_target_hosts=${SITE//-/_}_network_jump_hosts"
 
-# G-20: cross-env-apply.sh redeploys relay-health on EVERY box in
-# cross-env.yaml, which is other goatnets' machines. A goatlite must not reach past
-# its one box (ADR 1213), and a fresh checkout's roster names goatnets whose
-# credentials a learner does not hold.
+# A stand-up deploys the relay-health role on THIS goatnet's own box and no
+# other (--only): cross-env-apply.sh without it redeploys every box in
+# cross-env.yaml, which are other goatnets' machines, and a stand-up of one
+# goatnet must change no other. The other goatnets' overviews gain the new
+# goatnet when each of them is next deployed through its own release ladder
+# (docs/operations/goatnet-standup.md, phase 14). A goatlite has no box
+# (ADR 1213) and skips.
 if [ "$LITE" = 1 ]; then
   printf '\n=== Phase 14 [A] %s ===\n    SKIPPED — %s\n    %s\n' \
-    "join the cross-goatnet surfaces (relay-health overview on every box)" \
-    "goatlite (ADR 1213): one box on its own LAN; this step reaches every relay-health box in ops/goatnets/cross-env.yaml, none of which belong to this goatnet" \
+    "join the cross-goatnet surfaces (this goatnet's own relay-health box)" \
+    "goatlite (ADR 1213): one box on its own LAN; it has no relay-health box" \
     "declared reason: cross-env.yaml carries this goatnet as relay_health absent; the overviews pick its roster row up on their next deploy"
+elif [ "$JOINER" = 1 ]; then
+  # The relay-health box is the goatnet's, built with its founder; a joining
+  # site has none of its own and no entry in cross-env.yaml.
+  printf '\n=== Phase 14 [A] %s ===\n    SKIPPED — %s\n' \
+    "join the cross-goatnet surfaces (this goatnet's own relay-health box)" \
+    "a joining site: the relay-health box is the goatnet's, stood up with its founder ${JOIN_FOUNDER_SITE:-?}; cross-env.yaml names the goatnet, not this site"
 else
-step 14 A "join the cross-goatnet surfaces (relay-health overview on every box)" \
-  "'$REPO/ops/goatnets/cross-env-apply.sh' --require $SITE"
+step 14 A "join the cross-goatnet surfaces (this goatnet's own relay-health box)" \
+  "'$REPO/ops/goatnets/cross-env-apply.sh' --require $SITE --only $SITE"
 fi
 
 if [ "$PLAN" = 1 ]; then
-  echo; echo "PLAN complete ($PROFILE profile). Remove --plan to execute. The one manual step"
-  echo "(phase 11 first login, both profiles, until the posture holds ${SITE_UPPER}_NB_API_TOKEN)"
-  echo "pauses the run; resume with --from <next>."
+  echo; echo "PLAN complete ($PROFILE profile). Remove --plan to execute."
+  if [ "$PHASE11_MINT" = 1 ]; then
+    echo "Phase 11 mints the bootstrap NetBird identity itself (ADR 1274); no step pauses the run."
+  else
+    echo "The one manual step (phase 11 first login, both profiles, until the posture holds"
+    echo "${SITE_UPPER}_NB_API_TOKEN) pauses the run; resume with --from <next>."
+  fi
   echo "Read docs/operations/goatnet-standup.md first."
 fi

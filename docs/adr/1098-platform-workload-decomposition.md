@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-07-28); **portal/registry/CLI recording + surfacing built; the SPIRE-entry generator + `spire`-role fold-in built** (`ops/identity/gen-platform-spire-entries.py`). Only the deploy-time `selector` fill + the live `entry create` remain — the gated deploy step every Ansible change shares |
+| Status | Accepted (2026-07-28); **portal/registry/CLI recording + surfacing built; the SPIRE-entry generator + `spire`-role fold-in built** (`ops/identity/gen-platform-spire-entries.py`). Only the deploy-time `selector` fill + the live `entry create` remain — the gated deploy step every Ansible change shares |
 | Date | 2026-07-28 |
 | Related | machine-enrollment.md (stage 4), [ADR 1096](1096-delegated-machine-enrollment.md) (decision #3), ADR 0412, identity-grammar.md §1.4, ADR 1043 |
 

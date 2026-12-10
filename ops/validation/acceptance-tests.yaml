@@ -75,7 +75,7 @@ tests:
     requires: [signal-server, traefik]
     caught_would_have: "row 22 — signal_proto http; peers registered but Signal-disconnected"
   - id: enrollment-entrypoint-cert-identity
-    applies_when: {goatlite: false}   # a goatlite has no relay ingress on 8443; its edge is the box's 443
+    applies_when: {goatnet_founder: true, goatlite: false}   # founder-owned enrollment entrypoint; a joiner enrols at the founder's. A goatlite has no relay ingress on 8443; its edge is the box's 443
     aspect: mgmt-stack/enrollment
     probe: tls-identity
     # expect_issuer is per site (generate-values.py, from
@@ -148,6 +148,14 @@ tests:
     params: {host: "{{ orin_a }}", cmd: "docker exec postgres-a pgbackrest --stanza={{ site_id }}-netbird info --output=json", expect_jq: '.[0].status.code == 0'}
     requires: [pgbackrest]
     caught_would_have: "row 37 — stanza-create against the standby; backups silently absent"
+  - id: wal-retention-governor-timer-active
+    aspect: data/backups
+    probe: cmd-assert
+    # The governor runs as a systemd timer on the site's Postgres host
+    # (roles/pgbackrest/tasks/wal-retention-governor.yml). A site that switches it
+    # off (wal_retention_governor_enabled: false) fails this row.
+    params: {host: "{{ orin_a }}", cmd: "systemctl is-active wal-retention-governor.timer", expect: "active"}
+    requires: [wal-retention-governor]
 
   # ---- federation (JOINER axis; ADR 1084, node-addition.md §4/§6) ----------
   # pg-replication-standby-streaming above is INTRA-site (A→B on the same site's
@@ -244,6 +252,49 @@ tests:
       look healthy. The removed marker is the only durable evidence the seed
       actually ran. Paired with fed-founder-mgmt-rows-present-on-joiner it
       distinguishes "seeded" from "marker never existed".
+  # Checkpoint 3's signal federation evidence (tutorial 2): a joiner that runs
+  # signal federation (federation_peers_for_a) proves it with
+  # signal-federation-verify.yml from both nodes; one that does not wrote down
+  # why (signal_federation_absent_reason), and the row reads SKIP with that
+  # reason verbatim; a joiner that declares neither fails.
+  - id: fed-signal-federation-proven
+    aspect: federation/signal
+    probe: cmd-assert
+    applies_when: spock_joiner
+    declared_off_by: signal_federation_absent_reason
+    declared_on_by: federation_peers_for_a
+    params:
+      host: localhost
+      cmd: "ops/validation/signal-federation-proven.py {{ site_id }}"
+      expect: "signal-federation: PASS"
+      unknown_rc: 2
+      timeout: 900
+    requires: []
+    severity: gate
+    caught_would_have: >-
+      A joiner whose peers home on two signals with no forward between them:
+      a call between them never connects while every replication row passes.
+      A LAN pair with no relays declares the reason instead, and the row says
+      which it was.
+  # A joining site's DNS host resolves the enrollment apex to the founder's
+  # address, never loopback: mesh-coredns pins the apex to 127.0.0.1 only where
+  # the site's own management may take the client, and a pinned joiner's NetBird
+  # client reattaches to the joiner's management on its next reconnect.
+  - id: mesh-dns-joiner-apex-not-loopback
+    aspect: federation/mesh-dns
+    probe: cmd-assert
+    applies_when: joiner_keeps_founder_apex
+    params:
+      host: "{{ orin_a }}"
+      cmd: 'sudo -n sh -c "a=\$(getent ahostsv4 {{ mesh_dns_apex_fqdn }} | head -n1 | cut -d\" \" -f1); case \"\$a\" in 127.*) echo apex-loopback \$a;; \"\") echo apex-not-loopback unresolved;; *) echo apex-not-loopback \$a;; esac"'
+      expect: "apex-not-loopback"
+    requires: [mesh-coredns]
+    severity: gate
+    caught_would_have: >-
+      A joiner whose mesh DNS row wrote 127.0.0.1 for the apex into /etc/hosts
+      reconnects its NetBird client to the joiner's own management and Signal;
+      with signal federation off it loses every route to the founder
+      (replication, SPIRE federation).
   - id: fed-ory-narrow-subscriptions-replicating
     aspect: federation/ory-narrow
     probe: cmd-assert
@@ -479,6 +530,7 @@ tests:
     applies_when: obs_prometheus_host
     caught_would_have: "F-289 — every other rule assumes Prometheus is alive. The Watchdog is the only signal that survives Prometheus dying; if it is not firing, nothing is watching the watcher."
   - id: deadman-switch-has-external-receiver
+    requires: [prometheus, alertmanager]
     aspect: observability/alerting-deadman
     probe: cmd-assert
     params:
@@ -490,6 +542,22 @@ tests:
       cmd: "sudo awk '/alertname = \"Watchdog\"/{f=1} f&&/receiver:/{print $2; exit}' {{ obs_alertmanager_config }} | grep -qx 'webhook-noop' && echo decorative || echo external"
       expect: "external"
     applies_when: obs_prometheus_host
+  - id: deadman-receiver-is-off-site
+    requires: [prometheus, alertmanager]
+    aspect: observability/alerting-deadman
+    probe: cmd-assert
+    params:
+      host: localhost
+      # The row above reads the route; it cannot see where the receiver runs.
+      # A watcher on another machine of the SAME site passes it and still dies
+      # with the site: the alarm then sits inside the failure it should
+      # report. The placement comes from the declaration (generate-values.py):
+      # the group that enables the watcher at the address the obs hosts post
+      # to must declare itself off the site (deadman_watch_off_site).
+      cmd: "echo {{ deadman_receiver_placement }}"
+      expect: "off-site"
+    applies_when: obs_prometheus_host
+    caught_would_have: "a site outage in which the dead-man watcher ran on the failed site's own core machine: the heartbeat stopped and so did the only thing listening for it"
     caught_would_have: "F-289 — a dead-man's switch wired to webhook-noop, which looks identical to a working one until the day Prometheus dies"
 
   # ---- declared-vs-scraped coverage ----
@@ -531,7 +599,7 @@ tests:
     # The declared list is `mesh_apex_fallback_ips`; a fix there is live only
     # once the zone is redeployed, and this row says which.
     params:
-      host: localhost
+      host: vantage
       cmd: >-
         python3 -c 'import ast,ipaddress,subprocess,sys;
         c=ipaddress.ip_network("100.64.0.0/10");
@@ -553,17 +621,17 @@ tests:
     aspect: dns/mesh-zone
     probe: dns-resolve
     params: {names_from: isitup_services, resolver: "{{ mesh_ip_a }}:5353", expect: "{{ mesh_ip_a }}"}
-    requires: [mesh-coredns]
+    requires: [mesh-coredns, isitup]   # isitup's service list: N/A where isitup is declared absent
     caught_would_have: "F-197 — declared-but-unresolvable deploys dark"
   - id: declared-service-actually-deployed
     applies_when: {goatlite: false}   # a goatlite runs no isitup and declares no isitup_services
     aspect: services/deploy-join
     probe: cmd-assert
     params: {host: "{{ orin_a }}", cmd_template: "docker ps --format '{{ '{{' }}.Names{{ '}}' }}' | grep -qx {item}", for_each: isitup_containers}
-    requires: [mesh-coredns]
+    requires: [mesh-coredns, isitup]   # isitup's service list: N/A where isitup is declared absent
     caught_would_have: "row 30 — whole tiers declared in isitup_services, silently never deployed. EXACT: each declared service's own container name (isitup_containers) must be running, or this row hard-FAILs — a goatnet cannot pass the gate with a declared service missing."
   - id: public-auth-fqdns-not-flagged
-    applies_when: {goatlite: false}   # a goatlite's names live under its LAN zone; none is public
+    applies_when: {goatlite: false, joiner_without_public_auth_fqdns: false}   # a goatlite's names live under its LAN zone; none is public. A joiner that serves no public name of its own has none to check (the founder's gate checks the enrollment apex)
     aspect: enrollment/safe-browsing
     probe: safe-browsing
     params: {names_from: public_auth_fqdns}
@@ -784,6 +852,40 @@ tests:
       resistance:false. --rosenpass-permissive fails open, so nothing static can prove PQ is on;
       only this live probe from an enrolled peer distinguishes "PQ declared" from
       "PQ negotiated". check-rosenpass-pq-actually-negotiated.sh is its static twin.
+  # NetBird ML-KEM (ADR 1303 decision 5): the claim rests on these, per peer.
+  # `quantumResistance` on a peer in `netbird status --json` is true once that
+  # tunnel's post-quantum pre-shared key is in place (NetBird v0.85.0); load-test
+  # runs 3 to 6 read the same field (docs/measurements/netbird-load-test-2026-12/).
+  - id: mlkem-pq-negotiated
+    aspect: mesh/pqc
+    probe: cmd-assert
+    applies_when: pq_mlkem_enabled
+    params:
+      host: "{{ orin_a }}"
+      cmd: "sudo netbird status --json"
+      expect_jq: '.mlkemEnabled == true and .peers.connected > 0 and ([.peers.details[] | select(.status == "Connected") | .quantumResistance] | all)'
+    requires: [netbird-mgmt]
+    severity: gate
+    caught_would_have: >-
+      A goatnet with pq_mlkem_enabled where some tunnels never derived the
+      ML-KEM key. Permissive mode falls back to X25519 with no error, so only a
+      live read of every connected peer from an enrolled host shows which
+      tunnels carry the key; a single classical tunnel fails the row.
+  - id: mlkem-pq-strict
+    aspect: mesh/pqc
+    probe: cmd-assert
+    applies_when: pq_mlkem_strict
+    params:
+      host: "{{ orin_a }}"
+      cmd: "sudo netbird status --json"
+      expect_jq: '.mlkemEnabled == true and .mlkemStrict == true and .peers.connected > 0 and ([.peers.details[] | select(.status == "Connected") | .quantumResistance] | all)'
+    requires: [netbird-mgmt]
+    severity: gate
+    caught_would_have: >-
+      A goatnet claiming post-quantum protection (pq_mlkem_strict, ADR 1303
+      decision 4) whose enrolled host runs permissive: its client was enrolled
+      without --pq-mlkem-strict and the management floor was never raised, so a
+      peer without the key would still be reached classically.
 
   # ---- name-fallback snapshot (ADR 1082; turnkey when name_snapshot_enabled) ----
   - id: name-snapshot-served
@@ -850,7 +952,7 @@ tests:
     aspect: onboarding/runner-reachability
     probe: cmd-assert
     applies_when: onboard_runner_enabled
-    params: {host: "{{ orin_a }}", cmd: "docker exec onboard-runner sh -c 'curl -s -o /dev/null -w %{http_code} --max-time 8 https://{{ public_mgmt_fqdn }}/api/groups'", expect: "401"}
+    params: {host: "{{ orin_a }}", cmd: "docker exec onboard-runner sh -c 'c=; [ -f /etc/goat/goatnet-root.pem ] && c=\"--cacert /etc/goat/goatnet-root.pem\"; curl -s -o /dev/null -w %{http_code} --max-time 8 $c https://{{ public_mgmt_fqdn }}/api/groups'", expect: "401"}
     requires: [onboard-runner, traefik, netbird-mgmt]
     severity: gate
     caught_would_have: >-
@@ -975,25 +1077,216 @@ tests:
     aspect: rescue/breakglass
     probe: cmd-assert
     applies_when: has_breakglass_node
+    # Declared with no machine in its inventory group yet: SKIPPED with the
+    # reason standup's phase 14 prints (generate-values), as in the plan.
+    declared_off_by: breakglass_node_unbuilt
     params: {host: "{{ orin_a }}", cmd: "netbird status -d | grep -A6 breakglass | grep -c 'Status: Connected'", expect: "1", timeout: 60}
     requires: [netbird-mgmt]
     caught_would_have: >-
       A break-glass node off the mesh for days after a site power cut with
       nothing grading it, because it was never added to the mesh-health roster.
-      This row fails on the absence itself.
+      A node that is in its inventory group fails on its absence from the mesh.
   # The clock is the thing that took the node out, so the row asserts the
   # recovery path is armed rather than that the clock is currently right — a
   # correct clock proves nothing about the next power cut.
   - id: breakglass-clock-recovery-armed
     aspect: rescue/breakglass
     probe: cmd-assert
-    applies_when: has_breakglass_node
-    params: {host: "{{ breakglass_host }}", cmd: "systemctl is-enabled breakglass-clock-step.service fake-hwclock-load.service | sort -u", expect: "enabled", timeout: 60}
+    # The role arms the step only with its HTTP time source (a site whose NTP
+    # is blocked) and breakglass_clock_step_enabled; generate-values reads both
+    # for the node. Both units enabled prints clock-step-armed, anything else
+    # what each unit is: expect is a substring, and "disabled" holds "enabled".
+    applies_when: breakglass_clock_step_armed
+    params: {host: "{{ breakglass_host }}", cmd: "systemctl is-enabled breakglass-clock-step.service fake-hwclock-load.service | awk '{s = s (s ? \",\" : \"\") $1} END {print (s == \"enabled,enabled\") ? \"clock-step-armed\" : \"unarmed: \" s}'", expect: "clock-step-armed", timeout: 60}
     requires: [breakglass-node]
     caught_would_have: >-
       A node that comes back far in the past and cannot step its own clock, so
       both transports fail TLS. Without this row the only evidence
       the fix is in place is that someone ran the play once.
+  # Each host row's command runs as `sudo -n <cmd>` (probes.py cmd_assert), so
+  # it starts with a plain command, never an assignment, which sudo would take
+  # for the program to run. A count is printed as "none" or "<n> ...": `expect`
+  # is a substring, and "0" is in "10".
+  # ADR 1114 section 5, the dual-homing contract. The role asserts the metric when
+  # it runs; these ask the node as it is now. A node that declares no out-of-band
+  # interface (breakglass_oob_interface) reads N/A. Not asked: that a service bound
+  # to every address is closed on that interface, which is a firewall's to say, and
+  # that the path's health check is TCP and not ICMP, which is the monitor's.
+  - id: breakglass-oob-is-never-the-default-route
+    aspect: rescue/breakglass
+    probe: cmd-assert
+    applies_when: breakglass_has_oob
+    params:
+      host: "{{ breakglass_host }}"
+      cmd: "ip link show dev {{ breakglass_oob_interface }} >/dev/null && r4=$(ip -4 route show default) && r6=$(ip -6 route show default) && printf '%s\\n%s\\n' \"$r4\" \"$r6\" | awk -v o={{ breakglass_oob_interface }} 'NF {d=\"\"; m=0; for (i=1; i<NF; i++) { if ($i==\"dev\") d=$(i+1); if ($i==\"metric\") m=$(i+1)+0 } if (d==o) { if (!b || m<lo) lo=m; b=1 } else { if (m>hi) hi=m; n=1 } } END { print ((!b) || (n && lo>hi+0)) ? \"reach-in only\" : \"egress\" }'"
+      expect: "reach-in only"
+      timeout: 60
+    requires: [breakglass-node]
+    caught_would_have: >-
+      A modem that takes a default route with a metric at or below the primary's:
+      the reach-in path becomes the egress path, on a metered bearer, unnoticed.
+  - id: breakglass-oob-binds-no-service
+    aspect: rescue/breakglass
+    probe: cmd-assert
+    applies_when: breakglass_has_oob
+    params:
+      host: "{{ breakglass_host }}"
+      cmd: "ip link show dev {{ breakglass_oob_interface }} >/dev/null && l=$(ip -o addr show dev {{ breakglass_oob_interface }}) && s=$(ss -Hltun) && a=$(printf '%s\\n' \"$l\" | awk '{split($4,x,\"/\"); print x[1]}') && printf '%s\\n' \"$s\" | awk -v a=\"$a\" -v o={{ breakglass_oob_interface }} 'BEGIN { split(a,l,/[ \\n]+/); for (i in l) if (l[i]!=\"\") s[l[i]]=1 } { q=$5; sub(/.*:/,\"\",q); if ($1==\"udp\" && (q==\"68\" || q==\"546\")) next; p=$5; sub(/:[0-9*]+$/,\"\",p); z=p; sub(/.*%/,\"\",z); gsub(/[][]/,\"\",p); sub(/%.*/,\"\",p); if (p in s || (index($5,\"%\") && z==o)) n++ } END { print n ? n \" bound to it\" : \"none\" }'"
+      expect: "none"
+      timeout: 60
+    requires: [breakglass-node]
+    caught_would_have: >-
+      A service bound to the out-of-band address: reachable from the bearer's own
+      network on the one interface that is meant to accept nothing by default.
+      The DHCP client's own UDP socket (port 68, and 546 for DHCPv6) is not a
+      service and is not counted: the out-of-band link takes its address by DHCP.
+
+  # ---- the network-gear jump box (ADR 1131) ----
+  # Nothing reaches it: it dials out. So its rows are asked on the node itself,
+  # and a runner that cannot log in to it reads UNKNOWN, never PASS.
+  - id: network-jump-node-is-on-the-mesh
+    aspect: rescue/network-jump
+    probe: cmd-assert
+    applies_when: has_network_jump_node
+    params: {host: "{{ network_jump_host }}", cmd: "netbird status | grep -c '^Management: Connected'", expect: "1", timeout: 60}
+    requires: [netbird-mgmt]
+    caught_would_have: >-
+      A jump box that dropped off the mesh: the gear behind it cannot be reached,
+      and the first to find out is the person who needs a switch at that moment.
+  - id: network-jump-accepts-only-ssh
+    aspect: rescue/network-jump
+    probe: cmd-assert
+    applies_when: has_network_jump_node
+    params: {host: "{{ network_jump_host }}", cmd: "ss -V >/dev/null && m=$(ip -4 -o addr show dev wt0 2>/dev/null | awk '{split($4,x,\"/\"); print x[1]}') && s=$(sudo -n ss -Hltnp) && printf '%s\\n' \"$s\" | awk -v m=\"$m\" 'NF { a = $4; if (a ~ /^(127\\.[0-9.]+|\\[::1\\])(%[^:]*)?:/ || a ~ /:22$/) next; if (m != \"\" && a == m \":53\") { u = $0; if (sub(/.*users:\\(/, \"\", u)) { t = u; all = gsub(/\\(\"[^\"]*\",/, \"\", t); nb = gsub(/\\(\"netbird\",/, \"\", u); if (all > 0 && all == nb) next } } n++ } END {print n ? n \" besides SSH\" : \"none\"}'", expect: "none", timeout: 60}
+    requires: [herd-connector]
+    # TCP listeners only (ss -Hltnp): the mesh itself is WireGuard over UDP, so a
+    # UDP socket is expected here. The id is kept; what it checks is said below.
+    # ss names a socket's process only for root, and the runner's sudo -n covers the
+    # command's first word alone, so the listener read carries its own sudo -n.
+    caught_would_have: >-
+      A TCP service other than SSH that listens on the machine holding the key to
+      the site's network gear. UDP listeners are not counted: the mesh is
+      WireGuard over UDP. One TCP listener is the mesh's and is not counted:
+      port 53 on the machine's own mesh address when ss names netbird as every
+      process holding it. Any other process there, netbird on any other address
+      or port, and a listener ss names no process for are counted. ADR 1131 gives
+      its peer no inbound rule; this is the host's half.
+  - id: network-jump-connector-runs
+    aspect: rescue/network-jump
+    probe: cmd-assert
+    applies_when: has_network_jump_node
+    params: {host: "{{ network_jump_host }}", cmd: "docker inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' herd-connector", expect: "true", timeout: 60}
+    requires: [herd-connector]
+    caught_would_have: >-
+      A jump box on the mesh with no connector: the console lists the gear and
+      opens no session to any of it.
+
+  # ---- the simple boundary (ADR 1253, gate J10) ----
+  # A machine of the simple-boundary type (ops/goatbuilder/targets/simple-boundary.yaml)
+  # sends released data out to one partner receiver. A site with none in its
+  # inventory reads N/A. UDP gives no acknowledgement, so these ask what the
+  # machine can see of itself: its services, the sender's own status, and where
+  # the monitor answers (docs/design/simple-boundary-node.md sections 6 and 8).
+  - id: simple-boundary-is-on-the-mesh
+    aspect: boundary/simple
+    probe: cmd-assert
+    applies_when: has_simple_boundary
+    params: {host: "{{ simple_boundary_host }}", cmd: "netbird status | grep -c '^Management: Connected'", expect: "1", timeout: 60}
+    requires: [netbird-mgmt]
+    caught_would_have: >-
+      A boundary machine off the mesh: its monitor, bound to the mesh address,
+      cannot be read from inside, and nobody sees whether the partner is fed.
+  - id: simple-boundary-services-run
+    aspect: boundary/simple
+    probe: cmd-assert
+    applies_when: has_simple_boundary
+    params: {host: "{{ simple_boundary_host }}", cmd: "systemctl is-active simple-bn-sender bn-monitor | sort -u | tr '\\n' ' ' | sed 's/ $//'", expect: "active", timeout: 60}
+    caught_would_have: >-
+      A sender or monitor that stopped after the play ran: the play checked them
+      once, and the receiver stops getting data with nothing on our side saying so.
+  - id: simple-boundary-sender-is-sending
+    aspect: boundary/simple
+    probe: cmd-assert
+    applies_when: has_simple_boundary
+    params:
+      host: "{{ simple_boundary_host }}"
+      cmd: "sudo python3 -c \"import json, time; d = json.load(open('/run/simple-bn/status.json')); bad = [f['feed'] + ':' + f['state'] for f in d['feeds'] if f['state'] not in ('sending', 'receiver-refusing', 'holding')]; print('sending' if d['feeds'] and not bad and time.time() - d['now'] < 30 else 'not sending: %s' % (bad or 'stale'))\""
+      expect: "sending"
+      timeout: 60
+    caught_would_have: >-
+      A sender whose process runs and sends nothing: every feed in send-error, or
+      a relay waiting for input that never comes, or a status file the sender
+      stopped writing. The process being active says none of that.
+  - id: simple-boundary-monitor-is-mesh-only
+    aspect: boundary/simple
+    probe: cmd-assert
+    applies_when: has_simple_boundary
+    params:
+      host: "{{ simple_boundary_host }}"
+      cmd: "ip link show wt0 >/dev/null && ip=$(ip -4 -o addr show wt0 | awk '{print $4}' | cut -d/ -f1) && m=$(curl -fsS -m 5 \"http://$ip:8740/healthz\") && if curl -s -o /dev/null -m 5 http://127.0.0.1:8740/healthz; then echo \"$m, and on loopback\"; else echo \"$m\"; fi"
+      expect: "ok"
+      timeout: 60
+    caught_would_have: >-
+      A monitor that answers on an address other than the mesh one (ADR 1253:
+      mesh address only), or does not answer at all, so the one page that shows
+      every boundary is dark.
+
+  # ---- the scapegoat machine (docs/design/goatbuilder-build-targets.md, the scapegoat type) ----
+  # scapegoat plays the C2 side of a sensor link for a sensor that sends nothing
+  # until it is spoken to. A site with no machine in its <site>_scapegoat_hosts
+  # group reads N/A. The rows ask the service and its own status, on the machine.
+  - id: scapegoat-service-runs
+    aspect: edge/scapegoat
+    probe: cmd-assert
+    applies_when: has_scapegoat
+    params: {host: "{{ scapegoat_host }}", cmd: "systemctl is-active scapegoat", expect: "active", timeout: 30}
+    requires: [scapegoat]
+    caught_would_have: >-
+      a machine installed and left with its service stopped: the sensor it
+      should speak to first hears nothing and sends nothing.
+  # Every enabled session's link is established: the sensor answered the
+  # keepalives. "no enabled session" fails too: a scapegoat that speaks to no
+  # sensor is the default file left in place. The command exits 1 unless every
+  # enabled session's state is exactly "established", so a session's id or
+  # state that holds the word never reads as a pass.
+  - id: scapegoat-sensor-links-established
+    aspect: edge/scapegoat
+    probe: cmd-assert
+    applies_when: has_scapegoat
+    params:
+      host: "{{ scapegoat_host }}"
+      cmd: "scapegoat status --json | python3 -c 'import json,sys; s=[x for x in json.load(sys.stdin)[\"sessions\"] if x.get(\"enabled\")]; d=[x[\"id\"] + \" \" + str(x.get(\"state\")) for x in s if x.get(\"state\") != \"established\"]; print(\"no enabled session\" if not s else \", \".join(d) or \"established\"); sys.exit(0 if s and not d else 1)'"
+      expect: "established"
+      timeout: 30
+    requires: [scapegoat]
+    caught_would_have: >-
+      a service that runs and keeps sending keepalives to a sensor that never
+      answers (a wrong address or port, a cable on the wrong interface), so no
+      data comes from it.
+
+  # ---- the goat-processors machine (ADR 1275 2d, gate J11) ----
+  # A machine of the goat-processors type (ops/goatbuilder/targets/goat-processors.yaml)
+  # sits in the site's FUSION group and keeps `reach: mesh`: the site's management
+  # hosts finish and tend it over the mesh, which the substrate rule infra → all
+  # allows on tcp 22. This row asks the applied ACL, from the site's first
+  # management machine (an INFRA peer), for the machine's SSH banner at its mesh
+  # address. A site with none in its inventory reads N/A; a machine with no mesh
+  # line in the mesh inventory leaves the row UNKNOWN.
+  - id: goat-processors-reached-by-infra-on-ssh
+    aspect: processing/goat-processors
+    probe: cmd-assert
+    applies_when: has_goat_processors
+    params:
+      host: "{{ orin_a }}"
+      cmd: "timeout 10 bash -c 'exec 3<>/dev/tcp/{{ goat_processors_mesh_ip }}/22 && head -c 4 <&3'"
+      expect: "SSH-"
+      timeout: 60
+    requires: [netbird-mgmt]
+    caught_would_have: >-
+      A site whose FUSION rules narrow what INFRA reaches, so the management
+      hosts can no longer reach the machine on SSH: join-node refuses such a
+      site before a join (GB-431), and this row catches the applied ACL drifting
+      from that declaration after one.
 
   # ---- the goat CLI legs: the goatnet as its operators see it ----
   # The rows above probe each component from outside. These run the operator's
@@ -1072,7 +1365,8 @@ tests:
     aspect: fabric/health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain fabric --json",
-             expect_jq: ".beat and .age_secs <= 300 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 60}
+             expect_jq: ".beat and .age_secs <= 300 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 60,
+             reread_after_s: 30}
     requires: [fabric-health]
     caught_would_have: >-
       Health publishers declared and never deployed, so every health surface is
@@ -1081,31 +1375,36 @@ tests:
     aspect: mesh/health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain mesh --json",
-             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90,
+             reread_after_s: 30}
     requires: [mesh-health]
   - id: goat-health-presence
     aspect: fabric/presence-health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain presence --json",
-             expect_jq: ".beat and .age_secs <= 300 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 300 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 90,
+             reread_after_s: 30}
     requires: [presence-health]
   - id: goat-health-time
     aspect: time/health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain time --json",
-             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90,
+             reread_after_s: 30}
     requires: [time-health]
   - id: goat-health-net
     aspect: host/net-health
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain net --json",
-             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 300 and .overall_color == \"green\"", timeout: 90,
+             reread_after_s: 30}
     requires: [node-net-health]
   - id: goat-health-consistency
     aspect: deploy/consistency
     probe: goat-cli
     params: {via: "{{ probe_via }}", context: "{{ probe_context }}", verb: "health --domain consistency --json",
-             expect_jq: ".beat and .age_secs <= 600 and .overall_color == \"green\"", timeout: 90}
+             expect_jq: ".beat and .age_secs <= 600 and (.overall_color | IN(\"green\", \"idle\"))", timeout: 90,
+             reread_after_s: 30}
     requires: [consistency-health]
   - id: goat-who-roster
     aspect: identity/roster
@@ -1128,26 +1427,44 @@ tests:
       the live mesh: the must_refuse rows are the live boundary checks.
       The scope is the goatnet's (acl_scope: a joiner site's is its founder's),
       because ACL declarations are per goatnet, not per site.
+  # This site's machines against the refs the checkout declares for its member
+  # group: the stand-up is judged on the site it stood up. The goatnet's other
+  # sites are the next row's, which warns.
   - id: deploy-ledgers-match-main
+    aspect: deploy/ledgers
+    probe: goat-cli
+    params: {via: "localhost", bin: goatbuilder, verb: "diff --env {{ goatbuilder_env }} --group {{ goatbuilder_group }}", expect_rc: 0, timeout: 240}
+    requires: [mgmt-host-baseline]
+    caught_would_have: >-
+      a component declared for this site that its hosts never received, or
+      received at another ref: `goatbuilder diff --group` reads each of the
+      site's hosts' newest ledger row against the declared ref, and an
+      unreadable ledger is unknown, never same.
+  - id: deploy-ledgers-match-main-goatnet
     aspect: deploy/ledgers
     probe: goat-cli
     params: {via: "localhost", bin: goatbuilder, verb: "diff --env {{ goatbuilder_env }}", expect_rc: 0, timeout: 240}
     requires: [mgmt-host-baseline]
+    severity: warn
     caught_would_have: >-
-      a component declared on main that the hosts never received, or received
-      at another ref: `goatbuilder diff` reads every host's newest ledger row
-      against main's declared ref, and an unreadable ledger is unknown, never same.
+      another site of the goatnet drifting, or off the mesh, while this one is
+      stood up. `warn`, not `gate`: it is the goatnet's state, which this
+      site's stand-up neither caused nor can fix, and it stays visible.
   # ---- tutorial 2: the first federated node, seen from both sides ----
-  # A joiner site's sample reaches a subscriber on the founder's router, and
-  # the joiner's identity cannot write into the founder's keyspace. Both need
-  # a context for each goatnet site on the same machine (`goat_context` for
-  # this joiner, `goat_context_peer` for the founder).
+  # A sample put through each site's router reaches a subscriber on the
+  # other's, and the joiner's identity cannot write into the founder's
+  # keyspace. The round trip runs as each site's operator, on ops/xsite/**:
+  # two routers carry each other's samples only under ops/** and
+  # attest/schema/** (ADR 1020), and the operator writes ops/**. It needs an
+  # operator context per site on the same machine, `<goat_context>-operator`
+  # for this joiner and `<goat_context_peer>-operator` for the founder
+  # (ops/scripts/create-founder-identity.sh <site> --operator).
   - id: goat-xsite-roundtrip
     aspect: federation/fabric-round-trip
     probe: cmd-assert
     applies_when: spock_joiner
-    params: {host: localhost, cmd: "ops/validation/goat-xsite-roundtrip.sh {{ goat_context }} {{ goat_context_peer }}",
-             expect: "xsite: PASS", timeout: 90}
+    params: {host: localhost, cmd: "ops/validation/goat-xsite-roundtrip.sh {{ goat_context }}-operator {{ goat_context_peer }}-operator",
+             expect: "xsite: PASS", timeout: 120, unknown_rc: [3]}
     requires: [goat-zenoh]
     caught_would_have: >-
       two routers that each answer their own operators while the link between

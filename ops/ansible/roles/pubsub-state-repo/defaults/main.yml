@@ -86,3 +86,11 @@ pubsub_state_portal_keys_dir: /opt/goat-zenoh-portal/operator-keys.d
 pubsub_state_minio_root_user_envvar: ""
 pubsub_state_minio_root_pass_envvar: ""
 pubsub_state_minio_endpoint: "http://127.0.0.1:9000"
+# Every mc run (the deploy play's and the mirror script's) uses this dedicated
+# config directory, whose certs/CAs holds only the site storage CA, with
+# SSL_CERT_FILE set to that CA and SSL_CERT_DIR to an empty directory, so the
+# site CA is the only root mc trusts (an EMPTY SSL_CERT_DIR would fall back to
+# /etc/ssl/certs). Only mc gets these settings: the script's curl and git keep
+# the host's trust.
+pubsub_state_mc_config_dir: /etc/goat/pubsub-state-mirror/mc
+pubsub_state_mc_no_system_certs_dir: /etc/goat/pubsub-state-mirror/no-system-certs

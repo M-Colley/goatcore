@@ -1,0 +1,47 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+#
+# Install the compacted change journal (ADR 1290) into a site's replicated
+# databases: roles/change-journal, README there.
+#
+#   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/ansible-preflight.sh \
+#     -i inventory/mgmt-hosts.ini -i inventory/mgmt-hosts-mesh.ini \
+#     -e target=<site>_hosts change-journal-deploy.yml
+#   ops/scripts/deploy-component.sh change-journal --goatnet <goatnet>
+#
+# Off unless the goatnet turns it on: a host whose change_journal_enabled is not
+# true ends here, before the role, so nothing on it changes and no ledger row
+# is written. The undo is the same play with -e change_journal_state=absent.
+#
+# The journal goes on each site's Spock node: router_role A, or no
+# router_role on a single-host site. A B standby receives it by physical
+# replication and ends here.
+
+- name: change-journal — install the compacted change journal
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: false
+
+  pre_tasks:
+    - name: change-journal | this host's goatnet has not turned the journal on; nothing changes here
+      ansible.builtin.meta: end_host
+      when:
+        - not (change_journal_enabled | default(false) | bool)
+        - (change_journal_state | default('present')) != 'absent'
+
+    - name: change-journal | a B standby receives the journal from its primary; nothing changes here
+      ansible.builtin.meta: end_host
+      when: (router_role | default('A')) != 'A'
+
+    - name: change-journal | the journal goes only where Spock replicates
+      ansible.builtin.assert:
+        that:
+          - participates_in_spock | default(false) | bool
+        fail_msg: >-
+          change-journal: {{ inventory_hostname }} has change_journal_enabled true but
+          participates_in_spock is not true. The journal catches a site up beside Spock
+          (ADR 1290); turn it on only where Spock replicates.
+        quiet: true
+
+  roles:
+    - role: change-journal

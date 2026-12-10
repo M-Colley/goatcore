@@ -1,0 +1,37 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# The one task that writes alertmanager.yml. main.yml imports it; the scoped
+# play obs-alertmanager-render.yml includes it after alertmanager-guard.yml.
+- name: Refuse an ntfy topic URL that names a template other than goat-alertmanager
+  # ntfy renders the page from the template the URL names. Its built-in
+  # `alertmanager` template lists every alert, overflows the 4096-byte message
+  # limit on a group of a few alerts, and ntfy answers 400 (40041), which
+  # Alertmanager drops without retry: the pager stays silent with the rules
+  # firing. goat-alertmanager is the bounded template roles/relay-health
+  # installs. Both paths that write the config pass through here.
+  ansible.builtin.assert:
+    that:
+      # The query parameter itself: template=goat-alertmanager-old or
+      # xtemplate=goat-alertmanager is not it.
+      - (item | length == 0) or (item is search('[?&]template=goat-alertmanager(&|$)'))
+    fail_msg: >-
+      X-ANSIBLE-006 {{ inventory_hostname }}: an ntfy topic URL does not name
+      ?template=goat-alertmanager. ntfy's built-in alertmanager template
+      overflows its message limit on a group of a few alerts and the 400 is
+      not retried. Set the URL's template to goat-alertmanager (installed by
+      roles/relay-health on the ntfy host). Nothing was written.
+    quiet: true
+  loop:
+    - "{{ ntfy_alertmanager_webhook_url | default('') }}"
+    - "{{ ntfy_alertmanager_webhook_url_warning | default('') }}"
+  loop_control:
+    label: ntfy topic URL
+
+- name: Render alertmanager.yml
+  ansible.builtin.template:
+    src: alertmanager.yml.j2
+    dest: "{{ obs_compose_dir }}/alertmanager.yml"
+    owner: root
+    group: root
+    mode: "0644"
+  notify: alertmanager reload

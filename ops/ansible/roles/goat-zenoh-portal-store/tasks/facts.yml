@@ -6,6 +6,6 @@
   ansible.builtin.debug:
     msg: >-
       declared store={{ portal_store }};
-      database {{ portal_db_name }} on {{ portal_db_container }} owned by {{ portal_db_user }};
+      database {{ portal_db_database | default(portal_db_name) }}{{ (' schema ' ~ portal_db_schema) if (admin_stores_shared_database | default(false) | bool) else '' }} on {{ portal_db_container }} owned by {{ portal_db_user }};
       password from {{ portal_db_password_env }};
       archive root {{ portal_sqlite_archive_root }}

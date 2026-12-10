@@ -14,13 +14,10 @@ The release tooling tests each candidate by onboarding a fake person on the goat
 
 ## Decision
 
-The operator asked:
+The questions:
 
-> should it be my own keys or should we make a new key associated with this non person entity and scope only to this prupose and permission?
-
-and added:
-
-> let's keep an eye on the elevated security risk of placing certificates to take automated actions on the machines. doesn't mean it's wrong, but we need to be cognizant of it and how we handle it
+- Does the acceptance run use a person's own keys, or a new key for a non-person identity, scoped to this purpose and permission only?
+- Placing certificates on machines so that they take automated actions is an elevated security risk. It is not ruled out, but it is named and handled deliberately.
 
 Applied:
 

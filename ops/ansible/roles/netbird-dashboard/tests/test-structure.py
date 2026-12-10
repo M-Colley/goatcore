@@ -27,6 +27,8 @@ import yaml
 ROLE_ROOT = Path(__file__).resolve().parent.parent
 DEFAULTS = ROLE_ROOT / "defaults" / "main.yml"
 TASKS = ROLE_ROOT / "tasks" / "main.yml"
+# The OAuth2 client tasks, included from main.yml and from the hub play.
+CLIENT_TASKS = ROLE_ROOT / "tasks" / "oidc-client.yml"
 HANDLERS = ROLE_ROOT / "handlers" / "main.yml"
 ENV_TEMPLATE = ROLE_ROOT / "templates" / "dashboard.env.j2"
 
@@ -82,7 +84,7 @@ def main() -> int:
     print("=" * 60)
 
     defaults = yaml.safe_load(DEFAULTS.read_text())
-    tasks_text = TASKS.read_text()
+    tasks_text = TASKS.read_text() + CLIENT_TASKS.read_text()
     handlers = yaml.safe_load(HANDLERS.read_text())
     env_template = ENV_TEMPLATE.read_text()
 
@@ -202,12 +204,23 @@ def main() -> int:
         handler_names,
     )
 
-    # -- Item 8 (audience whitelist): client_id in audience array --
+    # -- Item 8 (audience whitelist): the audience the dashboard asks for is
+    # the one its client whitelists, and defaults to the client id --
     print("\n[8/9] audience whitelist (Hydra rejects unknown audiences)")
     t.assert_contains(
-        "tasks: POST body audience contains client_id",
+        "tasks: POST body audience is the dashboard's audience",
         tasks_text,
-        '- "{{ netbird_dashboard_oidc_client_id }}"',
+        '- "{{ netbird_dashboard_oidc_audience }}"',
+    )
+    t.assert_contains(
+        "template: AUTH_AUDIENCE is the same audience",
+        (ROLE_ROOT / "templates" / "dashboard.env.j2").read_text(),
+        "AUTH_AUDIENCE={{ netbird_dashboard_oidc_audience }}",
+    )
+    t.assert_contains(
+        "defaults: the audience defaults to the client id",
+        (ROLE_ROOT / "defaults" / "main.yml").read_text(),
+        'netbird_dashboard_oidc_audience: "{{ netbird_dashboard_oidc_client_id }}"',
     )
 
     # -- Item 9: every dashboard router has the

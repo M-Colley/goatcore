@@ -29,7 +29,7 @@ Build a **unit reference & verification service** on the portal intake path, bac
 
 ## Alternatives considered
 
-- **Free-text only (status quo).** Rejected — the operator ask is exactly to remove the typo/inconsistency/unverifiability of free text across a coalition.
+- **Free-text only (status quo).** Rejected — the requirement is exactly to remove the typo/inconsistency/unverifiability of free text across a coalition.
 - **Ingest open/leaked code datasets now.** Rejected — the codes are controlled; the only "open" copies are leaks. Security + legal non-starter. Open **names** are fine.
 - **Wait for accreditation and build nothing now.** Rejected — the match engine, provenance model, intake UX, and open-source name seed are all buildable now and are precisely the substrate the authoritative adapters plug into. Building them first de-risks the phase-2 ingest to a data-loading exercise.
 - **Live query into the registries at onboarding.** Rejected — those systems are not integration surfaces we drive live; batch reference ingest is the right coupling and works offline.

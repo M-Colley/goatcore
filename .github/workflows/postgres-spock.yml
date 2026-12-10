@@ -12,9 +12,18 @@ on:
   pull_request:
     paths:
       - 'ops/postgres/spock/**'
+      - 'ops/scripts/spock-reseed.py'
+      # The reseed step applies the change journal (journal-catch-up below).
+      - 'ops/postgres/change-journal/sql/**'
       - 'ops/ansible/site-seed-from-peer.yml'
       - 'ops/ansible/templates/seed-from-peer-*'
       - 'ops/ansible/roles/revocation-ledger-bootstrap/**'
+      # goat's pg_hba and pg_ident blocks (hba-writer, in the revoker's job).
+      - 'ops/ansible/files/postgres-a-hba.py'
+      # spire-server's datastore over postgres-a's socket (spire-socket, same job).
+      - 'ops/compose/mgmt-host/docker-compose.spire.yml'
+      - 'ops/ansible/roles/spire/tasks/datastore-socket.yml'
+      - 'ops/ansible/roles/spire/templates/server.conf.j2'
       - 'ops/ansible/roles/ory-narrow-repset/**'
       - 'ops/ansible/roles/spock-mesh-peering/**'
       # Refuses subscriptions with forward_origins set (forward-origins below).
@@ -24,6 +33,11 @@ on:
       - 'ops/compose/mgmt-host/docker-compose.obs.yml'
       - 'ops/compose/mgmt-host/monitoring/postgres-exporter-queries.yml'
       - 'ops/ansible/roles/observability/**'
+      # The hub's list of what a severed site committed (sever-list below).
+      - 'ops/postgres/sever-list/**'
+      - 'ops/scripts/sever-list.py'
+      - 'ops/scripts/test_sever_list.py'
+      - 'ops/ansible/sever-list.yml'
       - '.github/workflows/postgres-spock.yml'
   workflow_dispatch:
 
@@ -42,14 +56,14 @@ permissions:
 jobs:
   revocation-rollout:
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 10
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Populated guard rollout and stale replica writes
         run: python3 ops/postgres/spock/tests/revocation-rollout/test_rollout.py
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Install the pinned Ansible test runner
@@ -58,6 +72,23 @@ jobs:
         run: python3 ops/postgres/spock/tests/revocation-rollout/test_ansible_bootstrap.py
       - name: Seed retry preserves ledger rows and trigger modes
         run: python3 ops/postgres/spock/tests/seed-retry/test_seed_retry.py
+      # The helper `goatbuilder join-node --reseed` runs, one step per call: its
+      # steps refuse with their codes and a stopped run resumes from its journal.
+      - name: The re-seed helper's steps refuse and resume as journaled
+        run: python3 ops/scripts/spock-reseed.py --self-test
+      # The jobs below run the published image while its inputs are unchanged.
+      - name: ci-image.sh pulls only while the image's inputs are unchanged
+        run: ops/postgres/spock/tests/ci-image/test.sh
+      - name: The build job takes ensure for a conf/ or init/ change, the source build otherwise
+        run: python3 ops/postgres/spock/tests/ci-image/test_build_path.py
+      # ADR 1296: a host born with admin_stores_shared_database makes goat_admin
+      # and none of the admin stores' own databases; any other host, all four.
+      - name: A first boot makes the admin stores' own databases only when born with the flag false
+        run: ops/postgres/spock/tests/init-admin-stores/run.sh
+      # The contrib cache is tied back to pgEdge: its header signature checks
+      # against pgEdge's pinned key and nothing else (the pull adds about a minute).
+      - name: The contrib cache's provenance check refuses any key but pgEdge's
+        run: ops/postgres/spock/tests/contrib-provenance/run.sh
 
   reproducible:
     # Build the image twice from this commit with the settings
@@ -69,22 +100,91 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    # What this run compared, and so what the build job publishes on a push:
+    # none, source or layered.
+    outputs:
+      path: ${{ steps.path.outputs.path }}
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # A run that publishes an image built from the sources builds those
+      # sources twice here and compares them. Nothing to build when the
+      # image's inputs are those of the published image (ci-image.sh scope):
+      # the build job then retags the pinned digest and builds nothing. A pull
+      # request that changes only conf/ or init/ publishes nothing, and builds,
+      # twice, the published image by digest with those files copied over it
+      # (the image ci-image.sh overlay makes). Every other change builds from
+      # the sources.
+      - name: Have the image's inputs changed, and which?
+        id: img
+        run: ops/postgres/spock/ci-image.sh scope
+      - name: Builder
+        if: steps.img.outputs.scope != 'published'
+        run: docker buildx create --name repro --driver docker-container >/dev/null
+      # A push that changes only conf/ or init/ goes on when this build cannot
+      # finish (an outside package source down): the layered build below
+      # takes its place, and the build job publishes that image.
       - name: Build twice
+        id: src
+        if: steps.img.outputs.scope != 'published'
+        continue-on-error: ${{ github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay' }}
+        env:
+          OVERLAY_ONLY: ${{ github.event_name == 'pull_request' && steps.img.outputs.scope == 'overlay' }}
         run: |
           set -euo pipefail
           SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
           export SOURCE_DATE_EPOCH
-          docker buildx create --name repro --driver docker-container >/dev/null
+          file=()
+          if [ "$OVERLAY_ONLY" = true ]; then
+            ops/postgres/spock/ci-image.sh overlay-file "$RUNNER_TEMP/overlay.Dockerfile"
+            file=(-f "$RUNNER_TEMP/overlay.Dockerfile")
+          fi
+          # Side b cannot reach dnf.pgedge.com: a source build that takes its
+          # contrib from the cache (CONTRIB_FROM=cache) never needs that repo,
+          # and must give the same layers as side a.
+          offline=()
+          if [ "$OVERLAY_ONLY" != true ] && grep -qx 'ARG CONTRIB_FROM=cache' ops/postgres/spock/Dockerfile; then
+            offline=(--add-host dnf.pgedge.com:127.0.0.1)
+          fi
+          for side in a b; do
+            extra=()
+            if [ "$side" = b ]; then extra=("${offline[@]}"); fi
+            docker buildx build --builder repro --platform linux/amd64 --no-cache \
+              --provenance=false --sbom=false --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
+              --output "type=oci,dest=$RUNNER_TEMP/$side.tar,rewrite-timestamp=true" \
+              "${extra[@]}" "${file[@]}" ops/postgres/spock
+          done
+      # The push's source build did not finish and only conf/ or init/
+      # changed: the published image by digest with this commit's conf/ and
+      # init/ copied over it (ci-image.sh overlay-file), built twice. This is
+      # the image the build job then publishes, labelled as layered.
+      - name: Build the layered image twice, when the source build did not finish
+        id: layered
+        if: github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay' && steps.src.outcome == 'failure'
+        run: |
+          set -euo pipefail
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          ops/postgres/spock/ci-image.sh overlay-file "$RUNNER_TEMP/layered.Dockerfile"
           for side in a b; do
             docker buildx build --builder repro --platform linux/amd64 --no-cache \
               --provenance=false --sbom=false --build-arg "SOURCE_DATE_EPOCH=$SOURCE_DATE_EPOCH" \
               --output "type=oci,dest=$RUNNER_TEMP/$side.tar,rewrite-timestamp=true" \
-              ops/postgres/spock
+              -f "$RUNNER_TEMP/layered.Dockerfile" ops/postgres/spock
           done
+          echo "::warning title=postgres-spock layered::the source build did not finish; this push publishes the published image with this commit's conf/ and init/ copied over it"
       - name: Same layers from both builds
+        if: steps.img.outputs.scope != 'published'
         run: python3 ops/postgres/spock/tests/reproducible/compare.py "$RUNNER_TEMP/a.tar" "$RUNNER_TEMP/b.tar"
+      - name: What this run compared
+        id: path
+        env:
+          SCOPE: ${{ steps.img.outputs.scope }}
+          LAYERED: ${{ steps.layered.outcome }}
+        run: |
+          if [ "$SCOPE" = published ]; then path=none
+          elif [ "$LAYERED" = success ]; then path=layered
+          else path=source; fi
+          echo "path=$path" | tee -a "$GITHUB_OUTPUT"
 
   smoke-test:
     # Build the image for the native arch only and run it briefly — verifies
@@ -95,18 +195,35 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
 
       - name: Build image (native arch only)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
+        continue-on-error: true
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/postgres/spock
           load: true
           tags: postgres-spock:smoke
           cache-from: type=gha,scope=postgres-spock
           cache-to: type=gha,mode=max,scope=postgres-spock,ignore-error=true
+      # The build did not finish (an outside package source down): when only
+      # conf/ or init/ changed, the published image with this change's conf/ and
+      # init/ (ci-image.sh overlay, its image id in the log); a change to the
+      # Dockerfile or build/ fails here, by name.
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock:smoke
 
       - name: Verify running container (single-instance config check)
         run: |
@@ -173,6 +290,12 @@ jobs:
             echo "  $db: spock extension loaded"
           done
           docker rm -f pg-smoke >/dev/null
+
+      - name: spire-server's uid has a name for peer authentication, and maps only to spire
+        run: bash ops/postgres/spock/tests/spire-peer/run.sh postgres-spock:smoke
+
+      - name: The Unix socket signs in by peer through postgres-a-local, kept by the entrypoint
+        run: bash ops/postgres/spock/tests/local-ident/run.sh postgres-spock:smoke
 
       - name: Two-instance Spock replication
         run: |
@@ -304,20 +427,85 @@ jobs:
       matrix:
         guard: ['0', '1']
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
       - name: Build image (native arch only)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
+        continue-on-error: true
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/postgres/spock
           load: true
           tags: postgres-spock:smoke
           cache-from: type=gha,scope=postgres-spock
+      # The build did not finish (an outside package source down): when only
+      # conf/ or init/ changed, the published image with this change's conf/ and
+      # init/ (ci-image.sh overlay, its image id in the log); a change to the
+      # Dockerfile or build/ fails here, by name.
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock:smoke
       - name: Induced partition, GUARD=${{ matrix.guard }}
         env:
           IMAGE: postgres-spock:smoke
           GUARD: ${{ matrix.guard }}
         run: ops/postgres/spock/tests/partition-revoke/run.sh
+
+  revoke-identity-role:
+    # goat_revoke_identity (revocation-guard/kratos.sql): the onboard-runner's
+    # role revokes an identity through the ledger and can do nothing else.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
+      - name: Build image (native arch only)
+        id: build
+        continue-on-error: true
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ops/postgres/spock
+          load: true
+          tags: postgres-spock:smoke
+          cache-from: type=gha,scope=postgres-spock
+      # The build did not finish (an outside package source down): when only
+      # conf/ or init/ changed, the published image with this change's conf/ and
+      # init/ (ci-image.sh overlay, its image id in the log); a change to the
+      # Dockerfile or build/ fails here, by name.
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock:smoke
+      - name: The revoker role revokes and can do nothing else
+        env:
+          IMAGE: postgres-spock:smoke
+        run: ops/postgres/spock/tests/revoke-identity-role/run.sh
+      # goat's marked blocks in the server's hba_file and ident_file
+      # (ops/ansible/files/postgres-a-hba.py), on the same image.
+      - name: goat's pg_hba and pg_ident blocks load, match first and do not stack
+        env:
+          IMAGE: postgres-spock:smoke
+        run: bash ops/postgres/spock/tests/hba-writer/run.sh
+      # spire-server's datastore over postgres-a's Unix socket: the volume's
+      # owner when spire-server is started first, the socket-peer block's
+      # logins, and spire-server healthy on it (roles/spire/tasks/datastore-socket.yml).
+      - name: spire-server reaches postgres-a over the shared socket, as spire only
+        env:
+          IMAGE: postgres-spock:smoke
+        run: bash ops/postgres/spock/tests/spire-socket/run.sh
 
   exporter-every-database:
     # The mgmt host's postgres-exporter, run as docker-compose.obs.yml runs it,
@@ -326,19 +514,104 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
       - name: Build image (native arch only)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
+        continue-on-error: true
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/postgres/spock
           load: true
           tags: postgres-spock:smoke
           cache-from: type=gha,scope=postgres-spock
+      # The build did not finish (an outside package source down): when only
+      # conf/ or init/ changed, the published image with this change's conf/ and
+      # init/ (ci-image.sh overlay, its image id in the log); a change to the
+      # Dockerfile or build/ fails here, by name.
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock:smoke
       - name: A conflict in kratos reaches spock_resolutions_total
         env:
           IMAGE: postgres-spock:smoke
         run: ops/postgres/spock/tests/exporter-every-database/run.sh
+
+  sever-list:
+    # After a sever, the hub lists the rows the severed site's node committed
+    # since a time (ADR 1205 D11): two Spock sites, real apply both ways.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
+      - name: Build image (native arch only)
+        id: build
+        continue-on-error: true
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ops/postgres/spock
+          load: true
+          tags: postgres-spock:smoke
+          cache-from: type=gha,scope=postgres-spock
+      # The build did not finish (an outside package source down): when only
+      # conf/ or init/ changed, the published image with this change's conf/ and
+      # init/ (ci-image.sh overlay, its image id in the log); a change to the
+      # Dockerfile or build/ fails here, by name.
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock:smoke
+      - name: The wrapper parses and judges what the play read
+        run: python3 -W error::ResourceWarning ops/scripts/test_sever_list.py
+      - name: The list at the hub holds exactly the severed site's later rows
+        env:
+          IMAGE: postgres-spock:smoke
+        run: ops/postgres/sever-list/test-two-site.sh
+
+  journal-catch-up:
+    # spock-reseed.py's reseed step applies the founder's change journal (ADR
+    # 1290) before its copy plan: two Spock sites, the founder's slot for the
+    # other lost, and only the table the journal does not track is copied.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
+      - name: Build image (native arch only)
+        id: build
+        continue-on-error: true
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: ops/postgres/spock
+          load: true
+          tags: postgres-spock:smoke
+          cache-from: type=gha,scope=postgres-spock
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock:smoke
+      - name: A site whose slot was lost catches up from the founder's journal
+        env:
+          IMAGE: postgres-spock:smoke
+        run: ops/postgres/spock/tests/journal-catch-up/run.sh
 
   forward-origins:
     # A subscription with forward_origins set in a mesh replicates in a loop.
@@ -350,20 +623,36 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: Install the pinned Ansible test runner
         run: python3 -m pip install ansible-core==2.20.3
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      # The published image when its inputs are unchanged (ops/postgres/spock/ci-image.sh);
+      # built here only when they changed or the pull failed.
+      - name: Published image, when its inputs are unchanged
+        id: img
+        run: ops/postgres/spock/ci-image.sh load postgres-spock:smoke
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        if: steps.img.outputs.pulled != 'true'
       - name: Build image (native arch only)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        id: build
+        continue-on-error: true
+        if: steps.img.outputs.pulled != 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/postgres/spock
           load: true
           tags: postgres-spock:smoke
           cache-from: type=gha,scope=postgres-spock
+      # The build did not finish (an outside package source down): when only
+      # conf/ or init/ changed, the published image with this change's conf/ and
+      # init/ (ci-image.sh overlay, its image id in the log); a change to the
+      # Dockerfile or build/ fails here, by name.
+      - name: The published image with this change's conf/ and init/, when the build did not finish
+        if: steps.img.outputs.pulled != 'true' && steps.build.outcome == 'failure'
+        run: ops/postgres/spock/ci-image.sh overlay postgres-spock:smoke
       - name: Three sites with forward_origins all are refused, empty passes
         env:
           IMAGE: postgres-spock:smoke
@@ -371,11 +660,19 @@ jobs:
 
   build:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    needs: [smoke-test, revocation-rollout, partition-revoke, reproducible]
+    # Both platforms build on this amd64 runner; the linux/arm64 RUN steps
+    # execute emulated. On a cold cache, a stage that compiles from source
+    # (such as an OpenSSL FIPS provider) takes well over 20 minutes on arm64.
+    timeout-minutes: 60
+    needs: [smoke-test, revocation-rollout, partition-revoke, revoke-identity-role, reproducible]
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      # Empty when this run built nothing: the retag path republishes an
+      # image an earlier run built, and this run does not attest it.
+      digest: ${{ steps.build.outputs.digest || steps.layered-push.outputs.digest }}
     steps:
       # ghcr requires a lowercase namespace and the usareur-af org owner is
       # mixed-case, so `${{ github.repository_owner }}` alone breaks the push.
@@ -388,16 +685,27 @@ jobs:
       - name: Resolve self-referential registry namespace (lowercased)
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/postgres-spock" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      # No setup-qemu — our Dockerfile has only COPY statements over a
-      # multi-arch base. Buildx pulls pre-built per-arch layers and layers
-      # our files on top; nothing executes on the target platform.
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      # A pull request whose image inputs are unchanged builds nothing here: it
+      # would push nothing, and the published image is the same tree's. One that
+      # changes only conf/ or init/ runs ci-image.sh ensure: the source build adds
+      # nothing for those files, and ensure gives the published image with them
+      # copied over it when that build cannot reach its package sources. Any
+      # other change to the inputs takes the source build below. A push always
+      # does. (tests/ci-image/test_build_path.py holds these paths.)
+      - name: Have the image's inputs changed, and which?
+        id: img
+        run: ops/postgres/spock/ci-image.sh scope
+
+      # No setup-qemu step: the runner image already runs linux/arm64 RUN
+      # steps under emulation, so every RUN in the Dockerfile executes once
+      # per platform, the arm64 one several times slower.
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -405,7 +713,7 @@ jobs:
 
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
@@ -415,10 +723,36 @@ jobs:
             type=match,pattern=postgres-spock/v(.*),group=1
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
+      - name: The image, when only conf/ or init/ changed
+        if: github.event_name == 'pull_request' && steps.img.outputs.scope == 'overlay'
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:build
+
+      # A push whose inputs are the published image's publishes that image
+      # again under this run's tags, by its pinned digest: nothing is built,
+      # and no package source is read.
+      - name: Retag the pinned image, when the inputs are the published image's
+        if: github.event_name != 'pull_request' && steps.img.outputs.scope == 'published'
+        env:
+          TAGS: ${{ steps.meta.outputs.tags }}
+        run: |
+          set -euo pipefail
+          pinned="$(sed -n 's/^image=//p' ops/postgres/spock/ci-image.txt)"
+          [ -n "$pinned" ] || { echo "ci-image.txt records no image" >&2; exit 1; }
+          args=()
+          while IFS= read -r tag; do
+            [ -n "$tag" ] && args+=(-t "$tag")
+          done <<< "$TAGS"
+          docker buildx imagetools create "${args[@]}" "$pinned"
+
       - name: Build and push
         id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        if: steps.img.outputs.scope == 'full' || (github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay' && needs.reproducible.outputs.path == 'source')
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          # The attestations are signed in the attest job (ADR 1318); BuildKit's
+          # own would put attestation manifests in the index.
+          provenance: false
+          sbom: false
           context: ops/postgres/spock
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
@@ -426,3 +760,83 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=postgres-spock
           cache-to: type=gha,mode=max,scope=postgres-spock,ignore-error=true
+
+      # A push that changed only conf/ or init/ whose source build did not
+      # finish (the reproducible job compared the layered image instead):
+      # publish the published image, by its pinned digest, with this commit's
+      # conf/ and init/ copied over it. Its labels name the base digest and
+      # say it is layered, and it carries a layered-sha- tag as well, so it is
+      # never taken for a build from the sources.
+      - name: Layered image's Dockerfile, labels and tag
+        id: layered
+        if: github.event_name != 'pull_request' && steps.img.outputs.scope == 'overlay' && needs.reproducible.outputs.path == 'layered'
+        run: |
+          set -euo pipefail
+          base="$(sed -n 's/^image=//p' ops/postgres/spock/ci-image.txt)"
+          base_rev="$(sed -n 's/^revision=//p' ops/postgres/spock/ci-image.txt)"
+          [ -n "$base" ] || { echo "ci-image.txt records no image" >&2; exit 1; }
+          ops/postgres/spock/ci-image.sh overlay-file "$RUNNER_TEMP/layered.Dockerfile"
+          {
+            echo "file=$RUNNER_TEMP/layered.Dockerfile"
+            echo "labels<<LABELS"
+            echo "org.goat.postgres-spock.build=layered"
+            echo "org.goat.postgres-spock.base.revision=$base_rev"
+            echo "org.opencontainers.image.base.name=$base"
+            echo "org.opencontainers.image.base.digest=${base#*@}"
+            echo "LABELS"
+            echo "tag=$REGISTRY_IMAGE:layered-sha-${GITHUB_SHA::7}"
+          } >> "$GITHUB_OUTPUT"
+          echo "::warning title=postgres-spock layered::publishing $base with this commit's conf/ and init/ copied over it; the source build did not finish"
+
+      - name: Publish the layered image
+        id: layered-push
+        if: steps.layered.outcome == 'success'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          # The attestations are signed in the attest job (ADR 1318); BuildKit's
+          # own would put attestation manifests in the index.
+          provenance: false
+          sbom: false
+          context: ops/postgres/spock
+          file: ${{ steps.layered.outputs.file }}
+          platforms: linux/amd64,linux/arm64
+          push: true
+          no-cache: true
+          tags: |
+            ${{ steps.meta.outputs.tags }}
+            ${{ steps.layered.outputs.tag }}
+          labels: |
+            ${{ steps.meta.outputs.labels }}
+            ${{ steps.layered.outputs.labels }}
+
+      - name: The image name for the attest job
+        id: image
+        run: echo "image=$REGISTRY_IMAGE" >> "$GITHUB_OUTPUT"
+
+  # Signed provenance and per-platform SBOMs for an index published from main
+  # or a tag, the refs a pin may name (ADR 1318 decision 4). An index pushed
+  # from any other ref (a workflow_dispatch on a branch) is never attested.
+  # The action's steps run in this job, so the certificate names this
+  # workflow as the signer.
+  attest:
+    needs: [build]
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) && needs.build.outputs.digest != '' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # push-to-registry writes the attestations beside the image.
+      packages: write
+      # Signed under this job's OIDC identity, recorded in this repository's attestations.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provenance and per-platform SBOMs, signed and verified
+        uses: ./.github/actions/attest-image
+        with:
+          image: ${{ needs.build.outputs.image }}
+          digest: ${{ needs.build.outputs.digest }}
+          signer-workflow: .github/workflows/postgres-spock.yml

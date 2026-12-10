@@ -1,0 +1,42 @@
+# promtool unit test for NetBirdStrayAdmin (rules/netbird-admin.yml).
+#
+# Run by .github/workflows/goat-obs-checks.yml; locally with
+#   promtool test rules ops/compose/mgmt-host/monitoring/tests/netbird-stray-admin.test.yml
+#
+# netbird_admin_reconcile_stray_admins is a gauge the reconciler rewrites on
+# every tick (5 minutes). One stray admin held past 10 minutes fires; a stray
+# admin removed before then, and a count of zero, do not.
+rule_files:
+  - ../rules/netbird-admin.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 5m
+    external_labels:
+      site: zagros-a
+    input_series:
+      - series: 'netbird_admin_reconcile_stray_admins{instance="mgmt-a"}'
+        values: '0 0 1 1 1 1 0 0'
+      - series: 'netbird_admin_reconcile_stray_admins{instance="mgmt-b",site="zagros-b"}'
+        values: '0 0 0 0 1 0 0 0'
+    alert_rule_test:
+      - eval_time: 5m
+        alertname: NetBirdStrayAdmin
+        exp_alerts: []
+      # mgmt-a has held one stray admin since 10m: fires at 20m. mgmt-b's
+      # lasted one tick: silent.
+      - eval_time: 20m
+        alertname: NetBirdStrayAdmin
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: netbird
+              instance: mgmt-a
+            exp_annotations:
+              summary: "1 NetBird admin(s) at zagros-a that no Kratos identity there entitles"
+              description: "The NetBird admin reconciler found human NetBird admins whose active Kratos identity does not hold PLATFORM-ADMIN (the STRAY lines in its journal name them). A NetBird admin that no site's Kratos entitles may have been written into users.role directly, possibly at another site and replicated here (ADR 1205 D10). If the person should not be an admin, run goat admin platform-admin revoke for them, or ops/ansible/netbird-role-realign.yml; if they should, grant PLATFORM-ADMIN at the hub."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/platform-admin-lifecycle.md"
+      - eval_time: 35m
+        alertname: NetBirdStrayAdmin
+        exp_alerts: []

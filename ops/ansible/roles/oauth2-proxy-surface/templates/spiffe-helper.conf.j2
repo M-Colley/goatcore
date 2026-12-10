@@ -1,0 +1,12 @@
+# Rendered by ops/ansible/roles/oauth2-proxy-surface/ — DO NOT EDIT ON HOST.
+# spiffe-helper for the {{ oauth2_proxy_surface_name }} door: the door's
+# X.509-SVID (spiffe://<trust domain>/oauth2-proxy-{{ oauth2_proxy_surface_name }}),
+# its key and the SPIRE bundle, named in OAUTH2_PROXY_UPSTREAM_* in the env file.
+agent_address         = "/run/spire/sockets/agent.sock"
+cmd                   = ""
+cmd_args              = ""
+cert_dir              = "/svid"
+svid_file_name        = "svid.pem"
+svid_key_file_name    = "svid-key.pem"
+svid_bundle_file_name = "bundle.pem"
+renew_signal          = ""

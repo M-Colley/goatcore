@@ -1,0 +1,201 @@
+---
+# billie-kid-deploy.yml: one kid on a Billie node, from its pinned, signed
+# release (gate J17; docs/design/goatbuilder-build-targets.md section 3.4).
+#
+# The play of each release component `billie-kid-<kid>`, which its pins row
+# names (deploy_playbook in ops/pins/fleet-pins.yaml).
+# join-node runs it in phase 13 of a machine of the type billie only where a
+# sensor the machine declares (billie_sensors) names the kid; `goatbuilder
+# deploy` runs it on a group, and a host whose sensors do not name the kid is
+# left alone. goatbuilder has fetched open-billie's SHA256SUMS, verified its
+# signature for open-billie's release workflow at the pin's tag, and held the
+# bundle to it, on the operator's machine. Never run by hand with files
+# nothing verified.
+#
+# open-billie installs and runs its own kids; this play calls its commands and
+# reimplements none of them:
+#   1. the release-file role puts the verified bundle in place;
+#   2. the bundle's checksum line, which `billie kid install` requires, is
+#      written from that verified file itself, so the only trust is the signed
+#      SHA256SUMS (the release's own sidecar is not fetched);
+#   3. `billie network configure` gives the sensor link its address, when the
+#      sensor declares its interface and address;
+#   4. `billie kid install` loads the bundle, unless that version is installed;
+#   5. `billie kid configure` sets the declared listener, transport, bind
+#      address, port and source network, and `billie kid activate` starts it;
+#      a kid already active with the declared listener is left running;
+#   6. `billie kid status` must say active.
+# A kid no sensor declares is never deactivated here: the billie commands stay
+# supported on their own, so `doctor --target billie --live` reports such a kid
+# instead.
+- name: billie-kid | install, configure and activate the declared sensor's kid
+  hosts: "{{ target | mandatory }}"
+  gather_facts: true
+  become: true
+  vars:
+    billie_cli: /usr/local/bin/billie
+    _bk_kid: "{{ release_file_component | regex_replace('^billie-kid-', '') }}"
+    _bk_current: "{{ release_file_root | default('/opt/goat/releases') }}/{{ release_file_component }}/current"
+    _bk_sensors: "{{ (billie_sensors | default([], true)) | selectattr('kid', 'equalto', _bk_kid) | list }}"
+  pre_tasks:
+    - name: billie-kid | the component is a kid's
+      ansible.builtin.assert:
+        that:
+          - release_file_component is match('^billie-kid-[a-z0-9][a-z0-9-]*$')
+        fail_msg: "{{ release_file_component }} is not a kid's release component (billie-kid-<kid>)"
+        quiet: true
+
+    - name: billie-kid | a host whose sensors do not name the kid is left alone
+      ansible.builtin.meta: end_host
+      when: _bk_sensors | length == 0
+
+    - name: billie-kid | one sensor names the kid
+      ansible.builtin.assert:
+        that:
+          - _bk_sensors | length == 1
+        fail_msg: "{{ inventory_hostname }} declares the kid {{ _bk_kid }} for more than one sensor; a kid has one listener at a time"
+        quiet: true
+
+    - name: billie-kid | the platform is installed
+      ansible.builtin.stat:
+        path: "{{ billie_cli }}"
+      register: _bk_cli
+
+    - name: billie-kid | the platform comes first
+      ansible.builtin.assert:
+        that:
+          - _bk_cli.stat.exists
+        fail_msg: "{{ billie_cli }} is not on {{ inventory_hostname }}: install the release component billie-platform first (its phase 13 entry runs before the kids')"
+        quiet: true
+  roles:
+    - role: release-file
+  tasks:
+    - name: billie-kid | install, configure and activate
+      vars:
+        _bk_s: "{{ _bk_sensors | first }}"
+      block:
+        - name: billie-kid | the bundle the release-file role put in place
+          ansible.builtin.command: readlink -e "{{ _bk_current }}"
+          register: _bk_bundle
+          changed_when: false
+
+        - name: billie-kid | the bundle's kid and version, from its name
+          ansible.builtin.set_fact:
+            _bk_parts: "{{ _bk_bundle.stdout | basename | regex_search('^billie-kid-([a-z0-9-]+)_([0-9A-Za-z.+~-]+)_(amd64|arm64)[.]tar[.]gz$', '\\1', '\\2') }}"
+
+        - name: billie-kid | it is this kid's bundle
+          ansible.builtin.assert:
+            that:
+              - _bk_parts is not none
+              - _bk_parts | length == 2
+              - _bk_parts[0] == _bk_kid
+            fail_msg: "{{ _bk_bundle.stdout }} is not a bundle of the kid {{ _bk_kid }} (billie-kid-{{ _bk_kid }}_<version>_<arch>.tar.gz)"
+            quiet: true
+
+        - name: billie-kid | the bundle's checksum line, from the verified file
+          ansible.builtin.command:
+            argv: [sha256sum, "{{ _bk_bundle.stdout }}"]
+          register: _bk_sum
+          changed_when: false
+
+        - name: billie-kid | the checksum file billie kid install reads
+          ansible.builtin.copy:
+            dest: "{{ _bk_bundle.stdout }}.sha256"
+            content: "{{ _bk_sum.stdout.split()[0] }}  {{ _bk_bundle.stdout | basename }}\n"
+            owner: root
+            group: root
+            mode: "0644"
+
+        - name: billie-kid | the addresses the sensor link has now
+          ansible.builtin.command:
+            argv: [ip, -4, -o, addr, show, dev, "{{ _bk_s.interface }}"]
+          when: _bk_s.interface is defined and _bk_s.address is defined
+          register: _bk_link
+          changed_when: false
+          failed_when: false
+
+        - name: billie-kid | the sensor link's address
+          ansible.builtin.command:
+            argv: ["{{ billie_cli }}", network, configure, --interface, "{{ _bk_s.interface }}", --address, "{{ _bk_s.address }}", --yes]
+          when:
+            - _bk_s.interface is defined and _bk_s.address is defined
+            - (' ' ~ _bk_s.address ~ ' ') not in (' ' ~ (_bk_link.stdout | default('')) ~ ' ')
+          changed_when: true
+
+        - name: billie-kid | whether this version is installed
+          ansible.builtin.stat:
+            path: "/opt/billie/kids/{{ _bk_kid }}/{{ _bk_parts[1] }}"
+          register: _bk_installed
+
+        - name: billie-kid | install the bundle
+          ansible.builtin.command:
+            argv: ["{{ billie_cli }}", kid, install, "{{ _bk_bundle.stdout }}", --checksum, "{{ _bk_bundle.stdout }}.sha256"]
+          when: not _bk_installed.stat.exists
+          changed_when: true
+
+        - name: billie-kid | the listener it runs with now
+          ansible.builtin.slurp:
+            src: "/etc/billie/kids/{{ _bk_kid }}/listener.json"
+          register: _bk_listener
+          failed_when: false
+
+        - name: billie-kid | whether it is active
+          ansible.builtin.command:
+            argv: [systemctl, is-active, "billie-kid-{{ _bk_kid }}.service"]
+          register: _bk_active
+          changed_when: false
+          failed_when: false
+
+        - name: billie-kid | whether the declared listener is the one it runs
+          ansible.builtin.set_fact:
+            _bk_current_listener: "{{ (_bk_listener.content | b64decode | from_json) if (_bk_listener.content is defined) else {} }}"
+
+        - name: billie-kid | whether anything is to change
+          ansible.builtin.set_fact:
+            _bk_same: >-
+              {{ _bk_active.stdout == 'active'
+                 and _bk_installed.stat.exists
+                 and _bk_current_listener.get('transport') == _bk_s.transport
+                 and _bk_current_listener.get('hostAddress') == _bk_s.bind_address
+                 and (_bk_current_listener.get('hostPort') | int) == (_bk_s.port | int)
+                 and (_bk_s.listener is not defined or _bk_current_listener.get('name') == _bk_s.listener) }}
+
+        # billie kid configure refuses an active kid: a declared kid whose
+        # listener changed is stopped, configured and started again.
+        - name: billie-kid | stop it before its listener changes
+          ansible.builtin.command:
+            argv: ["{{ billie_cli }}", kid, deactivate, "{{ _bk_kid }}"]
+          when: _bk_active.stdout == 'active' and not (_bk_same | bool)
+          changed_when: true
+
+        - name: billie-kid | configure the declared listener
+          ansible.builtin.command:
+            argv: >-
+              {{ [billie_cli, 'kid', 'configure', _bk_kid, '--transport', _bk_s.transport,
+                  '--bind-address', _bk_s.bind_address, '--port', (_bk_s.port | string),
+                  '--source-cidr', _bk_s.source_cidr, '--version', _bk_parts[1]]
+                 + (['--listener', _bk_s.listener] if _bk_s.listener is defined else []) }}
+          when: not (_bk_same | bool)
+          changed_when: true
+
+        - name: billie-kid | activate it
+          ansible.builtin.command:
+            argv: ["{{ billie_cli }}", kid, activate, "{{ _bk_kid }}", --version, "{{ _bk_parts[1] }}"]
+          when: not (_bk_same | bool)
+          changed_when: true
+
+        - name: billie-kid | it is active
+          ansible.builtin.command:
+            argv: ["{{ billie_cli }}", kid, status, "{{ _bk_kid }}"]
+          register: _bk_status
+          changed_when: false
+          failed_when: _bk_status.rc != 0 or ('active' not in _bk_status.stdout) or ('inactive' in _bk_status.stdout)
+      rescue:
+        - name: billie-kid | a kid that did not install or start has no current file
+          ansible.builtin.file:
+            path: "{{ _bk_current }}"
+            state: absent
+
+        - name: billie-kid | it failed
+          ansible.builtin.fail:
+            msg: "the kid {{ _bk_kid }} did not install or start at {{ release_file_ref | default('the previous pin') }} ({{ ansible_failed_task.name | default('') }}): {{ ansible_failed_result.msg | default('') }}. {{ _bk_current }} is removed, so verify reports this host not converged; fix the cause and deploy again"

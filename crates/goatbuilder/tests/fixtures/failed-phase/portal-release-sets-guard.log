@@ -1,0 +1,24 @@
+TASK [goat-zenoh-portal : Render portal.env] ***********************************
+ok: [acme-01]
+
+TASK [goat-zenoh-portal : Refuse the example release-set registry on a goatnet other than the example] ***
+included: /opt/goat/ops/ansible/roles/goat-zenoh-portal/tasks/release-sets-guard.yml for acme-01
+
+TASK [goat-zenoh-portal : Refuse the example release-set registry on a goatnet other than the example] ***
+[ERROR]: Task failed: Action failed: portal_release_sets is unset for acme, and that is not the example goatnet: the portal would show the example goatnet's release lanes (ops/permissions/release-sets.yaml) as this goatnet's. Declare portal_release_sets in group_vars/<site>_hosts/data-access.yml, or set portal_release_sets_use_example: true to take the example registry on purpose, or portal_release_sets_path: "" to turn the release reveal off.
+Origin: /opt/goat/ops/ansible/roles/goat-zenoh-portal/tasks/release-sets-guard.yml:7:3
+
+5 # (and a box that asks for it) takes that file. Tested by
+6 # tests/release-sets-guard.sh.
+7 - name: Refuse the example release-set registry on a goatnet other than the example
+    ^ column 3
+
+fatal: [acme-01]: FAILED! => {
+    "assertion": "portal_release_sets_use_example | bool",
+    "changed": false,
+    "evaluated_to": false,
+    "msg": "portal_release_sets is unset for acme, and that is not the example goatnet: the portal would show the example goatnet's release lanes (ops/permissions/release-sets.yaml) as this goatnet's. Declare portal_release_sets in group_vars/<site>_hosts/data-access.yml, or set portal_release_sets_use_example: true to take the example registry on purpose, or portal_release_sets_path: \"\" to turn the release reveal off."
+}
+
+PLAY RECAP *********************************************************************
+acme-01                    : ok=61   changed=4    unreachable=0    failed=1    skipped=22   rescued=0    ignored=0

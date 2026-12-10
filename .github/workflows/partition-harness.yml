@@ -2,7 +2,9 @@ name: partition-harness
 
 # ADR 1165 D5, docs/design/island-mode-multi-writer.md §6. Two Spock sites
 # with the real NetBird management, Kratos and Hydra schemas at the fleet's
-# pinned versions are cut apart, written on both sides, healed, and checked:
+# pinned versions, plus the portal registry and the id console with an
+# onboard-runner per site (admin-stores.sh), are cut apart, written on both
+# sides, healed, and checked:
 # drift-watch equal on every replicated table, every Spock exception or
 # resolution accounted for, nothing issued to two subjects. One scenario per
 # name in docs/design/island-mode-write-inventory.md §10; the job prints the
@@ -12,17 +14,86 @@ on:
   pull_request:
     paths:
       - 'ops/postgres/spock/**'
-      - 'ops/goat-zenoh-portal/internal/registry/**'
-      - 'ops/goat-id-console/internal/store/**'
-      - 'ops/goat-id-console/internal/orgstore/**'
+      - 'ops/goat-zenoh-portal/**'
+      - 'ops/goat-id-console/**'
+      - 'ops/permissions/group-permissions.yml'
       - 'ops/onboard-runner/**'
       - 'ops/ansible/roles/spock-mesh-peering/**'
       - 'ops/ansible/roles/ory-narrow-repset/**'
       - 'ops/ansible/roles/spock-drift-watch/**'
+      - 'ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh'
+      - 'ops/ansible/admit-site.yml'
       - 'ops/ansible/roles/ory/defaults/**'
+      - 'ops/ansible/roles/ory/tasks/bootstrap-admin.yml'
+      - 'ops/ansible/roles/ory/tasks/hub-only.yml'
+      - 'ops/ansible/roles/ory/files/ory-site-is-hub.sh'
+      - 'ops/ansible/roles/isitup-oidc-client/**'
+      - 'ops/scripts/ory-group-mirror.sh'
+      - 'ops/ansible/netbird-role-realign.yml'
+      - 'ops/ansible/netbird-acl-cutover.yml'
+      - 'ops/ansible/netbird-acl-bootstrap.yml'
+      - 'ops/ansible/goat-coredns.yml'
+      - 'ops/ansible/netbird-class5-check.yml'
+      - 'ops/ansible/ansible.cfg'
+      - 'ops/ansible/filter_plugins/**'
+      - 'ops/ansible/roles/mesh-coredns/**'
+      - 'ops/ansible/tasks/netbird-class5-may-create.yml'
+      - 'ops/ansible/tasks/netbird-exercise-expand.yml'
+      - 'ops/scripts/external-service-finish.py'
+      - 'ops/relay/relay-nameserver-group.sh'
+      - 'ops/scripts/backfill-invite-recipients.py'
+      - 'ops/identity/backfill-*.py'
+      - 'ops/identity/ory_hub.py'
+      - 'ops/netbird/Dockerfile'
+      - 'ops/ansible/group_vars/zagros_dev_hosts/vars.yml'
       - 'ops/pins/fleet-pins.yaml'
+      - 'ops/validation/identity-roundtrip.sh'
       - 'docs/design/island-mode-write-inventory.md'
       - '.github/workflows/partition-harness.yml'
+      - '**/.gitattributes'
+  # A run on main can attest a delay scenario for the G3 record
+  # (ops/ci/island-g3-record.py), which reads this filter: keep both the same.
+  push:
+    branches: [main]
+    paths:
+      - 'ops/postgres/spock/**'
+      - 'ops/goat-zenoh-portal/**'
+      - 'ops/goat-id-console/**'
+      - 'ops/permissions/group-permissions.yml'
+      - 'ops/onboard-runner/**'
+      - 'ops/ansible/roles/spock-mesh-peering/**'
+      - 'ops/ansible/roles/ory-narrow-repset/**'
+      - 'ops/ansible/roles/spock-drift-watch/**'
+      - 'ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh'
+      - 'ops/ansible/admit-site.yml'
+      - 'ops/ansible/roles/ory/defaults/**'
+      - 'ops/ansible/roles/ory/tasks/bootstrap-admin.yml'
+      - 'ops/ansible/roles/ory/tasks/hub-only.yml'
+      - 'ops/ansible/roles/ory/files/ory-site-is-hub.sh'
+      - 'ops/ansible/roles/isitup-oidc-client/**'
+      - 'ops/scripts/ory-group-mirror.sh'
+      - 'ops/ansible/netbird-role-realign.yml'
+      - 'ops/ansible/netbird-acl-cutover.yml'
+      - 'ops/ansible/netbird-acl-bootstrap.yml'
+      - 'ops/ansible/goat-coredns.yml'
+      - 'ops/ansible/netbird-class5-check.yml'
+      - 'ops/ansible/ansible.cfg'
+      - 'ops/ansible/filter_plugins/**'
+      - 'ops/ansible/roles/mesh-coredns/**'
+      - 'ops/ansible/tasks/netbird-class5-may-create.yml'
+      - 'ops/ansible/tasks/netbird-exercise-expand.yml'
+      - 'ops/scripts/external-service-finish.py'
+      - 'ops/relay/relay-nameserver-group.sh'
+      - 'ops/scripts/backfill-invite-recipients.py'
+      - 'ops/identity/backfill-*.py'
+      - 'ops/identity/ory_hub.py'
+      - 'ops/netbird/Dockerfile'
+      - 'ops/ansible/group_vars/zagros_dev_hosts/vars.yml'
+      - 'ops/pins/fleet-pins.yaml'
+      - 'ops/validation/identity-roundtrip.sh'
+      - 'docs/design/island-mode-write-inventory.md'
+      - '.github/workflows/partition-harness.yml'
+      - '**/.gitattributes'
   workflow_dispatch:
 
 concurrency:
@@ -33,41 +104,373 @@ permissions:
   contents: read
 
 jobs:
+  # Three shards, side by side: one run of every scenario took 28 of the job's
+  # 32 minutes against a 40-minute limit. run.sh's HARNESS_SHARD gives each
+  # shard every third scenario; tests/partition-harness/test-shards.sh proves
+  # the shards take each scenario exactly once. The checks that are not
+  # scenarios run on shard 0 only.
   partition-harness:
+    name: partition-harness (${{ matrix.shard }} of 3)
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [0, 1, 2]
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
-      - name: Install PyYAML
-        run: python3 -m pip install pyyaml==6.0.2
+      # ansible-core runs the ory role's and a Hydra client role's real tasks in
+      # the class 5 refusal scenarios (*-off-hub-refused).
+      - name: Install PyYAML and ansible-core
+        run: python3 -I -m pip install pyyaml==6.0.2 ansible-core==2.20.11
       - name: Coverage registry (no containers)
         run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - name: Build postgres-spock (native arch only)
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
-        with:
-          context: ops/postgres/spock
-          load: true
-          tags: postgres-spock:harness
-          cache-from: type=gha,scope=postgres-spock
+      - name: The shards take every scenario exactly once (no containers)
+        run: ops/postgres/spock/tests/partition-harness/test-shards.sh
+      - name: A sever or restore reaches the subject's Kratos and Hydra subscriptions (no containers)
+        run: ops/postgres/spock/tests/hub-authority/sever-node-names.sh
+      # The published image while its inputs are unchanged; else built from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure). A Dockerfile or build/ change
+      # whose build does not finish fails here, by name.
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
       - name: Platform-admin guard unit cases (ADR 1205 D10)
+        if: matrix.shard == 0
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/hub-authority/unit.sh
+      - name: Mesh peer provenance unit cases (ADR 1237)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: bash ops/postgres/spock/tests/network-serial/peer-provenance.sh
+      - name: Join authorization unit cases (ADR 1205 D9, ADR 1309)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: ops/postgres/spock/tests/hub-authority/admit.sh
+      # Real Spock, four sites: the hub's first join unchecked, a later one
+      # refused until admit-site.yml's admit_site is applied at the hub, a site
+      # never admitted refused, and sever/restore at the hub (ADR 1311).
+      - name: Join order on real Spock (ADR 1205 D9, ADR 1311)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: ops/postgres/spock/tests/hub-authority/join-order.sh
+      - name: restore_site re-creates the site's subscriptions (ADR 1205 D4)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: bash ops/postgres/spock/tests/hub-authority/restore.sh
       - name: A held host port is waited for (two-site.sh ts_run_published)
+        if: matrix.shard == 0
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/lib/test-port-wait.sh
       - name: Teardown removes anonymous volumes (two-site.sh ts_down)
+        if: matrix.shard == 0
         env:
           IMAGE: postgres-spock:harness
         run: ops/postgres/spock/tests/lib/test-teardown-volumes.sh
+      - name: A replication delay holds each site's changes back, both ways (gate row I6)
+        if: matrix.shard == 0
+        env:
+          IMAGE: postgres-spock:harness
+        run: ops/postgres/spock/tests/lib/test-replication-delay.sh
       - name: Partition harness
         env:
           IMAGE: postgres-spock:harness
+          HARNESS_SHARD: ${{ matrix.shard }}/3
         run: ops/postgres/spock/tests/partition-harness/run.sh
+
+  # Its own job, in parallel with the one above: the scenarios across a cut
+  # and the same scenarios inside the delay together run past one job's
+  # timeout.
+  partition-harness-delay:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: python3 -I -m pip install pyyaml==6.0.2
+      - name: Coverage registry (no containers)
+        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
+      # The published image while its inputs are unchanged; else built from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure). A Dockerfile or build/ change
+      # whose build does not finish fails here, by name.
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # Gate row I6: every scenario that passes across a cut for a NetBird,
+      # Kratos or Hydra path runs again inside a replication delay
+      # (island-mode-write-inventory.md §11).
+      - name: Partition harness inside a replication delay (gate row I6)
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_MODE: delay
+          HARNESS_DELAY_SECONDS: '15'
+        run: >-
+          ops/postgres/spock/tests/partition-harness/run.sh
+          netbird-c1-setup-key-both-sides
+          netbird-c3-key-revoke-at-a-use-at-b
+          netbird-c3-peer-delete-at-a-connect-at-b
+          netbird-c1-service-user-both-sides
+          netbird-c5-declared-state-hub-only
+          netbird-c5-warrant-membership-both-sides
+          netbird-c5-policy-regenerate-no-duplicates
+          kratos-c4-same-email-both-sides
+          kratos-c3-deactivate-at-a-edit-at-b
+          kratos-c3-delete-at-a-edit-at-b
+          kratos-c3-deactivate-by-api-at-a-edit-at-b
+          kratos-c3-delete-by-api-at-a-edit-at-b
+          kratos-c5-bulk-backfill-hub-only
+          hydra-c5-client-declared-state
+          kratos-x13-recovery-link-other-site
+          netbird-x6-group-remove-at-a-edit-at-b
+          netbird-x6-role-demote-at-a-login-at-b
+          netbird-x15-enrol-both-sides-serial
+          kratos-x6-group-remove-at-a-edit-at-b
+          kratos-x11-session-revoke-reaches-b
+          hydra-x11-consent-revoke-reaches-b
+          cross-x5-revoke-at-a-mint-at-b
+          cross-c3-offboard-at-a-reissue-at-b
+          cross-c3-hold-at-a-release-at-b
+          kratos-c2-trait-edit-owner-only
+          kratos-c2-reset-2fa-owner-only
+
+  partition-harness-delay-portal:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: python3 -I -m pip install pyyaml==6.0.2
+      - name: Coverage registry (no containers)
+        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
+      # The published image while its inputs are unchanged; else built from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure). A Dockerfile or build/ change
+      # whose build does not finish fails here, by name.
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # Gate row I6: every scenario that passes across a cut for a path of
+      # the portal registry runs again inside a replication delay
+      # (island-mode-write-inventory.md §11).
+      - name: Partition harness inside a replication delay, the portal registry (gate row I6)
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_MODE: delay
+          HARNESS_DELAY_SECONDS: '15'
+        run: >-
+          ops/postgres/spock/tests/partition-harness/run.sh
+          portal-c1-topic-create-both-sides
+          portal-c1-same-topic-both-sides-loss-reported
+          portal-c1-access-request-both-sides
+          portal-c1-grant-both-sides
+          portal-c1-govern-nominate-both-sides
+          portal-c1-carriage-rule-both-sides
+          portal-c1-schema-upload-both-sides
+          portal-c1-schema-same-version-both-sides
+          portal-c2-slot-claim-both-sides
+          portal-c2-collect-once-both-sides
+          portal-c2-machine-enroll-both-sides
+          portal-c2-enrolment-owner-only
+          portal-c2-vendor-edit-owner-only
+          portal-c2-budget-edit-owner-only
+          portal-c2-decide-off-owner-refused
+          portal-c2-carriage-rule-edit-owner-only
+          portal-c2-carriage-generation-owner-only
+          portal-c3-grant-revoke-both-sides
+          portal-c3-offboard-at-a-edit-at-b
+          portal-c3-carriage-revoke-at-a-extend-at-b
+          portal-c4-prefix-both-sides
+          portal-c4-probation-hold-both-sides
+          portal-c4-org-rule-both-sides
+          portal-c5-affiliation-repair-hub-only
+          portal-c5-slot-pool-init-once
+          portal-c5-boot-migration-once
+          portal-c5-acl-render-after-heal
+          portal-c5-carriage-expiry-both-sides
+          portal-c5-export-reissue-off-hub-refused
+          portal-x1-rotate-at-a-edit-at-b
+          portal-x3-remove-last-admins-both-sides
+          portal-x5-revoke-at-a-mint-at-b
+          portal-x7-subject-edit-either-side
+          portal-x8-first-multipub-both-sides
+          portal-x8-govern-reconcile-both-sides
+          portal-x9-runtime-write-vs-rekey
+
+  partition-harness-delay-owner-hub:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: python3 -I -m pip install pyyaml==6.0.2
+      - name: Coverage registry (no containers)
+        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
+      # The published image while its inputs are unchanged; else built from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure). A Dockerfile or build/ change
+      # whose build does not finish fails here, by name.
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # Gate row I6: the Kratos owner and hub scenarios, the hub directive
+      # scenarios and the Ory and NetBird tools' hub refusals, inside the delay. Their own
+      # job, since with the job above they run past one job's timeout.
+      - name: Partition harness inside a replication delay, owner and hub paths (gate row I6)
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_MODE: delay
+          HARNESS_DELAY_SECONDS: '15'
+        run: >-
+          ops/postgres/spock/tests/partition-harness/run.sh
+          kratos-c2-admin-recovery-owner-only
+          kratos-c2-hub-edit-carried-out-by-owner
+          kratos-c2-owner-edit-at-a-save-at-b
+          kratos-c2-platform-admin-grant-hub-only
+          kratos-c2-reissue-crosses-save-at-b
+          kratos-c2-reset-2fa-at-a-save-at-b
+          kratos-c2-transfer-at-a-group-remove-at-b
+          kratos-c2-transfer-owner-by-hub
+          kratos-c5-tools-off-hub-refused
+          hydra-c5-clients-off-hub-refused
+          netbird-c5-tools-off-hub-refused
+          hub-directive-from-non-hub-refused
+          hub-sever-site-stops-its-writes
+          kratos-roundtrip-probe-cleans-up
+
+  partition-harness-delay-portal-2:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: python3 -I -m pip install pyyaml==6.0.2
+      - name: Coverage registry (no containers)
+        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
+      # The published image while its inputs are unchanged; else built from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure). A Dockerfile or build/ change
+      # whose build does not finish fails here, by name.
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # Gate row I6: the rest of the portal registry's scenarios that pass
+      # across a cut, inside the delay. Their own job, since with the portal
+      # job above they run past one job's timeout.
+      - name: Partition harness inside a replication delay, the portal registry, second part (gate row I6)
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_MODE: delay
+          HARNESS_DELAY_SECONDS: '15'
+        run: >-
+          ops/postgres/spock/tests/partition-harness/run.sh
+          portal-c1-leaf-quarantine-after-range-move
+          portal-c1-ledger-line-both-sides
+          portal-c2-custody-restamp-by-hub
+          portal-c2-enrolment-arrives-from-non-owner
+          portal-c2-local-rule-decide-owner-only
+          portal-c2-local-rule-ratify-at-a-arrival-lapse-at-b
+          portal-c2-restamp-after-reallocation
+          portal-c2-restamp-arrives-from-non-hub
+          portal-c2-slot-claim-off-range-refused
+          portal-c4-alias-both-sides
+          portal-c5-affiliation-repair-off-hub-refused
+          portal-x3-quota-both-sides
+          portal-x6-network-admin-remove-at-a-edit-at-b
+
+  partition-harness-delay-console:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: python3 -I -m pip install pyyaml==6.0.2
+      - name: Coverage registry (no containers)
+        run: python3 ops/postgres/spock/tests/partition-harness/harness.py coverage /dev/null || true
+      # The published image while its inputs are unchanged; else built from
+      # the sources; else, when that build does not finish and only conf/ or
+      # init/ changed, the published image with this change's conf/ and init/
+      # (ops/postgres/spock/ci-image.sh ensure). A Dockerfile or build/ change
+      # whose build does not finish fails here, by name.
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # Gate row I6: every scenario that passes across a cut for a path of
+      # the id console runs again inside a replication delay
+      # (island-mode-write-inventory.md §11).
+      - name: Partition harness inside a replication delay, the id console (gate row I6)
+        env:
+          IMAGE: postgres-spock:harness
+          HARNESS_MODE: delay
+          HARNESS_DELAY_SECONDS: '15'
+        run: >-
+          ops/postgres/spock/tests/partition-harness/run.sh
+          console-c1-admin-invite-mint-both-sides
+          console-c1-invite-mint-both-sides
+          console-c1-negative-pair-both-sides
+          console-c1-reactivation-request-both-sides
+          console-c2-claim-both-runners
+          console-c2-decide-off-owner-refused
+          console-c2-invite-edit-owner-only
+          console-c2-operator-key-approve-owner-only
+          console-c2-org-edit-owner-only
+          console-c2-reactivation-decline-owner-only
+          console-c3-hold-release-both-sides
+          console-c3-admin-invite-revoke-vs-accept
+          console-c3-invite-revoke-vs-consume
+          console-c3-offboard-decision-at-a-cut-at-b
+          console-c3-offboard-runs-at-both-sites
+          console-c3-operator-key-revoke-both-sides
+          console-c4-admin-invite-accept-both-sides
+          console-c4-invite-token-both-sides
+          console-c4-operator-key-both-sides
+          console-c4-org-slug-both-sides
+          console-c4-same-email-both-sides
+          console-c4-ssh-key-both-sides
+          console-c5-boot-backfill-once
+          console-c5-boot-backfill-owner-edit
+          console-c5-script-backfill-off-hub-refused
+          console-x3-two-reissues-both-sides
+          console-x9-installer-report-vs-revoke
+          console-x3-parent-cycle-both-sides
+          console-c5-operator-key-dir-converges
+          console-x10-expiry-is-derived
+          console-x10-lease-reaper-owner-only
+          console-x10-reactivation-close-is-derived
+          console-x12-merge-refused-while-cut-off

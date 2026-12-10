@@ -1,0 +1,109 @@
+name: attest asset SBOM
+description: >-
+  An SPDX 2.3 SBOM of one release asset, read from the asset itself (ADR 1318
+  decision 3), checked to list the packages its kind must carry, then signed
+  as an attestation with the asset's SHA-256 as subject and written as one
+  JSON line to `out`. A Go binary's SBOM is its embedded module list; a Rust
+  binary, library or an archive holding one is read from the `.dep-v0`
+  section `cargo auditable` wrote; a source archive's is read from the
+  lockfiles it ships. Steps of a composite action run in the
+  calling job, so the certificate names the workflow that holds that job. With
+  `attest: true` the job needs id-token write and attestations write.
+
+inputs:
+  asset:
+    description: Path of the asset, as the release publishes it.
+    required: true
+  kind:
+    description: >-
+      `go` (the main module and the standard library must be listed),
+      `cargo` (at least one crate, from a `.dep-v0` section) or `source` (a
+      source archive: at least one crate, from the `Cargo.lock` it ships).
+    required: true
+  out:
+    description: File the attestation bundle is written to, as one JSON line.
+    required: true
+  attest:
+    description: >-
+      `true` signs and records the attestation; `false` makes and checks the
+      SBOM only, and writes nothing permanent.
+    default: 'true'
+
+runs:
+  using: composite
+  steps:
+    - name: syft, checked against its release's checksum
+      shell: bash
+      env:
+        SYFT_VERSION: '1.57.2'
+        SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+      run: |
+        set -euo pipefail
+        test -x "$RUNNER_TEMP/syft" && exit 0
+        tarball="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+        curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" \
+          "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/$tarball"
+        echo "${SYFT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+        tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" syft
+        "$RUNNER_TEMP/syft" version
+
+    - name: The SBOM, read from the asset
+      id: sbom
+      shell: bash
+      env:
+        ASSET: ${{ inputs.asset }}
+        KIND: ${{ inputs.kind }}
+      run: |
+        set -euo pipefail
+        name=$(basename "$ASSET")
+        sbom="$RUNNER_TEMP/$name.spdx.json"
+        "$RUNNER_TEMP/syft" scan "file:$ASSET" -q -o "spdx-json@2.3=$sbom"
+        purls() { jq --arg p "$1" '[.packages[] | select(any(.externalRefs[]?; .referenceType == "purl" and (.referenceLocator | startswith($p))))] | length' "$sbom"; }
+        case "$KIND" in
+          go)
+            modules=$(purls pkg:golang/)
+            stdlib=$(purls pkg:golang/stdlib@)
+            echo "- \`$name\`: SPDX 2.3, $modules Go modules" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$stdlib" -ne 1 ] || [ "$modules" -lt 2 ]; then
+              echo "::error::the SBOM of $name lists $modules Go modules ($stdlib standard library): no embedded build information"
+              exit 1
+            fi ;;
+          cargo)
+            crates=$(purls pkg:cargo/)
+            echo "- \`$name\`: SPDX 2.3, $crates crates" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$crates" -eq 0 ]; then
+              echo "::error::the SBOM of $name lists no crate: no .dep-v0 section (was it built with cargo auditable?)"
+              exit 1
+            fi ;;
+          source)
+            crates=$(purls pkg:cargo/)
+            packages=$(jq '.packages | length' "$sbom")
+            echo "- \`$name\`: SPDX 2.3, $packages packages from its lockfiles, $crates crates" >> "$GITHUB_STEP_SUMMARY"
+            if [ "$crates" -eq 0 ]; then
+              echo "::error::the SBOM of $name lists no crate: the archive ships no Cargo.lock"
+              exit 1
+            fi ;;
+          *)
+            echo "::error::kind '$KIND' is not go, cargo or source"
+            exit 1 ;;
+        esac
+        echo "path=$sbom" >> "$GITHUB_OUTPUT"
+
+    - name: Attest the SBOM, with the asset as its subject
+      id: attest
+      if: inputs.attest == 'true'
+      uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+      with:
+        subject-path: ${{ inputs.asset }}
+        sbom-path: ${{ steps.sbom.outputs.path }}
+
+    - name: Stage the attestation
+      if: inputs.attest == 'true'
+      shell: bash
+      env:
+        BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        OUT: ${{ inputs.out }}
+      run: |
+        set -euo pipefail
+        test -s "$BUNDLE"
+        jq -c . "$BUNDLE" > "$OUT"

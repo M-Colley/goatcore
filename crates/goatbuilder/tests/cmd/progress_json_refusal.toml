@@ -1,0 +1,10 @@
+# --progress json (goatbuilder-output-levels.md): a refusal before any step is
+# the run-finish event, with its text and catalog code, and nothing else is on
+# stderr.
+bin.name = "goatbuilder"
+args = ["--progress", "json", "--mock", "../../ops/goatbuilder/fixtures/tutor", "pins", "--check"]
+status.code = 2
+stdout = ""
+stderr = """
+{"schema":"goatbuilder.progress/v1","event":"run-finish","at":"[..]","exit":2,"error":"--mock reads a fixture instead of hosts, and pins reads this checkout, so the fixture would have been ignored. The verbs that take one: [..].","code":"GB-276"}
+"""

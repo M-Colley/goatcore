@@ -14,6 +14,7 @@ package registry
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
@@ -96,6 +97,14 @@ func newGrantID() (string, error) {
 	return "grant-" + hex.EncodeToString(b[:]), nil
 }
 
+// GrantIDForRequest is the id of the grant an approved access request
+// mints: derived from the request id, so a request can never mint two grants,
+// at one site or at two.
+func GrantIDForRequest(requestID string) string {
+	sum := sha256.Sum256([]byte("goat-grant-for-request:" + requestID))
+	return "grant-" + hex.EncodeToString(sum[:8])
+}
+
 // validateGrant checks the structural invariants before a write. Grantee kind
 // is the closed set; grantee id + producer are required; the effective window
 // must be well-ordered. It does NOT validate that the producer exists (a grant
@@ -143,6 +152,18 @@ func validateGrant(g *Grant) error {
 // custodian actor. CreatedAt + EffectiveFrom default to now when unset;
 // Status defaults to active. Assigns and returns g.ID.
 func (r *Registry) CreateGrant(ctx context.Context, g *Grant) error {
+	id, err := newGrantID()
+	if err != nil {
+		return fmt.Errorf("mint grant id: %w", err)
+	}
+	g.ID = id
+	return insertGrant(ctx, r.db, g)
+}
+
+// insertGrant validates g and inserts it under the id g already carries.
+// A grant row is never updated afterwards: its revocation is a
+// goat_revocations row (schema version 5).
+func insertGrant(ctx context.Context, ex sqlx.ExecerContext, g *Grant) error {
 	g.GranteeKind = strings.ToLower(strings.TrimSpace(g.GranteeKind))
 	g.GranteeID = strings.TrimSpace(g.GranteeID)
 	g.Producer = strings.TrimSpace(g.Producer)
@@ -153,21 +174,14 @@ func (r *Registry) CreateGrant(ctx context.Context, g *Grant) error {
 	if g.EffectiveFrom == 0 {
 		g.EffectiveFrom = g.CreatedAt
 	}
-	if g.Status == "" {
-		g.Status = GrantActive
-	}
+	g.Status = GrantActive
 	if g.Action == "" {
 		g.Action = GrantActionView
 	}
 	if err := validateGrant(g); err != nil {
 		return err
 	}
-	id, err := newGrantID()
-	if err != nil {
-		return fmt.Errorf("mint grant id: %w", err)
-	}
-	g.ID = id
-	_, err = r.db.ExecContext(ctx,
+	_, err := ex.ExecContext(ctx,
 		`INSERT INTO grants (id, grantee_kind, grantee_id, producer, action, granted_by, justification, effective_from, effective_to, status, created_at)
 		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)`,
 		g.ID, g.GranteeKind, g.GranteeID, g.Producer, g.Action, g.GrantedBy, g.Justification, g.EffectiveFrom, g.EffectiveTo, g.Status, g.CreatedAt)
@@ -180,7 +194,7 @@ func (r *Registry) CreateGrant(ctx context.Context, g *Grant) error {
 // GetGrant returns one grant by id, or ErrNotFound.
 func (r *Registry) GetGrant(ctx context.Context, id string) (*Grant, error) {
 	var g Grant
-	err := r.reader().GetContext(ctx, &g, `SELECT * FROM grants WHERE id = $1`, id)
+	err := r.reader().GetContext(ctx, &g, `SELECT * FROM grants_effective WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -194,7 +208,7 @@ func (r *Registry) GetGrant(ctx context.Context, id string) (*Grant, error) {
 // producer / granteeID does not filter on that field; onlyActive limits to
 // status=active rows (still subject to the caller's own in-effect window check).
 func (r *Registry) ListGrants(ctx context.Context, producer, granteeKind, granteeID string, onlyActive bool) ([]Grant, error) {
-	q := `SELECT * FROM grants`
+	q := `SELECT * FROM grants_effective`
 	var where []string
 	var args []any
 	if strings.TrimSpace(producer) != "" {
@@ -277,32 +291,41 @@ func (g Grant) CoPublishKeyBase() string {
 func (r *Registry) ActiveWriteGrants(ctx context.Context) ([]Grant, error) {
 	out := []Grant{}
 	err := r.reader().SelectContext(ctx, &out,
-		`SELECT * FROM grants WHERE status = 'active' AND action = 'write' ORDER BY created_at DESC, id DESC`)
+		`SELECT * FROM grants_effective WHERE status = 'active' AND action = 'write' ORDER BY created_at DESC, id DESC`)
 	if err != nil {
 		return nil, fmt.Errorf("list active write grants: %w", err)
 	}
 	return out, nil
 }
 
-// RevokeGrant end-dates a grant: flips status to revoked and stamps
-// revoked_at/revoked_by. Deprecate-never-delete (G6) — the row stays for the
-// audit history. Idempotent (revoking an already-revoked grant is a no-op that
-// still succeeds); ErrNotFound on an unknown id. Revocation is the instant cut:
-// an in-effect window no longer matters once status is revoked.
+// RevokeGrant revokes a grant: a goat_revocations row ('portal.grant'), the
+// ADR 1193 ledger, which any site may write. The grant row itself is never
+// changed; its status, revoked_at and revoked_by are read from the ledger
+// (grants_effective), so no later write at another site can reverse the
+// revocation. Deprecate-never-delete (G6) — the row stays for the audit
+// history. Idempotent (revoking an already-revoked grant is a no-op that
+// still succeeds); ErrNotFound on an unknown id. Revocation is the instant
+// cut: an in-effect window no longer matters once status is revoked.
 func (r *Registry) RevokeGrant(ctx context.Context, id, revokedBy string) error {
-	now := nowUnix()
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE grants SET status = $1, revoked_at = COALESCE(revoked_at, $2), revoked_by = COALESCE(revoked_by, $3) WHERE id = $4`,
-		GrantRevoked, now, revokedBy, id)
+	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
 	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck // no-op after Commit
+	var revoked bool
+	err = tx.GetContext(ctx, &revoked,
+		`SELECT goat_revoked('portal.grant', id) FROM grants WHERE id = $1 FOR UPDATE`, id)
+	if errors.Is(err, sqlErrNoRows()) {
 		return ErrNotFound
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if revoked {
+		return nil
+	}
+	if _, err := tx.ExecContext(ctx, `SELECT goat_revoke('portal.grant', $1, $2)`, id, revokedBy); err != nil {
+		return fmt.Errorf("revoke grant: %w", err)
+	}
+	return tx.Commit()
 }

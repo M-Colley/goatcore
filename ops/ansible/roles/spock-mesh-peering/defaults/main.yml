@@ -64,7 +64,8 @@ spock_mesh_replicating_poll_interval_seconds: 2
 spock_mesh_postgres_container: postgres-a
 
 # Replication user the subscription DSN uses. Cluster-shared password is
-# resolved at runtime from <SITE_UPPER>_REPLICATOR_PASS in operator env
+# resolved at runtime from <FOUNDER_UPPER>_REPLICATOR_PASS (join_founder_site),
+# else <SITE_UPPER>_REPLICATOR_PASS, in operator env
 # (already required by site-preflight on full-profile sites). Each site's
 # value MUST equal the same password cluster-wide so any site's DSN
 # authenticates against any other site's `replicator` role.
@@ -94,6 +95,98 @@ spock_mesh_databases:
   - name: "{{ spock_mesh_database }}"
     replication_sets: "{{ spock_mesh_replication_sets }}"
 
+# Databases of spock_mesh_databases this run leaves alone, by name: no spock
+# extension, repset, node or subscription in them, and no expected
+# subscriptions for them. join-node passes [goat_admin] while it seeds and
+# wires the mesh, before the admin stores' schemas exist there, and wires
+# goat_admin in a later run without it.
+spock_mesh_skip_databases: []
+
+# The lowest version a store's own schema (its schema_migrations table) must
+# be at, here and at every peer, before this role wires the database the
+# store is in into replication (tasks/schema-floor.yml). Keyed by store: an
+# admin store's database and schema come from spock_mesh_admin_store_location
+# below, so the floor follows admin_stores_shared_database (ADR 1296). A key
+# that is not an admin store names a database whose schema_migrations is in
+# public. A store not named here has no floor. A store gets its floor in the
+# change that adds the first migration an older copy could not apply
+# alongside it.
+#
+# portal_registry, version 27 (design island-mode-multi-writer.md sections
+# 5.1 to 5.3): version 5 empties the key columns of every org row, a write
+# that would erase a version 4 site's keys if it reached one; versions 6 to 10
+# and 12 make the hub and a slot's owner site the only writers of their rows,
+# which a site below them would still write; versions 11 and 13 read the
+# hub and the site from the record the installer keeps at each site; version
+# 14 only adds a view; version 15 adds a ledger kind (portal.network_admin) a
+# site below it would refuse to apply; version 16 makes a carriage rule's
+# accept and extend its owner's and its revoke a ledger row, where a site
+# below it would still write the row; version 17 adds owner_site to orgs,
+# topic budgets and probation holds, a column a row carries that a site below
+# it cannot apply; version 18 only pins every registry function's search_path;
+# version 19 replicates slot_leaves, with a text id every site gives a leaf
+# alike, where a site below it holds the table under numbers the other sites
+# also count; version 20 moves a local rule's decision out of
+# carriage_local_rules, whose rows a site below it would write with the
+# decision columns still in them; version 21 adds a schema's bytes to its
+# topic_schemas row, a column a site below it could not apply a replicated
+# row with; version 22 keeps a slot's enrolment record and the hub's
+# re-stamps from being applied when they arrive from a site that may not
+# write them, which a site below it would apply; version 23 drops the
+# three visit columns of carriage pods, which a site below it still carries;
+# version 24 writes ledger rows of kind portal.vendor, which a site below
+# it refuses to apply; and version 26 gives topics and envelopes the org's id
+# (vendor_id), a column a site below it could not apply a replicated row with,
+# and drops the prefix's unique index, on which a site below it would refuse
+# another site's org; and version 27 keeps an org's bundle download token in
+# the local table portal_bundle_tokens and empties the token columns of org
+# and slot rows, which a site below it would fill again and send to every
+# site. The floor names a migration in
+# ops/goat-zenoh-portal/internal/registry/migrations/
+# (tests/schema-floor/run.sh).
+#
+# id_console_onboard, version 10 (design island-mode-multi-writer.md section
+# 3.2): version 9 moves an approved operator key's secret out of the
+# replicated operator_keys row into operator_key_secrets, a table each site
+# keeps to itself; a console below it would still write the secret into the
+# replicated row, and every site would hold it. Version 10 moves a person's
+# setup key and handset key out of the replicated onboard_proposals row into
+# onboard_proposal_keys, kept at the proposal's owner site; a console below it
+# would still write both keys into the replicated row. The floor names a version in
+# the Migrations list of ops/goat-id-console/internal/onboardstore/store.go
+# (tests/schema-floor/run.sh).
+#
+# id_console_orgs, version 5 (design island-mode-multi-writer.md section 3.1,
+# rules X3 and X12): version 4 gives a parent edge a random id where a console
+# below it numbers edges from a sequence, so two sites would give two edges
+# one id; version 5 refuses an org merge or unmerge while the org registry is
+# not replicating with every site, which a console below it would make while
+# cut off and leave a loop of absorbed orgs. The floor names a version in the
+# Migrations list of ops/goat-id-console/internal/orgstore/store.go
+# (tests/schema-floor/run.sh).
+spock_mesh_schema_floor:
+  portal_registry: 27
+  id_console_onboard: 10
+  id_console_orgs: 5
+
+# Where each admin store with a floor is: its database and the schema its
+# tables are in. Both come from the store role's own defaults, which
+# tasks/main.yml loads (goat-zenoh-portal-store and id-admin-console-store,
+# tasks/location.yml) before the floor is read: the store's own database and
+# public while admin_stores_shared_database is false, goat_admin and the
+# store's schema (portal_registry, id_console_onboard, id_console_orgs) while
+# it is true (ADR 1296 D1).
+spock_mesh_admin_store_location:
+  portal_registry:
+    database: "{{ portal_db_database }}"
+    schema: "{{ portal_db_tables_schema }}"
+  id_console_onboard:
+    database: "{{ id_admin_console_onboard_db_database }}"
+    schema: "{{ id_admin_console_onboard_db_tables_schema }}"
+  id_console_orgs:
+    database: "{{ id_admin_console_org_db_database }}"
+    schema: "{{ id_admin_console_org_db_tables_schema }}"
+
 # ADR 1084 D1 — the curated netbird_mgmt INCLUDE list, audited against
 # the schema of a running management server (30 tables total; the 10 excluded and
 # why are recorded in the ADR + ha-multi-site.md §5.6). Referenced from
@@ -114,7 +207,11 @@ spock_mesh_databases:
 #
 # A netbird upgrade that adds tables requires a deliberate membership
 # decision here — the drift check compares the live schema against
-# this list plus the ADR's exclusion list.
+# this list plus the ADR's exclusion list. NetBird 0.83.x adds twelve
+# tables, all excluded (ADR 1306): management_instances and
+# peer_connections (site-local liveness; they must share membership),
+# five agent_network_* configuration tables (feature unused) and five
+# agent_network_* log, usage and consumption tables (per site).
 spock_mesh_netbird_mgmt_tables:
   - accounts
   - account_onboardings
@@ -140,6 +237,184 @@ spock_mesh_netbird_mgmt_tables:
   - goat_revocations
   # Not a NetBird table: the hub's directives (ADR 1205), installed below.
   - goat_hub_directives
+  # Not NetBird tables: per-site counters (inventory rule X15), installed
+  # below. Each site writes only its own rows, so they never conflict.
+  - goat_network_serial_served
+  - goat_setup_key_used
+  # Not a NetBird table: each site's latest saved login per user (inventory
+  # row N6), one row per site and user written at that site only.
+  - goat_user_login_seen
+  # Not a NetBird table: the site each mesh peer enrolled at (ADR 1237,
+  # phoenix-provenance.md §3), one row per peer written at that site only.
+  - goat_peer_provenance
+
+# Island mode, design 9.1 P3 (ADR 1165): the portal registry and the id
+# console's two stores, each in its own replication set. The example is the
+# layout while admin_stores_shared_database is false; no goatnet replicates the
+# admin stores yet, and with the flag true the three are schemas of one
+# database, goat_admin, whose replication sets ADR 1296 rollout step 5 names. With these in a
+# goatnet's spock_mesh_databases every site holds a copy of the admin data while
+# the surfaces still write at one site only (ADR 1084 D3); opening a write class
+# is a separate switch (design 9.2), not this list.
+#
+#   spock_mesh_databases:
+#     - name: portal_registry
+#       replication_sets: [portal_registry]
+#       repset: {name: portal_registry, tables: "{{ spock_mesh_portal_registry_tables }}"}
+#     - name: id_console_onboard
+#       replication_sets: [id_console]
+#       repset: {name: id_console, tables: "{{ spock_mesh_id_console_onboard_tables }}"}
+#     - name: id_console_orgs
+#       replication_sets: [id_console]
+#       repset: {name: id_console, tables: "{{ spock_mesh_id_console_orgs_tables }}"}
+#
+# Each list is the store's own `Tables` list in Go (for the portal,
+# `ReplicatedTables` and `LocalTables`) less the tables in
+# spock_mesh_admin_local_tables; ops/ci/check-admin-repset-tables.py holds the
+# three to the Go source, so a new table is a decision made here.
+#
+# Rows are seeded by site-seed-from-peer.yml before the subscription, as for
+# netbird: membership is added with synchronize_data false.
+#
+# With admin_stores_shared_database true the three stores are schemas of
+# goat_admin (ADR 1296 D1), and a goatnet born on goat_admin replicates it as
+# the one entry below: the registry's set and the console's set, each table
+# named with its store's schema (tasks/per-database.yml installs the spock
+# extension there and adds each table by its qualified name):
+#
+#   spock_mesh_databases:
+#     - "{{ spock_mesh_goat_admin_database }}"
+spock_mesh_goat_admin_database:
+  name: "{{ admin_stores_database }}"
+  replication_sets: [portal_registry, id_console]
+  repsets:
+    - name: portal_registry
+      tables: "{{ spock_mesh_portal_registry_tables | map('regex_replace', '^', portal_db_schema ~ '.') | list }}"
+    - name: id_console
+      tables: >-
+        {{ (spock_mesh_id_console_onboard_tables | map('regex_replace', '^', id_admin_console_onboard_db_schema ~ '.') | list)
+           + (spock_mesh_id_console_orgs_tables | map('regex_replace', '^', id_admin_console_org_db_schema ~ '.') | list) }}
+
+spock_mesh_portal_registry_tables:
+  - vendors
+  - topics
+  - topic_schemas
+  - topic_code_examples
+  - slots
+  - machine_grants
+  - envelopes
+  - grants
+  - govern_admins
+  - org_multipub_pools
+  - multipub_topics
+  - govern_meta
+  - data_access_requests
+  - probation
+  - topic_budgets
+  # Added at schema version 5 (multi-writer): the revocation ledger, API
+  # keys, one-time decisions, slot ranges and collections, and the hub each
+  # site was given.
+  - goat_revocations
+  - vendor_api_keys
+  - data_access_decisions
+  - slot_ranges
+  - slot_collections
+  - portal_hub_views
+  # Added at schema version 10: the hub's captured re-stamps of a slot's
+  # enrolment record.
+  - portal_slot_restamps
+  # Added at schema version 16 (design 5.3): carriage rules and the
+  # opt-outs from an org rule.
+  - carriage_rules
+  - carriage_opt_outs
+  # Added at schema version 19: leaves issued per slot (class 1, its
+  # superseded_at class 2; design 5.3).
+  - slot_leaves
+  # Carriage (ADR 1251), added at versions 3 and 4: carriage_pods is class 2
+  # from version 23, carriage_keyless class 1 with no schema change.
+  # carriage_pods also carries a pod's last pull, a counter that moves to the
+  # per-site store with the others (design 3.2).
+  - carriage_pods
+  - carriage_keyless
+  - carriage_local_rules
+  # Added at schema version 20: one decision per local rule, made at the
+  # site that owns the pod's slot.
+  - carriage_local_rule_decisions
+
+spock_mesh_id_console_onboard_tables:
+  - onboard_proposals
+  - onboard_invites
+  - ssh_keys
+  - operator_keys
+  - onboard_actions
+  - probation_reactivation_requests
+  # onboardstore.ReplicatedTables: who filed each operator-key request, so
+  # every site can check the two-person rule. Insert-only (a trigger refuses
+  # UPDATE and DELETE); never copied by store-migrate.
+  - operator_key_requesters
+  # onboardstore.ReplicatedTables: the revocation ledger (schema version 5, a
+  # console with a site), kinds console.invite and console.operator_key.
+  # Insert-only; never copied by store-migrate.
+  - goat_revocations
+  # onboardstore.ReplicatedTables: a hold release's outcome (schema version 6),
+  # one row per action and the site whose runner carried it out, so a release
+  # finished at one site reads as finished at every site after heal (inventory
+  # C17). Insert-only; never copied by store-migrate.
+  - onboard_action_outcomes
+  # onboardstore.ReplicatedTables: the console's admin invites (POST /invites,
+  # inventory C38), made by every Open of the store. A revoke is a
+  # goat_revocations row of kind console.invite. Never copied by store-migrate.
+  - admin_invites
+  # onboardstore.ReplicatedTables: each site's accept of an admin invite
+  # (inventory C39), so every site lists an invite accepted at two sites.
+  # Insert-only; never copied by store-migrate.
+  - admin_invite_uses
+  # onboardstore.ReplicatedTables: the record of every recovery code the
+  # console mints (inventory C48, ADR 1319 decision 11), made by every Open.
+  # Insert-only; never copied by store-migrate.
+  - recovery_code_mints
+  # onboardstore.ReplicatedTables: a recovery code that needs a second person
+  # (inventory C49 to C51): the request, each site's approval and each site's
+  # release. Insert-only; never copied by store-migrate.
+  - recovery_mint_requests
+  - recovery_mint_approvals
+  - recovery_mint_request_uses
+
+spock_mesh_id_console_orgs_tables:
+  - orgs
+  - org_parent_edges
+  - org_aliases
+  - org_match_overrides
+
+# Design 3.2: tables that stay at their site and are in no set, keyed by store
+# (its schema in goat_admin, ADR 1296). The last has had no writer since
+# progress.go and is dropped by schema step B.
+spock_mesh_admin_local_tables:
+  portal_registry:
+    - portal_site
+    - portal_apply_refused
+    - goat_reseed_copy
+    - portal_slot_reassert_due
+    - vendor_api_key_digests
+    - audit_events
+    - audit_replay_cursor
+    - vendor_progress
+    - trashgoat_specs
+    - carriage_pod_visits
+    - portal_bundle_tokens
+    - probation_peer
+    - probation_peer_events
+    - vendor_topic_activity
+  # onboardstore.LocalTables: an installer's reports on an ssh key, at the
+  # site the host reached (inventory C24, rule X9); an offboard's claim, at
+  # the site whose runner took it (C11); an approved operator key's secret, at
+  # the site that approved it, until its one collection (C27, schema version 9).
+  id_console_onboard:
+    - ssh_key_installs
+    - offboard_claims
+    - operator_key_secrets
+    - onboard_proposal_keys
+  id_console_orgs: []
 
 # Revocation guard (issue #1505, ADR 1193). Last-writer-wins lets an ordinary
 # write at one site undo a revocation made at another during a partition. The
@@ -157,3 +432,40 @@ spock_mesh_revocation_guard_sql:
 spock_mesh_hub_authority: true
 spock_mesh_hub_authority_sql:
   netbird: "{{ role_path }}/../../../postgres/spock/hub-authority/netbird.sql"
+
+# Counters on shared rows (inventory rule X15). accounts.network_serial never
+# goes down at a site and every site ends on the highest any site served;
+# value_collisions lists a setup key enrolled above its usage_limit across
+# sites; goat_peer_provenance records the site each mesh peer enrolled at.
+# Its three tables are netbird_mgmt members, so the file is installed
+# before the repset is curated. Shared with the partition harness. Keyed by
+# database name.
+spock_mesh_network_serial: true
+spock_mesh_network_serial_sql:
+  netbird: "{{ role_path }}/../../../postgres/spock/network-serial/netbird.sql"
+
+# Apply notification (island-mode-multi-writer.md section 3.4). NetBird
+# management pushes network maps only after its own writes; a row trigger on
+# each NetBird table of netbird_mgmt sends NOTIFY goat_netbird_applied with the
+# row's account id when Spock applies a change here, for management to push.
+# Shared with the partition harness. Keyed by database name.
+spock_mesh_apply_notify: true
+spock_mesh_apply_notify_sql:
+  netbird: "{{ role_path }}/../../../postgres/spock/apply-notify/netbird.sql"
+
+# Where the expected-subscriptions metric goes (tasks/expected-metrics.yml):
+# node-exporter's textfile directory, root's on a host. The write takes its own
+# become (spock_mesh_metrics_become), so it works whatever the calling play sets; a
+# fixture that runs without root points the directory into its own run
+# directory and sets the become false.
+spock_mesh_metrics_dir: "{{ node_exporter_textfile_host_dir | default('/var/lib/node_exporter/textfile') }}"
+spock_mesh_metrics_become: true
+
+# Where the NetBird role reinstatement step goes (tasks/per-database.yml): the
+# helper in a root-owned libexec directory, its site configuration in
+# /etc/goat, which the helper reads by default. Written with its own become
+# (spock_mesh_reinstatement_become); a fixture that runs without root points
+# both into its run directory and sets the become false.
+spock_mesh_reinstatement_libexec_dir: /usr/local/libexec
+spock_mesh_reinstatement_etc_dir: /etc/goat
+spock_mesh_reinstatement_become: true

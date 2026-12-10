@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Design of record ([ADR 1086](../adr/1086-pqc-adoption-pattern.md)) |
+| Status | Built in part ([ADR 1086](../adr/1086-pqc-adoption-pattern.md), Accepted); each endpoint's state is in §9 |
 | Date | 2026-07-17 |
 | Scope | Every TLS 1.3 endpoint on the fabric — routers, Rust/Go/Python/C clients, browsers, bridges — regardless of language or runtime |
 | Related | [`zenoh-pqc-tls.md`](zenoh-pqc-tls.md) (the fabric instance + FIPS variant, ADR 1079), `fips-pqc-path.md`, [`zenoh-rest-pub-bridge.md`](zenoh-rest-pub-bridge.md) (the wrap-it escape hatch), F-247 |
@@ -141,12 +141,15 @@ appliance, a language with no ML-KEM TLS). The pattern still covers them
 **without custom crypto work**: front them with a PQ-capable Rust bridge.
 
 The fabric already has this shape — the `rest-pub-bridge` (ADR 1023) gives
-non-Rust publishers a native Rust mTLS identity: the client posts plaintext to
-the bridge *inside the mesh* (already WG-encrypted), and the **bridge's**
+non-Rust publishers a native Rust mTLS identity: the client posts to the
+bridge, and the **bridge's**
 connection to the router is PQ by the Rust recipe (§4). So the PQ boundary
 moves to the bridge, and the wrapped endpoint needs zero change. Generalize
 this: **any endpoint that can't do PQ at its own TLS layer inherits PQ by
-terminating through a PQ-capable proxy one hop closer to the router.**
+terminating through a PQ-capable proxy one hop closer to the router.** The
+hop from the client to the bridge is a hop of its own: it needs its own
+protection under [ADR 1302](../adr/1302-every-hop-is-encrypted-and-authenticated-on-a-fips-140-3-validated-module.md) and is never covered by the WireGuard mesh
+(decision 9).
 
 ## 7. Transport parity — TLS and QUIC are the same recipe
 
@@ -186,9 +189,13 @@ the recipe even applies:**
   handshake to upgrade*; apply the §4 recipe for their stack.
 - **REST-plugin / HTTP consumer** — reaches the router over the plaintext
   REST admin plugin on the docker/mesh network (e.g. `goat-zenoh-portal` →
-  `http://<router>:8000`). There is **no zenoh-TLS handshake**; confidentiality
-  is the WireGuard mesh layer, not zenoh TLS. **PQC-at-fabric-TLS does not
-  apply** — do not chase a recipe here. (If such a service needs its *own*
+  `http://<router>:8000`). There is **no zenoh-TLS handshake**, so
+  **PQC-at-fabric-TLS does not apply** — do not chase a recipe here. The hop is
+  not encrypted today, and the WireGuard mesh is never counted as its
+  encryption (ADR 1302 decision 9): it is the "programs to the data router's
+  management interface" hop of ADR 1302's inventory, whose protection is row 10
+  of [`validated-encryption-every-hop.md`](validated-encryption-every-hop.md)
+  (designed). (If such a service needs its *own*
   HTTPS surface hardened, that's a separate TLS endpoint with its own §4 line.)
 - **Sidecar / bridge-fronted** — the service talks to a co-located zenoh
   sidecar or the rest-pub-bridge; the *sidecar* is the mTLS peer, so PQ is a
@@ -200,16 +207,16 @@ before touching the stack.
 
 | Endpoint | Link to router | Recipe | State |
 |---|---|---|---|
-| `zenohd` router (nova-a) | — (server) | §4 Rust, non-FIPS | live (ADR 1079) |
-| `zenohd` router (ZAGROS) | — (server) | §4 Rust, FIPS provider | live (ADR 1079) |
-| Router QUIC endpoint (ZAGROS) | — (server) | §7 (free from the provider) | live — quic/7448, mTLS+ACL wire-proven |
-| `crypto-posture` probe | native mTLS | §4 Rust (raw probe) | live |
-| panoscope / stethoscope / flashlight | native mTLS | §4 Rust — `panoscope-core` chokepoint | code merged; images redeploying |
-| `audit-subscriber`, `fabric-health`, mesh/presence/time/net-health, `ntp-health-pub` | native mTLS | §4 Rust (same 2-line recipe each) | remaining incremental flips |
-| `goat-zenoh-portal` | REST/HTTP (plaintext, mesh-protected) | **N/A** — not a zenoh-TLS peer | no action (correct) |
-| `airdefenders` | zenoh sidecar | §6 — PQ is the sidecar's property | via sidecar |
-| `zenoh-synth-vendors` | Python native or bridge | §4 Python (OpenSSL 3.5+) or §6 bridge | classical today; bridge is the clean path |
+| `zenohd` router (nova-a) | — (server) | §4 Rust, non-FIPS | built, measured (ADR 1079) |
+| `zenohd` router (ZAGROS) | — (server) | §4 Rust, FIPS provider | built, measured (ADR 1079) |
+| Router QUIC endpoint (ZAGROS) | — (server) | §7 (free from the provider) | built, measured — quic/7448, mTLS and ACL measured on the wire |
+| `crypto-posture` probe | native mTLS | §4 Rust (raw probe) | built |
+| panoscope / stethoscope / flashlight | native mTLS | §4 Rust — `panoscope-core` chokepoint | built |
+| `audit-subscriber`, `fabric-health`, mesh/presence/time/net-health, `ntp-health-pub` | native mTLS | §4 Rust (same 2-line recipe each) | not built |
+| `goat-zenoh-portal` | REST/HTTP, not encrypted | **N/A** — not a zenoh-TLS peer | not applicable; the hop's protection is row 10 of `validated-encryption-every-hop.md` (designed) |
+| `airdefenders` | zenoh sidecar | §6 — PQ is the sidecar's property | the sidecar's state |
+| `zenoh-synth-vendors` | Python native or bridge | §4 Python (OpenSSL 3.5+) or §6 bridge | not built (classical) |
 
 Keep this table current: a new fabric endpoint is "onboarded to PQC" when it
-appears here with an observed-on-the-wire state — and a REST/HTTP endpoint is
+appears here with a state measured on the wire — and a REST/HTTP endpoint is
 "onboarded" by being correctly marked N/A, not by a no-op change.

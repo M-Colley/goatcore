@@ -4,8 +4,11 @@
 
 **Built:** phase-8 validation and reuse in `mint-peering-leaves.sh` and its Python
 material helper, explicit replacement, output-directory locking, staged issuance,
-the CA key opened from the deployment's age-encrypted copy for one run, and
-regression tests using disposable CAs. **Not built:** a renewal scheduler,
+the CA key opened from the deployment's age-encrypted copy for one run, signing an
+edge leaf from the edge's own certificate request for a two-driver peering
+(`--request`, the request's rules and GB-313 in
+[federation-two-drivers.md](federation-two-drivers.md), "What has to be built"; a
+two-driver phase 8 passes the requests phase 2 imported), and regression tests using disposable CAs. **Not built:** a renewal scheduler,
 service deployment, automatic acceptance refresh, or key distribution beyond the
 edge's peering leaves and the republisher's leaf.
 This change does not establish deployment or bilateral acceptance.
@@ -29,7 +32,11 @@ opens `--ca-key-age` or `FED_CA_KEY_AGE` with `--age-identity` or
 portal role's `portal_ca_key_src`) and `goat_federation_age_identity` (else
 `~/.config/age/keys.txt`). Without the opt-in, an age key that is present is not
 opened, phase 8 says so on stderr, and a run that must issue refuses with the
-helper's message, which names the opt-in.
+helper's message, which names the opt-in. Which key phase 8 uses is one rule,
+`ops/federation/standup/ca_key_source.py`, which phase 8 calls and preflight
+(`goatbuilder federate plan` and phase 1) reads too: preflight passes
+`signing-ca` only on the key phase 8 would open, and names the opt-in when the
+only key is the age-encrypted one.
 
 The decrypted key goes to `ca-key.pem` in a fresh directory (mode 0700, the
 file 0600) under `FED_CA_KEY_TMP` when it is set, else under memory-backed
@@ -85,6 +92,21 @@ there, zenoh could not read the CA, discarded the endpoint and never dialled the
 core, and phase 12 refused with "NO connection to any core endpoint". Something
 other than a regular file at that path (such as that directory) is refused by
 name before anything is issued. `--rotate` does not replace it.
+
+Status: built, not measured on a running peering. While the agreement (v2) names
+our next CA (`ca_fingerprint_next`, ADR 1242), `<out>/our-ca.pem` holds our
+current CA and then the next one, read from `FED_NEXT_CA_CERT` (goatbuilder
+derives it from the CA rotation record while our CA's rotation is announced or
+switched). The next CA's file must be exactly one CA certificate, with no key,
+whose fingerprint is the one the agreement names for our next CA, and not our
+current CA; otherwise phase 8 refuses and `our-ca.pem` is left as it was. The
+agreement naming our next CA without `FED_NEXT_CA_CERT` is refused. No CA key is
+read: announcing re-issues no leaf (`tests/test_peering_certificate_reuse.py`).
+Once the rotation is switched, `FED_CA_SIGNING=next` (derived from the record)
+makes phase 8 issue and validate our leaves under the next CA: the CA key it
+reads by the usual path must then be the next CA's (a key that does not match
+is refused and nothing changes), and `FED_CA_SIGNING=next` without an agreement
+naming our next CA is refused.
 
 Status: measured (run `8cd5b71721aa-20261114T043329-1599826`, the federation test environment's full matrix on `main` at 8cd5b717: `nothing-hand-written` passed phases 11 to 12 with the rendered edge half, and its list of what was written by hand names no `our-ca.pem`) — gate: nothing-hand-written on the federation test environment
 passes phase 12 with the rendered edge half and no hand-placed `our-ca.pem`.
@@ -158,6 +180,17 @@ the leaves themselves.
 The checks and the writes are two task files, included at two points of
 `roles/goat-zenoh-edge/tasks/main.yml`.
 
+A driver on the edge host, with the switch off. The edge mounts phase 8's files by path, and its router
+reads its TLS material at its start and keeps it, so a file changed later reaches the edge only by a restart.
+The container's own view of a file does not tell what the router holds: a file written in place shows its new
+bytes there while the router serves the old ones. Phase 12 keeps a record beside the stack
+(`/opt/goat-zenoh-edge-<partner>/started-with.json`) of the container's start time and each mounted file's
+sha256, written when every file is no newer than the start. With a record for the running container's start,
+the edge restarts once when any file's bytes differ from it, and a file written again with the same bytes
+restarts nothing; without one, any file newer than the start restarts it
+(`roles/goat-zenoh-edge/tasks/mounted-files-restart.yml`).
+**Built**, tested with a stand-in docker (`roles/goat-zenoh-edge/tests/test-mounted-files.sh`).
+
 A driver that is not the edge host. Phase 8 writes `<work>/pki` on the machine
 `goatbuilder federate` runs on, and the edge mounts each file by path on the edge
 host. Before phase 12, the driver refuses (GB-275,
@@ -176,6 +209,21 @@ switch on and the paths `allocate` would render (`ops/federation-e2e/overlay.py
 `95fb16a0edfa-20261115T030245-3183932`, phases 1 to 14 from both workspaces and strict
 acceptance from both sides. `allocate`'s own render of those paths did not run there
 (the hand group_vars make the peering hand-run) and is covered by unit tests only.
+
+Keys on the edge, for a peering declared `drivers: two`
+([federation-two-drivers.md](federation-two-drivers.md)). With
+`goat_zenoh_edge_keys_on_edge: true` the edge holds the two keys it made in phase 2,
+and the role installs the certificates beside them. The check reads no key on the
+driver and refuses one found beside the certificates. The directory must carry this
+peering's `.peering` marker, checked before any key. On the edge, each key must be
+a regular file of mode 0600 owned by `goat_zenoh_edge_cert_owner`, with no second
+hard link, readable by openssl without a passphrase, the key of the certificate
+phase 8 signed, and named by its `.edge-made-<leaf>` marker. The certificates are
+installed once: an installed leaf, partner CA or our CA (when the role installs it)
+whose bytes differ from the one checked (a CA file as the role writes it, in standard
+form) is refused (GB-267), and the same files again change nothing. The install copies no key. **Built**, localhost tests
+(`roles/goat-zenoh-edge/tests/test-certificates.sh`, the "keys on the edge" cases);
+phase 12's hand-off, which turns it on, is not built.
 
 `tasks/certificates-check.yml` runs before the role's first write and only reads:
 
@@ -210,16 +258,33 @@ acceptance from both sides. `allocate`'s own render of those paths did not run t
      equal to that CN, and `basicConstraints` `CA:FALSE`; a leaf whose DER is our
      CA or the partner CA is refused. A leaf minted for another peering, or our
      CA with its own key in a leaf's place, fails here;
-   - each leaf verifies against the certificate in our CA file whose SHA-256 is
-     our party's `ca_fingerprint`, for `sslserver` and `sslclient`, with default
-     trust locations disabled and `-partial_chain` (that certificate may be an
-     intermediate under a shared root; it is still the only anchor), and is valid
-     for at least `goat_zenoh_edge_cert_min_valid_seconds` (`-checkend`);
-   - the partner CA file holds exactly one certificate, with `basicConstraints`
-     `CA:TRUE`, valid for at least the same time, whose SHA-256 over DER is the
-     partner's `ca_fingerprint`. A second certificate in the partner CA file is
-     refused, not ignored: the edge would trust every certificate in it on the
-     partner-facing listener without the agreement naming it.
+   - a CA file holds only CERTIFICATE blocks in the standard form, and the
+     edge's CA files are written from the certificates the check read, in
+     standard form (this check, phase 5 and admission);
+   - our CA file holds a certificate for each CA the agreement names for us: our
+     `ca_fingerprint` and, on an agreement v2, our `ca_fingerprint_next` (ADR 1242
+     decision 4, our CA file follows our own set). When the role installs it
+     (`--our-ca-mode exact`) it holds exactly those, one each, in any order, and
+     so does a file placed by hand: a hand-placed bundle that adds a root or other
+     issuer (our CA named as an intermediate under its root) is refused, naming the
+     file, each extra certificate by fingerprint and subject, and saying to supply
+     our CA set only. A CA of our set that also signs a CA of the partner's set is
+     refused. It never holds a CA of the partner's set, and an
+     agreement naming one CA in both parties' sets is refused;
+   - each leaf verifies against one CA of our set, each tried as the only anchor,
+     for `sslserver` and `sslclient`, with default trust locations disabled and
+     `-partial_chain` (that certificate may be an intermediate under a shared
+     root; it is still the only anchor), and is valid for at least
+     `goat_zenoh_edge_cert_min_valid_seconds` (`-checkend`). The `ok:` line names
+     the CA it chains to, so leaves re-issued under our next CA (the switch) read
+     as such;
+   - the partner CA file holds exactly one certificate per CA the agreement
+     names for the partner, in any order: its `ca_fingerprint` and, on an
+     agreement v2, its `ca_fingerprint_next` (ADR 1242, the CA overlap; a v1
+     agreement names one CA). Each has `basicConstraints` `CA:TRUE` and is valid
+     for at least the same time. A certificate the agreement does not name, or
+     one held twice, is refused, not ignored: the edge trusts every certificate
+     in the partner CA file on the partner-facing listener.
 
    On success it prints the SHA-1 of the bytes it checked for each source file.
 5. The `.peering` file in `cert_dir`, when present, must name this partner. A

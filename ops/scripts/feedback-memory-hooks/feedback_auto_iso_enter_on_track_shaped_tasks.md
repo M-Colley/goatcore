@@ -52,7 +52,7 @@ When in doubt: `/iso enter`. Reversing is `/iso exit` then `git worktree remove`
 ## Per-task workflow
 
 ```
-operator: "do the zenoh bump"
+request: "Bump the Zenoh version."
 
 your first action:
   /iso enter --autonomous zenoh-1.9-bump

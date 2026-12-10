@@ -54,7 +54,9 @@ pub fn hold(long_running: bool) {
     let facts = Facts {
         macos: cfg!(target_os = "macos"),
         opted_out: std::env::var(OPT_OUT).as_deref() == Ok("1"),
-        held_above: std::env::var(MARKER).map(|p| pid_alive(&p)).unwrap_or(false),
+        held_above: std::env::var(MARKER)
+            .map(|p| pid_alive(&p))
+            .unwrap_or(false),
         caffeinate: on_path("caffeinate"),
         long_running,
     };
@@ -80,7 +82,13 @@ mod tests {
     use super::*;
 
     fn facts() -> Facts {
-        Facts { macos: true, opted_out: false, held_above: false, caffeinate: true, long_running: true }
+        Facts {
+            macos: true,
+            opted_out: false,
+            held_above: false,
+            caffeinate: true,
+            long_running: true,
+        }
     }
 
     #[test]
@@ -90,11 +98,26 @@ mod tests {
 
     #[test]
     fn each_condition_alone_turns_it_off() {
-        assert!(!should_hold(&Facts { macos: false, ..facts() }));
-        assert!(!should_hold(&Facts { opted_out: true, ..facts() }));
-        assert!(!should_hold(&Facts { held_above: true, ..facts() }));
-        assert!(!should_hold(&Facts { caffeinate: false, ..facts() }));
-        assert!(!should_hold(&Facts { long_running: false, ..facts() }));
+        assert!(!should_hold(&Facts {
+            macos: false,
+            ..facts()
+        }));
+        assert!(!should_hold(&Facts {
+            opted_out: true,
+            ..facts()
+        }));
+        assert!(!should_hold(&Facts {
+            held_above: true,
+            ..facts()
+        }));
+        assert!(!should_hold(&Facts {
+            caffeinate: false,
+            ..facts()
+        }));
+        assert!(!should_hold(&Facts {
+            long_running: false,
+            ..facts()
+        }));
     }
 
     #[test]

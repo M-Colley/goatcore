@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Status | Proposed (2026-06-20). Designed-not-built; sequenced migration. |
+| Status | Proposed (2026-06-20); sequenced migration. Built in part: Phase 1 in the portal, every `/api/vendors*` route paired with an `/api/orgs*` alias with the legacy leg counted, and `org`/`vendor` dual-read and dual-emit (`ops/goat-zenoh-portal/internal/api/server.go`, `bulk.go`). Phases 2–4 are not built (for example `extract_vendor` in `crates/panoscope-core/src/time.rs`). |
 | Related | `vendor-to-org-machine-rename.md` (the plan), [`portal-lexicon.md`](../design/portal-lexicon.md) (display layer + the "separate breaking-change track" this resolves), ADR 1043 (the `affiliation.vendor` taxonomy enum — *not* renamed), [ADR 1044](1044-credential-rotation-in-place-reissue.md) (legacy-cert re-mint path), [ADR 1039](1039-slot-alias-display-layer.md) / [ADR 1025](1025-zenoh-dynamic-tenant-authz-slot-pool.md) (the anchor model the prefix names). |
 
 ## Plain-language summary

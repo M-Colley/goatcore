@@ -18,6 +18,10 @@
 #   postgres_superuser_password  — to bootstrap the monitoring role
 #   postgres_exporter_password   — password the new role will be given
 
+# Variables only: checked before the role changes anything.
+- name: postgres-exporter's database TLS switch (postgres_exporter_db_tls)
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-exporter-db-tls-assert.yml"
+
 - name: Prepare public storage trust directory
   ansible.builtin.file:
     path: "{{ minio_client_ca_path | default('/etc/goat/storage-ca/ca.crt') | dirname }}"
@@ -69,6 +73,12 @@
 # Executed via `docker exec postgres-a psql` — no psycopg2 needed on the host,
 # no remote PG connection needed. Idempotent: CREATE ROLE uses a DO block;
 # ALTER ROLE resets the password on every run (so rotation is just re-run).
+
+- name: The Postgres server takes the session options the spock grants start with
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-session-options-floor.yml"
+  vars:
+    pgso_server: postgres-a
+    pgso_psql: [docker, exec, -e, "PGPASSWORD={{ postgres_superuser_password }}", postgres-a, psql, -X, -U, postgres, -d, postgres]
 
 - name: Create 'monitoring' PG role if missing
   ansible.builtin.command:
@@ -158,12 +168,16 @@
 # Spock views live in the spock schema of each replicated DB. pg_monitor
 # membership isn't enough — spock schema USAGE + SELECT on its views are
 # separate grants. Use `IF EXISTS` so this no-ops cleanly if the role is
-# run before spock is installed (greenfield day-0 ordering).
+# run before spock is installed (greenfield day-0 ordering). The list of
+# databases is configuration, so the session starts with search_path
+# pg_catalog, pg_temp: names resolve only from pg_catalog.
 - name: Grant USAGE + SELECT on spock schema to 'monitoring' (best-effort)
   ansible.builtin.command:
     argv:
       - docker
       - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
       - -e
       - "PGPASSWORD={{ postgres_superuser_password }}"
       - postgres-a
@@ -182,6 +196,14 @@
             EXECUTE 'GRANT USAGE ON SCHEMA spock TO {{ pg_monitoring_role }}';
             EXECUTE 'GRANT SELECT ON ALL TABLES IN SCHEMA spock TO {{ pg_monitoring_role }}';
             EXECUTE 'ALTER DEFAULT PRIVILEGES IN SCHEMA spock GRANT SELECT ON TABLES TO {{ pg_monitoring_role }}';
+            -- Interim, in the admin stores' shared database only, where PUBLIC has
+            -- no EXECUTE on spock functions (id-admin-console-store): the one
+            -- function the exporter's subscription queries call. Removed when
+            -- those queries read Spock's tables.
+            IF current_database() = '{{ admin_stores_database | default('goat_admin') }}'
+               AND to_regprocedure('spock.sub_show_status(name)') IS NOT NULL THEN
+              EXECUTE 'GRANT EXECUTE ON FUNCTION spock.sub_show_status(name) TO {{ pg_monitoring_role }}';
+            END IF;
           END IF;
         END
         $$;
@@ -255,6 +277,13 @@
     mode: "0644"
   notify: Restart prometheus container
 
+- name: Copy the shared platform-admin ceiling rule (ADR 1205 D10)
+  ansible.builtin.copy:
+    src: "{{ role_path }}/../../../compose/goat-obs/prometheus/rules/spock-ceiling.yml"
+    dest: "{{ compose_dir }}/monitoring/rules/spock-ceiling.yml"
+    mode: "0644"
+  notify: Restart prometheus container
+
 # ---------------------------------------------------------------------------
 # 3. Append observability-specific keys to /opt/mgmt-host/.env.
 # ---------------------------------------------------------------------------
@@ -263,6 +292,7 @@
 # re-run-safe).
 
 - name: Append observability env vars to /opt/mgmt-host/.env
+  diff: false
   ansible.builtin.blockinfile:
     path: "{{ compose_dir }}/.env"
     marker: "# {mark} ANSIBLE MANAGED: observability"
@@ -271,6 +301,10 @@
       PEER_SIGNAL_METRICS_TARGET={{ peer_signal_metrics_target }}
       POSTGRES_EXPORTER_PASSWORD={{ postgres_exporter_password }}
       POSTGRES_EXPORTER_SPOCK_DATABASES={{ pg_monitoring_spock_databases | join(',') }}
+      {% if _pedt_db_tls %}
+      POSTGRES_EXPORTER_DB_SSL={{ _pedt_db_ssl }}
+      POSTGRES_EXPORTER_SPIFFE_HELPER_IMAGE={{ _pedt_helper_image }}
+      {% endif %}
     mode: "0600"
     create: false
 
@@ -288,16 +322,19 @@
        + (['node-exporter', 'postgres-exporter'] if (obs_exporters_enabled | default(true) | bool) else []) }}
 
 - name: docker compose pull (overlay)
-  ansible.builtin.command:
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
     cmd: >-
-      docker compose
+      {{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose
       -f docker-compose.yml
       {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
       -f docker-compose.obs.yml
       {% if minio_tls_enabled | default(false) | bool %}-f docker-compose.minio-tls.yml{% endif %}
-      pull {{ _obs_overlay_services | join(' ') }}
+      {{ _obs_overlay_services | join(' ') }}
     chdir: "{{ compose_dir }}"
-  changed_when: true
+    executable: python3
+  register: _obs_overlay_pull
+  changed_when: "'pulled: 0' not in _obs_overlay_pull.stdout"
   when: _obs_overlay_services | length > 0
 
 # F-312 RECURRENCE: same shape as admit-audit — an explicit -f set
@@ -308,15 +345,28 @@
     path: "{{ compose_dir }}/docker-compose.acme.yml"
   register: _obs_acme_overlay
 
+- name: The compose files this role names (an explicit -f set overrides COMPOSE_FILE)
+  ansible.builtin.set_fact:
+    _obs_compose_files: >-
+      {{ ['docker-compose.yml']
+         + (['docker-compose.phase2.yml'] if phase2 | bool else [])
+         + (['docker-compose.acme.yml'] if _obs_acme_overlay.stat.exists else [])
+         + ['docker-compose.obs.yml']
+         + (['docker-compose.minio-tls.yml'] if minio_tls_enabled | default(false) | bool else []) }}
+
+- name: postgres-exporter's database client certificate (postgres_exporter_db_tls)
+  ansible.builtin.include_tasks: "{{ role_path }}/../../tasks/postgres-exporter-db-tls.yml"
+  vars:
+    pedt_on: "{{ _pedt_db_tls and 'postgres-exporter' in _obs_overlay_services }}"
+    pedt_compose_dir: "{{ compose_dir }}"
+    pedt_compose_files: "{{ _obs_compose_files }}"
+    pedt_svid_dir: /opt/docker-data/postgres-exporter-svid
+    pedt_helper: postgres-exporter-spiffe-helper
+
 - name: docker compose up -d with observability overlay (overlay-aware, service-scoped)
   ansible.builtin.command:
     cmd: >-
-      docker compose
-      -f docker-compose.yml
-      {% if phase2 | bool %}-f docker-compose.phase2.yml{% endif %}
-      {% if _obs_acme_overlay.stat.exists %}-f docker-compose.acme.yml{% endif %}
-      -f docker-compose.obs.yml
-      {% if minio_tls_enabled | default(false) | bool %}-f docker-compose.minio-tls.yml{% endif %}
+      docker compose -f {{ _obs_compose_files | join(' -f ') }}
       up -d {{ _obs_overlay_services | join(' ') }}
     chdir: "{{ compose_dir }}"
   changed_when: true

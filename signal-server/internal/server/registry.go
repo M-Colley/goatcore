@@ -3,6 +3,9 @@ package server
 import (
 	"errors"
 	"sync"
+	"sync/atomic"
+
+	"google.golang.org/protobuf/proto"
 
 	signalpb "github.com/usareur-af/goatcore/signal-server/gen/signalexchange"
 )
@@ -12,9 +15,11 @@ import (
 // inbound pump) uses this to decide whether to try the federation path.
 var errUnknownPeer = errors.New("peer not registered here")
 
-// errOutboundFull is returned when a peer's outbound channel is saturated.
-// Upstream Netbird signal drops in this case; we match that behavior rather
-// than blocking inbound traffic from other peers.
+// errOutboundFull is returned when a peer's outbound queue is at either of its
+// limits (messages or bytes): the message is dropped rather than blocking
+// inbound traffic from other peers. Upstream NetBird signal (v0.85.0) has no
+// queue: it sends to the target stream under a per-peer mutex and cancels the
+// target peer after a send timeout.
 var errOutboundFull = errors.New("peer outbound channel full")
 
 // peerStream is one half of a duplex stream.
@@ -33,9 +38,47 @@ var errOutboundFull = errors.New("peer outbound channel full")
 // send either succeed (harmlessly, nobody will read it) or hit the
 // select default (queue full); the old peerStream is GC'd once the
 // evicted-stream handler returns.
+//
+// queued is the wire size of the messages in outbound. deliver adds a
+// message's size before queueing it and the ConnectStream handler subtracts it
+// (release) after taking the message off the queue, so a peer's queue holds at
+// most maxBytes, whatever the message count.
 type peerStream struct {
 	outbound chan *signalpb.EncryptedMessage
 	evicted  chan struct{}
+	queued   atomic.Int64
+	maxBytes int64
+}
+
+// Default per-peer outbound queue limits. A peer that comes up in a mesh of N
+// receives about N-1 offers at once; with ML-KEM each is about 3.1 KB on the
+// wire (NetBird 0.85, hybrid key in the offer), against about 0.8 KB without.
+// 128 messages and 256 KiB hold that burst for about 80 peers, and bound a
+// slow peer's queue at 256 KiB (1,000 slow peers: 250 MiB, inside the
+// fleet's 512 MiB limit on signal).
+const (
+	defaultPeerQueueMessages = 128
+	defaultPeerQueueBytes    = 256 << 10
+)
+
+// reserve accounts size bytes against the queue. It refuses when the bytes
+// would pass maxBytes, except into an empty queue, so a single message larger
+// than the budget is still delivered to a peer that is keeping up.
+func (ps *peerStream) reserve(size int64) bool {
+	for {
+		cur := ps.queued.Load()
+		if cur > 0 && cur+size > ps.maxBytes {
+			return false
+		}
+		if ps.queued.CompareAndSwap(cur, cur+size) {
+			return true
+		}
+	}
+}
+
+// release returns a dequeued message's bytes to the queue's budget.
+func (ps *peerStream) release(msg *signalpb.EncryptedMessage) {
+	ps.queued.Add(-int64(proto.Size(msg)))
 }
 
 // registry is the in-memory map of WireGuard public key → peer stream.
@@ -47,10 +90,25 @@ type peerStream struct {
 type registry struct {
 	mu    sync.RWMutex
 	peers map[string]*peerStream
+
+	queueMessages int
+	queueBytes    int64
 }
 
 func newRegistry() *registry {
-	return &registry{peers: make(map[string]*peerStream)}
+	return newRegistryWithQueue(0, 0)
+}
+
+// newRegistryWithQueue sets the per-peer outbound queue limits; zero or less
+// takes the default.
+func newRegistryWithQueue(messages int, bytes int64) *registry {
+	if messages <= 0 {
+		messages = defaultPeerQueueMessages
+	}
+	if bytes <= 0 {
+		bytes = defaultPeerQueueBytes
+	}
+	return &registry{peers: make(map[string]*peerStream), queueMessages: messages, queueBytes: bytes}
 }
 
 // keys returns a snapshot of the currently-registered peer keys — the local
@@ -66,9 +124,9 @@ func (r *registry) keys() []string {
 }
 
 // register returns a fresh peerStream for key and evicts any previous one
-// by closing its `evicted` channel. The outbound channel buffer is
-// intentionally small — a peer that can't keep up drops messages
-// rather than blocking the server.
+// by closing its `evicted` channel. The outbound queue is bounded in
+// messages and bytes: a peer that can't keep up drops messages rather than
+// blocking the server.
 func (r *registry) register(key string) *peerStream {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -76,8 +134,9 @@ func (r *registry) register(key string) *peerStream {
 		close(old.evicted)
 	}
 	ps := &peerStream{
-		outbound: make(chan *signalpb.EncryptedMessage, 16),
+		outbound: make(chan *signalpb.EncryptedMessage, r.queueMessages),
 		evicted:  make(chan struct{}),
+		maxBytes: r.queueBytes,
 	}
 	r.peers[key] = ps
 	return ps
@@ -94,9 +153,9 @@ func (r *registry) unregister(key string, ps *peerStream) {
 	}
 }
 
-// deliver attempts a non-blocking send to the target peer's outbound channel.
+// deliver attempts a non-blocking send to the target peer's outbound queue.
 // Returns errUnknownPeer if the key isn't registered here, errOutboundFull if
-// the channel is saturated.
+// the queue is at its message or byte limit.
 func (r *registry) deliver(key string, msg *signalpb.EncryptedMessage) error {
 	r.mu.RLock()
 	ps, ok := r.peers[key]
@@ -104,10 +163,15 @@ func (r *registry) deliver(key string, msg *signalpb.EncryptedMessage) error {
 	if !ok {
 		return errUnknownPeer
 	}
+	size := int64(proto.Size(msg))
+	if !ps.reserve(size) {
+		return errOutboundFull
+	}
 	select {
 	case ps.outbound <- msg:
 		return nil
 	default:
+		ps.queued.Add(-size)
 		return errOutboundFull
 	}
 }

@@ -66,3 +66,16 @@ dev() { # $1 value, $2 reason
   if grep -q "an earlier candidate" "$WT/ops/pins/fleet-pins.yaml"; then false; fi
   [ "$(grep -c '      e2e_dev:' "$WT/ops/pins/fleet-pins.yaml")" = 1 ]
 }
+
+@test "a row that declares storage_tls gets it copied beside the new value, with the check-the-label reason" {
+  sed -i 's|^    var: portal_image$|    var: portal_image\n    storage_tls: none|' "$WT/ops/pins/fleet-pins.yaml"
+  dev "$NEW" "RC portal/v1.1.0-rc.1 (2026-11-13, ADR 1173), nominated by A Person: the dev-rung candidate."
+  grep -q "        storage_tls: none" "$WT/ops/pins/fleet-pins.yaml"
+  grep -q "storage_tls copied from the fleet row: check the image label." "$WT/ops/pins/fleet-pins.yaml"
+  python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); assert d["components"]["portal"]["deviations"]["e2e_dev"]["storage_tls"] == "none"' "$WT/ops/pins/fleet-pins.yaml"
+}
+
+@test "a row that declares no storage_tls gets none written" {
+  dev "$NEW" "RC portal/v1.1.0-rc.1 (2026-11-13, ADR 1173), nominated by A Person: the dev-rung candidate."
+  if grep -q "storage_tls" "$WT/ops/pins/fleet-pins.yaml"; then false; fi
+}

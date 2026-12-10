@@ -1,0 +1,13 @@
+code: GB-498
+tool: goatbuilder
+title: a Postgres server is older than 16.4, which the store queries' session options need
+what: "A role, spock-reseed or a store script (spock-forward-origins.sh, spock-hub-directives.sh, state-store-census.sh, herd-audit-forward.sh, relay-peer-names.py) runs its queries (as postgres; herd-audit-forward.sh as the herd database's own login) with session options set at connection: search_path=pg_catalog,pg_temp, restrict_nonsystem_relation_kind=view,foreign-table, standard_conforming_strings=on and role=none. Postgres has restrict_nonsystem_relation_kind from 16.4. The server named in the message runs an older release, so the run stops before its first such query. The message names the server and its version."
+causes:
+  - "the server's image is pinned to a Postgres 16 release before 16.4"
+  - "a floating image tag (postgres:16-alpine) was last pulled on that host before 16.4 was released"
+fixes:
+  - "pull or pin a Postgres 16.4 or later image for that server, restart it, then run the deploy again"
+read: docs/design/island-mode-multi-writer.md
+exit: 1
+matches:
+  - "GB-498: "

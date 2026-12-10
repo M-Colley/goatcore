@@ -129,6 +129,7 @@ class ApplyGate(unittest.TestCase):
         writes = []
         with unittest.mock.patch.object(bf, "list_identities", return_value=ids), \
              unittest.mock.patch.object(bf, "apply_action", lambda *a: writes.append(a)), \
+             unittest.mock.patch.object(bf, "refuse_unless_hub", return_value=None), \
              unittest.mock.patch.object(sys, "argv", ["backfill", *argv]), \
              contextlib.redirect_stdout(io.StringIO()) as out, \
              contextlib.redirect_stderr(io.StringIO()):
@@ -159,6 +160,22 @@ class ApplyGate(unittest.TestCase):
         self.assertIn('PROMOTE groups=["OBSERVER"]', out)
         self.assertIn('DROP groups=["PLATFORM-ADMIN"]', out)
         self.assertIn('DROP aff=', out)
+
+
+class HubOnlyTest(unittest.TestCase):
+    """--apply asks ory_hub.refuse_unless_hub first; a refusal stops it before
+    Kratos is read (the real refusal: partition harness,
+    kratos-c5-tools-off-hub-refused)."""
+
+    def test_a_refusal_stops_apply_before_kratos_is_called(self):
+        with unittest.mock.patch.object(bf, "list_identities") as listed, \
+             unittest.mock.patch.object(bf, "apply_action") as applied, \
+             unittest.mock.patch.object(bf, "refuse_unless_hub", return_value=3) as gate, \
+             unittest.mock.patch.object(sys, "argv", ["backfill", "--apply"]):
+            self.assertEqual(bf.main(), 3)
+        gate.assert_called_once_with("backfill-authz-traits-to-metadata")
+        listed.assert_not_called()
+        applied.assert_not_called()
 
 
 if __name__ == "__main__":

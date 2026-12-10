@@ -216,20 +216,8 @@
 - name: obs-host | verify required scrape inputs
   ansible.builtin.import_tasks: verify-scrape-inputs.yml
 
-- name: Pre-flight — obs_data_root parent (NVMe at /opt/docker-data) exists
-  ansible.builtin.stat:
-    path: /opt/docker-data
-  register: _obs_nvme_stat
-
-- name: Fail if /opt/docker-data is missing (NVMe LUKS not yet up?)
-  ansible.builtin.assert:
-    that:
-      - _obs_nvme_stat.stat.exists | default(false)
-      - _obs_nvme_stat.stat.isdir | default(false)
-    fail_msg: |
-      /opt/docker-data is missing on this host. Per ADR 0826 every
-      Orin gets a 1 TB NVMe mounted at /opt/docker-data. Run
-      ops/ansible/mgmt-host-luks.yml against this host first.
+- name: obs-host | the NVMe tier's mount exists before its data root is written
+  ansible.builtin.import_tasks: nvme-mount-guard.yml
 
 # 1. Storage layout
 
@@ -409,13 +397,7 @@
   notify: prometheus reload
 
 - name: Render alertmanager.yml
-  ansible.builtin.template:
-    src: alertmanager.yml.j2
-    dest: "{{ obs_compose_dir }}/alertmanager.yml"
-    owner: root
-    group: root
-    mode: "0644"
-  notify: alertmanager reload
+  ansible.builtin.import_tasks: alertmanager-render.yml
 
 - name: Render Grafana datasource provisioning (Prometheus auto-wired)
   ansible.builtin.copy:
@@ -577,12 +559,9 @@
 # Opt-in: a site with no obs_mesh_pq_peers gets nothing rather than a probe
 # that measures an empty list and reports healthy silence.
 - name: obs-host | textfile collector dir for host-side probes
-  ansible.builtin.file:
-    path: "{{ obs_textfile_host_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+  ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ obs_textfile_host_dir }}"
 
 - name: obs-host | mesh path-quality probe dir
   ansible.builtin.file:
@@ -783,3 +762,23 @@
     argv: [systemctl, is-active, goat-obs-expose-guard-check.timer]
   changed_when: false
   when: not (obs_bind_all | bool)
+
+# Very last: run the handlers now (the compose handler can restart the stack), then
+# wait until Prometheus has scraped every active target once, so whatever reads the
+# targets next does not count a target as down only because it is not yet scraped.
+- name: obs-host | run the pending handlers before the first-scrape wait
+  ansible.builtin.meta: flush_handlers
+
+- name: obs-host | every active target has had its first scrape
+  ansible.builtin.import_tasks: wait-first-scrape.yml
+
+# This role runs `meta: flush_handlers` above, so it is rollback_promote_mode:
+# explicit (meta/main.yml): the pending ledger row is promoted here, as the LAST
+# deploy step, only once the gates above and the first-scrape wait have passed.
+- name: obs-host | record deploy convergence in the ledger after the first-scrape wait
+  ansible.builtin.include_role:
+    name: rollback-ledger
+    tasks_from: promote
+  vars:
+    rollback_component: "obs-host"
+    rollback_ref: "{{ prometheus_image }}"

@@ -17,8 +17,8 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/api"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/certmint"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/schemastore"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/zenohproxy"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/web"
@@ -61,6 +61,14 @@ const aclFixture = `{
 // dependency so we exercise the real HTTP handlers end-to-end.
 func newTestServer(t *testing.T) *httptest.Server {
 	t.Helper()
+	ts, _ := newTestServerSchemaDir(t)
+	return ts
+}
+
+// newTestServerSchemaDir is newTestServer that also returns the server's
+// SchemaDir, for a test that removes the files there.
+func newTestServerSchemaDir(t *testing.T) (*httptest.Server, string) {
+	t.Helper()
 	dir := t.TempDir()
 	cfg := &config.Config{
 		OperatorAPIKey:           "dev-operator-key",
@@ -81,7 +89,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 	if err := os.WriteFile(cfg.ACLConfigPath, []byte(aclFixture), 0o644); err != nil {
 		t.Fatalf("write acl fixture: %v", err)
 	}
-	reg, err := registry.Open(pgtest.DSN(t))
+	reg, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("registry: %v", err)
 	}
@@ -109,7 +117,7 @@ func newTestServer(t *testing.T) *httptest.Server {
 	srv := api.New(cfg, reg, zp, minter, aclR, schemas, nil, staticFS)
 	ts := httptest.NewServer(srv.Routes())
 	t.Cleanup(ts.Close)
-	return ts
+	return ts, cfg.SchemaDir
 }
 
 func TestSmoke_VendorRegisterTopicLifecycle(t *testing.T) {

@@ -91,6 +91,7 @@
           goat-standup.sh skips this phase for them (ADR 1185, F-551).
 
     - name: Resolve this goatnet's account_id + All-group id from the netbird store
+      # psql-search-path: only netbird — NetBird's own database (netbird_pg_db); postgres owns it
       ansible.builtin.shell: >-
         docker exec {{ netbird_pg_container }} psql -U {{ netbird_pg_user }}
         -d {{ netbird_pg_db }} -At -F'|'
@@ -122,6 +123,7 @@
       when: nb_acct.stdout | trim | length > 0
 
     - name: Seed mesh-DNS nameserver group (idempotent; no policy — ADR 1185)
+      # psql-search-path: only netbird — NetBird's own database (netbird_pg_db); postgres owns it
       ansible.builtin.shell: |
         docker exec -i {{ netbird_pg_container }} psql -U {{ netbird_pg_user }} -d {{ netbird_pg_db }} <<SQL
         BEGIN;
@@ -133,6 +135,15 @@
                 '[{"IP":"{{ mesh_ip_a }}","NSType":1,"Port":{{ account_init_mesh_dns_port }}}]',
                 '["{{ nb_all_group_id }}"]', false, '["{{ site_dns_zone }}"]', true, false)
         ON CONFLICT (id) DO NOTHING;
+        -- NetBird 0.78+ reads name_server_groups.public_id as a non-null string and backfills it only
+        -- when management starts with migrations on; fill it where the column exists.
+        DO \$pid\$ BEGIN
+          IF EXISTS (SELECT 1 FROM pg_catalog.pg_attribute WHERE attrelid = pg_catalog.to_regclass('public.name_server_groups')
+                     AND attname = 'public_id' AND NOT attisdropped) THEN
+            UPDATE public.name_server_groups SET public_id = substr(md5(random()::text || clock_timestamp()::text || id), 1, 20)
+              WHERE public_id IS NULL OR public_id = '';
+          END IF;
+        END \$pid\$;
         COMMIT;
         SQL
       register: nb_seed

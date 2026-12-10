@@ -357,8 +357,7 @@ fn draw_header(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &Diag
         Span::raw(format!("   ({} checks)   ", state.outcomes.len())),
         Span::styled(status_label, Style::default().fg(status_color)),
     ]);
-    let p = Paragraph::new(line)
-        .block(Block::default().borders(Borders::ALL).title("stethoscope"));
+    let p = Paragraph::new(line).block(Block::default().borders(Borders::ALL).title("stethoscope"));
     f.render_widget(p, area);
 }
 
@@ -396,7 +395,10 @@ fn draw_list(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &mut Di
 }
 
 fn draw_detail(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &DiagnoseState) {
-    let selected = state.list_state.selected().and_then(|i| state.outcomes.get(i));
+    let selected = state
+        .list_state
+        .selected()
+        .and_then(|i| state.outcomes.get(i));
 
     let text: Text = match (selected, &state.status) {
         (Some(o), _) => {
@@ -449,7 +451,10 @@ fn draw_detail(f: &mut ratatui::Frame, area: ratatui::layout::Rect, state: &Diag
             Text::from(lines)
         }
         (None, Status::Error(e)) => Text::from(vec![
-            Line::styled("stream error", Style::default().fg(Color::Red).add_modifier(Modifier::BOLD)),
+            Line::styled(
+                "stream error",
+                Style::default().fg(Color::Red).add_modifier(Modifier::BOLD),
+            ),
             Line::raw(""),
             Line::raw(e.clone()),
         ]),
@@ -543,7 +548,10 @@ mod tests {
     fn apply_outcome_appends_and_autoselects_first() {
         let mut st = DiagnoseState::new("topic=x".into());
         assert_eq!(st.list_state.selected(), None);
-        st.apply(StreamMsg::Outcome(Box::new(outcome("registration", "pass"))));
+        st.apply(StreamMsg::Outcome(Box::new(outcome(
+            "registration",
+            "pass",
+        ))));
         assert_eq!(st.outcomes.len(), 1);
         assert_eq!(st.list_state.selected(), Some(0));
         st.apply(StreamMsg::Outcome(Box::new(outcome("flow-rate", "fail"))));

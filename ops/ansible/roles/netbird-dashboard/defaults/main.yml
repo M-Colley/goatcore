@@ -32,6 +32,19 @@ netbird_mgmt_admin_groups:
 # Stable per-site (one client per site, per Block 21D.1). Same client_id
 # OK across sites because each site has its own Hydra issuer + nid.
 netbird_dashboard_oidc_client_id: "netbird-dashboard"
+netbird_dashboard_oidc_client_name: "netbird-dashboard ({{ site_id }})"
+# The audience the dashboard asks Hydra for (AUTH_AUDIENCE) and the one its
+# client whitelists. NetBird management accepts a token only when its audience
+# equals the site's `auth_audience` (management.json.j2 AuthAudience), so the
+# two must match. It defaults to the client id, as every site has used; a
+# joining site whose client has a per-site id (`netbird-dashboard-<site_id>`,
+# written at the hub) sets it to its `auth_audience`.
+netbird_dashboard_oidc_audience: "{{ netbird_dashboard_oidc_client_id }}"
+# True where the client is written at the goatnet's hub instead of at this
+# site's Hydra: a Hydra client is a class 5 write that only the hub makes and
+# that replicates to every site (docs/design/island-mode-write-inventory.md,
+# K15). dashboard-oidc-client-at-hub.yml writes it there first.
+netbird_dashboard_oidc_client_at_hub: false
 netbird_dashboard_oidc_scopes:
   - openid
   - profile
@@ -68,6 +81,19 @@ netbird_dashboard_oidc_skip_consent: true
 # access tokens. Per-client setting in Hydra v2.x.
 netbird_dashboard_oidc_access_token_strategy: "jwt"
 
+# -- Public client (the read-only dashboard) --------------------------------
+# A read-only dashboard's client is public: no secret in its env or at Hydra,
+# token_endpoint_auth_method none with PKCE (Hydra enforces PKCE for public
+# clients), and no refresh grant or offline_access. The *_effective values
+# below are what the client tasks and dashboard.env use.
+netbird_dashboard_oidc_public_client: "{{ netbird_dashboard_read_only | bool }}"
+netbird_dashboard_oidc_token_endpoint_auth_method_effective: "{{ 'none' if (netbird_dashboard_oidc_public_client | bool) else netbird_dashboard_oidc_token_endpoint_auth_method }}"
+netbird_dashboard_oidc_scopes_effective: "{{ (netbird_dashboard_oidc_scopes | reject('equalto', 'offline_access') | list) if (netbird_dashboard_oidc_public_client | bool) else netbird_dashboard_oidc_scopes }}"
+netbird_dashboard_oidc_grant_types_effective: "{{ (netbird_dashboard_oidc_grant_types | reject('equalto', 'refresh_token') | list) if (netbird_dashboard_oidc_public_client | bool) else netbird_dashboard_oidc_grant_types }}"
+# Written into the client's metadata; the hub play records the site that owns
+# the client there, and refuses to rewrite a client another site owns.
+netbird_dashboard_oidc_client_metadata: {}
+
 # Redirect URIs registered with Hydra. Three required entries:
 # - `/peers` — actual landing page after OAuth callback (current
 #   AUTH_REDIRECT_URI default; the @axa-fr/oidc-client treats whatever
@@ -90,6 +116,9 @@ netbird_dashboard_oidc_redirect_uris:
 # docker-compose.ory.yml binds Hydra admin at 127.0.0.1:4445 by default.
 # Same port assumption as ory role's first-admin import task.
 netbird_dashboard_hydra_admin_url: "http://127.0.0.1:4445"
+# The same Hydra's public endpoint: a confidential client's secret is checked
+# at its token endpoint.
+netbird_dashboard_hydra_public_url: "http://127.0.0.1:{{ hydra_public_host_port | default(4444) }}"
 
 # -- Mesh change control: two dashboard addresses ---------------------------
 # docs/design/mesh-change-control.md §2 (ADR 1189). Off by default; a goatnet
@@ -107,12 +136,25 @@ netbird_dashboard_hydra_admin_url: "http://127.0.0.1:4445"
 # container and points the everyday dashboard at mgmt.<site> again.
 netbird_dashboard_split_enabled: false
 
+# -- Read-only dashboard at a site that is not the hub ----------------------
+# docs/design/island-mode-multi-writer.md §9.2. The dashboard is upstream code
+# with no write-class gate: from it a person can create and delete NetBird
+# groups, policies and DNS settings (class 5, made only at the hub) and change
+# roles and group members (X6). No `island_write_classes` value makes those
+# safe at a second site. Where true, the dashboard talks only to
+# mgmt-read.<site>, the Traefik route that forwards GET/HEAD/OPTIONS on /api
+# and answers everything else 403 (rendered for this flag as for the split),
+# no admin container runs, and dashboard-deploy.yml makes no first-admin
+# promotion (inventory N8, made at the hub). Refused together with
+# netbird_dashboard_split_enabled, whose admin container writes.
+netbird_dashboard_read_only: false
+
 # -- mgmt-API endpoint the dashboard talks to -------------------------------
 # The netbird-mgmt API (proxied through Traefik at mgmt.<site>...:443).
 # Resolved at template-render time from site_id + site_dns_zone.
 netbird_dashboard_mgmt_full_url: "https://mgmt.{{ site_id }}.{{ site_dns_zone }}"
 netbird_dashboard_mgmt_read_url: "https://mgmt-read.{{ site_id }}.{{ site_dns_zone }}"
-netbird_dashboard_mgmt_api_endpoint: "{{ netbird_dashboard_mgmt_read_url if (netbird_dashboard_split_enabled | bool) else netbird_dashboard_mgmt_full_url }}"
+netbird_dashboard_mgmt_api_endpoint: "{{ netbird_dashboard_mgmt_read_url if ((netbird_dashboard_split_enabled | bool) or (netbird_dashboard_read_only | bool)) else netbird_dashboard_mgmt_full_url }}"
 # The admin dashboard's API endpoint. On a goatnet where warrant also owns
 # peer membership (warrant_membership_enabled, the warrant-membership role's
 # switch, set in the goatnet's group_vars) it is mgmt-admin.<site>: the full

@@ -1,0 +1,15 @@
+code: GB-515
+tool: goatbuilder
+title: goatbuilder image has no list of the SSH public keys the image lets in
+what: "`goatbuilder image <model>` writes the image's SSH public keys from a key list, and its prerequisites, flash, verify-image and boot steps need one: the card's user-data is written from it, the card is read back against it, and the first boot is held to it. The list is the files given with --authorized-key FILE (repeatable), else the one file the variable GOATBUILDER_AUTHORIZED_KEYS names. Neither was given. The workstation's own key is not added in its place. Nothing ran."
+causes:
+  - "no --authorized-key FILE was given and GOATBUILDER_AUTHORIZED_KEYS is not set or is empty"
+  - "a run that used to take the workstation's ~/.ssh/id_ed25519.pub: the key list replaced it"
+fixes:
+  - "name the list once for the shell: export GOATBUILDER_AUTHORIZED_KEYS=~/zagros-overlay/authorized_keys (a file of OpenSSH public key lines, one a line; blank lines and # comments are skipped)"
+  - "or give it on the command line: goatbuilder image <model> --step <step> --authorized-key <file> (repeat the flag to merge several files)"
+  - "a read of every proof (goatbuilder image <model> with no --step) and --dry-run need no list"
+read: ops/rpi-base-image/README.md
+exit: 1
+matches:
+  - "GB-515: "

@@ -7,8 +7,6 @@
 //! the real user (PYTHONUSERBASE), and git keeps the real user's configuration
 //! (GIT_CONFIG_GLOBAL), so a test sees the same tools it saw before.
 
-#![allow(dead_code)]
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -60,6 +58,7 @@ pub fn vars() -> Vec<(String, String)> {
 }
 
 /// `c`, run with the tests' home.
+#[allow(dead_code)] // not every test binary that includes this file runs a Command itself
 pub fn isolate(c: &mut Command) -> &mut Command {
     for (k, val) in vars() {
         c.env(k, val);

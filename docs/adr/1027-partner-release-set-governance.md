@@ -1,6 +1,6 @@
 # ADR 1027 — Partner release-set governance: releasability markings over groups of partners
 
-**Status:** Proposed (2026-06-05)
+**Status:** Accepted (2026-06-05) — built: the release-set registry (`ops/permissions/release-sets.yaml`, rendered by `ops/ansible/roles/goat-zenoh-portal/templates/release-sets.yaml.j2`), its portal reader and coalition projection (`ops/goat-zenoh-portal/internal/access/coalition.go`), and federation forwarding scoped per release set (`crates/goat-federation/src/render.rs`).
 **Repo scope:** goat core (release gateway / conditioning checkpoint, partner-peering portal, release-set registry, `goat-moon-pod` integration)
 **Related:** design [`partner-data-exchange.md`](../design/partner-data-exchange.md) (the full plan) · [ADR 0821](0821-mission-partner-sharing-pattern.md) + [`mission-partner-sharing.md`](../design/mission-partner-sharing.md) (per-partner `release/` namespace this generalizes) · [ADR 1020](1020-zenoh-federated-peering-trust-model.md) (inbound origin-attributed quarantine) · [ADR 1025](1025-zenoh-dynamic-tenant-authz-slot-pool.md) (namespace discipline) · [`goat-moon-pod.md`](https://github.com/usareur-af/goatstuff/blob/main/docs/design/goat-moon-pod.md) · `partner-peering-portal.md` · [`data-access-cop.md`](../design/data-access-cop.md)
 
@@ -56,4 +56,4 @@ What is missing is the outbound group mechanism, and a single place that ties ou
 
 ## Status
 
-**Proposed** pending ratification.
+**Accepted.** See the Status field above for what is built.

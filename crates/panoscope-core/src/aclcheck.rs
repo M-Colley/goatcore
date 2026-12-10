@@ -76,6 +76,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::meshgraph::netvis;
+use crate::netbird::NbPortRange;
 
 /// A scope-qualified reference resolves against the scope named before the
 /// colon. `HOST:` is the alias for an exercise's host site (ADR 1124).
@@ -90,9 +91,10 @@ const ALL_GROUP_NAME: &str = "All";
 
 /// One group-to-group permit, flattened out of whatever produced it.
 ///
-/// `ports` empty means EVERY port — that is NetBird's own reading and
-/// inverting it would silently narrow a wide rule, which is the direction a
-/// security surface must never be wrong in.
+/// `ports` and `port_ranges` both empty means EVERY port — that is NetBird's
+/// own reading and inverting it would silently narrow a wide rule, which is
+/// the direction a security surface must never be wrong in. When either is
+/// set, the permit covers exactly the listed ports plus the listed ranges.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Permit {
     pub src: String,
@@ -100,6 +102,10 @@ pub struct Permit {
     /// `all` | `tcp` | `udp` | `icmp`. Empty is read as `all`.
     pub protocol: String,
     pub ports: Vec<String>,
+    /// Inclusive port ranges. Only the live plane carries them; the declared
+    /// matrix lists single ports.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub port_ranges: Vec<NbPortRange>,
     /// The rule this came from, so a verdict can name what granted the path.
     /// A finding an operator cannot trace to a rule is a finding they cannot
     /// act on.
@@ -112,11 +118,37 @@ impl Permit {
     /// assertions do. A second copy of this reading is a second opinion about
     /// what a goatnet permits, and the two would drift.
     pub fn covers_proto(&self, want: &str) -> bool {
-        let have = if self.protocol.is_empty() { "all" } else { self.protocol.as_str() };
+        let have = if self.protocol.is_empty() {
+            "all"
+        } else {
+            self.protocol.as_str()
+        };
         want == ANY_PROTO || have.eq_ignore_ascii_case("all") || have.eq_ignore_ascii_case(want)
     }
     pub fn covers_port(&self, want: &str) -> bool {
-        want == ANY_PORT || self.ports.is_empty() || self.ports.iter().any(|p| p == want)
+        want == ANY_PORT
+            || self.every_port()
+            || self.ports.iter().any(|p| p == want)
+            || want
+                .parse::<u32>()
+                .is_ok_and(|n| self.port_ranges.iter().any(|r| r.contains(n)))
+    }
+    /// No port limit at all: neither single ports nor ranges.
+    pub fn every_port(&self) -> bool {
+        self.ports.is_empty() && self.port_ranges.is_empty()
+    }
+    /// The port limit as an operator reads it.
+    pub fn ports_label(&self) -> String {
+        if self.every_port() {
+            return "any port".to_string();
+        }
+        let mut parts = self.ports.clone();
+        parts.extend(
+            self.port_ranges
+                .iter()
+                .map(|r| format!("{}-{}", r.start, r.end)),
+        );
+        parts.join(", ")
     }
 }
 
@@ -177,16 +209,27 @@ impl Model {
         for e in &doc.edges {
             let (s, d) = (&doc.nodes[e.s].name, &doc.nodes[e.d].name);
             for ri in &e.rules {
-                let Some(r) = doc.rules.get(*ri) else { continue };
+                let Some(r) = doc.rules.get(*ri) else {
+                    continue;
+                };
                 if !r.enabled {
                     continue;
                 }
                 permits.push(Permit {
                     src: s.clone(),
                     dst: d.clone(),
-                    protocol: if r.protocol.is_empty() { "all".into() } else { r.protocol.clone() },
+                    protocol: if r.protocol.is_empty() {
+                        "all".into()
+                    } else {
+                        r.protocol.clone()
+                    },
                     ports: r.ports.clone(),
-                    rule: if r.rule_name.is_empty() { r.policy.clone() } else { r.rule_name.clone() },
+                    port_ranges: r.port_ranges.clone(),
+                    rule: if r.rule_name.is_empty() {
+                        r.policy.clone()
+                    } else {
+                        r.rule_name.clone()
+                    },
                 });
             }
         }
@@ -204,7 +247,11 @@ impl Model {
     }
 
     fn resolve(&self, prefix: &str, suffix: &str) -> String {
-        if suffix == netvis::SELF_SUFFIX { prefix.to_string() } else { format!("{prefix}-{suffix}") }
+        if suffix == netvis::SELF_SUFFIX {
+            prefix.to_string()
+        } else {
+            format!("{prefix}-{suffix}")
+        }
     }
 
     /// The permit, if any, that grants this pair on the requested proto/port. A
@@ -227,7 +274,7 @@ impl Model {
             p.src == ALL_GROUP_NAME
                 && p.dst == ALL_GROUP_NAME
                 && (p.protocol.is_empty() || p.protocol.eq_ignore_ascii_case("all"))
-                && p.ports.is_empty()
+                && p.every_port()
         })
     }
 }
@@ -374,7 +421,11 @@ impl Declaration {
     /// and is reported as such — a scope with no assertions is not a scope
     /// that passes.
     pub fn tests(&self, site: &str) -> Vec<TestRow> {
-        self.mat.netbird_acl_tests.get(site).cloned().unwrap_or_default()
+        self.mat
+            .netbird_acl_tests
+            .get(site)
+            .cloned()
+            .unwrap_or_default()
     }
 
     /// Prefix + group suffixes + rules for a scope, with `netbird_exercises`
@@ -428,7 +479,12 @@ impl Declaration {
     }
 
     pub fn model(&self, site: &str) -> Result<Model, DeclError> {
-        let Scope { prefix, suffixes, rules, host_site } = self
+        let Scope {
+            prefix,
+            suffixes,
+            rules,
+            host_site,
+        } = self
             .scope(site)
             .ok_or_else(|| DeclError::NoSuchSite(site.to_string()))?;
         let host_prefix = host_site
@@ -474,12 +530,19 @@ impl Declaration {
             }
             for s in &r.sources {
                 for d in &r.destinations {
-                    let (Some(s), Some(d)) = (resolve(s), resolve(d)) else { continue };
+                    let (Some(s), Some(d)) = (resolve(s), resolve(d)) else {
+                        continue;
+                    };
                     let mk = |src: String, dst: String| Permit {
                         src,
                         dst,
-                        protocol: if r.protocol.is_empty() { "all".into() } else { r.protocol.clone() },
+                        protocol: if r.protocol.is_empty() {
+                            "all".into()
+                        } else {
+                            r.protocol.clone()
+                        },
                         ports: r.ports.clone(),
+                        port_ranges: Vec::new(),
                         rule: r.name.clone(),
                     };
                     permits.push(mk(s.clone(), d.clone()));
@@ -614,7 +677,10 @@ impl Reason {
     pub fn is_declaration_fault(self) -> bool {
         matches!(
             self,
-            Self::UnknownGroup | Self::MalformedTarget | Self::UnknownProtocol | Self::EmptySelector
+            Self::UnknownGroup
+                | Self::MalformedTarget
+                | Self::UnknownProtocol
+                | Self::EmptySelector
         )
     }
     pub fn explain(self) -> &'static str {
@@ -945,11 +1011,14 @@ fn nearest_miss(model: &Model, s: &str, d: &str) -> Option<String> {
             "`{}` permits {s} → {d} but only on {} {}",
             p.rule,
             p.protocol,
-            if p.ports.is_empty() { "any port".to_string() } else { p.ports.join(", ") }
+            p.ports_label()
         ));
     }
     if let Some(p) = model.permits.iter().find(|p| p.src == s) {
-        return Some(format!("the nearest grant from {s} is `{}`, which reaches {}", p.rule, p.dst));
+        return Some(format!(
+            "the nearest grant from {s} is `{}`, which reaches {}",
+            p.rule, p.dst
+        ));
     }
     if let Some(p) = model.permits.iter().find(|p| p.dst == d) {
         return Some(format!("{d} is reached by `{}`, from {}", p.rule, p.src));
@@ -984,6 +1053,7 @@ mod tests {
                 dst: (*d).into(),
                 protocol: (*proto).into(),
                 ports: ports.iter().map(|p| (*p).to_string()).collect(),
+                port_ranges: Vec::new(),
                 rule: format!("{s} → {d}"),
             });
         }
@@ -1015,6 +1085,68 @@ mod tests {
         }
     }
 
+    /// A live rule limited by a port RANGE and no single ports permits only
+    /// that range. Dropping the range on the way into the model would read
+    /// the rule as every port: a required path on another port would pass
+    /// and a range-scoped All→All rule would read as the flat mesh.
+    #[test]
+    fn a_range_scoped_live_rule_permits_only_its_range() {
+        use crate::netbird::{NbGroup, NbPolicy, NbPolicyRule, NbPortRange};
+        let grp = |n: &str| NbGroup {
+            id: n.into(),
+            name: n.into(),
+            peers: Vec::new(),
+        };
+        let groups = [grp("T-ADMIN"), grp("T-INFRA")];
+        let policies = [NbPolicy {
+            id: "ranged".into(),
+            name: "ranged".into(),
+            enabled: true,
+            rules: vec![NbPolicyRule {
+                name: "ranged".into(),
+                enabled: true,
+                sources: vec![grp("T-ADMIN")],
+                destinations: vec![grp("T-INFRA")],
+                protocol: "tcp".into(),
+                port_ranges: vec![NbPortRange {
+                    start: 8000,
+                    end: 8100,
+                }],
+                action: "accept".into(),
+                ..Default::default()
+            }],
+        }];
+        let purpose = BTreeMap::new();
+        let mut req = netvis::Request::new("t", netvis::Altitude::Policy, "t");
+        req.groups = Some(&groups);
+        req.policies = Some(&policies);
+        req.rule_purpose = &purpose;
+        let doc = netvis::build(&req).unwrap();
+        let m = Model::from_doc(&doc, "T", None);
+        assert_eq!(m.permits.len(), 1);
+        let p = &m.permits[0];
+        assert!(p.covers_port("8000") && p.covers_port("8050") && p.covers_port("8100"));
+        assert!(
+            !p.covers_port("22"),
+            "a port outside the range is not permitted"
+        );
+        assert!(
+            !p.covers_port("8101"),
+            "the range end is inclusive and no wider"
+        );
+        let r = evaluate(&m, &[row("ssh", "ADMIN", "tcp", &["INFRA:22"], &[])]);
+        assert_eq!(r.outcomes[0].verdict, Verdict::Violated);
+
+        // The same range on an All→All, all-protocol permit is not the flat mesh.
+        let mut wide = p.clone();
+        wide.src = ALL_GROUP_NAME.into();
+        wide.dst = ALL_GROUP_NAME.into();
+        wide.protocol = "all".into();
+        let mut flat = m.clone();
+        flat.permits = vec![wide];
+        assert!(flat.unrestricted_all_to_all().is_none());
+    }
+
     #[test]
     fn existence_is_satisfied_when_the_port_is_permitted() {
         let m = model(&[("T-ADMIN", "T-INFRA", "tcp", &["22", "443"])]);
@@ -1031,6 +1163,7 @@ mod tests {
             dst: "All".into(),
             protocol: "ALL".into(),
             ports: vec![],
+            port_ranges: Vec::new(),
             rule: "test".into(),
         };
         // A permit with protocol "ALL" should cover a specific protocol like "tcp"
@@ -1048,14 +1181,20 @@ mod tests {
     fn flat_mesh_is_undetermined_when_groups_or_policies_are_unread() {
         let mut m = model(&[("All", "All", "all", &[])]);
         m.groups_read = false;
-        let r = evaluate(&m, &[row("admin no infra", "ADMIN", "tcp", &[], &["INFRA:22"])]);
+        let r = evaluate(
+            &m,
+            &[row("admin no infra", "ADMIN", "tcp", &[], &["INFRA:22"])],
+        );
         let flat = r.outcomes.iter().find(|o| o.check == "flat_mesh").unwrap();
         assert_eq!(flat.verdict, Verdict::Undetermined);
         assert_eq!(flat.reason, Some(Reason::GroupsUnread));
 
         m.groups_read = true;
         m.policies_read = false;
-        let r2 = evaluate(&m, &[row("admin no infra", "ADMIN", "tcp", &[], &["INFRA:22"])]);
+        let r2 = evaluate(
+            &m,
+            &[row("admin no infra", "ADMIN", "tcp", &[], &["INFRA:22"])],
+        );
         let flat2 = r2.outcomes.iter().find(|o| o.check == "flat_mesh").unwrap();
         assert_eq!(flat2.verdict, Verdict::Undetermined);
         assert_eq!(flat2.reason, Some(Reason::PoliciesUnread));
@@ -1070,15 +1209,31 @@ mod tests {
         let r = evaluate(&m, &[row("admin ssh", "ADMIN", "tcp", &["INFRA:22"], &[])]);
         assert_eq!(r.verdict, Verdict::Violated);
         let c = &r.outcomes[0].counterexamples[0];
-        assert_eq!((c.src.as_str(), c.dst.as_str(), c.port.as_str()), ("T-ADMIN", "T-INFRA", "22"));
+        assert_eq!(
+            (c.src.as_str(), c.dst.as_str(), c.port.as_str()),
+            ("T-ADMIN", "T-INFRA", "22")
+        );
         // Contrast: the rule that almost does it.
-        assert!(c.nearest.as_ref().unwrap().contains("443"), "{:?}", c.nearest);
+        assert!(
+            c.nearest.as_ref().unwrap().contains("443"),
+            "{:?}",
+            c.nearest
+        );
     }
 
     #[test]
     fn isolation_names_the_rule_that_grants_what_should_not_be_granted() {
         let m = model(&[("T-QUARANTINED", "T-DEV", "all", &[])]);
-        let r = evaluate(&m, &[row("quarantine holds", "QUARANTINED", "any", &[], &["DEV:*"])]);
+        let r = evaluate(
+            &m,
+            &[row(
+                "quarantine holds",
+                "QUARANTINED",
+                "any",
+                &[],
+                &["DEV:*"],
+            )],
+        );
         assert_eq!(r.verdict, Verdict::Violated);
         let c = &r.outcomes[0].counterexamples[0];
         assert_eq!(r.outcomes[0].check, "isolation");
@@ -1175,9 +1330,21 @@ mod tests {
     #[test]
     fn any_port_asks_about_the_pair_not_a_port() {
         let m = model(&[("T-ADMIN", "T-INFRA", "tcp", &["443"])]);
-        let r = evaluate(&m, &[row("reach at all", "ADMIN", "any", &["INFRA:*"], &[])]);
+        let r = evaluate(
+            &m,
+            &[row("reach at all", "ADMIN", "any", &["INFRA:*"], &[])],
+        );
         assert_eq!(r.verdict, Verdict::Satisfied);
-        let r = evaluate(&m, &[row("nothing at all", "ADMIN", "any", &[], &["BREAKGLASS:*"])]);
+        let r = evaluate(
+            &m,
+            &[row(
+                "nothing at all",
+                "ADMIN",
+                "any",
+                &[],
+                &["BREAKGLASS:*"],
+            )],
+        );
         assert_eq!(r.verdict, Verdict::Satisfied);
     }
 
@@ -1196,7 +1363,16 @@ mod tests {
         let mut m = model(&[("All", "All", "all", &[])]);
         m.groups.insert("T-ADMIN".into());
         m.groups.insert("T-INFRA".into());
-        let r = evaluate(&m, &[row("admin must not reach infra", "ADMIN", "tcp", &[], &["INFRA:22"])]);
+        let r = evaluate(
+            &m,
+            &[row(
+                "admin must not reach infra",
+                "ADMIN",
+                "tcp",
+                &[],
+                &["INFRA:22"],
+            )],
+        );
         assert_eq!(r.verdict, Verdict::Violated);
 
         let iso = r
@@ -1206,7 +1382,10 @@ mod tests {
             .expect("isolation outcome");
         assert_eq!(iso.counterexamples.len(), 1);
         let c = &iso.counterexamples[0];
-        assert_eq!((c.src.as_str(), c.dst.as_str(), c.port.as_str()), ("T-ADMIN", "T-INFRA", "22"));
+        assert_eq!(
+            (c.src.as_str(), c.dst.as_str(), c.port.as_str()),
+            ("T-ADMIN", "T-INFRA", "22")
+        );
         assert_eq!(c.granted_by.as_deref(), Some("All → All"));
 
         let flat = r
@@ -1237,13 +1416,20 @@ mod tests {
         assert_eq!(r_exist_443.verdict, Verdict::Violated);
 
         // Should violate isolation for ADMIN -> INFRA:22
-        let r_iso = evaluate(&m, &[row("admin no ssh", "ADMIN", "tcp", &[], &["INFRA:22"])]);
+        let r_iso = evaluate(
+            &m,
+            &[row("admin no ssh", "ADMIN", "tcp", &[], &["INFRA:22"])],
+        );
         assert_eq!(r_iso.verdict, Verdict::Violated);
         let c = &r_iso.outcomes[0].counterexamples[0];
         assert_eq!(c.granted_by.as_deref(), Some("All → T-INFRA"));
 
         // Does NOT trip the flat mesh check, because it's not unrestricted All->All
-        let flat = r_iso.outcomes.iter().find(|o| o.check == "flat_mesh").unwrap();
+        let flat = r_iso
+            .outcomes
+            .iter()
+            .find(|o| o.check == "flat_mesh")
+            .unwrap();
         assert_eq!(flat.verdict, Verdict::Satisfied);
     }
 
@@ -1261,13 +1447,20 @@ mod tests {
         assert_eq!(r_exist_22.verdict, Verdict::Violated);
 
         // Should violate isolation for ADMIN -> INFRA:443
-        let r_iso = evaluate(&m, &[row("admin no web", "ADMIN", "tcp", &[], &["INFRA:443"])]);
+        let r_iso = evaluate(
+            &m,
+            &[row("admin no web", "ADMIN", "tcp", &[], &["INFRA:443"])],
+        );
         assert_eq!(r_iso.verdict, Verdict::Violated);
         let c = &r_iso.outcomes[0].counterexamples[0];
         assert_eq!(c.granted_by.as_deref(), Some("T-ADMIN → All"));
 
         // Does NOT trip the flat mesh check
-        let flat = r_iso.outcomes.iter().find(|o| o.check == "flat_mesh").unwrap();
+        let flat = r_iso
+            .outcomes
+            .iter()
+            .find(|o| o.check == "flat_mesh")
+            .unwrap();
         assert_eq!(flat.verdict, Verdict::Satisfied);
     }
 
@@ -1304,19 +1497,30 @@ mod tests {
         m.groups.insert("T-ADMIN".into());
         m.groups.insert("T-INFRA".into());
 
-        let r = evaluate(&m, &[
-            row("admin no infra 22", "ADMIN", "tcp", &[], &["INFRA:22"]),
-            row("admin no infra 443", "ADMIN", "tcp", &[], &["INFRA:443"]),
-        ]);
+        let r = evaluate(
+            &m,
+            &[
+                row("admin no infra 22", "ADMIN", "tcp", &[], &["INFRA:22"]),
+                row("admin no infra 443", "ADMIN", "tcp", &[], &["INFRA:443"]),
+            ],
+        );
 
         // 22 should be subsumed (Violated)
-        let iso_22 = r.outcomes.iter().find(|o| o.name == "admin no infra 22").unwrap();
+        let iso_22 = r
+            .outcomes
+            .iter()
+            .find(|o| o.name == "admin no infra 22")
+            .unwrap();
         assert_eq!(iso_22.verdict, Verdict::Violated);
         let c = &iso_22.counterexamples[0];
         assert_eq!(c.granted_by.as_deref(), Some("All → All"));
 
         // 443 should remain Satisfied
-        let iso_443 = r.outcomes.iter().find(|o| o.name == "admin no infra 443").unwrap();
+        let iso_443 = r
+            .outcomes
+            .iter()
+            .find(|o| o.name == "admin no infra 443")
+            .unwrap();
         assert_eq!(iso_443.verdict, Verdict::Satisfied);
 
         // Flat mesh should be Satisfied (not tripped)
@@ -1334,6 +1538,7 @@ mod tests {
             dst: "NETBIRD-SSH".into(),
             protocol: "tcp".into(),
             ports: vec!["22".into()],
+            port_ranges: Vec::new(),
             rule: "SSH Access".into(),
         });
 
@@ -1348,9 +1553,6 @@ mod tests {
     }
 
     // ── the declaration ────────────────────────────────────────────────────
-
-
-
 
     /// An assertion that checks nothing passes everything. Every declared row
     /// must resolve to at least one pair, or it is a sentence in a YAML file
@@ -1373,5 +1575,4 @@ mod tests {
             }
         }
     }
-
 }

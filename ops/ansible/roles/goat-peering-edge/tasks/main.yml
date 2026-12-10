@@ -340,6 +340,7 @@
     mode: "0755"
 
 - name: peering-edge | link interface parameters
+  diff: false
   ansible.builtin.template:
     src: link.env.j2
     dest: "/etc/goat-peering-edge/{{ peering_edge_name }}.link.env"

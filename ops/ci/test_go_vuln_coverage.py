@@ -45,7 +45,8 @@ class CoverageTests(unittest.TestCase):
         for command in ("# govulncheck ./...", "echo govulncheck ./...", "true",
                         "if false; then\ngovulncheck ./...\nfi",
                         "cat <<EOF\ngovulncheck ./...\nEOF",
-                        "govulncheck ./...\ntrue"):
+                        "govulncheck ./...\ntrue",
+                        "go install golang.org/x/vuln/cmd/govulncheck@latest\ngovulncheck ./..."):
             own = copy.deepcopy(self.own)
             own["jobs"]["test"]["steps"][0]["run"] = command
             self.assertTrue(self.check(own=own), command)

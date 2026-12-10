@@ -1,0 +1,14 @@
+code: GB-518
+tool: goatbuilder
+title: the host phase 10 mints the setup key on did not answer
+what: 'A node of any class joining a joiner site has its NetBird setup key minted in phase 10 on the first host of the founder''s core group, where the NetBird database it enrols into is. join-node phase 0 pings that host over the run''s own inventories and transport, and it was not reached, so the run would stop at phase 10. Nothing was changed.'
+causes:
+- this machine has no path to the founder (the mesh or its relays are down, or the founder's site is cut off)
+- the founder's core group lists no host in the inventories the run uses
+fixes:
+- restore this machine's path to the founder's first host, then run join-node again
+- or, where the goatnet has a door, run join-node again with --via door
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+- 'GB-518: '

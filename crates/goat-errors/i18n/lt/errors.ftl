@@ -354,7 +354,7 @@ x-secrets-003-title = atsisakoma rašyti paslapčių reikšmes į failą, kurį 
 x-secrets-003-what = `secrets init` rašo atviro teksto reikšmes, todėl atmeta kelią, kurio nepaslepia gitignore.
 x-secrets-003-cause-1 = --file nurodo kelią repozitorijoje, kurio .gitignore nedengia
 x-secrets-004-title = bao:// nuorodoms reikia OpenBao injektoriaus
-x-secrets-004-what = aplinkoje yra bao:// nuorodų, o ops/secrets/openbao/run (OpenBao saugyklos injektoriaus, ADR 1203) šiame checkout'e nėra.
+x-secrets-004-what = aplinkoje yra bao:// nuorodų, o ops/secrets/openbao/run (OpenBao saugyklos injektoriaus, ADR 1212) šiame checkout'e nėra.
 x-secrets-004-cause-1 = .refs faile yra bao:// eilučių checkout'e, senesniame už OpenBao saugyklą
 x-secrets-005-title = git-crypt failas vis dar užšifruotas
 x-secrets-005-what = deklaruota saugykla yra git-crypt, o jos failas šiame nešiojamajame kompiuteryje nebuvo atrakintas, todėl jos verčių nepavyksta nuskaityti.
@@ -516,7 +516,7 @@ gb-075-cause-2 = diskas pilnas
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 gb-074-title = atsisiųsto goatbuilder nepatvirtina jo laida
-gb-074-what = Prieš ką nors keisdamas, atnaujinimas tikrina, ar platinimo šaltinio pateikiamas <asset>.sha256 sutampa su laidos SHA256SUMS, ar SHA256SUMS parašas patikrinamas pagal laidos darbo eigos tapatybę (kai cosign yra PATH) ir ar atsisiųsto dvejetainio failo maiša sutampa su šia santrauka. Viena iš patikrų nepavyko, todėl diegimas atmestas; įdiegtas dvejetainis failas nepakito.
+gb-074-what = Prieš ką nors keisdamas, atnaujinimas tikrina, ar platinimo šaltinio pateikiamas <asset>.sha256 sutampa su laidos SHA256SUMS ir ar atsisiųsto dvejetainio failo maiša sutampa su šia santrauka. Viena iš patikrų nepavyko, todėl diegimas atmestas; įdiegtas dvejetainis failas nepakito. SHA256SUMS parašą tikrina pats dvejetainis failas; nepatvirtinamas parašas yra GB-261, o senesnis goatbuilder jį praneša kaip GB-074.
 gb-074-cause-1 = platinimo šaltinis tuo metu diegiamas, o dvejetainis failas, jo kontrolinė suma ir SHA256SUMS yra iš skirtingų laidų
 gb-074-cause-2 = atsisiuntimas pakeistas arba nutrūko pakeliui
 gb-074-cause-3 = SHA256SUMS parašas ne iš tos repozitorijos laidos darbo eigos, kurią nurodo goatbuilder.yaml

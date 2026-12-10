@@ -5,7 +5,7 @@
 # three module stanzas (fra / isr / mum). Sibling-shape to modules/goat-relay
 # with these deltas:
 #
-#  - instance_type default = t3.small (operator decision per
+#  - instance_type default = t3.small (decided per
 #    ADR 0843 §D2; Block 80H capacity drill validates or upgrades).
 #  - Security group exposes ONLY TCP 443 (Traefik with
 #    RequireAndVerifyClientCert mTLS gate). No relay data plane (relay leg

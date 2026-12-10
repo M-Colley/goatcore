@@ -28,7 +28,7 @@ set -euo pipefail
 # =============================================================
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'
-BLUE='\033[0;34m'; CYAN='\033[0;36m'; WHITE='\033[1;37m'
+BLUE='\033[0;34m'; CYAN='\033[0;36m'
 BOLD='\033[1m'; NC='\033[0m'
 
 info()  { printf "${CYAN}>${NC} %s\n" "$*"; }
@@ -39,9 +39,7 @@ error() { printf "${RED}[error]${NC} %s\n" "$*" >&2; }
 
 banner() {
     echo ""
-    printf "${BLUE}${BOLD}  ┌──────────────────────────────────┐${NC}\n"
-    printf "${BLUE}${BOLD}  │  ${WHITE}ODT ${NC}${BLUE}${BOLD}│${NC} ${GREEN}%-24s${BLUE}${BOLD}  │${NC}\n" "$1"
-    printf "${BLUE}${BOLD}  └──────────────────────────────────┘${NC}\n\n"
+    printf "${BOLD}%s${NC}\n\n" "$1"
 }
 
 [ "$(id -u)" -eq 0 ] || { error "Run as root (sudo bash 04-enroll-yubikey.sh)"; exit 1; }
@@ -156,7 +154,10 @@ update-initramfs -u
 
 # Verify ykchalresp made it into the initrd
 KERNEL_VERSION=$(uname -r)
-if lsinitramfs "/boot/initrd.img-${KERNEL_VERSION}" 2>/dev/null | grep -q 'usr/bin/ykchalresp'; then
+# Read the listing whole first: under pipefail, grep -q's early exit would kill
+# lsinitramfs with SIGPIPE and fail a check whose match it found.
+INITRD_LIST="$(lsinitramfs "/boot/initrd.img-${KERNEL_VERSION}" 2>/dev/null || true)"
+if grep -q 'usr/bin/ykchalresp' <<< "$INITRD_LIST"; then
     ok "ykchalresp confirmed in initramfs"
 else
     error "ykchalresp NOT in initramfs — boot will fail. Inspect /etc/initramfs-tools/hooks/yubikey"

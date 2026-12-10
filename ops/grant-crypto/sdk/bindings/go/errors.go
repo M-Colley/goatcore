@@ -60,6 +60,8 @@ var (
 	// reaches the ABI). Wraps ErrMalformed so callers matching on the crypto taxonomy
 	// still catch it.
 	ErrBadScalar = fmt.Errorf("grantcrypto: scalar must be 32 bytes: %w", ErrMalformed)
+	// ErrBadSeed — a hybrid seed was not exactly 32 bytes (a Malformed sub-case).
+	ErrBadSeed = fmt.Errorf("grantcrypto: hybrid seed must be 32 bytes: %w", ErrMalformed)
 	// ErrEmbeddedNUL — a string argument (member id, key-expression, or release set)
 	// contained a NUL byte. The C ABI reads these as NUL-terminated, so an interior NUL
 	// would silently truncate the argument; the binding rejects it client-side instead.

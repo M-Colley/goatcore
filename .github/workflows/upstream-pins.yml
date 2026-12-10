@@ -1,0 +1,64 @@
+name: upstream-pins
+
+# Every load-bearing upstream dependency has one manifest,
+# ops/upstream/deps/<name>.yaml, holding its version of record (ADR 1262,
+# docs/design/upstream-upgrade-process.md). This job fails when any place in
+# the tree disagrees with its manifest: a Cargo range instead of an exact pin,
+# a lock file on another version, a Dockerfile ARG, a role default, a pip or
+# npm pin, partner-facing text naming an old version, an image by tag only.
+# The self-test runs first and proves each rule kind goes red on a broken
+# fixture (doctrine P6). Change a version only with
+#   python3 ops/upstream/upstream.py bump <name> <version>
+
+on:
+  pull_request:  # unfiltered: a pinned version can sit in any file type; see ops/ci/unfiltered-pr-workflows.txt
+  merge_group:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: pip install --quiet pyyaml
+      - name: Each rule kind fails its broken fixture
+        run: python3 ops/upstream/upstream.py self-test
+      - name: Every place agrees with its manifest
+        run: python3 ops/upstream/upstream.py check
+      # The entry point the zenoh docs name (ADR 1262).
+      - name: The documented zenoh entry point runs
+        run: bash ops/ci/check-zenoh-pinning.sh
+
+  # Every workflow that can reach a secret, publish or sign is named in CODEOWNERS
+  # (ADR 1324 decision 2). Its own job, so it can be a required check by name;
+  # this file and the script are in CODEOWNERS.
+  sensitive-workflows-owned:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install PyYAML
+        run: pip install --quiet pyyaml
+      - name: The check refuses what it should (self-test)
+        run: python3 ops/ci/check-sensitive-workflows-owned.py --self-test
+      - name: Every workflow that can reach a secret, publish or sign is in CODEOWNERS
+        run: python3 ops/ci/check-sensitive-workflows-owned.py

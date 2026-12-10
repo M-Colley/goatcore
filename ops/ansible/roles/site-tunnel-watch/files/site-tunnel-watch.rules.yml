@@ -1,0 +1,33 @@
+groups:
+  - name: site-tunnel-watch
+    rules:
+      # A host site the founder cannot reach is a site whose replication,
+      # federation and services have stopped, while the machines may be up and
+      # look healthy from their own side. The tunnel does not come back by
+      # itself in every case (signal homing, a lost relay path), so a person
+      # is told within the hour. 55 min down + the 5-min timer = under 60.
+      - alert: HostSiteTunnelDown
+        expr: goat_site_peer_tunnel_down_seconds >= 3300
+        labels:
+          severity: critical
+        annotations:
+          summary: "No tunnel from the founder to host-site peer {{ $labels.peer }} for {{ $value | humanizeDuration }}"
+          description: >-
+            The founder has had no NetBird tunnel to {{ $labels.peer }}. Read
+            `netbird status -d` on the founder for that peer, then the peer's
+            own /var/log/netbird/client.log ("failed to send offer",
+            "notfound"). Check the other site's signal federation and relay
+            tunnels (rathole-client@*) before restarting anything.
+
+      # The guard going quiet is the same failure by another road.
+      - alert: SiteTunnelWatchStale
+        expr: time() - goat_site_tunnel_watch_last_run_timestamp_seconds > 1800
+        for: 10m
+        labels:
+          severity: warning
+        annotations:
+          summary: "site-tunnel-watch has not completed a run in 30 min"
+          description: >-
+            No verdict is being produced, so a lost host site would be as
+            invisible as before this guard existed. Check the timer:
+            systemctl status site-tunnel-watch.timer.

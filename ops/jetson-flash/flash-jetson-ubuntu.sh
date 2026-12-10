@@ -10,8 +10,10 @@
 # Lands the Orin at the same baseline described in
 # docs/operations/pilot-bringup.md §1, plus pre-baked tools so the
 # post-flash Ansible chain has less to install. Bootstrap continues
-# at pilot-bringup.md §2 (ssh-copy-id) -> mgmt-host-baseline.yml ->
-# mgmt-host-luks.yml -> per-site bootstrap.
+# at pilot-bringup.md §2 (ssh-copy-id) -> site-cache-client.yml ->
+# tang-server.yml -> mgmt-host-luks.yml -> mgmt-host-baseline.yml ->
+# mgmt-host-luks.yml again (reopens what the baseline's reboot locked) ->
+# per-site bootstrap.
 #
 # Project posture (vs upstream NVIDIA L4T flow):
 #   - No Kubernetes tooling. Project rejects k8s/k3s/swarm/nomad in
@@ -417,9 +419,12 @@ nmap, iperf3, tcpdump, ethtool, mtr, dig, wireguard-tools, etc.
 Next steps from the admin Mac (see docs/operations/pilot-bringup.md):
   1. Find the Orin's LAN IP (DHCP by default).
   2. ops/scripts/seed-ssh-key.sh "${DEFAULT_USER}@<orin-ip>" <PASS_ENV_VAR>
-  3. ops/ansible/mgmt-host-baseline.yml
-  4. ops/ansible/mgmt-host-luks.yml      # NVMe LUKS enrollment
-  5. <site>-bootstrap.yml                # mgmt-plane stack
+  3. ops/ansible/site-cache-client.yml   # apt through the site cache
+  4. ops/ansible/tang-server.yml
+  5. ops/ansible/mgmt-host-luks.yml      # NVMe LUKS enrollment, before Docker
+  6. ops/ansible/mgmt-host-baseline.yml  # installs Docker onto the encrypted LV
+  7. ops/ansible/mgmt-host-luks.yml      # again: reopens what the reboot locked
+  8. <site>-bootstrap.yml                # mgmt-plane stack
 
 EOM
 }

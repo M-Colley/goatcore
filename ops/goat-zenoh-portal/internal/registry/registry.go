@@ -12,24 +12,48 @@ package registry
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
-	_ "embed"
+	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"regexp"
+	"sort"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgstore"
 	"github.com/jmoiron/sqlx"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgstore"
 )
 
 //go:embed schema.sql
 var schemaSQL string
 
+// migrationFiles are the versions from 5 on, one file each, named
+// <version>_<what>.sql. The partition harness applies the same files in the
+// same order (ops/postgres/spock/tests/partition-harness/run.sh).
+//
+//go:embed migrations/*.sql
+var migrationFiles embed.FS
+
 // Vendor matches the vendors table.
 type Vendor struct {
-	Prefix     string `db:"prefix"          json:"prefix"`
+	// ID is the row's primary key, made at the site that created the org
+	// (schema version 5). The prefix is unique too, but as a value two sites
+	// can choose independently it is not the key: an org registered under one
+	// prefix at two cut-off sites keeps two rows, and the collision reaches the
+	// resolution queue (value_collisions) instead of one row replacing the other.
+	ID     string `db:"id"              json:"-"`
+	Prefix string `db:"prefix"          json:"prefix"`
+	// APIKeyHash and APIKeySHA256 carry a new org's first key into CreateVendor,
+	// which writes it as a vendor_api_keys row. The vendors columns of the same
+	// names are empty from schema version 5 on (a CHECK holds them empty) and
+	// are dropped by a later version: a key on the org row would come back
+	// whenever another site wrote any other column of that row.
 	APIKeyHash string `db:"api_key_hash"    json:"-"`
 	// APIKeySHA256 is hex(sha256(plaintext token)) — the INDEXED lookup key
 	// that makes authentication O(1). The bcrypt APIKeyHash above is
@@ -42,12 +66,15 @@ type Vendor struct {
 	// generateAPIKey), so there is no dictionary to attack and a work factor
 	// buys nothing. bcrypt's cost is meaningful only against guessable
 	// secrets; here it only spends CPU on every request.
-	APIKeySHA256   string  `db:"api_key_sha256"  json:"-"`
-	DisplayName    string  `db:"display_name"    json:"display_name"`
-	ApprovedAt     *int64  `db:"approved_at"     json:"approved_at,omitempty"`
-	Approver       *string `db:"approver"        json:"approver,omitempty"`
-	ACLRenderedAt  *int64  `db:"acl_rendered_at" json:"acl_rendered_at,omitempty"`
-	CreatedAt      int64   `db:"created_at"      json:"created_at"`
+	APIKeySHA256  string  `db:"api_key_sha256"  json:"-"`
+	DisplayName   string  `db:"display_name"    json:"display_name"`
+	ApprovedAt    *int64  `db:"approved_at"     json:"approved_at,omitempty"`
+	Approver      *string `db:"approver"        json:"approver,omitempty"`
+	ACLRenderedAt *int64  `db:"acl_rendered_at" json:"acl_rendered_at,omitempty"`
+	CreatedAt     int64   `db:"created_at"      json:"created_at"`
+	// BundleToken is empty in the row from schema version 27: the token is
+	// in portal_bundle_tokens at the minting site, where CreateVendor puts a
+	// token given here (MarkBundle, LookupBundle).
 	BundleToken    *string `db:"bundle_token"    json:"-"`
 	BundlePath     *string `db:"bundle_path"     json:"-"`
 	BundleMintedAt *int64  `db:"bundle_minted_at" json:"bundle_minted_at,omitempty"`
@@ -65,6 +92,10 @@ type Vendor struct {
 	// for caracal / community / homemade-sensors / pangolin. Real
 	// partner vendors register with synthetic=false.
 	Synthetic bool `db:"synthetic" json:"synthetic"`
+	// OwnerSite is the site that registered the org and the only one that
+	// changes its display name, sponsorship and labels (schema version 17);
+	// "" is the hub's.
+	OwnerSite string `db:"owner_site" json:"owner_site,omitempty"`
 	// Sponsorship authorization (ADR 1071): whether this identity may mint
 	// candidate-onboarding invites and vouch at the stage-2 gate, and the
 	// highest tier it may sponsor (at most its own tier). Decided at
@@ -99,6 +130,7 @@ type Vendor struct {
 type Topic struct {
 	ID               int64  `db:"id"                  json:"id"`
 	VendorPrefix     string `db:"vendor_prefix"       json:"vendor_prefix"`
+	VendorID         string `db:"vendor_id"           json:"-"` // the org's id (schema version 26), set from VendorPrefix where the topic is written
 	KeyPattern       string `db:"key_pattern"         json:"key_pattern"`
 	Format           string `db:"format"              json:"format"`
 	SchemaRef        string `db:"schema_ref"          json:"schema_ref"`
@@ -114,6 +146,15 @@ type Topic struct {
 type Registry struct {
 	db        *sqlx.DB
 	bundleDir string // see SetBundleDir; empty = never remove tarballs
+
+	// The collection locks' own pool (LockSlotCollection), opened on first
+	// use from dsn, so a request holding a lock never waits on the pool its
+	// own work needs.
+	dsn      string
+	lockOnce sync.Once
+	lockDB   *sql.DB
+	lockErr  error
+	lockWait time.Duration // 0: collectionLockWait
 }
 
 // migrationTimeout bounds connecting and applying the schema at startup.
@@ -125,17 +166,59 @@ func migrationCtx() (context.Context, context.CancelFunc) {
 }
 
 // Migrations is the registry's versioned schema. Version 1 is the SQLite
-// schema with the tables and columns unchanged (ADR 1165 step A); later
-// versions are step B.
-var Migrations = []pgstore.Migration{
-	{Version: 1, SQL: schemaSQL},
-	{Version: 2, SQL: slotLeavesSQL},
+// schema with the tables and columns unchanged (ADR 1165 step A). Versions 2
+// to 4 add the slot leaves and carriage tables, at one site. Version 5 on is
+// the multi-writer schema (migrations/), ADR 1165 step B; version 6 writes
+// slot ranges only at the hub, and version 11 reads the hub only from the
+// installer's record (installer/hub.sql).
+var Migrations = loadMigrations()
+
+// firstFileMigration is the first version read from migrations/.
+const firstFileMigration = 5
+
+func loadMigrations() []pgstore.Migration {
+	out := []pgstore.Migration{
+		{Version: 1, SQL: schemaSQL},
+		{Version: 2, SQL: slotLeavesSQL},
+		{Version: 3, SQL: carriageSQL},
+		{Version: 4, SQL: carriageHealthSQL},
+	}
+	names, err := fs.Glob(migrationFiles, "migrations/*.sql")
+	if err != nil {
+		panic(err)
+	}
+	var later []pgstore.Migration
+	for _, n := range names {
+		base := strings.TrimPrefix(n, "migrations/")
+		v, err := strconv.Atoi(strings.SplitN(base, "_", 2)[0])
+		if err != nil || v < firstFileMigration {
+			panic(fmt.Sprintf("registry migration %s: name must start with a version of %d or more", n, firstFileMigration))
+		}
+		b, err := migrationFiles.ReadFile(n)
+		if err != nil {
+			panic(err)
+		}
+		later = append(later, pgstore.Migration{Version: v, SQL: string(b)})
+	}
+	sort.Slice(later, func(i, j int) bool { return later[i].Version < later[j].Version })
+	return append(out, later...)
 }
 
-// Tables are the registry's tables in version 1, in foreign-key order: a table
-// comes after every table it references. store-migrate copies them in this
-// order.
-var Tables = []string{
+// Fingerprint names the schema the migrations build: a hash of every
+// migration's version and SQL. Test helpers key their template database on it
+// (internal/registrytest), so a changed migration builds a new template.
+func Fingerprint() string {
+	h := sha256.New()
+	for _, m := range Migrations {
+		fmt.Fprintf(h, "%d\x00%s\x00", m.Version, m.SQL)
+	}
+	return "registry-" + hex.EncodeToString(h.Sum(nil))
+}
+
+// TablesV1 are the registry's tables in version 1, in foreign-key order: a
+// table comes after every table it references. store-migrate copies them in
+// this order; it copies a version 1 database only.
+var TablesV1 = []string{
 	"vendors",
 	"topics",
 	"audit_events",
@@ -158,11 +241,141 @@ var Tables = []string{
 	"topic_budgets",
 }
 
+// ReplicatedTables are the tables every site holds the same rows of, at the
+// current version: the tables a Spock replication set for the registry
+// carries (design §3, §9.1 P3). The partition harness replicates exactly
+// these.
+var ReplicatedTables = []string{
+	"vendors",
+	"topics",
+	"topic_schemas",
+	"topic_code_examples",
+	"slots",
+	"machine_grants",
+	"envelopes",
+	"grants",
+	"govern_admins",
+	"org_multipub_pools",
+	"multipub_topics",
+	"govern_meta",
+	"data_access_requests",
+	"probation",
+	"topic_budgets",
+	"goat_revocations",
+	"vendor_api_keys",
+	"data_access_decisions",
+	"slot_ranges",
+	"slot_collections",
+	"portal_hub_views",
+	"portal_slot_restamps",
+	// Added at schema version 16 (design §5.3): carriage rules and the
+	// opt-outs from an org rule.
+	"carriage_rules",
+	"carriage_opt_outs",
+	// Added at schema version 19 (design §5.3): leaves issued per slot.
+	"slot_leaves",
+	// schema version 20: a pod's ledger lines, under ids derived from the
+	// line, and one decision per line (design §5.3).
+	"carriage_local_rules",
+	"carriage_local_rule_decisions",
+	"carriage_pods", // migration 23: owner-only (owner_site), its visits in carriage_pod_visits
+	// migration 3 (ADR 1251), class 1 with no schema change (design §5.3):
+	// a keyless source's row is keyed by the slot claimed for it from this
+	// site's range, and is never updated or deleted.
+	"carriage_keyless",
+}
+
+// LocalTables hold one site's own state and are never replicated (design
+// §3.2): the site's name, the API-key digests a site learns on first use,
+// the audit log and its cursor, progress counters, trashgoat specs,
+// vendor_topic_activity, which nothing writes, the changes this site's apply
+// did not take (schema version 22), a re-seed's copy markers, the slots
+// this site's owner re-assert writes again after heal (schema version 25),
+// the bundle download tokens this site minted (schema version 27), and the
+// probation entries of kind peer this site measured, with their history
+// (schema version 29).
+var LocalTables = []string{
+	"portal_site",
+	"portal_apply_refused",
+	"goat_reseed_copy",
+	"portal_slot_reassert_due",
+	"vendor_api_key_digests",
+	"audit_events",
+	"audit_replay_cursor",
+	"vendor_progress",
+	"trashgoat_specs",
+	"vendor_topic_activity",
+	"carriage_pod_visits",   // migration 23: what this site saw of each pod's pulls and ledger
+	"portal_bundle_tokens",  // migration 27: an org's bundle token, at the minting site (MarkBundle)
+	"probation_peer",        // migration 29: a peer fault this site measured (ReconcilePeerReading)
+	"probation_peer_events", // migration 29: each peer entry's history
+}
+
+// Tables are every table at the current version: each has a multi-writer
+// class, replicated or local.
+var Tables = append(append([]string{}, ReplicatedTables...), LocalTables...)
+
+// ApplyOnlyTables are the local tables of schema versions 22 and 25 that only
+// Spock's apply, a re-seed and the owner's re-assert write. The portal's login has no grant on them, so it
+// cannot see them, and Open does not look for them.
+var ApplyOnlyTables = []string{"portal_apply_refused", "goat_reseed_copy", "portal_slot_reassert_due"}
+
+// openTables are the tables Open requires: every table the portal's login uses.
+func openTables() []string {
+	skip := map[string]bool{}
+	for _, t := range ApplyOnlyTables {
+		skip[t] = true
+	}
+	var out []string
+	for _, t := range Tables {
+		if !skip[t] {
+			out = append(out, t)
+		}
+	}
+	return out
+}
+
+// ErrSchemaBehind is a registry database whose schema is older than this
+// build's: the installer has not brought it forward yet.
+var ErrSchemaBehind = errors.New("X-PORTAL-001: the registry database is behind this portal's schema")
+
 // Open connects to the Postgres database named by dsn (a libpq URL or keyword
-// string) and applies any schema migration not yet recorded. Safe to call
-// repeatedly and from several processes at once: migrations run under an
-// advisory lock.
+// string) as the running portal does. It changes no schema: the installer
+// brings the database to this build's schema first (InstallScript, run by
+// goat-zenoh-portal-store), and Open refuses a database whose schema is older
+// than this build's (ErrSchemaBehind).
 func Open(dsn string) (*Registry, error) {
+	ctx, cancel := migrationCtx()
+	defer cancel()
+	db, err := pgstore.Open(ctx, dsn)
+	if err != nil {
+		return nil, err
+	}
+	v, err := pgstore.SchemaVersion(ctx, db)
+	if err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("read schema version: %w", err)
+	}
+	if want := SchemaVersion(); v < want {
+		_ = db.Close()
+		return nil, fmt.Errorf("%w: it is at version %d and this portal needs %d; run the goat-zenoh-portal-store role (it runs with every portal deploy), which installs the schema", ErrSchemaBehind, v, want)
+	}
+	if err := pgstore.RequireTables(ctx, db, openTables()...); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	// The data fixes a portal makes at start (the ADR 1075 label fill and the
+	// custodian normalization) are not made here: they run only at the hub,
+	// after the portal has recorded its site (RunStartFills, schema version 7).
+	return &Registry{db: db, dsn: dsn}, nil
+}
+
+// MigrateAndOpen applies every schema migration not yet recorded, as the role
+// dsn connects as, then opens the registry. For tests, the partition harness
+// and store-migrate; never the running portal, whose database login may not
+// change the schema (Open). Safe to call repeatedly and from several processes
+// at once: migrations run under an advisory lock.
+func MigrateAndOpen(dsn string) (*Registry, error) {
 	ctx, cancel := migrationCtx()
 	defer cancel()
 	db, err := pgstore.Open(ctx, dsn)
@@ -173,28 +386,11 @@ func Open(dsn string) (*Registry, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("apply schema: %w", err)
 	}
-	if err := pgstore.RequireTables(ctx, db, append(Tables, TablesSince1...)...); err != nil {
+	if err := pgstore.RequireTables(ctx, db, openTables()...); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	// ADR 1075 — a producer flagged synthetic:true (the pre-labels
-	// self-declaration) is fidelity:notional in the label lanes. Only fills an
-	// UNLABELED fidelity lane, never overwrites an explicit one; idempotent.
-	if _, err := db.ExecContext(ctx,
-		`UPDATE vendors SET label_fidelity = 'notional' WHERE synthetic = 1 AND label_fidelity = ''`); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("migrate synthetic->fidelity:notional: %w", err)
-	}
-	// One-shot normalization of the polymorphic custodian key (the
-	// identity fragility audit §1.2: machine_grants.custodian took an anchor OR
-	// a handle OR free text and the quota join keyed on it, so a grant under one
-	// spelling and an enrollment under another silently read quota 0 or a
-	// doubled quota). Idempotent — a second boot finds nothing left to rewrite.
-	if err := normalizeMachineCustodians(ctx, db); err != nil {
-		_ = db.Close()
-		return nil, fmt.Errorf("normalize machine_grants.custodian: %w", err)
-	}
-	return &Registry{db: db}, nil
+	return &Registry{db: db, dsn: dsn}, nil
 }
 
 // OpenExisting connects to a registry database that a portal has already
@@ -218,16 +414,22 @@ func OpenExisting(dsn string) (*Registry, error) {
 		_ = db.Close()
 		return nil, fmt.Errorf("registry schema is at version %d, this build expects %d: start the portal against this database first", v, want)
 	}
-	if err := pgstore.RequireTables(ctx, db, append(Tables, TablesSince1...)...); err != nil {
+	if err := pgstore.RequireTables(ctx, db, openTables()...); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
-	return &Registry{db: db}, nil
+	return &Registry{db: db, dsn: dsn}, nil
 }
 
 // Close releases the connection pool.
 func (r *Registry) Close() error {
-	return r.db.Close()
+	err := r.db.Close()
+	if r.lockDB != nil {
+		if lerr := r.lockDB.Close(); err == nil {
+			err = lerr
+		}
+	}
+	return err
 }
 
 // reader returns the read path: the pool, with a deadline on every query.
@@ -284,6 +486,11 @@ var aliasHexRe = regexp.MustCompile(`^[0-9a-f]{32}$`)
 // ErrAliasTaken means the requested slot alias (human handle) is already
 // assigned to a live (non-revoked) slot. Aliases are unique per goatnet (ADR 1039).
 var ErrAliasTaken = errors.New("alias already in use")
+
+// ErrOrgPrefixQueued: more than one org holds the prefix a statement names
+// (one entry of the resolution queue, value_collisions), so the statement acts
+// on neither until the hub resolves the entry by deleting all but one org by id.
+var ErrOrgPrefixQueued = errors.New("more than one org holds this prefix: resolve its entry in the resolution queue first")
 
 // ValidAlias validates a slot alias — the human handle a slot is onboarded with
 // (ADR 1039). Stricter than ValidVendorPrefix: same charset, but additionally
@@ -347,37 +554,65 @@ func (r *Registry) ListAliases(ctx context.Context) ([]Alias, error) {
 	return out, nil
 }
 
-// CreateVendor inserts a new vendor. apiKeyHash should be bcrypt(plaintext).
-// Returns ErrVendorExists if the prefix is already taken.
+// CreateVendor inserts a new vendor and, when v carries one, its first API
+// key as a vendor_api_keys row, in one transaction. apiKeyHash should be
+// bcrypt(plaintext). Returns ErrVendorExists if the prefix is already taken
+// at this site. Sets v.ID to the id the database made.
 func (r *Registry) CreateVendor(ctx context.Context, v *Vendor) error {
 	if err := ValidVendorPrefix(v.Prefix); err != nil {
 		return err
 	}
 	v.CreatedAt = time.Now().Unix()
-	_, err := r.db.ExecContext(ctx,
-		`INSERT INTO vendors (prefix, api_key_hash, api_key_sha256, display_name, approved_at, approver, created_at, bundle_token, bundle_path, bundle_minted_at, synthetic, sponsor_authorized, sponsor_max_tier)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)`,
-		v.Prefix, v.APIKeyHash, v.APIKeySHA256, v.DisplayName, v.ApprovedAt, v.Approver, v.CreatedAt, v.BundleToken, v.BundlePath, v.BundleMintedAt, boolInt(v.Synthetic), boolInt(v.SponsorAuthorized), v.SponsorMaxTier)
+	tx, err := r.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck // no-op after Commit
+	err = tx.GetContext(ctx, &v.ID,
+		`INSERT INTO vendors (prefix, display_name, approved_at, approver, created_at, bundle_path, bundle_minted_at, synthetic, sponsor_authorized, sponsor_max_tier)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+		v.Prefix, v.DisplayName, v.ApprovedAt, v.Approver, v.CreatedAt, v.BundlePath, v.BundleMintedAt, boolInt(v.Synthetic), boolInt(v.SponsorAuthorized), v.SponsorMaxTier)
 	if err != nil {
 		if pgstore.IsUniqueViolation(err) {
 			return ErrVendorExists
 		}
 		return fmt.Errorf("insert vendor: %w", err)
 	}
+	if v.APIKeyHash != "" || v.APIKeySHA256 != "" {
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO vendor_api_keys (vendor_id, api_key_hash, api_key_sha256, created_at) VALUES ($1, $2, $3, $4)`,
+			v.ID, v.APIKeyHash, v.APIKeySHA256, v.CreatedAt); err != nil {
+			return fmt.Errorf("insert vendor api key: %w", err)
+		}
+	}
+	if v.BundleToken != nil && *v.BundleToken != "" {
+		if err := putBundleToken(ctx, tx, v.ID, *v.BundleToken); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit vendor: %w", err)
+	}
+	// The org row holds no key (schema version 5); what was passed in went to
+	// vendor_api_keys.
+	v.APIKeyHash, v.APIKeySHA256 = "", ""
 	return nil
 }
 
-// GetVendor returns a vendor by prefix, or ErrNotFound.
+// GetVendor returns a vendor by prefix, ErrNotFound, or ErrOrgPrefixQueued
+// while more than one org holds the prefix (schema version 26).
 func (r *Registry) GetVendor(ctx context.Context, prefix string) (*Vendor, error) {
-	var v Vendor
-	err := r.reader().GetContext(ctx, &v, `SELECT * FROM vendors WHERE prefix = $1`, prefix)
-	if errors.Is(err, sqlErrNoRows()) {
-		return nil, ErrNotFound
-	}
-	if err != nil {
+	var vs []Vendor
+	if err := r.reader().SelectContext(ctx, &vs, `SELECT * FROM vendors WHERE prefix = $1 LIMIT 2`, prefix); err != nil {
 		return nil, err
 	}
-	return &v, nil
+	switch len(vs) {
+	case 0:
+		return nil, ErrNotFound
+	case 1:
+		return &vs[0], nil
+	}
+	return nil, ErrOrgPrefixQueued
 }
 
 // VendorBySponsorEmail resolves a sponsorship-authorized identity by its
@@ -405,20 +640,20 @@ func (r *Registry) VendorBySponsorEmail(ctx context.Context, email string) (*Ven
 }
 
 // VendorByAPIKeySHA256 resolves the vendor holding a presented token, by exact
-// match on the indexed digest. This is THE authentication lookup: one
-// index probe, no key-derivation, cost independent of how many vendors exist.
+// match on the indexed digest of a live (not retired) key. This is THE
+// authentication lookup: an index probe, no key-derivation, cost independent
+// of how many vendors exist.
 //
-// Returns ErrNotFound when nothing matches — which includes every row that has
-// not backfilled its digest yet, so callers must keep the bcrypt leg for those.
-// An empty digest never matches: un-backfilled rows all carry ” and looking
-// one up would otherwise resolve an arbitrary vendor for an empty token.
+// Returns ErrNotFound when nothing matches — which includes every key minted
+// before digests whose digest this site has not learnt yet, so callers must
+// keep the bcrypt leg (LegacyAPIKey) for those. An empty digest never matches.
 func (r *Registry) VendorByAPIKeySHA256(ctx context.Context, sha256hex string) (*Vendor, error) {
 	if sha256hex == "" {
 		return nil, ErrNotFound
 	}
 	var vs []Vendor
 	if err := r.reader().SelectContext(ctx, &vs,
-		`SELECT * FROM vendors WHERE api_key_sha256 = $1 LIMIT 2`, sha256hex); err != nil {
+		`SELECT * FROM vendors WHERE id IN (SELECT portal_vendor_ids_for_digest($1)) LIMIT 2`, sha256hex); err != nil {
 		return nil, err
 	}
 	switch len(vs) {
@@ -433,29 +668,61 @@ func (r *Registry) VendorByAPIKeySHA256(ctx context.Context, sha256hex string) (
 	}
 }
 
-// SetVendorAPIKeySHA256 backfills the indexed digest for a row that
-// authenticated on its legacy bcrypt hash. Guarded on the column still being
-// empty so a concurrent rotation that already wrote a NEW key's digest is not
-// overwritten by a request that was mid-flight with the old one.
-func (r *Registry) SetVendorAPIKeySHA256(ctx context.Context, prefix, sha256hex string) error {
+// LegacyAPIKey is a live key minted before digests: a bcrypt hash and no
+// digest, here or learnt at this site.
+type LegacyAPIKey struct {
+	ID         string `db:"id"`
+	APIKeyHash string `db:"api_key_hash"`
+}
+
+// LegacyAPIKeyFor returns the org's newest live key that has a bcrypt hash and
+// no digest this site knows, or ErrNotFound. The bcrypt leg of authentication
+// compares the presented token against exactly this one key.
+func (r *Registry) LegacyAPIKeyFor(ctx context.Context, prefix string) (*LegacyAPIKey, error) {
+	var k LegacyAPIKey
+	err := r.reader().GetContext(ctx, &k,
+		`SELECT k.id, k.api_key_hash FROM vendor_api_keys k JOIN vendors v ON v.id = k.vendor_id
+		  WHERE v.id = portal_org_id_held($1) AND k.api_key_hash <> '' AND k.api_key_sha256 = ''
+		    AND NOT EXISTS (SELECT 1 FROM vendor_api_key_digests d WHERE d.key_id = k.id)
+		    AND portal_api_key_live(k.id)
+		  ORDER BY k.created_at DESC, k.id DESC LIMIT 1`, prefix)
+	if errors.Is(err, sqlErrNoRows()) {
+		return nil, ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &k, nil
+}
+
+// LearnAPIKeyDigest records, at this site only, the digest of a key minted
+// before digests, once its holder has authenticated with it on the bcrypt
+// leg. Local (design §3.2, inventory X9): a runtime write never rides on a
+// replicated row, so it can never carry a retired key back at another site.
+func (r *Registry) LearnAPIKeyDigest(ctx context.Context, keyID, sha256hex string) error {
 	if sha256hex == "" {
-		return fmt.Errorf("refusing to backfill an empty api_key_sha256 for %q", prefix)
+		return fmt.Errorf("refusing to record an empty digest for key %q", keyID)
 	}
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET api_key_sha256 = $1 WHERE prefix = $2 AND api_key_sha256 = ''`,
-		sha256hex, prefix)
+		`INSERT INTO vendor_api_key_digests (key_id, api_key_sha256, learnt_at) VALUES ($1, $2, $3)
+		 ON CONFLICT (key_id) DO NOTHING`,
+		keyID, sha256hex, time.Now().Unix())
 	return err
 }
 
-// CountVendorsAwaitingAPIKeyDigest reports how many credential-bearing rows
-// still authenticate the slow way. It is the convergence signal for F-371:
-// when this reaches zero on every goatnet, the bcrypt leg in resolvePrincipal
-// can be deleted outright. Surfaced on /api/health so it is observable rather
-// than something someone has to remember to go and query.
+// CountVendorsAwaitingAPIKeyDigest reports how many live keys still
+// authenticate the slow way at this site. It is the convergence signal for
+// F-371: when this reaches zero on every site of every goatnet, the bcrypt
+// leg in resolvePrincipal can be deleted outright. Surfaced on /api/health so
+// it is observable rather than something someone has to remember to go and
+// query.
 func (r *Registry) CountVendorsAwaitingAPIKeyDigest(ctx context.Context) (int, error) {
 	var n int
 	err := r.reader().GetContext(ctx, &n,
-		`SELECT COUNT(*) FROM vendors WHERE api_key_sha256 = '' AND api_key_hash != ''`)
+		`SELECT COUNT(DISTINCT k.vendor_id) FROM vendor_api_keys k
+		  WHERE k.api_key_hash <> '' AND k.api_key_sha256 = ''
+		    AND NOT EXISTS (SELECT 1 FROM vendor_api_key_digests d WHERE d.key_id = k.id)
+		    AND portal_api_key_live(k.id)`)
 	return n, err
 }
 
@@ -484,13 +751,14 @@ func (r *Registry) CountVendors(ctx context.Context) (int, error) {
 // the wrong string into display_name — typically when an older manifest
 // shape conflated the PERSON name (Ory traits.name) with the VENDOR
 // display_name (portal display_name). Idempotent; returns ErrNotFound
-// when the prefix doesn't exist.
+// when the prefix doesn't exist, ErrNotOwnerSite at a site that does not own
+// the org.
 func (r *Registry) UpdateVendorDisplayName(ctx context.Context, prefix, displayName string) error {
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET display_name = $1 WHERE prefix = $2`,
+		`UPDATE vendors SET display_name = $1 WHERE id = portal_org_id_held($2)`,
 		displayName, prefix)
 	if err != nil {
-		return err
+		return mapSiteError(err) // refused at a site that does not own the org (schema version 17)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -505,13 +773,14 @@ func (r *Registry) UpdateVendorDisplayName(ctx context.Context, prefix, displayN
 // UpdateVendorSponsorship sets or revokes the sponsorship annotation on an
 // existing identity (ADR 1071): the case-by-case grant lever for identities
 // that didn't get it by tier default at onboarding, and the revoke lever for
-// ones that should lose it. Idempotent; ErrNotFound on unknown prefix.
+// ones that should lose it. Idempotent; ErrNotFound on unknown prefix,
+// ErrNotOwnerSite at a site that does not own the org.
 func (r *Registry) UpdateVendorSponsorship(ctx context.Context, prefix string, authorized bool, maxTier, email string) error {
 	res, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET sponsor_authorized = $1, sponsor_max_tier = $2, sponsor_email = $3 WHERE prefix = $4`,
+		`UPDATE vendors SET sponsor_authorized = $1, sponsor_max_tier = $2, sponsor_email = $3 WHERE id = portal_org_id_held($4)`,
 		boolInt(authorized), maxTier, email, prefix)
 	if err != nil {
-		return err
+		return mapSiteError(err) // refused at a site that does not own the org (schema version 17)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -523,31 +792,20 @@ func (r *Registry) UpdateVendorSponsorship(ctx context.Context, prefix string, a
 	return nil
 }
 
-// UpdateVendorAPIKey replaces the stored API-key credential on an existing vendor
-// row, leaving every identity-bearing field (prefix/anchor, display name, slot
-// assignment, approval) untouched. The rotate path calls it: re-issuing a cert
-// in place also mints a fresh portal token (the old plaintext is unrecoverable
-// — only its hash was kept — and a rotation/compromise event wants fresh
-// credentials anyway). Idempotent shape; returns ErrNotFound when the prefix
-// doesn't exist.
-// Both credential columns move together — a rotation that swapped only the
-// bcrypt hash would leave the OLD key's sha256 indexed and still resolving,
-// which is a revoked credential that keeps working.
+// UpdateVendorAPIKey gives an existing vendor a new API key, leaving every
+// identity-bearing field (prefix/anchor, display name, slot assignment,
+// approval) untouched. The rotate path calls it: re-issuing a cert in place
+// also mints a fresh portal token (the old plaintext is unrecoverable — only
+// its hash was kept — and a rotation/compromise event wants fresh credentials
+// anyway). Returns ErrNotFound when the prefix doesn't exist.
+//
+// The new key is a new vendor_api_keys row and every older key of the org
+// this site holds is retired by a goat_revocations row, in one transaction
+// (portal_rotate_api_key). Nothing is overwritten, so a write to the org row
+// at another site cannot bring a retired key back (inventory X1).
 func (r *Registry) UpdateVendorAPIKey(ctx context.Context, prefix, apiKeyHash, apiKeySHA256 string) error {
-	res, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET api_key_hash = $1, api_key_sha256 = $2 WHERE prefix = $3`,
-		apiKeyHash, apiKeySHA256, prefix)
-	if err != nil {
-		return err
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return err
-	}
-	if n == 0 {
-		return ErrNotFound
-	}
-	return nil
+	_, err := r.db.ExecContext(ctx, `SELECT portal_rotate_api_key($1, $2, $3)`, prefix, apiKeyHash, apiKeySHA256)
+	return mapSiteError(err)
 }
 
 // ApproveVendor flips approved_at + approver. Idempotent; no-op when already
@@ -555,29 +813,62 @@ func (r *Registry) UpdateVendorAPIKey(ctx context.Context, prefix, apiKeyHash, a
 func (r *Registry) ApproveVendor(ctx context.Context, prefix, approver string) error {
 	now := time.Now().Unix()
 	_, err := r.db.ExecContext(ctx,
-		`UPDATE vendors SET approved_at = COALESCE(approved_at, $1), approver = COALESCE(approver, $2) WHERE prefix = $3`,
+		`UPDATE vendors SET approved_at = COALESCE(approved_at, $1), approver = COALESCE(approver, $2) WHERE id = portal_org_id_held($3)`,
 		now, approver, prefix)
-	return err
+	return mapSiteError(err)
 }
 
-// MarkBundle stores the bundle token + path and stamps the mint time, which
-// starts the link's lifetime (config BundleTTL).
+// MarkBundle stores the bundle path and stamps the mint time on the org row,
+// which starts the link's lifetime (config BundleTTL), and keeps the token in
+// portal_bundle_tokens, a local table (schema version 27, design §3.2): the
+// download secret is held only at the site that minted the tarball.
 // The tarball the row named before, if no row names it any more, is removed
 // (SetBundleDir).
 func (r *Registry) MarkBundle(ctx context.Context, prefix, token, path string) error {
 	now := time.Now().Unix()
-	// The self-join returns the row's bundle_path as it was before this UPDATE.
-	var old []sql.NullString
-	err := r.db.SelectContext(ctx, &old,
-		`UPDATE vendors AS v SET bundle_token = $1, bundle_path = $2, bundle_minted_at = $3
-		   FROM vendors AS o WHERE v.prefix = $4 AND o.prefix = v.prefix
-		 RETURNING o.bundle_path`,
-		token, path, now, prefix)
+	tx, err := r.db.BeginTxx(ctx, nil)
 	if err != nil {
 		return err
 	}
+	defer func() { _ = tx.Rollback() }() //nolint:errcheck // no-op after Commit
+	// The self-join returns the row's bundle_path as it was before this UPDATE.
+	var old []struct {
+		ID   string         `db:"id"`
+		Path sql.NullString `db:"bundle_path"`
+	}
+	err = tx.SelectContext(ctx, &old,
+		`UPDATE vendors AS v SET bundle_token = NULL, bundle_path = $1, bundle_minted_at = $2
+		   FROM vendors AS o WHERE v.id = portal_org_id_held($3) AND o.id = v.id
+		 RETURNING v.id, o.bundle_path`,
+		path, now, prefix)
+	if err != nil {
+		return mapSiteError(err)
+	}
 	for _, o := range old {
-		r.dropBundleIfUnnamed(ctx, o.String, path)
+		if err := putBundleToken(ctx, tx, o.ID, token); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("commit bundle: %w", err)
+	}
+	for _, o := range old {
+		r.dropBundleIfUnnamed(ctx, o.Path.String, path)
+	}
+	return nil
+}
+
+// putBundleToken records token as the org's bundle token at this site,
+// replacing the one before; an empty token removes it.
+func putBundleToken(ctx context.Context, tx *sqlx.Tx, vendorID, token string) error {
+	q := `INSERT INTO portal_bundle_tokens (vendor_id, bundle_token) VALUES ($1, $2)
+	      ON CONFLICT (vendor_id) DO UPDATE SET bundle_token = EXCLUDED.bundle_token`
+	args := []any{vendorID, token}
+	if token == "" {
+		q, args = `DELETE FROM portal_bundle_tokens WHERE vendor_id = $1`, args[:1]
+	}
+	if _, err := tx.ExecContext(ctx, q, args...); err != nil {
+		return fmt.Errorf("bundle token: %w", err)
 	}
 	return nil
 }
@@ -597,9 +888,9 @@ func (r *Registry) RecordBundleDownload(ctx context.Context, prefix string) erro
 		`UPDATE vendors
 		    SET bundle_downloaded_at = COALESCE(bundle_downloaded_at, $1),
 		        bundle_download_count = bundle_download_count + 1
-		  WHERE prefix = $2`, now, prefix)
+		  WHERE id = portal_org_id_held($2)`, now, prefix)
 	if err != nil {
-		return err
+		return mapSiteError(err)
 	}
 	n, err := res.RowsAffected()
 	if err != nil {
@@ -620,7 +911,9 @@ func (r *Registry) ConsumeBundleToken(ctx context.Context, prefix, token string)
 }
 
 // LookupBundle returns the bundle path and its mint time (Unix seconds, 0 when
-// unrecorded) for a matching token + vendor, or ErrNotFound. The token is not
+// unrecorded) for a matching token + vendor, or ErrNotFound. The token is
+// matched against this site's portal_bundle_tokens: a link minted at another
+// site is not found here. The token is not
 // cleared on read: siblings at the same org share one bundle
 // (docs/design/operator-onboard-utilities.md §83E), so the link serves several
 // downloads. Its lifetime is bounded by the caller against bundle_minted_at.
@@ -630,12 +923,14 @@ func (r *Registry) LookupBundle(ctx context.Context, prefix, token string) (stri
 		MintedAt sql.NullInt64  `db:"bundle_minted_at"`
 	}
 	err := r.reader().GetContext(ctx, &row,
-		`SELECT bundle_path, bundle_minted_at FROM vendors WHERE prefix = $1 AND bundle_token = $2`, prefix, token)
+		`SELECT v.bundle_path, v.bundle_minted_at FROM vendors v
+		   JOIN portal_bundle_tokens b ON b.vendor_id = v.id
+		  WHERE v.id = portal_org_id_held($1) AND b.bundle_token = $2`, prefix, token)
 	if errors.Is(err, sqlErrNoRows()) {
 		return "", 0, ErrNotFound
 	}
 	if err != nil {
-		return "", 0, err
+		return "", 0, mapSiteError(err)
 	}
 	if !row.Path.Valid || row.Path.String == "" {
 		return "", 0, ErrNotFound
@@ -783,8 +1078,10 @@ func (r *Registry) DeleteVendor(ctx context.Context, prefix string) error {
 	}
 	var old []sql.NullString
 	if err := r.db.SelectContext(ctx, &old,
-		`DELETE FROM vendors WHERE prefix = $1 RETURNING bundle_path`, prefix); err != nil {
-		return err
+		`WITH gone AS (DELETE FROM vendors WHERE id = portal_org_id_held($1) RETURNING id, bundle_path),
+		      tok AS (DELETE FROM portal_bundle_tokens b USING gone WHERE b.vendor_id = gone.id)
+		 SELECT bundle_path FROM gone`, prefix); err != nil {
+		return mapSiteError(err)
 	}
 	for _, o := range old {
 		r.dropBundleIfUnnamed(ctx, o.String, "")

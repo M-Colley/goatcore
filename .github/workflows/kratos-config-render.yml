@@ -14,6 +14,13 @@ on:
     paths:
       - 'ops/ansible/roles/ory/templates/ory/kratos.yaml.j2'
       - 'ops/ansible/roles/ory/defaults/main.yml'
+      - 'ops/ansible/roles/ory/templates/ory/identity-schema.json.j2'
+      - 'ops/ansible/roles/ory/tests/test_kratos_passwordless_render.py'
+      - 'ops/ansible/roles/ory/tests/test_passwords_off_tasks.py'
+      - 'ops/ansible/roles/ory/tasks/main.yml'
+      - 'ops/ansible/roles/ory/files/**'
+      - 'ops/ansible/roles/ory/tests/password_purge_probe.py'
+      - 'ops/ansible/roles/ory/tasks/password-purge.yml'
       - 'ops/ansible/group_vars/**'
       - 'ops/ci/check-kratos-config-renders.sh'
       - '.github/workflows/kratos-config-render.yml'
@@ -46,14 +53,20 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
       - name: Install render deps
-        run: pip install --quiet jinja2 pyyaml
+        run: pip install --quiet jinja2 pyyaml ansible-core==2.20.11
+
+      # The role's defaults render today's sign-in, each passkey variable
+      # renders its keys, and the passwords-off tasks check and refuse in the
+      # right cases (ADR 1319 decision 11).
+      - name: Tests of the passkey variables and the passwords-off tasks
+        run: python3 -m unittest ops/ansible/roles/ory/tests/test_kratos_passwordless_render.py ops/ansible/roles/ory/tests/test_passwords_off_tasks.py
 
       # Pull once rather than per-goatnet, so a registry hiccup fails here with
       # a clear message instead of looking like a config rejection.
@@ -65,7 +78,7 @@ jobs:
       # template renders against a complete goatnet. An environment repository
       # runs the same script over its own goatnets in its assembled tree.
       - name: Check out goatenv for the synthetic goatnet
-        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: USAREUR-AF/goatenv
           path: .goatenv
@@ -74,3 +87,7 @@ jobs:
         run: cp -R .goatenv/ops/ansible/group_vars/. ops/ansible/group_vars/
       - name: Render every goatnet's kratos.yaml and validate against Kratos
         run: ops/ci/check-kratos-config-renders.sh
+      # The role's purge and done-check scripts on the pinned image's schema: one
+      # site, and two owners each deleting only its own identities' hashes.
+      - name: The password-hash purge deletes each owner's rows, and the done check reads zero
+        run: python3 ops/ansible/roles/ory/tests/password_purge_probe.py

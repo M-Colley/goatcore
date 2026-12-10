@@ -1,0 +1,81 @@
+name: netbird-relay-fips-image
+
+# Builds ops/netbird-relay-fips/Dockerfile: the NetBird relay v0.85.0 on the Go
+# Cryptographic Module, FIPS 140-3 validated (CMVP certificate 5247). Row 8 of
+# docs/design/validated-encryption-every-hop.md.
+#
+# probe:  natively on amd64 and arm64, builds the Dockerfile's `test` target
+#         (upstream's relay tests on the module under fips140=on: peers through
+#         the relay over WebSocket and QUIC with HMAC authentication), then the
+#         image, and runs ops/netbird-relay-fips/tests/probe.sh against it: the module
+#         in the relay process, both transports up, TLS on the TCP listener
+#         accepting an approved handshake and refusing ChaCha20 and X25519 (and
+#         the same image with fips140=off accepting ChaCha20), and the key-exchange
+#         groups the TCP and QUIC listeners accept (SecP256r1MLKEM768, P-256 and
+#         P-384; a FIPS client offering X25519MLKEM768 first ends on
+#         SecP256r1MLKEM768 after a HelloRetryRequest; X25519MLKEM768 alone and
+#         X25519 alone are refused), with the client the Dockerfile's
+#         probe-client target builds.
+# image:  the shared multi-arch build (_image-build.yml). Pull requests build
+#         only; a push to main, or a manual run, publishes
+#         netbird-relay-fips, as spire-fips-image.yml does. The relay hosts
+#         keep the upstream image ops/ansible/relay-server.yml names.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'ops/netbird-relay-fips/**'
+      - '.github/workflows/netbird-relay-fips-image.yml'
+  pull_request:
+    paths:
+      - 'ops/netbird-relay-fips/**'
+      - '.github/workflows/netbird-relay-fips-image.yml'
+  workflow_dispatch:
+
+# Supersede in-flight runs for the same ref; never cancel on main.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runs-on: ubuntu-24.04
+          - arch: arm64
+            runs-on: ubuntu-24.04-arm
+    name: probe (${{ matrix.arch }})
+    runs-on: ${{ matrix.runs-on }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Upstream relay tests on the module (fips140=on)
+        run: docker build --target test ops/netbird-relay-fips
+      - name: Build the relay image
+        run: docker build --target relay -t netbird-relay-fips:probe ops/netbird-relay-fips
+      - name: Probe the module, the listeners and the key-exchange group
+        run: bash ops/netbird-relay-fips/tests/probe.sh netbird-relay-fips:probe
+
+  image:
+    needs: probe
+    uses: ./.github/workflows/_image-build.yml
+    permissions:
+      contents: read
+      packages: write
+      # _image-build.yml's attest job signs the image's provenance and SBOMs (ADR 1318).
+      id-token: write
+      attestations: write
+    secrets: inherit
+    with:
+      image_name: netbird-relay-fips
+      tag_prefix: netbird-relay-fips
+      context: ops/netbird-relay-fips
+      target: relay
+      description: "NetBird relay v0.85.0 built on the Go Cryptographic Module (FIPS 140-3, CMVP 5247)"

@@ -378,15 +378,51 @@ pub fn load(path: &str) -> Result<ReleaseDoc, String> {
 
 fn ladder_grade(grade: &str) -> (&'static str, &'static str, String) {
     match grade {
-        "aligned" => ("green", "aligned", "every live rung runs the same ref".into()),
-        "candidate" => ("idle", "candidate on preprod", "preprod is ahead of prod with an open record".into()),
-        "hotfix-backfill-owed" => ("amber", "hotfix — backfill owed", "prod is ahead of preprod; the ref still owes a normal graduation".into()),
-        "legacy-declared" => ("amber", "legacy skew (allowlisted)", "declared in the ladder's legacy allowlist, not by a record".into()),
-        "UNDECLARED-SKEW" => ("red", "undeclared skew", "the rungs differ and no record or allowlist row says why — CI refuses this".into()),
-        "env-local" => ("unmetered", "env-local", "the component is absent on a rung; there is nothing to compare".into()),
-        "single-rung" => ("unmetered", "single rung", "only one rung resolves a value".into()),
-        "exempt" => ("unmetered", "exempt", "declared out of the ladder's scope".into()),
-        other => ("idle", "", format!("`{other}` is not a ladder grade this console knows")),
+        "aligned" => (
+            "green",
+            "aligned",
+            "every live rung runs the same ref".into(),
+        ),
+        "candidate" => (
+            "idle",
+            "candidate on preprod",
+            "preprod is ahead of prod with an open record".into(),
+        ),
+        "hotfix-backfill-owed" => (
+            "amber",
+            "hotfix — backfill owed",
+            "prod is ahead of preprod; the ref still owes a normal graduation".into(),
+        ),
+        "legacy-declared" => (
+            "amber",
+            "legacy skew (allowlisted)",
+            "declared in the ladder's legacy allowlist, not by a record".into(),
+        ),
+        "UNDECLARED-SKEW" => (
+            "red",
+            "undeclared skew",
+            "the rungs differ and no record or allowlist row says why — CI refuses this".into(),
+        ),
+        "env-local" => (
+            "unmetered",
+            "env-local",
+            "the component is absent on a rung; there is nothing to compare".into(),
+        ),
+        "single-rung" => (
+            "unmetered",
+            "single rung",
+            "only one rung resolves a value".into(),
+        ),
+        "exempt" => (
+            "unmetered",
+            "exempt",
+            "declared out of the ladder's scope".into(),
+        ),
+        other => (
+            "idle",
+            "",
+            format!("`{other}` is not a ladder grade this console knows"),
+        ),
     }
 }
 
@@ -438,7 +474,11 @@ fn ref_identity(value: Option<&String>) -> String {
         Some((_, d)) => format!("sha256:{}…", &d[..d.len().min(12)]),
         None => v.clone(),
     });
-    format!(r#"<span class="mono" title="{}">{}</span>"#, esc(v), esc(&shown))
+    format!(
+        r#"<span class="mono" title="{}">{}</span>"#,
+        esc(v),
+        esc(&shown)
+    )
 }
 
 /// The reading this page leads with: has anything landed that BUILDS this
@@ -452,7 +492,11 @@ fn component_commits_note(cc: Option<&ComponentCommits>) -> String {
     let Some(cc) = cc else {
         return format!(
             r#"{} <span class="dim">this document carries no per-component build-input reading (written by an older generator)</span>"#,
-            chip("unmetered", "newer build unknown", "the document predates the per-component reading")
+            chip(
+                "unmetered",
+                "newer build unknown",
+                "the document predates the per-component reading"
+            )
         );
     };
     let workflow = cc.workflow.as_deref().unwrap_or("no workflow declared");
@@ -491,7 +535,10 @@ fn component_commits_note(cc: Option<&ComponentCommits>) -> String {
 fn build_note(b: &Build) -> String {
     let component = component_commits_note(b.component_commits.as_ref());
     if !b.known {
-        let why = b.why.clone().unwrap_or_else(|| "not derivable from the tree".into());
+        let why = b
+            .why
+            .clone()
+            .unwrap_or_else(|| "not derivable from the tree".into());
         return format!(
             r#"{component}<br><span class="dim">build commit unknown — {}</span>"#,
             esc(&why)
@@ -551,7 +598,11 @@ fn soak_line(s: &Soak) -> String {
                 "{} — {elapsed}, {required}{remaining} <span class=\"dim\">(clock: {})</span>{}",
                 chip(
                     if s.state == "met" { "green" } else { "idle" },
-                    if s.state == "met" { "soak met" } else { "soaking" },
+                    if s.state == "met" {
+                        "soak met"
+                    } else {
+                        "soaking"
+                    },
                     "measured from the record's opened date"
                 ),
                 esc(s.clock.as_deref().unwrap_or("unstated")),
@@ -571,7 +622,10 @@ fn soak_line(s: &Soak) -> String {
                 (Some(e), Some(r)) => format!(" — {e}d elapsed of a {r}d window"),
                 (None, _) => format!(
                     " — elapsed unknown ({})",
-                    esc(s.why.as_deref().unwrap_or("the record's clock could not be read"))
+                    esc(s
+                        .why
+                        .as_deref()
+                        .unwrap_or("the record's clock could not be read"))
                 ),
                 _ => String::new(),
             };
@@ -588,10 +642,21 @@ fn soak_line(s: &Soak) -> String {
         }
         "unknown" => format!(
             "{} <span class=\"dim\">{}</span>",
-            chip("unmetered", "soak unknown", "the record's clock could not be read"),
-            esc(s.why.as_deref().unwrap_or("the record carries no usable opened date")),
+            chip(
+                "unmetered",
+                "soak unknown",
+                "the record's clock could not be read"
+            ),
+            esc(s
+                .why
+                .as_deref()
+                .unwrap_or("the record carries no usable opened date")),
         ),
-        "no-soak-gate" => chip("unmetered", "no soak gate", "this ladder hop declares no soak window"),
+        "no-soak-gate" => chip(
+            "unmetered",
+            "no soak gate",
+            "this ladder hop declares no soak window",
+        ),
         other => chip("idle", other, "a soak state this console does not know"),
     }
 }
@@ -629,7 +694,9 @@ fn candidate_html(c: &Candidate) -> String {
         .collect();
     let ack = match (&c.readiness.operator_ack, c.readiness.ack_required) {
         (Some(a), _) => format!("ack <span class=\"mono\">{}</span>", esc(a)),
-        (None, true) => "<span class=\"dim\">no operator ack yet (the hop requires one)</span>".into(),
+        (None, true) => {
+            "<span class=\"dim\">no operator ack yet (the hop requires one)</span>".into()
+        }
         (None, false) => "<span class=\"dim\">no ack required by this hop</span>".into(),
     };
     format!(
@@ -642,7 +709,11 @@ fn candidate_html(c: &Candidate) -> String {
 </div>"#,
         ref_identity(c.candidate_ref.as_ref()),
         esc(c.opened.as_deref().unwrap_or("date unstated")),
-        esc(if c.class.is_empty() { "ladder" } else { &c.class }),
+        esc(if c.class.is_empty() {
+            "ladder"
+        } else {
+            &c.class
+        }),
         ack,
         soak_line(&c.soak),
         esc(c.reason.as_deref().unwrap_or("")),
@@ -664,7 +735,11 @@ fn unpinned_build_html(c: &Component) -> String {
         .filter(|r| r.state != "absent")
         .filter_map(|r| r.build.component_commits.as_ref())
         .collect();
-    let inputs = match c.image_workflow.as_ref().and_then(|w| w.workflow.as_deref()) {
+    let inputs = match c
+        .image_workflow
+        .as_ref()
+        .and_then(|w| w.workflow.as_deref())
+    {
         Some(w) => format!(
             r#"<p class="grounding">build inputs: the <code>paths:</code> filter of <code>{}</code>, declared for this component in <code>ops/pins/fleet-pins.yaml</code>.</p>"#,
             esc(w)
@@ -686,12 +761,20 @@ fn unpinned_build_html(c: &Component) -> String {
     let finding = if readings.is_empty() || counts.len() != readings.len() {
         format!(
             r#"<p class="rel-reason">{} whether a build exists that no rung pins cannot be settled for this component — at least one rung's reading is unknown.</p>"#,
-            chip("unmetered", "unpinned build unknown", "one or more rungs could not be read")
+            chip(
+                "unmetered",
+                "unpinned build unknown",
+                "one or more rungs could not be read"
+            )
         )
     } else if counts.contains(&0) {
         format!(
             r#"<p class="rel-reason">{} at least one rung pins a build current with this component's sources.</p>"#,
-            chip("green", "a rung is current", "some live rung runs a build no later commit has invalidated")
+            chip(
+                "green",
+                "a rung is current",
+                "some live rung runs a build no later commit has invalidated"
+            )
         )
     } else {
         let least = counts.iter().min().copied().unwrap_or_default();
@@ -701,7 +784,11 @@ fn unpinned_build_html(c: &Component) -> String {
             .max_by(|a, b| a.date.cmp(&b.date));
         format!(
             r#"<p class="rel-reason">{} every live rung is behind this component's own sources by at least {} commit(s): a newer image was almost certainly built and NO pin in the table names it.{}</p>"#,
-            chip("amber", "built, pinned nowhere", "no rung pins a build as new as this component's sources"),
+            chip(
+                "amber",
+                "built, pinned nowhere",
+                "no rung pins a build as new as this component's sources"
+            ),
             least,
             match newest {
                 Some(cm) => format!(
@@ -720,7 +807,10 @@ fn unpinned_build_html(c: &Component) -> String {
 fn waiver_line(w: &Waiver) -> String {
     let who = match (&w.by, w.attribution.as_str()) {
         (Some(by), _) => format!("waived by <span class=\"mono\">{}</span>", esc(by)),
-        (None, _) => "<strong>waived — attribution unknown</strong>: the record names no waiver author".into(),
+        (None, _) => {
+            "<strong>waived — attribution unknown</strong>: the record names no waiver author"
+                .into()
+        }
     };
     format!(
         "{who} — {}",
@@ -743,7 +833,11 @@ fn deviations_html(c: &Component) -> String {
     for m in &c.member_deviations {
         out.push_str(&format!(
             r#"<p class="rel-dev">{} <strong>{}</strong>{}: {}</p>"#,
-            chip("unmetered", "member deviation", "intra-goatnet (node parity's axis) — the ladder compares goatnets, not members"),
+            chip(
+                "unmetered",
+                "member deviation",
+                "intra-goatnet (node parity's axis) — the ladder compares goatnets, not members"
+            ),
             esc(&m.member),
             if m.absent { " (absent)" } else { "" },
             esc(m.reason.as_deref().unwrap_or("no reason recorded")),
@@ -838,7 +932,15 @@ fn component_html(c: &Component, rungs: &[Rung]) -> String {
             esc(gd.on.as_deref().unwrap_or("date unstated")),
             esc(gd.ack.as_deref().unwrap_or("unstated")),
             match &gd.soak_waiver {
-                Some(w) => format!(" &middot; {} {}", chip("amber", "soak waived", "that graduation did not wait out the soak window"), waiver_line(w)),
+                Some(w) => format!(
+                    " &middot; {} {}",
+                    chip(
+                        "amber",
+                        "soak waived",
+                        "that graduation did not wait out the soak window"
+                    ),
+                    waiver_line(w)
+                ),
                 None => String::new(),
             },
             esc(gd.path.as_deref().unwrap_or("")),
@@ -922,7 +1024,11 @@ fn age_state(doc: &ReleaseDoc, now_ms: i64) -> (String, &'static str, String) {
         )
     } else {
         (
-            chip("green", "fresh", "written by a console deploy inside the redeploy rhythm this page assumes"),
+            chip(
+                "green",
+                "fresh",
+                "written by a console deploy inside the redeploy rhythm this page assumes",
+            ),
             "",
             format!("generated {age}."),
         )
@@ -963,7 +1069,10 @@ pub fn render_body(doc: &ReleaseDoc, now_ms: i64) -> String {
             .map(|c| {
                 c.rungs
                     .iter()
-                    .map(|r| Rung { name: r.rung.clone(), goatnet: r.goatnet.clone() })
+                    .map(|r| Rung {
+                        name: r.rung.clone(),
+                        goatnet: r.goatnet.clone(),
+                    })
                     .collect()
             })
             .unwrap_or_default()
@@ -999,7 +1108,11 @@ pub fn render_body(doc: &ReleaseDoc, now_ms: i64) -> String {
         }
         None => r#"<p class="grounding">the document names no live hop — gate detail is unavailable</p>"#.into(),
     };
-    let rows: String = doc.components.iter().map(|c| component_html(c, &rungs)).collect();
+    let rows: String = doc
+        .components
+        .iter()
+        .map(|c| component_html(c, &rungs))
+        .collect();
     format!(
         r#"<section class="panel">
 <h2>release readiness <span class="dim">(repo vantage — the ladder as of the document below)</span></h2>

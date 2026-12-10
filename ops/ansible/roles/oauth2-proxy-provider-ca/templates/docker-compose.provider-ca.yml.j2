@@ -1,0 +1,11 @@
+# Rendered by ops/ansible/roles/oauth2-proxy-provider-ca/ — DO NOT EDIT ON HOST.
+#
+# Compose overlay: mounts the goatnet's root read-only into
+# {{ oauth2_proxy_provider_ca_service }}, which names it in
+# OAUTH2_PROXY_PROVIDER_CA_FILES (its env file) to verify the site Hydra's
+# certificate. Present only where the site's Traefik serves certificates from
+# the goatnet's own CA; removed otherwise.
+services:
+  {{ oauth2_proxy_provider_ca_service }}:
+    volumes:
+      - "{{ oauth2_proxy_provider_ca_host_path }}:{{ oauth2_proxy_provider_ca_container_path }}:ro"

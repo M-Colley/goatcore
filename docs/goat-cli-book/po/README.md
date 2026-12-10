@@ -13,8 +13,9 @@ per language from the binary itself (`goat --lang <X> docs --markdown`), so
 it always matches `goat --help`. The gettext pass only touches the
 hand-written prose chapters. The currency gate strips `reference.md` strings
 from the POT (same as release-notes) so regenerating the committed English
-snapshot never demands 29 dead translations; the stale reference entries in
-the `.po` files were retired to obsolete (`#~`) when this landed (2026-07-07).
+snapshot never demands 29 dead translations. The `.po` files carry no
+obsolete (`#~`) entries: a string that leaves the English source is dropped
+from them, since obsolete entries never render.
 
 The **release notes** chapter (`src/release-notes.md`) is also NOT translated
 — it is kept English-only on purpose (every release adds an English entry; the
@@ -32,6 +33,7 @@ MDBOOK_OUTPUT='{"xgettext": {"pot-file": "messages.pot"}}' mdbook build -d po
 ## Add / update a language
 ```bash
 msgmerge --update po/<lang>.po po/messages.pot   # or msginit for a new one
+msgattrib --no-obsolete -o po/<lang>.po po/<lang>.po   # drop strings English no longer has
 # translate the msgstr entries, then:
 MDBOOK_BOOK__LANGUAGE=<lang> mdbook build -d book/<lang>
 ```

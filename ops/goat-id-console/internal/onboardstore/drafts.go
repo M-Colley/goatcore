@@ -19,10 +19,12 @@ func (s *Store) CompleteProposal(ctx context.Context, id, handle, manifestJSON, 
 	if strings.TrimSpace(handle) == "" {
 		return fmt.Errorf("complete proposal: empty handle")
 	}
+	// With a site configured only the owner site completes it (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{manifestJSON, handle, note, id, ProposalProposed, ProposalSponsorApproved})
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE onboard_proposals SET manifest_json = $1, handle = $2, note = $3, complete = 1
-		 WHERE id = $4 AND complete = 0 AND status IN ($5, $6)`,
-		manifestJSON, handle, note, id, ProposalProposed, ProposalSponsorApproved)
+		 WHERE id = $4 AND complete = 0 AND status IN ($5, $6)`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("complete proposal: %w", err)
 	}
@@ -31,7 +33,7 @@ func (s *Store) CompleteProposal(ctx context.Context, id, handle, manifestJSON, 
 		return fmt.Errorf("complete proposal: count affected rows: %w", err)
 	}
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }
@@ -41,10 +43,12 @@ func (s *Store) CompleteProposal(ctx context.Context, id, handle, manifestJSON, 
 // sponsor_approved), like CompleteProposal, and only while the row is still
 // marked incomplete.
 func (s *Store) UpdateDraftNote(ctx context.Context, id, note string) error {
+	// With a site configured only the owner site rewrites it (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{note, id, ProposalProposed, ProposalSponsorApproved})
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE onboard_proposals SET note = $1
-		   WHERE id = $2 AND complete = 0 AND status IN ($3, $4)`,
-		note, id, ProposalProposed, ProposalSponsorApproved)
+		   WHERE id = $2 AND complete = 0 AND status IN ($3, $4)`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("update draft note: %w", err)
 	}
@@ -53,7 +57,7 @@ func (s *Store) UpdateDraftNote(ctx context.Context, id, note string) error {
 		return fmt.Errorf("update draft note: count affected rows: %w", err)
 	}
 	if n == 0 {
-		return ErrNotFound
+		return s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	return nil
 }

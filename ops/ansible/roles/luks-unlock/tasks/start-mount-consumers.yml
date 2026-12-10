@@ -1,0 +1,51 @@
+---
+# start-mount-consumers.yml — start each service that requires a LUKS volume's
+# mount (`systemd_requires`), once the volume is mounted (main.yml, after the
+# mount step).
+#
+# A volume with no boot-time unlock (passphrase) is `noauto` in crypttab, so a
+# reboot leaves it locked, and each service whose RequiresMountsFor names its
+# mount point (Docker and containerd on the docker-data volume) fails at boot.
+# The LUKS play that runs after the baseline's reboot reopens and mounts the
+# volume; this starts those services, so the run ends with them active.
+#
+# Each service is judged by its LoadState (`systemctl show -p LoadState`):
+# - loaded and active: left alone;
+# - loaded and not active: started (a change); a start that fails fails the run;
+# - not-found: skipped, saying so. A unit with only this role's
+#   RequiresMountsFor drop-in and no unit file reports not-found, with an
+#   empty FragmentPath and DropInPaths, as a name with no files at all does
+#   (measured on systemd 255, Ubuntu 24.04, and 257, Debian 13); starting it
+#   fails "Unit docker.service not found". The LUKS run before the baseline
+#   meets Docker and containerd so, before they are installed;
+# - masked, or any other state (error, bad-setting): refused, naming the unit
+#   and its state, and not started. A masked or misspelled entry in
+#   systemd_requires would otherwise leave the service down with no word.
+- name: "luks-unlock | start each service that requires a LUKS mount, now that it is mounted"
+  ansible.builtin.shell:
+    cmd: >-
+      u={{ item.1 | quote }};
+      load=$(systemctl show -p LoadState --value "$u");
+      case "$load" in
+      not-found) echo absent;;
+      loaded) if systemctl is-active -q "$u"; then echo active;
+      else systemctl start "$u" && echo started; fi;;
+      *) echo "REFUSED: $u, which systemd_requires names for {{ item.0.mount_point | quote }}, is $load, so it was not started. Unmask it, or correct or remove the entry in systemd_requires."; exit 3;;
+      esac
+    executable: /bin/bash
+  register: luks_consumer
+  changed_when: luks_consumer.stdout == 'started'
+  loop: "{{ luks_volumes | subelements('systemd_requires', skip_missing=True) }}"
+  loop_control:
+    label: "{{ item.1 }} (needs {{ item.0.mount_point }})"
+
+- name: "luks-unlock | say which services that require a LUKS mount are not installed yet"
+  ansible.builtin.debug:
+    msg: >-
+      {{ item.item.1 }} is not installed yet (LoadState not-found), so it was
+      not started; it needs {{ item.item.0.mount_point }}, which is mounted, and
+      the LUKS run after the baseline starts it.
+  loop: "{{ luks_consumer.results | default([]) }}"
+  loop_control:
+    label: "{{ item.item.1 }}"
+  when: item.stdout == 'absent'

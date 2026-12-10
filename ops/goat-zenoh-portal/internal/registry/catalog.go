@@ -104,7 +104,7 @@ func (r *Registry) ListCatalog(ctx context.Context, includeEmpty bool) (*Catalog
 	// scan order yields newest-first per topic, matching ListSchemasByTopic.
 	var schemas []TopicSchema
 	if err := r.reader().SelectContext(ctx, &schemas,
-		`SELECT * FROM topic_schemas ORDER BY topic_id, uploaded_at DESC, id DESC`); err != nil {
+		`SELECT * FROM topic_schemas ORDER BY topic_id, uploaded_at DESC, uploaded_order DESC, id DESC`); err != nil {
 		return nil, err
 	}
 	// Per-org publish roll-up and slot alias: two more flat reads, joined in

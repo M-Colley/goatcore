@@ -52,24 +52,14 @@ impl Topology {
         before - self.peers.len()
     }
 
-    pub fn record_publish_declaration(
-        &mut self,
-        peer_id: PeerId,
-        topic: TopicKey,
-        now_ms: u64,
-    ) {
+    pub fn record_publish_declaration(&mut self, peer_id: PeerId, topic: TopicKey, now_ms: u64) {
         let p = self.upsert_peer(peer_id.clone(), now_ms);
         p.publishes.insert(topic.clone());
         // Index for data-tail attribution lookup.
         self.topic_to_publisher.insert(topic, peer_id);
     }
 
-    pub fn record_subscribe_declaration(
-        &mut self,
-        peer_id: PeerId,
-        topic: TopicKey,
-        now_ms: u64,
-    ) {
+    pub fn record_subscribe_declaration(&mut self, peer_id: PeerId, topic: TopicKey, now_ms: u64) {
         let p = self.upsert_peer(peer_id, now_ms);
         p.subscribes.insert(topic);
     }

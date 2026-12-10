@@ -1,0 +1,11 @@
+[alpha_hosts]
+alpha-core-1 ansible_host=100.127.0.1
+
+[beta_hosts]
+beta-core-1 ansible_host=100.127.0.2
+
+[gamma_hosts]
+
+[delta_hosts]
+delta-phone-1 ansible_host=TBD_DELTA_MESH_IP_A
+ÿgamma-core-1ÿansible_host

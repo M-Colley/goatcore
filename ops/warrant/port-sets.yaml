@@ -152,3 +152,31 @@ port_sets:
     members:
       - { protocol: tcp, ports: ["443"] }
     required_by:
+
+  - name: feed-intake
+    purpose: >
+      Receive ports for fabric feeds (ADR 1259): a system on the mesh sends its
+      own data (a position, its tracks) over UDP to one of these ports on the
+      goatnet's core node, and goat-feeds publishes it on the fabric. One port
+      per received feed, assigned and approved in goat-feeds; a port with no
+      approved feed has nothing listening.
+    owner: platform-admin
+    members:
+      - { protocol: udp, ports: ["7100", "7101", "7102", "7103", "7104", "7105", "7106", "7107", "7108", "7109"] }
+    required_by:
+      - { src: EFFECTOR-CUE, dst: INFRA }
+      - { src: EFFECTOR-ARBITER, dst: INFRA }
+      - { src: CONTROL, dst: INFRA }
+
+  - name: feed-delivery
+    purpose: >
+      Delivery port for fabric feeds (ADR 1259): goat-feeds on the goatnet's core
+      node sends an approved feed (a radar's tracks, a fused picture) over UDP to
+      this port on a console or control system that takes its data that way. One
+      way, from the core node to the receiving system.
+    owner: platform-admin
+    members:
+      - { protocol: udp, ports: ["7005"] }
+    # No required_by: feed delivery is a grant a deployment makes when it
+    # delivers feeds, to the consoles it delivers them to. Nothing breaks on a
+    # goatnet that grants it to nobody.

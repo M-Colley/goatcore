@@ -172,6 +172,10 @@ func (s *Server) handleOperatorKeyCollect(w http.ResponseWriter, r *http.Request
 		// exist.
 		s.renderOperatorKeySelf(w, r, &flash{Level: "error", Message: "no such key of yours"})
 		return
+	case errors.Is(err, onboardstore.ErrNotOwnerSite):
+		s.renderOperatorKeySelf(w, r, &flash{Level: "error",
+			Message: "This key is held for you at the site where it was requested. Collect it there."})
+		return
 	case errors.Is(err, onboardstore.ErrOperatorKeyAlreadyDelivered):
 		s.renderOperatorKeySelf(w, r, &flash{Level: "error",
 			Message: "That key was already shown once and cannot be shown again. If you lost it, revoke it and request a new one — a key nobody holds is worse than no key."})
@@ -326,6 +330,9 @@ func (s *Server) handleOperatorKeyDecision(w http.ResponseWriter, r *http.Reques
 	case errors.Is(err, onboardstore.ErrOperatorKeyReservedHandle):
 		s.renderOperatorKeyQueue(w, r, &flash{Level: "error",
 			Message: "cannot approve: the request is filed under a reserved service label; reject it and have the person request under their own handle"})
+	case errors.Is(err, onboardstore.ErrNotOwnerSite):
+		s.renderOperatorKeyQueueStatus(w, r,
+			&flash{Level: "error", Message: "another site owns this request; " + action + " it there"}, http.StatusConflict)
 	case errors.Is(err, onboardstore.ErrNotFound):
 		s.renderOperatorKeyQueue(w, r, &flash{Level: "error", Message: "that request no longer exists"})
 	case errors.Is(err, onboardstore.ErrOperatorKeyWrongState):

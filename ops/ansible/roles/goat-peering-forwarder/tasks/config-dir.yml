@@ -1,0 +1,56 @@
+---
+# What may be in the config directory: the names this role writes there, and
+# the carrier keys a rotation set aside (tasks/carrier-key.yml,
+# docs/design/federation-key-rotation.md section 7, piece 4): a .previous-<id>/
+# directory (0700) holding only declared carriers' <interface>.key files (0600),
+# both owned as the config directory is. Nothing else. Included by
+# tasks/main.yml; goat-peering-wg's tests/test-rotation.sh runs it alone.
+
+- name: peering-forwarder | the config directory's owner
+  ansible.builtin.stat:
+    path: "{{ peering_forwarder_config_dir }}"
+  register: _pf_config_dir_stat
+
+- name: peering-forwarder | list what is already in the config directory
+  ansible.builtin.find:
+    paths: "{{ peering_forwarder_config_dir }}"
+    file_type: any
+    hidden: true
+    recurse: true
+  register: _pf_existing
+
+- name: peering-forwarder | the names this role writes there, and no others
+  ansible.builtin.set_fact:
+    _pf_allowed_files: >-
+      {{ [peering_forwarder_nft_path]
+         + (_pf_peerings | map(attribute='interface') | map('regex_replace', '^(.*)$', peering_forwarder_config_dir ~ '/\1.key') | list)
+         + (_pf_peerings | map(attribute='interface') | map('regex_replace', '^(.*)$', peering_forwarder_config_dir ~ '/\1.env') | list) }}
+
+- name: peering-forwarder | the carrier keys a rotation set aside, and their directories
+  ansible.builtin.set_fact:
+    _pf_set_aside: >-
+      {{ (_pf_existing.files
+          | selectattr('path', 'match', _pf_aside ~ '$')
+          | selectattr('isdir') | selectattr('mode', 'equalto', '0700') | selectattr('uid', 'equalto', _pf_owner)
+          | map(attribute='path') | list)
+         + (_pf_existing.files
+          | selectattr('path', 'match', _pf_aside ~ '/(' ~ _pf_ifaces ~ ')[.]key$')
+          | selectattr('isreg') | selectattr('mode', 'equalto', '0600') | selectattr('uid', 'equalto', _pf_owner)
+          | map(attribute='path') | list) }}
+  vars:
+    _pf_owner: "{{ _pf_config_dir_stat.stat.uid | default(-1) }}"
+    _pf_aside: "{{ (peering_forwarder_config_dir | regex_escape) ~ '/[.]previous-[A-Za-z0-9][A-Za-z0-9_-]*' }}"
+    _pf_ifaces: "{{ (_pf_peerings | map(attribute='interface') | map('regex_escape') | join('|')) or '(?!)' }}"
+
+- name: peering-forwarder | refuse anything in the config directory this role did not put there
+  ansible.builtin.assert:
+    that:
+      - _pf_existing.files | map(attribute='path') | reject('in', _pf_allowed_files + _pf_set_aside) | list | length == 0
+    fail_msg: >-
+      goat-peering-forwarder refuses (GB-557): {{ peering_forwarder_config_dir }} holds
+      {{ _pf_existing.files | map(attribute='path') | reject('in', _pf_allowed_files + _pf_set_aside) | list | join(', ') }}.
+      This role writes only one carrier key and one environment file per peering and
+      one nftables file, and a carrier rotation sets the old key aside in
+      .previous-<id>/ (0700, the key 0600). Anything else there may be a peering key, a CA, an SVID or a
+      fabric certificate, and a forwarder holds none of them. Remove it, or use
+      another host.

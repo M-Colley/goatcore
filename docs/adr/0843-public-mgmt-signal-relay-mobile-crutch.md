@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built in part: terraform/modules/goat-public-mtls-crutch, ops/ansible/roles/goat-public-mtls-crutch (Traefik client-cert gate, CRL refresh timer), ops/ansible/crutch-tier-deploy.yml, and `bundle-create --mobile-cert`, which embeds an already-minted per-device cert; the `--mobile=true` issuance flag (D3, D6) is not built; mobile client wiring is not in this repository |
 | Date | 2026-05-10 |
 | Repo scope | goat core (terraform-prod for crutch-tier VPSes; ops/ansible for `goat-public-mtls-crutch` role; ops/enrollment for `bundle-create --mobile=true` plumbing) |
 | Supersedes | — |

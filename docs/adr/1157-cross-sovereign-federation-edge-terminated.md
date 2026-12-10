@@ -1,6 +1,6 @@
 # ADR 1157 — Cross-sovereign federation: SPIRE-federated trust, one edge router per partner, identical from both sides
 
-- **Status:** **Proposed.** Supersedes the 2026-09-02 draft of this ADR in full. Nothing in a live goatnet changes on merge.
+- **Status:** **Accepted** — built in part: one empty-by-default edge router per partner (`ops/ansible/roles/goat-zenoh-edge`), SPIRE trust-domain federation (`spire_federates_with` in `ops/ansible/roles/spire/templates/server.conf.j2`, `roles/goat-peering-spire`), per-partner trust isolation (`ops/ci/check-per-partner-trust-isolation.sh`), all driven by `goatbuilder federate` (`crates/goatbuilder/src/federate/`), from the initial imports bacfa9c34 and a106302df; decision 8's multi-link transit and sealing is not built and is amended by ADR 1224 (Proposed). Supersedes the 2026-09-02 draft of this ADR in full. Nothing in a live goatnet changes on merge.
 - **Date:** 2026-09-02
 - **Deciders:** operator
 - **Evidence:** F-424 · `docs/project/cross-sovereign-federation-implementation-plan.md` · `docs/rfc/annex-d-pki-obstruction-register.md`

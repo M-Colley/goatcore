@@ -1,0 +1,15 @@
+code: GB-567
+tool: retro-backfill
+title: retro-backfill runs at the goatnet's hub only
+what: "ops/goat-id-console/scripts/retro-backfill.py writes and repairs the retroactive onboarding records for the whole goatnet, so it runs at the hub only (inventory S2, class 5). It asked this site's own hub record, through ory-site-is-hub.sh (the Spock node of the site's kratos database against goat_hub_site), and the record names another site as the hub, names no hub, or cannot be read; the reader's GB-562, GB-563 or GB-564 line before this one says which. It stopped before it opened the store."
+causes:
+  - "the script was run on a site's mgmt host other than the hub's"
+  - "goat_hub_site at this site names no hub (GB-563), or the kratos database of the Postgres container cannot be read (GB-564)"
+fixes:
+  - "run the script on the hub's mgmt host"
+  - "where the reader cannot read the database (GB-564), check that this host runs the mgmt-host Postgres container postgres-a"
+  - "where no hub is recorded, set goatnet_hub_site and run the ory-narrow-repset role, which writes goat_hub_site"
+read: docs/design/island-mode-write-inventory.md
+exit: 2
+matches:
+  - "retro-backfill refuses \\(GB-567\\)"

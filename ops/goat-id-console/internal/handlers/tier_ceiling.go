@@ -355,10 +355,15 @@ const proposalTierRefusalVr6w = "refused: approving this proposal grants an admi
 // may not queue any admin tier; a browser admin may not queue one above
 // their own tier.
 func (s *Server) grantCeilingVr6w(r *http.Request, p *onboardstore.Proposal, hints *intakeHints, entersQueue bool) (derr *decideError, uncapped bool) {
+	grant := s.proposalAdminRankVr6w(hints, p)
+	// ADR 1205 D10: away from the hub nobody, sponsor or admin or key, puts
+	// a platform-tier mint into the queue.
+	if msg := s.platformGrantAwayFromHub(); msg != "" && entersQueue && grant >= platformTier {
+		return &decideError{status: http.StatusForbidden, msg: msg}, false
+	}
 	if sponsorFromCtx(r.Context()) != nil {
 		return nil, false
 	}
-	grant := s.proposalAdminRankVr6w(hints, p)
 	actor := actorFromCtx(r.Context())
 	if len(actor.Groups) == 0 {
 		if pr := onboardPrincipalFromCtx(r.Context()); pr.IsOperator && isServiceOperatorKeyHandleVr6w(pr.Handle) {

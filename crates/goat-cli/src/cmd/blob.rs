@@ -127,11 +127,15 @@ async fn send(ctx: &super::Ctx, file: PathBuf, to: &str, dry_run: bool) -> anyho
 
     if dry_run {
         eprintln!("dry-run: would publish a volatile blob to base `{shown}`");
-        eprintln!("  {n_chunks} chunk(s) of <= {CHUNK_SIZE} bytes → `{shown}/chunk/00000000..` (Block)");
+        eprintln!(
+            "  {n_chunks} chunk(s) of <= {CHUNK_SIZE} bytes → `{shown}/chunk/00000000..` (Block)"
+        );
         eprintln!(
             "  manifest `{shown}/manifest` = {{\"chunks\":{n_chunks},\"size\":{size},\"sha256\":\"{sha}\"}}"
         );
-        eprintln!("  (start `goat blob get {shown} -o <file>` on the receiver first — no catch-up)");
+        eprintln!(
+            "  (start `goat blob get {shown} -o <file>` on the receiver first — no catch-up)"
+        );
         return Ok(());
     }
 

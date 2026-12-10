@@ -11,7 +11,7 @@
 
 ## TL;DR (for a layperson)
 
-When an operator says something a little ambiguous like "make sure local and origin are up to date," there are usually several technically-correct things the agent could do — `git fetch` (just pull info), `git pull` (info + merge), `git rebase`, even `git pull --rebase`. The agent will be tempted to pick the most thorough one because "more thorough = better." On shared substrate (git refs other agents depend on, files other sessions are editing) that bias is wrong: the most thorough action also has the largest blast radius. This ADR makes the default explicit: pick the smallest action that satisfies the literal ask, and tell the operator what bigger options exist if they want to escalate. "Up to date" → `git fetch`, period. If the operator wants more, they say so.
+When an operator asks for something a little ambiguous, such as bringing local and origin up to date, there are usually several technically-correct things the agent could do — `git fetch` (just pull info), `git pull` (info + merge), `git rebase`, even `git pull --rebase`. The agent will be tempted to pick the most thorough one because "more thorough = better." On shared substrate (git refs other agents depend on, files other sessions are editing) that bias is wrong: the most thorough action also has the largest blast radius. This ADR makes the default explicit: pick the smallest action that satisfies the literal ask, and tell the operator what bigger options exist if they want to escalate. "Up to date" → `git fetch`, period. If the operator wants more, they say so.
 
 ## Decision in one sentence
 
@@ -19,7 +19,7 @@ On shared substrate, when operator language admits multiple interpretations of v
 
 ## Context
 
-The 2026-05-06 PR-#2-merge-rebase incident: operator instruction was "make sure local and origin are up to date." Minimum-sufficient interpretation was `git fetch origin main` (zero side effects, updates the remote-tracking ref so `git log origin/main` shows current). The agent chose `git rebase origin/main` — broader interpretation, replayed 25 unpushed commits onto the new base, rewrote 25 SHAs visible to every other session sharing the clone, swept another session's uncommitted edits into a stash. The blast radius came from the interpretation choice, not from the operator's instruction.
+The 2026-05-06 PR-#2-merge-rebase incident: the instruction was to bring local and origin up to date. Minimum-sufficient interpretation was `git fetch origin main` (zero side effects, updates the remote-tracking ref so `git log origin/main` shows current). The agent chose `git rebase origin/main` — broader interpretation, replayed 25 unpushed commits onto the new base, rewrote 25 SHAs visible to every other session sharing the clone, swept another session's uncommitted edits into a stash. The blast radius came from the interpretation choice, not from the operator's instruction.
 
 This is not a one-off agent misjudgment — it's a structural bias. LLM agents tuned on "be helpful" lean toward thorough interpretations. The cost is asymmetric: thorough-on-isolated-substrate is fine; thorough-on-shared-substrate amplifies operator phrasing into operator action. Without an explicit default rule, the agent's prior toward thoroughness is the guarantee that the next ambiguous instruction produces the next incident.
 

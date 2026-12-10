@@ -36,14 +36,9 @@
       reachable by every mesh peer, and NOT the Docker service name, which only
       resolves on the server's own compose network.
 
-- name: spire agent-only | identify the CA holder for this goatnet
-  ansible.builtin.set_fact:
-    spire_ca_holder: >-
-      {{ (ansible_play_hosts_all
-          | map('extract', hostvars)
-          | selectattr('spire_enabled', 'defined')
-          | selectattr('spire_enabled')
-          | map(attribute='inventory_hostname') | list | first) | default('', true) }}
+# The CA holder this agent attests to (agent-ca-holder.yml, so a test runs it alone).
+- name: spire agent-only | the CA holder this agent attests to
+  ansible.builtin.import_tasks: agent-ca-holder.yml
 
 - name: spire agent-only | refuse without exactly one reachable CA holder in play
   ansible.builtin.assert:
@@ -74,7 +69,6 @@
   ansible.builtin.command:
     cmd: >-
       docker exec spire-server {{ spire_bin_dir }}/spire-server bundle show
-      -socketPath /run/spire/sockets/server.sock
   register: spire_bundle_export
   changed_when: false
   delegate_to: "{{ spire_ca_holder }}"
@@ -98,28 +92,27 @@
 
 # ---- join token: single-use, minted on the server for THIS node -------------
 
-- name: spire agent-only | does this agent already hold an SVID
-  ansible.builtin.stat:
-    path: "{{ spire_data_dir }}/agent/agent_svid.der"
-  register: spire_agent_svid_remote
+- name: spire agent-only | can this agent use the SVID it has stored (agent-svid.yml)
+  ansible.builtin.include_tasks: agent-svid.yml
+  vars:
+    spire_agent_svid_server: "{{ spire_ca_holder }}"
 
 - name: spire agent-only | mint a join token on the CA holder
   ansible.builtin.command:
     cmd: >-
       docker exec spire-server {{ spire_bin_dir }}/spire-server token generate
-      -socketPath /run/spire/sockets/server.sock
       -spiffeID spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}
   register: spire_token_gen_remote
   changed_when: true
   delegate_to: "{{ spire_ca_holder }}"
   no_log: true
-  when: not spire_agent_svid_remote.stat.exists
+  when: not spire_agent_svid_usable
 
 - name: spire agent-only | parse the token
   ansible.builtin.set_fact:
     spire_join_token: "{{ spire_token_gen_remote.stdout | regex_search('Token:\\s*(\\S+)', '\\1') | first }}"
   no_log: true
-  when: not spire_agent_svid_remote.stat.exists
+  when: not spire_agent_svid_usable
 
 # ---- render + run: agent only, no server -----------------------------------
 
@@ -140,6 +133,7 @@
     mode: "0644"
 
 - name: spire agent-only | render the overlay env
+  diff: false
   ansible.builtin.template:
     src: env.spire-agent.j2
     dest: "{{ spire_compose_dir }}/.env.spire-agent"
@@ -159,12 +153,20 @@
   changed_when: "'Started' in spire_agent_up.stderr or 'Created' in spire_agent_up.stderr"
 
 - name: spire agent-only | the agent must actually obtain an SVID
-  ansible.builtin.stat:
-    path: "{{ spire_data_dir }}/agent/agent_svid.der"
+  ansible.builtin.script:
+    cmd: "spire-agent-svid-state.py {{ (spire_data_dir ~ '/agent/agent-data.json') | quote }}"
+    executable: python3
   register: spire_agent_svid_after
+  changed_when: false
   retries: 12
   delay: 5
-  until: spire_agent_svid_after.stat.exists
+  until: (spire_agent_svid_after.stdout | from_json).state == 'valid'
+
+# A node that runs postgres-a (a site's streaming standby) and names its
+# certificate: its postgres-a entry, created on the CA holder under this agent
+# (design row 5). Nothing without postgres_tls_name.
+- name: spire agent-only | postgres-a's entry under this agent (postgres_tls_name)
+  ansible.builtin.import_tasks: postgres-entry.yml
 
 - name: spire agent-only | summary
   ansible.builtin.debug:
@@ -175,3 +177,15 @@
       bundle PINNED at {{ spire_agent_trust_bundle_path }}. Workload API socket
       at {{ spire_socket_dir }}/agent.sock — a workload on THIS host can now get
       an SVID. No server, no CA, no registration entries here.
+
+# The ledger row the meta dependency wrote as `pending` is promoted here, in explicit
+# mode (meta/main.yml): tasks/main.yml ends this host next with `meta: end_host`, and
+# Ansible runs no handler a host notified before end_host. Placed after the SVID
+# wait, so an agent that never attested leaves its row `pending`.
+- name: spire agent-only | record the deploy in the ledger, after the agent holds its SVID
+  ansible.builtin.include_role:
+    name: rollback-ledger
+    tasks_from: promote
+  vars:
+    rollback_component: spire
+    rollback_ref: "{{ spire_server_image }}"

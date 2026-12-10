@@ -1,0 +1,34 @@
+---
+# netbird-class5-check.yml: may a tool create, delete or replace NetBird state
+# at a site now? (class 5, design island-mode-multi-writer.md §3; ADR 1165).
+#
+# The decision of tasks/netbird-class5-may-create.yml, for a tool that is not a
+# play (ops/scripts/external-service-finish.py). It reads the site's Spock
+# subscriptions on its primary and writes nothing there; on this machine it
+# writes one JSON file:
+#   {"refuse": true|false, "why": "<reason, empty when allowed>", "node": "...", "hub": "..."}
+#
+#   ansible-playbook -i <inventory> netbird-class5-check.yml \
+#     -e class5_hosts_group=<site group> -e class5_out=<file>
+- name: "Class 5: may this site create, delete or replace NetBird state now"
+  hosts: localhost
+  connection: local
+  become: false
+  gather_facts: false
+  tasks:
+    - name: "Class 5: the inputs"
+      ansible.builtin.assert:
+        that:
+          - class5_hosts_group is defined and class5_hosts_group | length > 0
+          - class5_out is defined and class5_out | length > 0
+        fail_msg: "netbird-class5-check.yml needs -e class5_hosts_group=<site group> -e class5_out=<file>"
+        quiet: true
+
+    - name: "Class 5: decide"
+      ansible.builtin.include_tasks: tasks/netbird-class5-may-create.yml
+
+    - name: "Class 5: write the verdict"
+      ansible.builtin.copy:
+        dest: "{{ class5_out }}"
+        mode: "0600"
+        content: "{{ {'refuse': _c5_refuse | bool, 'why': _c5_why | default('', true), 'node': _c5_node, 'hub': _c5_hub} | to_json }}\n"

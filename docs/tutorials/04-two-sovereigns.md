@@ -89,7 +89,8 @@ ops/federation-e2e/run.sh --prepare-only --goatbuilder <path to goatbuilder>
 ```
 
 It generates both sovereigns, validates each clone's config, plans each side's
-federation, and stops before the first container.
+federation, and stops before the first container. It runs no `docker` command,
+at its exit either, so a machine without Docker runs it as written.
 
 Four privileged containers stand in for four hosts: a core and an edge per
 sovereign. The two cores cannot reach each other or the boundary; the two edges
@@ -118,8 +119,23 @@ ops/federation-e2e/live.sh --goat <linux goat> --goatbuilder <linux goatbuilder>
 Run `--dry-run` first and read what it will do on each host. It installs its
 own prerequisites, ships the commit you are on, and generates each sovereign's
 authority and keys on its own host; no private key leaves the host it was made
-on. The binaries are the `federation-live-binaries` artifact of a green
-`federation-e2e` run, so the hosts run the commit CI proved.
+on. The binaries must be built from the commit you ship: the hosts run
+`goatbuilder` and `goat` against that commit's `ops/` tree, and the federation
+phases call `goat federate`. Two sources give such a pair:
+
+- the `federation-live-binaries` artifact of a green `federation-e2e` run of
+  that commit, which also proves the pair; downloading it needs a GitHub login;
+- without a login, build both on an Ubuntu 24.04 x86_64 machine (the hosts'
+  glibc) from the checkout you will ship, with the command that job runs:
+  `cd crates && cargo build --release --locked -p goat-cli -p goatbuilder`.
+
+The published releases are not such a pair. A `goatbuilder` release matches a
+checkout of its own tag, but `goat` releases are cut from other commits, and no
+run has paired a `goat` release with a `goatbuilder` release's checkout.
+
+When you run `goatbuilder federate` yourself, on a laptop, its phase 1 runs
+there: what it runs on the laptop, and the settings that turn each part off,
+are in [tutorial 3](03-boundary-node.md#before-the-real-run), item 6.
 
 Each host carries its sovereign's core and edge together. That departs from the
 runbook, which keeps the edge off the core's machine, and it is acceptable only

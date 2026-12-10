@@ -85,7 +85,11 @@ fn stages(repo: &Path) -> Vec<String> {
     };
     v.pointer("/promotion/path")
         .and_then(|p| p.as_array())
-        .map(|path| path.iter().filter_map(|s| s.get("name")?.as_str().map(String::from)).collect())
+        .map(|path| {
+            path.iter()
+                .filter_map(|s| s.get("name")?.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -100,7 +104,11 @@ fn top_level_keys(repo: &Path, section: &str) -> Vec<String> {
     };
     doc.get(section)
         .and_then(|m| m.as_mapping())
-        .map(|m| m.keys().filter_map(|k| k.as_str().map(String::from)).collect())
+        .map(|m| {
+            m.keys()
+                .filter_map(|k| k.as_str().map(String::from))
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -129,7 +137,11 @@ mod tests {
         )
         .unwrap();
         std::fs::create_dir_all(r.join("ops/goatbuilder")).unwrap();
-        std::fs::write(r.join("ops/goatbuilder/goatbuilder.yaml"), "promotion:\n  path:\n    - {name: trial}\n    - {name: live}\n").unwrap();
+        std::fs::write(
+            r.join("ops/goatbuilder/goatbuilder.yaml"),
+            "promotion:\n  path:\n    - {name: trial}\n    - {name: live}\n",
+        )
+        .unwrap();
         t
     }
 
@@ -144,7 +156,10 @@ mod tests {
     fn components_and_envs_come_from_fleet_pins_envs_add_the_declared_stages() {
         let t = fixture();
         assert_eq!(components(t.path()), vec!["microscope", "portal"]);
-        assert_eq!(envs(t.path()), vec!["alpha-dev", "alpha-prod", "live", "trial"]);
+        assert_eq!(
+            envs(t.path()),
+            vec!["alpha-dev", "alpha-prod", "live", "trial"]
+        );
     }
 
     #[test]

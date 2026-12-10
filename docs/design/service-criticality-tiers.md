@@ -1,6 +1,6 @@
 # Service criticality tiers — what a goatnet node must run, should run, and can skip
 
-**Status:** Active (added 2026-07-15, track `lab-node-minimal-node`).
+**Status:** built in part (added 2026-07-15, track `lab-node-minimal-node`): the `service_tiers` map and the `site_deploy_tier_max` ceiling are built (`ops/ansible/group_vars/all.yml`; `ops/scripts/goatlite-render.py` sets the ceiling); no role or playbook in this repository derives a service's `*_enabled` flag from them.
 
 Every service the mgmt-host stack can run is assigned exactly one **criticality tier**. The tier answers one question: *what breaks for users of this goatnet if the service is absent?* The assignment is machine-readable (`service_tiers` map, §4) so that a resource-constrained node — the first consumer is the `hobby` ZimaBoard instance (hobby-goatnet.md) — deploys a tier-filtered subset by setting one group_var, instead of hand-curating a service list that drifts.
 

@@ -1,0 +1,41 @@
+# Every caller of the Kratos admin API's identity, credential and recovery
+# endpoints is listed with the owner check it relies on (ADR 1205 D6), so a
+# new caller cannot skip the check silently. The list is
+# ops/ci/kratos-admin-callers.yaml; the check is
+# ops/ci/check-kratos-admin-callers.py. It runs on every pull request, because
+# a new caller can appear in any file.
+#
+# Rollback: rm this file, the check, its test and the list.
+
+name: kratos-admin-callers
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  kratos-admin-callers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install --quiet pyyaml pytest jinja2
+      - name: Every Kratos admin caller is listed with its owner check
+        run: python3 ops/ci/check-kratos-admin-callers.py
+      - name: The check refuses a caller it does not list
+        run: python3 -m pytest -q ops/ci/test_check_kratos_admin_callers.py
+      - name: operator-onboard.yml mints a recovery link only at the owner
+        run: python3 tests/ansible_filter_plugins/test_kratos_owner.py

@@ -1,0 +1,207 @@
+#!/usr/bin/env python3
+# SPDX-License-Identifier: Apache-2.0
+"""Offboarding plug-in for accounts whose users are managed as code (ADR 1272
+section 3): the person is an entry of a map in an infrastructure-code file, for
+example a Terraform `locals` block with one map per access tier and a tier that
+holds no access.
+
+`check` reads the file on the base branch through the GitHub CLI and reports
+the person as held while their entry sits in one of the access maps. `remove`
+never touches the live account: it opens a pull request that moves the entry
+to the no-access map (or deletes it when none is declared) and answers
+`pending` with the pull request's address. The driver keeps a by-hand row
+"merge and apply" open until a later `check` reads the person as gone, which
+happens once the change is merged; applying it is the code's own pipeline.
+A pull request already open for the person is reused, so a second run proposes
+nothing new.
+
+Declaration (ops/offboard/accounts.yaml):
+
+    - id: cloud-users
+      type: iac-map
+      match: declared                 # the entry's key, from identity.accounts.cloud-users
+      credential_env: []              # the gh login of the person running the finish
+      options:
+        repo: example-org/infra       # owner/name
+        path: environments/cloud/users.tf
+        base: main                    # optional, default main
+        from_maps: [admin_users, developer_users, viewer_users]
+        to_map: alumni_users          # optional: without it the entry is deleted
+
+The file's maps are written `name = {` ... `}` with one `"key" = {` ... `}`
+entry per user, indented one level inside the map; an empty map may be `{}`.
+Anything else is refused rather than guessed.
+"""
+from __future__ import annotations
+
+import base64
+import json
+import re
+import subprocess
+import sys
+
+BRANCH_PREFIX = "offboard/"
+
+
+class PluginError(RuntimeError):
+    pass
+
+
+def gh(*args: str, body: dict | None = None) -> dict | list:
+    command = ["gh", "api", *args]
+    if body is not None:
+        command += ["--input", "-"]
+    proc = subprocess.run(command, input=json.dumps(body) if body is not None else None,
+                          text=True, capture_output=True, timeout=60, check=False)
+    if proc.returncode:
+        raise PluginError(f"gh api {args[0] if args else ''}: "
+                          + (proc.stderr.strip() or proc.stdout.strip() or "failed").splitlines()[-1])
+    return json.loads(proc.stdout or "null")
+
+
+def map_span(lines: list[str], name: str) -> tuple[int, int, str]:
+    """The line index of `name = {`, of its closing brace, and the map's indent.
+    An inline empty map `name = {}` answers the same line twice."""
+    opener = re.compile(r"^(\s*)" + re.escape(name) + r"\s*=\s*\{\s*(\})?\s*(#.*)?$")
+    for index, line in enumerate(lines):
+        match = opener.match(line)
+        if not match:
+            continue
+        indent = match.group(1)
+        if match.group(2):
+            return index, index, indent
+        for end in range(index + 1, len(lines)):
+            if re.match("^" + re.escape(indent) + r"\}\s*(#.*)?$", lines[end]):
+                return index, end, indent
+        raise PluginError(f"map {name} has no closing brace at its own indent")
+    raise PluginError(f"map {name} is not in the file")
+
+
+def entry_span(lines: list[str], start: int, end: int, key: str) -> tuple[int, int] | None:
+    opener = re.compile(r'^(\s*)"?' + re.escape(key) + r'"?\s*=\s*\{\s*(\})?\s*(#.*)?$')
+    for index in range(start + 1, end):
+        match = opener.match(lines[index])
+        if not match:
+            continue
+        if match.group(2):
+            return index, index
+        indent = match.group(1)
+        for close in range(index + 1, end):
+            if re.match("^" + re.escape(indent) + r"\}\s*,?\s*(#.*)?$", lines[close]):
+                return index, close
+        raise PluginError(f"entry {key} has no closing brace at its own indent")
+    return None
+
+
+def held_in(lines: list[str], maps: list[str], key: str) -> list[str]:
+    found = []
+    for name in maps:
+        start, end, _ = map_span(lines, name)
+        if start != end and entry_span(lines, start, end, key):
+            found.append(f"{name}.{key}")
+    return found
+
+
+def moved(text: str, maps: list[str], to_map: str | None, key: str) -> str:
+    lines = text.split("\n")
+    for name in maps:
+        start, end, _ = map_span(lines, name)
+        span = start != end and entry_span(lines, start, end, key)
+        if not span:
+            continue
+        block = lines[span[0]:span[1] + 1]
+        del lines[span[0]:span[1] + 1]
+        if to_map:
+            t_start, t_end, t_indent = map_span(lines, to_map)
+            if t_start == t_end:  # `name = {}` becomes a block holding the entry
+                head = re.sub(r"\{\s*\}", "{", lines[t_start], count=1)
+                lines[t_start:t_start + 1] = [head, *block, t_indent + "}"]
+            else:
+                lines[t_end:t_end] = block
+        return "\n".join(lines)
+    raise PluginError(f"{key} is in none of {', '.join(maps)}")
+
+
+def options(account: dict) -> tuple[str, str, str, list[str], str | None]:
+    o = account.get("options") or {}
+    repo, path = o.get("repo"), o.get("path")
+    from_maps, to_map = o.get("from_maps"), o.get("to_map")
+    if not (isinstance(repo, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", repo)):
+        raise PluginError("options.repo must be owner/name")
+    if not (isinstance(path, str) and path and not path.startswith("/")):
+        raise PluginError("options.path must be a path inside the repository")
+    if not (isinstance(from_maps, list) and from_maps and all(isinstance(m, str) for m in from_maps)):
+        raise PluginError("options.from_maps must list the maps that grant access")
+    if to_map is not None and (not isinstance(to_map, str) or to_map in from_maps):
+        raise PluginError("options.to_map must be one map name that grants no access")
+    return repo, path, str(o.get("base") or "main"), from_maps, to_map
+
+
+def read_file(repo: str, path: str, ref: str) -> tuple[str, str]:
+    value = gh(f"repos/{repo}/contents/{path}?ref={ref}")
+    if not isinstance(value, dict) or value.get("encoding") != "base64":
+        raise PluginError(f"{repo}/{path} could not be read")
+    return base64.b64decode(value["content"]).decode("utf-8"), value["sha"]
+
+
+def open_pull(repo: str, key: str) -> str | None:
+    owner = repo.split("/")[0]
+    pulls = gh(f"repos/{repo}/pulls?state=open&head={owner}:{BRANCH_PREFIX}{key}")
+    return pulls[0]["html_url"] if isinstance(pulls, list) and pulls else None
+
+
+def main() -> int:
+    verb = sys.argv[1] if len(sys.argv) > 1 else ""
+    payload = json.loads(sys.stdin.read() or "{}")
+    account, who = payload.get("account") or {}, payload.get("identities") or []
+    repo, path, base, from_maps, to_map = options(account)
+    text, _ = read_file(repo, path, base)
+    lines = text.split("\n")
+    items = [item for key in who for item in held_in(lines, from_maps, key)]
+    if verb == "check":
+        pending = [url for key in who if (url := open_pull(repo, key))]
+        answer = {"held": bool(items), "items": items,
+                  "detail": (f"pull request open: {', '.join(pending)}" if pending and items else
+                             f"{len(items)} entries in {path}" if items else f"in no access map of {path}")}
+        print(json.dumps(answer))
+        return 0
+    if verb != "remove":
+        raise PluginError("verb must be check or remove")
+    if not items:
+        print(json.dumps({"held": False, "items": [], "detail": f"in no access map of {path}"}))
+        return 0
+    urls = []
+    for key in who:
+        if not held_in(lines, from_maps, key):
+            continue
+        url = open_pull(repo, key)
+        if not url:
+            fresh, sha = read_file(repo, path, base)
+            changed = moved(fresh, from_maps, to_map, key)
+            head = gh(f"repos/{repo}/git/ref/heads/{base}")["object"]["sha"]
+            branch = BRANCH_PREFIX + key
+            gh(f"repos/{repo}/git/refs", "--method", "POST",
+               body={"ref": f"refs/heads/{branch}", "sha": head})
+            where = f"to {to_map}" if to_map else "out"
+            gh(f"repos/{repo}/contents/{path}", "--method", "PUT", body={
+                "message": f"offboard: move {key} {where} (ADR 1272 departure)",
+                "content": base64.b64encode(changed.encode()).decode(),
+                "sha": sha, "branch": branch})
+            url = gh(f"repos/{repo}/pulls", "--method", "POST", body={
+                "title": f"Offboard {key}: move {where} of the access maps",
+                "head": branch, "base": base,
+                "body": (f"Offboarding (ADR 1272): moves `{key}` {where} of "
+                         f"{', '.join(from_maps)} in `{path}`. Merge, then apply; the "
+                         "departure record stays open until the person reads as gone.")})["html_url"]
+        urls.append(url)
+    print(json.dumps({"held": True, "items": items, "pending": "merge and apply " + ", ".join(urls),
+                      "detail": "change proposed as a pull request; the live account is untouched"}))
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        raise SystemExit(main())
+    except (PluginError, ValueError, KeyError) as exc:
+        print(f"iac-map: {exc}", file=sys.stderr)
+        raise SystemExit(1)

@@ -115,3 +115,55 @@ machine_provenance_guard_run_now: true
 # Where warrant-membership installs this scope's declarations. The guard reads them
 # to accept declared external-service hosts (ADR 1178, F-531).
 machine_provenance_guard_warrant_dir: "/etc/goat/warrant/membership/{{ site_id }}"
+
+# --- census: is every live machine declared in the inventory on main? --------
+# Two more legs of the same hourly run, on the same NetBird token
+# (ops/scripts/host-census-reconcile.py): every peer in the goatnet's infra
+# group, and every node in spock.node, against the inventory on main. A live
+# machine with no inventory record is the finding (MachineUndeclared, and the
+# band on the console's /holds page). Design:
+# docs/design/live-state-guard-scheduling.md §6. false = the legs are not run,
+# and the declared set, the census report and their series are removed.
+machine_provenance_guard_census_enabled: true
+
+# The goatnet's name, from group_vars (goatnet_name); the infra group is
+# <GOATNET>-INFRA (ADR 1158). The role refuses to install the census without it.
+machine_provenance_guard_census_goatnet: "{{ goatnet_name | default('') }}"
+machine_provenance_guard_census_infra_group: "{{ (machine_provenance_guard_census_goatnet | upper) ~ '-INFRA' }}"
+
+# The declared set is read where the play runs, and written to the host only
+# when the checkout's HEAD is on this ref after a fetch and the inventory,
+# group_vars and host_vars are unmodified. Otherwise the host keeps the set it
+# has and the play says why: an older set can only add findings, never hide one.
+machine_provenance_guard_census_main_ref: origin/main
+machine_provenance_guard_census_declared_dir: /etc/goat/machine-provenance-guard
+
+# The Spock leg, where this host's site has a Spock node: spock.node in each
+# database, read over the network as the replicator login, which
+# spock-mesh-peering grants USAGE on schema spock and SELECT on its tables in
+# every Spock database (tasks/per-database.yml). Host and login are derived as
+# spock-mesh-peering and spock-drift-watch derive them.
+machine_provenance_guard_census_spock_enabled: "{{ participates_in_spock | default(false) | bool }}"
+machine_provenance_guard_census_spock_host: >-
+  {{ spock_mesh_publisher_host | default((signal_uri | default((ansible_host | default(inventory_hostname)) ~ ':10000')).split(':')[0], true) }}
+machine_provenance_guard_census_spock_port: 5432
+machine_provenance_guard_census_spock_user: "{{ spock_mesh_replicator_user | default('replicator') }}"
+machine_provenance_guard_census_spock_databases: >-
+  {{ (spock_mesh_databases | default([{'name': spock_mesh_database | default('netbird')}]))
+     | map(attribute='name') | reject('in', spock_mesh_skip_databases | default([])) | list }}
+# The variable holding the replicator's password where the play runs, named as
+# spock-mesh-peering reads it: <FOUNDER>_REPLICATOR_PASS first, this site's own
+# <SITE>_REPLICATOR_PASS when that is empty.
+machine_provenance_guard_census_spock_password_env: >-
+  {{ ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_REPLICATOR_PASS'
+     if lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_REPLICATOR_PASS')
+     else (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS' }}
+machine_provenance_guard_census_spock_password: "{{ lookup('env', machine_provenance_guard_census_spock_password_env | trim) }}"
+# psql, for the Spock leg; installed only when the leg runs.
+machine_provenance_guard_census_packages:
+  - postgresql-client
+
+# The owner of the census report (census.json, mode 0600): the admin console's
+# container user, the one reader besides root, for the band on /holds. Must equal
+# id-admin-console's id_admin_console_spire_uid.
+machine_provenance_guard_census_report_uid: 65532

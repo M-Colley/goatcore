@@ -169,7 +169,8 @@ async fn real_hello(who: &str, profile: &crate::profile::Profile) -> anyhow::Res
         elapsed_ms: start.elapsed().as_millis(),
     });
 
-    let round_trip = match tokio::time::timeout(Duration::from_secs(3), subscriber.recv_async()).await
+    let round_trip = match tokio::time::timeout(Duration::from_secs(3), subscriber.recv_async())
+        .await
     {
         Ok(Ok(sample)) => {
             let n = sample.payload().to_bytes().len();

@@ -19,7 +19,9 @@ Complements:
 - [`bootstrap-bundle.md`](bootstrap-bundle.md) — stateless architecture
   bundle used to stand up a fresh site or re-bootstrap after total loss.
 
-**Status (2026-04-22):** final design after cloud → sovereign migration.
+**Status:** built: `ops/ansible/roles/pgbackrest` (per-host stanza, host cron backups),
+pgBackRest 2.60.1 in `ops/postgres/spock/Dockerfile` (#1046), runner sidecar removed (#1103).
+Design settled 2026-04-22 after the cloud → sovereign migration.
 Implementation tracked in `../project/phase3-logistics.md`
 and `../project/roadmap.md` Phase 2 row.
 
@@ -55,7 +57,7 @@ loses its PITR capability.
 | **Spock logical replication** (cross-site) | Near-real-time cross-site copy for site-loss durability | Replicates DML corruption, accidental DELETEs, and app-level data bugs eagerly. No PITR. No recovery from WAL slot invalidation. Fine for site-loss, useless for corruption. |
 | **Postgres streaming replication** (intra-site, Router-A ↔ Router-B) | Byte-for-byte replica on Router-B; supports sub-2-minute VRRP failover | Same corruption-replication flaw as Spock. Availability tool, not a backup. |
 | **`pg_dump`** | Logical SQL dump | No WAL; RPO = last dump. Restoring large tables is slow. Doesn't catch on-disk corruption. |
-| **`pg_basebackup`** | Physical full backup | No incremental / differential; every backup is a full copy. No built-in retention. Used here only for the Spock slot-rebuild runbook (§7.2), not for scheduled backups. |
+| **`pg_basebackup`** | Physical full backup | No incremental / differential; every backup is a full copy. No built-in retention. Used here only to rebuild a streaming standby (§7.2), not for scheduled backups. |
 | **pgBackRest** | Physical backups + continuous WAL archive + PITR + incr/diff + encryption + retention + restore helpers | Industry-standard; OSS; widely deployed; covers corruption + PITR that replication cannot. |
 
 **Site-destruction scenario (accepted trade-off).** When both Router-A
@@ -70,7 +72,7 @@ violates island mode by making backup ops dependent on WAN availability.
 
 We keep `pg_basebackup` and `pg_dump` as secondary tools:
 
-- `pg_basebackup` — Spock slot-rebuild runbook (§7.2).
+- `pg_basebackup` — rebuilding a streaming standby (§7.2).
 - `pg_dump` — pre-upgrade schema snapshot (human-readable, small, cheap
   insurance against a bad AutoMigrate).
 
@@ -125,6 +127,21 @@ SSH:**
    the scheduler, retention, and archive live entirely on one machine.
 3. **No cross-host trust edge.** No SSH keys to manage between Router-A
    and Router-B just for backup transport.
+
+**Where pgBackRest runs (built).** The binary ships in the postgres-spock image,
+and every command runs in the database container as its postgres user:
+`archive_command`, the role's tasks, and the cron backups
+(`docker exec postgres-a pgbackrest ...`). There is no pgBackRest sidecar. An
+earlier `pgbackrest-runner` container, from `docker-compose.pgbackrest.yml`, ran
+nothing. It was a hazard: run as root, which is what `docker exec` into it did, it
+left root-owned files in the repository that postgres cannot read, and then backups
+and restore fail. The pgbackrest role now removes that container and its overlay
+from a host that still has them; the bind-mounted repository is not touched. Before
+it does so, it refuses a repository, log or spool directory holding files not owned
+by the database user, and names them (`tasks/repo-ownership.yml`, read-only).
+`goatbuilder endstate` grades the service active from its acceptance rows (stanza
+`info`), not from a container. The role's rollback-ledger row is config, not an
+image.
 
 ### 2.1 Backup stream scope
 
@@ -455,10 +472,12 @@ pick up WAL. `sub_wait_for_sync` hangs > 10 min → check
 
 ### 7.2 Slot-rebuild via pg_basebackup
 
-Unchanged from `ha-multi-site.md` §7.2 — faster than
-full pgBackRest restore for the common "slot went invalid during a long
-partition" case. pgBackRest is for actual data loss; `pg_basebackup` is
-for rejoining Spock after WAL retention broke.
+For a streaming standby only. A Spock member (each site's `postgres-a`, a
+phone node) whose slot went invalid during a long partition is rebuilt
+through Spock instead, table by table from its founder, keeping the rows only
+it holds: [`../operations/spock-site-rebuild.md`](../operations/spock-site-rebuild.md).
+A `pg_basebackup` copy of a provider would carry the provider's Spock node
+identity. pgBackRest is for actual data loss; neither rebuild replaces it.
 
 ### 7.3 Site-loss recovery paths
 
@@ -639,7 +658,6 @@ in `../project/roadmap.md` Phase 3.
   (defaults, tasks, template, README).
 - Config template: [`../../ops/ansible/roles/pgbackrest/templates/pgbackrest.conf.j2`](../../ops/ansible/roles/pgbackrest/templates/pgbackrest.conf.j2).
 - Reference config (kept in sync manually): `../../ops/pgbackrest/pgbackrest.conf`.
-- Compose overlay: [`../../ops/compose/mgmt-host/docker-compose.pgbackrest.yml`](../../ops/compose/mgmt-host/docker-compose.pgbackrest.yml).
 - Spock-enabled Postgres image (includes pgBackRest binary baked in): [`../../ops/postgres/spock/Dockerfile`](../../ops/postgres/spock/Dockerfile).
 - Monitoring rules (skeleton source of truth): [`../../ops/monitoring/prometheus/rules/pgbackrest.yml`](../../ops/monitoring/prometheus/rules/pgbackrest.yml). Per-site copy lands at `../../ops/compose/mgmt-host/monitoring/rules/pgbackrest.yml` when the `pgbackrest-exporter` sidecar is wired into mgmt-host compose (mirrors the spock.yml / ntp.yml / signal-server.yml pattern).
 - Wave 1.8 smoke-test checklist: [`../operations/goat-ha-dev-validation.md`](../operations/goat-ha-dev-validation.md).

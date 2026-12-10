@@ -23,6 +23,7 @@
   become: true
 
 - name: e2e-canary-secret | write the token's sha256 (never the token) beside the pin
+  diff: false
   ansible.builtin.copy:
     dest: "{{ e2e_canary_secret_dir }}/deployed.json"
     mode: "0644"

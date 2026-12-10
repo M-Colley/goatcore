@@ -1,0 +1,16 @@
+code: GB-638
+tool: goatbuilder
+title: our SPIRE server publishes no bundle endpoint where phase 13 forwards to it
+what: "Phase 13 of a peering forwards the partner's SPIRE bundle refreshes, arriving on our link address, to our SPIRE server's host at peering_spire_server_addr and peering_spire_server_bundle_port (8444 by default). roles/spire publishes the server's bundle endpoint there only when the site that runs the server sets spire_federation_enabled and spire_federation_publish_bundle_endpoint, on the host's own mesh address (spire_federation_bundle_host_bind). Without them nothing answers, phase 13 still completes, and phase 14's spire/refresh fails on both sides. Federation phase 1 reads the server host's published ports before any phase changes a machine; phase 13 reads them again before it declares the relationship. Recognition is not authorization: the endpoint serves our public bundle on the mesh address, and what the partner may do stays the edge's access control."
+causes:
+  - "the site was stood up as a goatlite, whose group_vars/<site>_hosts/spire.yml sets spire_federation_enabled: false until the goatnet federates"
+  - "the four lines are set in group_vars but SPIRE was not deployed again since (standup phase 9)"
+  - "spire_federation_bundle_host_bind or spire_federation_bundle_host_port names another address or port than the one phase 13 forwards to"
+fixes:
+  - "in group_vars/<site>_hosts/spire.yml set spire_federation_enabled: true, spire_federation_publish_bundle_endpoint: true, spire_federation_bundle_host_bind: \"{{ mesh_ip_a }}\" and spire_federation_bundle_host_port: \"8444\"; commit"
+  - "deploy SPIRE: goatbuilder standup <env> --site <env> --from 9 --to 9, before phase 10 of the peering; then run federation phase 1 again"
+read: docs/operations/federation-between-two-standing-goatnets.md
+exit: 1
+matches:
+  - "SPIRE bundle endpoint published .*\\(GB-638\\)"
+  - "GB-638: "

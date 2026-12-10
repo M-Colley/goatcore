@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (2026-12-10). Built: the revocation guard is on by default (`spock_mesh_revocation_guard` in `roles/spock-mesh-peering/defaults/main.yml`, the `ory-narrow-repset` defaults, and `site-seed-from-peer.yml`) |
 | Date | 2026-09-28 |
 | Repo scope | goat core (`ops/postgres/spock/`, roles `spock-mesh-peering` + `ory-narrow-repset`, the `*-seed-from-peer.yml` playbooks, `crates/goat-cli` native revoke, `ops/compose/mgmt-host/monitoring/`) |
 | Supersedes | — |

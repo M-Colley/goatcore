@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -37,6 +38,14 @@ type Probation struct {
 	DecidedAt   *int64 `db:"decided_at"   json:"decided_at,omitempty"`
 	DecidedBy   string `db:"decided_by"   json:"decided_by"`
 	Note        string `db:"note"         json:"note"`
+	// HeldSite is the site that made the hold (schema version 9; "" before it,
+	// or at a portal with no site). Two sites may each hold one entity: it is on
+	// probation while any of its holds is open.
+	HeldSite string `db:"held_site" json:"held_site"`
+	// OwnerSite is the site that decides the hold (schema version 17): the site
+	// that made it; "" before version 17, when the hold is held_site's, or the
+	// hub's where that is "" too.
+	OwnerSite string `db:"owner_site" json:"owner_site"`
 	// Expired is computed (not stored): the cure_by deadline has passed while
 	// the entry is still open. Surfaced so the COP can flag it — the deadline
 	// never triggers an action on its own (ADR 1068: flags, never auto-deletes).
@@ -64,8 +73,10 @@ const (
 // lingers unbounded. 14 days matches the ADR 1068 open-question lean.
 const DefaultCureWindow = 14 * 24 * time.Hour
 
-// ErrProbationOpen means the ref already has an OPEN probation entry — a ref
-// can't be double-held (the partial unique index enforces it).
+// ErrProbationOpen means the ref already has an OPEN probation entry made at
+// this site: one open hold per ref per site (the partial unique index
+// probation_ref_site_open_idx enforces it). A hold made at another site is a
+// second hold, kept beside it (design island-mode-multi-writer.md §5.2).
 var ErrProbationOpen = errors.New("entity is already on probation")
 
 func newProbationID() (string, error) {
@@ -88,9 +99,15 @@ func validProbationKind(k string) bool {
 
 // HoldProbation enters an entity into probation. Assigns id / held_at /
 // disposition / a default cure_by when unset. Returns ErrProbationOpen when the
-// ref already has an open entry (no double-hold). held_by is the operator
-// and must be set by the caller.
+// ref already has an open entry made at this site (one open hold per ref per
+// site, schema version 9; another site's hold is kept beside it). held_by is
+// the operator and must be set by the caller.
 func (r *Registry) HoldProbation(ctx context.Context, p *Probation) error {
+	// A peer entry is site-local, in probation_peer (schema version 29): the
+	// replicated probation table never holds one (peer-fault-handling.md).
+	if p.Kind == ProbationKindPeer {
+		return ErrProbationPeerManual
+	}
 	if strings.TrimSpace(p.Ref) == "" {
 		return fmt.Errorf("probation ref is required")
 	}
@@ -153,6 +170,16 @@ func (r *Registry) ListProbation(ctx context.Context, openOnly bool) ([]Probatio
 	for i := range ps {
 		ps[i].Expired = ps[i].Disposition == ProbationOpen && ps[i].CureBy > 0 && ps[i].CureBy < now
 	}
+	// One probation list holds every kind (ADR 1232 D8). Peer entries are this
+	// site's own, in probation_peer (schema version 29), and join the list here.
+	peers, err := r.ListPeerProbation(ctx, openOnly)
+	if err != nil {
+		return nil, err
+	}
+	for _, e := range peers {
+		ps = append(ps, e.Probation)
+	}
+	sort.SliceStable(ps, func(i, j int) bool { return ps[i].HeldAt > ps[j].HeldAt })
 	return ps, nil
 }
 
@@ -161,7 +188,12 @@ func (r *Registry) GetProbation(ctx context.Context, id string) (*Probation, err
 	var p Probation
 	err := r.reader().GetContext(ctx, &p, `SELECT * FROM probation WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
-		return nil, ErrNotFound
+		// A peer entry is this site's own, in probation_peer (schema version 29).
+		e, perr := r.GetPeerProbation(ctx, id)
+		if perr != nil {
+			return nil, perr
+		}
+		return &e.Probation, nil
 	}
 	if err != nil {
 		return nil, err
@@ -176,7 +208,8 @@ func (r *Registry) GetProbation(ctx context.Context, id string) (*Probation, err
 // disposition so a decided entry can't be re-decided. The actual repair/purge
 // happens through the existing onboard / revoke paths — this only records the
 // outcome (ADR 1068: probation adds hold+verify+deadline, no enforcement).
-// Returns ErrNotFound when id is unknown or already decided.
+// Returns ErrNotFound when id is unknown or already decided, and
+// ErrNotOwnerSite at a site that does not own the hold (schema version 17).
 func (r *Registry) DecideProbation(ctx context.Context, id, disposition, decidedBy, note string) error {
 	if disposition != ProbationRepaired && disposition != ProbationPurged {
 		return fmt.Errorf("invalid probation disposition %q (want repaired|purged)", disposition)
@@ -184,13 +217,21 @@ func (r *Registry) DecideProbation(ctx context.Context, id, disposition, decided
 	if strings.TrimSpace(decidedBy) == "" {
 		return fmt.Errorf("probation decided_by (operator) is required")
 	}
+	// A peer entry is never repaired or purged: purge dispatches to the revoke
+	// path, and a peer is never disconnected for a fault (ADR 1232 D5). It
+	// closes on a clean reading or by hand (ClosePeerByHand).
+	if _, err := r.GetPeerProbation(ctx, id); err == nil {
+		return ErrProbationPeerManual
+	} else if !errors.Is(err, ErrNotFound) {
+		return err
+	}
 	now := time.Now().Unix()
 	res, err := r.db.ExecContext(ctx,
 		`UPDATE probation SET disposition = $1, decided_at = $2, decided_by = $3, note = $4
 		 WHERE id = $5 AND disposition = $6`,
 		disposition, now, decidedBy, note, id, ProbationOpen)
 	if err != nil {
-		return fmt.Errorf("decide probation: %w", err)
+		return fmt.Errorf("decide probation: %w", mapSiteError(err))
 	}
 	n, _ := res.RowsAffected()
 	if n == 0 {

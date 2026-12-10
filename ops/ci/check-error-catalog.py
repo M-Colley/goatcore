@@ -1,27 +1,34 @@
 #!/usr/bin/env python3
 """The error catalog is complete, cited codes exist, and the generated reference is current.
 
-ops/errors/catalog.yaml is the one home for every error goat and goatbuilder print and every
-tool error they carry (ADR 1199, docs/design/error-interpretation.md). This gate holds it to its
-contract:
+ops/errors/catalog.yaml, with one file per code under ops/errors/catalog.d/, is the one home for
+every error goat and goatbuilder print and every tool error they carry (ADR 1199 as amended by
+ADR 1281, docs/design/error-interpretation.md). This gate holds it to its contract:
+
+  * every file under ops/errors/catalog.d/ holds one entry and is named for its code
 
   * every entry has code, tool, title, what, at least one cause and one fix, and a read pointer
     that exists in the tree; codes are unique and shaped E_*, GB-NNN or X-<TOOL>-NNN
   * every `matches:` pattern compiles (Python `re`; the crate's own test compiles them with the
     Rust regex engine, which is the authoritative one)
-  * every code a binary cites in Rust (`"GB-007"`, `"X-SSH-001"`) and every `E_*` code in
+  * every code a binary or the federation library cites in Rust (`"GB-007"`, `"X-SSH-001"`) and every `E_*` code in
     crates/goat-cli/src/errors.rs exists in the catalog
   * every `E_*` row of docs/design/goat-cli-error-codes.md is in the catalog and vice versa,
     with the same exit code
-  * docs/reference/errors.md equals what --write generates from the catalog
+  * docs/reference/errors.md is hand-written and never generated: a table of every code there
+    would gain a row from every pull request that adds a code, at the same place, so any two
+    such pull requests would conflict. `--table` prints that table instead
   * docs/reference/errors/<CODE>.md, one page per code, each equal what --write generates, and
     the directory holds no page for a code the catalog does not have
 
 Exit 0 ok; 1 with every defect printed; 2 when an input cannot be read.
 
-usage: check-error-catalog.py [--repo DIR] [--write] [--self-test]
+usage: check-error-catalog.py [--repo DIR] [--write] [--table] [--self-test]
 """
 import argparse, os, re, sys, tempfile
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "errors"))
+import catalog_files  # noqa: E402  (ops/errors/catalog_files.py: the catalog's files read as one)
 
 try:
     import yaml
@@ -30,18 +37,23 @@ except ImportError:
     sys.exit(2)
 
 CATALOG = "ops/errors/catalog.yaml"
+# The hand-written index of the reference; --table prints the full table.
 REFERENCE = "docs/reference/errors.md"
 # One page per code, named by the code, so a search for a code finds a page whose
 # title is that code. Generated from CATALOG, never edited by hand.
 PAGES = "docs/reference/errors"
 # The English Fluent catalog of the entries' prose — the arbiter the other
 # locales are translated from (docs/design/goat-cli-i18n.md §"CLI catalog
-# currency"). Generated from CATALOG, never edited by hand; the translations
-# beside it are filled by ops/scripts/translate-ftl.py --catalog goat-errors.
+# currency"). Never kept in the tree: ops/scripts/translate-ftl.py --catalog
+# goat-errors renders it with render_ftl below when it fills the translations,
+# and the binaries render English from the catalog itself. A committed copy in
+# catalog order took a block from every pull request that added a code, at the
+# same place, so any two such pull requests conflicted there. The gate fails
+# if the file comes back.
 FTL = "crates/goat-errors/i18n/en/errors.ftl"
 CODES_DOC = "docs/design/goat-cli-error-codes.md"
 GOAT_ERRORS_RS = "crates/goat-cli/src/errors.rs"
-RUST_DIRS = ("crates/goatbuilder/src", "crates/goat-cli/src", "crates/goat-errors/src")
+RUST_DIRS = ("crates/goatbuilder/src", "crates/goat-cli/src", "crates/goat-errors/src", "crates/goat-federation/src")
 # A retired mark: the release tag that stopped raising the code (ADR 1228's form), then why.
 RETIRED = re.compile(r"^(goatbuilder/v|goat-cli-v)\d+\.\d+\.\d+: .+")
 CODE_SHAPE = re.compile(r"^(E_[A-Z][A-Z_]+|GB-\d{3}|X-[A-Z]+-\d{3})$")
@@ -51,10 +63,8 @@ DOC_ROW = re.compile(r"^\|\s*`(E_[A-Z_]+)`\s*\|[^|]*\|\s*(\d+)\s*\|")
 PREFIX_TITLE = {"E_": "goat", "GB-": "goatbuilder", "X-": "tools goat and goatbuilder call"}
 
 
-def load(repo):
-    with open(os.path.join(repo, CATALOG)) as f:
-        data = yaml.safe_load(f)
-    return data
+def load(repo, problems=None):
+    return catalog_files.load(repo, problems)
 
 
 def check_entries(repo, data, problems):
@@ -75,6 +85,10 @@ def check_entries(repo, data, problems):
         for k in ("causes", "fixes"):
             if not isinstance(e.get(k), list) or not e[k]:
                 problems.append(f"{where}: {k} must list at least one")
+        if "fixes_before_goatnet" in e and not (
+                isinstance(e["fixes_before_goatnet"], list) and e["fixes_before_goatnet"]
+                and all(isinstance(x, str) and x.strip() for x in e["fixes_before_goatnet"])):
+            problems.append(f"{where}: fixes_before_goatnet, when present, must list at least one fix")
         if e.get("read") and not os.path.exists(os.path.join(repo, str(e["read"]))):
             problems.append(f"{where}: read points at {e['read']}, which is not in the tree")
         if code.startswith(("E_", "GB-")) and not isinstance(e.get("exit"), int):
@@ -138,7 +152,7 @@ def check_codes_doc(repo, data, codes, problems):
 def render(data):
     out = []
     out.append("# Error reference — goat and goatbuilder\n")
-    out.append("Generated from `ops/errors/catalog.yaml` by `ops/ci/check-error-catalog.py --write`; do not edit here. "
+    out.append("Printed from `ops/errors/catalog.yaml` by `ops/ci/check-error-catalog.py --table`. "
                "Look a code up with `goat explain <code>` or `goatbuilder explain <code>`; paste any error text to "
                "`goat explain -` / `goatbuilder explain -` to have it interpreted (ADR 1199, "
                "[error-interpretation.md](../design/error-interpretation.md)).\n")
@@ -192,7 +206,13 @@ def render_page(e):
     out += [f"- {md_prose(c)}" for c in e.get("causes") or []]
     out += ["", "## What to do", "", "One line per step or alternative:", "", "```text"]
     out += [" ".join(str(x).split()) for x in e.get("fixes") or []]
-    out += ["```", "", "## Read more", "", f"- [`{e.get('read', '')}`](../../../{e.get('read', '')})",
+    out += ["```"]
+    if e.get("fixes_before_goatnet"):
+        out += ["", "### Before the goatnet exists", "",
+                "A standup step before the goatnet is made (phases 1 to 12) is told these instead:", "", "```text"]
+        out += [" ".join(str(x).split()) for x in e["fixes_before_goatnet"]]
+        out += ["```"]
+    out += ["", "## Read more", "", f"- [`{e.get('read', '')}`](../../../{e.get('read', '')})",
             "- [Every error code](../errors.md)",
             "- [How errors are interpreted](../../design/error-interpretation.md)"]
     if "exit" in e:
@@ -248,7 +268,7 @@ def self_test():
         with open(os.path.join(t, CATALOG), "w") as f:
             yaml.safe_dump(good, f)
         write(os.path.join(t, "crates/goatbuilder/src/a.rs"), 'coded("GB-001", x)\n')
-        write(os.path.join(t, REFERENCE), render(good))
+        write(os.path.join(t, REFERENCE), "hand-written\n")
         os.makedirs(os.path.join(t, PAGES))
         for e in good["entries"]:
             write(os.path.join(t, page_path(e["code"])), render_page(e))
@@ -257,9 +277,10 @@ def self_test():
         assert "goatbuilder explain GB-001" in page and "exits with 2" in page
         assert md_prose("no <site> in `a <b> *`, 2 * 3") == "no &lt;site> in `a <b> *`, 2 \\* 3"
         assert "**Retired.**" in render_page({**good["entries"][0], "retired": "goatbuilder/v0.6.0: gone"})
-        os.makedirs(os.path.dirname(os.path.join(t, FTL)))
-        write(os.path.join(t, FTL), render_ftl(good))
         assert run(t, write=False) == 0, "a complete catalog must pass"
+        assert run(t, write=True) == 0
+        with open(os.path.join(t, REFERENCE)) as f:
+            assert f.read() == "hand-written\n", "--write must leave the hand-written reference index alone"
         for mark, ok in (("goatbuilder/v0.6.0: standup reads the site from the plan", True),
                          ("goat-cli-v0.6.1: goat no longer reads profiles", True),
                          ("0.6.0: no tag", False), ("goatbuilder/v0.6: not a version", False),
@@ -267,6 +288,13 @@ def self_test():
             problems = []
             check_entries(t, {"schema": "goat-errors/v1", "entries": [{**good["entries"][0], "retired": mark}]}, problems)
             assert (not problems) == ok, f"retired {mark!r}: {problems}"
+        for before, ok in ((["f0"], True), ([], False), ("f0", False), ([""], False)):
+            problems = []
+            check_entries(t, {"schema": "goat-errors/v1", "entries": [{**good["entries"][1], "fixes_before_goatnet": before}]}, problems)
+            assert (not problems) == ok, f"fixes_before_goatnet {before!r}: {problems}"
+        before_page = render_page({**good["entries"][1], "fixes_before_goatnet": ["ssh-add <key>"]})
+        assert "### Before the goatnet exists" in before_page and "ssh-add <key>" in before_page, before_page
+        assert "Before the goatnet" not in render_page(good["entries"][1]), "no section for an entry without them"
         write(os.path.join(t, page_path("GB-001")), "stale\n")
         assert run(t, write=False) == 1, "a stale code page must fail"
         write(os.path.join(t, page_path("GB-001")), page)
@@ -276,9 +304,12 @@ def self_test():
         assert run(t, write=False) == 0
         assert ftl_text("run `x { $y }`") == 'run `x {"{"} $y {"}"}`', "braces are escaped as Fluent literals"
         assert "gb-001-cause-1 = c" in render_ftl(good), "causes are numbered from 1"
-        write(os.path.join(t, FTL), "stale\n")
-        assert run(t, write=False) == 1, "a stale English errors.ftl must fail"
+        assert run(t, write=True) == 0 and not os.path.exists(os.path.join(t, FTL)), \
+            "--write must not create the English errors.ftl"
+        os.makedirs(os.path.dirname(os.path.join(t, FTL)))
         write(os.path.join(t, FTL), render_ftl(good))
+        assert run(t, write=False) == 1, "a committed English errors.ftl must fail"
+        os.remove(os.path.join(t, FTL))
         write(os.path.join(t, "crates/goatbuilder/src/a.rs"), 'coded("GB-009", x)\n')
         assert run(t, write=False) == 1, "a cited code missing from the catalog must fail"
         write(os.path.join(t, "crates/goatbuilder/src/a.rs"), 'coded("GB-001", x)\n')
@@ -287,6 +318,24 @@ def self_test():
         with open(os.path.join(t, CATALOG), "w") as f:
             yaml.safe_dump(bad, f)
         assert run(t, write=False) == 1, "an entry with no cause and a bad pattern must fail"
+        # One file per code under catalog.d joins the catalog.
+        with open(os.path.join(t, CATALOG), "w") as f:
+            yaml.safe_dump(good, f)
+        os.makedirs(os.path.join(t, catalog_files.CATALOG_D))
+        one = {"code": "GB-003", "tool": "goatbuilder", "title": "t3", "what": "w", "causes": ["c"], "fixes": ["f"], "read": "docs/design/x.md", "exit": 2}
+        with open(os.path.join(t, catalog_files.CATALOG_D, "GB-003.yaml"), "w") as f:
+            yaml.safe_dump(one, f)
+        write(os.path.join(t, "crates/goatbuilder/src/a.rs"), 'coded("GB-001", x)\ncoded("GB-003", y)\n')
+        assert run(t, write=True) == 0, "a code in its own file is in the catalog"
+        assert os.path.exists(os.path.join(t, page_path("GB-003"))), "a per-code file gets its page"
+        assert run(t, write=False) == 0
+        with open(os.path.join(t, catalog_files.CATALOG_D, "GB-004.yaml"), "w") as f:
+            yaml.safe_dump(one, f)
+        assert run(t, write=False) == 1, "a file named for another code must fail"
+        os.remove(os.path.join(t, catalog_files.CATALOG_D, "GB-004.yaml"))
+        with open(os.path.join(t, catalog_files.CATALOG_D, "GB-001.yaml"), "w") as f:
+            yaml.safe_dump({**one, "code": "GB-001"}, f)
+        assert run(t, write=False) == 1, "a code in catalog.yaml and in its own file must fail"
     print("check-error-catalog: self-test ok")
     return 0
 
@@ -294,27 +343,13 @@ def self_test():
 def run(repo, write):
     problems = []
     try:
-        data = load(repo)
+        data = load(repo, problems)
     except Exception as e:  # noqa: BLE001
         print(f"check-error-catalog: cannot read {CATALOG}: {e}", file=sys.stderr)
         return 2
     codes = check_entries(repo, data, problems)
     check_citations(repo, codes, problems)
     check_codes_doc(repo, data, codes, problems)
-    ref = os.path.join(repo, REFERENCE)
-    want = render(data)
-    if write:
-        os.makedirs(os.path.dirname(ref), exist_ok=True)
-        with open(ref, "w") as f:
-            f.write(want)
-        print(f"wrote {REFERENCE}")
-    else:
-        have = ""
-        if os.path.exists(ref):
-            with open(ref) as f:
-                have = f.read()
-        if have != want:
-            problems.append(f"{REFERENCE} is out of date: regenerate with ops/ci/check-error-catalog.py --write")
     pages = os.path.join(repo, PAGES)
     want_pages = {f"{e['code']}.md": render_page(e) for e in data.get("entries") or []
                   if CODE_SHAPE.match(str(e.get("code", "")))}
@@ -341,21 +376,9 @@ def run(repo, write):
         if stale or extra:
             problems.append(f"{PAGES}/ is out of date ({len(stale)} page(s) differ or are missing, "
                             f"{len(extra)} have no catalog entry): regenerate with ops/ci/check-error-catalog.py --write")
-    ftl = os.path.join(repo, FTL)
-    want_ftl = render_ftl(data)
-    if write:
-        os.makedirs(os.path.dirname(ftl), exist_ok=True)
-        with open(ftl, "w") as f:
-            f.write(want_ftl)
-        print(f"wrote {FTL}")
-    else:
-        have_ftl = ""
-        if os.path.exists(ftl):
-            with open(ftl) as f:
-                have_ftl = f.read()
-        if have_ftl != want_ftl:
-            problems.append(f"{FTL} is out of date: regenerate with ops/ci/check-error-catalog.py --write, "
-                            "then fill the locales with ops/scripts/translate-ftl.py --apply --catalog goat-errors")
+    if os.path.exists(os.path.join(repo, FTL)):
+        problems.append(f"{FTL} is not kept in the tree (the English renders from {CATALOG}): "
+                        f"remove it with git rm {FTL}")
     for p in problems:
         print(p)
     if problems:
@@ -368,11 +391,16 @@ def run(repo, write):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--repo", default=os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "..")))
-    ap.add_argument("--write", action="store_true", help=f"regenerate {REFERENCE}, {PAGES}/ and {FTL}")
+    ap.add_argument("--write", action="store_true", help=f"regenerate {PAGES}/")
+    ap.add_argument("--table", action="store_true",
+                    help="print the table of every code to stdout (not kept in the tree)")
     ap.add_argument("--self-test", action="store_true")
     a = ap.parse_args()
     if a.self_test:
         return self_test()
+    if a.table:
+        sys.stdout.write(render(load(a.repo)))
+        return 0
     return run(a.repo, a.write)
 
 

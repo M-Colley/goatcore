@@ -67,3 +67,25 @@ groups:
             unmatched handles when it can. Rename the peer to its handle — a
             name-only change — rather than allowlisting it. Only a violation with no
             unmatched handle is a real side door.
+
+      # The census: a live machine (an infra-group mesh peer, or a node in
+      # spock.node) with no record in the inventory on main. One series per
+      # machine, so the alert names it. 12h leaves a join in progress room to
+      # merge its inventory change; with the hourly timer the alert fires within
+      # 14h of the machine going live, inside a day. A machine declared after
+      # the fact clears once this play runs again from main.
+      - alert: MachineUndeclared
+        expr: machine_provenance_guard_undeclared_machine == 1
+        for: 12h
+        labels:
+          severity: warning
+        annotations:
+          summary: "{{ $labels.kind }} {{ $labels.name }} is live with no inventory record on main"
+          description: >-
+            {{ $labels.kind }} {{ $labels.name }} has been live on this goatnet for
+            12h and the inventory on main does not declare it. Either merge the
+            inventory change that declares it and run machine-provenance-guard.yml
+            again from main (the guard reads the declared set at deploy), or remove
+            the machine. Read /var/lib/goat/machine-provenance-guard/census.json, or
+            the band on the console's /holds page, for the commit the declared set
+            was read from.

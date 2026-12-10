@@ -38,12 +38,12 @@
 // only by the receiver reporting back, which no part of this design does.
 
 use anyhow::Result;
+use std::future::Future;
 use tokio::sync::mpsc;
 use tracing::{info, warn};
 use zenoh::bytes::{Encoding, ZBytes};
 use zenoh::sample::SampleKind;
 use zenoh::time::Timestamp;
-use zenoh::Wait;
 
 use crate::metrics::Metrics;
 
@@ -55,19 +55,25 @@ pub struct Outbound {
     pub staging_key: String,
     pub release_prefix: String,
     pub kind: SampleKind,
-    pub payload: Vec<u8>,
+    pub payload: ZBytes,
     pub encoding: Encoding,
     pub timestamp: Option<Timestamp>,
-    pub attachment: Option<Vec<u8>>,
+    pub attachment: Option<ZBytes>,
 }
 
 pub trait EdgeSink: Send + 'static {
-    /// Put (or delete) one sample on the peering edge.
-    fn publish(&self, out: &Outbound) -> Result<()>;
+    /// Put (or delete) one sample on the peering edge, consuming its payload
+    /// and attachment buffers without cloning.
+    fn publish(&self, out: &mut Outbound) -> impl Future<Output = Result<()>> + Send;
     /// Whether the edge session currently has a transport peer. Racy by
     /// nature; used to turn the common, long case (link down) from silent loss
     /// into a counted one.
-    fn linked(&self) -> bool;
+    fn linked(&self) -> impl Future<Output = bool> + Send;
+    /// Close the session once the queue has drained, so what was put is sent
+    /// rather than discarded with the process.
+    fn close(&self) -> impl Future<Output = ()> + Send {
+        async {}
+    }
 }
 
 pub struct ZenohEdge {
@@ -81,20 +87,21 @@ impl ZenohEdge {
 }
 
 impl EdgeSink for ZenohEdge {
-    fn publish(&self, out: &Outbound) -> Result<()> {
+    async fn publish(&self, out: &mut Outbound) -> Result<()> {
         match out.kind {
             SampleKind::Put => {
+                let payload = std::mem::take(&mut out.payload);
                 let mut b = self
                     .session
-                    .put(out.wire_key.as_str(), ZBytes::from(out.payload.clone()))
+                    .put(out.wire_key.as_str(), payload)
                     .encoding(out.encoding.clone());
                 if let Some(ts) = out.timestamp {
                     b = b.timestamp(ts);
                 }
-                if let Some(a) = &out.attachment {
-                    b = b.attachment(ZBytes::from(a.clone()));
+                if let Some(a) = out.attachment.take() {
+                    b = b.attachment(a);
                 }
-                b.wait()
+                b.await
                     .map_err(|e| anyhow::anyhow!("put({}) failed: {e}", out.wire_key))
             }
             SampleKind::Delete => {
@@ -102,13 +109,13 @@ impl EdgeSink for ZenohEdge {
                 if let Some(ts) = out.timestamp {
                     b = b.timestamp(ts);
                 }
-                b.wait()
+                b.await
                     .map_err(|e| anyhow::anyhow!("delete({}) failed: {e}", out.wire_key))
             }
         }
     }
 
-    fn linked(&self) -> bool {
+    async fn linked(&self) -> bool {
         // ROUTERS AS WELL AS PEERS. The edge session is opened in `mode: "client"`
         // against the far side's router, where a router appears in `routers_zid()`
         // and `peers_zid()` is structurally always empty. With `peers_zid()` alone
@@ -118,9 +125,30 @@ impl EdgeSink for ZenohEdge {
         // cannot catch this, so the one thing that can be wrong here is the one
         // thing such a test replaces.
         let info = self.session.info();
-        !info.peers_zid().wait().collect::<Vec<_>>().is_empty()
-            || !info.routers_zid().wait().collect::<Vec<_>>().is_empty()
+        info.peers_zid().await.next().is_some() || info.routers_zid().await.next().is_some()
     }
+
+    async fn close(&self) {
+        if let Err(e) = self.session.close().await {
+            warn!(error = %e, "closing the publishing session failed");
+        }
+    }
+}
+
+/// The least time between two puts on a lane whose receiver accepts `hz`
+/// messages a second (ADR 1244): 1/`hz`, plus an allowance for jitter on the
+/// way of a tenth of 1/`hz` but never less than 3 ms, so that two puts never
+/// reach the receiving edge closer than its downsampling interval. At 100 Hz
+/// that is 13 ms, a ceiling of about 77 messages a second. Zero for `hz == 0`,
+/// which the policy refuses before it gets here.
+pub fn pacing_interval(hz: u64) -> std::time::Duration {
+    if hz == 0 {
+        return std::time::Duration::ZERO;
+    }
+    const JITTER_FLOOR_NS: u64 = 3_000_000;
+    let tenth_more = 1_100_000_000_u64.div_ceil(hz);
+    let floor_more = 1_000_000_000_u64.div_ceil(hz) + JITTER_FLOOR_NS;
+    std::time::Duration::from_nanos(tenth_more.max(floor_more))
 }
 
 /// How often the edge-link gauge is refreshed when no traffic is flowing, so it
@@ -128,16 +156,23 @@ impl EdgeSink for ZenohEdge {
 const EDGE_LINK_POLL: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// Drain the hand-off queue onto the edge. Ends only when the queue closes,
-/// which happens when the subscriber side is gone — at which point the process
-/// exits so its supervisor restarts it, rather than idling as a healthy-looking
-/// no-op with a live /metrics endpoint (the shape that cost the audit
-/// subscriber five silent hours).
+/// which happens when the subscriber side is gone — on a stop signal, or when a
+/// subscription ends and the process exits so its supervisor restarts it,
+/// rather than idling as a healthy-looking no-op with a live /metrics endpoint
+/// (the shape that cost the audit subscriber five silent hours). It then closes
+/// the session, so the last puts are sent rather than discarded.
 pub async fn run_publisher<S: EdgeSink>(
     mut rx: mpsc::Receiver<Outbound>,
     sink: S,
     metrics: Metrics,
+    min_interval: std::time::Duration,
 ) {
     let mut was_linked: Option<bool> = None;
+    // When the last put left. The next one waits until `min_interval` after it,
+    // so the receiving edge never sees two of our puts closer than its agreed
+    // rate (ADR 1244). Waiting here holds the next sample in the bounded queue;
+    // it is never dropped for being early.
+    let mut last_put: Option<tokio::time::Instant> = None;
 
     // Publish the gauge on a timer as well as on traffic. Setting it ONLY in the
     // receive loop means it reads 0 until the first sample arrives, which is
@@ -149,20 +184,20 @@ pub async fn run_publisher<S: EdgeSink>(
     // The gauge answers "is the edge up", so it has to be answerable without
     // traffic. This is a read of local session state, not a probe, so ticking it
     // costs nothing on the wire.
-    metrics.edge_linked.set(i64::from(sink.linked()));
+    metrics.edge_linked.set(i64::from(sink.linked().await));
 
     loop {
-        let out = tokio::select! {
+        let mut out = tokio::select! {
             recv = rx.recv() => match recv {
                 Some(out) => out,
                 None => break,
             },
             _ = tokio::time::sleep(EDGE_LINK_POLL) => {
-                metrics.edge_linked.set(i64::from(sink.linked()));
+                metrics.edge_linked.set(i64::from(sink.linked().await));
                 continue;
             }
         };
-        let linked = sink.linked();
+        let linked = sink.linked().await;
         metrics.edge_linked.set(i64::from(linked));
         if was_linked != Some(linked) {
             if linked {
@@ -178,7 +213,11 @@ pub async fn run_publisher<S: EdgeSink>(
             metrics.dropped.with_label_values(&["edge_down"]).inc();
             continue;
         }
-        match sink.publish(&out) {
+        if let Some(t) = last_put {
+            tokio::time::sleep_until(t + min_interval).await;
+        }
+        last_put = Some(tokio::time::Instant::now());
+        match sink.publish(&mut out).await {
             Ok(()) => {
                 metrics
                     .published
@@ -196,6 +235,8 @@ pub async fn run_publisher<S: EdgeSink>(
             }
         }
     }
+    // The queue is empty and closed: on a stop that is the drain finished.
+    sink.close().await;
 }
 
 #[cfg(test)]
@@ -209,18 +250,27 @@ mod tests {
         linked: Arc<AtomicBool>,
         fail: Arc<AtomicBool>,
         sent: Arc<Mutex<Vec<Outbound>>>,
+        /// How many samples had been sent when the session was closed.
+        closed_after: Arc<Mutex<Option<usize>>>,
+        at: Arc<Mutex<Vec<std::time::Instant>>>,
     }
 
     impl EdgeSink for FakeEdge {
-        fn publish(&self, out: &Outbound) -> Result<()> {
+        async fn publish(&self, out: &mut Outbound) -> Result<()> {
+            tokio::task::yield_now().await;
             if self.fail.load(Ordering::SeqCst) {
                 anyhow::bail!("edge refused");
             }
             self.sent.lock().unwrap().push(out.clone());
+            self.at.lock().unwrap().push(std::time::Instant::now());
             Ok(())
         }
-        fn linked(&self) -> bool {
+        async fn linked(&self) -> bool {
+            tokio::task::yield_now().await;
             self.linked.load(Ordering::SeqCst)
+        }
+        async fn close(&self) {
+            *self.closed_after.lock().unwrap() = Some(self.sent.lock().unwrap().len());
         }
     }
 
@@ -230,7 +280,7 @@ mod tests {
             staging_key: "release/weather/forecast".into(),
             release_prefix: "release/weather/**".into(),
             kind: SampleKind::Put,
-            payload: b"clear-32C".to_vec(),
+            payload: ZBytes::from(b"clear-32C".as_slice()),
             encoding: Encoding::default(),
             timestamp: None,
             attachment: None,
@@ -251,11 +301,34 @@ mod tests {
             .await
             .unwrap();
         drop(tx);
-        run_publisher(rx, edge.clone(), m.clone()).await;
+        run_publisher(rx, edge.clone(), m.clone(), std::time::Duration::ZERO).await;
         let sent = edge.sent.lock().unwrap();
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].wire_key, "from/zagros/weather/forecast");
         assert_eq!(m.edge_linked.get(), 1);
+    }
+
+    #[tokio::test]
+    async fn the_queue_drains_before_the_session_closes() {
+        // The stop drops every sender; what is still queued then is put, and
+        // only after the last put is the session closed.
+        let edge = FakeEdge::default();
+        edge.linked.store(true, Ordering::SeqCst);
+        let m = metrics();
+        let (tx, rx) = mpsc::channel(8);
+        for k in ["a", "b", "c"] {
+            tx.send(sample(&format!("from/zagros/weather/{k}")))
+                .await
+                .unwrap();
+        }
+        drop(tx);
+        run_publisher(rx, edge.clone(), m.clone(), std::time::Duration::ZERO).await;
+        assert_eq!(edge.sent.lock().unwrap().len(), 3);
+        assert_eq!(*edge.closed_after.lock().unwrap(), Some(3));
+        assert_eq!(
+            m.published.with_label_values(&["release/weather/**"]).get(),
+            3
+        );
     }
 
     #[tokio::test]
@@ -269,7 +342,7 @@ mod tests {
                 .unwrap();
         }
         drop(tx);
-        run_publisher(rx, edge.clone(), m.clone()).await;
+        run_publisher(rx, edge.clone(), m.clone(), std::time::Duration::ZERO).await;
         assert!(
             edge.sent.lock().unwrap().is_empty(),
             "nothing may be put on a dead link"
@@ -292,7 +365,7 @@ mod tests {
             let edge = edge.clone();
             let m = m.clone();
             #[allow(clippy::disallowed_methods)] // test harness, not the relay hot path
-            tokio::spawn(async move { run_publisher(rx, edge, m).await })
+            tokio::spawn(async move { run_publisher(rx, edge, m, std::time::Duration::ZERO).await })
         };
         // Let the first sample be dropped against a dead link, then restore it.
         tokio::time::sleep(std::time::Duration::from_millis(50)).await;
@@ -316,8 +389,91 @@ mod tests {
         tx.send(sample("from/zagros/weather/a")).await.unwrap();
         tx.send(sample("from/zagros/weather/b")).await.unwrap();
         drop(tx);
-        run_publisher(rx, edge, m.clone()).await;
+        run_publisher(rx, edge, m.clone(), std::time::Duration::ZERO).await;
         assert_eq!(m.dropped.with_label_values(&["publish_error"]).get(), 2);
+    }
+
+    #[test]
+    fn the_pacing_interval_is_one_over_hz_plus_a_tenth_or_three_milliseconds() {
+        // The allowance for jitter on the way is a tenth of 1/hz, but never less than
+        // 3 ms: a measured burst at 100 Hz crossed with one gap of exactly 1/hz after
+        // a sample about 2 ms late (ADR 1244), so a tenth alone is too thin there.
+        let ms = std::time::Duration::from_millis;
+        assert_eq!(pacing_interval(100), ms(13), "3 ms wins at 100 Hz");
+        assert_eq!(pacing_interval(1000), ms(4), "3 ms wins at 1000 Hz");
+        assert_eq!(pacing_interval(10), ms(110), "the tenth wins at 10 Hz");
+        assert_eq!(
+            pacing_interval(3),
+            std::time::Duration::from_nanos(366_666_667),
+            "the tenth wins at 3 Hz"
+        );
+        assert_eq!(pacing_interval(0), std::time::Duration::ZERO);
+        for hz in [1_u64, 7, 33, 34, 50, 100, 1000, 10_000] {
+            let base = std::time::Duration::from_secs(1) / hz as u32;
+            assert!(
+                pacing_interval(hz) >= base + ms(3),
+                "at least 1/hz + 3 ms at {hz} Hz"
+            );
+            assert!(
+                pacing_interval(hz) >= base + base / 10,
+                "at least 1.1/hz at {hz} Hz"
+            );
+        }
+    }
+
+    /// ADR 1244: the receiving edge admits one message per 1/hz on the whole
+    /// lane and drops a second inside that interval. Two samples a millisecond
+    /// apart must leave at least that far apart, never at once.
+    #[tokio::test]
+    async fn two_samples_a_millisecond_apart_reach_the_edge_at_least_one_interval_apart() {
+        let edge = FakeEdge::default();
+        edge.linked.store(true, Ordering::SeqCst);
+        let m = metrics();
+        let (tx, rx) = mpsc::channel(8);
+        tx.send(sample("from/zagros/weather/a")).await.unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+        tx.send(sample("from/zagros/weather/b")).await.unwrap();
+        drop(tx);
+        let interval = pacing_interval(100);
+        run_publisher(rx, edge.clone(), m.clone(), interval).await;
+        let at = edge.at.lock().unwrap();
+        assert_eq!(at.len(), 2, "both cross: a burst is delayed, not dropped");
+        assert!(
+            at[1].duration_since(at[0]) >= interval,
+            "the second put left {:?} after the first, inside the receiver's {:?}",
+            at[1].duration_since(at[0]),
+            interval
+        );
+    }
+
+    /// A burst the queue holds is delayed and spaced, never shed.
+    #[tokio::test]
+    async fn a_burst_is_spaced_out_and_every_sample_crosses() {
+        let edge = FakeEdge::default();
+        edge.linked.store(true, Ordering::SeqCst);
+        let m = metrics();
+        let (tx, rx) = mpsc::channel(8);
+        for k in ["a", "b", "c", "d", "e"] {
+            tx.send(sample(&format!("from/zagros/weather/{k}")))
+                .await
+                .unwrap();
+        }
+        drop(tx);
+        let interval = pacing_interval(200);
+        run_publisher(rx, edge.clone(), m.clone(), interval).await;
+        let at = edge.at.lock().unwrap();
+        assert_eq!(at.len(), 5);
+        for w in at.windows(2) {
+            assert!(
+                w[1].duration_since(w[0]) >= interval,
+                "{:?}",
+                w[1].duration_since(w[0])
+            );
+        }
+        assert_eq!(
+            m.published.with_label_values(&["release/weather/**"]).get(),
+            5
+        );
     }
 
     #[test]
@@ -331,5 +487,60 @@ mod tests {
             Err(mpsc::error::TrySendError::Full(_)) => {}
             other => panic!("expected Full, got {other:?}"),
         }
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn async_edge_sink_cooperates_on_a_single_worker_thread_and_moves_payload() {
+        // Proves `run_publisher` awaits `linked()` and `publish()` rather than
+        // blocking the runtime thread: on a single-threaded runtime, `publish`
+        // waits on a `Notify` triggered by a sibling local task that can ONLY
+        // run if `run_publisher` yields at `.await`.
+        struct GatedEdge {
+            entered: Arc<tokio::sync::Notify>,
+            release: Arc<tokio::sync::Notify>,
+            received_payload: Arc<Mutex<Vec<u8>>>,
+        }
+        impl EdgeSink for GatedEdge {
+            async fn publish(&self, out: &mut Outbound) -> Result<()> {
+                let payload = std::mem::take(&mut out.payload);
+                self.entered.notify_one();
+                self.release.notified().await;
+                *self.received_payload.lock().unwrap() = payload.to_bytes().into_owned();
+                Ok(())
+            }
+            async fn linked(&self) -> bool {
+                true
+            }
+        }
+
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let received_payload = Arc::new(Mutex::new(Vec::new()));
+        let edge = GatedEdge {
+            entered: entered.clone(),
+            release: release.clone(),
+            received_payload: received_payload.clone(),
+        };
+        let m = metrics();
+        let (tx, rx) = mpsc::channel(4);
+        tx.send(sample("from/zagros/weather/forecast"))
+            .await
+            .unwrap();
+        drop(tx);
+
+        let unblocker = async {
+            entered.notified().await;
+            release.notify_one();
+        };
+        tokio::join!(
+            run_publisher(rx, edge, m.clone(), std::time::Duration::ZERO),
+            unblocker
+        );
+
+        assert_eq!(received_payload.lock().unwrap().as_slice(), b"clear-32C");
+        assert_eq!(
+            m.published.with_label_values(&["release/weather/**"]).get(),
+            1
+        );
     }
 }

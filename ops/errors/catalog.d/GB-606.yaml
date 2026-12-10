@@ -1,0 +1,12 @@
+code: GB-606
+tool: goatbuilder
+title: the mesh inventory declares a node with a placeholder address before it is enrolled
+what: "A `join-node --via mesh` run reaches a node at its LAN address until phase 10 enrols it. Every phase before enrolment loads inventory/mgmt-hosts-mesh.ini after the goatnet's inventory, so a line there for the node wins over its LAN address, and a placeholder such as TBD_<SITE>_MESH_IP_A is a host name nothing resolves. The run is refused at its first phase, before any play reaches the node. Nothing was changed."
+causes:
+  - "the node's line was added to inventory/mgmt-hosts-mesh.ini with its placeholder before enrolment, as the site's group_vars carry one"
+fixes:
+  - "remove the node's line from inventory/mgmt-hosts-mesh.ini and run again: phase 10 writes it with the address the node enrols at (standup-mesh-record.py --add-missing)"
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+  - "GB-606: "

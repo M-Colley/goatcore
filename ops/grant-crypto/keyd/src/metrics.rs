@@ -32,7 +32,7 @@
 use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -133,6 +133,12 @@ pub struct Metrics {
     enumerate_errors: AtomicU64,
     sets_swept: AtomicU64,
     sets: Mutex<BTreeMap<String, SetState>>,
+    /// Config `standby`: this daemon publishes nothing while another site's
+    /// key service is the goatnet's writer.
+    standby: AtomicBool,
+    /// The suite new generations are wrapped with (config `grant_crypto_suite`);
+    /// unset until the daemon reports it.
+    write_suite: std::sync::OnceLock<&'static str>,
 }
 
 fn now_secs() -> u64 {
@@ -168,7 +174,19 @@ impl Metrics {
             enumerate_errors: AtomicU64::new(0),
             sets_swept: AtomicU64::new(0),
             sets: Mutex::new(BTreeMap::new()),
+            standby: AtomicBool::new(false),
+            write_suite: std::sync::OnceLock::new(),
         })
+    }
+
+    /// Report the suite new generations are wrapped with. Set once at startup.
+    pub fn set_write_suite(&self, suite: grant_crypto::service::WriteSuite) {
+        let _ = self.write_suite.set(suite.as_str());
+    }
+
+    /// Report the daemon's role: `true` for a standby, which publishes nothing.
+    pub fn set_standby(&self, standby: bool) {
+        self.standby.store(standby, Ordering::Relaxed);
     }
 
     /// Record one completed sweep of `swept` release-sets. Call this even when
@@ -283,6 +301,14 @@ impl Metrics {
             format_args!("grant_keyd_up 1\n"),
         );
 
+        push(
+            &mut out,
+            "grant_keyd_standby",
+            "gauge",
+            "1 when this daemon is a standby and publishes nothing; 0 when it is the goatnet's writer of keys/**.",
+            format_args!("grant_keyd_standby {}\n", u8::from(self.standby.load(Ordering::Relaxed))),
+        );
+
         push(&mut out, "grant_keyd_build_info", "gauge",
             "Build and posture labels; the value is always 1.",
             format_args!(
@@ -292,6 +318,16 @@ impl Metrics {
                 self.key_source.as_str(),
                 self.audience_source.as_str(),
             ));
+
+        if let Some(suite) = self.write_suite.get() {
+            push(
+                &mut out,
+                "grant_keyd_write_suite",
+                "gauge",
+                "The suite new generations are wrapped with (config grant_crypto_suite); the value is always 1. v2-x25519-mlkem768 = an X-Wing slot for every member; v1-ecdh-p256 = P-256 slots.",
+                format_args!("grant_keyd_write_suite{{suite=\"{}\"}} 1\n", escape(suite)),
+            );
+        }
 
         push(
             &mut out,
@@ -645,6 +681,16 @@ mod tests {
     }
 
     #[test]
+    fn the_write_suite_is_rendered_once_reported() {
+        let m = metrics();
+        assert!(!m.render().contains("grant_keyd_write_suite"));
+        m.set_write_suite(grant_crypto::service::WriteSuite::V2);
+        assert!(m
+            .render()
+            .contains("grant_keyd_write_suite{suite=\"v2-x25519-mlkem768\"} 1\n"));
+    }
+
+    #[test]
     fn a_sweep_advances_liveness_but_only_a_rotation_advances_the_change_clock() {
         let m = metrics();
         assert!(m
@@ -936,7 +982,26 @@ mod tests {
                 enumerate_errors: AtomicU64::new(0),
                 sets_swept: AtomicU64::new(0),
                 sets: Mutex::new(BTreeMap::new()),
+                standby: AtomicBool::new(self.standby.load(Ordering::Relaxed)),
+                write_suite: self.write_suite.clone(),
             }
         }
+    }
+
+    /// The standby gauge: 0 for the goatnet's writer, 1 for a standby, the role
+    /// each daemon runs in.
+    #[test]
+    fn the_standby_gauge_reports_the_daemons_role() {
+        let m = Metrics::new(
+            "signer",
+            KeySourceMode::Svid,
+            AudienceSource::OperatorDeclared,
+            60,
+        );
+        let body = m.render();
+        assert!(body.contains("# TYPE grant_keyd_standby gauge"), "{body}");
+        assert!(body.contains("\ngrant_keyd_standby 0\n"), "{body}");
+        m.set_standby(true);
+        assert!(m.render().contains("\ngrant_keyd_standby 1\n"));
     }
 }

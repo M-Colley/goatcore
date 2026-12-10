@@ -48,16 +48,23 @@ Usage (on the host):
   sudo python3 retro-backfill.py --db /var/lib/goat-id-console/onboard.db \
       --kratos http://127.0.0.1:4434 --env zagros --roster roster.txt [--apply]
 
+Runs at the goatnet's hub only: anywhere else every mode but --self-test
+refuses with GB-567 before it opens the store (inventory S2, class 5).
+
 Requires the console build that added the retroactive/sponsor_approved_*
 columns (the console migrates the schema at startup — start it once first).
 """
 import argparse
 import hashlib
 import json
+import os
 import re
 import sqlite3
 import sys
 import urllib.request
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "identity"))
+from ory_hub import refuse_unless_hub  # noqa: E402
 
 NOTE = "retroactive import — onboarded before the three-stage system existed; provenance fields were never recorded"
 
@@ -340,6 +347,14 @@ def main():
         ap.error("--check, --fix-handles and --self-test are one mode each")
     if args.self_test:
         sys.exit(self_test())
+    # Inventory S2, class 5: every mode that opens the store writes, or reads
+    # for a write, for the whole goatnet, so it runs at the hub only, as this
+    # site's own record says (ory-site-is-hub.sh reads it), and stops anywhere
+    # else before it opens the store.
+    if refuse_unless_hub("retro-backfill") is not None:
+        print("retro-backfill refuses (GB-567): this site is not the goatnet's hub, or its hub record "
+              "cannot be read (the line above says which); run it on the hub's mgmt host", file=sys.stderr)
+        sys.exit(2)
     if not args.roster:
         ap.error("--roster is required: a handle is never written unverified (#1244)")
     if not args.db:

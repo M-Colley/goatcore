@@ -69,7 +69,12 @@ mod tests {
         leaf_params
             .distinguished_name
             .push(DnType::CommonName, "status-session-test");
-        let leaf = leaf_params.signed_by(&leaf_kp, &root, &root_kp).unwrap();
+        let leaf = leaf_params
+            .signed_by(
+                &leaf_kp,
+                &rcgen::Issuer::from_params(&root_params, &root_kp),
+            )
+            .unwrap();
         let (cert, key, ca) = (
             dir.join("mtls.cert.pem"),
             dir.join("mtls.key.pem"),

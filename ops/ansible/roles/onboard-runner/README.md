@@ -44,9 +44,21 @@ the compose + creds but leaves the container **down**. Nothing mints until you
 re-run with `-e onboard_runner_enabled=true`. Toggling back to `false` brings the
 stack **down**.
 
+The role requires Ansible Core, `community.docker >=4.8.9`, Docker Engine
+and the Docker Compose plugin. Install the repository's collection requirements
+with `ansible-galaxy collection install -r ops/ansible/requirements.yml`.
+The dedicated lifecycle CI job tests the collection floor with Ansible Core 2.20.11.
+
+The lifecycle regression requires Linux, a local Docker daemon and a C compiler
+that can build a static test binary. The production teardown task converges
+when the disposable stack is absent, removes a running stack and stays
+converged on a repeat. Separate stand-in Docker CLI cases check the task
+result for an exit-zero Compose JSON warning and for the same warning combined
+with an unrelated error. The fixture exercises the teardown task in isolation.
+
 ## Prerequisites
 
-1. `goat >= 0.4.15` on the mgmt host at `onboard_runner_goat_bin_host` (native onboard +
+1. `goat >= 0.5.14` (the role default `onboard_runner_min_goat_version`; 0.5.14 is the first that writes groups to `metadata_public`) on the mgmt host at `onboard_runner_goat_bin_host` (native onboard +
    the `GOAT_ONBOARD_KRATOS_ADMIN_URL` override reaching Kratos by container name).
    **Auto-managed:** on every deploy the role syncs the host binary to whatever
    goat-get serves **on this host** — it reads `goat-get`'s on-disk served file
@@ -65,6 +77,14 @@ stack **down**.
 2. `<SITE>_ONBOARD_RUNNER_PORTAL_KEY` + `<SITE>_NB_API_TOKEN` in the deploy env, AND
    the same runner key present in the portal's `PORTAL_OPERATOR_API_KEYS` as
    `onboard-runner-<site>:<key>`.
+
+## Site and hub
+
+`onboard_runner_site` and `onboard_runner_hub_site` (from `goatnet_site` in host_vars and
+`goatnet_hub_site` in group_vars) render `GOAT_SITE` and `GOAT_HUB_SITE` into the runner's
+`.env`: this site's Spock node name and the goatnet's hub. The runner logs both at start;
+the console it polls decides which work this site owns. With no `goatnet_site`, the default,
+neither is rendered and the runner works single-site. A site without a hub fails the deploy.
 
 ## Credential surface
 

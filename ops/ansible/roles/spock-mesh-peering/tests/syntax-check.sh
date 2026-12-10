@@ -20,4 +20,7 @@ else
   echo "[syntax-check] ansible-lint not installed; skipping"
 fi
 
+echo "[syntax-check] schema floor (localhost, stand-in docker)"
+bash schema-floor/run.sh
+
 echo "[syntax-check] PASS"

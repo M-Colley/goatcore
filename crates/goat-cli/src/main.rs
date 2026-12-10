@@ -19,6 +19,7 @@ mod exit_codes;
 mod fun;
 mod health_wire;
 mod i18n;
+// ADR 1019 decision 12: the dry-run mechanism every mutating command adopts.
 mod mutator;
 mod names;
 mod narrator;
@@ -228,6 +229,13 @@ enum Cmd {
         #[command(subcommand)]
         op: cmd::machine::MachineCmd,
     },
+    /// Carriage rules (ADR 1251): which pods may forward which sources' data.
+    Carriage {
+        #[command(subcommand)]
+        op: cmd::carriage::CarriageCmd,
+    },
+    /// A pod's local authority over the pod's own API (ADR 1251).
+    Pod(cmd::pod::PodArgs),
     /// Read the operator-action audit trail (`ops/audit/operator/**`) — the
     /// who-did-what record of backend admin actions, decrypted with your
     /// operator age identity.
@@ -448,9 +456,10 @@ async fn main() {
     ) {
         // The feedback address is the active context's goatnet fact; a context
         // that cannot be resolved yet simply has none.
-        let goatnet_email = profile::Profile::resolve(cli.profile_dir.as_deref(), cli.context.as_deref())
-            .ok()
-            .and_then(|p| p.goatnet_endpoints().i18n_feedback_email);
+        let goatnet_email =
+            profile::Profile::resolve(cli.profile_dir.as_deref(), cli.context.as_deref())
+                .ok()
+                .and_then(|p| p.goatnet_endpoints().i18n_feedback_email);
         i18n::warn_if_machine_translated(goatnet_email.as_deref());
     }
 
@@ -481,6 +490,8 @@ async fn run(cli: Cli) -> i32 {
         Cmd::Warrant { op } => cmd::warrant::run(&ctx, op).await,
         Cmd::Access { op } => cmd::access::run(&ctx, op).await,
         Cmd::Machine { op } => cmd::machine::run(&ctx, op).await,
+        Cmd::Carriage { op } => cmd::carriage::run(&ctx, op).await,
+        Cmd::Pod(args) => cmd::pod::run(&ctx, args).await,
         Cmd::Audit { op } => cmd::audit::run(&ctx, op).await,
         Cmd::Demo(args) => cmd::demo::run(&ctx, args).await,
         Cmd::Pub(args) => cmd::pubsub::run_pub(&ctx, args).await,
@@ -557,7 +568,10 @@ fn report_anyhow(err: anyhow::Error) -> i32 {
         // at a terminal or with GOAT_EXPLAIN=1; a captured run keeps the
         // three-line render scripts and golden tests know.
         if goat_errors::explain_on_stderr() {
-            eprint!("{}", cmd::explain::passthrough_hits(&rendered, Some(g.code())));
+            eprint!(
+                "{}",
+                cmd::explain::passthrough_hits(&rendered, Some(g.code()))
+            );
         }
         g.exit_code()
     } else {

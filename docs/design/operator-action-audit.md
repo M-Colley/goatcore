@@ -180,7 +180,7 @@ exceptions, **and encryption — not permissions — for anything that must be t
 
 ## 9. As-built contract (keep in sync with code)
 
-- **Schema:** `ops/zenoh-trial-peers/operator-action-audit/proto/operator_action_v1.proto` (canonical) +
+- **Schema:** `proto/events/operator_action_v1.proto` (canonical) +
   hand-written prost struct in `crates/goat-cli/src/cmd/audit.rs` (lock-step, no codegen — same convention as
   the health meters).
 - **Topic:** `ops/audit/operator/<actor>` where `<actor>` is the per-person operator handle (operators have no

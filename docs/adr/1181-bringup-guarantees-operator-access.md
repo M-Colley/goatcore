@@ -1,6 +1,6 @@
 # ADR 1181 — the site build-out guarantees and verifies operator access on every encrypted node
 
-- **Status:** **Proposed.** On merge: `mgmt-host-baseline.yml` seeds the platform-admin roster into the booted-OS `authorized_keys` and fails closed on an empty roster; `mgmt-host-luks.yml` invokes `dropbear-initramfs` (gated) on `:2222` fed the same roster; phase-14 acceptance fails closed if operator SSH login to a node is absent. No live node changes until the chain is re-run against it.
+- **Status:** **Accepted** — built: `ops/ansible/mgmt-host-baseline.yml` seeds the platform-admin roster into the booted-OS `authorized_keys` and fails closed on an empty roster; `ops/ansible/mgmt-host-luks.yml` invokes `dropbear-initramfs` behind `dropbear_remote_unlock`, fed the same roster; the `operator-ssh-login-*` rows of `ops/validation/acceptance-tests.yaml` fail the acceptance phase if operator SSH login to a node is absent. From the initial imports 5a1f5e7c1 and dc12db1c0. No live node changes until the chain is re-run against it.
 - **Date:** 2026-09-15
 - **Deciders:** operator
 - **Evidence:** F-539 — a node came up encrypted with no operator key on the full OS; the dropbear role was orphaned; single-key seeding; no access gate.

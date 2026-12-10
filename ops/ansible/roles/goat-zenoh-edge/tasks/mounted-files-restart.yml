@@ -1,0 +1,125 @@
+---
+# With goat_zenoh_edge_install_certs off, the edge container mounts the peering's
+# files by path (templates/docker-compose.yml.j2): the partner's CA, our CA (or the
+# trust bundle), and the outward and inward leaves with their keys. The router reads
+# its TLS material when it starts and keeps it, whatever happens to the files later,
+# and the container's own view of a file is no guide: a file written in place shows
+# its new bytes inside the container while the router still holds the old ones. So the
+# restart is decided against what the running container STARTED WITH.
+#
+# That is a record beside the stack (goat_zenoh_edge_started_with_record): the
+# container's start time (docker inspect State.StartedAt) and each mounted file's
+# sha256. It is written only when it is known to be true: when every mounted file is
+# no newer than the start, the router read the bytes the files hold now. Each run then:
+#   - record for this start: restart when a file's bytes differ from the record. A
+#     file written again with the same bytes (an admission or a partner step that
+#     places the partner's unchanged CA) restarts nothing;
+#   - no record for this start (first run, or the container started since): restart
+#     when a file is newer than the start, since what the router read is unknown;
+#   - no file changed: write the record for this start, if it is not there yet.
+# A restart starts the container again, so the next run finds no record for the new
+# start and writes one. Without a container there is nothing to restart. In install
+# mode certificates-install.yml copies the files and notifies the restart itself, and
+# nothing here runs.
+- name: edge | mounted files | restart for a file changed since the edge started
+  when: not (goat_zenoh_edge_install_certs | bool)
+  block:
+    - name: edge | mounted files | the files the edge container mounts
+      ansible.builtin.set_fact:
+        _zem_paths: >-
+          {{ [goat_zenoh_edge_partner_ca_path,
+              (goat_zenoh_edge_bundle_path if goat_zenoh_edge_trust_mode == 'bundle' else goat_zenoh_edge_our_ca_path),
+              goat_zenoh_edge_outward_cert, goat_zenoh_edge_outward_key,
+              goat_zenoh_edge_inward_cert, goat_zenoh_edge_inward_key]
+             | select('string') | reject('equalto', '') | unique | list }}
+
+    - name: edge | mounted files | the running edge container's start time
+      ansible.builtin.command:
+        argv: [docker, inspect, --type, container, --format, "{{ '{{' }}.State.StartedAt{{ '}}' }}", "{{ goat_zenoh_edge_stack }}"]
+      register: _zem_started
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: edge | mounted files | each file's modification time and content
+      ansible.builtin.stat:
+        path: "{{ item }}"
+        get_checksum: true
+        checksum_algorithm: sha256
+      loop: "{{ _zem_paths }}"
+      register: _zem_stat
+      when: _zem_started.rc == 0 and (_zem_started.stdout | trim | length) >= 19
+
+    - name: edge | mounted files | what the running container started with
+      ansible.builtin.slurp:
+        src: "{{ goat_zenoh_edge_started_with_record }}"
+      register: _zem_record_raw
+      failed_when: false
+      when: _zem_started.rc == 0 and (_zem_started.stdout | trim | length) >= 19
+
+    # A record that does not parse (a hand edit, a damaged disk) is no record: parsed
+    # here, where a failure is rescued, so it never fails the play.
+    - name: edge | mounted files | read the record
+      when: (_zem_record_raw.content | default('')) | length > 0
+      block:
+        - name: edge | mounted files | parse the record
+          ansible.builtin.set_fact:
+            _zem_record: "{{ _zem_record_raw.content | b64decode | from_json }}"
+      rescue:
+        - name: edge | mounted files | the record does not parse, so it is no record
+          ansible.builtin.set_fact:
+            _zem_record: {}
+
+    - name: edge | mounted files | the files changed since the container started
+      # StartedAt is UTC, RFC 3339 with nanoseconds: whole seconds since the epoch,
+      # then the fraction. A record that does not parse, or names another start, is no
+      # record.
+      ansible.builtin.set_fact:
+        _zem_started_at: "{{ _zem_started.stdout | trim }}"
+        _zem_stale: >-
+          {%- set s = _zem_started.stdout | trim -%}
+          {%- set whole = ((s[:19] | to_datetime('%Y-%m-%dT%H:%M:%S'))
+                           - ('1970-01-01T00:00:00' | to_datetime('%Y-%m-%dT%H:%M:%S'))).total_seconds() -%}
+          {%- set frac = ('0' ~ (s[19:] | regex_replace('[^0-9.]', ''))) | float if s[19:20] == '.' else 0.0 -%}
+          {%- set started = whole + frac -%}
+          {%- set rec = {} -%}
+          {%- if (_zem_record_raw.content | default('')) | length > 0 -%}
+            {%- set parsed = _zem_record if (_zem_record | default({})) is mapping else {} -%}
+            {%- if parsed.started_at | default('') == s -%}{%- set rec = parsed.files | default({}) -%}{%- endif -%}
+          {%- endif -%}
+          {%- set out = [] -%}
+          {%- for r in _zem_stat.results | selectattr('stat', 'defined') | selectattr('stat.exists') -%}
+            {%- if r.item in rec -%}
+              {%- if rec[r.item] != r.stat.checksum -%}{%- set _ = out.append(r.item) -%}{%- endif -%}
+            {%- elif r.stat.mtime > started -%}
+              {%- set _ = out.append(r.item) -%}
+            {%- endif -%}
+          {%- endfor -%}
+          {{ out }}
+        _zem_record_now: >-
+          {{ dict(_zem_stat.results | selectattr('stat', 'defined') | selectattr('stat.exists')
+                  | map(attribute='item')
+                  | zip(_zem_stat.results | selectattr('stat', 'defined') | selectattr('stat.exists')
+                        | map(attribute='stat.checksum'))) }}
+      when: _zem_started.rc == 0 and (_zem_started.stdout | trim | length) >= 19
+
+    - name: edge | mounted files | restart the edge for the files changed since it started
+      ansible.builtin.debug:
+        msg: >-
+          {{ _zem_stale | join(', ') }} changed after the edge container
+          {{ goat_zenoh_edge_stack }} started ({{ _zem_started_at }}). The router
+          holds the TLS material it read at its start, so the edge restarts once to read
+          these.
+      changed_when: true
+      notify: Restart goat zenoh edge
+      when: (_zem_stale | default([])) | length > 0
+
+    - name: edge | mounted files | record what the running container started with
+      # Only when no file changed since the start: the router read these bytes then.
+      ansible.builtin.copy:
+        dest: "{{ goat_zenoh_edge_started_with_record }}"
+        content: "{{ {'started_at': _zem_started_at, 'files': _zem_record_now} | to_nice_json }}\n"
+        mode: "0644"
+      when:
+        - _zem_started_at is defined
+        - (_zem_stale | default([])) | length == 0

@@ -19,6 +19,8 @@ intra_site_pair: false
 luks_tang_unlock: false
 name_snapshot_enabled: false
 rosenpass_enabled: false
+pq_mlkem_enabled: false
+pq_mlkem_strict: false
 relay_public_ips: []
 orin_a: "ubuntu@192.0.2.50"
 mesh_ip_a: "192.0.2.50"

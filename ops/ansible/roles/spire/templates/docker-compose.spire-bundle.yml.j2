@@ -1,0 +1,13 @@
+# {{ ansible_managed }}
+# The SPIRE server's federation bundle endpoint on the host (ADR 1164 D2).
+# Passed on every compose call that touches spire-server, so its config is the
+# same each time. A site that does not federate publishes nothing here, and its
+# spire-server keeps the config it had before this file existed.
+services:
+{% if spire_federation_publish_bundle_endpoint | default(false) | bool %}
+  spire-server:
+    ports:
+      - "{{ spire_federation_bundle_host_bind | trim }}:{{ spire_federation_bundle_host_port }}:{{ spire_federation_bundle_endpoint_port }}"
+{% else %}
+  spire-server: {}
+{% endif %}

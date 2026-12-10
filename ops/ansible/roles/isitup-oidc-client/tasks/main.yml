@@ -3,6 +3,14 @@
 # upsert by client_id. Mirrors the forgejo-oidc-client + grafana-oidc-client
 # pattern.
 
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "isitup-oidc-client | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: isitup-oidc-client
+
 - name: Require isitup OIDC client secret
   ansible.builtin.assert:
     that:

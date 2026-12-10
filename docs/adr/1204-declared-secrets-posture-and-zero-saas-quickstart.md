@@ -14,13 +14,11 @@ goat keeps its own rule that no password or key is ever written to a laptop's di
 
 ## Decision
 
-The operator's words are the rule:
+The rule:
 
-> "ADR 1186 says no credential value ever sits on disk" we hold this true for ourselves, but we can't enforce this for others and devs will want an ability to rapidly get a goat env up without provisioning and configuring SaaS accounts and things like that
-
-and, on the same day:
-
-> we need to enable fallback to a simpler less sophisticated posture like using secrets in plaintext that are gitignored or using git secrets because each team that takes this and does their own thing with it will need to make their own choices and own their own balance between sophistication and risk. we need to allow simplistic fallbacks for almost everything like that
+- ADR 1186, that no credential value sits on disk, holds for goat's own team; it cannot be enforced on other teams.
+- A developer can stand a goat environment up quickly without provisioning or configuring SaaS accounts.
+- A simpler, less protected posture is available as a fallback, such as gitignored plaintext secrets or secrets encrypted in git, because each team that adopts goat makes and owns its own balance between sophistication and risk. Almost every dependency has a simple fallback of this kind.
 
 Applied:
 
@@ -30,7 +28,7 @@ Applied:
 4. **Both avenues read the posture through one module**, `ops/secrets/posture.py`: the store in force, which variables are available, how to supply a missing one, and whether the store can serve. `ops/scripts/with-secrets` remains the one injector.
 5. **A plaintext store is named as plaintext.** `env-file` requires the file to be gitignored and mode 0600, and its doctor and its generator refuse otherwise. The design states what each simpler store gives up.
 5. **A zero-SaaS quickstart exists.** `goatbuilder secrets init --env <goatnet>` writes strong random values for every variable the goatnet's plays template, never rotating a value already there; values only an outside service can issue are listed with their bypass.
-6. **1Password and OpenBao are symmetric where they are alike** — one three-part reference grammar (`op://…`, `bao://…`, both in one `.refs` file), one run verb resolving each scheme with its own store, one doctor shape and one sign-in fix — and different only where the stores differ: authentication, where the store lives, OpenBao's CA certificate and its offline cache. The operator's words: "if possible and appropriate I'd like to hold symmetry in design of cred management and cli usage for op and openbao … but if that is not appropriate or it would make it contrived then don't force it." The table is in the design.
+6. **1Password and OpenBao are symmetric where they are alike** — one three-part reference grammar (`op://…`, `bao://…`, both in one `.refs` file), one run verb resolving each scheme with its own store, one doctor shape and one sign-in fix — and different only where the stores differ: authentication, where the store lives, OpenBao's CA certificate and its offline cache. Symmetry is kept where it is possible and appropriate, and not forced where it would be contrived. The table is in the design.
 7. **Other dependencies get simple fallbacks where the path allows** (`with-aws` for aws-vault, `image-digest` for crane). Where a dependency is load-bearing, the design says so and why.
 
 ## Consequences

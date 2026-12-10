@@ -12,7 +12,10 @@ change to CHANGELOG.md itself (a release, or release notes) on a base older than
 release: a three-way merge would mix the two releases' sections. So when a pull
 request changes crates/goatbuilder/CHANGELOG.md against its merge base with the base
 branch, every `## X.Y.Z` section the base's CHANGELOG.md has must also be in the pull
-request's: otherwise it is rebased first.
+request's: otherwise it is rebased first. A version listed in
+ops/release/changelog-withdrawn.txt, as the pull request's head has that file, is a
+section that was folded and never tagged, then replaced by another version: it is not
+looked for.
 
 Usage:
   check-changelog-base-current.py --base <ref> --head <ref> [--repo DIR]
@@ -31,6 +34,7 @@ import sys
 from pathlib import Path
 
 CHANGELOG = "crates/goatbuilder/CHANGELOG.md"
+WITHDRAWN = "ops/release/changelog-withdrawn.txt"
 RELEASE = re.compile(r"^## (\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?)(?:\s|$)")
 
 
@@ -43,6 +47,13 @@ def releases(repo, ref):
     """The `## X.Y.Z` versions in CHANGELOG.md at ref, in order (none when absent)."""
     text = git(repo, "show", f"{ref}:{CHANGELOG}") or ""
     return [m.group(1) for m in map(RELEASE.match, text.split("\n")) if m]
+
+
+def withdrawn(repo, ref):
+    """The versions ops/release/changelog-withdrawn.txt lists at ref: the first word of
+    each line that is not blank or a comment."""
+    text = git(repo, "show", f"{ref}:{WITHDRAWN}") or ""
+    return {l.split()[0] for l in text.split("\n") if l.strip() and not l.lstrip().startswith("#")}
 
 
 def main(argv):
@@ -67,7 +78,7 @@ def main(argv):
         print(f"check-changelog-base-current: ok, the pull request does not change {CHANGELOG} "
               f"(entry files alone merge correctly at any base)")
         return 0
-    have = set(releases(a.repo, a.head))
+    have = set(releases(a.repo, a.head)) | withdrawn(a.repo, a.head)
     missing = [v for v in releases(a.repo, a.base) if v not in have]
     if missing:
         print(f"check-changelog-base-current: the pull request changes {', '.join(touched)}, and its base has "

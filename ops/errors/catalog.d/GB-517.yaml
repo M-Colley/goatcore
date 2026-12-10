@@ -1,0 +1,16 @@
+code: GB-517
+tool: goatbuilder
+title: the goatnet's mutation lock could not be read or written
+what: 'The lock (ADR 1294) lives on the goatnet-locks branch of the overlay checkout''s origin, and it could not be read or written, so the run was refused before anything changed: a check that cannot look does not pass.'
+causes:
+- the overlay checkout's origin is unreachable from this machine (network, VPN, credentials)
+- this tree is neither a git checkout with an origin nor an assembled tree whose .goat-assembled names one
+- a lock record on the branch is not valid JSON or lacks a field
+fixes:
+- 'git -C <overlay checkout> ls-remote origin refs/heads/goatnet-locks — fix whatever stops it'
+- 'goatbuilder lock status shows the records once the branch can be read'
+- 'only for a play that must run now and touches no locked goatnet: GOAT_LOCK_SKIP_REASON=''<why>'' <command> (printed with the run)'
+read: docs/adr/1294-one-holder-changes-a-goatnet-at-a-time.md
+exit: 4
+matches:
+- 'GB-517: '

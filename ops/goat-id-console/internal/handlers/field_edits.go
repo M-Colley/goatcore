@@ -86,6 +86,25 @@ type fieldEdit struct {
 type fieldEditError struct {
 	Status  int
 	Message string
+	// Code, when set, replaces the caller's generic machine token in the API
+	// error body (codeNotOwner).
+	Code string
+}
+
+// apiCode is the machine token for the API error body: the error's own when it
+// has one, otherwise the caller's generic token.
+func (e *fieldEditError) apiCode(generic string) string {
+	if e.Code != "" {
+		return e.Code
+	}
+	return generic
+}
+
+// notOwnerFieldEditError is the refusal for an edit made at a site that does
+// not own the proposal (design island-mode-multi-writer.md §3.1, class 2).
+func notOwnerFieldEditError(owner string) *fieldEditError {
+	return &fieldEditError{Status: http.StatusConflict, Code: codeNotOwner,
+		Message: "another site owns this proposal (" + ownerLabel(owner) + "); edit it there"}
 }
 
 func (e *fieldEditError) Error() string { return e.Message }
@@ -135,6 +154,11 @@ func (s *Server) applyFieldEditsSourced(r *http.Request, id string, fields map[s
 	p, err := s.Onboard.GetProposal(r.Context(), id)
 	if err != nil {
 		return nil, &fieldEditError{Status: http.StatusNotFound, Message: "proposal not found"}
+	}
+	// An edit is written only at the site that owns the proposal. Refused
+	// here, before a draft is completed for the edit.
+	if !s.Onboard.Owns(p.OwnerSite) {
+		return nil, notOwnerFieldEditError(p.OwnerSite)
 	}
 	// The store enforces the same boundary; checking here lets the refusal name
 	// the remedy instead of surfacing a bare row-count miss.
@@ -418,7 +442,7 @@ func (s *Server) apiFieldEdits(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("id")
 	applied, ferr := s.applyFieldEdits(r, id, req.Fields)
 	if ferr != nil {
-		onboardError(w, ferr.Status, "field_edit_refused", ferr.Message)
+		onboardError(w, ferr.Status, ferr.apiCode("field_edit_refused"), ferr.Message)
 		return
 	}
 	onboardJSON(w, http.StatusOK, fieldEditsResponse{ID: id, Applied: applied})

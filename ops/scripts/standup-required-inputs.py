@@ -32,8 +32,10 @@ run will reach and names every gap in one pass:
      store. Each is reported as `produced by phase N of this run`, not as a gap,
      when that step is inside --from/--to and can do it, and when no step before
      it already reads it. A producer outside the range counts for nothing: by the
-     phase-12 gate, what phase 3 should have written must be there. A name nothing in the plan produces stays a refusal. A joiner's secrets
-     are never counted: they are its founder's, not a second genesis.
+     phase-12 gate, what phase 3 should have written must be there. A name nothing in the plan produces stays a refusal. A joiner's phase 3
+     is join-site-secrets.py, never a second genesis: it writes each of the site's
+     names, the shared ones resolving to its founder's, so they count as produced
+     by it.
 
 A requirement under a `when:` the scan can evaluate against the site's vars
 is kept or dropped by it; one it cannot evaluate is reported as CONDITIONAL
@@ -41,6 +43,9 @@ is kept or dropped by it; one it cannot evaluate is reported as CONDITIONAL
 
 usage: standup-required-inputs.py <site> [--profile lan|internet]
                                   [--plan-file FILE] [--no-secrets] [--json] [--ansible-dir DIR]
+       standup-required-inputs.py <site> --env-gate [--ansible-dir DIR]
+         only the names site-bootstrap.yml's required env vars gate asserts, each
+         checked as the scan checks it (join-node runs this before the node changes)
 exit 0 nothing missing · 1 inputs missing · 2 cannot derive
 Offline: reads the repository; contacts no host.
 """
@@ -139,10 +144,12 @@ def plays_in(cmd, default_group):
     """[(playbook, target group, extra vars)] for each ansible-preflight call in a command."""
     out = []
     for g in GREP_GUARD.finditer(cmd):
-        f = ANS / g.group(2)
+        # A guard may read every file of a group's directory (`group_vars/<g>/*.yml`).
+        path = g.group(2)
+        files = sorted(ANS.glob(path)) if any(c in path for c in "*?[") else [ANS / path]
         try:
             pat = g.group(1).replace("[[:space:]]", r"\s")
-            if not re.search(pat, f.read_text(), re.M):
+            if not any(re.search(pat, f.read_text(), re.M) for f in files):
                 return []
         except OSError:
             return []
@@ -412,6 +419,66 @@ def group_vars(group):
     return vals
 
 
+STORAGE_TLS_CODE = "GB-452"
+
+
+def _merged_rows():
+    """fleet-pins.yaml with the lite sidecar's goatnets and deviations merged in."""
+    pins = ANS.parent / "pins"
+    fleet = load_yaml(pins / "fleet-pins.yaml") or {}
+    lite = load_yaml(pins / "lite-pins.yaml") or {}
+    goatnets = dict(fleet.get("goatnets") or {})
+    goatnets.update(lite.get("goatnets") or {})
+    rows = {}
+    for cname, spec in (fleet.get("components") or {}).items():
+        spec = dict(spec or {})
+        devs = dict(spec.get("deviations") or {})
+        devs.update(((lite.get("components") or {}).get(cname) or {}).get("deviations") or {})
+        spec["deviations"] = devs
+        rows[cname] = spec
+    return goatnets, rows
+
+
+def storage_tls_gap(group):
+    """The phase-1 refusal for issue #1555, or None.
+
+    The pinned portal image may read its audit storage over verified HTTPS only
+    (storage_tls: required on its pin, from the image's
+    io.goat.zenoh-portal.storage-tls label). Where the site runs MinIO, phase 3
+    mints the audit reader's secret, so the reader is provisioned, and the
+    portal step in phase 12 refuses unless the site declares storage TLS. Say
+    so here, before any host is touched. Reads the pins and group_vars only."""
+    goatnets, rows = _merged_rows()
+    row = next((s for s in rows.values() if s.get("var") == "portal_image"), None)
+    if row is None:
+        return None
+    goatnet = next((gn for gn, s in goatnets.items() if group in ((s or {}).get("members") or [])), None)
+    devs = row.get("deviations") or {}
+    picked, where = row, "the fleet value"
+    for scope in (group, goatnet):
+        if scope and scope in devs:
+            picked, where = devs[scope] or {}, f"deviation '{scope}'"
+            break
+    if picked.get("absent"):
+        return None
+    # A deviation that declares no storage_tls inherits the row's.
+    if picked.get("storage_tls", row.get("storage_tls")) != "required":
+        return None
+    gv = group_vars(group)
+    if not bool(gv.get("minio_enabled", True)):
+        return None
+    tls = gv.get("minio_tls_enabled", False)
+    endpoint = str(gv.get("minio_s3_endpoint", "https://"))
+    if tls is True and endpoint.startswith("https://"):
+        return None
+    return (f"{STORAGE_TLS_CODE}: the pinned portal image ({where} of the portal row in ops/pins/fleet-pins.yaml, "
+            f"storage_tls: required) reads audit storage over verified HTTPS only, and {group} runs MinIO, so "
+            f"phase 3 provisions the audit reader. Phase 12's portal step refuses without storage TLS. Set "
+            f"minio_tls_enabled: true (and keep minio_s3_endpoint https://) in ops/ansible/group_vars/{group}/, "
+            f"see docs/operations/audit-replay-cutover.md; or set minio_enabled: false there if the site keeps no "
+            f"audit storage.")
+
+
 def inventory_vars(group):
     """Host and group vars the INI inventories (and host_vars/) give members of `group`."""
     keys = {}
@@ -457,6 +524,33 @@ def group_hosts(group):
             if section == group:
                 hosts.add(st.split()[0])
     return hosts
+
+
+FOUNDER_HOST_SET = re.compile(r'FOUNDER_HOST="\$\(python3 \S*inventory-hosts\.py (\S+) .*?--first-host (\S+)')
+
+
+def founder_host(cmd, group, site):
+    """The limit standup puts in FOUNDER_HOST before a founder play, as inventory-hosts.py
+    --first-host works it out: the hosts of the group whose line declares router_role=A,
+    else the hosts named mgmt-<site>-01*. A plan's `-l "$FOUNDER_HOST"` is that limit."""
+    m = FOUNDER_HOST_SET.search(cmd)
+    if m:
+        group, site = m.group(1), m.group(2)
+    declared = []
+    for f in sorted((ANS / "inventory").glob("*.ini")):
+        section = None
+        for line in f.read_text(errors="replace").splitlines():
+            st = line.strip()
+            if not st or st.startswith(("#", ";")):
+                continue
+            if st.startswith("["):
+                section = st.strip("[]")
+                continue
+            parts = st.split()
+            if section == group and any(x.split("=", 1)[1].strip("'\"") == "A"
+                                        for x in parts[1:] if x.startswith("router_role=")):
+                declared.append(parts[0])
+    return ":".join(declared) or f"mgmt-{site}-01*"
 
 
 def limit_matches(pattern, group):
@@ -582,7 +676,10 @@ def minted_leaves(site, cmd, known, repo=None):
         return set()   # half a CA is refused; no CA is refused unless the plan mints one
     rows = [r for r in doc.get("leaves") or [] if isinstance(r, dict) and r.get("name")]
     for tbd in SAN_PLACEHOLDER.findall(json.dumps(rows)):
-        var = "mesh_ip_a" if tbd.endswith(("_MESH_IP_A", "_CORE_A_MESH_IP")) else \
+        # The same three spellings mint-site-certs.sh resolves; TBD_ROUTER_MESH_IP is the
+        # manifest template's own, and a gate that did not know it refused every first run
+        # for the router leaf phase 4 was about to mint.
+        var = "mesh_ip_a" if tbd.endswith(("_MESH_IP_A", "_CORE_A_MESH_IP")) or tbd == "TBD_ROUTER_MESH_IP" else \
               "mesh_ip_b" if tbd.endswith(("_MESH_IP_B", "_CORE_B_MESH_IP")) else None
         if not var or empty(known.get(var)) or "{{" in str(known.get(var)):
             return set()
@@ -601,7 +698,11 @@ class LaterSteps:
             if ph["kind"] == "MANUAL":
                 for name in MANUAL_STORES.findall(ph["cmd"]):
                     self.secrets.setdefault(name, (i, ph))
-            elif "newsite-secrets.sh" in ph["cmd"] and not joiner and phase3_can_write(store):
+            # A founder's phase 3 generates its secrets; a joining site's phase 3
+            # (join-site-secrets.py) writes every name of the same spec, the shared ones
+            # resolving to its founder's.
+            elif (("newsite-secrets.sh" in ph["cmd"] and not joiner) or "join-site-secrets.py" in ph["cmd"]) \
+                    and phase3_can_write(store):
                 for name in phase3_names(site):
                     self.secrets.setdefault(name, (i, ph))
             elif "mint-site-certs.sh" in ph["cmd"] and self.mint is None:
@@ -657,6 +758,29 @@ def deploy_secrets_needed():
         except Exception:
             _DSN = False
     return _DSN or None
+
+
+REQUIRED_ENV_GATES = ("site-bootstrap.yml", "site-preflight.yml")
+
+
+def required_env_names(site):
+    """The names site-bootstrap.yml's gate asserts: the group's required_env_vars,
+    else profile_required_env_vars[mgmt_stack_profile] in
+    vars/site-required-env-vars.yml (a list, or one {{ var }} naming a list), with
+    {{ site_id_upper }} filled in. A name still templated otherwise is left out."""
+    names = site.get("required_env_vars")
+    if not isinstance(names, list):
+        lists = load_yaml(ANS / "vars" / "site-required-env-vars.yml") or {}
+        ref = (lists.get("profile_required_env_vars") or {}).get(str(site.get("mgmt_stack_profile", "")))
+        var = re.fullmatch(r"\{\{\s*(\w+)\s*\}\}", ref.strip()) if isinstance(ref, str) else None
+        names = lists.get(var.group(1)) if var else ref
+    upper = str(site.get("site_id", "")).upper().replace("-", "_")
+    out = []
+    for n in names or []:
+        n = re.sub(r"\{\{\s*site_id_upper\s*\}\}", upper, str(n))
+        if "{{" not in n and n:
+            out.append(n)
+    return out
 
 
 def env_supplied(name):
@@ -811,6 +935,48 @@ def chain_holds(whens, vals):
 
 # ------------------------------------------------------------------- main ---
 
+SHELL_VAR = re.compile(r"\$\{?([A-Z][A-Z0-9_]*)\}?")
+
+
+def shell_expansions(cmd):
+    """Upper-case environment variables a command line expands: `$NAME` and `${NAME}`
+    outside single quotes. Names assigned in the command itself (NAME=...) are not needs."""
+    text = re.sub(r"'[^']*'", "", cmd)
+    assigned = set(re.findall(r"(?:^|[\s;&|(])([A-Z][A-Z0-9_]*)=", text))
+    return sorted({n for n in SHELL_VAR.findall(text) if n not in assigned})
+
+
+def inventory_args(cmd):
+    """The relative inventory files a command passes ansible with -i (a host list such
+    as `-i localhost,` is not a file)."""
+    out = []
+    for m in re.finditer(r"(?:^|\s)-i\s+(['\"]?)([^\s'\",]+)\1(?=\s|$)", cmd):
+        path = m.group(2)
+        if not path.startswith("/") and "," not in path:
+            out.append(path)
+    return out
+
+
+def env_gate(site_name, group):
+    """The required env vars gate alone, as the scan judges it: the names
+    required_env_names() reads for the group, each available under the secrets
+    posture. join-node runs it after its phase-3 secrets step, before the node
+    changes, so an unset name is not first found by site-bootstrap.yml in phase 13."""
+    site = group_vars(group)
+    site.update(inventory_vars(group))
+    site.setdefault("site_id", site_name)
+    names = required_env_names(site)
+    unset = [n for n in names if not env_supplied(n)]
+    for n in unset:
+        print(f"standup-required-inputs {site_name}: {n} is not set: site-bootstrap.yml's required env vars gate "
+              f"asserts it (group_vars/{group} required_env_vars, else its mgmt_stack_profile's list in "
+              f"vars/site-required-env-vars.yml). Set it, or drop it from required_env_vars if no play reads it",
+              file=sys.stderr)
+    if not unset:
+        print(f"standup-required-inputs {site_name}: {len(names)} required env var(s) available")
+    return 1 if unset else 0
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("site")
@@ -829,16 +995,24 @@ def main():
                     help="scan only phases numbered this or higher (default: all)")
     ap.add_argument("--to", dest="to_phase", type=int, default=0,
                     help="scan only phases numbered this or lower (default: all)")
+    ap.add_argument("--env-gate", action="store_true",
+                    help="check only the names site-bootstrap.yml's required env vars gate asserts (no plan read)")
     a = ap.parse_args()
     global ANS
     if a.ansible_dir:
         ANS = Path(a.ansible_dir).resolve()
 
     default_group = a.site.replace("-", "_") + "_hosts"
+    if a.env_gate:
+        return env_gate(a.site, default_group)
     phases = read_plan(a.site, a.profile, a.plan_file)
     if not phases:
         print(f"standup-required-inputs: no plan for {a.site}", file=sys.stderr)
         return 2
+    # Issue #1555: a site whose plan deploys the portal is judged on its storage
+    # TLS at every gate, whatever phase range this scan speaks for, so the first
+    # gate (before phase 2) already names what phase 12 would refuse.
+    tls_gap = storage_tls_gap(default_group) if any("portal-deploy.yml" in ph.get("cmd", "") for ph in phases) else None
 
     # An observability leg is named, not numbered, and runs beside the phases;
     # a range names numbered phases, so the legs are left to the full scan.
@@ -865,6 +1039,8 @@ def main():
         if ph["kind"] == "MANUAL":
             continue
         for play, group, extra, limit in plays_in(ph["cmd"], default_group):
+            if limit == "$FOUNDER_HOST":
+                limit = founder_host(ph["cmd"], default_group, a.site)
             if limit and limit != group and (ANS / "group_vars" / limit).is_dir():
                 group = limit   # the limit names another group: that group's hosts and vars apply
             elif limit and not limit_matches(limit, group):
@@ -910,6 +1086,15 @@ def main():
             if m and not a.no_secrets and not env_supplied(m.group(1)):
                 unsupplied.setdefault((group, var, m.group(1)), set()).add(where)
         _ = where_phase
+        # site-bootstrap.yml and site-preflight.yml assert every name in the
+        # group's required_env_vars, or its profile's default, before any task;
+        # the variables are not looked up by a task, so the scan above misses them.
+        gates = [play for _ph, play, _e in items if Path(play).name in REQUIRED_ENV_GATES]
+        if gates and not a.no_secrets:
+            for name in required_env_names(site):
+                checked += 1
+                if not env_supplied(name):
+                    unsupplied.setdefault((group, "required_env_vars", name), set()).add(f"{gates[0]} (its required env vars gate)")
         if not a.no_secrets:
             gl = _goat_leaf()
             for leaf, by in leaves_needed(g, known, str(site.get("site_id", a.site))):
@@ -978,6 +1163,33 @@ def main():
         if (g, var) in missing:
             missing[(g, var)] |= conditional.pop((g, var))
 
+    # A phase's command line itself can expand an environment variable the operator
+    # sets (phase 5's bootstrap_owner_email="$OWNER_EMAIL"). The phase runner refuses
+    # it unset (GB-369) when the phase starts; the gate names it before phase 2 does
+    # anything. Single-quoted text is not expanded by the shell, so it is left out.
+    for ph in phases:
+        if ph["kind"] == "MANUAL":
+            continue
+        for name in shell_expansions(ph["cmd"]):
+            if not os.environ.get(name):
+                missing.setdefault(("(environment)", name), set()).add(f"phase {ph['phase']} ({ph['label']})")
+    # Every inventory a phase passes ansible (-i <file>, read from ops/ansible) must
+    # exist before phase 2: an internet site's generated relay inventory
+    # (inventory/hosts-<site>.ini, from generate-relays.sh, gitignored) is missing
+    # in a freshly assembled tree, and phase 5's relay connection stopped on it.
+    # A relay inventory that an EARLIER step of the same plan generates
+    # (generate-relays.sh <site> ...) is produced by the run, not a gap.
+    generated = set()
+    for ph in phases:
+        if ph["kind"] == "MANUAL":
+            continue
+        for inv in inventory_args(ph["cmd"]):
+            if not (ANS / inv).exists() and inv not in generated:
+                missing.setdefault(("(inventory)", inv), set()).add(f"phase {ph['phase']} ({ph['label']})")
+        gen = re.search(r"generate-relays\.sh'? +([A-Za-z0-9_-]+)", ph["cmd"])
+        if gen:
+            generated.add(f"inventory/hosts-{gen.group(1)}.ini")
+
     missing_rows = [{"group": g, "var": v, "required_by": sorted(w)} for (g, v), w in sorted(missing.items())]
     # Names only: the variable a site sets and the environment name it reads. No value is read here.
     unsupplied_rows = [{"group": g, "var": v, "env": e, "required_by": sorted(w)} for (g, v, e), w in sorted(unsupplied.items())]
@@ -992,10 +1204,16 @@ def main():
     if a.json:
         print(json.dumps({"site": a.site, "checked": checked, "missing": missing_rows, "secrets": unsupplied_rows,
                           "conditional": conditional_rows, "skipped": skipped_rows, "leaves": leaf_rows,
-                          "produced": produced_rows}, indent=2))
+                          "produced": produced_rows, "storage_tls": tls_gap}, indent=2))
     else:
+        if tls_gap:
+            print(f"FAIL  tls    {default_group}: {tls_gap}")
         for r in missing_rows:
-            print(f"FAIL  input  {r['group']}: {r['var']} is required and not set — required by {', '.join(r['required_by'][:3])}")
+            where = ""
+            if r['group'] == "(environment)" and r['var'] == "OWNER_EMAIL":
+                # The bootstrap owner has two homes: the environment, or the grown config.
+                where = "; export OWNER_EMAIL, or declare deploy.owner in ops/goatbuilder/goatbuilder.yaml"
+            print(f"FAIL  input  {r['group']}: {r['var']} is required and not set — required by {', '.join(r['required_by'][:3])}{where}")
         for r in unsupplied_rows:
             print(f"FAIL  secret {r['group']}: {r['var']} reads env {r['env']}, which the secrets posture does not supply — required by {', '.join(r['required_by'][:2])}")
         for r in leaf_rows:
@@ -1018,7 +1236,34 @@ def main():
             except Exception:  # a posture that cannot answer falls back to the generic fix line below
                 hint = []
             print("fix: " + (" ".join(hint) if hint else "supply each secret above under your secrets posture (ops/scripts/with-secrets <command>)"))
-    return 1 if (missing_rows or unsupplied_rows or leaf_rows) else 0
+    rc = 1 if (missing_rows or unsupplied_rows or leaf_rows or tls_gap) else 0
+    # The run reads and writes the secret store later (phase 3 stores the site's
+    # secrets, phase 12 the service tokens). Ask once, here, before any host is
+    # touched, whether it answers without a person; never ask again mid-run.
+    if not a.no_secrets and not a.json and (a.from_phase or 0) <= 1:
+        p = posture()
+        try:
+            ok, text = p.answers(str(REPO)) if p else (True, "")
+        except Exception:  # noqa: BLE001 - a posture that cannot ask is not a refusal
+            ok, text = True, ""
+        if not ok:
+            print(f"FAIL  store  GB-392: {text}. Nothing was done on any host; fix it, then re-run.")
+            rc = 1
+        else:
+            if text and text != "not asked":
+                print("ok    store  the secret store answered a read")
+            # A store that answers a read may still refuse the run's writes (no
+            # write access to the vault, a read-only values file). Ask now too.
+            try:
+                wok, wtext = p.writable(str(REPO)) if p and hasattr(p, "writable") else (True, "")
+            except Exception:  # noqa: BLE001 - a posture that cannot ask is not a refusal
+                wok, wtext = True, ""
+            if not wok:
+                print(f"FAIL  store  GB-453: {wtext}. Nothing was done on any host; fix it, then re-run.")
+                rc = 1
+            elif wtext and wtext != "not asked":
+                print("ok    store  the secret store can take the run's writes")
+    return rc
 
 
 if __name__ == "__main__":

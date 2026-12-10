@@ -1,0 +1,7 @@
+# Goes into ops/validation/goatnet-runners.yaml: the goatnet's entry under its top-level map.
+# Re-thread the name zagros and the documentation address 192.0.2.10 for your site.
+  zagros:
+    name: zagros
+    goat_via: ""
+    intake_resolve: ""
+    values: ops/validation/values-zagros.yaml

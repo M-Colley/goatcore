@@ -1,0 +1,4 @@
+# dco looks forward only. A commit whose committer time is earlier than this
+# UTC time is not read: it was made before the check existed.
+# One line, `YYYY-MM-DDTHH:MM:SSZ`. The same rule as commit-identity (ADR 1276).
+2026-12-08T00:00:00Z

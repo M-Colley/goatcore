@@ -1,0 +1,17 @@
+# {{ ansible_managed }}
+# Reloads postgres-a's configuration, which reloads its TLS certificate, key
+# and trust bundle, after postgres-a-spiffe-helper rewrote them. Triggered by
+# postgres-a-tls-reload.path. The pause lets the helper finish writing all
+# three files, so one rotation is one reload. A reload that cannot load the
+# new files keeps the files it already serves. Rendered by
+# tasks/postgres-a-tls.yml.
+[Unit]
+Description=Reload postgres-a's TLS files
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+TimeoutStartSec=60
+ExecStartPre=/bin/sleep {{ postgres_tls_reload_settle_s }}
+ExecStart=/usr/bin/docker exec postgres-a psql -U postgres -AtXqc "SELECT pg_reload_conf()"

@@ -354,7 +354,7 @@ x-secrets-003-title = odbijam zapisati vrijednosti tajni u datoteku koju bi git 
 x-secrets-003-what = `secrets init` zapisuje vrijednosti u čistom tekstu, pa odbija putanju koja nije u gitignoreu.
 x-secrets-003-cause-1 = --file navodi putanju unutar repozitorija koju .gitignore ne pokriva
 x-secrets-004-title = bao:// reference trebaju OpenBao injector
-x-secrets-004-what = okruženje sadrži bao:// reference, a ops/secrets/openbao/run (injector OpenBao storea, ADR 1203) nije u ovom checkoutu.
+x-secrets-004-what = okruženje sadrži bao:// reference, a ops/secrets/openbao/run (injector OpenBao storea, ADR 1212) nije u ovom checkoutu.
 x-secrets-004-cause-1 = .refs datoteka sadrži bao:// retke u checkoutu koji je stariji od OpenBao storea
 x-secrets-005-title = git-crypt datoteka je još šifrirana
 x-secrets-005-what = deklarirani store je git-crypt, a njegova datoteka nije otključana na ovom laptopu, pa se vrijednosti ne mogu pročitati.
@@ -516,7 +516,7 @@ gb-075-cause-2 = disk je pun
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 gb-074-title = preuzeti goatbuilder nije potvrđen svojim izdanjem
-gb-074-what = Prije bilo kakve izmjene, update provjerava slaže li se <asset>.sha256 koji poslužuje surface sa SHA256SUMS izdanja, potvrđuje li se potpis datoteke SHA256SUMS prema identitetu release workflowa (kad je cosign na PATH-u) i odgovara li hash preuzetog binarija tom digestu. Jedna od provjera nije prošla pa je instalacija odbijena; instalirani binarij je nepromijenjen.
+gb-074-what = Prije bilo kakve izmjene, update provjerava slaže li se <asset>.sha256 koji poslužuje surface sa SHA256SUMS izdanja i odgovara li hash preuzetog binarija tom digestu. Jedna od provjera nije prošla pa je instalacija odbijena; instalirani binarij je nepromijenjen. Potpis datoteke SHA256SUMS provjerava sam binarij; potpis koji se ne potvrdi je GB-261, a stariji goatbuilder ga prijavljuje kao GB-074.
 gb-074-cause-1 = surface je usred deploya, a binarij, njegov checksum i SHA256SUMS potječu iz različitih izdanja
 gb-074-cause-2 = preuzimanje je izmijenjeno ili skraćeno na putu
 gb-074-cause-3 = potpis nad SHA256SUMS nije iz release workflowa repozitorija koji navodi goatbuilder.yaml

@@ -1,0 +1,54 @@
+---
+# simple-bn — install a simple boundary node and its monitor from the goatnet's declaration
+# (ADR 1253, docs/design/simple-boundary-node.md). Driven by `simple_bn` in the boundary
+# host group's vars (the private overlay); nothing here names a goatnet or a receiver.
+#
+# The receiver's HOST:PORT is a secret-class value: it is read from the env var the
+# declaration names (`simple_bn.receiver.dest_env`, filled from the secret store by
+# with-secrets) and written only to /etc/simple-bn/receiver.env (mode 600).
+simple_bn: {}
+simple_bn_state: present            # present | absent
+simple_bn_root: /opt/simple-bn
+simple_bn_etc: /etc/simple-bn
+# goatcore's ops/simple-bn/ in the assembled tree, and the tree's root for the profiles path
+simple_bn_src: "{{ playbook_dir }}/../simple-bn"
+simple_bn_tree_root: "{{ playbook_dir }}/../.."
+simple_bn_monitor_port: 8740
+# input: fabric - the Python zenoh client, pinned with the fleet (zenoh-version-pinning.md)
+simple_bn_zenoh_version: "1.10.2"
+simple_bn_encryption_by_stage: {0: none, 1: wireguard, 2: receiver-transport}
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+simple_bn_packages_ipsec:
+  - charon-systemd
+  - strongswan-swanctl
+simple_bn_packages_fabric:
+  - python3-venv
+
+# Validated cryptography on this host (docs/design/validated-encryption-every-hop.md, row 2; ADR 1263
+# decision 8). Off by default; deployment follows goatbuilder 1.0. When on, the host's OpenSSL FIPS
+# provider (Ubuntu Pro FIPS, or OpenSSL's validated release built from source) must already be
+# installed: the role points strongSwan's openssl plugin and the monitors at it through
+# simple_bn_fips_openssl_conf, refuses to go on unless the provider is active with fips=yes as the
+# default property, and records the module's CMVP certificate number. A kernel reporting
+# fips_enabled is not a certificate.
+simple_bn_fips: false
+simple_bn_fips_cmvp_certificate: ""
+simple_bn_fips_module_cnf: /usr/lib/ssl/fipsmodule.cnf
+simple_bn_fips_openssl_conf: "{{ simple_bn_etc }}/openssl-fips.cnf"
+# Proposal tokens on the FIPS Approved list (ADR 1263 decision 6). Every token of every IKE and ESP
+# proposal must match; anything else (chacha20poly1305, curve25519, sha1, modp1024 ...) is refused.
+simple_bn_fips_proposal_token: '^(aes(128|192|256)(gcm(8|12|16))?|prfsha(256|384|512)|sha(256|384|512)|ecp(256|384|521)|modp(2048|3072|4096|6144|8192)|esn|noesn)$'
+
+# TLS on both monitors: TLS 1.3 only, a client certificate from simple_bn_monitor_tls_client_ca
+# required. The three files must already be on the host (made or issued for it); systemd hands them
+# to the monitor as credentials. With simple_bn_fips the monitor also starts only on the FIPS provider.
+# The role's health check presents simple_bn_monitor_tls_check_cert/_key when set; without them it
+# proves the TLS listener verifies against the CA and refuses a client with no certificate.
+simple_bn_monitor_tls: false
+simple_bn_monitor_tls_cert: /etc/simple-bn/tls/monitor.crt
+simple_bn_monitor_tls_key: /etc/simple-bn/tls/monitor.key
+simple_bn_monitor_tls_client_ca: /etc/simple-bn/tls/monitor-ca.crt
+simple_bn_monitor_tls_check_cert: ""
+simple_bn_monitor_tls_check_key: ""

@@ -6,7 +6,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"path/filepath"
@@ -708,7 +707,7 @@ func (s *Server) onboardSlotSystem(w http.ResponseWriter, r *http.Request, req c
 		writeError(w, http.StatusInternalServerError, "mark_bundle", err.Error())
 		return
 	}
-	if err := s.reg.StampSlotCertAt(r.Context(), anchor, res.BundleToken, res.TarballPath, slot.Generation, identityID); err != nil {
+	if err := s.reg.StampSlotCertAt(r.Context(), anchor, res.TarballPath, slot.Generation, identityID); err != nil {
 		writeError(w, http.StatusConflict, "slot_changed_hands", err.Error())
 		return
 	}
@@ -813,6 +812,16 @@ func (s *Server) rotateAnchor(w http.ResponseWriter, r *http.Request, prefix str
 	var gen int64
 	rotIdentity := ""
 	if slotMode {
+		// Island mode: a slot is re-issued only at the site that holds it,
+		// before anything moves (the generation, the key, the leaf).
+		if err := s.reg.RequireSlotOwner(r.Context(), prefix); errors.Is(err, registry.ErrNotOwnerSite) {
+			writeError(w, http.StatusConflict, "not_owner_site",
+				"a slot is re-issued at the site that holds it: "+err.Error())
+			return
+		} else if err != nil && !errors.Is(err, registry.ErrNotFound) {
+			writeError(w, http.StatusInternalServerError, "db", err.Error())
+			return
+		}
 		if sl, err := s.reg.SlotByID(r.Context(), prefix); err == nil && sl.IdentityID != nil {
 			rotIdentity = *sl.IdentityID
 		}
@@ -867,7 +876,7 @@ func (s *Server) rotateAnchor(w http.ResponseWriter, r *http.Request, prefix str
 	// StampSlotCert is re-mint-aware: it overwrites the bundle pointer +
 	// minted timestamps and leaves the assignment intact.
 	if slotMode {
-		if err := s.reg.StampSlotCertAt(r.Context(), prefix, res.BundleToken, res.TarballPath, gen, rotIdentity); err != nil {
+		if err := s.reg.StampSlotCertAt(r.Context(), prefix, res.TarballPath, gen, rotIdentity); err != nil {
 			writeError(w, http.StatusConflict, "slot_changed_hands", err.Error()+"; the rotated bundle is not handed out")
 			return
 		}
@@ -1142,12 +1151,7 @@ func (s *Server) validateFormatAgainstLatestSchema(ctx context.Context, topicID 
 		}
 		return nil
 	}
-	rc, err := s.schemas.Open(row.FilePath)
-	if err != nil {
-		return nil
-	}
-	defer rc.Close()
-	body, err := io.ReadAll(rc)
+	body, err := row.Body(s.schemas.Open)
 	if err != nil {
 		return nil
 	}
@@ -1203,6 +1207,9 @@ func (s *Server) updateVendor(w http.ResponseWriter, r *http.Request) {
 	if err := s.reg.UpdateVendorDisplayName(r.Context(), prefix, *req.DisplayName); err != nil {
 		if err == registry.ErrNotFound {
 			writeError(w, http.StatusNotFound, "notfound", "vendor not found")
+			return
+		}
+		if writeNotOwnerSite(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
@@ -1279,6 +1286,9 @@ func (s *Server) setVendorSponsorship(w http.ResponseWriter, r *http.Request) {
 	if err := s.reg.UpdateVendorSponsorship(r.Context(), prefix, req.Authorized, maxTier, email); err != nil {
 		if err == registry.ErrNotFound {
 			writeError(w, http.StatusNotFound, "notfound", "identity not found")
+			return
+		}
+		if writeNotOwnerSite(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
@@ -1597,11 +1607,7 @@ func bundleURL(vendor, token string) string {
 // renderACL pulls the approved-vendor list out of the registry and asks
 // the renderer to write + reload zenohd's config.
 func (s *Server) renderACL(ctx context.Context) error {
-	prefixes, err := s.reg.ApprovedVendorPrefixes(ctx)
-	if err != nil {
-		return err
-	}
-	return s.aclRender.Render(ctx, prefixes)
+	return RenderApprovedOrgs(ctx, s.reg, s.aclRender)
 }
 
 // handleAuditEvents serves the durable audit rows (operator-gated). The

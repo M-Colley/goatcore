@@ -65,6 +65,14 @@ class Accepts(unittest.TestCase):
         self.assertEqual(f["apex"], "netbird.fixture.example.org")
         self.assertIn('spire_trust_domain: "fixture.fixture.lan"', render.spire_yml(f))
 
+    def test_fabric_health_s_identity_is_in_its_own_file_not_in_spire_yml(self):
+        # Tutorial 2 copies the founder's spire.yml to a joiner, which reads a
+        # static identity (GB-509): the founder's "spire" lives in fabric-health.yml.
+        f = facts()
+        self.assertNotIn("fabric_health_identity_source", render.spire_yml(f))
+        self.assertEqual(yaml.safe_load(render.fabric_health_yml(f)), {"fabric_health_identity_source": "spire"})
+        self.assertIn("fabric-health.yml", [p.name for p in render.whole_files(f)])
+
 
 class Refuses(unittest.TestCase):
     def refused(self, internet, needle):

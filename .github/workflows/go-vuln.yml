@@ -1,0 +1,78 @@
+# govulncheck on every tracked Go module, one matrix row each, except
+# signal-server, which needs its generated bindings to compile and is scanned
+# in signal-server.yml. Any reported vulnerability fails the run.
+#
+# ci.yml calls it (job go-vuln) when a pull request or merge-queue entry
+# touches the go job's inputs (a Go module, or a path in
+# ops/ci/go-job-inputs.txt). It also runs on main every day, so an advisory
+# published against code that did not change turns main's run red within a
+# day, not on whichever pull request happens to run next.
+#
+# The coverage guard (ops/ci/check_go_vuln_coverage.py, run by ci.yml's
+# python-and-ansible) refuses a tracked module with no row, a row with no
+# module, and a scan step that is not the pinned, blocking command below.
+name: go-vuln
+
+on:
+  workflow_call:
+  schedule:
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  go-vuln:
+    name: govulncheck (${{ matrix.module }})
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      # apt-failover pulls its package cache image from ghcr.io when the mirror fails.
+      packages: read
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        module:
+          - ops/admit-audit
+          - ops/door-admit
+          - ops/enrollment
+          - ops/federation/reference
+          - ops/goat-id-console
+          - ops/goat-pod-api
+          - ops/goat-zenoh-portal
+          - ops/grant-crypto
+          - ops/grant-crypto/sdk/bindings/go
+          - ops/mgmt-host-bootstrap
+          - ops/onboard-runner
+          - ops/relay-probe
+          - ops/signal-federation-probe
+          - ops/smoketest
+          - ops/snitch
+          - ops/time-hygiene
+          - ops/wg-cp0-mesh-reach
+          - ops/zenoh/loadgen
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/apt-failover
+      - uses: ./.github/actions/setup-go-main-cache
+        with:
+          # A patched Go release for the standard-library scan.
+          go-version: '1.26.11'
+          # go.* not go.sum: a dependency-free module carries no go.sum, and
+          # setup-go trips on a pattern that resolves to nothing.
+          cache-dependency-path: ${{ matrix.module }}/go.*
+      - name: Install CGO deps for go-piv modules (libpcsclite)
+        timeout-minutes: 8
+        if: matrix.module == 'ops/enrollment' || matrix.module == 'ops/wg-cp0-mesh-reach'
+        # Both import go-piv/piv-go/v2, a CGO binding to libpcsclite;
+        # govulncheck compiles the package before scanning.
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120 update
+          sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq libpcsclite-dev
+      - name: govulncheck
+        working-directory: ${{ matrix.module }}
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
+          govulncheck ./...

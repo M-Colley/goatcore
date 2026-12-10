@@ -32,6 +32,7 @@
         quiet: true
 
     - name: "reinit | initdb encoding in {{ _pem_workdir }}/.env"
+      diff: false
       ansible.builtin.lineinfile:
         path: "{{ _pem_workdir }}/.env"
         regexp: '^POSTGRES_INITDB_ARGS='
@@ -114,6 +115,15 @@
       register: _pem_globals
       changed_when: "'already' not in _pem_globals.stdout"
 
+    # Each database is restored in parts (files/pg-restore-owners.py): its
+    # pre-data (the database, schemas, types, functions, tables, owners and
+    # grants) as postgres; then every data and post-data entry owned by a
+    # role other than postgres over that owner's own local connection, so the
+    # CHECK constraints its rows meet, including those pg_dump moves to
+    # post-data, and the indexes and foreign keys it builds run as that
+    # owner; the rest as postgres. Every part runs in the archive's order. A
+    # part run as postgres starts with role=none: it runs as postgres whatever
+    # role setting the restored database carries.
     - name: "reinit | databases"
       ansible.builtin.shell:
         executable: /bin/bash
@@ -121,13 +131,57 @@
           set -euo pipefail
           D={{ _pem_rundir | quote }}; C={{ _pem_c | quote }}
           T={{ (_pem_dir ~ '/bin/pg-utf8-stream.py') | quote }}
+          O={{ (_pem_dir ~ '/bin/pg-restore-owners.py') | quote }}
+          L=/tmp/pem-restore.list
+          # The plan reads an entry's owner as the last word of its listing line.
+          odd=$(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres "$C" \
+            psql -X -q -tA -v ON_ERROR_STOP=1 -U postgres -d template1 \
+            -c "SELECT string_agg(rolname, ', ') FROM pg_roles WHERE rolname !~ '^[A-Za-z_][A-Za-z0-9_]*\$'")
+          if [ -n "$odd" ]; then
+            echo "role names that are not plain identifiers: $odd; nothing dropped" >&2
+            exit 1
+          fi
           while read -r db; do
             [ -f "$D/restored-db-$db.ok" ] && { echo "$db: already restored"; continue; }
+            W="$D/restore-$db"
+            mkdir -p "$W"
+            docker exec -i -u postgres "$C" pg_restore -l < "$D/db-$db.dump" > "$W/all.toc"
+            for s in pre-data data post-data; do
+              docker exec -i -u postgres "$C" pg_restore -l --section="$s" < "$D/db-$db.dump" > "$W/$s.toc"
+            done
+            python3 "$O" plan "$W"
+            while read -r n role; do
+              [ "$role" = postgres ] && continue
+              login=$(printf '%s\n' "SELECT rolcanlogin FROM pg_roles WHERE rolname = :'r'" \
+                | docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres "$C" \
+                    psql -X -q -tA -v ON_ERROR_STOP=1 -v r="$role" -U postgres -d template1)
+              if [ "$login" != t ]; then
+                echo "$db: role $role owns part $n of its data or post-data and cannot log in; nothing dropped" >&2
+                exit 1
+              fi
+            done < "$W/plan.txt"
             docker exec -u postgres "$C" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d template1 \
               -c "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)"
-            docker exec -i -u postgres "$C" pg_restore --create -f - < "$D/db-$db.dump" \
-              | python3 "$T" filter --repair {{ postgres_encoding_migrate_repair | quote }} \
-              | docker exec -i -u postgres "$C" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d template1 >/dev/null
+            while read -r n role; do
+              docker exec -i -u postgres "$C" sh -c 'cat > "$1"' sh "$L" < "$W/$n.list"
+              if [ "$n" = 00 ]; then
+                docker exec -i -u postgres "$C" pg_restore --create -L "$L" -f - < "$D/db-$db.dump" \
+                  | python3 "$T" filter --repair {{ postgres_encoding_migrate_repair | quote }} \
+                  | docker exec -i -e 'PGOPTIONS=-c role=none' -u postgres "$C" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d template1 >/dev/null
+              elif [ "$role" = postgres ]; then
+                # A part run as postgres reads no view or foreign table, which a
+                # login could have put in place of one of its tables.
+                docker exec -i -u postgres "$C" pg_restore -L "$L" -f - < "$D/db-$db.dump" \
+                  | python3 "$T" filter --repair {{ postgres_encoding_migrate_repair | quote }} \
+                  | docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c role=none' \
+                      -u postgres "$C" psql -X -q -v ON_ERROR_STOP=1 -U postgres -d "$db" >/dev/null
+              else
+                docker exec -i -u postgres "$C" pg_restore -L "$L" -f - < "$D/db-$db.dump" \
+                  | python3 "$T" filter --repair {{ postgres_encoding_migrate_repair | quote }} \
+                  | docker exec -i -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp' -u postgres "$C" \
+                      psql -X -q -v ON_ERROR_STOP=1 -U "$role" -d "$db" >/dev/null
+              fi
+            done < "$W/plan.txt"
             touch "$D/restored-db-$db.ok"
             echo "$db: restored"
           done < "$D/databases.txt"

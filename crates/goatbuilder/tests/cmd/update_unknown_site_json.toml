@@ -48,4 +48,5 @@ stdout = """
 """
 stderr = """
 goatbuilder: `nowhere` is not a goatnet site this checkout declares (no ops/ansible/group_vars/nowhere_hosts/ under ../..): run from a goat checkout (or -C <checkout>), or set GOATBUILDER_UPDATE_URL
+  (GB-072 — goatbuilder explain GB-072)
 """

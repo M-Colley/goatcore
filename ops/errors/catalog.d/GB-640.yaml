@@ -1,0 +1,13 @@
+code: GB-640
+tool: goatbuilder
+title: the router host's slot-fragment reload script is older than the portal role
+what: "Phase 12's portal role waits for the router to load the portal's slot fragment by running the reload script the goat-zenoh role installed on the router's host with --check (roles/goat-zenoh-portal/tasks/router-wait.yml). The script there does not offer --check, so the router role deployed on that host predates this portal role and the wait could only time out. The role refused before waiting. The portal itself was already started."
+causes:
+- the portal role was deployed from a newer goatcore than the router role last deployed on that host
+fixes:
+- 'deploy the router role on that host first, phase 9: goatbuilder standup <goatnet> --site <site> --from 9 --to 9'
+- 'then resume: goatbuilder standup <goatnet> --site <site> --from 12'
+read: ops/ansible/roles/goat-zenoh-portal/README.md
+exit: 1
+matches:
+- 'GB-640: '

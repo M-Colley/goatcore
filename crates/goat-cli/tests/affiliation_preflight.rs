@@ -19,9 +19,24 @@ fn malformed_catalog_is_refused_before_native_provisioning() {
     .unwrap();
     for dry_run in [false, true] {
         let mut cmd = Command::new(env!("CARGO_BIN_EXE_goat"));
-        cmd.env_clear().env("GOAT_OPERATOR_HANDLE", "onboard-runner-fixture").env("GOAT_ORY_AFF_TRAIT_ENABLED", "true")
-            .args(["--profile-dir", temp.path().to_str().unwrap(), "admin", "onboard", "fixture", "--native", "--env", "zagros", "--repo-root", temp.path().to_str().unwrap()]);
-        if dry_run { cmd.arg("--dry-run"); }
+        cmd.env_clear()
+            .env("GOAT_OPERATOR_HANDLE", "onboard-runner-fixture")
+            .env("GOAT_ORY_AFF_TRAIT_ENABLED", "true")
+            .args([
+                "--profile-dir",
+                temp.path().to_str().unwrap(),
+                "admin",
+                "onboard",
+                "fixture",
+                "--native",
+                "--env",
+                "zagros",
+                "--repo-root",
+                temp.path().to_str().unwrap(),
+            ]);
+        if dry_run {
+            cmd.arg("--dry-run");
+        }
         let out = cmd.output().unwrap();
         let err = String::from_utf8_lossy(&out.stderr);
         assert!(!out.status.success());

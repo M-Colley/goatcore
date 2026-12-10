@@ -1,0 +1,15 @@
+---
+# goat-zenoh-portal-store / schema.yml: whether the installer installs the
+# portal registry's schema (tasks/schema-install.yml, ADR 1288).
+#
+# portal_store_install_sql false (the default): nothing here. The registry
+# database belongs to the portal's login (tasks/postgres-db.yml) and the
+# portal applies its own migrations at start, as every portal image pinned
+# before the installer path does; such an image has no install-sql.
+#
+# portal_store_install_sql true: schema-install.yml runs `install-sql` from
+# portal_image. The pin that moves portal_image to a build with install-sql
+# turns this on in the same change, so the image and the path move together.
+- name: goat-zenoh-portal-store | schema — the installer installs the registry schema (portal_store_install_sql)
+  ansible.builtin.include_tasks: schema-install.yml
+  when: portal_store_install_sql | bool

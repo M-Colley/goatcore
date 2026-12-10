@@ -276,7 +276,7 @@ func TestBackfillSectorFromKind(t *testing.T) {
 	if _, err := s.db.ExecContext(context.Background(), `UPDATE orgs SET sector = '', gov_branch = ''`); err != nil {
 		t.Fatalf("reset: %v", err)
 	}
-	if err := backfillSectorFromKind(s.db); err != nil {
+	if err := backfillSectorFromKind(s.db, everyRow); err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
 
@@ -314,7 +314,7 @@ func TestBackfillSectorFromKind(t *testing.T) {
 	if _, err := s.db.ExecContext(context.Background(), `UPDATE orgs SET sector = 'civil-society' WHERE id = 'our-army'`); err != nil {
 		t.Fatalf("hand edit: %v", err)
 	}
-	if err := backfillSectorFromKind(s.db); err != nil {
+	if err := backfillSectorFromKind(s.db, everyRow); err != nil {
 		t.Fatalf("second backfill: %v", err)
 	}
 	if v, _ := s.GetOrg("our-army"); v.Sector != "civil-society" {
@@ -431,7 +431,7 @@ func TestBackfillNationAlpha3(t *testing.T) {
 			t.Fatalf("reset %s: %v", o.id, err)
 		}
 	}
-	if err := backfillNationAlpha3(s.db); err != nil {
+	if err := backfillNationAlpha3(s.db, everyRow); err != nil {
 		t.Fatalf("backfill: %v", err)
 	}
 
@@ -453,7 +453,7 @@ func TestBackfillNationAlpha3(t *testing.T) {
 	}
 
 	// Idempotent: a second run must change nothing.
-	if err := backfillNationAlpha3(s.db); err != nil {
+	if err := backfillNationAlpha3(s.db, everyRow); err != nil {
 		t.Fatalf("second backfill: %v", err)
 	}
 	for id, wantNation := range want {

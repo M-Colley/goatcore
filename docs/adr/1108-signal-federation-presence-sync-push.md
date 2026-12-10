@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed — **built + rig-validated 2026-07-29** (config-gated, default off) |
+| Status | Accepted — built in part, behind `--presence-sync` (default off): decisions 1 to 3, the `PresenceUpdate` RPC, the remote presence map and the direct forward with broadcast fallback (`signal-server/internal/server/presence.go`, `federation.go`, `exchange.go`, `proto/federation.proto`; from the initial import c106fc038); decision 4 not built: a failed direct forward falls back to broadcast, and `forward_failed` does not read presence |
 | Date | 2026-07-29 |
 | Repo scope | signal-server (federation path: `internal/server/federation.go`, `exchange.go`, the `SignalFederation` gRPC surface) |
 | Related | [ADR 1085](1085-relay-ingress-dispatch.md) (relay ingress dispatch + federation transport) · ADR 1100 (reproduce-and-fix rig) · F-265 (silent cross-shard miss + the `forward_failed` fix) · F-256 · `zenoh-brokerless-consequences.md` (the no-broker discipline this must honor) |

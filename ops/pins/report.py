@@ -174,7 +174,7 @@ def render(goatnets, components, caps, member_of):
     A("could not be evaluated, the other means there was nothing to read. Collapsing them would let a")
     A("missing key hide behind a templating excuse.")
     A("")
-    A("Scope is **forward-only** (operator decision, 2026-08-02): only goatnets listed in")
+    A("Scope is **forward-only** (decided 2026-08-02): only goatnets listed in")
     A("`ops/pins/fleet-pins.yaml` appear. Environments this report does not govern are named in the")
     A("last section rather than dropped.")
 
@@ -218,6 +218,8 @@ def render(goatnets, components, caps, member_of):
         A("| Component | Var | " + " | ".join("`%s`" % m for m in members) + " | Node parity |")
         A("|---|---|" + "---|" * len(members) + "---|")
         for cname, spec in components.items():
+            if resolve.opted_out(spec, gn):
+                continue
             texts, graded, declared = [], {}, False
             for m in members:
                 value, dev = resolve.resolve(spec, m, gn)
@@ -239,6 +241,8 @@ def render(goatnets, components, caps, member_of):
         A("Full refs and the reason behind every deviation:")
         A("")
         for cname, spec in components.items():
+            if resolve.opted_out(spec, gn):
+                continue
             A("- **%s** (`%s`)" % (cname, spec["var"]))
             for m in members:
                 value, dev = resolve.resolve(spec, m, gn)
@@ -251,6 +255,11 @@ def render(goatnets, components, caps, member_of):
                     A("    - DEVIATION: %s" % " ".join(str(dev.get("reason")).split()))
                     if dev.get("until"):
                         A("    - until: %s" % dev["until"])
+                    if resolve.deviation_scope(spec, m, gn) == m:
+                        # ADR 1256: what this member deviation overrides. validate()
+                        # already refused a stale or missing one, so the two agree.
+                        A("    - over: `%s` (goatnet `%s` resolves `%s` without it)"
+                          % (dev.get("over"), gn, resolve.goatnet_resolution(spec, gn)))
 
         # -- ungoverned tail ------------------------------------------------
         A("")
@@ -483,6 +492,8 @@ def run(args):
             return 1
 
     del args  # one mode; --stdout is accepted for explicitness and changes nothing
+    for warning in resolve.redundant_member_deviations(goatnets, components, member_of):
+        sys.stderr.write(warning + "\n")
     sys.stdout.write(render(goatnets, components, caps, member_of))
     return 0
 

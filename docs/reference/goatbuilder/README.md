@@ -1,5 +1,14 @@
 # goatbuilder reference
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="../../assets/goatbuilder-roles-dark.svg">
+    <img src="../../assets/goatbuilder-roles-light.svg" width="760" alt="Fourteen machine roles on one site plan, and a place for your own. goatbuilder builds all fourteen today (core, obs, phone, break-glass, network-gear jump box, goat-processors, federation and simple boundaries, octo-pod, Billie node with its kids, scapegoat, vendor gateway, first-bite, and network tap) plus custom overlay roles.">
+  </picture>
+</p>
+
+One tool for every machine in a goatnet, not only the core servers.
+
 The complete reference for `goatbuilder` and the deployment processes around
 it. These files are the source of the goatbuilder book, which
 `docs/goatbuilder-book/compose.sh` builds and the goat-docs role serves at

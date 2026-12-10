@@ -44,6 +44,53 @@
       changed_when: false
       register: standup_images
 
+    # --bundle (docs/design/site-bundle.md, build order step 3): the site bundle's
+    # OCI image layout is loaded on each host first, so the pull below finds each
+    # image by its digest and fetches only what the bundle lacked.
+    - name: the bundle is a site bundle with an image layout
+      ansible.builtin.stat:
+        path: "{{ standup_bundle }}/images/index.json"
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: standup_bundle_index
+      when: standup_bundle | default('') | length > 0
+
+    - name: the bundle holds an image layout
+      ansible.builtin.assert:
+        that: standup_bundle_index.stat.exists
+        fail_msg: "{{ standup_bundle }}/images/index.json is missing: build the bundle with goatbuilder bundle <env> --site <site>"
+      run_once: true
+      when: standup_bundle | default('') | length > 0
+
+    - name: the bundle's image layout, as one archive on this machine
+      ansible.builtin.command:
+        argv: [tar, -C, "{{ standup_bundle }}/images", -cf, "{{ standup_bundle }}/images.tar", .]
+      delegate_to: localhost
+      become: false
+      run_once: true
+      changed_when: false
+      when: standup_bundle | default('') | length > 0
+
+    - name: the archive on the host
+      ansible.builtin.copy:
+        src: "{{ standup_bundle }}/images.tar"
+        dest: /var/tmp/goat-site-bundle-images.tar
+        mode: "0600"
+      when: standup_bundle | default('') | length > 0
+
+    - name: the bundle's images loaded on the host
+      ansible.builtin.command:
+        argv: [docker, load, -i, /var/tmp/goat-site-bundle-images.tar]
+      changed_when: true
+      when: standup_bundle | default('') | length > 0
+
+    - name: the archive removed from the host
+      ansible.builtin.file:
+        path: /var/tmp/goat-site-bundle-images.tar
+        state: absent
+      when: standup_bundle | default('') | length > 0
+
     - name: nothing to pull
       ansible.builtin.debug:
         msg: "{{ standup_images.stderr | default('', true) or ('no pinned image for ' ~ target) }}"

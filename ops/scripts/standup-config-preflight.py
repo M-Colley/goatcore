@@ -232,6 +232,90 @@ def _mgmt_hosts_children(inv):
     return out if seen else None
 
 
+def _group_hosts(inv, group):
+    """The host names listed under [<group>] in `inv` ([] when absent)."""
+    if not inv.is_file():
+        return []
+    out, inside = [], False
+    for line in inv.read_text().splitlines():
+        st = line.split("#", 1)[0].split(";", 1)[0].strip()
+        if st.startswith("["):
+            inside = st == f"[{group}]"
+            continue
+        if inside and st:
+            out.append(st.split()[0])
+    return out
+
+
+def check_first_host_name(group, v):
+    """[first host] The stand-up limits the plays that run on a site's first
+    host alone (SPIRE, the LAN services, the dashboard, the portal, grant-keyd)
+    to the host of its group whose inventory line declares router_role=A, else,
+    where no host declares it, to the hosts named `mgmt-<site_id>-01*`. A site
+    with neither passed every gate, ran eight phases and stopped at the first
+    such play (GB-063). Checked only once the group has hosts in the inventory:
+    before that there is nothing to name. A joining site (goatnet_founder:
+    false) is not judged: standup never runs it, and join-node limits every
+    play to the node it names."""
+    if not (str(v.get("mgmt_stack_profile", "")).strip() == "full" or v.get("has_mgmt_api") is True):
+        return
+    if not bool(v.get("goatnet_founder", True)):
+        return
+    site = str(v.get("site_id") or "").strip()
+    if not site or "{{" in site:
+        return
+    lines = _group_host_lines(REPO / "ops" / "ansible" / "inventory" / "mgmt-hosts.ini", group)
+    if not lines:
+        return
+    if any(w.split("=", 1)[1].strip("'\"") == "A" for line in lines for w in line.split()[1:] if w.startswith("router_role=")):
+        return
+    import fnmatch
+    hosts = [line.split()[0] for line in lines]
+    want = f"mgmt-{site}-01*"
+    if not any(fnmatch.fnmatch(h, want) for h in hosts):
+        fail(f"[first host] no host of [{group}] in inventory/mgmt-hosts.ini declares "
+             f"router_role=A or is named {want} (found: {', '.join(hosts)}). The stand-up "
+             f"limits its first-host plays to that host and refuses when there is none "
+             f"(GB-063). Declare router_role=A on the site's first host's line.")
+
+
+def _group_host_lines(inv, group):
+    """The host lines under [<group>] in `inv`, comments removed ([] when absent)."""
+    if not inv.is_file():
+        return []
+    out, inside = [], False
+    for line in inv.read_text().splitlines():
+        st = line.split("#", 1)[0].split(";", 1)[0].strip()
+        if st.startswith("["):
+            inside = st == f"[{group}]"
+        elif inside and st:
+            out.append(st)
+    return out
+
+
+def check_intra_site_pair(group, v, before_enrolment=False):
+    """[pair] intra_site_pair: true runs the intra-site Postgres streaming
+    replication play, which reads mesh_ip_b and the router_role=B host. Declared
+    before the second core machine exists, the run stopped in phase 6 on
+    'mesh_ip_b' is undefined. Refused here unless both are declared. Before
+    enrolment (join-node phases 3 and 7 pass --before-enrolment) the standby has
+    no mesh address yet, so a mesh placeholder (TBD_<...>MESH_IP<...>) stands for
+    mesh_ip_b; the router_role=B host line is required either way. The refusal
+    is GB-625 in ops/errors/catalog.d/."""
+    if v.get("intra_site_pair") is not True:
+        return
+    mesh_b = str(v.get("mesh_ip_b") or "").strip()
+    has_mesh_b = bool(mesh_b) and (not mesh_b.startswith("TBD_") or (before_enrolment and bool(MESH_PLACEHOLDER.fullmatch(mesh_b))))
+    lines = _group_host_lines(REPO / "ops" / "ansible" / "inventory" / "mgmt-hosts.ini", group)
+    has_b = any(re.search(r"(^|\s)router_role=['\"]?[Bb]['\"]?(\s|$)", ln) for ln in lines)
+    if has_mesh_b and has_b:
+        return
+    lacking = [w for w, ok in (("mesh_ip_b", has_mesh_b), (f"a router_role=B host under [{group}] in inventory/mgmt-hosts.ini", has_b)) if not ok]
+    fail(f"GB-625: [pair] intra_site_pair is true but the standby is not declared: no {' and no '.join(lacking)}. "
+         f"The pair play reads both and stops mid-run without them. Set intra_site_pair: false "
+         f"until the standby joins, or join the standby (its router_role=B line and mesh_ip_b) first.")
+
+
 def check_mgmt_hosts_membership(group, v):
     """[Spock discovery] Every inter-site Spock role finds its peers by walking
     groups['mgmt_hosts'] (roles/spock-mesh-peering). A management-stack group
@@ -289,9 +373,35 @@ def check_tbd_sentinels(raw, before_enrolment=False):
     for m in sorted(set(re.findall(r"TBD_[A-Z0-9_]+", raw))):
         if before_enrolment and MESH_PLACEHOLDER.fullmatch(m):
             warn(f"mesh-address placeholder {m}: allowed before enrolment; "
-                 "join-node phase 12 fails on it once the node has enrolled")
+                 "it fails once the hosts have enrolled (a founder's standup phase 8 "
+                 "records them, a joining node's join-node phase 12 checks)")
         else:
             fail(f"TBD sentinel still present: {m}")
+
+
+def state_dir():
+    """The project's local state directory, as goatbuilder and standup-mesh-record.py
+    read it: `deploy.state_dir` in ops/goatbuilder/goatbuilder.yaml, else ~/.goat/state."""
+    try:
+        cfg = yaml.safe_load((REPO / "ops/goatbuilder/goatbuilder.yaml").read_text()) or {}
+    except (OSError, yaml.YAMLError):
+        cfg = {}
+    return Path(str((cfg.get("deploy") or {}).get("state_dir") or "~/.goat/state")).expanduser()
+
+
+def founder_before_enrolment(v):
+    """A founder site's hosts get their mesh addresses at standup phase 8, which
+    records them (standup-mesh-record.py) from <state_dir>/standup-<site>-mesh-ips.json.
+    Until that record exists, a founder's mesh-address placeholders are expected at
+    phase 1, exactly as a joining node's are before join-node phase 10. Once it
+    exists, a placeholder left over fails as before. A joining site
+    (goatnet_founder: false) passes --before-enrolment itself and is not judged here."""
+    if not bool(v.get("goatnet_founder", True)):
+        return False
+    site = str(v.get("site_id") or "").strip()
+    if not site:
+        return False
+    return not (state_dir() / f"standup-{site}-mesh-ips.json").exists()
 
 
 # --- machine class -----------------------------------------------------------
@@ -382,6 +492,247 @@ def apply_machine_class(name, group, v):
                        f"{name} node has no LAN address. Leave the line as the name alone; "
                        "its mesh address goes in inventory/mgmt-hosts-mesh.ini")
     return {**declared, **v}
+
+
+def _load_module(name, path):
+    import importlib.util
+    spec = importlib.util.spec_from_file_location(name, path)
+    mod = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = mod
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _acl_tests():
+    """netbird_acl_tests from ops/warrant/rule-intents/netbird-acl.yaml, by goatnet."""
+    path = REPO / "ops/warrant/rule-intents/netbird-acl.yaml"
+    if not path.is_file():
+        return {}
+    return (yaml.safe_load(path.read_text()) or {}).get("netbird_acl_tests") or {}
+
+
+def _acl_scope(v):
+    """The goatnet scope a site's ACL declaration is read under, and whether the
+    site is a joiner. ACL declarations are per goatnet: a joining site
+    (goatnet_founder: false) enrols into its founder's goatnet, so its scope is
+    join_founder_site; a founder's is its own site_id. The same rule gives the
+    acceptance rows their acl_scope (ops/validation/generate-values.py)."""
+    joiner = str(v.get("goatnet_founder", "")).lower() == "false"
+    founder = str(v.get("join_founder_site") or "").strip()
+    if joiner and founder and "{{" not in founder:
+        return founder, True
+    return str(v.get("site_id", "") or ""), False
+
+
+def check_assay_probe_blocks(v, raw, acl_tests=None):
+    """[assay probe] A site that turns the assay probe on gives it the two things
+    its goat rows need: fabric read (zenoh_universal_read_cns lists its CN, rule 2
+    of ops/ci/check-assay-probe-identity.py) and ACL assertions for the goatnet
+    (netbird_acl_tests.<scope>). Without the first, fabric-put-subscribe-roundtrip
+    hears nothing; without the second, goat-acl-declaration-holds has nothing to
+    hold. The scope is the one that row checks (_acl_scope): a joining site's is
+    its founder's, so a joiner needs no entry of its own (GBI-46).
+    group_vars/_examples/zagros_hosts carries both."""
+    if str(v.get("assay_probe_enabled", "")).lower() != "true":
+        return
+    rule = REPO / "ops/ci/check-assay-probe-identity.py"
+    why = None
+    if rule.is_file():
+        why = _load_module("check_assay_probe_identity", rule).universal_read_error(raw)
+    else:
+        warn(f"assay probe fabric-read check skipped: this tree has no {rule.relative_to(REPO)}")
+    if why:
+        fail(f"assay_probe_enabled is true, but {why}. Add it under zenoh_universal_read_cns, "
+             "as group_vars/_examples/zagros_hosts/vars.yml does")
+    scope, joiner = _acl_scope(v)
+    tests = _acl_tests() if acl_tests is None else acl_tests
+    if (tests or {}).get(scope):
+        return
+    if joiner:
+        fail(f"assay_probe_enabled is true, but netbird_acl_tests has no assertions for {scope}, "
+             "the founder this site joins (join_founder_site), in "
+             "ops/warrant/rule-intents/netbird-acl.yaml, so the assay row goat-acl-declaration-holds "
+             "fails: a joining site is checked against its founder's assertions. Add them under "
+             f"{scope}: (or alias it to the goatnet's anchor), then run ops/warrant/generate.py")
+    else:
+        fail(f"assay_probe_enabled is true, but netbird_acl_tests has no assertions for {scope} "
+             "in ops/warrant/rule-intents/netbird-acl.yaml, so the assay row "
+             "goat-acl-declaration-holds fails. Add them as "
+             "group_vars/_examples/zagros_hosts/netbird-acl.example.yaml does")
+
+
+def _acl_taxonomy():
+    path = REPO / "ops/ansible/netbird_acl_taxonomy.yml"
+    return yaml.safe_load(path.read_text()) if path.is_file() else None
+
+
+def check_acl_taxonomy_stanza(v, taxonomy=None):
+    """[ACL taxonomy] The goatnet's ACL groups are declared under
+    netbird_acl_taxonomy: in ops/ansible/netbird_acl_taxonomy.yml. Phase 1's ACL
+    gate (netbird-policy-posture.py --declared) refuses a site without them; a
+    joining site's ACL is its founder's (join_founder_site), as there."""
+    joiner = str(v.get("goatnet_founder", "")).lower() == "false"
+    site = str((v.get("join_founder_site") if joiner else v.get("site_id")) or "")
+    tax = _acl_taxonomy() if taxonomy is None else taxonomy
+    if tax is None:
+        warn("ACL taxonomy check skipped: this tree has no ops/ansible/netbird_acl_taxonomy.yml")
+        return
+    if site and site not in (tax.get("netbird_acl_taxonomy") or {}):
+        fail(f"'{site}' has no stanza under netbird_acl_taxonomy: in ops/ansible/netbird_acl_taxonomy.yml, "
+             "so phase 1's ACL gate refuses it. Add it as "
+             "group_vars/_examples/zagros_hosts/netbird-acl-taxonomy.example.yaml does")
+
+
+_COMPOSE_REQUIRED = re.compile(r"\$\{([A-Z0-9_]+_IMAGE):\?")
+
+
+def check_compose_required_present(group, pins, compose):
+    """[compose pins] A component whose image the management compose file requires
+    (an `_IMAGE` variable it interpolates with `:?`) cannot be declared absent for this goatnet: the image var
+    goes unset and phase 5 stops when compose interpolates the file."""
+    required = set(_COMPOSE_REQUIRED.findall(compose))
+    goatnet = next((gn for gn, spec in (pins.get("goatnets") or {}).items()
+                    if group in ((spec or {}).get("members") or [])), None)
+    for cname, spec in (pins.get("components") or {}).items():
+        env_var = str(spec.get("var", "")).upper()
+        if env_var not in required:
+            continue
+        devs = spec.get("deviations") or {}
+        dev = devs.get(group) or (devs.get(goatnet) if goatnet else None) or {}
+        if dev.get("absent") is True:
+            fail(f"{cname} is declared absent for {goatnet or group} in ops/pins/fleet-pins.yaml, "
+                 f"but ops/compose/mgmt-host/docker-compose.yml requires {env_var} (its "
+                 f"{spec.get('var')} pin). Remove the deviation; phase 5 stops without it")
+
+
+def check_audit_subscriber_cutover(group, v, pins):
+    """[audit cutover] The audit-subscriber pin row says in `cutover:` whether its
+    image is the metadata-only (V2) writer (v2 or none, from the image's
+    io.goat.audit-subscriber.cutover label); a deviation that declares no
+    `cutover:` inherits the row's. Phase 13's role gate
+    (roles/audit-subscriber/tasks/cutover-gate.yml) refuses the image unless
+    audit_subscriber_v2_enabled agrees with the label. Say so before the node
+    changes (GB-612)."""
+    row = next((s for s in (pins.get("components") or {}).values()
+                if (s or {}).get("var") == "audit_subscriber_image"), None)
+    if row is None or row.get("cutover") not in ("v2", "none"):
+        return
+    goatnet = next((gn for gn, spec in (pins.get("goatnets") or {}).items()
+                    if group in ((spec or {}).get("members") or [])), None)
+    devs = row.get("deviations") or {}
+    picked, where = row, "the fleet value"
+    for scope in (group, goatnet):
+        if scope and scope in devs:
+            picked, where = devs[scope] or {}, f"deviation '{scope}'"
+            break
+    if picked.get("absent") is True or (picked is row and row.get("fleet") is None):
+        return
+    flag = v.get("audit_subscriber_v2_enabled", False)
+    if isinstance(flag, str):
+        if "{{" in flag:
+            return
+        flag = flag.strip().lower() in ("true", "yes", "1")
+    v2 = picked.get("cutover", row["cutover"]) == "v2"
+    if v2 == bool(flag):
+        return
+    pin = f"{where} of the audit-subscriber row in ops/pins/fleet-pins.yaml"
+    if v2:
+        fail(f"GB-612: the pinned audit subscriber ({pin}, cutover: v2) is the metadata-only writer, "
+             f"and {group} has not cut over to it: phase 13's audit-subscriber role refuses the image "
+             f"unless audit_subscriber_v2_enabled: true. Cut the site over in "
+             f"ops/ansible/group_vars/{group}/ (audit_subscriber_v2_enabled: true, "
+             "audit_subscriber_receiving_site, a seeded state directory and, with storage, "
+             "minio_tls_enabled: true and an https:// endpoint; docs/operations/audit-replay-cutover.md), "
+             f"or declare audit-subscriber absent for {group} in ops/pins/fleet-pins.yaml "
+             "(deviations, absent: true, with its reason).")
+    else:
+        fail(f"GB-612: {group} sets audit_subscriber_v2_enabled: true, and the pinned audit subscriber "
+             f"({pin}, cutover: none) predates the metadata-only writer: phase 13's audit-subscriber role "
+             "refuses it, because it would ignore the V2 settings and keep storing message bodies. Pin the "
+             "released metadata-only image with cutover: v2 (docs/operations/audit-replay-cutover.md), or "
+             f"set audit_subscriber_v2_enabled: false in ops/ansible/group_vars/{group}/ until it is pinned.")
+
+
+def _pin_tables():
+    """fleet-pins.yaml merged with its lite sidecar, as the resolver reads them;
+    None when they cannot be read here."""
+    lib = REPO / "ops/consistency/python"
+    if not (lib / "goat_consistency/resolve.py").is_file():
+        warn(f"compose-pins check skipped: this tree has no pin resolver ({lib.relative_to(REPO)})")
+        return None
+    sys.path.insert(0, str(lib))
+    from goat_consistency import resolve
+    try:
+        t = resolve.load_tables()
+    except (resolve.SchemaError, OSError) as e:  # generate-pins.py reports a bad table
+        warn(f"compose-pins check skipped: the pin tables did not load ({e})")
+        return None
+    # goatnets is already the merged table (fleet + lite sidecar); lite_goatnets is
+    # only the set of names the sidecar declared.
+    return {"goatnets": dict(t.goatnets or {}), "components": t.components}
+
+
+def _portal_declared_absent(group):
+    """Whether ops/pins/fleet-pins.yaml declares the portal absent for this
+    group or its goatnet: such a site runs no portal play (standup plans it as a
+    SKIPPED line), so it owes none of the portal's keys. A goatlite's goatnet is
+    in the sidecar, which marks components absent for other reasons; it is not
+    read here, as standup does not read it for this."""
+    def load(p):
+        try:
+            return (yaml.safe_load(p.read_text()) or {}) if p.is_file() else {}
+        except (OSError, yaml.YAMLError):
+            return {}
+    fleet = load(REPO / "ops/pins/fleet-pins.yaml")
+    goatnets = dict(fleet.get("goatnets") or {})
+    devs = dict(((fleet.get("components") or {}).get("portal") or {}).get("deviations") or {})
+    goatnet = next((n for n, g in goatnets.items() if group in ((g or {}).get("members") or [])), None)
+    dev = next((devs[s] for s in (group, goatnet) if s and s in devs), None)
+    return isinstance(dev, dict) and dev.get("absent") is True
+
+
+def _portal_renders(v, group):
+    """Whether the portal renders into this group: not where the pins declare
+    it absent; elsewhere, the same parsed keys the cert-identity check below
+    reads (F-394)."""
+    if _portal_declared_absent(group):
+        return False
+    return any(k == "portal_image" or k.startswith("portal_cert_sign_")
+               or k == "portal_identity_model" for k in v)
+
+
+def check_portal_release_sets(group, v):
+    """The portal's release-set decision (GB-573). A portal that renders a
+    release-set registry takes this goatnet's own sets (portal_release_sets) or
+    the example registry on purpose (portal_release_sets_use_example: true);
+    with neither, phase 12 stops at roles/goat-zenoh-portal/tasks/
+    release-sets-guard.yml. The role's default takes the example only on the
+    example goatnet (site_id zagros or zagros-*), and portal_release_sets_path ""
+    turns the release reveal off."""
+    if not _portal_renders(v, group):
+        return
+    if str(v.get("portal_release_sets_path", "x") or "") == "":
+        return
+    sets = v.get("portal_release_sets") or []
+    if isinstance(sets, list) and sets:
+        return
+    if isinstance(sets, str) and "{{" in sets:
+        return
+    use = v.get("portal_release_sets_use_example")
+    if use is None:
+        use = re.match(r"^zagros(-|$)", str(v.get("site_id", "") or "")) is not None
+    elif isinstance(use, str):
+        if "{{" in use:
+            return
+        use = use.strip().lower() in ("true", "yes", "1")
+    if bool(use):
+        return
+    fail(f"GB-573: {group} renders the portal and makes no release-set decision: declare "
+         f"this goatnet's sets as portal_release_sets in group_vars/{group}/data-access.yml, "
+         "or set portal_release_sets_use_example: true to take the example registry "
+         "(ops/permissions/release-sets.yaml) on purpose, or portal_release_sets_path: \"\" "
+         "to turn the release reveal off. Otherwise phase 12's portal role stops at "
+         "tasks/release-sets-guard.yml.")
 
 
 def load_group(group):
@@ -477,6 +828,42 @@ def scaffold_plan(group, ref_override=None):
 # looks env-specific (see _looks_env_specific).
 _DERIVE_SUFFIX = ("_site", "_site_id")
 
+# Keys ending _site that name ANOTHER site of the goatnet (its founder, its hub),
+# not the site being scaffolded. The derive rule must not rewrite them to the new
+# site: a joiner that names itself as its founder joins nothing. A site scaffolded
+# from a site of its own goatnet has the same founder and hub, so the reference's
+# value is kept, with a comment that says where it came from.
+_GOATNET_SITE_KEYS = ("join_founder_site", "goatnet_hub_site")
+
+# Keys whose value is one of the reference's machines: its mesh addresses and its
+# Zenoh router's identity. A new site's machines have their own.
+_REFERENCE_MACHINE_KEY = re.compile(r"^(mesh_ip(_[a-z0-9]+)?|[a-z0-9_]*_zid)$")
+
+# Keys that describe the reference site's hardware or its size: its disks, its
+# Docker data mount, whether it has a second core machine, its tier ceiling. They
+# are true of the reference's machines, not of the new site's. A scaffold from an
+# example site keeps them: there they are the preset's, and the tutorial says
+# which to check.
+_HARDWARE_KEY = re.compile(
+    r"^(luks_volumes_[a-z0-9_]+|require_docker_data_separate_mount|docker_engine_(data|containerd)_root"
+    r"|intra_site_pair|site_deploy_tier_max)$")
+_HARDWARE_NOTE = "set from this site's own hardware"
+
+# The first lines of a file a generator writes. A scaffold does not copy one: its
+# generator writes it for the new site (GBI-9). The marker is the word GENERATED;
+# the generator is the script path or the backticked command after "by" or "via".
+_GENERATED_MARK = re.compile(r"GENERATED\b")
+_GENERATED_BY = re.compile(r"GENERATED\b.*?(?:by|via)[\s#]+(?:`([^`]+)`|(\S+\.py))", re.S)
+
+
+def _generator_of(text):
+    """The generator a reference file names in its header, or None for a hand-kept file."""
+    head = "\n".join(text.split("\n")[:6])
+    if not _GENERATED_MARK.search(head):
+        return None
+    m = _GENERATED_BY.search(head)
+    return (m.group(1) or m.group(2)) if m else "the generator its header names"
+
 # A literal public IPv4 in the reference names one of ITS hosts (a relay, an
 # ingress) even though it names no environment, so a name check cannot see it.
 # Another goatnet's relay IPs can survive this way in a scaffolded enrolment-name
@@ -515,6 +902,30 @@ _NEVER_CARRY = (
     "_secret", "_password", "_api_key", "_access_key", "_secret_key",
     "_token", "_image", "_digest", "_passphrase",
 )
+
+
+# A secret's binding names the environment variable that holds it, never the
+# value: `"{{ lookup('env', 'MEADOW_RELAY_SECRET') }}"`, or a bare variable name
+# under a key ending in _envvar. From the example site, whose name the scaffold
+# re-threads first, a binding under the new site's prefix (or built from
+# site_id_upper) is a function of the site, so the scaffold keeps it. A real
+# goatnet's group is not re-threaded: its bindings name its own variables, and a
+# prefix check alone would keep ALPHA_TWO_ for a site alpha, so none is kept.
+_ENV_LOOKUP = re.compile(r"""^"?\{\{\s*lookup\('env',\s*'([A-Z0-9_]+)'\)(?:\s*\|\s*default\('',\s*true\))?\s*\}\}"?$""")
+_ENV_NAME = re.compile(r'^"?((?:[A-Z0-9_]|\{\{\s*[a-z_]+(?:\s*\|\s*upper)?\s*\}\})+)"?$')
+
+
+def _env_binding(key, val, upper):
+    """Is `val` a binding to an environment variable of this site's prefix?"""
+    m = _ENV_LOOKUP.match(val)
+    if m:
+        return m.group(1).startswith(upper + "_")
+    if key.endswith("_envvar"):
+        m = _ENV_NAME.match(val)
+        if m:
+            name = m.group(1)
+            return name.startswith(upper + "_") or name.startswith("{{ site_id_upper }}_")
+    return False
 
 
 def _names_other_goatnet(site, text):
@@ -564,6 +975,45 @@ def _looks_env_specific(ref_env, site, val):
     return False
 
 
+# A reference under group_vars/_examples/ is an example site for a synthetic
+# goatnet (ops/scripts/example-site.py), not a goatnet of the operator's. Its
+# name is re-threaded to the new site, which is a pure function of the site; its
+# documentation addresses (RFC 5737) name the example's host and become TBD_.
+EXAMPLES_DIR = "_examples/"
+EXAMPLE_HEADER_END = "# -- end of the example's header --"
+_DOC_V4 = re.compile(r"(?<![\d.])(?:192\.0\.2|198\.51\.100|203\.0\.113)\.\d{1,3}(?![\d.])")
+
+
+def _example_name(ref):
+    """The example goatnet's name when the reference is an example site, else None."""
+    if not ref.startswith(EXAMPLES_DIR):
+        return None
+    return Path(ref).name.removesuffix("_hosts")
+
+
+def _rethread(text, example, site):
+    """`text` with the example goatnet's name replaced by the new site's."""
+    us = site.replace("-", "_")
+    text = text.replace(example.upper(), us.upper()).replace(example.capitalize(), site.capitalize())
+    text = re.sub(rf"{re.escape(example)}(?=_)", us, text)
+    return text.replace(example, site)
+
+
+def _example_absent_block(ref, site):
+    """The deviations a new goatnet copies from the example's absent-components.yaml."""
+    path = GV / ref / "absent-components.yaml"
+    if not path.is_file():
+        return ""
+    example = _example_name(ref)
+    comps = (yaml.safe_load(path.read_text()) or {}).get("components") or {}
+    out = []
+    for cname, by_goatnet in comps.items():
+        dev = (by_goatnet or {}).get(example) or {}
+        out += [f"  {cname}:", "    deviations:", f"      {site}:", "        absent: true",
+                f"        reason: {_rethread(str(dev.get('reason', '')), example, site)}"]
+    return "\n".join(out)
+
+
 def scaffold(group, site, ref_override=None, force=False):
     """--scaffold: write the owed config surface as reviewable TBD_-marked files.
 
@@ -583,14 +1033,19 @@ def scaffold(group, site, ref_override=None, force=False):
     excl = (spec.get("exclusions", {}) or {}).get(group, {}) or {}
     file_excl, group_class = split_exclusions(excl)
 
+    example = _example_name(ref)
     dest = GV / group
     dest.mkdir(parents=True, exist_ok=True)
     upper = site.replace("-", "_").upper()
 
-    written, skipped, tbds = [], [], 0
+    written, skipped, generated, tbds = [], [], [], 0
     for src in sorted((GV / ref).glob("*.yml")):
         if src.name in file_excl or group_class:
             skipped.append(src.name)
+            continue
+        generator = _generator_of(src.read_text(errors="ignore"))
+        if generator:
+            generated.append((src.name, generator))
             continue
         out = dest / src.name
         if out.exists() and not force:
@@ -598,8 +1053,21 @@ def scaffold(group, site, ref_override=None, force=False):
             continue
         lines, n, stale = [], 0, []
         parent = "VALUE"
-        for line in src.read_text(errors="ignore").split("\n"):
+        dropping = False
+        source = src.read_text(errors="ignore")
+        if example:
+            if EXAMPLE_HEADER_END in source:
+                source = source.split(EXAMPLE_HEADER_END + "\n", 1)[1]
+            source = _rethread(source, example, site)
+        for line in source.split("\n"):
             m = re.match(r"^([a-z0-9_]+):[ \t]*(.*)$", line)
+            if dropping and not m and (line[:1] in (" ", "\t", "-") or not line.strip()):
+                # The body of a hardware key replaced by its sentinel.
+                if not line.strip():
+                    dropping = False
+                    lines.append(line)
+                continue
+            dropping = False
             if not m:
                 if line.lstrip().startswith("#"):
                     if _names_other_goatnet(site, line):
@@ -614,7 +1082,8 @@ def scaffold(group, site, ref_override=None, force=False):
                 item = re.match(r"^(\s*)-\s+(.*)$", code)
                 nested = re.match(r"^(\s+)([A-Za-z0-9_]+):[ \t]*(.+)$", code)
                 val = item.group(2) if item else (nested.group(3) if nested else "")
-                if val and (_looks_env_specific(ref, site, val) or _names_reference_address(val)):
+                if val and (_looks_env_specific(ref, site, val) or _names_reference_address(val)
+                            or (example and _DOC_V4.search(val))):
                     if item:
                         lines.append(f"{item.group(1)}- TBD_{parent.upper()}   # was: {val.strip()[:48]}")
                     else:
@@ -625,12 +1094,24 @@ def scaffold(group, site, ref_override=None, force=False):
                 continue
             parent = m.group(1)
             key, val = m.group(1), m.group(2).strip()
-            if any(key.endswith(x) for x in _DERIVE_SUFFIX):
+            if not example and _HARDWARE_KEY.match(key):
+                lines.append(f"{key}: TBD_{key.upper()}   # {_HARDWARE_NOTE}; was: {val[:40]}")
+                dropping = True
+                n += 1
+            elif not example and _REFERENCE_MACHINE_KEY.match(key) and val and not val.startswith("#"):
+                lines.append(f"{key}: TBD_{key.upper()}   # a machine of {ref}; was: {val[:40]}")
+                n += 1
+            elif key in _GOATNET_SITE_KEYS and not example:
+                lines.append(f"{key}: {val}   # the goatnet's founder, as {ref} names it")
+            elif any(key.endswith(x) for x in _DERIVE_SUFFIX):
                 lines.append(f"{key}: {site}")
+            elif example and any(x in key for x in _NEVER_CARRY) and _env_binding(key, val, upper):
+                lines.append(line)
             elif any(x in key for x in _NEVER_CARRY) and val and not val.startswith("#"):
                 lines.append(f"{key}: TBD_{key.upper()}")
                 n += 1
-            elif _looks_env_specific(ref, site, val) or _names_reference_address(val):
+            elif (_looks_env_specific(ref, site, val) or _names_reference_address(val)
+                  or (example and _DOC_V4.search(val.split(" #", 1)[0]))):
                 lines.append(f"{key}: TBD_{key.upper()}   # was: {val[:48]}")
                 n += 1
             else:
@@ -642,6 +1123,12 @@ def scaffold(group, site, ref_override=None, force=False):
             f"# `standup-config-preflight.py {group}` fails closed while any remain.\n"
             f"# Env-var prefix for this site is {upper}_.\n"
         )
+        if example:
+            hdr += (f"# The reference is the example site for the synthetic goatnet {example}:\n"
+                    f"# its name is re-threaded to {site}, and comments that say \"goatlite\"\n"
+                    f"# describe the preset its values come from.\n"
+                    f"# A secret keeps its binding to a variable of this site's prefix;\n"
+                    f"# `goatbuilder secrets init` writes the variable.\n")
         if stale:
             hdr += (
                 f"#\n# {len(stale)} comment line(s) below name another goatnet and were\n"
@@ -662,11 +1149,20 @@ def scaffold(group, site, ref_override=None, force=False):
         print(f"  wrote     {f}" + (f"   [{', '.join(bits)}]" if bits else ""))
     for f in skipped:
         print(f"  skipped   {f}   (already present, or excluded/by-class)")
+    for f, gen in generated:
+        print(f"  skipped   {f}   (generated: run {gen} once the site's inputs are filled)")
     print()
     stale_total = sum(st for _, _, st in written)
     print(f"  {len(written)} written · {len(skipped)} skipped · {tbds} TBD_ sentinels"
           + (f" · {stale_total} stale comment line(s) flagged" if stale_total else ""))
     print()
+    block = _example_absent_block(ref, site) if example else ""
+    if block:
+        print(f"  Pins: a one-core-host site runs none of the components below. Add this")
+        print(f"  absent block for {site} under each one's `deviations:` in")
+        print(f"  ops/pins/fleet-pins.yaml, then run python3 ops/pins/generate-pins.py:")
+        print(block)
+        print()
     print("  NOTHING HERE IS DEPLOYABLE YET, by design. Each TBD_ is a decision the")
     print("  scaffold refused to guess. Work through them, then run:")
     print(f"    ops/scripts/standup-config-preflight.py {group}")
@@ -718,6 +1214,9 @@ def main():
     # [Spock discovery] management-stack groups are children of mgmt_hosts
     check_mgmt_hosts_membership(args.group, v)
 
+    # [first host] the stand-up's first-host plays match mgmt-<site_id>-01*
+    check_first_host_name(args.group, v)
+
     # [ADR 1183] the two rescue classes are declared, or their absence is
     check_rescue_nodes(v, args.group)
 
@@ -744,12 +1243,7 @@ def main():
                          f"use its own relays from ops/relay/health/relays*.conf)")
 
     # [P1] TBD_ sentinels — the runbook's own first-boot gate, surfaced early.
-    check_tbd_sentinels(raw, args.before_enrolment)
-
-    # [16] sidecar owns 127.0.0.1:8080 — every goatnet must override.
-    if "mgmt_container_host_port" not in v:
-        fail("mgmt_container_host_port undefined — first compose up will hit "
-             "address-already-in-use against the ntp-admit-sidecar (row 16)")
+    check_tbd_sentinels(raw, args.before_enrolment or founder_before_enrolment(v))
 
     # [22] cleartext signal: peers register but stay Signal-disconnected.
     if str(v.get("signal_proto", "http")).lower() != "https":
@@ -789,6 +1283,23 @@ def main():
         fail("goat_zenoh_fips_variant true but the pinned zenoh image is "
              "not a fips variant — the paired pin moved without its partner")
 
+    # [assay probe] fabric read and ACL assertions for the probe identity.
+    check_assay_probe_blocks(v, raw)
+
+    # [ACL taxonomy] phase 1's ACL gate refuses a site with no stanza.
+    check_acl_taxonomy_stanza(v)
+
+    # [pair] intra_site_pair needs its standby declared before the pair play.
+    check_intra_site_pair(args.group, v, args.before_enrolment or founder_before_enrolment(v))
+
+    # [compose pins] nothing the management compose file requires is absent.
+    compose = REPO / "ops/compose/mgmt-host/docker-compose.yml"
+    pins = _pin_tables() if compose.is_file() else None
+    if pins is not None:
+        check_compose_required_present(args.group, pins, compose.read_text())
+        # [audit cutover] the audit subscriber's pin and the site's cutover agree.
+        check_audit_subscriber_cutover(args.group, v, pins)
+
     # [54-class] six Class-A cert-identity strings (CI also gates these once
     # portal_image renders; assert here so it fails BEFORE generate-pins).
     # F-394 — decide "does the portal render here?" from the PARSED keys, not
@@ -804,10 +1315,7 @@ def main():
     # Same signal set as ops/ci/check-portal-cert-identity-override.sh, and the
     # Keeping the two in step is the point — the preflight exists to fail before
     # CI does, never to disagree with it.
-    portal_renders_here = any(
-        k == "portal_image" or k.startswith("portal_cert_sign_")
-        or k == "portal_identity_model" for k in v
-    )
+    portal_renders_here = _portal_renders(v, args.group)
     # A named LAN site is a standalone LAN instance that keeps the legacy identity; same
     # allowlist as ops/ci/check-portal-cert-identity-override.sh.
     nova_lan = args.group == "nova_lan_hosts"
@@ -836,6 +1344,7 @@ def main():
                  "renders with no data-root and Docker writes to unencrypted "
                  "eMMC while the LUKS volume sits empty (row 27, silent)")
 
+    check_portal_release_sets(args.group, v)
     check_capability_toggles(args.group)
 
     print(f"standup-config-preflight: {args.group}"

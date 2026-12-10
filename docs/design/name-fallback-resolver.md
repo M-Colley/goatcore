@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Phase 1 built (snapshot generation + signing + CI drift/sig gates + `get.<site>.*` distribution + goat-cli fallback resolver with staleness grading in `goat status` / `goat doctor`). **Also built (2026-07-15):** noncanonical observed-records tier in goat-cli (§4.2, ZAGROS live-fired). **Unified (2026-07-16):** goat-clientd fronts OS mesh-zone DNS with its forwarder (§4.3, goat-client v0.3.4) and goat-cli reads the daemon's shared store (§4.1, goat-cli 0.4.24) — one store, one refresher per device. **Committed follow-on (operator decision):** signed self-claims (§7). Phase 2 (courier propagation) remains adoption-gated (§6). Tracking: `../project/backlog.md`. |
+| Status | Phase 1 built (snapshot generation + signing + CI drift/sig gates + `get.<site>.*` distribution + goat-cli fallback resolver with staleness grading in `goat status` / `goat doctor`). **Also built (2026-07-15):** noncanonical observed-records tier in goat-cli (§4.2, ZAGROS live-fired). **Unified (2026-07-16):** goat-clientd fronts OS mesh-zone DNS with its forwarder (§4.3, goat-client v0.3.4) and goat-cli reads the daemon's shared store (§4.1, goat-cli 0.4.24) — one store, one refresher per device. **Also built:** signed self-claims (§7; `goat names publish-claim` / `collect` in `crates/goat-cli/src/cmd/names.rs`, `verify_claim` in `crates/goat-cli/src/names.rs`, collector role `ops/ansible/roles/names-collector/`). Phase 2 (courier propagation) remains adoption-gated (§6). Tracking: `../project/backlog.md`. |
 | ADR | [ADR 1082](../adr/1082-name-fallback-resolver-signed-snapshots.md) |
 | Related | `dns-service-discovery.md`, [`bootstrap-bundle.md`](bootstrap-bundle.md), `goat-cli.md`, [`goat-cli-mesh-download.md`](goat-cli-mesh-download.md), [`federated-trust-model.md`](federated-trust-model.md), [`universal-ntp-hygiene.md`](universal-ntp-hygiene.md), F-039, F-197 (declared-but-unresolvable deploys dark) |
 
@@ -359,7 +359,7 @@ override snapshot service records**; they slot between live DNS and the
 snapshot in the resolution order (§4), for peer names only.
 
 **Status (2026-07-15): pulled forward from adoption-gated backlog to
-committed follow-on** by operator decision — peer names failing during
+committed follow-on** by decision — peer names failing during
 fallback (they are live-only via `sync-peers.sh`, never in the registry
 snapshot) is a real coverage hole, not a hypothetical. The observed-records
 tier (§4.2) is the interim answer (peer names gap-fill from observations,
@@ -414,6 +414,10 @@ Envelope = the canonical artifact bytes + ECDSA signature by the **leaf**
 key + the leaf cert (chain to the embedded root). Short TTL (default 1 h)
 because claims exist precisely for fast-moving IPs; an expired claim is
 refused, and the observed tier (§4.2) remains the labeled last resort.
+Two bounds are built into verification: a claim whose `issued_at_unix` is
+more than 300 s ahead of the verifier's clock is refused (otherwise it would
+read as young for as long as it is ahead), and a `ttl_seconds` above 7 days
+is refused. `goat names publish-claim` will not sign a `--ttl` past that cap.
 Re-issue = publish a fresher `issued_at_unix`; freshest valid claim per
 name wins (single-owner register — no cross-writer conflict by
 construction).

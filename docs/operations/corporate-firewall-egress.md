@@ -2,7 +2,7 @@
 
 | | |
 |---|---|
-| Audience | A partner's network or security team writing egress rules; the sponsor or admin answering them |
+| Audience | A participant's network or security team writing egress rules; the sponsor or admin answering them. A partner organization joins only an exercise goatnet; a production environment hosts one sovereign ([ADR 1208](../adr/1208-sovereign-environments-release-namespaces-and-grant-encryption.md)) |
 | Reader-facing copy | The onboarding guide topic `?topic=firewall` on each goatnet's guide host, which prints that goatnet's own addresses |
 | Source of the facts | The goatnet's `relay_addresses`, `stun_hosts` and management URL group_vars (the same values rendered into `management.json`) |
 

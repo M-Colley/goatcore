@@ -49,7 +49,7 @@
 
 - name: "keepalived | install package"
   ansible.builtin.apt:
-    name: keepalived
+    name: "{{ keepalived_mgmt_packages }}"
     state: present
     update_cache: yes
     cache_valid_time: 3600

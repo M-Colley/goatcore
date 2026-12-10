@@ -13,6 +13,7 @@
 # to mint.
 
 - name: Pre-flight | edge-queryable lockdown carries its re-grants
+  tags: [zenoh-admit]
   # Fail CLOSED. The lockdown narrows `trial-peer-r-all`, and every service
   # policy includes that rule, so enabling it without re-grants strips
   # `declare_queryable` from every subject on the fabric — not just from edge
@@ -39,7 +40,43 @@
     quiet: true
   when: zenoh_edge_queryable_lockdown | default(false) | bool
 
+- name: Pre-flight | the SecP256r1MLKEM768-only switch runs on the FIPS router
+  # Only the zenoh-pqc-fips image reads GOAT_ZENOH_KX_PQ_ONLY; on any other
+  # image the switch would be on in group_vars and off on the wire.
+  ansible.builtin.assert:
+    that:
+      - goat_zenoh_fips_variant | bool
+    fail_msg: >-
+      goat_zenoh_kx_pq_only is on but goat_zenoh_fips_variant is off. Only the
+      zenoh-pqc-fips image reads GOAT_ZENOH_KX_PQ_ONLY; set the FIPS variant and
+      its image pin first, or turn goat_zenoh_kx_pq_only off.
+    quiet: true
+  when: goat_zenoh_kx_pq_only | bool
+
+- name: Pre-flight | the data router listens on its NetBird address
+  tags: [zenoh-admit]
+  # Every connection between the goatnet's machines travels inside a NetBird
+  # tunnel. An empty address means the mesh interface had no address in facts.
+  # tests/test_zenoh_router_listens_on_mesh_and_loopback.py evaluates this list.
+  ansible.builtin.assert:
+    that:
+      - goat_zenoh_listen_host | string | length > 0
+      - goat_zenoh_listen_host | string not in ['0.0.0.0', '::', '[::]', '*']
+      - (goat_zenoh_listen_host | string).split('.') | length == 4
+      - goat_zenoh_listen_lan_host | string not in ['0.0.0.0', '::', '[::]', '*']
+      - goat_zenoh_listen_lan_host | string | length == 0 or (goat_zenoh_listen_lan_host | string).split('.') | length == 4
+    fail_msg: >-
+      The router's published address is '{{ goat_zenoh_listen_host }}' (LAN
+      address '{{ goat_zenoh_listen_lan_host }}'). It must be this host's
+      NetBird mesh IPv4 address.
+      An empty value means {{ goat_zenoh_mesh_iface }} had no address when
+      facts were read: enrol the host in the mesh first, or set
+      zenoh_listen_host_override to this goatnet's mesh address. LAN devices
+      reach the fabric through an octo-pod or a tactical pod, over the mesh.
+    quiet: true
+
 - name: Pre-flight | every fabric-wide read grant is a complete, reviewable line
+  tags: [zenoh-admit]
   # Fail CLOSED on a malformed entry. `**` is the grant that let one slow
   # subscriber stall zagros fabric-wide, so every row that keeps it must say who
   # owns it and why — a list of bare CNs is not a reviewable list. An entry with
@@ -62,6 +99,7 @@
   when: zenoh_peer_read_scoped | default(false) | bool
 
 - name: Pre-flight | no cross-tenant shape is the fabric-wide grant in disguise
+  tags: [zenoh-admit]
   # `zenoh_peer_cross_tenant_read` exists so a FILTER — one vendor or one topic
   # across tenants — needs no named grant. Two entries would turn it back into
   # the grant: `**` itself, and any expression made only of `*` chunks (`*/**`,
@@ -82,6 +120,7 @@
   when: zenoh_peer_read_scoped | default(false) | bool
 
 - name: Pre-flight | no partner anchor holds the fabric-wide read
+  tags: [zenoh-admit]
   # A partner is carved to its own anchor plus its release lanes. Naming that
   # anchor here hands it `**` through a second subject, and across subjects the
   # FIRST Allow wins — so the partition would be silently undone for exactly the
@@ -104,6 +143,7 @@
     - zenoh_partner_read_partition | default(false) | bool
 
 - name: Pre-flight | with several sovereign peerings, each reads its own sets only
+  tags: [zenoh-admit]
   # Every peering's republisher writes its sets under `from/<us>/<set>/**` on this one
   # core. A peering whose release_key_exprs is the whole wire name `from/<us>/**` (or
   # wider) can read every other peering's sets, including a set agreed with another
@@ -139,6 +179,7 @@
   when: (zenoh_sovereign_peerings | default([]) | length) > 1
 
 - name: Pre-flight | a sovereign read narrowed to sets keeps its interest on the wire name
+  tags: [zenoh-admit]
   # Narrowing release_key_exprs to sets also narrows the interest rules unless
   # release_interest_key_exprs says otherwise, and zenoh then refuses the receiver's
   # subscriber declaration for the whole wire name: the link stays up, nothing is
@@ -166,6 +207,7 @@
   when: (zenoh_sovereign_peerings | default([]) | length) > 0
 
 - name: Pre-flight | flatten the pre-cut partner slot ranges (ADR 1138)
+  tags: [zenoh-admit]
   # The explicit lane map is only half the partner population: the pre-cut
   # blocks carve whole ranges of slot indexes. A `slot_idx:` grant landing in
   # one of those ranges is the same silent un-partitioning as naming the anchor.
@@ -177,6 +219,7 @@
     - zenoh_partner_read_partition | default(false) | bool
 
 - name: Pre-flight | no pre-cut partner slot holds the fabric-wide read
+  tags: [zenoh-admit]
   ansible.builtin.assert:
     that:
       - zenoh_fabric_wide_read
@@ -244,7 +287,17 @@
 # So the render refuses rather than reverts. Regenerate, commit, deploy — in
 # that order, always. Advisory-only would be useless here: the whole failure is
 # that nobody notices.
+# Where the portal registry is: goat-zenoh-portal-store's defaults
+# (portal_db_database, portal_db_tables_schema), which the pre-flight below
+# reads. A static import, untagged: the defaults are the play's from the start,
+# so a run under --tags zenoh-admit has them without running anything here.
+- name: Pre-flight | lazy storage — where the portal registry is (goat-zenoh-portal-store's defaults)
+  ansible.builtin.import_role:
+    name: goat-zenoh-portal-store
+    tasks_from: location.yml
+
 - name: Pre-flight | lazy storage — read the live slot set from the portal registry
+  tags: [zenoh-admit]
   ansible.builtin.command:
     argv:
       - python3
@@ -255,11 +308,12 @@
              "AND assigned_to != '' AND revoked_at IS NULL")
         if "{{ zenoh_lazy_registry_store }}" == "postgres":
             # portal_store: postgres (ADR 1165 step A): the same SELECT through
-            # the Postgres container's local socket, in a read-only session.
+            # the Postgres container's local socket, in a read-only session;
+            # in goat_admin the registry's schema is the session's search_path.
             try:
                 out = subprocess.run(
                     ["docker", "exec", "-i",
-                     "-e", "PGOPTIONS=-c default_transaction_read_only=on",
+                     "-e", "PGOPTIONS=-c default_transaction_read_only=on{{ (' -c search_path=' ~ zenoh_lazy_registry_pg_schema) if zenoh_lazy_registry_pg_schema != 'public' else '' }}",
                      "{{ zenoh_lazy_registry_pg_container }}", "psql", "-X", "-q", "-A", "-t",
                      "-v", "ON_ERROR_STOP=1", "-U", "{{ zenoh_lazy_registry_pg_user }}",
                      "-d", "{{ zenoh_lazy_registry_pg_db }}"],
@@ -297,6 +351,7 @@
     - (zenoh_active_slot_anchors | default([]) | length) > 0
 
 - name: Pre-flight | lazy storage — refuse to render an anchor list that is not the live one
+  tags: [zenoh-admit]
   ansible.builtin.assert:
     that:
       - zenoh_live_slots.rc == 0
@@ -328,6 +383,7 @@
     - (zenoh_active_slot_anchors | default([]) | length) > 0
 
 - name: Pre-flight | slot-pool salt must be non-empty in per-uuid-slot-pool mode
+  tags: [zenoh-admit]
   ansible.builtin.assert:
     that:
       - zenoh_slot_pool_salt | length > 0
@@ -387,7 +443,7 @@
 
 - name: Ensure unzip is present (rocksdb backend ships as a zip; minimal server installs lack it)
   ansible.builtin.apt:
-    name: unzip
+    name: "{{ goat_zenoh_packages }}"
     state: present
   when: not goat_zenoh_fips_variant | bool
 
@@ -531,6 +587,7 @@
   tags: [trust-anchors]
 
 - name: Deliver the goatnet's router leaf cert to host
+  tags: [zenoh-admit]
   ansible.builtin.copy:
     src: "{{ zenoh_router_leaf_cert_path }}"
     dest: "{{ goat_zenoh_tls_dir }}/router-cert.pem"
@@ -538,6 +595,8 @@
   notify: Restart zenoh router
 
 - name: Deliver the goatnet's router leaf key to host
+  tags: [zenoh-admit]
+  diff: false
   ansible.builtin.copy:
     src: "{{ zenoh_router_leaf_key_path }}"
     dest: "{{ goat_zenoh_tls_dir }}/router-key.pem"
@@ -555,6 +614,7 @@
 # (pre-cut slots, no add-vendor.sh) — the fragment split does not apply; keep the
 # direct-render + clobber-guard path unchanged. See docs/findings/F-258.
 - name: F-258 | resolve identity-model branch
+  tags: [zenoh-admit]
   ansible.builtin.set_fact:
     jz_per_vendor: "{{ zenoh_identity_model != 'per-uuid-slot-pool' }}"
 
@@ -565,6 +625,7 @@
 # config and splices it in on every slot change; this reads the same file so a
 # role render carries the same subjects instead of reverting them.
 - name: GHSA-rr3p | read the portal's slot fragment
+  tags: [zenoh-admit]
   ansible.builtin.slurp:
     src: "{{ goat_zenoh_slot_fragment_path }}"
   register: _slot_fragment_raw
@@ -573,6 +634,7 @@
   when: not jz_per_vendor
 
 - name: GHSA-rr3p | refuse to render slot subjects without the fragment
+  tags: [zenoh-admit]
   ansible.builtin.assert:
     that:
       - (_slot_fragment_raw.content is defined) or (zenoh_slot_fragment_bootstrap | bool)
@@ -581,17 +643,37 @@
       {{ goat_zenoh_slot_fragment_path }} is missing. In per-uuid-slot-pool mode
       the router's slot subjects are rendered from the portal registry; without
       the fragment every slot would render with no CN and every holder would
-      lose fabric access at the next restart. Deploy the portal first (it
-      writes the fragment at boot), or, on a fresh standup with no slot
-      assigned yet, re-run with -e zenoh_slot_fragment_bootstrap=true.
+      lose fabric access at the next restart. Restart the portal so it writes
+      the fragment at boot, then run this again. Where no holder can be cut off
+      yet (a fresh site, or a router whose slots are all unassigned),
+      zenoh-deploy.yml renders without it when run with
+      -e zenoh_slot_fragment_bootstrap_if_unassigned=true, as standup phase 9
+      does (tasks/zenoh-slot-fragment-first-render.yml); it refuses every other case.
+  when: not jz_per_vendor
+
+# A fragment file that is there but empty (or only whitespace) is not a
+# fragment: rendered, every slot would name no certificate, as with none.
+- name: GHSA-rr3p | refuse an empty slot fragment
+  tags: [zenoh-admit]
+  ansible.builtin.assert:
+    that:
+      - (_slot_fragment_raw.content is not defined) or ((_slot_fragment_raw.content | b64decode | trim) | length > 0)
+    quiet: true
+    fail_msg: >-
+      {{ goat_zenoh_slot_fragment_path }} is empty. The portal writes the slot
+      fragment with a digest line and every pool slot; an empty file would
+      render every slot with no CN, so every holder would lose fabric access
+      at the next restart. Restart the portal so it renders the fragment again.
   when: not jz_per_vendor
 
 - name: GHSA-rr3p | carry the fragment into the render
+  tags: [zenoh-admit]
   ansible.builtin.set_fact:
     zenoh_slot_fragment_content: "{{ (_slot_fragment_raw.content | b64decode) if (_slot_fragment_raw.content is defined) else '' }}"
   when: not jz_per_vendor
 
 - name: GHSA-rr3p | the fragment's digest matches its content and it declares every pool slot
+  tags: [zenoh-admit]
   vars:
     _frag_head: "{{ zenoh_slot_fragment_content.split('\n', 1)[0] }}"
     _frag_body: "{{ zenoh_slot_fragment_content.split('\n', 1)[1] | default('') }}"
@@ -620,7 +702,7 @@
       portal so it re-renders the fragment.
   when:
     - not jz_per_vendor
-    - zenoh_slot_fragment_content | length > 0
+    - _slot_fragment_raw.content is defined
 
 # ===== SLOT-POOL MODE: direct render + clobber-guard (unchanged) ===========
 - name: Clobber-safety — count ACL rules in the live config (0 if fresh)
@@ -681,6 +763,7 @@
 # the render declares; empty pool slots get no store. Explicitly setting
 # zenoh_active_slot_anchors (e.g. registry-derived) overrides discovery.
 - name: Lazy storage | discover active slot anchors (dirs holding rocksdb data)
+  tags: [zenoh-admit]
   ansible.builtin.shell: |
     set -o pipefail
     shopt -s nullglob
@@ -701,6 +784,7 @@
     - (zenoh_active_slot_anchors | default([]) | length) == 0
 
 - name: Lazy storage | set zenoh_active_slot_anchors from discovery
+  tags: [zenoh-admit]
   ansible.builtin.set_fact:
     zenoh_active_slot_anchors: "{{ _lazy_active_anchors.stdout_lines | default([]) }}"
   when:
@@ -710,12 +794,26 @@
     - _lazy_active_anchors is defined
 
 - name: Render zenoh config.json5 directly (slot-pool mode)
+  tags: [zenoh-admit]
   ansible.builtin.template:
     src: "config.json5.j2"
     dest: "{{ goat_zenoh_config_path }}"
     mode: "0644"
   notify: Restart zenoh router
   when: not jz_per_vendor
+
+# goatbuilder's admission of a partner runs this role's zenoh-admit tasks only
+# and must leave the router recreated on the configuration it approved, even
+# when the render and the leaf change nothing (a re-run after a restart that
+# failed). Its restart passes goat_zenoh_admit_restart=true, and only it; the
+# variable is never set otherwise, so a normal run skips this task.
+- name: Admission | restart the router on an admission's run
+  tags: [zenoh-admit]
+  ansible.builtin.debug:
+    msg: "goatbuilder's admission asks for the router restart"
+  changed_when: true
+  notify: Restart zenoh router
+  when: goat_zenoh_admit_restart | default(false) | bool
 
 # F-447 — a render that STOPS declaring a storage does not remove what that
 # storage wrote. The directory and its samples stay on disk, and the
@@ -999,11 +1097,29 @@
   when: jz_per_vendor
 
 - name: Render zenoh docker-compose.yml
+  # zenoh-admit: admission's runs render it too, and refuse any change it
+  # reports (the restart uses this file; admission does not change it).
+  tags: [zenoh-admit]
   ansible.builtin.template:
     src: "docker-compose.yml.j2"
     dest: "{{ goat_zenoh_compose_path }}"
     mode: "0644"
+  register: _goat_zenoh_compose
   notify: Restart zenoh router
+
+# An owed restart (goat_zenoh_restart_owed) is a `docker compose restart` of the running
+# container, which does not read a changed compose file. A run that changes it must
+# recreate the router itself.
+- name: An owed restart refuses a changed compose file
+  tags: [zenoh-admit]
+  ansible.builtin.assert:
+    that:
+      - not (goat_zenoh_restart_owed | default(false) | bool) or _goat_zenoh_compose is not changed
+    fail_msg: >-
+      {{ goat_zenoh_compose_path }} changed in this run, and an owed restart does not
+      recreate the router from it; run again without goat_zenoh_restart_owed so the
+      router is recreated now
+    quiet: true
 
 # ---- Boot-race healer ---------------------------------------------
 # The router's host-port publish is pinned to the netbird mesh IP, which
@@ -1044,8 +1160,10 @@
   # already installs (ansible.posix + community.general). The follow-on
   # `docker compose up -d` would pull on first run anyway; this is just
   # an explicit-pull step for operator visibility.
-  ansible.builtin.command:
-    cmd: "docker pull {{ zenoh_router_image }}"
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} image {{ zenoh_router_image | quote }}"
+    executable: python3
   register: goat_zenoh_pull
   changed_when: "'Downloaded newer image' in goat_zenoh_pull.stdout or 'Pull complete' in goat_zenoh_pull.stdout"
 
@@ -1061,11 +1179,21 @@
   # successful deploy 2026-05-15. Bind is on the host-side mesh IP
   # (goat_zenoh_rest_host); the host's 127.0.0.1:8000 has no
   # listener because the docker-compose port-map narrows to the mesh IP.
+  #
+  # The router is up when /@/local/router answers, the path the acceptance
+  # row zenoh-router-answers reads. /@/local/router/config answers for the
+  # first seconds after a start and then nothing until the storage manager
+  # has spawned every storage: about a thousand slot storages at a joining
+  # site take 45-60 s, so a wait on /config passed while the router was
+  # still loading and the next phase found it silent. /@/local/router does
+  # not answer until the plugins have loaded. Each try is bounded (timeout)
+  # and the tries cover several minutes, for a slow machine.
   ansible.builtin.uri:
-    url: "http://{{ goat_zenoh_rest_host }}:{{ goat_zenoh_rest_port }}/@/local/router/config"
+    url: "http://{{ goat_zenoh_rest_host }}:{{ goat_zenoh_rest_port }}/@/local/router"
     status_code: [200]
+    timeout: 10
   register: goat_zenoh_health
-  retries: 20
+  retries: 60
   delay: 3
   until: goat_zenoh_health.status == 200
 
@@ -1080,6 +1208,18 @@
       | grep -q 'goat FIPS: AWS-LC FIPS module active'
   changed_when: false
   when: goat_zenoh_fips_variant | bool
+
+# With goat_zenoh_kx_pq_only, the running router must say it holds
+# SecP256r1MLKEM768 alone. An image built before the switch prints the
+# "preferred" marker or none, and fails the play here.
+- name: Assert the router runs SecP256r1MLKEM768 only (goat_zenoh_kx_pq_only)
+  ansible.builtin.shell:
+    cmd: >-
+      docker logs {{ zenoh_stack }}-router 2>&1
+      | grep 'goat FIPS: AWS-LC FIPS module active' | tail -1
+      | grep -q 'SecP256r1MLKEM768 only key exchange'
+  changed_when: false
+  when: goat_zenoh_kx_pq_only | bool
 
 # Host-side FIPS attestation file — the evidence source the crypto-posture
 # publisher reads (ADR 1079). Written ONLY after the boot marker asserts

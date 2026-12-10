@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+# spiffe-helper for postgres-a's server certificate (design row 5). Fetches
+# postgres-a's X509-SVID from the SPIRE agent's Workload API and writes the
+# three files goat-pg-entrypoint reads from GOAT_PG_TLS_DIR (/svid):
+#   server.crt  the SVID; its DNS names are the names clients dial
+#               ({{ postgres_tls_name }}, then postgres-a)
+#   server.key  its key, 0600, owned by the helper's user, 26 (postgres)
+#   ca.crt      this site's SPIRE trust bundle, the server's ssl_ca_file
+#
+# No include_federated_domains: ssl_ca_file holds this site's bundle only, so
+# only a certificate from this site's SPIRE authenticates a client.
+#
+# Each rotation rewrites the files; postgres-a-tls-reload.path then has
+# Postgres reload them (pg_reload_conf). Rendered by tasks/postgres-a-tls.yml.
+
+agent_address         = "/run/spire/sockets/agent.sock"
+cmd                   = ""
+cmd_args              = ""
+cert_dir              = "/svid"
+svid_file_name        = "server.crt"
+svid_key_file_name    = "server.key"
+svid_bundle_file_name = "ca.crt"
+renew_signal          = ""

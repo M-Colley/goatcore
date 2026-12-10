@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Design (2026-05-17). Replaces the in-process `audit-logger` plugin pattern for both trial-fabric (nova-a) and production deployments. |
+| Status | Built (designed 2026-05-17): crate goatstuff `ops/zenoh-trial-peers/audit-subscriber/` with its image workflow, role `ops/ansible/roles/audit-subscriber/`, pin `audit-subscriber` in `ops/pins/fleet-pins.yaml`; the V2 metadata-only records are not deployed by that change (§Metadata and Replay Separation). Replaces the in-process `audit-logger` plugin pattern for both trial-fabric (nova-a) and production deployments. |
 | Anchor ADRs | [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (image pivot enabled by this move), [ADR 0844](../adr/0844-zenoh-deployment-topology-and-acl-v1.md) (production posture), [ADR 0811](../adr/0811-audit-log-integrity.md) (Object-Lock storage), [ADR 0112](../adr/0112-tech-strategy-workload-shape-language-boundary.md) (Rust on the data path), [ADR 0822](../adr/0822-wide-event-observability-otlp-openobserve.md) (wide-event observability) |
 | Findings driving this | F-092 + F-122 + F-136 (the ABI-coupling tax we'd stop paying) |
 
@@ -148,4 +148,4 @@ This is the **structural win** beyond just "Rust vs Go." After the in-process pl
 
 ## Tracker
 
-Block 82S — scaffold landed 2026-05-17 on track `audit-subscriber-pivot`. Crate at [`ops/zenoh-trial-peers/audit-subscriber/`](https://github.com/usareur-af/goatstuff/tree/main/ops/zenoh-trial-peers/audit-subscriber); CI at [`.github/workflows/audit-subscriber-image.yml`](https://github.com/usareur-af/goatstuff/blob/main/.github/workflows/audit-subscriber-image.yml); role at [`ops/ansible/roles/audit-subscriber/`](../../ops/ansible/roles/audit-subscriber/).
+Block 82S — scaffold landed 2026-05-17 on track `audit-subscriber-pivot`; now built (quota, attribution, writer and records in the crate). Crate at [`ops/zenoh-trial-peers/audit-subscriber/`](https://github.com/usareur-af/goatstuff/tree/main/ops/zenoh-trial-peers/audit-subscriber); CI at [`.github/workflows/audit-subscriber-image.yml`](https://github.com/usareur-af/goatstuff/blob/main/.github/workflows/audit-subscriber-image.yml); role at [`ops/ansible/roles/audit-subscriber/`](../../ops/ansible/roles/audit-subscriber/).

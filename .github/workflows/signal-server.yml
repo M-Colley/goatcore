@@ -40,10 +40,11 @@ jobs:
       packages: read   # apt-failover pulls the package cache image on a failover
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt-failover
 
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: ./.github/actions/setup-go-main-cache
+        # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           # Match the patched Go pin in ci.yml. Go 1.27 export data is not
           # supported by the current linter.
@@ -74,7 +75,7 @@ jobs:
         run: go vet ./...
 
       - name: golangci-lint (Block 50A.3 — strict config)
-        uses: golangci/golangci-lint-action@9fae48acfc02a90574d7c304a1758ef9895495fa # v7
+        uses: golangci/golangci-lint-action@ba0d7d2ec06a0ea1cb5fa41b2e4a3ab91d21278a # v9.3.0
         with:
           version: v2.13.2
           working-directory: signal-server
@@ -83,12 +84,23 @@ jobs:
       - name: govulncheck (S2 — federation-security.md §3 Tier 1)
         working-directory: signal-server
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           govulncheck ./...
 
       - name: go test
         working-directory: signal-server
         run: go test -race -count=1 ./...
+
+      # The image builds on the Go Cryptographic Module (FIPS 140-3, CMVP
+      # certificate 5247) and runs with GODEBUG=fips140=only (Dockerfile; row 8
+      # of docs/design/validated-encryption-every-hop.md). The same tests on
+      # the module in that mode: a cryptographic call outside approved mode fails.
+      - name: go test on the Go Cryptographic Module (fips140=only)
+        working-directory: signal-server
+        env:
+          GOFIPS140: v1.0.0-c2097c7c
+          GODEBUG: fips140=only
+        run: go test -count=1 ./...
 
   build:
     runs-on: ubuntu-24.04
@@ -97,6 +109,9 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.image.outputs.image }}
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       # ghcr requires a lowercase namespace and the usareur-af org owner is
       # mixed-case, so `${{ github.repository_owner }}` alone breaks the push.
@@ -109,18 +124,18 @@ jobs:
       - name: Resolve self-referential registry namespace (lowercased)
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/signal-server" >> "$GITHUB_ENV"
 
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # No setup-qemu — the Dockerfile pins the builder stage to
       # --platform=$BUILDPLATFORM (native amd64) and cross-compiles Go for
       # each target via GOARCH. The final stage is a static distroless image
       # (no runtime code executed during build), so buildx only needs to
       # pick the right pre-built manifest per arch.
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
 
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -128,7 +143,7 @@ jobs:
 
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
@@ -138,10 +153,56 @@ jobs:
             type=match,pattern=signal-server/v(.*),group=1
             type=raw,value=latest,enable=${{ github.ref == 'refs/heads/main' }}
 
+      # The image as the fleet runs it, on amd64: the process starts under the
+      # image's GODEBUG=fips140=only and reports the module enabled, and two
+      # NetBird peers exchange an offer and an answer through it, with
+      # NetBird's own signal client (testdata/offerprobe, NetBird v0.85.0).
+      - name: Build the amd64 image for the FIPS check
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: signal-server
+          platforms: linux/amd64
+          load: true
+          push: false
+          tags: signal-server:fips-check
+          cache-from: type=gha,scope=signal-server
+
+      - name: FIPS check (module enabled, peers exchange an offer and an answer)
+        env:
+          GO_IMAGE: golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+          NETBIRD_VERSION: v0.85.0
+        run: |
+          docker run -d --name signal-fips -p 127.0.0.1:10000:10000 signal-server:fips-check
+          trap 'docker rm -f signal-fips >/dev/null 2>&1 || true' EXIT
+          ok=""
+          for _ in $(seq 1 20); do
+            if docker logs signal-fips 2>&1 | grep '"msg":"grpc server listening"' | grep -q '"fips140":true'; then ok=1; break; fi
+            sleep 1
+          done
+          docker logs signal-fips 2>&1 | tail -20
+          [ -n "$ok" ] || { echo "::error::signal-server did not report fips140 enabled at startup"; exit 1; }
+          docker run --rm --network host -e NETBIRD_VERSION -e CGO_ENABLED=0 \
+            -v "$PWD/signal-server/testdata/offerprobe:/src:ro" "$GO_IMAGE" sh -ec '
+              mkdir /op && cp /src/main.go /op/ && cd /op
+              go mod init offerprobe >/dev/null 2>&1
+              go get "github.com/netbirdio/netbird@$NETBIRD_VERSION"
+              go mod tidy
+              go build -trimpath -o /op/offerprobe .
+              /op/offerprobe 127.0.0.1:10000'
+          [ "$(docker inspect -f '{{.State.Running}}' signal-fips)" = "true" ] \
+            || { echo "::error::signal-server stopped under fips140=only"; exit 1; }
+          if docker logs signal-fips 2>&1 | grep -E -i 'panic|not allowed in FIPS'; then
+            echo "::error::signal-server log names a FIPS refusal or a panic"; exit 1
+          fi
+
       - name: Build and push
         id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          # The attestations are signed in the attest job (ADR 1318); BuildKit's
+          # own would put attestation manifests in the index.
+          provenance: false
+          sbom: false
           context: signal-server
           platforms: linux/amd64,linux/arm64
           push: ${{ github.event_name != 'pull_request' }}
@@ -149,3 +210,35 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha,scope=signal-server
           cache-to: type=gha,mode=max,scope=signal-server,ignore-error=true
+
+      - name: The image name for the attest job
+        id: image
+        run: echo "image=$REGISTRY_IMAGE" >> "$GITHUB_OUTPUT"
+
+  # Signed provenance and per-platform SBOMs for an index published from main
+  # or a tag, the refs a pin may name (ADR 1318 decision 4). An index pushed
+  # from any other ref (a workflow_dispatch on a branch) is never attested.
+  # The action's steps run in this job, so the certificate names this
+  # workflow as the signer.
+  attest:
+    needs: [build]
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # push-to-registry writes the attestations beside the image.
+      packages: write
+      # Signed under this job's OIDC identity, recorded in this repository's attestations.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provenance and per-platform SBOMs, signed and verified
+        uses: ./.github/actions/attest-image
+        with:
+          image: ${{ needs.build.outputs.image }}
+          digest: ${{ needs.build.outputs.digest }}
+          signer-workflow: .github/workflows/signal-server.yml

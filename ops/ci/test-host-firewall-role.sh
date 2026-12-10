@@ -64,23 +64,7 @@ cleanup() {
 trap cleanup EXIT
 
 log "image"
-docker build --progress=plain --build-arg UBUNTU_MIRROR="${UBUNTU_MIRROR:-}" -t "$IMG" - <<'DOCKERFILE' || fail "building the test image"
-FROM ubuntu:24.04
-ARG UBUNTU_MIRROR=
-# CI passes the runner's Ubuntu mirror (.github/actions/apt-failover); unset, the image's sources stay.
-RUN if [ -n "$UBUNTU_MIRROR" ] && [ -f /etc/apt/sources.list.d/ubuntu.sources ]; then \
-      sed -i -E "s#https?://(archive|security)\.ubuntu\.com/ubuntu/?#$UBUNTU_MIRROR/#" /etc/apt/sources.list.d/ubuntu.sources; fi
-# Retry transient mirror failures, but never build from a partial index refresh.
-RUN printf '%s\n' 'Acquire::Retries "3";' 'Acquire::http::Timeout "20";' 'Acquire::https::Timeout "20";' > /etc/apt/apt.conf.d/80-ci-network
-RUN apt-get update -o APT::Update::Error-Mode=any && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-      systemd systemd-sysv sudo openssh-server openssh-client python3 python3-pip python3-yaml \
-      nftables iproute2 iputils-ping sshpass \
- && pip3 install --break-system-packages -q 'ansible-core>=2.16,<2.21' \
- && useradd -m -s /bin/bash ops && echo 'ops ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/ops \
- && echo 'ops:fixture-password-only' | chpasswd \
- && systemctl enable ssh
-CMD ["/sbin/init"]
-DOCKERFILE
+"$ROOT/ops/ci/peering-fixtures.sh" image host-firewall "$IMG" || fail "getting the test image"
 
 docker network create "$NET" >/dev/null
 for r in tgt ctl out; do

@@ -115,6 +115,54 @@ func applyOne(ctx context.Context, db *sqlx.DB, m Migration) error {
 	return tx.Commit()
 }
 
+// SchemaTooNewError is returned when a database's schema version is higher
+// than the highest version this binary has a migration for. The binary does
+// not know the tables and columns of that version, so it must not read or
+// write them.
+type SchemaTooNewError struct {
+	// Database is the database's name (current_database()).
+	Database string
+	// Have is the schema version recorded in the database.
+	Have int
+	// Max is the highest schema version this binary reads.
+	Max int
+}
+
+func (e *SchemaTooNewError) Error() string {
+	return fmt.Sprintf("database %q is at schema version %d and this binary reads up to version %d: run an image that reads version %d, or restore the backup taken before the upgrade",
+		e.Database, e.Have, e.Max, e.Have)
+}
+
+// MaxVersion is the highest version in migrations, or 0 for none.
+func MaxVersion(migrations []Migration) int {
+	maxV := 0
+	for _, m := range migrations {
+		if m.Version > maxV {
+			maxV = m.Version
+		}
+	}
+	return maxV
+}
+
+// RefuseNewerSchema returns a *SchemaTooNewError when the database's schema
+// version is above maxKnown. It reads only: it creates no table and applies no
+// migration, so a store calls it before Migrate and a refused start leaves the
+// database as it was. A database with no schema_migrations table is version 0.
+func RefuseNewerSchema(ctx context.Context, q sqlx.QueryerContext, maxKnown int) error {
+	have, err := SchemaVersion(ctx, q)
+	if err != nil {
+		return fmt.Errorf("read schema version: %w", err)
+	}
+	if have <= maxKnown {
+		return nil
+	}
+	var name string
+	if err := sqlx.GetContext(ctx, q, &name, `SELECT current_database()`); err != nil {
+		return fmt.Errorf("read database name: %w", err)
+	}
+	return &SchemaTooNewError{Database: name, Have: have, Max: maxKnown}
+}
+
 // SchemaVersion returns the highest applied migration, or 0 when none is.
 func SchemaVersion(ctx context.Context, q sqlx.QueryerContext) (int, error) {
 	var exists bool
@@ -166,4 +214,46 @@ func RequireTables(ctx context.Context, q sqlx.QueryerContext, tables ...string)
 		}
 	}
 	return nil
+}
+
+// RefuseSiteLessOnReplicated returns an error when the store is at schema
+// version minVersion or above, which carries owner_site, and table is in a
+// Spock replication set. A console with no site applies no owner filter, so
+// there it would act on every site's rows. A store that does not replicate (a
+// goatnet back to one site) is left alone. store names the store in the error.
+func RefuseSiteLessOnReplicated(ctx context.Context, db *sqlx.DB, minVersion int, table, store string) error {
+	v, err := SchemaVersion(ctx, db)
+	if err != nil {
+		return fmt.Errorf("read schema version: %w", err)
+	}
+	if v < minVersion {
+		return nil
+	}
+	replicated, err := Replicated(ctx, db, table)
+	if err != nil {
+		return err
+	}
+	if !replicated {
+		return nil
+	}
+	return fmt.Errorf("the %s is at schema version %d, which carries owner_site, and its tables replicate, but this console has no site: set GOAT_SITE and GOAT_HUB_SITE (docs/design/island-mode-multi-writer.md §9.1 P5)", store, v)
+}
+
+// Replicated reports whether table, in the connection's current schema, is in
+// a Spock replication set. A database without Spock replicates nothing.
+func Replicated(ctx context.Context, q sqlx.QueryerContext, table string) (bool, error) {
+	var spock bool
+	if err := sqlx.GetContext(ctx, q, &spock, `SELECT to_regclass('spock.replication_set_table') IS NOT NULL`); err != nil {
+		return false, fmt.Errorf("look for Spock: %w", err)
+	}
+	if !spock {
+		return false, nil
+	}
+	var replicated bool
+	if err := sqlx.GetContext(ctx, q, &replicated, `SELECT EXISTS (
+		SELECT 1 FROM spock.replication_set_table
+		 WHERE set_reloid = to_regclass(quote_ident(current_schema()) || '.' || quote_ident($1)))`, table); err != nil {
+		return false, fmt.Errorf("read the Spock replication sets: %w", err)
+	}
+	return replicated, nil
 }

@@ -2,6 +2,14 @@
 # Provisions the OAuth2 client `oauth2-proxy-id-console` at the site Hydra.
 # Idempotent upsert by client_id. Mirrors oauth2-proxy-dashboard-oidc-client.
 
+# Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+# only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+# before any write to Hydra.
+- name: "oauth2-proxy-id-console-oidc-client | only at the hub (GB-562, GB-563, GB-564)"
+  ansible.builtin.include_tasks: "{{ role_path }}/../ory/tasks/hub-only.yml"
+  vars:
+    ory_hub_only_tool: oauth2-proxy-id-console-oidc-client
+
 - name: Require oauth2-proxy-id-console OIDC client secret
   ansible.builtin.assert:
     that:

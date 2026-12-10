@@ -164,20 +164,21 @@
 {% endif %}
 
   transport: {
-    // Per-peer link cap. zenoh's default is 1 (zenoh-config 1.0.4 defaults.rs,
-    // TransportUnicastConf.max_links). goat pins the ZID to the cert anchor
-    // (ADR 1039/1041), so every command from one identity shares ONE transport —
-    // at max_links:1 a single lingering link (a background subscriber, or a
-    // not-yet-reclaimed close) makes the next OpenSyn fail with MAX_LINKS.
-    // 50 gives ample headroom for an operator running
-    // many commands + concurrent subscribers on one anchor.
+    // One link per session, Zenoh's default (docs/design/zenoh-data-fabric.md,
+    // "One link per session"). A goat client opens one link and never
+    // negotiates more, so a second session with a ZID the router already holds
+    // (goat pins most commands' ZID to the slot anchor, ADR 1041) is refused at
+    // any cap. goat-cli handles that case: the pinned commands retry the open
+    // (MAX_LINKS_RETRIES, cmd/pubsub.rs) and the commands that hold a session
+    // open take a random ZID. A link that went silent holds its ZID until the
+    // lease below ends.
     unicast: {
-      max_links: 50,
+      max_links: 1,
     },
     link: {
       // Shorten dead-link reclaim: a silently-dropped link is declared dead after
-      // `lease` ms (default 10000). Halving it frees the link's max_links slot
-      // sooner. keep_alive:4 → a keepalive every lease/4 (1250ms), well within the
+      // `lease` ms (default 10000). Halving it frees the link's session, and its
+      // ZID, sooner. keep_alive:4 → a keepalive every lease/4 (1250ms), well within the
       // window on the sandbox mesh.
       tx: {
         lease: 5000,
@@ -1909,9 +1910,31 @@
         id: "slot-{{ _anchor }}",
         cert_common_names: ["{{ _anchor }}.unassigned"],
       },
+{% if zenoh_carriage_core_enabled | default(false) %}
+      {
+        id: "carry-{{ _anchor }}",
+        cert_common_names: ["{{ _anchor }}.unassigned"],
+      },
+{% endif %}
 {% endfor %}
 {% endif %}
       // END: slot subjects
+{% if zenoh_carriage_core_enabled | default(false) and _slot_fragment | length > 0 %}
+      // ADR 1251 phase 4: a slot fragment rendered before the portal knew
+      // carriage declares no carry-<anchor> subject. Each such slot's carriage
+      // policy (below) binds to an inert "-none" subject instead, until the
+      // portal renders carry- subjects and the role renders once more; after
+      // that, carriage changes ride the fragment alone.
+{% for k in range(zenoh_slot_pool_size | int) %}
+{% set _anchor = ((zenoh_slot_pool_salt ~ ':' ~ k) | hash('sha256'))[:32] %}
+{% if ('id: "carry-' ~ _anchor ~ '",') not in _slot_fragment %}
+      {
+        id: "carry-{{ _anchor }}-none",
+        cert_common_names: ["{{ _anchor }}.unassigned"],
+      },
+{% endif %}
+{% endfor %}
+{% endif %}
 {% if zenoh_copublish_enabled | default(false) %}
       // Co-publish grants the role was handed that the slot fragment does not
       // (yet) declare a subject for: their rules bind here, to a subject with
@@ -2035,8 +2058,15 @@
       // the baseline pair is how every meter is granted) + writes only its own
       // ops/fabric/topology/** surface (ADR 1160).
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-topology"], subjects: ["infra-topology"] },
-      // grant-keyd: baseline read/deliver + writes its own keys/** bundle surface.
+      // grant-keyd: baseline read/deliver + writes its own keys/** bundle surface,
+      // only at the site whose key service is the goatnet's one writer. A site
+      // whose key service is a standby (grant_keyd_standby, ADR 1164) admits it
+      // read/deliver only: this router refuses its keys/** puts.
+{% if grant_keyd_standby | default(false) | bool %}
+      { rules: ["trial-peer-r-all", "trial-peer-deliver-all"], subjects: ["infra-keyd"] },
+{% else %}
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-keys"], subjects: ["infra-keyd"] },
+{% endif %}
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-time-attest"], subjects: ["infra-ntp-health-pub"] },
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-time-health"], subjects: ["infra-time-health"] },
       { rules: ["trial-peer-r-all", "trial-peer-deliver-all", "infra-w-peer-health"], subjects: ["infra-peer-health"] },
@@ -2084,6 +2114,22 @@
         subjects: ["slot-{{ _anchor }}"],
       },
 {% endfor %}
+{% if zenoh_carriage_core_enabled | default(false) %}
+      // ADR 1251 phase 4 carriage: carry-<anchor> holds the leaf CNs of the
+      // pods whose carriage rules cover the slot and, for a keyless source,
+      // its ingress adapters. The portal renders it in the slot fragment
+      // (the unassigned CN when nobody carries the slot), so a rule change
+      // reaches the router with the fragment, without a role run. It is bound
+      // to the slot's own write rule only: a carrier writes exactly what the
+      // source may write, and gains nothing else.
+{% for k in range(zenoh_slot_pool_size | int) %}
+{% set _anchor = ((zenoh_slot_pool_salt ~ ':' ~ k) | hash('sha256'))[:32] %}
+      {
+        rules: ["slot-w-{{ _anchor }}"],
+        subjects: ["carry-{{ _anchor }}{{ '' if (_slot_fragment | length == 0 or ('id: "carry-' ~ _anchor ~ '",') in _slot_fragment) else '-none' }}"],
+      },
+{% endfor %}
+{% endif %}
 {% if zenoh_copublish_enabled | default(false) %}
       // ADR 1105 co-publish policies: each (writer, topic) rule binds to that
       // topic's own subject copub-<writer>-<sha256(topic)[:16]> (GHSA-rr3p

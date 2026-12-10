@@ -109,11 +109,7 @@ pub struct NbPolicyRule {
     /// Port ranges, the other half of the same constraint. Aliased because
     /// NetBird has shipped both spellings; missing the camelCase one would
     /// silently drop a real limit and render the rule as wider than it is.
-    #[serde(
-        default,
-        alias = "portRanges",
-        deserialize_with = "null_to_empty_vec"
-    )]
+    #[serde(default, alias = "portRanges", deserialize_with = "null_to_empty_vec")]
     pub port_ranges: Vec<NbPortRange>,
     /// `accept` / `drop`. Defaults to accept, which is what NetBird sends.
     #[serde(default)]
@@ -140,12 +136,19 @@ pub struct NbResourceRef {
 }
 
 /// An inclusive port range on a policy rule.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NbPortRange {
     #[serde(default)]
     pub start: u32,
     #[serde(default)]
     pub end: u32,
+}
+
+impl NbPortRange {
+    /// Whether `port` falls inside this inclusive range.
+    pub fn contains(&self, port: u32) -> bool {
+        self.start <= port && port <= self.end
+    }
 }
 
 impl NbPolicyRule {
@@ -356,10 +359,39 @@ impl NetbirdClient {
         }
         let http = Client::builder()
             .timeout(Duration::from_secs(10))
-            // The mgmt cert is publicly-trusted (LE), so default verification
-            // is correct here — no danger_accept_invalid_certs.
+            // Public roots: default verification, never
+            // danger_accept_invalid_certs.
             .build()
             .unwrap_or_else(|_| Client::new());
+        Self::from_http(http, base_url, token)
+    }
+
+    /// As [`NetbirdClient::new`], trusting also the CA certificates in
+    /// `roots_pem` besides the public roots: a management server whose
+    /// certificate the goatnet's own CA signs, as a goatlite's is. Verification
+    /// is never turned off. Roots that do not parse as certificates, or that
+    /// the TLS layer refuses, are an error: a CA that was named is never
+    /// dropped silently. Empty `roots_pem` is [`NetbirdClient::new`].
+    pub fn with_roots(base_url: String, token: String, roots_pem: &[u8]) -> Result<Self, String> {
+        if roots_pem.is_empty() || base_url.is_empty() || token.is_empty() {
+            return Ok(Self::new(base_url, token));
+        }
+        let certs = reqwest::Certificate::from_pem_bundle(roots_pem)
+            .map_err(|e| format!("the CA roots are not PEM certificates: {e}"))?;
+        if certs.is_empty() {
+            return Err("the CA roots hold no certificate".into());
+        }
+        let mut builder = Client::builder().timeout(Duration::from_secs(10));
+        for c in certs {
+            builder = builder.add_root_certificate(c);
+        }
+        let http = builder
+            .build()
+            .map_err(|e| format!("the CA roots were refused: {e}"))?;
+        Ok(Self::from_http(http, base_url, token))
+    }
+
+    fn from_http(http: Client, base_url: String, token: String) -> Self {
         Self {
             inner: Some(Inner {
                 http,
@@ -433,7 +465,11 @@ impl NetbirdClient {
     /// the peer already has the requested setting, nothing is written either.
     /// `ip` and `approval_required` are optional in the request and omitted,
     /// which leaves them as they are.
-    pub async fn set_peer_ssh(&self, id: &str, enabled: bool) -> Result<PeerSshChange, NetbirdError> {
+    pub async fn set_peer_ssh(
+        &self,
+        id: &str,
+        enabled: bool,
+    ) -> Result<PeerSshChange, NetbirdError> {
         #[derive(Deserialize)]
         struct PeerSettings {
             name: Option<String>,
@@ -744,10 +780,7 @@ impl NetbirdClient {
     /// `POST /api/setup-keys` → mint a peer's mesh-enrollment key. The native
     /// onboard's NetBird leg (mirrors the playbook's Phase 1.4). Returns the
     /// `SetupKeyResult` whose `key` is the one-time secret for `netbird up`.
-    pub async fn create_setup_key(
-        &self,
-        req: NewSetupKey,
-    ) -> Result<SetupKeyResult, NetbirdError> {
+    pub async fn create_setup_key(&self, req: NewSetupKey) -> Result<SetupKeyResult, NetbirdError> {
         let inner = self.inner.as_ref().ok_or(NetbirdError::Disabled)?;
         let url = format!("{}/api/setup-keys", inner.base_url);
         let resp = inner
@@ -953,7 +986,11 @@ mod tests {
     }
 
     fn grp(id: &str, name: &str) -> NbGroup {
-        NbGroup { id: id.into(), name: name.into(), peers: vec![] }
+        NbGroup {
+            id: id.into(),
+            name: name.into(),
+            peers: vec![],
+        }
     }
 
     #[test]
@@ -995,7 +1032,8 @@ mod tests {
             grp("uuid-vd", "ZAGROS-VENDOR"),
             grp("uuid-other", "ZAGROS-ADMIN"),
         ];
-        let got = resolve_group_ids(&groups, "ZAGROS", &["OPERATOR".into(), "VENDOR".into()]).unwrap();
+        let got =
+            resolve_group_ids(&groups, "ZAGROS", &["OPERATOR".into(), "VENDOR".into()]).unwrap();
         // UUIDs returned in suffix order, after <site_prefix>-<suffix> expansion.
         assert_eq!(got, vec!["uuid-op", "uuid-vd"]);
     }
@@ -1003,7 +1041,8 @@ mod tests {
     #[test]
     fn resolve_group_ids_fails_loud_on_missing() {
         let groups = vec![grp("uuid-op", "ZAGROS-OPERATOR")];
-        let err = resolve_group_ids(&groups, "ZAGROS", &["OPERATOR".into(), "NOPE".into()]).unwrap_err();
+        let err =
+            resolve_group_ids(&groups, "ZAGROS", &["OPERATOR".into(), "NOPE".into()]).unwrap_err();
         assert_eq!(err, vec!["ZAGROS-NOPE"]); // reports the full name that wasn't found
     }
 
@@ -1029,7 +1068,10 @@ mod tests {
             ephemeral: false,
             auto_peer_name: "x".into(),
         };
-        assert!(matches!(c.create_setup_key(req).await, Err(NetbirdError::Disabled)));
+        assert!(matches!(
+            c.create_setup_key(req).await,
+            Err(NetbirdError::Disabled)
+        ));
     }
 
     #[test]
@@ -1110,14 +1152,23 @@ mod rule_constraint_tests {
     #[test]
     fn an_unrestricted_rule_says_so_plainly() {
         assert_eq!(rule("", &[], &[]).constraint(), "all protocols · all ports");
-        assert_eq!(rule("all", &[], &[]).constraint(), "all protocols · all ports");
+        assert_eq!(
+            rule("all", &[], &[]).constraint(),
+            "all protocols · all ports"
+        );
     }
 
     #[test]
     fn ports_and_ranges_both_appear() {
         assert_eq!(rule("tcp", &["443"], &[]).constraint(), "TCP 443");
-        assert_eq!(rule("tcp", &[], &[(8000, 8100)]).constraint(), "TCP 8000-8100");
-        assert_eq!(rule("udp", &["53"], &[(100, 200)]).constraint(), "UDP 53,100-200");
+        assert_eq!(
+            rule("tcp", &[], &[(8000, 8100)]).constraint(),
+            "TCP 8000-8100"
+        );
+        assert_eq!(
+            rule("udp", &["53"], &[(100, 200)]).constraint(),
+            "UDP 53,100-200"
+        );
     }
 
     /// ICMP has no ports, so "all ports" there would be nonsense presented as
@@ -1166,7 +1217,9 @@ mod group_update_tests {
         let log = Arc::clone(&seen);
         tokio::spawn(async move {
             loop {
-                let Ok((mut socket, _)) = listener.accept().await else { return };
+                let Ok((mut socket, _)) = listener.accept().await else {
+                    return;
+                };
                 let mut bytes = Vec::new();
                 let (head_end, content_length) = loop {
                     let mut buf = [0; 4096];
@@ -1248,7 +1301,11 @@ mod group_update_tests {
         let nb = NetbirdClient::new(base, "fixture-token".into());
         tokio::time::timeout(
             Duration::from_secs(5),
-            nb.update_group_peers("grp-1", "fixture-group", &["peer-a".into(), "peer-b".into()]),
+            nb.update_group_peers(
+                "grp-1",
+                "fixture-group",
+                &["peer-a".into(), "peer-b".into()],
+            ),
         )
         .await
         .expect("client did not finish")
@@ -1282,7 +1339,9 @@ mod group_update_tests {
         }
         let (base, seen) = fixture_mgmt(reply).await;
         let nb = NetbirdClient::new(base, "fixture-token".into());
-        nb.update_group_peers("grp-1", "fixture-group", &[]).await.unwrap();
+        nb.update_group_peers("grp-1", "fixture-group", &[])
+            .await
+            .unwrap();
         assert_eq!(put_body(&seen)["resources"], serde_json::json!([]));
     }
 
@@ -1319,7 +1378,10 @@ mod group_update_tests {
             "got {err:?}"
         );
         let reqs = requests(&seen);
-        assert!(reqs.iter().all(|r| r.method == "GET"), "a PUT followed a failed read: {reqs:?}");
+        assert!(
+            reqs.iter().all(|r| r.method == "GET"),
+            "a PUT followed a failed read: {reqs:?}"
+        );
     }
 
     fn peer_body(ssh: bool, login: bool, inactivity: bool) -> String {
@@ -1356,8 +1418,14 @@ mod group_update_tests {
         assert!(!change.inactivity_expiration_enabled);
         let reqs = requests(&seen);
         assert_eq!(reqs.len(), 2, "{reqs:?}");
-        assert_eq!((reqs[0].method.as_str(), reqs[0].path.as_str()), ("GET", "/api/peers/peer-1"));
-        assert_eq!((reqs[1].method.as_str(), reqs[1].path.as_str()), ("PUT", "/api/peers/peer-1"));
+        assert_eq!(
+            (reqs[0].method.as_str(), reqs[0].path.as_str()),
+            ("GET", "/api/peers/peer-1")
+        );
+        assert_eq!(
+            (reqs[1].method.as_str(), reqs[1].path.as_str()),
+            ("PUT", "/api/peers/peer-1")
+        );
         let body: serde_json::Value = serde_json::from_str(&reqs[1].body).unwrap();
         assert_eq!(
             body,
@@ -1388,7 +1456,10 @@ mod group_update_tests {
     #[tokio::test]
     async fn set_peer_ssh_writes_nothing_when_the_record_is_incomplete() {
         fn reply(_m: &str, _p: &str) -> (&'static str, String) {
-            ("200 OK", r#"{"id":"peer-1","name":"x","ssh_enabled":false}"#.to_string())
+            (
+                "200 OK",
+                r#"{"id":"peer-1","name":"x","ssh_enabled":false}"#.to_string(),
+            )
         }
         let (base, seen) = fixture_mgmt(reply).await;
         let nb = NetbirdClient::new(base, "fixture-token".into());
@@ -1408,7 +1479,10 @@ mod group_update_tests {
         }
         let (base, seen) = fixture_mgmt(not_found).await;
         let nb = NetbirdClient::new(base, "fixture-token".into());
-        assert!(matches!(nb.set_peer_ssh("gone", true).await.unwrap_err(), NetbirdError::NotFound));
+        assert!(matches!(
+            nb.set_peer_ssh("gone", true).await.unwrap_err(),
+            NetbirdError::NotFound
+        ));
         assert!(requests(&seen).iter().all(|r| r.method == "GET"));
 
         fn forbidden_put(method: &str, _p: &str) -> (&'static str, String) {
@@ -1429,6 +1503,34 @@ mod group_update_tests {
     #[tokio::test]
     async fn set_peer_ssh_on_a_disabled_client_sends_nothing() {
         let nb = NetbirdClient::new(String::new(), String::new());
-        assert!(matches!(nb.set_peer_ssh("peer-1", true).await.unwrap_err(), NetbirdError::Disabled));
+        assert!(matches!(
+            nb.set_peer_ssh("peer-1", true).await.unwrap_err(),
+            NetbirdError::Disabled
+        ));
+    }
+}
+
+#[cfg(test)]
+mod roots_tests {
+    use super::NetbirdClient;
+
+    #[test]
+    fn a_named_ca_is_used_or_refused_never_dropped() {
+        // A named CA that is not a usable certificate is an error, never a
+        // client that quietly trusts the public roots alone.
+        let url = || "https://netbird.zagros.example.org".to_string();
+        for pem in [
+            &b"not pem"[..],
+            b"-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n",
+        ] {
+            assert!(NetbirdClient::with_roots(url(), "t".into(), pem).is_err());
+        }
+        // No roots: the public ones, as `new`.
+        assert!(NetbirdClient::with_roots(url(), "t".into(), b"")
+            .unwrap()
+            .is_enabled());
+        assert!(!NetbirdClient::with_roots(String::new(), "t".into(), b"")
+            .unwrap()
+            .is_enabled());
     }
 }

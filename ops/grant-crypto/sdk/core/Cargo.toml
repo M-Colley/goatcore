@@ -20,15 +20,18 @@ p256 = { version = "0.14", features = ["ecdh", "ecdsa", "pkcs8"] }
 hkdf = "0.12"
 sha2 = "0.10"
 rand_core = { version = "0.6", features = ["getrandom"] }
-# v2 post-quantum hybrid KEM (suite v2-x25519-mlkem768): the X-Wing construction
-# (draft-connolly-cfrg-xwing-kem) — the reviewed hybrid-KEM standard — implemented
-# directly over ML-KEM-768 + X25519 with X-Wing's fixed SHA3-256 combiner. (The
-# `x-wing` crate requires rand_core 0.10, which conflicts with the aes-gcm/p256
-# stack here on rand_core 0.6; swap to it once that settles — construction is
-# byte-identical.)
-ml-kem = "0.2"
+# v2 post-quantum hybrid KEM (suite v2-x25519-mlkem768): X-Wing (MLKEM768-X25519,
+# draft-ietf-hpke-pq KEM 0x647a), implemented directly over ML-KEM-768 + X25519
+# with X-Wing's SHA3-256 combiner (label last) and seed-expanded keys; the draft's
+# test vectors gate it (tests/pqc_roundtrip.rs). (The `x-wing` crate requires
+# rand_core 0.10, which conflicts with the aes-gcm/p256 stack here on rand_core
+# 0.6.) Keys come from the seed's (d, z) through `DecapsulationKey::from_seed`, which
+# X-Wing key expansion needs. `hazmat` exposes encapsulation with a given 32-byte
+# message, so its randomness comes from the backend (`backend::fill_random`) like
+# every other random byte; ml-kem 0.3's own `encapsulate` draws from a second RNG.
+ml-kem = { version = "0.3", features = ["hazmat", "zeroize"] }
 x25519-dalek = { version = "2", features = ["static_secrets"] }
-sha3 = "0.10"
+sha3 = { version = "0.10", features = ["zeroize"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 base64 = "0.22"
@@ -38,3 +41,16 @@ hex = "0.4"
 # KEK/DEK intermediates. `derive` pulls the ZeroizeOnDrop macro. Honest ceiling —
 # by-value returns, Vec/String realloc, and the AES key schedule remain uncovered.
 zeroize = { version = "1", features = ["derive"] }
+# `fips`: run the cryptography in the AWS-LC FIPS 140-3 validated module through
+# aws-lc-rs (src/backend.rs). aws-lc-fips-sys =0.13.11 is AWS-LC FIPS 3.1.0 (CMVP
+# certificates 5298 dynamic / 5314 static, ML-KEM-768 inside the boundary);
+# aws-lc-rs =1.17.1 is the newest release that builds against it. The version of
+# record is ops/upstream/deps/aws-lc-fips.yaml; the pair moves together. Building
+# the module needs cmake, Go, Perl and clang, so the default build stays on
+# RustCrypto and the C ABI and bindings never need them.
+aws-lc-rs = { version = "=1.17.1", default-features = false, features = ["fips"], optional = true }
+aws-lc-fips-sys = { version = "=0.13.11", optional = true }
+
+[features]
+default = []
+fips = ["dep:aws-lc-rs", "dep:aws-lc-fips-sys"]

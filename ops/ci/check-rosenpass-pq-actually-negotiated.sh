@@ -26,6 +26,14 @@
 # exactly the defect class this campaign closes. Do not green it by weakening
 # check 3; green it by adding the probe.
 #
+# NetBird ML-KEM (ADR 1303), which replaces Rosenpass, gets the same three
+# checks (4-6): `pq_mlkem_up_flags` in all.yml is computed from
+# `pq_mlkem_enabled` / `pq_mlkem_strict` and carries `--enable-pq-mlkem` and
+# `--pq-mlkem-strict`; no scope overrides it; and a goatnet that sets either
+# has the runtime probes in the acceptance suite (`mlkem-pq-negotiated`, and
+# `mlkem-pq-strict` for strict), which read every connected peer's
+# `quantumResistance` from `netbird status --json`.
+#
 # --self-test: proves the guard RED against broken fixtures and GREEN against
 # a coherent one before its verdict on the real tree is trusted (P6). CI runs
 # the self-test before every real run.
@@ -39,6 +47,22 @@ if [ "${1:-}" = "--self-test" ]; then
     cat > "$1/group_vars/all.yml" <<'EOF'
 rosenpass_enabled: false
 rosenpass_up_flags: "{{ '--enable-rosenpass --rosenpass-permissive' if (rosenpass_enabled | bool) else '' }}"
+pq_mlkem_enabled: false
+pq_mlkem_strict: false
+pq_mlkem_up_flags: "{{ '--enable-pq-mlkem --pq-mlkem-strict' if (pq_mlkem_strict | bool) else ('--enable-pq-mlkem' if (pq_mlkem_enabled | bool) else '') }}"
+EOF
+  }
+  mlkem_scope() {
+    mkdir -p "$1/group_vars/mlkem_hosts"
+    printf 'pq_mlkem_enabled: true\npq_mlkem_strict: true\n' > "$1/group_vars/mlkem_hosts/vars.yml"
+  }
+  mlkem_probes() {
+    mkdir -p "$(dirname "$1")"
+    cat >> "$1" <<'EOF'
+  - id: mlkem-pq-negotiated
+    probe: cmd-assert
+  - id: mlkem-pq-strict
+    probe: cmd-assert
 EOF
   }
   enabled_scope() {
@@ -81,6 +105,36 @@ EOF
     exit 1
   fi
   echo "self-test: RED proven — enabled-with-no-runtime-probe fails"
+  # RED D: the ML-KEM compute no longer carries --pq-mlkem-strict.
+  good_all "$tmp/redD"
+  grep -v '^pq_mlkem_up_flags' "$tmp/redD/group_vars/all.yml" > "$tmp/redD/all.tmp"
+  echo "pq_mlkem_up_flags: \"{{ '--enable-pq-mlkem' if (pq_mlkem_enabled | bool) else '' }}\"" >> "$tmp/redD/all.tmp"
+  mv "$tmp/redD/all.tmp" "$tmp/redD/group_vars/all.yml"
+  if "$self" "$tmp/redD" "$tmp/redD/acceptance.yaml" >/dev/null 2>&1; then
+    echo "SELF-TEST FAIL: guard passed a pq_mlkem_up_flags compute without --pq-mlkem-strict"
+    exit 1
+  fi
+  echo "self-test: RED proven — ML-KEM compute without strict fails"
+  # RED E: a scope overrides pq_mlkem_up_flags.
+  good_all "$tmp/redE"; mlkem_scope "$tmp/redE"; mlkem_probes "$tmp/redE/acceptance.yaml"
+  echo 'pq_mlkem_up_flags: ""' >> "$tmp/redE/group_vars/mlkem_hosts/vars.yml"
+  if "$self" "$tmp/redE" "$tmp/redE/acceptance.yaml" >/dev/null 2>&1; then
+    echo "SELF-TEST FAIL: guard passed a scope-level pq_mlkem_up_flags override"
+    exit 1
+  fi
+  echo "self-test: RED proven — scope override of pq_mlkem_up_flags fails"
+  # RED F: ML-KEM strict declared, but the acceptance suite lacks the strict probe.
+  good_all "$tmp/redF"; mlkem_scope "$tmp/redF"
+  printf '  - id: mlkem-pq-negotiated\n' > "$tmp/redF/acceptance.yaml"
+  if "$self" "$tmp/redF" "$tmp/redF/acceptance.yaml" >/dev/null 2>&1; then
+    echo "SELF-TEST FAIL: guard passed pq_mlkem_strict: true with no strict runtime probe"
+    exit 1
+  fi
+  echo "self-test: RED proven — ML-KEM strict with no strict probe fails"
+  # GREEN (ML-KEM): coherent compute + strict scope + both probes.
+  good_all "$tmp/greenM"; mlkem_scope "$tmp/greenM"; mlkem_probes "$tmp/greenM/acceptance.yaml"
+  "$self" "$tmp/greenM" "$tmp/greenM/acceptance.yaml" >/dev/null
+  echo "self-test: GREEN proven — coherent ML-KEM + probed fixture passes"
   # GREEN: coherent compute + enabled scope + runtime probe present.
   good_all "$tmp/green"; enabled_scope "$tmp/green"; probe_yaml "$tmp/green/acceptance.yaml"
   "$self" "$tmp/green" "$tmp/green/acceptance.yaml" >/dev/null
@@ -129,6 +183,43 @@ if [ -n "$enabled" ]; then
     note "rosenpass_enabled: true is declared but $ACCEPTANCE carries NO runtime PQ probe (no 'Quantum resistance' assertion). --rosenpass-permissive means a peer silently falls back to classical WireGuard, so with no probe the PQ-on claim is verified by nothing, anywhere. Add an acceptance row asserting \`netbird status | grep 'Quantum resistance: true'\` from an enrolled peer. Declaring scopes:"
     printf '  %s\n' $enabled
   fi
+fi
+
+# 4. The ML-KEM compute (ADR 1303) in all.yml: built from both settings and
+#    carrying both flags, or pq_mlkem_enabled / pq_mlkem_strict read "on" and
+#    enable nothing.
+mcompute="$(grep -E '^pq_mlkem_up_flags\s*:' "$ALL_YML" || true)"
+if [ -z "$mcompute" ]; then
+  note "$ALL_YML no longer defines pq_mlkem_up_flags — every pq_mlkem_enabled / pq_mlkem_strict is a dead declaration"
+else
+  for want in '--enable-pq-mlkem' '--pq-mlkem-strict' 'pq_mlkem_enabled' 'pq_mlkem_strict'; do
+    echo "$mcompute" | grep -Fq -- "$want" \
+      || note "$ALL_YML pq_mlkem_up_flags no longer carries $want — the ML-KEM settings and the flags they hand netbird up are decoupled"
+  done
+fi
+
+# 5. No scope overrides the ML-KEM compute.
+moverrides="$(grep -rn -E '^pq_mlkem_up_flags\s*:' \
+  "$ANSIBLE_DIR/group_vars" "$ANSIBLE_DIR/inventory/group_vars" "$ANSIBLE_DIR/roles" 2>/dev/null \
+  | grep -v "group_vars/all.yml:" || true)"
+if [ -n "$moverrides" ]; then
+  note "pq_mlkem_up_flags overridden outside group_vars/all.yml — the scope's ML-KEM settings no longer control its flags:"
+  printf '  %s\n' "$moverrides"
+fi
+
+# 6. ML-KEM declared => its runtime probes exist (ADR 1303 decision 5). The
+#    _examples directory is documentation, not a goatnet.
+menabled="$(grep -rln -E '^pq_mlkem_(enabled|strict)\s*:\s*[Tt]rue' "$ANSIBLE_DIR/group_vars" 2>/dev/null \
+  | grep -v '/_examples/' || true)"
+mstrict="$(grep -rln -E '^pq_mlkem_strict\s*:\s*[Tt]rue' "$ANSIBLE_DIR/group_vars" 2>/dev/null \
+  | grep -v '/_examples/' || true)"
+if [ -n "$menabled" ] && ! grep -q 'id: mlkem-pq-negotiated' "$ACCEPTANCE" 2>/dev/null; then
+  note "pq_mlkem_enabled or pq_mlkem_strict is set but $ACCEPTANCE has no mlkem-pq-negotiated row: permissive ML-KEM falls back to X25519 silently, so nothing would show any tunnel has the key. Declaring scopes:"
+  printf '  %s\n' $menabled
+fi
+if [ -n "$mstrict" ] && ! grep -q 'id: mlkem-pq-strict' "$ACCEPTANCE" 2>/dev/null; then
+  note "pq_mlkem_strict is set but $ACCEPTANCE has no mlkem-pq-strict row. Declaring scopes:"
+  printf '  %s\n' $mstrict
 fi
 
 if [ "$fail" != 0 ]; then

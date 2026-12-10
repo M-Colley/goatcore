@@ -1,0 +1,28 @@
+# A surface's Traefik route as its own role renders it with
+# <surface>_oauth2_proxy_listener_mtls on (the shape of the dataflows, help-desk,
+# airdefenders and brief route templates). The probe's own example; each
+# surface's PR runs the probe on its real rendered file.
+http:
+  routers:
+    dataflows:
+      rule: "Host(`dataflows.zagros-b.zagros.example.org`)"
+      entryPoints:
+        - websecure
+      service: dataflows
+      middlewares:
+        - "mesh-only-allowlist@file"
+      tls:
+        certResolver: le
+
+  services:
+    dataflows:
+      loadBalancer:
+        servers:
+          - url: "https://oauth2-proxy-dataflows:4443"
+        serversTransport: spiffe-oauth2-proxy-dataflows
+
+  serversTransports:
+    spiffe-oauth2-proxy-dataflows:
+      spiffe:
+        ids:
+          - "spiffe://zagros-b.zagros.example.org/oauth2-proxy-dataflows"

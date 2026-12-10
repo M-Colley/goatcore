@@ -143,6 +143,7 @@ func (s *Server) ConnectStream(stream signalpb.SignalExchange_ConnectStreamServe
 		case <-ps.evicted:
 			return status.Error(codes.Aborted, "peer re-registered; closing stale stream")
 		case msg := <-ps.outbound:
+			ps.release(msg)
 			if err := sendWithTimeout(stream, msg); err != nil {
 				return err
 			}
@@ -156,7 +157,7 @@ func (s *Server) ConnectStream(stream signalpb.SignalExchange_ConnectStreamServe
 // the peer's window frees or the stream ends. A client that stops calling
 // Recv (wedged handler, stalled decryption worker, half-open transport)
 // therefore parks this pump FOREVER: the peer stays registered, deliver()
-// keeps filling its 16-deep queue, and once full every sender is told
+// keeps filling its bounded queue, and once full every sender is told
 // "outbound full" while the registry still reports the peer present — a
 // permanent blackhole with no self-heal.
 //

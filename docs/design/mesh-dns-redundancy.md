@@ -51,6 +51,22 @@ Status: **built** on the fixture for `join-node`, **not measured** on a joined s
 - **The distribution.** A new group goes to the NetBird groups `netbird_nameserver_distribution_groups` names, by default `All`. Every peer then asks every site's group for the zone. The NetBird client merges groups for the same domain and queries them in parallel, so a site cut off from its founder answers from its own replica. A name NetBird does not hold is refused before the group is created.
 - **The writer.** A joining site's group is registered through the founder's management API (`netbird_api`, `netbird_api_token_envvar`), the one writer. `join-node` phase 13 runs it for a joiner's core node.
 
+## A replica beside a LAN name server
+
+Status: **built**, **not measured** on a joined site. A core node of a site on a LAN goatnet runs lan-coredns on port 53 (127.0.0.1 and its LAN address, forwarding nothing) and the netbird daemon answers DNS on the node's mesh IP at port 53. `goat-coredns.yml` runs the replica on 5353 whatever the site's group_vars say (a LAN render's `mesh_coredns_port: 53` is the founder's nameserver seed for its LAN server), and its nameserver group names that port. The role leaves 127.0.0.1 to a LAN server on the same port (`mesh_coredns_bind_loopback`) and refuses, with GB-581, an address another server already answers on. The host's resolved drop-in names the replica's own address, never 127.0.0.1, because a global `DNS=` serves every name (`roles/mesh-coredns/README.md`, "The host's own resolver").
+
+## The enrollment apex at a joining site
+
+Status: **built**, **not measured** on a joined site. The role pins the enrollment apex to 127.0.0.1 on a management host so its own NetBird client reaches local management. A joining site's client enrolled with the founder's management, so the pin goes on a joiner only when its signal federation proxy is on; otherwise the role removes it and the client keeps the founder's apex (`roles/mesh-coredns/README.md`, "The enrollment apex on a management host"; `roles/mesh-coredns/tests/apex-pin-standby.sh`). The acceptance row `mesh-dns-joiner-apex-not-loopback` reads the name the role pins (`mesh_coredns_mgmt_apex_fqdn`, else `site_dns_zone`) at a joiner's DNS host and fails it only when that name resolves to loopback. A name with no answer passes: a LAN goatnet enrols at `netbird.<zone>` and publishes no record for its bare zone, so a joiner with no pin has none (`tests/test_acceptance_joiner_apex_not_loopback.py`).
+
+## Outside forwarders
+
+Status: **built**. A name outside the mesh zone goes to the forwarders in `mesh_coredns_forwarders` (`roles/mesh-coredns/defaults/main.yml`), rendered in order on one `forward .` line. The default is the pair every goatnet ran before the variable existed, `1.1.1.1` and `8.8.8.8`, so a goatnet that sets nothing renders the same Corefile byte for byte.
+
+- **An empty list** renders no `forward` directive, and no query leaves the resolver. The zone file falls through to a zone file for the root holding only an SOA and an NS (`mesh-root.zone`, rendered and mounted only for an empty list), so every name the resolver does not hold gets NXDOMAIN, cached for `mesh_coredns_negative_ttl` seconds (30 by default). This replaces the SERVFAIL CoreDNS's `hosts` plugin gives a name it does not hold. With forwarders set, the rendered files are unchanged. **Built**, measured on the pinned image (`tests/test_mesh_coredns_nxdomain.py`); not measured on a deployed goatnet. This is the setting for a goatnet that reaches no outside DNS service.
+- **Handset DNS depends on forwarding.** `<site_id>-handset-dns` (`handset_dns_enabled: true`) is a primary group: every query from a phone comes here. With an empty list those phones resolve mesh names only. The desktop group `<site_id>-mesh-dns` is match-domain, so desktops never send an outside name here and are not affected. This is why the default is not empty.
+- **Checked** by `tests/test_mesh_coredns_forwarders.py`: the default, a supplied list, the empty list, the role's refusal of an item that is not one destination, and the pinned CoreDNS image answering the zone and refusing an outside name on an empty list. The shape for a goatnet is `ops/ansible/group_vars/_examples/mesh-dns-forwarders.example.yml`.
+
 ## Non-goals / boundaries
 
 - **Not** anycast or a DNS load-balancer — netbird's resolver-side failover across the group is the mechanism; no new component.

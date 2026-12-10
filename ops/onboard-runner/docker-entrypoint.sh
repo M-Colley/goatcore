@@ -44,6 +44,7 @@ for kv in \
   "netbird_token_env=${NETBIRD_TOKEN_ENV:-}" \
   "netbird_site_prefix=${NETBIRD_SITE_PREFIX:-}" \
   "netbird_rosenpass=${NETBIRD_ROSENPASS:-}" \
+  "netbird_pq_mlkem=${NETBIRD_PQ_MLKEM:-}" \
   "ory_auth_url=${ORY_AUTH_URL:-}" \
   "ory_ssh_host=${ORY_SSH_HOST:-}" \
   "ory_ssh_user=${ORY_SSH_USER:-}"; do

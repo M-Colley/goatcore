@@ -24,16 +24,22 @@ If you are paged with `SpockSlotInvalidated`, **stop reading this and go directl
 ```bash
 # On any mgmt-host with psql access to local postgres-a
 psql -h 127.0.0.1 -p 5432 -U postgres -d netbird -c \
-  "SELECT subscription_name, status,
-          COALESCE(replication_lag::text, '—') AS lag
-   FROM spock.sub_show_status();"
+  "SELECT subscription_name, status FROM spock.sub_show_status();"
+# Repeat with -d kratos and -d hydra when Ory replicates. Then, on each
+# provider (each other site), what its WAL senders still have to send and replay:
+psql -h 127.0.0.1 -p 5432 -U postgres -c \
+  "SELECT application_name,
+          pg_wal_lsn_diff(pg_current_wal_lsn(), sent_lsn) AS pending_bytes,
+          COALESCE(EXTRACT(EPOCH FROM replay_lag), 0) AS replay_lag_s
+   FROM pg_stat_replication;"
 ```
 
 **Pass criteria:**
 
 - Every subscription `status` is `replicating` (not `init`, not `down`, not `unknown`).
-- Every subscription's `replication_lag` is **< 5 s** sustained over **2 consecutive minutes**.
-- The 2-minute window is a hard prereq — the `SpockSubscriptionLag` alert has a 2 m `for:` clause and can flap. Watch the dashboard line, not just the absence of alerts.
+- At each provider, every Spock WAL sender has `pending_bytes` **0** and `replay_lag_s` **< 5 s**, sustained over **2 consecutive minutes**.
+- Not `spock.lag_tracker`'s `replication_lag`: it is the time since the last change arrived, so on a quiet database it grows while everything is caught up.
+- The 2-minute window is a hard prereq. Watch the dashboard's WAL sender backlog, not just the absence of alerts.
 
 **Common holds:**
 
@@ -41,8 +47,8 @@ psql -h 127.0.0.1 -p 5432 -U postgres -d netbird -c \
 |---|---|---|
 | `status = init` | Subscription is doing initial sync (full table copy) | Wait. Initial sync of the netbird DB at our scale takes single-digit minutes; if >30 min, escalate. |
 | `status = down` | Apply worker crashed | `psql ... -c "SELECT spock.sub_enable('<sub>');"`. Check Postgres logs for the underlying error before retry. |
-| `lag` keeps growing | Provider WAL sender is sending faster than network can drain | Check `SpockSlotWALSenderLag` panel — this is the alert that surfaces this case. |
-| `lag` is 0 but `status` says `replicating` | If `pg_replication_slots.active = false` for the same slot, the subscription thinks it's healthy but no bytes are flowing. See §2. |
+| `pending_bytes` keeps growing | Provider WAL sender is sending faster than network can drain | Check `SpockSlotWALSenderLag` panel — this is the alert that surfaces this case. |
+| `pending_bytes` is 0 and `status` says `replicating` | If `pg_replication_slots.active = false` for the same slot, the subscription thinks it's healthy but no bytes are flowing. See §2. |
 
 ---
 
@@ -64,6 +70,12 @@ psql -h 127.0.0.1 -p 5432 -U postgres -d postgres -c \
 - `wal_status` is `reserved` or `extended` for every slot (NOT `lost`).
 - `active` is `t` for every slot belonging to a Spock subscription.
 - `retained_wal` < `max_slot_wal_keep_size`. Read it on this site (`SHOW max_slot_wal_keep_size;`): the Spock image sets one value and a site with a streaming pair raises it ([The slot WAL cap](../../ops/postgres/spock/README.md#the-slot-wal-cap)).
+
+The detector reads every Spock subscription and slot of one site, each slot where it lives, and names the ones that cannot recover (refused GB-387 when one is lost). It changes nothing:
+
+```bash
+goatbuilder join-node <env> --site <site> --node <node> --class core --slots [--peer <other-site> ...]
+```
 
 **If `wal_status = lost` on any slot** → go to §A. The slot is invalidated; convergence cannot proceed without rebuild.
 
@@ -149,6 +161,12 @@ cat /var/lib/node_exporter/textfile/spock_ace_drift.prom \
 ```
 
 **Pass criteria:** every `spock_ace_drift_rows` line ends in `0`. Any non-zero value indicates row-level divergence on that table-pair.
+A `spock_ace_drift_readable` line ending in `0` is a table-pair that was not compared:
+its entry has a `where` and a peer's drift-watch user is a superuser, or a peer's
+drift-watch user is a member of a superuser role (GB-544 in
+`journalctl -u spock-drift-watch`). Set a login that is neither as that database's
+peer user, or drop the `where` where the user is a superuser, and run again
+before reading the pass criteria for that table.
 
 **Fallback path (drift-watch cron not yet installed):**
 
@@ -200,11 +218,15 @@ Resolution: identify the missing migration via `\dx` extension list compare + `\
 
 ## 6. 30-minute observation window
 
-**Only after §1–§5 pass:** start a 30-minute observation timer. During the window:
+**Only after §1–§5 pass:** start a 30-minute observation timer.
 
-- No new alerts from `SpockSubscriptionLag`, `SpockSubscriptionNotReplicating`, `SpockSlotInactive`, `SpockSlotInvalidated`, `SpockSlotWALNearLimit`, `SpockSlotWALSenderLag`, `SpockConflictLogged`, `SpockACEDriftDetected`.
+Where `goat_admin` replicates, the window passes only once the observability role has run with or after the id-admin-console deploy ([`ops/postgres/admin-stores-merge/RUNBOOK.md` §4](../../ops/postgres/admin-stores-merge/RUNBOOK.md#4-switch-and-roll-back-if-needed)).
+
+During the window:
+
+- No new alerts from `SpockSubscriptionNotReplicating`, `SpockMeshSubscriptionsMissing`, `SpockSlotInactive`, `SpockSlotInvalidated`, `SpockSlotWALNearLimit`, `SpockSlotWALSenderLag`, `SpockConflictLogged`, `SpockACEDriftDetected`.
 - Drift-watch cron emits a fresh successful-run timestamp at least once.
-- Replication lag remains < 5 s on both directions.
+- WAL sender `pending_bytes` stays 0 and `replay_lag_s` < 5 s on both directions.
 
 If any of the above fires during the 30-min window, **the clock resets to step 1.** Convergence is not declared while alerts are flapping.
 
@@ -214,7 +236,17 @@ After 30 clean minutes: declare convergence in the incident log + close the page
 
 ## A. Slot rebuild — the destructive path
 
-This appendix is invoked when `wal_status = lost`. The subscriber can no longer replay from the slot; it must be rebuilt from a `pg_basebackup`. **This is destructive on the subscriber side** — its data is wiped and replaced from the provider. Confirm with a second operator before proceeding if site impact is non-trivial.
+This appendix is invoked when `wal_status = lost`. The subscriber can no longer replay from the slot; it must be seeded again. **This is destructive on the subscriber side** — its data is wiped and replaced from the provider. Confirm with a second operator before proceeding if site impact is non-trivial.
+
+**First, which kind of subscriber lost its slot.** A Spock member (every site's `postgres-a`, and a phone node) is seeded again through Spock, below under "A Spock member". The `pg_basebackup` rebuild after it copies the provider's whole data directory, and with it the provider's Spock node identity, so it applies only to a streaming standby.
+
+### A Spock member
+
+Follow [spock-site-rebuild.md](spock-site-rebuild.md). `goatbuilder join-node <env> --site <site> --node <node> --class <class> --reseed` rebuilds the member from its founder in eight journaled steps, with a refusal at each. Rows only the member holds are exported and accepted before anything is truncated, and written back after the copy. The lost subscriptions are created again in both directions. Convergence with the founder is proven by row count and digest. `--dry-run` prints each step's command.
+
+Do not rebuild a member by hand with `spock.sub_resync_table(<subscription>, <table>, true)`. Its truncate cascades to the tables that reference the one copied, and those tables are not copied again: measured on lab containers, a parent table's resync emptied its child table on the member ([goatbuilder-hardware-measurement.md](../design/goatbuilder-hardware-measurement.md), "The re-seed in goatbuilder"). The rebuild truncates every table once, itself, in repair mode, and then copies each without truncate.
+
+### A streaming standby
 
 The mechanics are documented in [`goat-ha-dev-validation.md` §1.6](goat-ha-dev-validation.md#16-wal-slot-invalidation--pg_basebackup-rebuild). Summary:
 

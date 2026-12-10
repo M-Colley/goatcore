@@ -19,20 +19,35 @@ LOOKUP = re.compile(r"""^([a-z][a-z0-9_]*):\s.*lookup\(\s*['"]env['"]\s*,\s*['"]
 WORD = re.compile(r"\b[a-z][a-z0-9_]+\b")
 
 
+# A group value that falls back to a literal (`lookup('env', 'X') or 'value'`,
+# `| default('value'[, true])`) or only tests the name (`{% if lookup('env', 'X') %}`)
+# deploys without it: optional, as a role default with a literal fallback is.
+OPTIONAL = re.compile(r"""default\(\s*['"]|\)\s*or\s*['"]|\{%-?\s*if\s+lookup\(""")
+
+
+def group_vars_files(repo, group):
+    """The vars files of `group` as Ansible finds them: every .yml/.yaml in
+    group_vars/<group>/, or when there is no such directory group_vars/<group>.yml
+    (else .yaml). With the directory present Ansible skips the file."""
+    base = os.path.join(repo, "ops/ansible/group_vars", group)
+    if os.path.isdir(base):
+        return [os.path.join(base, fn) for fn in sorted(os.listdir(base)) if fn.endswith((".yml", ".yaml"))]
+    for ext in (".yml", ".yaml"):
+        if os.path.isfile(base + ext):
+            return [base + ext]
+    return []
+
+
 def env_bindings(repo, group):
-    """ansible var -> ENV NAME, for every env lookup in the group's vars files."""
+    """ansible var -> ENV NAME, for every env lookup in the group's vars files that
+    has no literal fallback."""
     out = {}
-    d = os.path.join(repo, "ops/ansible/group_vars", group)
-    if not os.path.isdir(d):
-        return out
-    for fn in sorted(os.listdir(d)):
-        if not fn.endswith((".yml", ".yaml")):
-            continue
+    for path in group_vars_files(repo, group):
         try:
-            with open(os.path.join(d, fn), encoding="utf-8", errors="replace") as fh:
+            with open(path, encoding="utf-8", errors="replace") as fh:
                 for line in fh:
                     m = LOOKUP.match(line)
-                    if m:
+                    if m and not OPTIONAL.search(line):
                         out[m.group(1)] = m.group(2)
         except OSError:
             continue
@@ -86,26 +101,28 @@ SCALAR = re.compile(r"^([a-z][a-z0-9_]*):\s*(\S.*)$")
 def site_vars(repo, group):
     """The scalar top-level values in the group's vars files (site_id and the like)."""
     out = {}
-    d = os.path.join(repo, "ops/ansible/group_vars", group)
-    if not os.path.isdir(d):
-        return out
-    for fn in sorted(os.listdir(d)):
-        if fn.endswith((".yml", ".yaml")):
-            try:
-                with open(os.path.join(d, fn), encoding="utf-8", errors="replace") as fh:
-                    for line in fh:
-                        m = re.match(r"^([a-z][a-z0-9_]*):\s*(\S.*)$", line)
-                        if m:
-                            out.setdefault(m.group(1), m.group(2).split(" #")[0].strip().strip("'\""))
-            except OSError:
-                continue
+    for path in group_vars_files(repo, group):
+        try:
+            with open(path, encoding="utf-8", errors="replace") as fh:
+                for line in fh:
+                    m = re.match(r"^([a-z][a-z0-9_]*):\s*(\S.*)$", line)
+                    if m:
+                        out.setdefault(m.group(1), m.group(2).split(" #")[0].strip().strip("'\""))
+        except OSError:
+            continue
     return out
+
+
+# The founder-first site a joining site's shared values are named by:
+# ((join_founder_site | default(site_id, true)) | upper ...) + '_SUFFIX'.
+FOUNDER_FIRST = r"""\(\s*\(\s*join_founder_site\s*\|\s*default\(\s*site_id\s*,\s*true\s*\)\s*\)"""
 
 
 def _env_arg(expr, i, svars, rvals=None):
     """The environment name a lookup('env', …) argument starting at expr[i] names, or None
     when it is computed from something this scan cannot resolve. Literal names, the one
-    computed shape the roles use: (site_id … | upper [| replace('-','_')]) +/~ '_SUFFIX',
+    computed shape the roles use: (site_id … | upper [| replace('-','_')]) +/~ '_SUFFIX'
+    (or ((join_founder_site | default(site_id, true)) …), the founder's at a joining site),
     and a variable (group value first, then the role's own) holding a literal name or
     "{{ site_id … }}_SUFFIX"."""
     rest = expr[i:]
@@ -115,6 +132,9 @@ def _env_arg(expr, i, svars, rvals=None):
     m = re.match(r"""([a-z][a-z0-9_]*)\s*\)""", rest)
     if m:
         return _name_in(m.group(1), svars, rvals or {})
+    m = re.match(FOUNDER_FIRST + r"""(.*?)\)\s*[+~]\s*['"]([A-Z0-9_]+)['"]""", rest)
+    if m:
+        return _site_name("join_founder_site", m.group(1), m.group(2), svars)
     m = re.match(r"""\(\s*(site_id_upper|site_id)\b(.*?)\)\s*[+~]\s*['"]([A-Z0-9_]+)['"]""", rest)
     if not m:
         return None
@@ -129,6 +149,9 @@ def _name_in(var, svars, rvals, depth=0):
     val = svars.get(var) or rvals.get(var) or ""
     if re.fullmatch(r"[A-Z][A-Z0-9_]*", val):
         return val
+    t = re.fullmatch(r"""\{\{\s*""" + FOUNDER_FIRST[2:] + r"""([^}]*)\}\}([A-Z0-9_]+)""", val)
+    if t:
+        return _site_name("join_founder_site", t.group(1), t.group(2), svars)
     t = re.fullmatch(r"""\{\{\s*(site_id_upper|site_id)\b([^}]*)\}\}([A-Z0-9_]+)""", val)
     if t:
         return _site_name(t.group(1), t.group(2), t.group(3), svars)
@@ -142,7 +165,8 @@ def _name_in(var, svars, rvals, depth=0):
 
 
 def _site_name(base, filters, suffix, svars):
-    """site_id (or site_id_upper) through the filters, then the suffix; None when unknown."""
+    """site_id (or site_id_upper, or join_founder_site falling back to site_id) through the
+    filters, then the suffix; None when unknown."""
     if base == "site_id_upper":
         val = svars.get("site_id_upper")
         if not val:
@@ -150,6 +174,8 @@ def _site_name(base, filters, suffix, svars):
             val = d.group(1) if d else None
         return (val + suffix) if val and "{" not in val else None
     sid = svars.get("site_id")
+    if base == "join_founder_site":
+        sid = svars.get("join_founder_site") or sid
     if not sid or "{" in sid:
         return None
     sid = sid.upper()
@@ -348,10 +374,25 @@ def _load_yaml(path):
         return None
 
 
-def _value(var, svars, rvals):
-    """A variable's scalar value (group first, then the roles'), or None when unknown or templated."""
+ALIAS = re.compile(r"\{\{\s*([a-z_][a-z0-9_]*)\s*(?:\|\s*default\(\s*([^(){}]*?)\s*\)\s*)?\}\}")
+
+
+def _value(var, svars, rvals, depth=0):
+    """A variable's scalar value (group first, then the roles'), or None when unknown or
+    templated. An alias of one other variable ("{{ other }}" or "{{ other | default(x) }}",
+    the shape the portal's replay switch takes from audit-subscriber's) is followed a few
+    hops, and gives the default when the other is not declared."""
     v = svars.get(var, rvals.get(var))
-    if v is None or "{" in str(v):
+    if v is None:
+        return None
+    m = ALIAS.fullmatch(str(v).strip().strip("'\""))
+    if m:
+        if depth >= 4:
+            return None
+        if m.group(1) in svars or m.group(1) in rvals:
+            return _value(m.group(1), svars, rvals, depth + 1)
+        return None if m.group(2) is None else m.group(2).strip().strip("'\"")
+    if "{" in str(v):
         return None
     return str(v).strip().strip("'\"")
 

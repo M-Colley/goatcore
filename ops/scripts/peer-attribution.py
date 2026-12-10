@@ -68,7 +68,7 @@ def mgmt_url(goatnet: str, api_url: str = "", group_vars: str = GROUP_VARS) -> s
     --api-url when given. Otherwise the goatnet's own declaration: the
     `public_mgmt_fqdn` its group_vars set (group_vars/<goatnet>_hosts/vars.yml),
     the name its peers enrol against. A goatnet with no such declaration gets
-    the rule operator-onboard.yml and host-census-reconcile.py fall back to,
+    the rule operator-onboard.yml falls back to,
     https://netbird.<goatnet>.net.
     """
     if api_url:

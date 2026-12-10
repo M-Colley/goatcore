@@ -1,0 +1,16 @@
+code: GB-490
+tool: goatbuilder
+title: a network-jump machine's site declares no path to its SPIRE server's attestation port
+what: "join-node puts an agent-only SPIRE node on a network-jump machine, attesting to its own site's SPIRE server (ADR 1164). The agent reaches the server's attestation port on the path declared for the server, where Ansible reads it (its host_vars, its inventory line, its site's group_vars, group_vars/all): by default a LAN address the machine shares with the server (spire_server_bind_address), or the server's own mesh address with spire_server_bind_on_mesh true, behind the one-way NetBird rule from this site's network-jump peers to the server, tcp on that port alone, which join-node checks against the live policy (GB-491). Neither is declared as tasks/server-bind.yml accepts it: spire_server_bind_address is unset, loopback, every interface (0.0.0.0), not an IPv4 address, or the mesh address without the switch; or the switch is on and the address is not the server's mesh address; or spire_server_host_port is not a number join-node can read. It refuses when it makes the plan, before any phase changes the machine."
+causes:
+  - "the site's group_vars have no spire_server_bind_address, so the server's attestation port stays on loopback, which only its co-located agent reaches"
+  - "spire_server_bind_address is set to 127.0.0.1, 0.0.0.0, an IPv6 address, a hostname or a template other than {{ mesh_ip_a }}, and spire_server_bind_on_mesh is false or unset"
+  - "spire_server_bind_on_mesh is true and spire_server_bind_address is not the server's mesh address"
+  - "spire_server_host_port is templated"
+fixes:
+  - "set spire_server_bind_address (in the server's host_vars or the site's group_vars) to a LAN IPv4 address the network-jump machine shares with the SPIRE server, then run join-node again"
+  - "or, when the machine shares no LAN with the server, set spire_server_bind_address: \"{{ mesh_ip_a }}\" and spire_server_bind_on_mesh: true, declare the one-way rule from this site's network-jump group to the server peer, tcp on the attestation port alone, in ops/warrant/rule-intents/, and apply it"
+read: docs/design/spire-agent-only-nodes.md
+exit: 1
+matches:
+  - "GB-490: "

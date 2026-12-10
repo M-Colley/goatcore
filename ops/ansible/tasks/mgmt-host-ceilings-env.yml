@@ -31,7 +31,11 @@
 # images of the long-lived services stay with mgmt-host.yml's full render.
 #
 # Requires: compose_dir. Include BEFORE the task that recreates the service.
+- name: Refuse a postgres_tls the GOAT_PG_TLS line below cannot carry
+  ansible.builtin.import_tasks: postgres-tls-assert.yml
+
 - name: Write each mgmt-host container ceiling to .env, or remove it when unset
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ compose_dir }}/.env"
     regexp: "^{{ item.key }}="
@@ -63,6 +67,8 @@
     - { key: SELFSERVICE_UI_MEMORY_RESERVATION, var: mgmt_selfservice_ui_memory_reservation }
     - { key: ADMIT_AUDIT_MEMORY, var: mgmt_admit_audit_memory }
     - { key: ADMIT_AUDIT_MEMORY_RESERVATION, var: mgmt_admit_audit_memory_reservation }
+    - { key: ADMIT_AUDIT_SPIFFE_HELPER_MEMORY, var: mgmt_admit_audit_spiffe_helper_memory }
+    - { key: ADMIT_AUDIT_SPIFFE_HELPER_MEMORY_RESERVATION, var: mgmt_admit_audit_spiffe_helper_memory_reservation }
     - { key: DASHBOARD_ADMIN_MEMORY, var: mgmt_dashboard_admin_memory }
     - { key: OAUTH2_PROXY_DASHBOARD_ADMIN_MEMORY, var: mgmt_oauth2_proxy_dashboard_admin_memory }
     - { key: PROMETHEUS_MEMORY, var: mgmt_prometheus_memory }
@@ -73,13 +79,46 @@
     - { key: NODE_EXPORTER_MEMORY_RESERVATION, var: mgmt_node_exporter_memory_reservation }
     - { key: POSTGRES_EXPORTER_MEMORY, var: mgmt_postgres_exporter_memory }
     - { key: POSTGRES_EXPORTER_MEMORY_RESERVATION, var: mgmt_postgres_exporter_memory_reservation }
+    - { key: POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY, var: mgmt_postgres_exporter_spiffe_helper_memory }
+    - { key: POSTGRES_EXPORTER_SPIFFE_HELPER_MEMORY_RESERVATION, var: mgmt_postgres_exporter_spiffe_helper_memory_reservation }
     - { key: MGMT_HOST_BOOTSTRAP_IMAGE, var: mgmt_host_bootstrap_image }
+    - { key: POSTGRES_A_SPIFFE_HELPER_MEMORY, var: mgmt_postgres_a_spiffe_helper_memory }
+    - { key: POSTGRES_A_SPIFFE_HELPER_MEMORY_RESERVATION, var: mgmt_postgres_a_spiffe_helper_memory_reservation }
   loop_control:
     label: "{{ item.key }}"
+
+# postgres-a's TLS switch (design row 5), written exactly as mgmt-host.yml
+# renders it: always present, empty when postgres_tls is unset (off), so a play
+# that recreates postgres-a keeps the host's postgres_tls and the two writers
+# leave the same line.
+- name: Write postgres-a's TLS switch to .env
+  diff: false
+  ansible.builtin.lineinfile:
+    path: "{{ compose_dir }}/.env"
+    regexp: "^GOAT_PG_TLS="
+    line: "GOAT_PG_TLS={{ postgres_tls | default('', true) }}"
+    state: present
+    owner: root
+    group: root
+    mode: "0600"
+    create: true
+
+- name: Write the host directory postgres-a's certificate files live in to .env
+  diff: false
+  ansible.builtin.lineinfile:
+    path: "{{ compose_dir }}/.env"
+    regexp: "^POSTGRES_A_SVID_DIR="
+    line: "POSTGRES_A_SVID_DIR={{ postgres_tls_svid_dir | default('/opt/docker-data/postgres-a-svid', true) }}"
+    state: present
+    owner: root
+    group: root
+    mode: "0600"
+    create: true
 
 # Postgres memory settings, as arguments on postgres-a's command line. Unset,
 # the image's baked config applies (shared_buffers 768MB, max_connections 300).
 - name: Write postgres-a's memory settings to .env, or remove them when unset
+  diff: false
   ansible.builtin.lineinfile:
     path: "{{ compose_dir }}/.env"
     regexp: "^POSTGRES_A_MEMORY_ARGS="

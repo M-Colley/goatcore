@@ -1,0 +1,62 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# change-journal: install ops/postgres/change-journal into a site's replicated
+# databases (ADR 1290). Read README.md first.
+
+# The switch. False (the default): change-journal-deploy.yml ends every host
+# before this role runs, so nothing on the host changes and no ledger row is
+# written. A goatnet turns it on in its own group_vars.
+change_journal_enabled: false
+
+# present: install or upgrade, start, track, grant, timers.
+# absent:  the undo. Drops each database's capture triggers and schema cj, the
+#          replication origins its apply created, and the timers. The tracked
+#          tables keep every row; a peer that comes back after this catches up
+#          by Spock or a reseed, as before the journal.
+change_journal_state: present
+
+# The pin, from ops/pins/fleet-pins.yaml (component change-journal):
+#   change-journal@sha256:<sha256 of sql/change_journal.sql>
+# The role installs only SQL whose digest is this one, from either source.
+change_journal_ref: ""
+
+# Where the SQL comes from, on the machine running Ansible:
+#   tree     the component's directory in this checkout (the default)
+#   release  a release archive already on this machine (downloaded from the
+#            component's release): change_journal_release_archive, its sha256
+#            and the version its VERSION file must hold. The archive holds the
+#            component's directory at its root, as `git archive` of its own
+#            repository writes it.
+change_journal_source: tree
+change_journal_tree_dir: "{{ role_path }}/../../../postgres/change-journal"
+change_journal_release_archive: ""
+change_journal_release_sha256: ""
+change_journal_release_version: ""
+
+# The Postgres container on the host, and the databases to journal. Only a
+# database Spock replicates, and none that holds identities, credentials or
+# tokens (vars/main.yml refuses those by name).
+change_journal_postgres_container: postgres-a
+change_journal_databases:
+  - netbird
+
+# Tables Spock replicates that are never journaled: credentials and tokens.
+# Added to the fixed list in vars/main.yml, never replacing it.
+change_journal_never_track_extra: []
+
+# The role a returning site connects as (Spock's replication login). It may
+# read batches and nothing else (cj.grant_reader).
+change_journal_reader_role: "{{ spock_mesh_replicator_user | default('replicator') }}"
+
+# cj.settle() gives committed entries their order, origin and commit time;
+# only settled entries are served. cj.prune() drops delete markers older than
+# the longest outage a peer must survive.
+change_journal_settle_interval: 30s
+change_journal_prune_after: "30 days"
+
+# false: no systemd units (the hermetic test runs the settle script itself).
+change_journal_timers: true
+change_journal_query_timeout: 60
+# The container CLI on the host (the hermetic test uses podman where docker
+# is absent).
+change_journal_docker: docker

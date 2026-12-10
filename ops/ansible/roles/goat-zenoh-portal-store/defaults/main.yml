@@ -59,6 +59,54 @@ portal_db_host: postgres-a
 portal_db_port: 5432
 portal_db_user: portal
 portal_db_name: portal_registry
+# ADR 1296 D1: goat's admin stores (this registry and the ID console's two)
+# share one database, admin_stores_database, one schema each, when
+# admin_stores_shared_database is true. Off (the default) the registry is in
+# its own database, portal_db_name, exactly as before. id-admin-console-store
+# carries the same two defaults; a goatnet sets the flag once in group_vars for
+# both. A host's Postgres makes goat_admin at first boot
+# (ops/postgres/spock/init/01-databases.sql). An existing site turns it on only through
+# ops/postgres/admin-stores-merge/drive.sh, after its stores are merged; until
+# then tasks/main.yml refuses it (GB-593).
+admin_stores_shared_database: false
+admin_stores_database: goat_admin
+# Whether the shared database replicates: spock_mesh_databases names it while
+# the flag is true, on a goatnet born on goat_admin (ADR 1296 step 5 names
+# goat_admin as island mode's replicated database). Only then may it carry the
+# spock extension; a store's own database never may (GB-538).
+admin_stores_replicated: "{{ (admin_stores_shared_database | bool) and (admin_stores_database in (spock_mesh_databases | default([]) | map(attribute='name') | list)) }}"
+# The registry's schema in the shared database (the old database's name, ADR
+# 1296 D1), and the database the portal connects to.
+portal_db_schema: portal_registry
+portal_db_database: "{{ admin_stores_database if (admin_stores_shared_database | bool) else portal_db_name }}"
+# The schema the registry's tables are in under the flag's current value; the
+# readers outside this role take the registry's place from these two.
+portal_db_tables_schema: "{{ portal_db_schema if (admin_stores_shared_database | bool) else 'public' }}"
+# Whether the installer installs the registry schema from the portal image
+# (`install-sql`, tasks/schema-install.yml) and the database belongs to
+# portal_db_owner. Off: the database belongs to the portal's login and the
+# portal migrates it at start. It follows the pinned portal image (an image
+# without install-sql fails the install step): ops/ci/check-portal-install-sql-pin.py
+# fails when the two disagree, so the change that moves the pin sets this too.
+portal_store_install_sql: true
+# The role that owns the registry database and its schema (tasks/schema.yml).
+# It cannot log in and no login is a member of it; the portal's login
+# (portal_db_user) holds DML on the tables and EXECUTE on the functions it
+# calls.
+portal_db_owner: portal_registry_owner
+# A registry database kept by the move to the owner role
+# (<portal_db_name>_before_installer_<UTC yyyymmddhhmm>, connections off) is
+# removed only when this names it exactly.
+portal_registry_remove_kept: ""
+# 0: install the build's whole schema. ops/ansible/portal-postgres-cutover.yml
+# sets 1 before store-migrate import, which fills a version 1 database as the
+# login; the portal role's next run installs the rest over the imported rows.
+portal_registry_install_upto: 0
+# The record of the goatnet's hub the portal reads (installer/hub.sql),
+# installed into portal_db_name by tasks/postgres-db.yml; its rows come from
+# goatnet_hub_site and goatnet_hub_epoch, and this site's name from
+# goatnet_site.
+portal_hub_installer_sql: "{{ role_path }}/../../../goat-zenoh-portal/installer/hub.sql"
 # Same delivery as the spire and id console database passwords: the deployer's
 # environment, resolved per command from the secret store (ADR 1186; the
 # .envrc.local.d reference file holds only an op:// reference). The name is
@@ -70,8 +118,47 @@ portal_db_password: "{{ lookup('env', portal_db_password_env) }}"  # when: porta
 # Percent-encoded in full ('/' included, which urlencode leaves alone), so any
 # password survives the URL and the compose env file unchanged.
 portal_db_password_url: "{{ portal_db_password | urlencode | replace('/', '%2F') }}"
+# The database hop on the validated module (ADR 1302 row 5;
+# docs/design/validated-encryption-every-hop.md). True: the registry DSN and
+# the NetBird ledger DSN connect with sslmode=verify-full, present the portal's
+# SPIFFE certificate, which the portal role's spiffe-helper writes into /svid,
+# and verify postgres-a against the SPIRE trust bundle. The server
+# authenticates the portal by that certificate: a
+# `hostssl <database> <role> <address> cert map=spiffe` line, and a `spiffe`
+# map in pg_ident.conf that gives the certificate's common name (the portal's
+# SPIRE entry's first DNS name, goat-zenoh-portal) the role portal_db_user.
+# Needs portal_store postgres (tasks/gate.yml). False (the default): both DSNs
+# are unchanged.
+portal_db_tls: false
+portal_db_tls_cert_file: /svid/goat-zenoh-portal-cert.pem
+portal_db_tls_key_file: /svid/goat-zenoh-portal-key.pem
+portal_db_tls_root_file: /svid/spire-bundle.pem
+portal_db_ssl_params: >-
+  {{ ('sslmode=verify-full&sslcert=' ~ portal_db_tls_cert_file
+      ~ '&sslkey=' ~ portal_db_tls_key_file
+      ~ '&sslrootcert=' ~ portal_db_tls_root_file)
+     if (portal_db_tls | bool) else 'sslmode=disable' }}
+# In the shared database the schema travels in the DSN (pgx passes
+# search_path to the server as a session setting).
 portal_db_dsn: >-
-  postgres://{{ portal_db_user }}:{{ portal_db_password_url }}@{{ portal_db_host }}:{{ portal_db_port }}/{{ portal_db_name }}?sslmode=disable
+  postgres://{{ portal_db_user }}:{{ portal_db_password_url }}@{{ portal_db_host }}:{{ portal_db_port }}/{{ portal_db_database }}?{{ portal_db_ssl_params }}{{
+  ('&search_path=' ~ portal_db_schema) if (admin_stores_shared_database | bool) else '' }}
+
+# Rule X5 (docs/design/island-mode-write-inventory.md): the portal records a
+# retired machine in NetBird's revocation ledger, so a key minted for it at a
+# site cut off from this one is cut at heal, and refuses to mint for a machine
+# revoked there. The portal connects to NetBird's database on the same server
+# as its own role, whose only rights there are CONNECT and EXECUTE on
+# goat_revoke_netbird_machine and goat_netbird_machine_revoked
+# (ops/postgres/spock/revocation-guard/netbird.sql, installed by
+# spock-mesh-peering). Off until the goatnet's guard carries those functions:
+# tasks/postgres-db.yml refuses to grant them where they are missing.
+portal_netbird_ledger_enabled: false
+portal_netbird_db_name: netbird
+portal_netbird_ledger_dsn: >-
+  {{ ('postgres://' ~ portal_db_user ~ ':' ~ portal_db_password_url ~ '@' ~ portal_db_host ~ ':'
+      ~ portal_db_port ~ '/' ~ portal_netbird_db_name ~ '?' ~ portal_db_ssl_params)
+     if (portal_store == 'postgres' and portal_netbird_ledger_enabled | bool) else '' }}
 
 # --- Cutover archive (docs/design/island-mode-multi-writer.md §5) -------------
 # Where the cutover keeps the read-only SQLite copy, one dated directory per

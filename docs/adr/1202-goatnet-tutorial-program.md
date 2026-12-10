@@ -20,15 +20,11 @@ examples in the series.
 
 ## Decision
 
-The operator's words, 2026-10-28:
-
-> we also need to build out a tutorial program for building out a new goatnet
-> from scratch, for adding the first federated node, and eventually (sequence
-> this for later but soon) to add a boundary node that is used for ally and
-> partner data sharing the cross env federation. and the core of this should
-> live in this monorepo (and the forthcoming open source repo) but the
-> particular example implementation that is proven e2e will live in a hello
-> galaxy repo
+Decided 2026-10-28: a tutorial program covers building a new goatnet from
+scratch, adding the first federated node, and, soon after, adding a boundary
+node for ally and partner data sharing across environments. The core lives in
+this repository; the worked example, proven end to end, lives in a hello-galaxy
+repository.
 
 1. **Three tutorials, in order.** 1: a new goatnet (the founder site). 2: the
    first federated node (a joiner site attached to the founder). 3: a boundary
@@ -72,13 +68,13 @@ The operator's words, 2026-10-28:
 
 - **The worked example in this repository permanently.** Simplest, but a
   reader must clone the whole platform to run one example, and it breaks the
-  series' convention. Rejected by the operator's direction.
+  series' convention. Rejected.
 - **Tutorials in the Hello Galaxy repository too.** The text would drift from
   the tool it teaches; the text versions with the binary. Rejected.
 
 ## Amendment 2026-10-30 — tutorial 3 built against `goatbuilder federate`
 
-The operator approved building tutorial 3 now. It is written and rehearsed:
+Tutorial 3 is built now. It is written and rehearsed:
 [`docs/tutorials/03-boundary-node.md`](../tutorials/03-boundary-node.md), the
 worked-example fixture `ops/goatbuilder/fixtures/goatnet-from-scratch/03-boundary-node/`,
 and the recorded checkpoint

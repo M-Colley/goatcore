@@ -1,0 +1,28 @@
+---
+# spock-mesh-peering / schema-floors.yml: the stores with a floor
+# (spock_mesh_schema_floor) that are in this database (loop var `spock_db`),
+# each checked by schema-floor.yml. An admin store is where
+# spock_mesh_admin_store_location puts it (the store role's defaults, by
+# admin_stores_shared_database, ADR 1296); any other key is a database of its
+# own with its schema_migrations in public. Included from per-database.yml.
+
+- name: "spock-mesh | [{{ spock_db.name }}] each store with a floor in this database"
+  ansible.builtin.include_tasks: schema-floor.yml
+  loop: "{{ spock_mesh_floors_here }}"
+  loop_control:
+    loop_var: spock_floor
+    label: "[{{ spock_db.name }}] {{ spock_floor.store }} at {{ spock_floor.version }}"
+  vars:
+    # The stores with a floor that are in this database: an admin store where
+    # spock_mesh_admin_store_location puts it, any other key as a database of
+    # its own with its schema_migrations in public.
+    spock_mesh_floors_here: >-
+      {%- set out = [] -%}
+      {%- for store, version in (spock_mesh_schema_floor | default({})).items() -%}
+      {%- set loc = spock_mesh_admin_store_location[store] if store in spock_mesh_admin_store_location
+                    else {'database': store, 'schema': 'public'} -%}
+      {%- if loc.database == spock_db.name -%}
+      {%- set _ = out.append({'store': store, 'version': version, 'schema': loc.schema}) -%}
+      {%- endif -%}
+      {%- endfor -%}
+      {{ out }}

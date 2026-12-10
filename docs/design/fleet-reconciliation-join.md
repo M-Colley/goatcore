@@ -7,7 +7,7 @@
 | Composes with | `consistency-foundation.md` (ADR 1110 — the facts this joins) · [`release-graduation.md`](release-graduation.md) (ADR 1120 — the unit this changes) · [`universal-deploy-rollback.md`](universal-deploy-rollback.md) (ADR 1060 — observed refs) · [`environment-health-surface.md`](environment-health-surface.md) (ADR 1036 — the health axis) · `environment-parity.md` §5 · [`fleet-management.md`](fleet-management.md) (ADR 1109 — convergence is pulled) |
 | Tracking | `fleet-reconciliation-join` in `in-flight.md` |
 | Realised for service presence | [ADR 1206](../adr/1206-goatnet-declared-end-state.md), [`goatnet-end-state.md`](goatnet-end-state.md): one derived row per site service, graded deployed/active/healthy/functional with its edges, and coverage (UNOBSERVED) apart from sync and health; built 2026-10-29 |
-| Origin | Operator, 2026-08-12: *"it all seems kind of loosely connected. is there some kind of example of excellence and best practices that we can compare ourselves to"* — asked while reading two undeclared-drift rows on `consistency.zagros-prod.goat.example`, one of which turned out to be F-324. |
+| Origin | 2026-08-12: the parts seemed loosely connected, and a model of excellence and best practice to compare against was wanted. Raised while reading two undeclared-drift rows on `consistency.zagros-prod.goat.example`, one of which turned out to be F-324. |
 
 > **60-second summary:** Five surfaces answer five parts of one question and key
 > five different objects, so a human does the join. This doc defines the join as

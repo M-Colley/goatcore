@@ -1,0 +1,18 @@
+# CodeQL configuration for codeql.yml (docs/design/codeql-coverage.md).
+#
+# Test directories are left out of the analysis. Their findings are about
+# fixtures that render templates, open local files or call throwaway
+# services, and they were dismissed as "used in tests" one at a time.
+# Only directories named for tests are excluded. Live checks that happen
+# to be called test_*.py, such as ops/smoketest/apptests/, stay in.
+#
+# paths-ignore applies to the languages CodeQL reads as source, such as
+# Python and JavaScript/TypeScript. Go is built under the tracer, so its
+# tests are compiled and analyzed as before.
+name: goatcore CodeQL
+
+paths-ignore:
+  - tests/**
+  - '**/tests/**'
+  - '**/__tests__/**'
+  - '**/testdata/**'

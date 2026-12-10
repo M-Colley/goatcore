@@ -10,6 +10,7 @@ the keychain holds no credentials under the profile name, or the keychain could 
 
 - a fresh machine
 - a headless session cannot prompt the keychain
+- a goatnet with no cloud account (`deploy.cloud: none`, or a goatlite on its LAN) run with `GOAT_AWS_MODE` set to `aws-vault` in the shell: goatbuilder sets `GOAT_AWS_MODE=none` for it only when the shell sets none
 
 ## What to do
 
@@ -18,6 +19,7 @@ One line per step or alternative:
 ```text
 aws-vault add <profile>
 aws-vault list
+unset GOAT_AWS_MODE (a goatnet with no cloud account needs no aws-vault credentials)
 ```
 
 ## Read more

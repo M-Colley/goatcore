@@ -1,0 +1,15 @@
+code: GB-672
+tool: goatbuilder
+title: goatbuilder extract cannot sign the rebuild's mode
+what: "Every rebuild declares whether it is a hygiene rebuild (routine upkeep) or an eviction (a presumed compromise), and the mode is signed into the extract so the import cannot run a weaker one (ADR 1319 decision 1). goatbuilder extract refused the mode it was given before reading anything: --mode is missing or is not hygiene or eviction; an eviction has no --scope (the sites presumed compromised) or no --compromised-since (when the compromise is presumed to have begun, RFC 3339); the scope leaves out the site being rebuilt, or names a site the goatnet does not declare; or a hygiene run was given --scope or --compromised-since."
+causes:
+  - "--mode was left out or misspelled"
+  - "an eviction was asked for without its scope or its start time, or with a time that is not RFC 3339 (2026-12-01T08:00:00Z)"
+  - "the scope names sites by another spelling than the goatnet's site ids, or leaves out the site being rebuilt"
+fixes:
+  - "goatbuilder extract <env> --site <site> --signer <handle> --key <path> --mode hygiene"
+  - "goatbuilder extract <env> --site <site> --signer <handle> --key <path> --mode eviction --scope <site>[,<site>...] --compromised-since <RFC 3339 time>"
+read: docs/design/phoenix-site-extract.md
+exit: 2
+matches:
+  - "GB-672: "

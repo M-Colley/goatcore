@@ -22,6 +22,15 @@
 #   SHA256SUMS.sigstore.json  the same signature in the Sigstore bundle format,
 #                        which cosign can verify offline against a pinned trust
 #                        root (goat update with GOAT_SIGSTORE_TRUSTED_ROOT)
+#   <asset>.sigstore.json  a keyless signature over each asset SHA256SUMS names,
+#                        in the Sigstore bundle format (ADR 1246 decision 5)
+#   <bin>.intoto.jsonl   SLSA provenance for every asset SHA256SUMS names
+#   <bin>.spdx.intoto.jsonl  each binary's SPDX 2.3 SBOM attestation, one bundle
+#                        per line; the SBOM is read from the crates cargo
+#                        auditable records in the binary (ADR 1318)
+#
+# A tag with a semver pre-release part (`<tag_prefix>1.0.0-rc.1`) publishes a
+# GitHub pre-release, never marked Latest; any other tag publishes a release.
 #
 # The names are the ones `goat update` and `goatbuilder update` fetch
 # (crates/goat-selfupdate: <bin>-<os>-<arch>, with .exe on Windows).
@@ -73,6 +82,14 @@ on:
         type: string
         required: false
         default: ''
+      update_gate:
+        description: >-
+          before publishing, run the earlier releases' own `update` against this
+          candidate on a stand-in surface (ops/ci/goatbuilder-update-gate.py); a
+          release that cannot reach it blocks the publish
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -84,9 +101,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
       - name: The pusher holds the admin role
         env:
           GH_TOKEN: ${{ github.token }}
@@ -113,6 +131,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       matrix: ${{ steps.plan.outputs.matrix }}
+      linux: ${{ steps.plan.outputs.linux }}
     steps:
       - id: plan
         env:
@@ -121,18 +140,21 @@ jobs:
           set -euo pipefail
           # glibc: the Linux glibc floor, linked by cargo-zigbuild, never the runner's.
           # cross: the binary is built for an architecture the runner cannot execute.
+          # crates: where the leg builds. A Linux leg builds from /tmp/goatcore, the one
+          # path its rebuild also uses (ops/ci/reproduce/env.sh, ADR 1316).
           legs='[
-            {"runner":"ubuntu-24.04",    "os_label":"linux",  "arch":"amd64","rust_target":"x86_64-unknown-linux-gnu", "glibc":"2.31","cross":false,"ext":""},
-            {"runner":"ubuntu-24.04-arm","os_label":"linux",  "arch":"arm64","rust_target":"aarch64-unknown-linux-gnu","glibc":"2.31","cross":false,"ext":""},
-            {"runner":"macos-15",        "os_label":"darwin", "arch":"amd64","rust_target":"x86_64-apple-darwin",      "glibc":"",    "cross":true, "ext":""},
-            {"runner":"macos-15",        "os_label":"darwin", "arch":"arm64","rust_target":"aarch64-apple-darwin",     "glibc":"",    "cross":false,"ext":""},
-            {"runner":"windows-latest",  "os_label":"windows","arch":"amd64","rust_target":"x86_64-pc-windows-msvc",   "glibc":"",    "cross":false,"ext":".exe"}
+            {"runner":"ubuntu-24.04",    "os_label":"linux",  "arch":"amd64","rust_target":"x86_64-unknown-linux-gnu", "glibc":"2.31","cross":false,"ext":"","crates":"/tmp/goatcore/crates"},
+            {"runner":"ubuntu-24.04-arm","os_label":"linux",  "arch":"arm64","rust_target":"aarch64-unknown-linux-gnu","glibc":"2.31","cross":false,"ext":"","crates":"/tmp/goatcore/crates"},
+            {"runner":"macos-15",        "os_label":"darwin", "arch":"amd64","rust_target":"x86_64-apple-darwin",      "glibc":"",    "cross":true, "ext":"","crates":"crates"},
+            {"runner":"macos-15",        "os_label":"darwin", "arch":"arm64","rust_target":"aarch64-apple-darwin",     "glibc":"",    "cross":false,"ext":"","crates":"crates"},
+            {"runner":"windows-latest",  "os_label":"windows","arch":"amd64","rust_target":"x86_64-pc-windows-msvc",   "glibc":"",    "cross":false,"ext":".exe","crates":"crates"}
           ]'
           if [ "$WINDOWS" != true ]; then
             legs="$(jq -c 'map(select(.os_label != "windows"))' <<<"$legs")"
           fi
           matrix="$(jq -c '{include: .}' <<<"$legs")"
           echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
+          echo "linux=$(jq -c '{include: [.include[] | select(.glibc != "") | {arch}]}' <<<"$matrix")" >> "$GITHUB_OUTPUT"
           jq -r '.include[] | "- \(.os_label)-\(.arch) on \(.runner)"' <<<"$matrix" >> "$GITHUB_STEP_SUMMARY"
 
   build:
@@ -149,25 +171,28 @@ jobs:
     defaults:
       run:
         shell: bash
-        working-directory: crates
+        working-directory: ${{ matrix.crates }}
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@1.95.0
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The checkout at /tmp/goatcore (Linux), the path the rebuild also uses
+        if: matrix.glibc != ''
+        working-directory: ${{ github.workspace }}
+        run: git clone -q "$GITHUB_WORKSPACE" /tmp/goatcore
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
+          toolchain: 1.100.0
           targets: ${{ matrix.rust_target }}
-      - uses: Swatinem/rust-cache@v2
-        with:
-          workspaces: crates
-          key: release-${{ inputs.package }}-${{ matrix.rust_target }}
+      # No build cache: what this job builds is published, so it is built
+      # from a clean target directory, never a restored cache (cache poisoning).
 
       - name: NASM (Windows), which ring's x86_64 assembly needs under MSVC
         if: runner.os == 'Windows'
-        uses: ilammy/setup-nasm@v1
+        uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1.5.2
 
       - name: Python for zig (Linux)
         if: matrix.glibc != ''
         id: python
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - name: zig and cargo-zigbuild (Linux), to link against the glibc floor and not the runner's
@@ -181,7 +206,12 @@ jobs:
           "$PYTHON" -m pip install --quiet "ziglang==${ZIGLANG_VERSION}"
           cargo install --locked cargo-zigbuild --version "=${CARGO_ZIGBUILD_VERSION}"
 
-      - name: cargo build --release --locked -p ${{ inputs.package }}
+      - name: cargo-auditable, which records the binary's crates in its .dep-v0 section (the SBOM's source)
+        env:
+          CARGO_AUDITABLE_VERSION: '0.7.8'
+        run: cargo install --locked cargo-auditable --version "=${CARGO_AUDITABLE_VERSION}"
+
+      - name: cargo auditable build --release --locked -p ${{ inputs.package }}
         env:
           PKG: ${{ inputs.package }}
           RUST_TARGET: ${{ matrix.rust_target }}
@@ -190,9 +220,14 @@ jobs:
         run: |
           set -euo pipefail
           if [ -n "$GLIBC_FLOOR" ]; then
-            cargo zigbuild --release --locked -p "$PKG" --target "$RUST_TARGET.$GLIBC_FLOOR"
+            # The path remapping its rebuild uses too; refuses any checkout but /tmp/goatcore.
+            # shellcheck source=/dev/null
+            source ../ops/ci/reproduce/env.sh
+            # zig's linker holds every object file open at once (about 1,500 for goatbuilder).
+            ulimit -Sn "$(ulimit -Hn)"
+            cargo auditable zigbuild --release --locked -p "$PKG" --target "$RUST_TARGET.$GLIBC_FLOOR"
           else
-            cargo build --release --locked -p "$PKG" --target "$RUST_TARGET"
+            cargo auditable build --release --locked -p "$PKG" --target "$RUST_TARGET"
           fi
 
       - name: Refuse a Linux binary that needs a newer glibc than the floor
@@ -245,6 +280,7 @@ jobs:
         env:
           BIN: target/${{ matrix.rust_target }}/release/${{ inputs.bin }}${{ matrix.ext }}
           PREFIX: ${{ inputs.tag_prefix }}
+          PACKAGE: ${{ inputs.package }}
         run: |
           set -euo pipefail
           got="$("$BIN" --version | awk '{print $2}')"
@@ -252,7 +288,7 @@ jobs:
             want="${GITHUB_REF_NAME#"$PREFIX"}"
             echo "binary says $got, tag says $want"
             if [ "$got" != "$want" ]; then
-              echo "::error::the binary reports $got and the tag is $want: bump the version in crates/${{ inputs.package }}/Cargo.toml before tagging"
+              echo "::error::the binary reports $got and the tag is $want: bump the version in crates/${PACKAGE}/Cargo.toml before tagging"
               exit 1
             fi
           else
@@ -273,10 +309,80 @@ jobs:
           echo "$sum  $OUT" > "$OUT.sha256"
           echo "- \`$OUT\` sha256 \`$sum\`" >> "$GITHUB_STEP_SUMMARY"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.bin }}-${{ matrix.os_label }}-${{ matrix.arch }}
           path: dist/*
+          if-no-files-found: error
+          retention-days: 30
+
+  # One call of actions/attest attests one SBOM, so each binary's SBOM is made and
+  # attested in a job of its own; the checksums job collects and verifies them.
+  # reproduce must pass first: nothing is attested that does not rebuild to the
+  # same bytes (ADR 1316 decision 8).
+  sbom:
+    name: SBOM ${{ matrix.os_label }}-${{ matrix.arch }}, attested (keyless)
+    needs: [plan, build, reproduce]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.reproduce.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.matrix) }}
+    permissions:
+      contents: read
+      # The attestation is signed under this job's OIDC identity and recorded in
+      # this repository's attestations.
+      id-token: write
+      attestations: write
+    env:
+      ASSET: ${{ inputs.bin }}-${{ matrix.os_label }}-${{ matrix.arch }}${{ matrix.ext }}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.bin }}-${{ matrix.os_label }}-${{ matrix.arch }}
+          path: asset
+      - name: syft, checked against its release's checksum
+        env:
+          SYFT_VERSION: '1.57.2'
+          SYFT_SHA256: ad92bd3ec1b94a3df01d4d0aec199afa9c42b72e86da436ff5f837914d32706b
+        run: |
+          set -euo pipefail
+          tarball="syft_${SYFT_VERSION}_linux_amd64.tar.gz"
+          curl -fsSL --retry 3 -o "$RUNNER_TEMP/$tarball" \
+            "https://github.com/anchore/syft/releases/download/v${SYFT_VERSION}/$tarball"
+          echo "${SYFT_SHA256}  $RUNNER_TEMP/$tarball" | sha256sum -c -
+          tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP" syft
+          "$RUNNER_TEMP/syft" version
+      - name: The SBOM, read from the crates recorded in the binary
+        run: |
+          set -euo pipefail
+          (cd asset && sha256sum -c "$ASSET.sha256")
+          "$RUNNER_TEMP/syft" scan "file:asset/$ASSET" -q -o "spdx-json@2.3=$ASSET.spdx.json"
+          crates=$(jq '[.packages[] | select(any(.externalRefs[]?; .referenceType == "purl" and (.referenceLocator | startswith("pkg:cargo/"))))] | length' "$ASSET.spdx.json")
+          echo "- \`$ASSET\`: SPDX 2.3, $crates crates" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$crates" -eq 0 ]; then
+            echo "::error::the SBOM of $ASSET lists no crate: the binary carries no .dep-v0 section (was it built with cargo auditable?)"
+            exit 1
+          fi
+      - name: Attest the SBOM, with the binary as its subject
+        id: attest
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: asset/${{ env.ASSET }}
+          sbom-path: ${{ env.ASSET }}.spdx.json
+      - name: Stage the attestation
+        env:
+          BUNDLE: ${{ steps.attest.outputs.bundle-path }}
+        run: |
+          set -euo pipefail
+          test -s "$BUNDLE"
+          jq -c . "$BUNDLE" > "$ASSET.spdx-attestation.json"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # Not named <bin>-*: the release job attaches only those artifacts.
+          name: sbom-${{ inputs.bin }}-${{ matrix.os_label }}-${{ matrix.arch }}
+          path: ${{ env.ASSET }}.spdx-attestation.json
           if-no-files-found: error
           retention-days: 30
 
@@ -290,7 +396,7 @@ jobs:
       packages: read
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/apt-failover
       - name: docs_asset is named
         env:
@@ -301,17 +407,17 @@ jobs:
             *.tar.gz) ;;
             *) echo "::error::docs_script is set, so docs_asset must name a .tar.gz (got '${DOCS_ASSET}')"; exit 1 ;;
           esac
-      - uses: dtolnay/rust-toolchain@1.95.0
-      - uses: Swatinem/rust-cache@v2
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          workspaces: crates
-          key: docs-${{ inputs.package }}
+          toolchain: 1.100.0
+      # No build cache: what this job builds is published, so it is built
+      # from a clean target directory, never a restored cache (cache poisoning).
       - name: cargo build --release --locked -p ${{ inputs.package }} (the book carries this binary's --help)
         working-directory: crates
         env:
           PKG: ${{ inputs.package }}
         run: cargo build --release --locked -p "$PKG"
-      - uses: peaceiris/actions-mdbook@v2
+      - uses: peaceiris/actions-mdbook@ee69d230fe19748b7abf22df32acaa93833fad08 # v2
         with:
           mdbook-version: '0.5.4'
       - name: gettext and mdbook-i18n-helpers, for the translated builds
@@ -333,7 +439,8 @@ jobs:
             eval "$(/home/linuxbrew/.linuxbrew/bin/brew shellenv)"
             HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_INSTALL_CLEANUP=1 brew install gettext
             echo "$(brew --prefix gettext)/bin" >> "$GITHUB_PATH"
-            export PATH="$(brew --prefix gettext)/bin:$PATH"
+            gettext_bin="$(brew --prefix gettext)/bin"
+            export PATH="$gettext_bin:$PATH"
           fi
           msgfmt --version | head -1
           cargo install --locked mdbook-i18n-helpers --version "=${MDBOOK_I18N_HELPERS_VERSION}"
@@ -352,27 +459,56 @@ jobs:
             echo "- size $(du -h "dist/$DOCS_ASSET" | cut -f1), sha256 \`$(awk '{print $1}' "dist/$DOCS_ASSET.sha256")\`"
             echo "- index.html present: $(tar tzf "dist/$DOCS_ASSET" | grep -cx './index.html' || true)"
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.bin }}-docs
           path: dist/*
           if-no-files-found: error
           retention-days: 30
 
+  # Each Linux binary rebuilt on a fresh runner with the same CARGO_HOME path and no cache,
+  # and compared byte for byte with the leg's asset (ADR 1316). checksums needs every
+  # call, so a binary that does not reproduce is never signed or published.
+  reproduce:
+    needs: [plan, build]
+    # A skipped nominator (workflow_dispatch) must not skip this job, so it asks
+    # for build's result rather than its default success() of every need.
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.plan.outputs.linux) }}
+    uses: ./.github/workflows/_reproduce-binary.yml
+    permissions:
+      contents: read
+    with:
+      package: ${{ inputs.package }}
+      bin: ${{ inputs.bin }}
+      arch: ${{ matrix.arch }}
+      reference: ${{ inputs.bin }}-linux-${{ matrix.arch }}
+
   checksums:
-    name: SHA256SUMS, signed with cosign (keyless)
-    needs: [build, docs]
-    # docs is skipped for a binary with no book.
-    if: ${{ !cancelled() && needs.build.result == 'success' && (needs.docs.result == 'success' || needs.docs.result == 'skipped') }}
+    name: SHA256SUMS, signatures, provenance and SBOMs (keyless)
+    needs: [build, sbom, docs, reproduce]
+    # docs is skipped for a binary with no book. reproduce must pass: nothing is signed
+    # that does not rebuild to the same bytes.
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.sbom.result == 'success' && needs.reproduce.result == 'success' && (needs.docs.result == 'success' || needs.docs.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       id-token: write
+      # The provenance is also recorded in this repository's attestations.
+      attestations: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: artifacts
+          pattern: ${{ inputs.bin }}-*
+          merge-multiple: true
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: sboms
+          pattern: sbom-${{ inputs.bin }}-*
           merge-multiple: true
       - name: SHA256SUMS
         run: |
@@ -380,7 +516,12 @@ jobs:
           cat artifacts/*.sha256 | sort -k 2 > SHA256SUMS
           (cd artifacts && sha256sum -c ../SHA256SUMS)
           { echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: sigstore/cosign-installer@v3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        # cosign 3 writes the Sigstore bundle format even for --bundle with no
+        # --new-bundle-format; the legacy SHA256SUMS.cosign-bundle every released
+        # goat and goatbuilder reads needs cosign 2.
+        with:
+          cosign-release: v2.6.6
       - name: Sign SHA256SUMS in both bundle formats, then verify each the way goat update does
         # Two signatures over the same SHA256SUMS: the legacy cosign bundle
         # (SHA256SUMS.cosign-bundle; every released goat and goatbuilder reads
@@ -409,34 +550,191 @@ jobs:
           issuer=(--certificate-oidc-issuer https://token.actions.githubusercontent.com)
           cosign verify-blob --bundle SHA256SUMS.cosign-bundle "${identity[@]}" "${issuer[@]}" SHA256SUMS
           cosign verify-blob --new-bundle-format --bundle SHA256SUMS.sigstore.json "${identity[@]}" "${issuer[@]}" SHA256SUMS
-      - uses: actions/upload-artifact@v4
+      - name: Sign each asset SHA256SUMS names, then verify each signature
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = tag ]; then
+            identity=(--certificate-identity "https://github.com/${GITHUB_REPOSITORY}/.github/workflows/_release-binary.yml@${GITHUB_REF}")
+          else
+            identity=(--certificate-identity-regexp "^https://github.com/${GITHUB_REPOSITORY}/")
+          fi
+          issuer=(--certificate-oidc-issuer https://token.actions.githubusercontent.com)
+          while read -r _ asset <&3; do
+            cosign sign-blob --yes --new-bundle-format --bundle "$asset.sigstore.json" "artifacts/$asset"
+            cosign verify-blob --new-bundle-format --bundle "$asset.sigstore.json" "${identity[@]}" "${issuer[@]}" "artifacts/$asset"
+          done 3< SHA256SUMS
+      - name: SLSA build provenance for every asset SHA256SUMS names
+        id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: SHA256SUMS
+      - name: Stage the provenance and the SBOM attestations, then verify each against its asset
+        # A certificate made in this called workflow names it (_release-binary.yml)
+        # as the signer and the calling workflow (goat-release.yml or
+        # goatbuilder-release.yml) as its Build Config URI, the identity gate row
+        # E4 check 6 and goatbuilder's verifier hold a release to. Both are checked.
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+          BIN: ${{ inputs.bin }}
+          DOCS_ASSET: ${{ inputs.docs_asset }}
+        run: |
+          set -euo pipefail
+          test -s "$BUNDLE" || { echo "::error::actions/attest-build-provenance wrote no bundle"; exit 1; }
+          jq -c . "$BUNDLE" > "$BIN.intoto.jsonl"
+          : > "$BIN.spdx.intoto.jsonl"
+          for f in sboms/*.spdx-attestation.json; do
+            jq -c . "$f" >> "$BIN.spdx.intoto.jsonl"
+          done
+          config="https://github.com/${GITHUB_WORKFLOW_REF}"
+          verify() { # <asset> <bundle> [gh flags...]
+            local asset="$1" bundle="$2"; shift 2
+            gh attestation verify "artifacts/$asset" --bundle "$bundle" --repo "$GITHUB_REPOSITORY" \
+              --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/_release-binary.yml" \
+              --source-ref "$GITHUB_REF" --format json "$@" > verify.json
+            jq -e --arg c "$config" 'length > 0 and all(.[]; .verificationResult.signature.certificate.buildConfigURI == $c)' verify.json >/dev/null \
+              || { echo "::error::$bundle: the attestation for $asset does not name $config as its Build Config URI"; exit 1; }
+          }
+          sboms=0
+          while read -r _ asset <&3; do
+            verify "$asset" "$BIN.intoto.jsonl"
+            checked="signature, provenance"
+            # The book is documentation: provenance only (ADR 1318 decision 1).
+            if [ "$asset" != "$DOCS_ASSET" ]; then
+              verify "$asset" "$BIN.spdx.intoto.jsonl" --predicate-type https://spdx.dev/Document/v2.3
+              sboms=$((sboms + 1))
+              checked="$checked, SBOM"
+            fi
+            echo "- \`$asset\`: $checked verified" >> "$GITHUB_STEP_SUMMARY"
+          done 3< SHA256SUMS
+          lines=$(wc -l < "$BIN.spdx.intoto.jsonl")
+          if [ "$lines" -ne "$sboms" ]; then
+            echo "::error::$BIN.spdx.intoto.jsonl holds $lines SBOM attestations; SHA256SUMS names $sboms binaries"
+            exit 1
+          fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ inputs.bin }}-checksums
           path: |
             SHA256SUMS
             SHA256SUMS.cosign-bundle
-            SHA256SUMS.sigstore.json
+            *.sigstore.json
+            *.intoto.jsonl
           if-no-files-found: error
           retention-days: 30
 
+  # Installed releases decide what they trust from what was compiled into them, so
+  # a change of signer, surface layout or verification can strand every earlier
+  # install without failing any test of the candidate itself. This runs the real
+  # earlier releases against the candidate, signed at its tag, before publishing.
+  update-gate:
+    name: earlier releases update to this one
+    needs: [build, checksums]
+    if: ${{ !cancelled() && inputs.update_gate && github.ref_type == 'tag' && startsWith(github.ref_name, inputs.tag_prefix) && needs.checksums.result == 'success' }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - run: python3 -m pip install --quiet pyyaml
+      # Earlier releases verify the release signature with cosign.
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        # cosign 3 writes the Sigstore bundle format even for --bundle with no
+        # --new-bundle-format; the legacy SHA256SUMS.cosign-bundle every released
+        # goat and goatbuilder reads needs cosign 2.
+        with:
+          cosign-release: v2.6.6
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.bin }}-linux-amd64
+          path: candidate
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.bin }}-checksums
+          path: candidate
+      - name: The earlier releases, from this repository's releases
+        id: installed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: ${{ inputs.tag_prefix }}
+          ASSET: ${{ inputs.bin }}-linux-amd64
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#"$PREFIX"}"
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          mkdir -p installed
+          for v in $(python3 ops/ci/goatbuilder-update-gate.py select --candidate "$version"); do
+            mkdir -p "installed/$v"
+            gh release download "${PREFIX}${v}" -p "$ASSET" -D "installed/$v"
+            mv "installed/$v/$ASSET" "installed/$v/goatbuilder"
+          done
+          ls installed
+      - name: Each earlier release's update installs this one, or refuses as declared
+        env:
+          VERSION: ${{ steps.installed.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 ops/ci/goatbuilder-update-gate.py run --candidate-dir candidate \
+            --candidate "$VERSION" --installed-dir installed | tee -a "$GITHUB_STEP_SUMMARY"
+      # Negative control: the candidate served with the previous release's signature
+      # bundle must be refused by every one, or the run above proved nothing.
+      - name: Served with another release's signature, every earlier release refuses it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREFIX: ${{ inputs.tag_prefix }}
+          VERSION: ${{ steps.installed.outputs.version }}
+        run: |
+          set -euo pipefail
+          previous=$(python3 ops/ci/goatbuilder-update-gate.py select --candidate "$VERSION" | tail -1)
+          gh release download "${PREFIX}${previous}" -p SHA256SUMS.cosign-bundle -D negative
+          python3 ops/ci/goatbuilder-update-gate.py run --candidate-dir candidate \
+            --candidate "$VERSION" --installed-dir installed \
+            --negative-bundle negative/SHA256SUMS.cosign-bundle | tee -a "$GITHUB_STEP_SUMMARY"
+
   release:
     name: attach the assets to the release
-    needs: [build, docs, checksums]
-    if: ${{ !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, inputs.tag_prefix) && needs.checksums.result == 'success' }}
+    needs: [build, docs, checksums, update-gate]
+    # update-gate is skipped only for a binary that does not ask for it.
+    if: ${{ !cancelled() && github.ref_type == 'tag' && startsWith(github.ref_name, inputs.tag_prefix) && needs.checksums.result == 'success' && (needs.update-gate.result == 'success' || (!inputs.update_gate && needs.update-gate.result == 'skipped')) }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: release-assets
+          pattern: ${{ inputs.bin }}-*
           merge-multiple: true
       - run: ls -la release-assets/
-      - uses: softprops/action-gh-release@v2
+      - name: a pre-release tag publishes a pre-release
+        # A tag whose semver has a pre-release part (`goatbuilder/v1.0.0-rc.1`)
+        # publishes a GitHub pre-release, which GitHub never marks Latest, so
+        # a release candidate does not replace the newest release on the
+        # releases page or at /releases/latest. Build metadata (`+...`) is not a
+        # pre-release part.
+        id: kind
+        env:
+          PREFIX: ${{ inputs.tag_prefix }}
+        run: |
+          set -euo pipefail
+          version="${GITHUB_REF_NAME#"$PREFIX"}"
+          core="${version%%+*}"
+          case "$core" in
+            *-*) prerelease=true ;;
+            *) prerelease=false ;;
+          esac
+          echo "version $version: prerelease=$prerelease"
+          echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ github.ref_name }}
+          prerelease: ${{ steps.kind.outputs.prerelease }}
           files: release-assets/*
           body_path: .github/release-notes/${{ inputs.notes }}
           generate_release_notes: true

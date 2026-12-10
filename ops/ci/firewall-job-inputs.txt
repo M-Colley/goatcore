@@ -1,0 +1,27 @@
+# The inputs of ci.yml's peering-host-firewall job, with
+# ops/ci/ansible-play-inputs.txt.
+#
+# On a pull request, ci.yml's changes job runs the job only when the change
+# touches a path these lines match. One bash case pattern per line: an exact
+# path, dir/* for a directory, or a prefix such as ops/ci/test_peering*. Only
+# * is a wildcard, and it matches / too. ops/ci/job-reads.py records every
+# tracked file the job opens while it runs. It fails the job when no line
+# matches a file the job opened, printing the lines to add, or when a line
+# matches no tracked file.
+ops/ansible/roles/goat-host-firewall/*
+ops/ci/test-host-firewall-role.sh
+ops/ci/peering-fixtures*
+ops/ci/docker-build-mirror-fallback.sh
+.github/workflows/ci.yml
+ops/ci/job-reads.py
+.github/actions/apt-failover/*
+ops/ci/ansible-collections.sh
+ops/ansible/peering-*.yml
+ops/ansible/requirements.yml
+ops/ansible/roles/goat-peering-*
+ops/ansible/roles/goat-zenoh-edge/*
+ops/ansible/roles/rollback-ledger/*
+ops/ci/ansible-collections/*
+ops/ci/ansible-galaxy-install.sh
+ops/goatbuilder/endstate/edges.py
+ops/identity/sovereign_pkis.py

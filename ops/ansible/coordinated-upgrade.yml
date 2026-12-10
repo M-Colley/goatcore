@@ -108,6 +108,7 @@
         cmd: "docker pull {{ target_image }}"
 
     - name: Set NETBIRD_MGMT_IMAGE in /opt/mgmt-host/.env
+      diff: false
       # docker-compose.yml renders management-a.image as
       # ${NETBIRD_MGMT_IMAGE:-netbirdio/management:0.68.3}, so flipping
       # the image is a one-line .env change that works regardless of
@@ -136,20 +137,28 @@
 
     - name: Start management-a on the migrator
       ansible.builtin.command:
-        cmd: docker compose -f /opt/mgmt-host/docker-compose.yml up -d management-a
+        # Bare, so .env's COMPOSE_FILE names the host's overlays (ACME, lan-tls).
+        cmd: docker compose up -d management-a
+        chdir: /opt/mgmt-host
+
+    - name: Read the host address management-a publishes its port 80 on
+      # mgmt-host.yml sets the port per site (MGMT_CONTAINER_HOST_PORT in
+      # .env, from mgmt_container_host_port), so it is read from the
+      # container itself: the wait below then cannot pass on another
+      # service's listener, or time out on a port management never used.
+      ansible.builtin.command:
+        cmd: docker port management-a 80/tcp
+      register: mgmt_published
+      changed_when: false
 
     - name: Wait for management server to accept TCP connections
       # Netbird management does not expose an HTTP /health endpoint in
       # v0.68.3 (or in our patched build) — it serves gRPC + http on one
       # port, and all HTTP paths return 404. wait_for's state: started
-      # is the correct readiness signal: the container closes the port
-      # on a crash/exit, so "port accepts connections" == "process ran
-      # past migrations and registered listeners". Verified with
-      # `grep -r 'management-a.*Up' + 'running HTTP server'` during
-      # Wave 2 debugging.
+      # is the readiness signal, on the address read above.
       ansible.builtin.wait_for:
-        host: 127.0.0.1
-        port: 8080
+        host: "{{ (mgmt_published.stdout_lines | first).rsplit(':', 1)[0] }}"
+        port: "{{ (mgmt_published.stdout_lines | first).rsplit(':', 1)[1] | int }}"
         state: started
         timeout: "{{ (health_retries | default(30) | int) * (health_delay_seconds | default(5) | int) }}"
 
@@ -236,20 +245,28 @@
 
     - name: Start management-a (AutoMigrate migrates this site's database)
       ansible.builtin.command:
-        cmd: docker compose -f /opt/mgmt-host/docker-compose.yml up -d management-a
+        # Bare, so .env's COMPOSE_FILE names the host's overlays (ACME, lan-tls).
+        cmd: docker compose up -d management-a
+        chdir: /opt/mgmt-host
+
+    - name: Read the host address management-a publishes its port 80 on
+      # mgmt-host.yml sets the port per site (MGMT_CONTAINER_HOST_PORT in
+      # .env, from mgmt_container_host_port), so it is read from the
+      # container itself: the wait below then cannot pass on another
+      # service's listener, or time out on a port management never used.
+      ansible.builtin.command:
+        cmd: docker port management-a 80/tcp
+      register: mgmt_published
+      changed_when: false
 
     - name: Wait for management server to accept TCP connections
       # Netbird management does not expose an HTTP /health endpoint in
       # v0.68.3 (or in our patched build) — it serves gRPC + http on one
       # port, and all HTTP paths return 404. wait_for's state: started
-      # is the correct readiness signal: the container closes the port
-      # on a crash/exit, so "port accepts connections" == "process ran
-      # past migrations and registered listeners". Verified with
-      # `grep -r 'management-a.*Up' + 'running HTTP server'` during
-      # Wave 2 debugging.
+      # is the readiness signal, on the address read above.
       ansible.builtin.wait_for:
-        host: 127.0.0.1
-        port: 8080
+        host: "{{ (mgmt_published.stdout_lines | first).rsplit(':', 1)[0] }}"
+        port: "{{ (mgmt_published.stdout_lines | first).rsplit(':', 1)[1] | int }}"
         state: started
         timeout: "{{ (health_retries | default(30) | int) * (health_delay_seconds | default(5) | int) }}"
 
@@ -312,3 +329,24 @@
           {{ migrator_host }}. CONFLICT lines in postgres log last 10min:
           {{ final_conflicts.stdout | trim }}. If non-zero, review
           `docker logs postgres-a | grep CONFLICT:` immediately.
+
+# ============================================================================
+# Phase 7: deploy ledger (ADR 1060)
+# ============================================================================
+# Each management host records the image it now runs, as mgmt-host.yml does
+# for netbird-mgmt: pending at the start of this play, promoted to `deploy`
+# when it ends on the host. The release ladder (deploy-component.sh, goatbuilder
+# deploy, GB-373) reads this row on the rung below before it lets the next rung
+# deploy; it matches the digest after the `@`, so pass target_image by digest.
+# Runs last, after every site has started and verified.
+- name: "coordinated-upgrade: deploy ledger"
+  hosts: mgmt_hosts
+  gather_facts: false
+  tasks:
+    - name: Ledger row for netbird-mgmt
+      ansible.builtin.include_role:
+        name: rollback-ledger
+      vars:
+        rollback_component: netbird-mgmt
+        rollback_artifact_type: image
+        rollback_ref: "{{ target_image }}"

@@ -1,0 +1,48 @@
+# Every Hydra OAuth2 client write in ops/ansible runs only at the hub (inventory
+# K15, class 5): each comes after an include of roles/ory/tasks/hub-only.yml,
+# which refuses away from the hub as the site's own record says. The check is
+# ops/ci/check-hydra-client-writers.py. It runs on every change under
+# ops/ansible, where any play or role can add a writer.
+#
+# Rollback: rm this file, the check and its test.
+
+name: hydra-client-writers
+
+permissions:
+  contents: read
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - 'ops/ansible/**'
+      - 'ops/ci/check-hydra-client-writers.py'
+      - 'ops/ci/test_check_hydra_client_writers.py'
+      - '.github/workflows/hydra-client-writers.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'ops/ansible/**'
+      - 'ops/ci/check-hydra-client-writers.py'
+      - 'ops/ci/test_check_hydra_client_writers.py'
+      - '.github/workflows/hydra-client-writers.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  hydra-client-writers:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      - name: Install dependencies
+        run: pip install --quiet pyyaml==6.0.2 pytest
+      - name: Every Hydra client write is gated to the hub
+        run: python3 ops/ci/check-hydra-client-writers.py
+      - name: The check refuses a write it finds ungated
+        run: python3 -m pytest -q ops/ci/test_check_hydra_client_writers.py

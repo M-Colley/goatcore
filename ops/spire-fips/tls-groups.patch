@@ -1,0 +1,101 @@
+SPIRE v1.11.2: the key-exchange groups of the server's two TLS listeners and
+of the agent's connections to the server. ops/spire-fips/Dockerfile applies
+this with `git apply` and the build stops if it does not apply.
+  - pkg/server/endpoints/endpoints.go, getTLSConfig: the agent API port.
+  - pkg/server/endpoints/bundle/server.go, ListenAndServe: the federation
+    bundle endpoint, under either profile (https_spiffe or https_web).
+  - pkg/agent/client/dial.go, NewServerGRPCClient: every agent connection to
+    the server (attestation with a bundle, SVID rotation, sync).
+  - pkg/agent/attestor/node/node.go, serverConn: attestation under
+    insecure_bootstrap.
+
+Upstream sets no group list on any of them, so a Go 1.26 build would take
+Go's whole list on each, X25519MLKEM768 included, and prefer it whenever
+both ends have it. ADR 1305 decision 1: both ends offer SecP256r1MLKEM768
+first and neither offers X25519MLKEM768 or X25519. Each list here is
+SecP256r1MLKEM768, P-256 and P-384, so the agent offers those three,
+SecP256r1MLKEM768 first, and the server accepts only those three: a client
+listing SecP256r1MLKEM768 ends on it, a classical client ends on P-256 or
+P-384, and a client offering only X25519MLKEM768, X25519, P-521 or
+SecP384r1MLKEM1024 is refused. `require_pq_kem`, applied after this by
+tlspolicy.ApplyPolicy on the agent API port and in the agent's dial, would
+replace the list; goat leaves it off.
+
+diff --git a/pkg/agent/attestor/node/node.go b/pkg/agent/attestor/node/node.go
+index 74e9d08..74779a2 100644
+--- a/pkg/agent/attestor/node/node.go
++++ b/pkg/agent/attestor/node/node.go
+@@ -272,6 +272,13 @@ func (a *attestor) serverConn(bundle *spiffebundle.Bundle) (*grpc.ClientConn, er
+ 	// SPIFFE ID. This is not a security feature but rather a check that we've
+ 	// reached what appears to be the right trust domain server.
+ 	tlsConfig := &tls.Config{
++		// goat (ADR 1305 decision 1): the group list of every other agent
++		// connection to the server (pkg/agent/client/dial.go).
++		CurvePreferences: []tls.CurveID{
++			tls.SecP256r1MLKEM768,
++			tls.CurveP256,
++			tls.CurveP384,
++		},
+ 		InsecureSkipVerify: true, //nolint: gosec // this is required in order to do non-hostname based verification
+ 		VerifyPeerCertificate: func(rawCerts [][]byte, _ [][]*x509.Certificate) error {
+ 			a.c.Log.Warn("Insecure bootstrap enabled; skipping server certificate verification")
+diff --git a/pkg/agent/client/dial.go b/pkg/agent/client/dial.go
+index 36c3eb9..0f4bbe4 100644
+--- a/pkg/agent/client/dial.go
++++ b/pkg/agent/client/dial.go
+@@ -58,6 +58,15 @@ func NewServerGRPCClient(config ServerClientConfig) (*grpc.ClientConn, error) {
+ 	} else {
+ 		tlsConfig = tlsconfig.MTLSClientConfig(newX509SVIDSource(config.GetAgentCertificate), bundleSource, authorizer)
+ 	}
++	// goat (ADR 1305 decision 1): the agent offers SecP256r1MLKEM768, P-256
++	// and P-384, SecP256r1MLKEM768 first. Every agent connection to the
++	// server dials here except the insecure-bootstrap attestation
++	// (attestor/node/node.go), which sets the same list.
++	tlsConfig.CurvePreferences = []tls.CurveID{
++		tls.SecP256r1MLKEM768,
++		tls.CurveP256,
++		tls.CurveP384,
++	}
+ 
+ 	err = tlspolicy.ApplyPolicy(tlsConfig, config.TLSPolicy)
+ 	if err != nil {
+diff --git a/pkg/server/endpoints/bundle/server.go b/pkg/server/endpoints/bundle/server.go
+index e9c7a39..ec3bc11 100644
+--- a/pkg/server/endpoints/bundle/server.go
++++ b/pkg/server/endpoints/bundle/server.go
+@@ -62,6 +62,15 @@ func (s *Server) ListenAndServe(ctx context.Context) error {
+ 	// Set up the TLS config, setting TLS 1.2 as the minimum.
+ 	tlsConfig := s.c.ServerAuth.GetTLSConfig()
+ 	tlsConfig.MinVersion = tls.VersionTLS12
++	// goat (ADR 1305 decision 1): the same group list as the agent API port
++	// (endpoints.go, getTLSConfig), for both bundle endpoint profiles:
++	// SecP256r1MLKEM768, P-256 and P-384. X25519MLKEM768, X25519 and P-521
++	// are left out.
++	tlsConfig.CurvePreferences = []tls.CurveID{
++		tls.SecP256r1MLKEM768,
++		tls.CurveP256,
++		tls.CurveP384,
++	}
+ 
+ 	server := &http.Server{
+ 		Handler:           http.HandlerFunc(s.serveHTTP),
+diff --git a/pkg/server/endpoints/endpoints.go b/pkg/server/endpoints/endpoints.go
+index 9ddad53..7afda3f 100644
+--- a/pkg/server/endpoints/endpoints.go
++++ b/pkg/server/endpoints/endpoints.go
+@@ -361,6 +361,15 @@ func (e *Endpoints) getTLSConfig(ctx context.Context) func(*tls.ClientHelloInfo)
+ 		spiffeTLSConfig.MinVersion = tls.VersionTLS12
+ 		spiffeTLSConfig.NextProtos = []string{http2.NextProtoTLS}
+ 		spiffeTLSConfig.VerifyPeerCertificate = e.serverSpiffeVerificationFunc(bundleSrc)
++		// goat (ADR 1305 decision 1): SecP256r1MLKEM768, P-256 and P-384. Go
++		// takes SecP256r1MLKEM768 whenever the client lists it; a client
++		// without it ends on P-256 or P-384. X25519MLKEM768, X25519 and P-521
++		// are left out.
++		spiffeTLSConfig.CurvePreferences = []tls.CurveID{
++			tls.SecP256r1MLKEM768,
++			tls.CurveP256,
++			tls.CurveP384,
++		}
+ 
+ 		err := tlspolicy.ApplyPolicy(spiffeTLSConfig, e.TLSPolicy)
+ 		if err != nil {

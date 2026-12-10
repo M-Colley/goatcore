@@ -31,3 +31,24 @@ pg_admit_audit_db: netbird
 # image is a version change: take it through the release ladder.
 #   admit_audit_image: ghcr.io/{{ ghcr_org }}/goat-admit-audit:sha-<rev>@sha256:<digest>
 admit_audit_image: ""
+
+# The database hop on the validated module (ADR 1302 row 5;
+# docs/design/validated-encryption-every-hop.md). True: the sidecar's DSN
+# connects with sslmode=verify-full, presents admit-audit's SPIFFE
+# certificate, which admit-audit-spiffe-helper (docker-compose.admit-audit.yml)
+# writes into /svid, and verifies postgres-a against the SPIRE trust bundle.
+# The server authenticates the sidecar by that certificate: a
+# `hostssl netbird admit_audit <address> cert map=spiffe` line, and a `spiffe`
+# map in pg_ident.conf that gives the certificate's common name (the
+# admit-audit SPIRE entry's first DNS name, admit-audit) the role
+# pg_admit_audit_role. False (the default): the DSN is unchanged.
+admit_audit_db_tls: false
+admit_audit_db_ssl_params: >-
+  sslmode=verify-full&sslcert=/svid/admit-audit-cert.pem&sslkey=/svid/admit-audit-key.pem&sslrootcert=/svid/spire-bundle.pem
+# The host directory admit-audit-spiffe-helper writes and admit-audit mounts as
+# /svid (docker-compose.admit-audit.yml names the same path), and the
+# admit-audit image's user (distroless nonroot), which owns it.
+admit_audit_svid_dir: /opt/docker-data/admit-audit-svid
+admit_audit_uid: 65532
+# The SPIRE agent's socket directory, which the overlay mounts into the helper.
+admit_audit_spire_socket_dir: /run/spire/sockets

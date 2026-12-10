@@ -2,7 +2,6 @@ package api
 
 import (
 	"errors"
-	"io"
 	"net/http"
 	"strconv"
 	"strings"
@@ -104,13 +103,7 @@ func (s *Server) renderSchemaByKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	rc, err := s.schemas.Open(row.FilePath)
-	if err != nil {
-		writeError(w, http.StatusInternalServerError, "store", err.Error())
-		return
-	}
-	descriptorBytes, err := io.ReadAll(rc)
-	_ = rc.Close()
+	descriptorBytes, err := row.Body(s.schemas.Open)
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "store", err.Error())
 		return

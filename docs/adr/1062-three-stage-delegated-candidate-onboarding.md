@@ -1,6 +1,6 @@
 # ADR 1062 — Three-stage delegated candidate onboarding (candidate self-registers · sponsor vouches · admin mints)
 
-**Status:** Proposed 2026-07-01.
+**Status:** Accepted (2026-07-01) — built: sponsor invite (`POST /api/onboard/invite`), the public candidate form and submit (`/public/onboard.html`, `/public/onboard/submit`, edge role `ops/ansible/roles/onboard-intake-collector/`), sponsor approve or reject (`/api/onboard/proposals/{id}/sponsor-approve`), and the admin queue (`ops/goat-id-console/internal/handlers/`).
 **Anchor design:** [`docs/design/three-stage-candidate-onboarding.md`](../design/three-stage-candidate-onboarding.md).
 **Builds on / extends:** [ADR 1061 — operator onboarding intake system](1061-operator-onboard-intake-system.md) (the *collapsed* stage 2+3 this splits apart) · [ADR 1051 — identity descriptor standard](1051-identity-descriptor-standard.md) (the record extends its spine/dynamic split) · [ADR 1058 — relay metrics self-publish → mesh ingest](1058-relay-metrics-self-publish-ingest.md) (the public-edge→mesh token-gated ingest precedent) · ADR 1043 — identity grammar (the pre-bound tier/affiliation vocabulary) · [ADR 1024 — goat-cli internationalization](1024-goat-cli-internationalization.md) (the stage-1 `.ftl` catalog reuse).
 

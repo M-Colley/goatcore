@@ -11,6 +11,10 @@ id = "RUSTSEC-2026-0043"
 reason = "The probe uses AWS-LC only through rustls, which offers no AES-CCM cipher suite."
 
 [[IgnoredVulns]]
+id = "RUSTSEC-2026-0285"
+reason = "rustls here is the patched copy at vendor/rustls, which carries the upstream fix (f9d4ee92); a scanner reading only the version number reports 0.23.43 as affected."
+
+[[IgnoredVulns]]
 id = "RUSTSEC-2026-0346"
 reason = "The probe defines no ClientSessionStore and never formats client session values."
 
@@ -20,8 +24,8 @@ reason = "rustls is built here without the brotli feature."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0349"
-reason = "The probe opens one connection per client configuration and exits, so no stored key-share prediction is reused."
+reason = "rustls here is the patched copy at vendor/rustls, which carries the upstream fix (f04804fa); a scanner reading only the version number reports 0.23.43 as affected."
 
 [[IgnoredVulns]]
 id = "RUSTSEC-2026-0382"
-reason = "The probe trusts only its own self-signed loopback certificate or the CA file named on its command line, never a public root set."
+reason = "rustls-webpki here is the patched copy at vendor/rustls-webpki, which carries the upstream fix (bb7dcc8d); a scanner reading only the version number reports 0.103.13 as affected."

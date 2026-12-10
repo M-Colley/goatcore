@@ -33,10 +33,29 @@
   hosts: peering_edges
   gather_facts: true
   become: true
+  pre_tasks:
+    - name: The peering plays require the host firewall baseline on an edge (GB-279)
+      ansible.builtin.include_role:
+        name: goat-host-firewall
+        tasks_from: require.yml
+    # Two drivers: phase 11's result is one file on the driver, so the play runs on
+    # exactly one host, refused here before the role changes any host.
+    - name: The edge driver's transport result names one host
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | length == 1
+        fail_msg: >-
+          peering_transport_result is one file on the driver, and this play runs on
+          {{ ansible_play_hosts_all | length }} hosts ({{ ansible_play_hosts_all | join(', ') }}):
+          a two-driver peering's phase 11 runs on exactly one host, its edge. Limit the
+          edge group to that host.
+      run_once: true
+      when: (peering_transport_result | default('')) | length > 0
   roles:
     - role: goat-peering-edge
   post_tasks:
-    # Opt-in (goat_host_firewall_baseline, default false); docs/design/peering-host-firewall.md.
+    # Required on an edge: the first pre_task refuses (GB-279) when goat_host_firewall_baseline
+    # is not true, so this always runs here; docs/design/peering-host-firewall.md §6.
     - name: Host firewall baseline for this edge, with this peering's tunnel
       ansible.builtin.include_role:
         name: goat-host-firewall
@@ -63,8 +82,8 @@
             {{ peering_spire_server_addr | default('')
                if (peering_spire_server_addr | default('') is match('^[0-9.]+$')) else '' }}
       when: goat_host_firewall_baseline | default(false) | bool
-    - name: Host firewall baseline is off; refuse if a host still carries one
-      ansible.builtin.include_role:
-        name: goat-host-firewall
-        tasks_from: off.yml
-      when: not (goat_host_firewall_baseline | default(false) | bool)
+    # Two drivers (drivers: two): the edge driver's phase 11 hands the controller what
+    # the edge holds; docs/design/federation-two-drivers.md.
+    - name: The edge driver's transport result for the controller
+      ansible.builtin.include_tasks: tasks/peering-edge-transport-result.yml
+      when: (peering_transport_result | default('')) | length > 0

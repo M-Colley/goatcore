@@ -3,9 +3,11 @@ package onboardstore
 import (
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -97,11 +99,27 @@ func newClaimToken() (string, error) {
 	return hex.EncodeToString(b[:]), nil
 }
 
-const actionSelect = `SELECT a.id, a.proposal_id, a.kind, a.status, a.requested_by, a.created_at,
+// actionSelect reads actions as every reader sees them: where outcomes are kept
+// apart from the action row (outcomes.go), with their outcome.
+func (s *Store) actionSelect() string {
+	return `SELECT a.id, a.proposal_id, a.kind, a.status, a.requested_by, a.created_at,
 	a.claimed_at, a.claimed_by, a.claim_token, a.finished_at, a.result_json, a.error, a.params,
 	COALESCE(NULLIF(a.target_handle, ''), p.handle, '') AS handle,
 	COALESCE(NULLIF(a.target_env, ''), p.env, '') AS env
-	FROM onboard_actions a LEFT JOIN onboard_proposals p ON p.id = a.proposal_id`
+	FROM ` + s.actionsView() + ` a LEFT JOIN onboard_proposals p ON p.id = a.proposal_id`
+}
+
+// HoldActionID is the id of a release of one exact hold: derived from the
+// goatnet, the peer, the time the hold began and how many releases of that hold
+// the store already holds. Two sites that each release the same hold while cut
+// off write the same row, so after heal there is one release for a runner to
+// carry out (inventory C17); a release asked again after a finished one is the
+// next attempt, a new row.
+func HoldActionID(env, peerID string, enteredAt time.Time, attempt int) string {
+	sum := sha256.Sum256([]byte(ActionReleaseHold + "\n" + env + "\n" + peerID + "\n" +
+		strconv.FormatInt(enteredAt.UTC().Unix(), 10) + "\n" + strconv.Itoa(attempt)))
+	return "act-" + hex.EncodeToString(sum[:])[:16]
+}
 
 // EnqueueHoldAction queues one exact lifecycle release without requiring an
 // onboarding proposal. Machines and members enrolled before the console are
@@ -127,29 +145,32 @@ func (s *Store) EnqueueHoldAction(ctx context.Context, env, peerID string, enter
 	if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "onboard_actions/release_hold\n"+holdKey); err != nil {
 		return nil, fmt.Errorf("lock hold action: %w", err)
 	}
-	var pending int
-	if err := tx.GetContext(ctx, &pending, `SELECT COUNT(*) FROM onboard_actions
-		WHERE kind = $1 AND status IN ($2, $3)
-		AND target_env = $4
+	var held struct {
+		Releases int `db:"releases"`
+		Pending  int `db:"pending"`
+	}
+	if err := tx.GetContext(ctx, &held, `SELECT COUNT(*) AS releases,
+		COUNT(*) FILTER (WHERE status IN ($2, $3)) AS pending
+		FROM `+s.actionsView()+`
+		WHERE kind = $1 AND target_env = $4
 		AND params::jsonb->>'peer_id' = $5
 		AND params::jsonb->>'hold_entered_at' = $6`,
 		ActionReleaseHold, ActionQueued, ActionClaimed, env, peerID, enteredAt.UTC().Format(time.RFC3339)); err != nil {
 		return nil, fmt.Errorf("pending hold-action check: %w", err)
 	}
-	if pending > 0 {
+	if held.Pending > 0 {
 		return nil, ErrActionPending
 	}
-	id, err := newActionID()
-	if err != nil {
-		return nil, fmt.Errorf("action id: %w", err)
-	}
+	id := HoldActionID(env, peerID, enteredAt, held.Releases)
 	if strings.TrimSpace(params) == "" {
 		params = "{}"
 	}
+	// With a site configured the action is owned by this site (owner.go).
+	col, ph, args := s.ownerInsert([]any{id, ActionReleaseHold, ActionQueued,
+		requestedBy, time.Now().Unix(), params, env, handle})
 	if _, err := tx.ExecContext(ctx, `INSERT INTO onboard_actions
-		(id, proposal_id, kind, status, requested_by, created_at, params, target_env, target_handle)
-		VALUES ($1, '', $2, $3, $4, $5, $6, $7, $8)`, id, ActionReleaseHold, ActionQueued,
-		requestedBy, time.Now().Unix(), params, env, handle); err != nil {
+		(id, proposal_id, kind, status, requested_by, created_at, params, target_env, target_handle`+col+`)
+		VALUES ($1, '', $2, $3, $4, $5, $6, $7, $8`+ph+`)`, args...); err != nil {
 		return nil, fmt.Errorf("insert hold action: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -196,6 +217,19 @@ func (s *Store) EnqueueActionWithParams(ctx context.Context, proposalID, kind, r
 		}
 		return nil, fmt.Errorf("load proposal: %w", err)
 	}
+	// With a site configured an action is queued only at the proposal's owner
+	// site, and takes that owner (owner.go): queued at two sites while they are
+	// cut off, one request would become two actions, both claimed by the
+	// owner's runner after heal. The row is already locked by the read above.
+	var proposalOwner string
+	if !s.site.SingleSite() {
+		if err := tx.GetContext(ctx, &proposalOwner, `SELECT owner_site FROM onboard_proposals WHERE id = $1`, proposalID); err != nil {
+			return nil, fmt.Errorf("load proposal owner: %w", err)
+		}
+		if !s.owns(proposalOwner) {
+			return nil, ErrNotOwnerSite
+		}
+	}
 	if !actionEligible(status) {
 		return nil, ErrActionNotOnboarded
 	}
@@ -212,10 +246,10 @@ func (s *Store) EnqueueActionWithParams(ctx context.Context, proposalID, kind, r
 	if err != nil {
 		return nil, fmt.Errorf("action id: %w", err)
 	}
-	now := time.Now().Unix()
+	col, ph, args := s.ownerInsertAs([]any{id, proposalID, kind, ActionQueued, requestedBy, time.Now().Unix(), params}, proposalOwner)
 	if _, err := tx.ExecContext(ctx,
-		`INSERT INTO onboard_actions (id, proposal_id, kind, status, requested_by, created_at, params)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7)`, id, proposalID, kind, ActionQueued, requestedBy, now, params); err != nil {
+		`INSERT INTO onboard_actions (id, proposal_id, kind, status, requested_by, created_at, params`+col+`)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7`+ph+`)`, args...); err != nil {
 		return nil, fmt.Errorf("insert action: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -227,7 +261,7 @@ func (s *Store) EnqueueActionWithParams(ctx context.Context, proposalID, kind, r
 // GetAction loads one action with its proposal's handle and env.
 func (s *Store) GetAction(ctx context.Context, id string) (*Action, error) {
 	var a Action
-	if err := s.db.GetContext(ctx, &a, actionSelect+` WHERE a.id = $1`, id); err != nil {
+	if err := s.db.GetContext(ctx, &a, s.actionSelect()+` WHERE a.id = $1`, id); err != nil {
 		if errors.Is(err, sqlErrNoRows()) {
 			return nil, ErrNotFound
 		}
@@ -247,9 +281,9 @@ func (s *Store) ListActions(ctx context.Context, status string) ([]Action, error
 		}
 	}
 	var out []Action
-	q, args := actionSelect+` ORDER BY a.created_at ASC, a.id ASC`, []any{}
+	q, args := s.actionSelect()+` ORDER BY a.created_at ASC, a.id ASC`, []any{}
 	if status != "" {
-		q, args = actionSelect+` WHERE a.status = $1 ORDER BY a.created_at ASC, a.id ASC`, []any{status}
+		q, args = s.actionSelect()+` WHERE a.status = $1 ORDER BY a.created_at ASC, a.id ASC`, []any{status}
 	}
 	if err := s.db.SelectContext(ctx, &out, q, args...); err != nil {
 		return nil, fmt.Errorf("list actions: %w", err)
@@ -267,10 +301,12 @@ func (s *Store) requeueStaleReleaseClaimsAt(ctx context.Context, after time.Dura
 		after = ReleaseHoldClaimRequeueAfter
 	}
 	cutoff := now.Add(-after).Unix()
+	// Only actions this site owns (owner.go): this runs on a read at every site.
+	owned, args := s.ownerFilter("owner_site", []any{ActionQueued, ActionReleaseHold, ActionClaimed, cutoff})
 	res, err := s.db.ExecContext(ctx, `UPDATE onboard_actions
 		SET status = $1, claimed_at = NULL, claimed_by = '', claim_token = ''
-		WHERE kind = $2 AND status = $3 AND claimed_at IS NOT NULL AND claimed_at <= $4`,
-		ActionQueued, ActionReleaseHold, ActionClaimed, cutoff)
+		WHERE kind = $2 AND status = $3 AND claimed_at IS NOT NULL AND claimed_at <= $4`+s.noOutcome("onboard_actions")+owned,
+		args...)
 	if err != nil {
 		return 0, fmt.Errorf("requeue stale release claims: %w", err)
 	}
@@ -286,7 +322,7 @@ func (s *Store) requeueStaleReleaseClaimsAt(ctx context.Context, after time.Dura
 func (s *Store) ListActionsForProposal(ctx context.Context, proposalID string) ([]Action, error) {
 	var out []Action
 	if err := s.db.SelectContext(ctx, &out,
-		actionSelect+` WHERE a.proposal_id = $1 ORDER BY a.created_at DESC, a.id DESC`, proposalID); err != nil {
+		s.actionSelect()+` WHERE a.proposal_id = $1 ORDER BY a.created_at DESC, a.id DESC`, proposalID); err != nil {
 		return nil, fmt.Errorf("list actions for proposal: %w", err)
 	}
 	return out, nil
@@ -294,6 +330,11 @@ func (s *Store) ListActionsForProposal(ctx context.Context, proposalID string) (
 
 // ClaimAction atomically flips queued → claimed for one runner. Exactly one
 // claimer wins; the rest get ErrActionNotQueued (or ErrNotFound).
+//
+// With a site configured the claim also requires that this site owns the
+// action (owner.go), for the reason ClaimProposal gives; an action another
+// site owns returns ErrNotOwnerSite. The action row is taken with FOR UPDATE
+// SKIP LOCKED. Single-site the statement is the one the store has always run.
 func (s *Store) ClaimAction(ctx context.Context, id, runnerID string) error {
 	if err := s.admitFollowUp7788(ctx, id, ActionClaim7788); err != nil {
 		return err
@@ -314,11 +355,20 @@ func (s *Store) ClaimAction(ctx context.Context, id, runnerID string) error {
 		WHERE a.id = $1 FOR SHARE OF p`, id); err != nil {
 		return fmt.Errorf("claim action: lock proposal: %w", err)
 	}
-	res, err := tx.ExecContext(ctx,
-		`UPDATE onboard_actions SET status = $1, claimed_by = $2, claimed_at = $3, claim_token = $4
+	args := []any{ActionClaimed, runnerID, time.Now().Unix(), claimToken, id, ActionQueued, ActionReleaseHold, ProposalOnboarded, ProposalEnrolled}
+	query := `UPDATE onboard_actions SET status = $1, claimed_by = $2, claimed_at = $3, claim_token = $4
 		 WHERE id = $5 AND status = $6
-		 AND (kind = $7 OR EXISTS (SELECT 1 FROM onboard_proposals p WHERE p.id = onboard_actions.proposal_id AND p.status IN ($8, $9)))`,
-		ActionClaimed, runnerID, time.Now().Unix(), claimToken, id, ActionQueued, ActionReleaseHold, ProposalOnboarded, ProposalEnrolled)
+		 AND (kind = $7 OR EXISTS (SELECT 1 FROM onboard_proposals p WHERE p.id = onboard_actions.proposal_id AND p.status IN ($8, $9)))` + s.noOutcome("onboard_actions")
+	if !s.site.SingleSite() {
+		var owned string
+		owned, args = s.ownerFilter("a.owner_site", args)
+		query = `UPDATE onboard_actions SET status = $1, claimed_by = $2, claimed_at = $3, claim_token = $4
+		 WHERE id = (SELECT a.id FROM onboard_actions a
+		              WHERE a.id = $5 AND a.status = $6
+		                AND (a.kind = $7 OR EXISTS (SELECT 1 FROM onboard_proposals p WHERE p.id = a.proposal_id AND p.status IN ($8, $9)))` + s.noOutcome("a") + owned + `
+		                FOR UPDATE OF a SKIP LOCKED)`
+	}
+	res, err := tx.ExecContext(ctx, query, args...)
 	if err != nil {
 		return fmt.Errorf("claim action: %w", err)
 	}
@@ -332,8 +382,12 @@ func (s *Store) ClaimAction(ctx context.Context, id, runnerID string) error {
 	if n == 1 {
 		return nil
 	}
-	if _, err := s.GetAction(ctx, id); err != nil {
+	a, err := s.GetAction(ctx, id)
+	if err != nil {
 		return err
+	}
+	if a.Status == ActionQueued {
+		return s.noRowErr(ctx, "onboard_actions", id, ErrActionNotQueued)
 	}
 	return ErrActionNotQueued
 }
@@ -351,10 +405,13 @@ func (s *Store) SetActionResult(ctx context.Context, id, claimToken, status, res
 	if resultJSON == "" {
 		resultJSON = "{}"
 	}
+	// With a site configured only the action's owner site records its result
+	// (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{status, resultJSON, errMsg, time.Now().Unix(), id, ActionClaimed, claimToken, claimToken})
 	res, err := s.db.ExecContext(ctx,
 		`UPDATE onboard_actions SET status = $1, result_json = $2, error = $3, finished_at = $4, claim_token = ''
-		 WHERE id = $5 AND status = $6 AND ($7 = '' OR claim_token = $8)`,
-		status, resultJSON, errMsg, time.Now().Unix(), id, ActionClaimed, claimToken, claimToken)
+		 WHERE id = $5 AND status = $6 AND ($7 = '' OR claim_token = $8)`+owned,
+		args...)
 	if err != nil {
 		return fmt.Errorf("set action result: %w", err)
 	}
@@ -368,7 +425,7 @@ func (s *Store) SetActionResult(ctx context.Context, id, claimToken, status, res
 	if _, err := s.GetAction(ctx, id); err != nil {
 		return err
 	}
-	return ErrActionNotClaimed
+	return s.noRowErr(ctx, "onboard_actions", id, ErrActionNotClaimed)
 }
 
 // SetReleaseActionResult records the runner result and, for a verified
@@ -387,17 +444,42 @@ func (s *Store) SetReleaseActionResult(ctx context.Context, id, claimToken, stat
 		return fmt.Errorf("begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
-	res, err := tx.ExecContext(ctx, `UPDATE onboard_actions SET status=$1, result_json=$2, error=$3, finished_at=$4, claim_token='' WHERE id=$5 AND status=$6 AND claim_token=$7`,
-		status, resultJSON, errMsg, time.Now().Unix(), id, ActionClaimed, claimToken)
-	if err != nil {
-		return fmt.Errorf("set release action result: %w", err)
-	}
-	n, err := res.RowsAffected()
-	if err != nil {
-		return fmt.Errorf("set release action result count: %w", err)
-	}
-	if n != 1 {
-		return ErrActionNotClaimed
+	if s.outcomes {
+		// The outcome is a row of its own (outcomes.go), recorded only against
+		// this site's live claim of an action this site owns that has no
+		// outcome yet. The action row is not written.
+		owned, args := s.ownerFilter("a.owner_site", []any{id, ActionClaimed, claimToken})
+		var claimedBy string
+		err := tx.GetContext(ctx, &claimedBy, `SELECT a.claimed_by FROM onboard_actions a
+			WHERE a.id=$1 AND a.status=$2 AND a.claim_token=$3`+s.noOutcome("a")+owned+` FOR UPDATE OF a`, args...)
+		if errors.Is(err, sqlErrNoRows()) {
+			return s.noRowErr(ctx, "onboard_actions", id, ErrActionNotClaimed)
+		}
+		if err != nil {
+			return fmt.Errorf("set release action result: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO onboard_action_outcomes
+			(action_id, site, status, result_json, error, finished_by, finished_at)
+			VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+			id, s.site.Site, status, resultJSON, errMsg, claimedBy, time.Now().Unix()); err != nil {
+			return fmt.Errorf("set release action result: %w", err)
+		}
+	} else {
+		// With a site configured only the action's owner site records its result
+		// (owner.go).
+		owned, args := s.ownerFilter("owner_site", []any{status, resultJSON, errMsg, time.Now().Unix(), id, ActionClaimed, claimToken})
+		res, err := tx.ExecContext(ctx, `UPDATE onboard_actions SET status=$1, result_json=$2, error=$3, finished_at=$4, claim_token='' WHERE id=$5 AND status=$6 AND claim_token=$7`+owned,
+			args...)
+		if err != nil {
+			return fmt.Errorf("set release action result: %w", err)
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return fmt.Errorf("set release action result count: %w", err)
+		}
+		if n != 1 {
+			return s.noRowErr(ctx, "onboard_actions", id, ErrActionNotClaimed)
+		}
 	}
 	if closeRequest {
 		if _, err := tx.ExecContext(ctx, `UPDATE probation_reactivation_requests SET status=$1, decided_by=$2, decided_at=$3

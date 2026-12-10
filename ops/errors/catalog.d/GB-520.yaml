@@ -1,0 +1,15 @@
+code: GB-520
+tool: goatbuilder
+title: a joining site declares its LAN DNS, and the zone file its play serves is missing or lacks the smoke-test name
+what: "join-node deploys a joining site's LAN DNS (lan-coredns; gate row I3) when the end-state model marks it present on the node. lan-coredns-deploy.yml serves the zone file ops/dns/<site_id>/<zone>.hosts, where the zone is the site's lan_dns_zone or else <site_id>.lan, and its smoke test asks the name mgmt-<site_id>-01.<zone>. Before any phase ran, that file was not in the checkout, or it carries no line for that name, so the play would have stopped partway through phase 13. The message names the file and the name."
+causes:
+  - "the site's zone file was never written: a joining site's group_vars copied from the founder's turn lan_coredns_enabled on, and the zone file is the founder's alone (ops/dns/<founder>/)"
+  - "the zone file is there but lists no mgmt-<site_id>-01.<zone> line"
+  - "the site declares its LAN DNS and does not mean to run it"
+fixes:
+  - "write ops/dns/<site_id>/<zone>.hosts in hosts-file form (an address, then its names), with mgmt-<site_id>-01.<zone> at the node's LAN address (lan_bind_ip), then run join-node again"
+  - "turn lan_coredns_enabled off in group_vars/<site>_hosts/, or declare lan-coredns absent at the site in ops/pins/fleet-pins.yaml, with its reason"
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+  - "^GB-520: "

@@ -10,6 +10,7 @@ package handlers
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -51,6 +52,7 @@ func (s *Server) welcomeCatalog(env string) welcome.Catalog {
 	env = s.emailGoatnet(env)
 	cat := welcome.DeriveCatalog(env, s.Cfg.NotifyMgmtURL, s.Cfg.NotifyGetURL, s.Cfg.NotifyPortalURL)
 	cat.RosenpassEnabled = s.Cfg.NotifyRosenpass
+	cat.PqMlkem = s.Cfg.NotifyPqMlkem
 	cat.RelayHealth = s.Cfg.NotifyRelayHealthURL
 	cat.Map = s.Cfg.NotifyMapURL
 	cat.MintOnCollect = s.Cfg.NotifyMintOnCollect
@@ -244,6 +246,10 @@ func (s *Server) handleWelcomeResend(w http.ResponseWriter, r *http.Request) {
 		// Blank strings + false leave every other stored field untouched (the
 		// store only overwrites on non-empty, and collab_activated only latches).
 		if err := s.Onboard.SetProposalResult(r.Context(), id, p.Status, setupKey, handsetKey, "", "", "", false); err != nil {
+			if errors.Is(err, onboardstore.ErrNotOwnerSite) {
+				s.renderError(w, r, http.StatusConflict, "another site owns this proposal ("+ownerLabel(p.OwnerSite)+"); store the key there")
+				return
+			}
 			s.renderError(w, r, 500, "persist setup key: "+err.Error())
 			return
 		}
@@ -345,13 +351,22 @@ func (s *Server) mintRecoveryForEmail(r *http.Request, email string) *kratos.Rec
 			if actor := actorFromCtx(r.Context()); actor.Email != "" && targetOutranksActor(actor, &ids[i]) {
 				return nil
 			}
+			// Nor for an identity another site owns (ADR 1205 D6): the
+			// owner's console mints it.
+			if s.identityOwnerRefusal(&ids[i]) != "" {
+				return nil
+			}
 			break
 		}
 	}
 	if idID == "" {
 		return nil
 	}
-	link, err := cli.MintRecoveryLink(r.Context(), idID)
+	minter := actorFromCtx(r.Context()).Email
+	if minter == "" {
+		minter = "<onboarding-welcome>"
+	}
+	link, err := s.mintRecoveryRecorded(r.Context(), cli, idID, minter, mintReasonWelcome)
 	if err != nil {
 		slog.Warn("welcome: mint recovery failed", "err", err)
 		return nil

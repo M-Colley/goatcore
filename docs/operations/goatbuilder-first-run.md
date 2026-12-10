@@ -106,7 +106,7 @@ store in force on its first `secrets:` row.
 
 - **`1password`** — references only, resolved per command by `op run`. No value
   ever sits on disk. goat's own team runs this (ADR 1186).
-- **`openbao`** — references to a self-hosted OpenBao store (ADR 1203), resolved
+- **`openbao`** — references to a self-hosted OpenBao store (ADR 1212), resolved
   per command. The same protection without a SaaS account, at the cost of running
   the store.
 - **`sops`** or **`git-crypt`** — values encrypted in a committed file. Nothing

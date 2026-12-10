@@ -49,7 +49,7 @@ The substrate has been naming the right word the whole time, in the field the ro
 
 On a production goatnet, registry rows outnumber the real organisations they stand for, because grouping is string equality on a label an enrollee types by hand. An operator asked `goat-id-console` to move an identity between orgs and was told the org "did not exist" — true, and useless, because no orgs exist there. `goat admin org tree` and `org update` return bare `404` while appearing in `--help`.
 
-**Operator direction: we should not have two things called org.** This ADR records which one moves.
+**Two things must not both be called org.** This ADR records which one moves.
 
 ## Decision
 
@@ -75,7 +75,7 @@ construction — see that ADR's corrected status line.
    `<Org>s`, title = first-letter-upper), so any lowercase singular noun is a legal value.
    One group_var per goatnet, display-only, reversible.
 
-   **The display word is `slot` too — one noun, everywhere.** Operator decision
+   **The display word is `slot` too — one noun, everywhere.** Decided
    2026-08-31. `portal-lexicon.md` permits the human word to differ from the machine word,
    but permission is not a reason: this ADR exists to stop one thing having two names, and
    a portal that says one word while `goat admin` and the code say another rebuilds exactly
@@ -228,7 +228,7 @@ none of the urgency.
 
 **Rename the ADR 1112 entity instead** — `unit`, `affiliation-group`. Rejected: `org` is the word people use for what 1112 describes, it is already the word in `affiliation.id`, and `data.govern.org` (ADR 1102) is org-keyed authority that assumes the ordinary meaning. Moving the noun away from the concept that deserves it optimises for the code that got there first.
 
-**Do nothing and document the ambiguity.** Rejected by operator direction, and it does not hold: ADRs 1102 and 1105 grant authority keyed on "org", so the word has to resolve to one thing before that authority means anything.
+**Do nothing and document the ambiguity.** Rejected, and it does not hold: ADRs 1102 and 1105 grant authority keyed on "org", so the word has to resolve to one thing before that authority means anything.
 
 ## Consequences
 

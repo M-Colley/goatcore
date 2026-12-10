@@ -1,0 +1,15 @@
+code: GB-557
+tool: goatbuilder
+title: the peering forwarder's config directory holds something the role did not put there
+what: "The goat-peering-forwarder role, run by goatbuilder federate phase 2, found a file or directory in its config directory (peering_forwarder_config_dir) that is not one of its own: the nftables file, a carrier key and an environment file per declared peering, or a carrier key a rotation set aside in .previous-<rotation id>/ (directory 0700, key 0600, both owned as the config directory is). It stops before it changes anything, because a forwarder holds no peering key, CA, SVID or fabric certificate, and an unknown file there may be one."
+causes:
+  - "a file was copied into the config directory by hand or by another tool"
+  - "a set-aside carrier key's directory or file mode was widened, or its owner changed"
+  - "a peering whose carrier key was set aside is no longer declared, so its key is no carrier's"
+fixes:
+  - "remove the named path, or move it off this host, then run the phase again: goatbuilder federate <partner> --from 2"
+  - "for a set-aside key, restore its mode (directory 0700, key 0600) and owner, or remove it once the rotation is retired"
+read: docs/design/federation-key-rotation.md
+exit: 2
+matches:
+  - "goat-peering-forwarder refuses \\(GB-557\\)"

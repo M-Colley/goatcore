@@ -41,8 +41,105 @@ GENERATED_BASENAME = "pins.yml"
 # ADR 1060's artifact-type dispatch. It travels in IntentV1 so a consumer can
 # emit the right undo verb: an `image` rolls back, `data` and `cert` refuse and
 # point at restore / rotate instead.
-ARTIFACT_TYPES = ("image", "config", "acl", "data", "cert", "forward-only")
+ARTIFACT_TYPES = ("image", "config", "acl", "data", "cert", "forward-only", "release")
+# The architectures a `release` component names a file for, and the keys of
+# its `release:` declaration (gate J23).
+RELEASE_ARCHES = ("amd64", "arm64")
+RELEASE_KEYS = ("bundle", "checksums", "files", "play", "signer")
+# The signature formats of `release.bundle`; the first is the default.
+RELEASE_BUNDLES = ("cosign", "sigstore", "attestation")
 DEFAULT_ARTIFACT_TYPE = "image"
+
+# An opt-in component (`opt_in: true`) runs only on a goatnet that names it in its
+# own row's `opt_in:` list. Every other goatnet does not resolve, deploy or verify
+# it, and leaves it out of its intent, so a new opt-in row changes no existing
+# goatnet's resolved components (only `sources`, the hash of each goatnet's part
+# of the table, moves, since every component definition is in that part).
+# load_tables records which goatnets opted in under OPTED_KEY, which no table may
+# write itself.
+OPTED_KEY = "_opted_in"
+
+
+def apply_opt_in(goatnets, components):
+    """Record on each opt-in component the goatnets whose row names it, and refuse
+    an `opt_in:` list that names anything but an opt-in component. Idempotent:
+    validate() calls it again on whatever table it is handed."""
+    for gn, gspec in goatnets.items():
+        listed = (gspec or {}).get("opt_in")
+        if listed is None:
+            continue
+        if not isinstance(listed, list) or not all(isinstance(c, str) for c in listed):
+            die("goatnet '%s': `opt_in:` must be a list of component names" % gn)
+        for cname in listed:
+            spec = components.get(cname)
+            if not isinstance(spec, dict):
+                die("goatnet '%s': `opt_in:` names '%s', which is not a component" % (gn, cname))
+            if spec.get("opt_in") is not True:
+                die("goatnet '%s': `opt_in:` names '%s', which is not an opt-in component "
+                    "(`opt_in: true`)" % (gn, cname))
+    for cname, spec in components.items():
+        if isinstance(spec, dict) and spec.get("opt_in") is True:
+            spec[OPTED_KEY] = sorted(gn for gn, g in goatnets.items()
+                                     if cname in ((g or {}).get("opt_in") or []))
+
+
+# Which components a member group carries (goatbuilder's pins::Placement, same
+# words; ADR 1257 decision 2). A member group that is the group of a target type
+# declaring components (its `services:`, its `may_run:`, its `carries:` and its phases' `component:`) carries
+# exactly those. An opt-in component some type declares lands only in the
+# groups of a type that lists it. Every other group carries every component of
+# its goatnet, as before.
+TYPES_DIRS = ("ops/goatbuilder/targets", "ops/goatbuilder/overlay/targets")
+
+
+def load_placement(repo_root):
+    """[(group template, set of components)] for every type (empty set: declares none)."""
+    types = []
+    paths = [p for d in TYPES_DIRS for p in glob.glob(os.path.join(repo_root, d, "*.yaml"))]
+    for path in sorted(paths, key=os.path.basename):
+        with open(path) as f:
+            t = yaml.safe_load(f) or {}
+        comps = set(t.get("services") or []) | set(t.get("may_run") or []) | set(t.get("carries") or [])
+        comps.update(e["component"] for e in (t.get("phases") or []) if isinstance(e, dict) and e.get("component"))
+        name_us = str(t["type"]).replace("-", "_")
+        types.append((t.get("group") or "{site_us}_%s_hosts" % name_us, comps))
+    return types
+
+
+def _template_matches(template, group):
+    for ph in ("{site_us}", "{site}"):
+        if ph in template:
+            pre, post = template.split(ph, 1)
+            return len(group) > len(pre) + len(post) and group.startswith(pre) and group.endswith(post)
+    return template == group
+
+
+def group_components(placement, member):
+    # A group name can fit several templates (core's {site_us}_hosts fits
+    # beta_goat_processors_hosts): the templates with the most literal text
+    # decide. Types that share that template (core and phone) share the group,
+    # which carries all their components; none declared: not a typed group.
+    fits = [(len(t.replace("{site_us}", "").replace("{site}", "")), comps) for t, comps in placement if _template_matches(t, member)]
+    if not fits:
+        return None
+    best = max(n for n, _ in fits)
+    comps = set().union(*(c for n, c in fits if n == best))
+    return comps or None
+
+
+def carries(placement, cname, spec, member):
+    """Whether `member` carries `cname` (opted_out is checked by the caller)."""
+    comps = group_components(placement, member)
+    if comps is not None:
+        return cname in comps
+    declared = set().union(*(c for _, c in placement)) if placement else set()
+    return not (spec.get("opt_in") is True and cname in declared)
+
+
+def opted_out(spec, goatnet):
+    """True when `spec` is an opt-in component that `goatnet` did not opt in to."""
+    spec = spec or {}
+    return spec.get("opt_in") is True and goatnet not in (spec.get(OPTED_KEY) or ())
 
 # Placement (goatnet-deployment-doctrine.md P13). A component is single-homed
 # only while it is an admin write class ADR 1165 has not yet lifted, and it says
@@ -50,6 +147,77 @@ DEFAULT_ARTIFACT_TYPE = "image"
 # single-homing for a component that declares none is the wrong reason for an
 # absence; a component declared `read_only: true` is never single-homed.
 SINGLE_HOMING_CLAIM_RE = re.compile(r"single[- ]?homed|\bD3\b", re.IGNORECASE)
+
+
+VAR_NAME_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+
+def check_one_host(cname, spec):
+    """`one_host_var:` names the group variable that names the one host of each
+    member group the component runs on (goatbuilder push::placement)."""
+    if "one_host_var" not in spec:
+        return
+    var = spec["one_host_var"]
+    if not isinstance(var, str) or not VAR_NAME_RE.match(var):
+        die("component '%s': `one_host_var:` is the name of a group variable that names "
+            "one host, such as example_host" % cname)
+    if spec.get("single_homed_role"):
+        die("component '%s' declares both `one_host_var:` and `single_homed_role:`; "
+            "a component runs on one host of each group by one of them" % cname)
+
+
+STORAGE_TLS_VAR = "portal_image"
+
+
+def check_storage_tls(cname, spec):
+    """`storage_tls:` says whether the pinned image reads its audit storage over
+    verified HTTPS only (required or none, from its io.goat.zenoh-portal.storage-tls
+    label); the portal row must declare it (issue #1555). goatbuilder's pins.rs
+    check_storage_tls refuses in the same words."""
+    bad = ("component '%s': `storage_tls:` is required or none, from the pinned "
+           "image's io.goat.zenoh-portal.storage-tls label" % cname)
+    if "storage_tls" not in spec:
+        if spec.get("var") == STORAGE_TLS_VAR:
+            die("component '%s' pins %s and declares no `storage_tls:`; set it to required or "
+                "none, from the pinned image's io.goat.zenoh-portal.storage-tls label, in "
+                "ops/pins/fleet-pins.yaml" % (cname, STORAGE_TLS_VAR))
+        return
+    if spec["storage_tls"] not in ("required", "none"):
+        die(bad)
+    # A deviation may declare its own `storage_tls:` beside its value (it pins a
+    # different image); one that does not inherits the row's. The tools that write a
+    # deviation copy the row's value with a reason that says to check the label.
+    for dev in (spec.get("deviations") or {}).values():
+        dev = dev or {}
+        if "storage_tls" in dev and dev["storage_tls"] not in ("required", "none"):
+            die(bad)
+
+
+CUTOVER_VAR = "audit_subscriber_image"
+
+
+def check_cutover(cname, spec):
+    """`cutover:` says whether the pinned audit-subscriber image is the
+    metadata-only (V2) writer (v2 or none, from its io.goat.audit-subscriber.cutover
+    label); the audit-subscriber row must declare it, and the config preflight
+    compares it with the site's audit_subscriber_v2_enabled (GB-612).
+    goatbuilder's pins.rs check_cutover refuses in the same words."""
+    bad = ("component '%s': `cutover:` is v2 or none, from the pinned "
+           "image's io.goat.audit-subscriber.cutover label" % cname)
+    if "cutover" not in spec:
+        if spec.get("var") == CUTOVER_VAR:
+            die("component '%s' pins %s and declares no `cutover:`; set it to v2 or "
+                "none, from the pinned image's io.goat.audit-subscriber.cutover label, in "
+                "ops/pins/fleet-pins.yaml" % (cname, CUTOVER_VAR))
+        return
+    if spec["cutover"] not in ("v2", "none"):
+        die(bad)
+    # A deviation may declare its own `cutover:` beside its value (it pins a
+    # different image); one that does not inherits the row's.
+    for dev in (spec.get("deviations") or {}).values():
+        dev = dev or {}
+        if "cutover" in dev and dev["cutover"] not in ("v2", "none"):
+            die(bad)
 
 
 def check_placement(components):
@@ -93,6 +261,101 @@ class SchemaError(Exception):
     The CLI entry points turn this back into `ERROR: …` + exit 2."""
 
 
+# ADR 1256: a member deviation names the goatnet value it overrides. Without
+# it, a member deviation written before a goatnet-level change (a hotfix
+# deviation, a graduation, a fleet bump) keeps winning by precedence, and the
+# member silently misses the change. `over:` is an optimistic lock written in
+# the table: it must equal what the member's goatnet resolves the component to
+# without the member deviation. A ref, or `absent` (the goatnet declares the
+# component absent), or `none` (`fleet: null` and no goatnet deviation).
+OVER_ABSENT = "absent"
+OVER_NONE = "none"
+
+
+def goatnet_resolution(spec, goatnet):
+    """What `goatnet` resolves a component to with no member deviation, as the
+    `over:` token: the goatnet deviation's value, `absent`, or the fleet value
+    (`none` when fleet is null)."""
+    dev = (spec.get("deviations") or {}).get(goatnet)
+    if dev is not None:
+        dev = dev or {}
+        if dev.get("absent"):
+            return OVER_ABSENT
+        return str(dev.get("value"))
+    fleet = spec.get("fleet")
+    return OVER_NONE if fleet is None else str(fleet)
+
+
+def over_line(token):
+    """The line an operator pastes under the member deviation."""
+    if token in (OVER_ABSENT, OVER_NONE):
+        return "over: %s" % token
+    return 'over: "%s"' % token
+
+
+def check_member_over(goatnets, components, member_of):
+    """GB-358: a member `value:` deviation must carry `over:`, and only it may.
+    GB-357: `over:` must name what the member's goatnet resolves to now."""
+    for cname, spec in components.items():
+        spec = spec or {}
+        for scope, dev in (spec.get("deviations") or {}).items():
+            dev = dev or {}
+            has_over = "over" in dev
+            if scope in goatnets:
+                if has_over:
+                    die("GB-358 pins: component '%s': `over:` is on the goatnet deviation "
+                        "'%s'. Only a member deviation names what it overrides; a goatnet "
+                        "deviation overrides fleet. Delete the `over:` line."
+                        % (cname, scope))
+                continue
+            if dev.get("absent"):
+                if has_over:
+                    die("GB-358 pins: component '%s': member deviation '%s' is `absent: "
+                        "true` and also carries `over:`. A member that does not run the "
+                        "component shadows nothing. Delete the `over:` line."
+                        % (cname, scope))
+                continue
+            goatnet = member_of.get(scope)
+            if goatnet is None:
+                continue
+            now = goatnet_resolution(spec, goatnet)
+            value = dev.get("value")
+            if not has_over:
+                die("GB-358 pins: component '%s': member deviation '%s' pins %s but does "
+                    "not name what it overrides. Goatnet '%s' resolves '%s' to %s without "
+                    "it. To keep %s on %s deliberately, add under deviations.%s:  %s  "
+                    "Or delete the deviation, and %s takes %s."
+                    % (cname, scope, value, goatnet, cname, now, value, scope, scope,
+                       over_line(now), scope, now))
+            if str(dev.get("over")) != now:
+                die("GB-357 pins: component '%s': member deviation '%s' was written over "
+                    "%s, but goatnet '%s' now resolves '%s' to %s, so %s would silently "
+                    "keep %s. Delete the deviation, and %s takes %s. Or, to keep %s on %s "
+                    "deliberately, set under deviations.%s:  %s"
+                    % (cname, scope, dev.get("over"), goatnet, cname, now, scope, value,
+                       scope, now, value, scope, scope, over_line(now)))
+
+
+def redundant_member_deviations(goatnets, components, member_of):
+    """Member value deviations that pin what their goatnet already resolves
+    to: a warning, not a refusal (it shadows nothing today, and becomes a
+    shadow the moment the goatnet value moves)."""
+    out = []
+    for cname, spec in sorted(components.items()):
+        spec = spec or {}
+        for scope, dev in sorted((spec.get("deviations") or {}).items()):
+            dev = dev or {}
+            if scope in goatnets or dev.get("absent") or scope not in member_of:
+                continue
+            now = goatnet_resolution(spec, member_of[scope])
+            if str(dev.get("value")) == now:
+                out.append("WARN pins: component '%s': member deviation '%s' pins %s, "
+                           "which goatnet '%s' already resolves to. It changes nothing "
+                           "today and would hold %s back from the goatnet's next value. "
+                           "Delete it." % (cname, scope, now, member_of[scope], scope))
+    return out
+
+
 def die(msg):
     raise SchemaError(msg)
 
@@ -120,8 +383,9 @@ def load_lite(path, goatnets, components):
     """Read the lite sidecar and merge it into the fleet table IN PLACE.
 
     A lite goatnet (ADR 1213) is declared here and never in fleet-pins.yaml,
-    so rendering one changes no byte of the fleet table and no committed
-    intent's `sources` hash. The sidecar carries two things only: `goatnets:`
+    so rendering one changes no byte of the fleet table. Each intent's
+    `sources` hashes only its own goatnet's part of each table
+    (intent.goatnet_slice), so another goatnet's rows move none of them. The sidecar carries two things only: `goatnets:`
     rows (the fleet shape) and, under `components:`, `deviations:` blocks for
     those goatnets or their members. Component DEFINITIONS (`var:`, `fleet:`,
     the join keys) live in fleet-pins.yaml, and a sidecar that tries to carry
@@ -200,7 +464,11 @@ def load_tables(path=None, lite_path=None):
         die("fleet-pins.yaml: `goatnets:` must be a mapping")
     if not isinstance(components, dict) or not components:
         die("fleet-pins.yaml: `components:` must be a non-empty mapping")
+    for cname, spec in components.items():
+        if isinstance(spec, dict) and OPTED_KEY in spec:
+            die("component '%s': `%s:` is not a key a table may set" % (cname, OPTED_KEY))
     lite = load_lite(lite_path, goatnets, components)
+    apply_opt_in(goatnets, components)
     # A checkout whose only goatnet is a goatlite (an open-source export) declares
     # none in fleet-pins.yaml and one in the sidecar; the merged table must not be empty.
     if not goatnets:
@@ -217,6 +485,7 @@ def load_table(path=None):
 
 def validate(goatnets, components):
     """Schema + policy validation. Returns member -> goatnet."""
+    apply_opt_in(goatnets, components)
     member_of = {}
     for gn, spec in goatnets.items():
         members = (spec or {}).get("members") or []
@@ -256,8 +525,18 @@ def validate(goatnets, components):
         devs = spec.get("deviations") or {}
         if not isinstance(devs, dict):
             die("component '%s': `deviations:` must be a mapping" % cname)
+        check_one_host(cname, spec)
+        check_storage_tls(cname, spec)
+        check_cutover(cname, spec)
+        if "opt_in" in spec and not isinstance(spec["opt_in"], bool):
+            die("component '%s': `opt_in:` must be true or false" % cname)
         for scope, dev in devs.items():
             dev = dev or {}
+            owner = scope if scope in goatnets else member_of.get(scope)
+            if owner is not None and opted_out(spec, owner) and not dev.get("absent"):
+                die("component '%s' is opt-in (`opt_in: true`), and '%s' sets a value for "
+                    "goatnet '%s', which does not list it under `opt_in:`. Add it to that "
+                    "goatnet's `opt_in:` list, or drop the deviation" % (cname, scope, owner))
             if scope not in goatnets and scope not in member_of:
                 die("component '%s': deviation scope '%s' is neither a listed "
                     "goatnet nor a member host-group" % (cname, scope))
@@ -305,18 +584,206 @@ def validate(goatnets, components):
                 "dispatch set — the artifact type decides whether undo means "
                 "rollback, restore, rotate or refuse)"
                 % (cname, atype, ", ".join(ARTIFACT_TYPES)))
+        check_source(cname, spec)
+        if atype == "release":
+            check_release(cname, spec, fleet, devs)
+        elif "release" in spec:
+            die("component '%s' declares `release:` but its artifact_type is '%s'; "
+                "only a release component names a release" % (cname, atype))
 
-        # `fleet: null` is only resolvable if every listed goatnet deviates.
-        if fleet is None:
-            for gn, spec_gn in goatnets.items():
-                members = (spec_gn or {}).get("members") or []
-                for m in members:
-                    if m not in devs and gn not in devs:
-                        die("component '%s' has `fleet: null` but '%s' (goatnet "
-                            "'%s') carries no deviation — the pin is unresolvable"
-                            % (cname, m, gn))
+    # `fleet: null` is only resolvable if every listed goatnet deviates. All of
+    # them are named in one refusal: a new goatnet lacks several at once.
+    missing = unresolved_null_pins(goatnets, components)
+    if missing:
+        die(null_pins_refusal(missing))
     check_placement(components)
+    check_member_over(goatnets, components, member_of)
     return member_of
+
+
+# The one-core-host example site's absent list, the block a new goatnet copies.
+EXAMPLE_ABSENT = "ops/ansible/group_vars/_examples/zagros_hosts/absent-components.yaml"
+
+
+def unresolved_null_pins(goatnets, components):
+    """(component, member, goatnet) for each `fleet: null` component a listed
+    goatnet neither deviates from nor opts out of, in table order."""
+    out = []
+    for cname, spec in components.items():
+        if spec.get("fleet") is not None:
+            continue
+        devs = spec.get("deviations") or {}
+        for gn, spec_gn in goatnets.items():
+            if opted_out(spec, gn):
+                continue
+            for m in (spec_gn or {}).get("members") or []:
+                if m not in devs and gn not in devs:
+                    out.append((cname, m, gn))
+    return out
+
+
+def null_pins_refusal(missing):
+    """The refusal for unresolved_null_pins: every component, and the block that
+    declares each absent for its goatnet under the component's `deviations:`."""
+    lines = ["%d component(s) have `fleet: null` and no deviation for a goatnet that "
+             "lists them, so their pins are unresolvable:" % len(missing)]
+    for cname, m, gn in missing:
+        lines.append("  %s: '%s' (goatnet '%s') carries no deviation" % (cname, m, gn))
+    lines.append("For each component this goatnet does not run, add under its "
+                 "`deviations:` in ops/pins/fleet-pins.yaml:")
+    for gn in sorted({gn for _, _, gn in missing}):
+        lines.append("      %s:\n        absent: true\n        reason: <why this goatnet does not run it>"
+                     % gn)
+    lines.append("A one-core-host site also declares absent the components no standup phase "
+                 "deploys on one host; %s lists them all (a scaffold from the example prints "
+                 "the block for the new goatnet)." % EXAMPLE_ABSENT)
+    return "\n".join(lines)
+
+
+# A release component's signer: the workflow that signs its releases, as
+# GitHub names it in a certificate's SAN, without the ref (the pin's tag).
+RELEASE_SIGNER_RE = re.compile(
+    r"^https://github\.com/[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+/\.github/workflows/[A-Za-z0-9._-]+\.ya?ml\Z")
+RELEASE_REF_RE = re.compile(
+    r"^[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9._-]+@[A-Za-z0-9][A-Za-z0-9._+-]*(?:/[A-Za-z0-9][A-Za-z0-9._+-]*)*@sha256:[0-9a-f]{64}\Z")
+
+
+RELEASE_FILE_NAME_RE = re.compile(r"[A-Za-z0-9._+-]+")
+
+
+def _release_file_name(v):
+    """One path segment of [A-Za-z0-9._+-], the names the release-file role
+    accepts on the host, and never the name goatbuilder keeps a file's
+    attestations under."""
+    return isinstance(v, str) and v not in (".", "..") and not v.endswith(".attestations.json") and bool(RELEASE_FILE_NAME_RE.fullmatch(v))
+
+
+def signer_repository(signer):
+    """The <owner>/<repository> a release signer names."""
+    if not isinstance(signer, str) or not signer.startswith("https://github.com/"):
+        return None
+    parts = signer[len("https://github.com/"):].split("/")
+    if len(parts) < 2 or not parts[0] or not parts[1]:
+        return None
+    return "%s/%s" % (parts[0], parts[1])
+
+
+SOURCE_KEYS = ("repository", "commit", "tag", "signer", "play")
+
+
+def source_ref_problem(src):
+    """Why a `source:` mapping's commit, tag and signer pin nothing, if they do
+    not. Mirrors goatbuilder's source::ref_problem word for word."""
+    def has(k):
+        # A key with no value is no key, as a type file's loader reads it.
+        return src.get(k) is not None
+
+    def text(k):
+        return src[k] if isinstance(src.get(k), str) else ""
+    if has("commit") and has("tag"):
+        return "`source:` is pinned by a full commit or by a signed tag, not both"
+    if has("signer") and not has("tag"):
+        return "`source.signer:` is the key that signs `source.tag:`, and there is no tag"
+    if not has("tag"):
+        commit = text("commit")
+        if (not re.fullmatch(r"[0-9a-f]{40}", commit) or re.fullmatch(r"[0-9]+([eE][0-9]+)?", commit)
+                or re.fullmatch(r"0b[01]+", commit)):
+            return "`source.commit:` is a full commit of 40 hexadecimal characters; a branch or a tag can move"
+        return None
+    tag = text("tag")
+    if (not re.fullmatch(r"[A-Za-z][A-Za-z0-9._/-]*", tag) or tag.lower() in ("y", "n", "yes", "no", "true", "false", "on", "off")
+            or ".." in tag or "//" in tag or tag.endswith("/") or tag.endswith(".lock")):
+        return "`source.tag:` is the name of a tag"
+    if not has("signer"):
+        return ("`source.tag:` is pinned only by its signer: name `source.signer:`, the SSH public key "
+                "that signs it, or pin a full commit; a tag no one's key is held to can move")
+    if not re.fullmatch(r"(ssh-ed25519|ecdsa-sha2-nistp256|ecdsa-sha2-nistp384|ecdsa-sha2-nistp521"
+                        r"|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) [A-Za-z0-9+/]+={0,3}",
+                        text("signer")):
+        return "`source.signer:` is an SSH public key, its type and its base64 text, with no comment"
+    return None
+
+
+def check_source(cname, spec):
+    """A component whose play is in another repository (gate J26). Mirrors
+    goatbuilder's source::problem word for word."""
+    if "source" not in spec:
+        return
+    src = spec["source"]
+    if not isinstance(src, dict):
+        die("component '%s': `source:` is a mapping (repository, commit or tag and signer, play)" % cname)
+    unknown = sorted(k for k in src if k not in SOURCE_KEYS)
+    if unknown:
+        die("component '%s': `source:` has an unknown key '%s' (known: %s)" % (cname, unknown[0], ", ".join(SOURCE_KEYS)))
+    repository, play = (src[k] if isinstance(src.get(k), str) else "" for k in ("repository", "play"))
+    if (not re.fullmatch(r"(https://|ssh://|file:///|[A-Za-z0-9._-]+@[A-Za-z0-9.-]+:)[A-Za-z0-9._~/:@-]+", repository)
+            or re.match(r"https://[^/]*@", repository) or re.match(r"ssh://[^/@]*:[^/@]*@", repository)):
+        die("component '%s': `source.repository:` is a git URL (https, ssh or file) with no credential in it" % cname)
+    why = source_ref_problem(src)
+    if why:
+        die("component '%s': %s" % (cname, why))
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml", play) or any(x in ("", ".", "..") for x in play.split("/")):
+        die("component '%s': `source.play:` is a play's path inside the repository" % cname)
+    if spec.get("deploy_playbook") is not None:
+        die("component '%s' declares both deploy_playbook and source; its play is in one place" % cname)
+
+
+def check_release(cname, spec, fleet, devs):
+    """A `release` component (gate J23): its `release:` declaration and every
+    pin it carries, `<owner>/<repository>@<tag>@sha256:<digest>`, the digest
+    being that of the release's checksums file. Mirrors goatbuilder's
+    pins::check_release word for word."""
+    rel = spec.get("release")
+    if not isinstance(rel, dict):
+        die("component '%s' is artifact_type 'release' but has no `release:` "
+            "mapping (checksums, files, signer)" % cname)
+    unknown = sorted(k for k in rel if k not in RELEASE_KEYS)
+    if unknown:
+        die("component '%s': `release:` has an unknown key '%s' (known: %s)"
+            % (cname, unknown[0], ", ".join(RELEASE_KEYS)))
+    if not _release_file_name(rel.get("checksums")):
+        die("component '%s': `release.checksums:` must name the release's "
+            "checksums file, one file name" % cname)
+    if "bundle" in rel and rel["bundle"] not in RELEASE_BUNDLES:
+        die("component '%s': `release.bundle:` must be one of %s (the signature "
+            "beside the checksums file)" % (cname, ", ".join(RELEASE_BUNDLES)))
+    if "play" in rel:
+        play = rel["play"] if isinstance(rel["play"], str) else ""
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_./-]*\.ya?ml", play) or any(x in ("", ".", "..") for x in play.split("/")):
+            die("component '%s': `release.play:` is a play's path inside the release's archive" % cname)
+        if "deploy_playbook" in spec or "source" in spec:
+            die("component '%s' declares `release.play` and deploy_playbook or source; its play is in one place" % cname)
+    files = rel.get("files")
+    if not isinstance(files, dict) or not files:
+        die("component '%s': `release.files:` must map each architecture (%s) "
+            "to its file name" % (cname, ", ".join(RELEASE_ARCHES)))
+    for arch in sorted(files):
+        if arch not in RELEASE_ARCHES:
+            die("component '%s': `release.files:` names architecture '%s' "
+                "(known: %s)" % (cname, arch, ", ".join(RELEASE_ARCHES)))
+        if not _release_file_name(files[arch]):
+            die("component '%s': `release.files.%s:` must be one file name"
+                % (cname, arch))
+    signer = rel.get("signer")
+    if not isinstance(signer, str) or not RELEASE_SIGNER_RE.fullmatch(signer):
+        die("component '%s': `release.signer:` is the workflow that signs the release, https://github.com/<owner>/<repository>/.github/workflows/<file>.yml, with no ref: the pin's tag is its ref" % cname)
+    refs = []
+    if fleet is not None:
+        refs.append(("fleet", fleet))
+    for scope, dev in devs.items():
+        if isinstance(dev, dict) and "value" in dev:
+            refs.append(("deviation '%s'" % scope, dev["value"]))
+    for where, v in refs:
+        if not isinstance(v, str) or not RELEASE_REF_RE.fullmatch(v):
+            die("component '%s' %s: '%s' is not a release pin "
+                "<owner>/<repository>@<tag>@sha256:<digest of its checksums file>"
+                % (cname, where, v))
+        repo = v.split("@", 1)[0]
+        srepo = signer_repository(signer)
+        if srepo is None or srepo.lower() != repo.lower():
+            die("component '%s' %s: the pin's repository '%s' is not the repository "
+                "of `release.signer:` ('%s'): a release pin's repository must be its "
+                "signer's repository" % (cname, where, repo, srepo or ""))
 
 
 def check_ref(cname, where, ref, allow_mutable):
@@ -333,6 +800,8 @@ def check_ref(cname, where, ref, allow_mutable):
 
 def resolve(spec, member, goatnet):
     """member deviation → goatnet deviation → fleet. Returns (value, deviation|None)."""
+    if opted_out(spec, goatnet):
+        return None, None
     devs = spec.get("deviations") or {}
     for scope in (member, goatnet):
         if scope in devs:
@@ -350,6 +819,14 @@ def deviation_scope(spec, member, goatnet):
         if scope in devs:
             return scope
     return None
+
+
+def governed_vars_for(components, goatnet):
+    """The vars the table governs for `goatnet`'s members: an opt-in component's
+    var is governed only where the goatnet opted in. Elsewhere the component is
+    not deployed, so a hand pin of its var is not a shadowed generated pin."""
+    return {spec["var"] for spec in components.values()
+            if spec and spec.get("var") and not opted_out(spec, goatnet)}
 
 
 def governed_vars(components):

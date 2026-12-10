@@ -1,0 +1,14 @@
+code: GB-597
+tool: goatbuilder
+title: the admin stores migration cannot read or write its journal or the drill record
+what: "goatbuilder migrate admin-stores keeps a journal per goatnet in the state directory (migrate-admin-stores-<env>.json), saying which steps of which sites passed, when the services stopped and when each answered healthy. With --drill it also writes each finished site's downtime into the overlay's drill record, ops/drills/admin-stores-merge/record.json. One of them could not be read or written. A journal that cannot be read stops the run before any site: it says which sites finished, and the run does not guess."
+causes:
+  - "the journal file was edited by hand or cut short, and is no longer JSON"
+  - "the state directory or the overlay checkout is not writable"
+  - "the drill record is missing from the overlay the assembled tree names, or is not a JSON object"
+fixes:
+  - "repair or restore the file the message names (each site's steps and times are also in the run's log under the state directory's runs/), then run the same command again"
+read: ops/postgres/admin-stores-merge/RUNBOOK.md
+exit: 1
+matches:
+  - "GB-597: "

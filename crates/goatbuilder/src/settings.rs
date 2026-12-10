@@ -12,7 +12,25 @@ fn declared(repo: &Path) -> Option<serde_json::Value> {
 }
 
 fn deploy_field(v: &serde_json::Value, key: &str) -> Option<String> {
-    v.get("deploy")?.get(key)?.as_str().filter(|s| !s.is_empty()).map(String::from)
+    let got = v
+        .get("deploy")?
+        .get(key)?
+        .as_str()
+        .filter(|s| !s.is_empty())
+        .map(String::from);
+    if got.is_some() {
+        crate::progress::setting(&format!("deploy.{key}"), "ops/goatbuilder/goatbuilder.yaml");
+    }
+    got
+}
+
+/// The environment variable `k`, noted at debug when it is set (its name only).
+fn env_noted(env: &dyn Fn(&str) -> Option<String>, k: &str) -> Option<String> {
+    let got = env(k).filter(|s| !s.is_empty());
+    if got.is_some() {
+        crate::progress::setting(k, "the environment");
+    }
+    got
 }
 
 /// The AWS profile a run uses: `GOAT_AWS_PROFILE`, then `deploy.aws_profile`,
@@ -24,8 +42,7 @@ pub fn aws_profile(repo: &Path) -> String {
 /// `aws_profile` with the environment read through `env`, so a test can pass its
 /// own instead of changing the process's, which other tests read in parallel.
 pub fn aws_profile_with(repo: &Path, env: &dyn Fn(&str) -> Option<String>) -> String {
-    env("GOAT_AWS_PROFILE")
-        .filter(|s| !s.is_empty())
+    env_noted(env, "GOAT_AWS_PROFILE")
         .or_else(|| declared(repo).and_then(|v| deploy_field(&v, "aws_profile")))
         .unwrap_or_else(|| "default".to_string())
 }
@@ -36,20 +53,58 @@ pub fn aws_profile_with(repo: &Path, env: &dyn Fn(&str) -> Option<String>) -> St
 /// every project's machines.
 pub fn ssh_user(repo: &Path) -> Option<String> {
     let v = declared(repo)?;
-    deploy_field(&v, "ssh_user").or_else(|| v.get("lite")?.get("ssh_user")?.as_str().filter(|s| !s.is_empty()).map(String::from))
+    deploy_field(&v, "ssh_user").or_else(|| {
+        v.get("lite")?
+            .get("ssh_user")?
+            .as_str()
+            .filter(|s| !s.is_empty())
+            .map(String::from)
+    })
 }
 
 /// Where this machine keeps a project's local state (CA keys, run logs) as the
 /// project declares it, `~` and all: `deploy.state_dir`, else `~/.goat/state`.
 pub fn state_dir(repo: &Path) -> String {
-    declared(repo).and_then(|v| deploy_field(&v, "state_dir")).unwrap_or_else(|| "~/.goat/state".to_string())
+    declared(repo)
+        .and_then(|v| deploy_field(&v, "state_dir"))
+        .unwrap_or_else(|| "~/.goat/state".to_string())
 }
 
 /// `deploy.cloud: none`: the project declares no cloud account, so no play may
 /// ask for one. `goatbuilder grow` writes it for a goatlite on its LAN
 /// (docs/design/goatlite-growth.md §6); undeclared, nothing changes.
 pub fn declares_no_cloud(repo: &Path) -> bool {
-    declared(repo).and_then(|v| deploy_field(&v, "cloud")).as_deref() == Some("none")
+    declared(repo)
+        .and_then(|v| deploy_field(&v, "cloud"))
+        .as_deref()
+        == Some("none")
+}
+
+/// Whether goatbuilder's Ansible calls set `GOAT_AWS_MODE=none` for this
+/// checkout: it needs no AWS and the person set no `GOAT_AWS_MODE` of their own
+/// (an empty one is unset). `env` is read instead of the process's, so a test
+/// can pass its own.
+pub fn sets_aws_mode_none_with(repo: &Path, env: &dyn Fn(&str) -> Option<String>) -> bool {
+    env("GOAT_AWS_MODE").filter(|s| !s.is_empty()).is_none() && needs_no_aws(repo)
+}
+
+/// No play of this checkout needs AWS: it declares `deploy.cloud: none`, or it
+/// is a goatlite (`goatlite.yaml` with `preset: lite`) without a `lite.internet`
+/// block, so its one box is reached on the LAN. `ops/scripts/with-aws` picks
+/// aws-vault whenever aws-vault is installed (ADR 1204) unless `GOAT_AWS_MODE`
+/// says otherwise, so every Ansible call goatbuilder makes for such a checkout
+/// sets `GOAT_AWS_MODE=none`, as the standup's plays do.
+pub fn needs_no_aws(repo: &Path) -> bool {
+    if declares_no_cloud(repo) {
+        return true;
+    }
+    config::load_value(&repo.join("goatlite.yaml"))
+        .ok()
+        .is_some_and(|v| {
+            v.get("preset").and_then(|p| p.as_str()) == Some("lite")
+                && v.get("lite")
+                    .is_some_and(|l| l.get("internet").is_none_or(|i| i.is_null()))
+        })
 }
 
 /// `deploy.owner`: the goatnet's first administrator, as `goatbuilder grow`
@@ -88,7 +143,8 @@ fn beside_state(state: &str) -> String {
     }
 }
 
-fn expand(p: &str) -> String {
+/// `p` with a leading `~/` as `$HOME`.
+pub fn expand(p: &str) -> String {
     expand_under(p, &std::env::var("HOME").unwrap_or_default())
 }
 
@@ -113,7 +169,10 @@ pub fn init(repo: &Path) {
 pub fn ghcr_org_global() -> Option<String> {
     #[cfg(test)]
     init(&Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."));
-    std::env::var("GHCR_ORG").ok().filter(|s| !s.is_empty()).or_else(|| GLOBAL.get().and_then(|g| g.0.clone()))
+    std::env::var("GHCR_ORG")
+        .ok()
+        .filter(|s| !s.is_empty())
+        .or_else(|| GLOBAL.get().and_then(|g| g.0.clone()))
 }
 
 /// `state_dir_abs` for the checkout `init` read.
@@ -131,7 +190,12 @@ pub fn ca_audit_log_abs_global() -> String {
 /// The registry namespace images are published under (`repo.image_namespace`).
 pub fn image_namespace(repo: &Path) -> String {
     declared(repo)
-        .and_then(|v| v.get("repo")?.get("image_namespace")?.as_str().map(String::from))
+        .and_then(|v| {
+            v.get("repo")?
+                .get("image_namespace")?
+                .as_str()
+                .map(String::from)
+        })
         .unwrap_or_else(|| "<repo.image_namespace>".to_string())
 }
 
@@ -149,9 +213,13 @@ pub fn ghcr_org(repo: &Path) -> Option<String> {
 
 /// `ghcr_org` with the environment read through `env` (see `aws_profile_with`).
 pub fn ghcr_org_with(repo: &Path, env: &dyn Fn(&str) -> Option<String>) -> Option<String> {
-    env("GHCR_ORG").filter(|s| !s.is_empty()).or_else(|| {
+    env_noted(env, "GHCR_ORG").or_else(|| {
         let v = declared(repo)?;
-        v.get("repo")?.get("image_namespace")?.as_str()?.strip_prefix("ghcr.io/").map(String::from)
+        v.get("repo")?
+            .get("image_namespace")?
+            .as_str()?
+            .strip_prefix("ghcr.io/")
+            .map(String::from)
     })
 }
 
@@ -168,32 +236,92 @@ mod tests {
 
     #[test]
     fn the_ssh_user_is_what_the_project_declares_and_nothing_when_it_declares_none() {
-        assert_eq!(ssh_user(checkout("deploy: {ssh_user: ops}\n").path()).as_deref(), Some("ops"));
-        assert_eq!(ssh_user(checkout("lite: {ssh_user: pat}\n").path()).as_deref(), Some("pat"));
-        assert_eq!(ssh_user(checkout("deploy: {ssh_user: ops}\nlite: {ssh_user: pat}\n").path()).as_deref(), Some("ops"));
+        assert_eq!(
+            ssh_user(checkout("deploy: {ssh_user: ops}\n").path()).as_deref(),
+            Some("ops")
+        );
+        assert_eq!(
+            ssh_user(checkout("lite: {ssh_user: pat}\n").path()).as_deref(),
+            Some("pat")
+        );
+        assert_eq!(
+            ssh_user(checkout("deploy: {ssh_user: ops}\nlite: {ssh_user: pat}\n").path())
+                .as_deref(),
+            Some("ops")
+        );
         assert_eq!(ssh_user(checkout("repo: {source: a/b}\n").path()), None);
         assert_eq!(ssh_user(Path::new("/no/such/checkout")), None);
     }
 
     #[test]
     fn the_state_dir_is_declared_or_neutral() {
-        assert_eq!(state_dir(checkout("deploy: {state_dir: ~/.acme/state}\n").path()), "~/.acme/state");
-        assert_eq!(state_dir(checkout("repo: {source: a/b}\n").path()), "~/.goat/state");
+        assert_eq!(
+            state_dir(checkout("deploy: {state_dir: ~/.acme/state}\n").path()),
+            "~/.acme/state"
+        );
+        assert_eq!(
+            state_dir(checkout("repo: {source: a/b}\n").path()),
+            "~/.goat/state"
+        );
         assert!(state_dir_abs(checkout("deploy: {state_dir: /srv/s}\n").path()) == "/srv/s");
     }
 
     #[test]
     fn the_audit_log_sits_beside_the_state_dir() {
-        assert_eq!(ca_audit_log(checkout("deploy: {state_dir: ~/.acme/state}\n").path()), "~/.acme/ca-audit.jsonl");
-        assert_eq!(ca_audit_log(checkout("repo: {source: a/b}\n").path()), "~/.goat/ca-audit.jsonl");
+        assert_eq!(
+            ca_audit_log(checkout("deploy: {state_dir: ~/.acme/state}\n").path()),
+            "~/.acme/ca-audit.jsonl"
+        );
+        assert_eq!(
+            ca_audit_log(checkout("repo: {source: a/b}\n").path()),
+            "~/.goat/ca-audit.jsonl"
+        );
         assert_eq!(beside_state("/srv/s/"), "/srv/ca-audit.jsonl");
         assert_eq!(beside_state("state"), "./ca-audit.jsonl");
+    }
+
+    /// A LAN goatlite, or a project that declares no cloud, needs no AWS; a
+    /// goatlite on the internet, or a project that declares nothing, may.
+    #[test]
+    fn a_lan_goatlite_or_a_project_without_cloud_needs_no_aws() {
+        let lite = |yaml: &str| {
+            let t = tempfile::tempdir().unwrap();
+            std::fs::write(t.path().join("goatlite.yaml"), yaml).unwrap();
+            t
+        };
+        assert!(needs_no_aws(
+            lite("schema: goatbuilder/v1\npreset: lite\nlite: {name: pasture, host: 192.0.2.10}\n")
+                .path()
+        ));
+        assert!(!needs_no_aws(
+            lite("preset: lite\nlite: {name: pasture, internet: {domain: example.org}}\n").path()
+        ));
+        assert!(!needs_no_aws(
+            lite("preset: full\nlite: {name: pasture}\n").path()
+        ));
+        assert!(needs_no_aws(checkout("deploy: {cloud: none}\n").path()));
+        assert!(!needs_no_aws(
+            checkout("deploy: {aws_profile: acme}\n").path()
+        ));
+        assert!(!needs_no_aws(Path::new("/no/such/checkout")));
+        // The person's own GOAT_AWS_MODE is kept; an empty one is unset.
+        let t = checkout("deploy: {cloud: none}\n");
+        assert!(sets_aws_mode_none_with(t.path(), &|_| None));
+        assert!(sets_aws_mode_none_with(t.path(), &|_| Some(String::new())));
+        assert!(!sets_aws_mode_none_with(t.path(), &|_| Some(
+            "aws-vault".to_string()
+        )));
+        assert!(!sets_aws_mode_none_with(
+            checkout("repo: {source: a/b}\n").path(),
+            &|_| None
+        ));
     }
 
     // The environment is passed in, never set: other tests read the process's in parallel.
     #[test]
     fn the_environment_wins_then_the_declaration_then_a_neutral_name() {
-        let t = checkout("repo: {image_namespace: ghcr.io/acme}\ndeploy: {aws_profile: acme-prod}\n");
+        let t =
+            checkout("repo: {image_namespace: ghcr.io/acme}\ndeploy: {aws_profile: acme-prod}\n");
         let other = checkout("repo: {image_namespace: registry.example.org/acme}\n");
         let none = |_: &str| None;
         assert_eq!(aws_profile_with(t.path(), &none), "acme-prod");
@@ -206,8 +334,15 @@ mod tests {
             _ => None,
         };
         assert_eq!(aws_profile_with(t.path(), &set), "just-this-once");
-        assert_eq!(ghcr_org_with(other.path(), &set).as_deref(), Some("elsewhere"));
+        assert_eq!(
+            ghcr_org_with(other.path(), &set).as_deref(),
+            Some("elsewhere")
+        );
         let empty = |_: &str| Some(String::new());
-        assert_eq!(aws_profile_with(t.path(), &empty), "acme-prod", "an empty variable is unset");
+        assert_eq!(
+            aws_profile_with(t.path(), &empty),
+            "acme-prod",
+            "an empty variable is unset"
+        );
     }
 }

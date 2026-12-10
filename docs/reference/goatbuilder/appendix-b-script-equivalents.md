@@ -40,7 +40,8 @@ either and fails on any difference.
 | `--env <goatnet>` | `--goatnet <goatnet>` (`deploy-component.sh`) |
 | `--dry-run` | `--dry-run`; `goat-standup.sh --plan` |
 | `--from <step>` | `--from <step>` |
-| `--parallel` | `goat-standup.sh --parallel` |
+| `--mode sequential\|max-speed` | `goat-standup.sh --mode sequential\|max-speed` |
+| `--parallel` (kept for one release: `--mode max-speed`) | `goat-standup.sh --parallel` |
 | `--ack <name>` | `--ack <name>` |
 | `--site <site>` on `rollback` | `rollback.sh --site <site>` |
 | `--offline` | `ops/scripts/fresh-source.sh --offline` |

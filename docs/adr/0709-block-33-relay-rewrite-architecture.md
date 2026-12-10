@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (33A — wire-format library + conformance test surface; **33B kickoff amendment landed 2026-04-29 — D7–D13 firm**; **D3 deploy-shape amendment landed 2026-05-01 — systemd-native, not docker**). 33C / 33D land as separate amendments or supplemental ADRs as decisions firm up. |
+| Status | Accepted (33A — wire-format library + conformance test surface; **33B kickoff amendment landed 2026-04-29 — D7–D13 firm**; **D3 deploy-shape amendment landed 2026-05-01 — systemd-native, not docker**; D3 amended 2026-12-10 by [ADR 1329](1329-the-production-relay-runs-as-a-container-on-the-host-network-not-as-a-systemd-unit.md): production runs the container with host networking). 33C / 33D land as separate amendments or supplemental ADRs as decisions firm up. |
 | Date | 2026-04-29 (initial) · 2026-04-29 (33B kickoff amendment) · 2026-05-01 (D3 deploy-shape amendment) |
 | Repo scope | goat core |
 | Supersedes | — |
@@ -181,6 +181,8 @@ for AGPL components. It also gives us:
 - Production-ready rollback path that's mechanical, not architectural.
 
 #### D3 amendment 2026-05-01 — systemd-native deployment, not docker
+
+*Note, 2026-12-10:* amended by [ADR 1329](1329-the-production-relay-runs-as-a-container-on-the-host-network-not-as-a-systemd-unit.md). The systemd unit and tarball role below were not built; production runs the `goat-relay` container with `network_mode: host`.
 
 **Decision:** `goat-relay` ships as a single static-linked binary +
 systemd unit on the relay VPS, **not** as a containerized workload.

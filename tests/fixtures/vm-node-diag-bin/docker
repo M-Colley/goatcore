@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Stand-in for docker in tests/test_vm_node_diag.py: one router container whose log
+# carries secret-shaped values that node-diag.sh must redact.
+case "$1" in
+  ps) if [ "${4:-}" = '{{.Names}}' ]; then echo zagros-zenoh-router; else printf 'zagros-zenoh-router\tUp 2 minutes (healthy)\t127.0.0.1:8000->8000/tcp\n'; fi ;;
+  inspect) echo "started=2026-11-29T00:00:00Z status=running restarts=0 created=2026-11-29T00:00:00Z" ;;
+  logs)
+    echo "INFO storage_manager: Spawning storage 'slot-aa' from volume 'rocksdb'"
+    echo 'WARN config: {"password": "FAKE-SECRET-ONE", "user": "router"}'
+    echo "-----BEGIN PRIVATE KEY-----"
+    echo "FAKE-SECRET-PEM-BODY"
+    echo "-----END PRIVATE KEY-----"
+    ;;
+  *) exit 1 ;;
+esac

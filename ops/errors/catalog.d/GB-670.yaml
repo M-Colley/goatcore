@@ -1,0 +1,14 @@
+code: GB-670
+tool: goatbuilder
+title: strict ML-KEM was refused while peers run clients older than v0.85.0
+what: The goatnet sets `pq_mlkem_strict`, and netbird-pq-mlkem-floor.yml found peers whose NetBird client is older than v0.85.0 or reports no version. A strict peer passes no traffic to a peer that cannot derive the ML-KEM key, so the play left the floor as it was and named those peers.
+causes:
+- some peers have not been upgraded to a NetBird client with ML-KEM
+- a peer reports a development build or no version
+fixes:
+- upgrade the named peers' NetBird clients to v0.85.0 or later, or remove peers no longer in use, then run the play again
+- 'until then set `pq_mlkem_strict: false` and run permissive, which claims no post-quantum protection (ADR 1303 decision 4)'
+read: docs/design/netbird-upgrade-and-mlkem.md
+exit: 2
+matches:
+- "GB-670: "

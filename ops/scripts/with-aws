@@ -13,6 +13,15 @@
 set -euo pipefail
 [ $# -ge 3 ] && [ "$2" = "--" ] || { echo "usage: with-aws <profile> -- <command> [args...]" >&2; exit 2; }
 profile="$1"; shift 2
+# The step's start-up trace (docs/design/goatbuilder-speed.md, "Where a step's
+# start-up goes"): this layer's name and the time, appended to the file the run
+# named in GOAT_STARTUP_TRACE. Never an argument, a variable or a value.
+goat_startup_mark() {
+  [ -n "${GOAT_STARTUP_TRACE:-}" ] || return 0
+  local t="${EPOCHREALTIME-}"; t="${t/,/.}"; [ -n "$t" ] || t="$(date +%s)"
+  ( umask 077; printf '%s\t%s\n' "$t" "$1" >> "$GOAT_STARTUP_TRACE" ) 2>/dev/null || true
+}
+goat_startup_mark with-aws
 # Already inside an aws-vault subshell: the credentials are in the environment.
 [ -n "${AWS_VAULT:-}" ] && exec "$@"
 mode="${GOAT_AWS_MODE:-}"

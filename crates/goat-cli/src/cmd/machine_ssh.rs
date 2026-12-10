@@ -87,20 +87,35 @@ async fn enable(
 
     let actor = crate::cmd::audit::actor_handle(&ctx.profile);
     let env = ctx.profile.context.clone();
-    crate::cmd::audit::emit(&ctx.profile, audit_record(&actor, &env, "started", &m, &peer, None)).await;
-    let res = with_spinner(out, "turning on NetBird SSH", nb.set_peer_ssh(&peer.id, true))
-        .await
-        .map_err(|e| map_nb_err(e, &m.system_handle));
+    crate::cmd::audit::emit(
+        &ctx.profile,
+        audit_record(&actor, &env, "started", &m, &peer, None),
+    )
+    .await;
+    let res = with_spinner(
+        out,
+        "turning on NetBird SSH",
+        nb.set_peer_ssh(&peer.id, true),
+    )
+    .await
+    .map_err(|e| map_nb_err(e, &m.system_handle));
     let change = match res {
         Ok(c) => c,
         Err(e) => {
             let msg = crate::errors::DisplayHuman(&e).to_string();
-            crate::cmd::audit::emit(&ctx.profile, audit_record(&actor, &env, "failed", &m, &peer, Some(msg)))
-                .await;
+            crate::cmd::audit::emit(
+                &ctx.profile,
+                audit_record(&actor, &env, "failed", &m, &peer, Some(msg)),
+            )
+            .await;
             return Err(e.into());
         }
     };
-    crate::cmd::audit::emit(&ctx.profile, audit_record(&actor, &env, "ok", &m, &peer, None)).await;
+    crate::cmd::audit::emit(
+        &ctx.profile,
+        audit_record(&actor, &env, "ok", &m, &peer, None),
+    )
+    .await;
     for line in result_lines(&m, &change) {
         println!("{line}");
     }
@@ -133,7 +148,13 @@ pub(crate) fn resolve_machine<'a>(
     let by_anchor = panoscope_core::alias::is_anchor_shaped(input);
     let matches: Vec<&MachineListItem> = machines
         .iter()
-        .filter(|m| if by_anchor { m.slot_id == input } else { m.system_handle == input })
+        .filter(|m| {
+            if by_anchor {
+                m.slot_id == input
+            } else {
+                m.system_handle == input
+            }
+        })
         .collect();
     match matches.as_slice() {
         [m] => Ok(m),
@@ -151,7 +172,10 @@ pub(crate) fn resolve_machine<'a>(
                 "handle {input:?} matches {} machines (custodians: {}). Pass the 32-hex slot \
                  anchor instead; `goat machine ls` shows both.",
                 many.len(),
-                many.iter().map(|m| m.custodian.as_str()).collect::<Vec<_>>().join(", ")
+                many.iter()
+                    .map(|m| m.custodian.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         }),
     }
@@ -169,7 +193,10 @@ pub(crate) fn owned_peer_name(name: &str, handle: &str) -> bool {
 
 /// The one NetBird peer that belongs to the machine.
 pub(crate) fn resolve_peer<'a>(peers: &'a [NbPeer], handle: &str) -> Result<&'a NbPeer, GoatError> {
-    let matches: Vec<&NbPeer> = peers.iter().filter(|p| owned_peer_name(&p.name, handle)).collect();
+    let matches: Vec<&NbPeer> = peers
+        .iter()
+        .filter(|p| owned_peer_name(&p.name, handle))
+        .collect();
     match matches.as_slice() {
         [p] => Ok(p),
         [] => Err(GoatError::MeshPeerUnresolved {
@@ -266,8 +293,15 @@ pub(crate) fn audit_record(
         "{ACTION} handle={} anchor={} node_class={} custodian={} peer_id={} peer={}",
         m.system_handle, m.slot_id, m.node_class, m.custodian, peer.id, peer.name
     );
-    let mut a = crate::cmd::audit::OperatorActionV1::new(actor, "goat-cli", ACTION, &m.system_handle, env, outcome)
-        .with_args_digest(&digest);
+    let mut a = crate::cmd::audit::OperatorActionV1::new(
+        actor,
+        "goat-cli",
+        ACTION,
+        &m.system_handle,
+        env,
+        outcome,
+    )
+    .with_args_digest(&digest);
     if let Some(e) = err {
         a = a.with_error(e);
     }
@@ -276,7 +310,10 @@ pub(crate) fn audit_record(
 
 /// What the operator reads after the write.
 pub(crate) fn result_lines(m: &MachineListItem, c: &PeerSshChange) -> Vec<String> {
-    let mut lines = vec![format!("✓ NetBird SSH on for {} (peer {})", m.system_handle, c.name)];
+    let mut lines = vec![format!(
+        "✓ NetBird SSH on for {} (peer {})",
+        m.system_handle, c.name
+    )];
     lines.push(
         "  the device's NetBird client must also allow it: `netbird up --allow-server-ssh` on the device"
             .to_string(),
@@ -309,8 +346,12 @@ mod tests {
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
     /// No spinner, no colour: the tests read return values, not the terminal.
-    const QUIET: OutputContext =
-        OutputContext { color: false, stdout_is_tty: false, stderr_is_tty: false, ci: true };
+    const QUIET: OutputContext = OutputContext {
+        color: false,
+        stdout_is_tty: false,
+        stderr_is_tty: false,
+        ci: true,
+    };
 
     fn machine(handle: &str, slot: &str, custodian: &str, class: &str) -> MachineListItem {
         MachineListItem {
@@ -326,7 +367,11 @@ mod tests {
     }
 
     fn peer(id: &str, name: &str) -> NbPeer {
-        NbPeer { id: id.into(), name: name.into(), ..Default::default() }
+        NbPeer {
+            id: id.into(),
+            name: name.into(),
+            ..Default::default()
+        }
     }
 
     const A1: &str = "0123456789abcdef0123456789abcdef";
@@ -334,14 +379,20 @@ mod tests {
 
     #[test]
     fn machine_resolves_by_handle_or_anchor() {
-        let ms = vec![machine("switch-a", A1, "eng-a", "NETWORK"), machine("switch-b", A2, "eng-a", "NETWORK")];
+        let ms = vec![
+            machine("switch-a", A1, "eng-a", "NETWORK"),
+            machine("switch-b", A2, "eng-a", "NETWORK"),
+        ];
         assert_eq!(resolve_machine(&ms, "switch-a").unwrap().slot_id, A1);
         assert_eq!(resolve_machine(&ms, A2).unwrap().system_handle, "switch-b");
     }
 
     #[test]
     fn unknown_and_ambiguous_machines_are_coded() {
-        let ms = vec![machine("switch-a", A1, "eng-a", "NETWORK"), machine("switch-a", A2, "eng-b", "NETWORK")];
+        let ms = vec![
+            machine("switch-a", A1, "eng-a", "NETWORK"),
+            machine("switch-a", A2, "eng-b", "NETWORK"),
+        ];
         let e = resolve_machine(&ms, "switch-z").unwrap_err();
         assert_eq!(e.code(), "E_MACHINE_UNRESOLVED");
         let e = resolve_machine(&ms, "switch-a").unwrap_err();
@@ -363,13 +414,24 @@ mod tests {
 
     #[test]
     fn peer_resolution_refuses_none_and_several() {
-        let peers = vec![peer("p1", "machine-sw-1-host"), peer("p2", "machine-sw-11-host"), peer("p3", "laptop")];
+        let peers = vec![
+            peer("p1", "machine-sw-1-host"),
+            peer("p2", "machine-sw-11-host"),
+            peer("p3", "laptop"),
+        ];
         assert_eq!(resolve_peer(&peers, "sw-1").unwrap().id, "p1");
-        assert_eq!(resolve_peer(&peers, "sw-2").unwrap_err().code(), "E_MESH_PEER_UNRESOLVED");
+        assert_eq!(
+            resolve_peer(&peers, "sw-2").unwrap_err().code(),
+            "E_MESH_PEER_UNRESOLVED"
+        );
         let dup = vec![peer("p1", "machine-sw-1-host"), peer("p4", "sw-1")];
         let e = resolve_peer(&dup, "sw-1").unwrap_err();
         assert_eq!(e.code(), "E_MESH_PEER_UNRESOLVED");
-        assert!(e.hint().contains("p1") && e.hint().contains("p4"), "{}", e.hint());
+        assert!(
+            e.hint().contains("p1") && e.hint().contains("p4"),
+            "{}",
+            e.hint()
+        );
     }
 
     #[test]
@@ -378,26 +440,56 @@ mod tests {
         let cases = [
             (NetbirdError::Disabled, "E_NETBIRD_FAILED"),
             (NetbirdError::NotFound, "E_MESH_PEER_UNRESOLVED"),
-            (NetbirdError::Http { status: StatusCode::FORBIDDEN }, "E_NOT_ADMIN"),
-            (NetbirdError::Http { status: StatusCode::UNAUTHORIZED }, "E_NETBIRD_FAILED"),
-            (NetbirdError::Http { status: StatusCode::BAD_GATEWAY }, "E_NETBIRD_FAILED"),
-            (NetbirdError::Transient("connection refused".into()), "E_NETBIRD_FAILED"),
+            (
+                NetbirdError::Http {
+                    status: StatusCode::FORBIDDEN,
+                },
+                "E_NOT_ADMIN",
+            ),
+            (
+                NetbirdError::Http {
+                    status: StatusCode::UNAUTHORIZED,
+                },
+                "E_NETBIRD_FAILED",
+            ),
+            (
+                NetbirdError::Http {
+                    status: StatusCode::BAD_GATEWAY,
+                },
+                "E_NETBIRD_FAILED",
+            ),
+            (
+                NetbirdError::Transient("connection refused".into()),
+                "E_NETBIRD_FAILED",
+            ),
         ];
         for (e, code) in cases {
             let g = map_nb_err(e, "sw-1");
             assert_eq!(g.code(), code);
-            assert!(goat_errors::explain(code).is_some(), "{code} is not in ops/errors/catalog.yaml");
+            assert!(
+                goat_errors::explain(code).is_some(),
+                "{code} is not in ops/errors/catalog.yaml"
+            );
         }
     }
 
     #[test]
     fn the_new_codes_are_in_the_catalog_with_their_exit_codes() {
         for g in [
-            GoatError::MachineUnresolved { machine: "x".into(), hint: String::new() },
-            GoatError::MeshPeerUnresolved { machine: "x".into(), hint: String::new() },
-            GoatError::NetbirdFailed { hint: String::new() },
+            GoatError::MachineUnresolved {
+                machine: "x".into(),
+                hint: String::new(),
+            },
+            GoatError::MeshPeerUnresolved {
+                machine: "x".into(),
+                hint: String::new(),
+            },
+            GoatError::NetbirdFailed {
+                hint: String::new(),
+            },
         ] {
-            let e = goat_errors::explain(g.code()).unwrap_or_else(|| panic!("{} missing", g.code()));
+            let e =
+                goat_errors::explain(g.code()).unwrap_or_else(|| panic!("{} missing", g.code()));
             assert_eq!(e.exit, Some(g.exit_code()), "{}", g.code());
         }
     }
@@ -407,7 +499,11 @@ mod tests {
         for status in [401u16, 403, 404, 409, 500] {
             let e = PortalError::status(reqwest::StatusCode::from_u16(status).unwrap());
             let g = map_portal_err(e);
-            assert!(goat_errors::explain(g.code()).is_some(), "{status} -> {}", g.code());
+            assert!(
+                goat_errors::explain(g.code()).is_some(),
+                "{status} -> {}",
+                g.code()
+            );
         }
     }
 
@@ -415,7 +511,14 @@ mod tests {
     fn the_audit_record_names_the_person_the_machine_and_the_peer() {
         let m = machine("switch-a", A1, "eng-a", "NETWORK");
         let p = peer("p1", "machine-switch-a-host");
-        let a = audit_record("maintainer-operator", "zagros-prod", "started", &m, &p, None);
+        let a = audit_record(
+            "maintainer-operator",
+            "zagros-prod",
+            "started",
+            &m,
+            &p,
+            None,
+        );
         assert_eq!(a.actor, "maintainer-operator");
         assert_eq!(a.surface, "goat-cli");
         assert_eq!(a.action, "machine.ssh.enable");
@@ -424,7 +527,14 @@ mod tests {
         assert_eq!(a.outcome, "started");
         assert!(a.error_msg.is_empty());
         assert_eq!(a.args_digest.len(), 64, "a sha-256 hex digest");
-        let f = audit_record("maintainer-operator", "zagros-prod", "failed", &m, &p, Some("boom".into()));
+        let f = audit_record(
+            "maintainer-operator",
+            "zagros-prod",
+            "failed",
+            &m,
+            &p,
+            Some("boom".into()),
+        );
         assert_eq!(f.error_msg, "boom");
         assert_eq!(f.args_digest, a.args_digest, "same act, same digest");
     }
@@ -441,7 +551,10 @@ mod tests {
         let lines = result_lines(&m, &c).join("\n");
         assert!(lines.contains("--allow-server-ssh"), "{lines}");
         assert!(lines.contains("login expiration is on"), "{lines}");
-        let quiet = PeerSshChange { login_expiration_enabled: false, ..c.clone() };
+        let quiet = PeerSshChange {
+            login_expiration_enabled: false,
+            ..c.clone()
+        };
         assert!(!result_lines(&m, &quiet).join("\n").contains("expiration"));
         let sensor = machine("cam-a", A2, "eng-a", "SENSOR-FEED");
         assert!(!result_lines(&sensor, &c).join("\n").contains("expiration"));

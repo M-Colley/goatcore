@@ -1,0 +1,13 @@
+code: GB-571
+tool: ansible
+title: a site bundle item differs from the download this checkout declares
+what: "A run with --bundle (standup-bundle-sources.yml) places a bundle item only when this checkout's ops/scripts/bundle-binaries.py declares a download with the same dest and the same sha256, the item's source is bin/<that sha256>, its name is the declared download's file name (the last segment of its URL) when the dest is a directory (ends in /), and that file has that sha256, hashed on the machine that runs the playbook. An item has a dest or a digest this checkout declares but not together, its source is not bin/<its digest>, its name under a directory dest is not the declared file name (such as one holding / or ..), or its file is missing or has other bytes. The run stopped before anything was placed."
+causes:
+  - "the bundle was built from another goatcore commit, where a role declares a newer or older release of the file"
+  - "the bundle was edited after goatbuilder bundle wrote it, or copied incompletely"
+fixes:
+  - "copy the bundle again from where it was built, or build it again from this checkout: goatbuilder bundle <env> --site <site> --out <dir>"
+read: docs/design/site-bundle.md
+exit: 2
+matches:
+  - "GB-571: "

@@ -26,7 +26,7 @@ ghcr_org: "{{ lookup('env', 'GHCR_ORG') or 'usareur-af' }}"
 # overrides it.
 source_repo: "{{ lookup('env', 'GOAT_SOURCE_REPO') or 'USAREUR-AF/goatcore' }}"
 
-# Intra-mesh PQC (Rosenpass, ADR 0602 / docs/design/rosenpass-intra-mesh-pqc.md).
+# Intra-mesh PQC (Rosenpass, ADR 0602).
 # The single per-goatnet knob that makes EVERY enrollment surface (bridge,
 # operator-laptop, mgmt-host, operator bundle, bootstrap examples, and the
 # onboarding console — see id_admin_console_notify_rosenpass) hand new peers
@@ -38,6 +38,19 @@ source_repo: "{{ lookup('env', 'GOAT_SOURCE_REPO') or 'USAREUR-AF/goatcore' }}"
 # `netbird up` tasks append (empty string when off).
 rosenpass_enabled: false
 rosenpass_up_flags: "{{ '--enable-rosenpass --rosenpass-permissive' if (rosenpass_enabled | bool) else '' }}"
+
+# NetBird's hybrid X25519 + ML-KEM-1024 pre-shared key (ADR 1303), the mesh's
+# post-quantum mechanism in place of Rosenpass. Every enrollment surface that reads
+# rosenpass_enabled reads these two: pq_mlkem_enabled hands new peers
+# `--enable-pq-mlkem` (permissive: a pair whose other end lacks the key stays on
+# X25519); pq_mlkem_strict adds `--pq-mlkem-strict` (peer traffic waits for the
+# derived key) and implies pq_mlkem_enabled. Off by default: merging changes no
+# goatnet. Only a goatnet with pq_mlkem_strict and the per-peer probe passing
+# claims post-quantum protection (ADR 1303 decisions 4 and 5). Rosenpass and ML-KEM
+# are never on together; mesh-enroll-host.yml refuses that combination.
+pq_mlkem_enabled: false
+pq_mlkem_strict: false
+pq_mlkem_up_flags: "{{ '--enable-pq-mlkem --pq-mlkem-strict' if (pq_mlkem_strict | bool) else ('--enable-pq-mlkem' if (pq_mlkem_enabled | bool) else '') }}"
 
 # Held-member browser explainer (ADR 1089). Deployment is a deliberate second
 # step after a compatible goat-id-console is healthy. The Traefik play refuses
@@ -314,8 +327,8 @@ isitup_external_services_catalog:
   # NAMED AS A SCOPE PAIR with the mesh `consistency` row every goatnet also
   # carries (group_vars/<env>_hosts/vars.yml), because they are ONE binary and
   # ONE image in two deployment modes and the page was showing them as two
-  # unexplained services called the same thing (operator: "we list
-  # consistency as both an external and internal service"). The pair reads the
+  # unexplained services called the same thing (consistency was listed as both
+  # an external and an internal service). The pair reads the
   # same way as relay-health-public / relay-health-goatnets above — "this
   # goatnet" vs "all goatnets" — and the desc on each says what the OTHER one
   # survives that it does not. Keep the two descs edited together.
@@ -435,8 +448,8 @@ ory_brand_name: "goat"
 presence_health_site: "nova-a"
 # Image pins for groups outside ops/pins/fleet-pins.yaml. A listed goatnet's
 # generated pins.yml overrides these.
-onboard_runner_image: "ghcr.io/{{ ghcr_org }}/onboard-runner@sha256:12cb6a42fed11397e7e31fb376be9b1fe7454d27895afe50d1634ac1bfe23929"
-kratos_selfservice_ui_image: "ghcr.io/{{ ghcr_org }}/kratos-selfservice-ui-node-patched@sha256:323c1111339e8a62160d7fd2b2a1505d24cfca930e3269bd2192caab292e7748"
+onboard_runner_image: "ghcr.io/{{ ghcr_org }}/onboard-runner@sha256:3ed6f8dc01bfcaa8063029cbf2b7cff3cd4314aa293b17a2f4240357d0b4b444"
+kratos_selfservice_ui_image: "ghcr.io/{{ ghcr_org }}/kratos-selfservice-ui-node-patched:sha-ef94e9a@sha256:618352eac1cfe374e855afead991dda62373f82a983bf5f2d2be3e6153b02f8c"
 presence_health_image: "ghcr.io/{{ ghcr_org }}/goat-presence-health@sha256:88a12cf48c1dd9868659d573f3895ebff5accdce6537ac08007fad5166ed5a8e"
 # === end oss-generic roles-g4 ===
 
@@ -469,16 +482,13 @@ portal_audit_subscriber_id: "{{ audit_subscriber_id | default('nova-a') }}"
 # deploy-history.yml (ADR 0859). A tree assembled from goatcore and the
 # overlay takes these, so those goatnets keep the same images (switch-over
 # plan rule T2).
-portal_image: "ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:6cf2252dc27403da513907f2e97c2af5e20d2aaa9b2c57adbae1ea6b18e586b5"
-grant_keyd_image: "ghcr.io/{{ ghcr_org }}/grant-keyd@sha256:60a60e17b03442395ae2fb620e166dec4897991a6ef30854fecbfaae9126ba7c"
-id_admin_console_image: "ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:60401f3cff3e84d1de92735294ed70a818094f8c267284a1f427cda59fc517c8"
+portal_image: "ghcr.io/{{ ghcr_org }}/goat-zenoh-portal@sha256:1360bfa70d4a43b9ffaad2d907b50ff2800fb3927cfdf435890e085e1c303c88"
+grant_keyd_image: "ghcr.io/{{ ghcr_org }}/grant-keyd@sha256:af6802b0ab6c1be45755abbf61652c84544f30792eefc719928ecf7c717a53bf"
+id_admin_console_image: "ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:b2d75b24b4923e34e309062d901f8aa7a817e970f145b1943b6ed105b4e34ac6"
 
 # id-admin-console: the image its compose overlay names when
-# ID_ADMIN_CONSOLE_IMAGE is absent from /opt/mgmt-host/.env, and the SPIFFE
-# trust domain of the onboard-runner client id on a goatnet that sets no
-# spire_trust_domain.
-id_admin_console_image_compose_fallback: "ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:60401f3cff3e84d1de92735294ed70a818094f8c267284a1f427cda59fc517c8"
-id_admin_console_onboard_trust_domain_fallback: "zagros.zagros.example"
+# ID_ADMIN_CONSOLE_IMAGE is absent from /opt/mgmt-host/.env.
+id_admin_console_image_compose_fallback: "ghcr.io/{{ ghcr_org }}/goat-id-console@sha256:b2d75b24b4923e34e309062d901f8aa7a817e970f145b1943b6ed105b4e34ac6"
 # END role values of this deployment: goat-get, goat-zenoh-portal, grant-keyd, id-admin-console
 
 # --- oss-generic roles-g3 ---------------------------------------------------
@@ -493,9 +503,6 @@ id_admin_console_onboard_trust_domain_fallback: "zagros.zagros.example"
 mesh_health_image: "ghcr.io/{{ ghcr_org }}/goat-mesh-health@sha256:c788a98aa3ce8b3aa00afe91e86d935115a41b4894a1f949d90844e31c68f9ea"
 node_net_health_image: "ghcr.io/{{ ghcr_org }}/goat-node-net-health@sha256:fc1741dc7b9035129acf9e0ec54d47adf39b097bdd39286618857f21caa2895a"
 ntp_health_pub_image: "ghcr.io/{{ ghcr_org }}/goat-ntp-health-pub@sha256:327760d397571be90a6ade4181d5c3024374ce065ce28e2882b0f460aa1789db"
-# The `<site>` segment of ops/mesh/health/<site> for a host group that sets no
-# mesh_health_site of its own.
-mesh_health_site: "nova-a"
 # The goatnet whose measurement the MinIO delete-marker alert description cites.
 minio_delete_marker_evidence_site: "ZAGROS"
 # --- end oss-generic roles-g3 -----------------------------------------------
@@ -571,3 +578,15 @@ goat_cert_organization: "goat"
 # GOAT_OFFBOARD_GITHUB_ORGS is unset.
 goat_offboard_github_orgs: "usareur-af,USAREUR-AF"
 # === END names of this deployment that operator tools read (oss-switchover tail-tools) =====
+
+# --- Island mode: the write classes open at every site (ADR 1165;
+#     docs/design/island-mode-multi-writer.md §9.2). A goatnet-level list of
+#     the classes 1 to 5. Empty, the default: the admin surfaces stay
+#     single-homed (ADR 1084 §D3) and every surface behaves as before. With a
+#     class in it, tasks/assert-admin-write-host.yml lets the admin surfaces
+#     install at every site that declares `goatnet_site`, and each surface away
+#     from the hub refuses every write whose class is not in the list (it
+#     receives the list as GOAT_ISLAND_WRITE_CLASSES). Declare it once, in the
+#     goatnet's group_vars, never in a site's or a host's vars: the guard
+#     refuses a play whose hosts carry different lists. ---
+island_write_classes: []

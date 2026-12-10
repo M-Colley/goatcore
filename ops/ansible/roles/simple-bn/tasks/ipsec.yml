@@ -1,0 +1,244 @@
+---
+# Encryption stage 2, IPsec (IKEv2, strongSwan swanctl) to the receiver's own gateway
+# (docs/design/simple-boundary-node.md §4). Included from main.yml when the declaration has
+# encryption: {stage: 2, ipsec: {...}} and filter_plugins/simple_bn_ipsec.py found it complete.
+# Nothing here prints a value read from the environment.
+
+- name: simple-bn | ipsec - host facts
+  ansible.builtin.setup:
+    gather_subset: [min]
+
+# Both releases ship strongswan.service in charon-systemd and the openssl plugin the
+# pinned proposals use (strongSwan 5.9.13 on 24.04, 6.0.4 on 26.04).
+- name: simple-bn | ipsec - Ubuntu 24.04 or 26.04
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.distribution == 'Ubuntu'
+      - ansible_facts.distribution_version in ['24.04', '26.04']
+    fail_msg: "encryption stage 2 (IPsec) is built for Ubuntu 24.04 and 26.04 boundary hosts; this host is {{ ansible_facts.distribution }} {{ ansible_facts.distribution_version }}"
+
+- name: simple-bn | ipsec - strongSwan (charon-systemd and swanctl)
+  ansible.builtin.apt:
+    name: "{{ simple_bn_packages_ipsec }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+  become: true
+
+- name: simple-bn | ipsec - pubkey - our certificate, our key and the receiver's CA or certificate are on the host
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: >-
+    {{ ['/etc/swanctl/x509/' ~ _sbn_ipsec.conf.cert, '/etc/swanctl/private/' ~ _sbn_ipsec.conf.key]
+       + (['/etc/swanctl/x509ca/' ~ _sbn_ipsec.conf.remote_cacert] if _sbn_ipsec.conf.remote_cacert else [])
+       + (['/etc/swanctl/x509/' ~ _sbn_ipsec.conf.remote_cert] if _sbn_ipsec.conf.remote_cert else []) }}
+  register: _sbn_ipsec_pki
+  become: true
+  when: _sbn_ipsec.conf.auth == 'pubkey'
+
+- name: simple-bn | ipsec - pubkey - every file is present
+  ansible.builtin.assert:
+    that: _sbn_ipsec_pki.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      auth pubkey needs these on the host, made or placed there (the private key never leaves it):
+      {{ _sbn_ipsec_pki.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}
+  when: _sbn_ipsec.conf.auth == 'pubkey'
+
+# The interface the sender's source address lives on. Policy mode: our public address on a dummy
+# interface, with an unreachable route to the receiver's inside address so nothing reaches it in
+# the clear while the tunnel is down. Route mode: the XFRM interface with our tunnel address, the
+# route into it and a fail-closed table for sends from that address. See the templates.
+- name: simple-bn | ipsec - the other mode's interface is gone
+  ansible.builtin.command: ip link del {{ 'sbn-ipsec' if _sbn_ipsec.conf.mode == 'route' else 'sbn-xfrm' }}
+  register: _sbn_ipsec_otherlink
+  changed_when: _sbn_ipsec_otherlink.rc == 0
+  failed_when: false
+  become: true
+
+- name: simple-bn | ipsec - the interface ({{ _sbn_ipsec.conf.mode }} mode)
+  ansible.builtin.template:
+    src: sbn-ipsec.netdev.j2
+    dest: /etc/systemd/network/60-simple-bn-ipsec.netdev
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  register: _sbn_ipsec_netdev
+  become: true
+
+- name: simple-bn | ipsec - its address and routes
+  ansible.builtin.template:
+    src: "{{ 'sbn-xfrm.network.j2' if _sbn_ipsec.conf.mode == 'route' else 'sbn-ipsec.network.j2' }}"
+    dest: /etc/systemd/network/60-simple-bn-ipsec.network
+    owner: root
+    group: systemd-network
+    mode: "0640"
+  register: _sbn_ipsec_network
+  become: true
+  no_log: true
+  diff: false
+
+- name: simple-bn | ipsec - an existing interface of the wrong kind is replaced
+  ansible.builtin.command: ip link del {{ _sbn_ipsec.conf.interface }}
+  register: _sbn_ipsec_relink
+  changed_when: _sbn_ipsec_relink.rc == 0
+  failed_when: false
+  become: true
+  when: _sbn_ipsec_netdev.changed
+
+- name: simple-bn | ipsec - networkd picks the interface up
+  ansible.builtin.command: networkctl reload
+  become: true
+  changed_when: true
+  when: _sbn_ipsec_netdev.changed or _sbn_ipsec_network.changed
+
+- name: simple-bn | ipsec - networkd reconfigures the interface (an address or route change)
+  ansible.builtin.command: networkctl reconfigure {{ _sbn_ipsec.conf.interface }}
+  become: true
+  changed_when: true
+  when: _sbn_ipsec_network.changed and not _sbn_ipsec_netdev.changed
+
+- name: simple-bn | ipsec - the sender's source address is on the interface
+  ansible.builtin.command: ip -4 -o addr show dev {{ _sbn_ipsec.conf.interface }}
+  register: _sbn_ipsec_addr
+  changed_when: false
+  failed_when: false
+  retries: 6
+  delay: 2
+  until: (_sbn_ipsec.conf.src_addr ~ '/') in _sbn_ipsec_addr.stdout
+  no_log: true
+
+- name: simple-bn | ipsec - the interface carries the address
+  ansible.builtin.assert:
+    that: (_sbn_ipsec.conf.src_addr ~ '/') in _sbn_ipsec_addr.stdout
+    fail_msg: "{{ _sbn_ipsec.conf.interface }} did not take the sender's source address (systemd-networkd; see journalctl -u systemd-networkd)"
+    quiet: true
+
+# Route mode: the selectors are wide (0.0.0.0/0), so charon must not install its own routes
+# (table 220) for them, which would pull every destination into the tunnel. Only the routes
+# the role writes into the XFRM interface decide what is encrypted.
+- name: simple-bn | ipsec - charon installs no routes (route mode)
+  ansible.builtin.copy:
+    dest: /etc/strongswan.d/simple-bn.conf
+    owner: root
+    group: root
+    mode: "0644"
+    content: |
+      # Rendered by the simple-bn role (encryption stage 2, IPsec, route mode). Do not edit on the host.
+      charon {
+          install_routes = no
+      }
+  register: _sbn_ipsec_charon
+  become: true
+  when: _sbn_ipsec.conf.mode == 'route'
+
+- name: simple-bn | ipsec - charon's default routes (policy mode)
+  ansible.builtin.file:
+    path: /etc/strongswan.d/simple-bn.conf
+    state: absent
+  register: _sbn_ipsec_charon_off
+  become: true
+  when: _sbn_ipsec.conf.mode != 'route'
+
+- name: simple-bn | ipsec - the connection (mode 600)
+  ansible.builtin.template:
+    src: swanctl-simple-bn.conf.j2
+    dest: /etc/swanctl/conf.d/simple-bn.conf
+    owner: root
+    group: root
+    mode: "0600"
+  register: _sbn_ipsec_conf
+  become: true
+  no_log: true
+  diff: false
+
+- name: simple-bn | ipsec - strongSwan enabled and running
+  ansible.builtin.systemd:
+    name: strongswan
+    enabled: true
+    state: started
+    daemon_reload: true
+  register: _sbn_ipsec_service
+  become: true
+
+- name: simple-bn | ipsec - charon restarts for a changed route setting
+  ansible.builtin.systemd:
+    name: strongswan
+    state: restarted
+  become: true
+  when: >-
+    not _sbn_ipsec_service.changed and
+    ((_sbn_ipsec_charon.changed | default(false)) or (_sbn_ipsec_charon_off.changed | default(false)))
+
+- name: simple-bn | ipsec - charon restarts onto the FIPS provider (simple_bn_fips, changed plugin or unit settings)
+  ansible.builtin.systemd:
+    name: strongswan
+    state: restarted
+    daemon_reload: true
+  become: true
+  when: >-
+    (simple_bn_fips | bool) and not _sbn_ipsec_service.changed and
+    ((_sbn_fips_charon_plugins.changed | default(false)) or (_sbn_fips_charon_unit.changed | default(false))
+     or (_sbn_fips_cnf.changed | default(false)))
+
+# The module is loaded in the running charon, and AES-GCM comes from the openssl plugin: charon's
+# openssl plugin registers no algorithm when the FIPS provider fails to load, so a missing module
+# shows here, not as a silent fallback.
+- name: simple-bn | ipsec - charon runs on the FIPS provider
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      pid=$(systemctl show -p MainPID --value strongswan);
+      test "${pid:-0}" != 0 || { echo "the strongswan service's charon is not running"; exit 1; };
+      grep -q '/fips\.so$' /proc/$pid/maps || { echo "the FIPS provider is not loaded in charon"; exit 1; };
+      algs=$(swanctl --list-algs);
+      echo "$algs" | grep -q 'AES_GCM_16\[openssl\]' || { echo "AES_GCM_16 is not provided by the openssl plugin"; exit 1; };
+      ! echo "$algs" | grep -q -E '\[(aesni|aes)\]' || { echo "the aesni or aes plugin is loaded"; exit 1; };
+      echo "$algs" | grep -q 'RNG_STRONG\[openssl\]' || { echo "RNG_STRONG is not provided by the openssl plugin"; exit 1; };
+      other=$(echo "$algs" | grep -E '^  [A-Z0-9_]+\[' | grep -v -e '\[openssl\]' -e '^  NONCE_GEN\[nonce\]$');
+      test -z "$other" || { echo "algorithms from a plugin other than openssl: $other"; exit 1; };
+      echo "charon: FIPS provider loaded, every algorithm from openssl; CMVP certificate {{ simple_bn_fips_cmvp_certificate }}"
+    executable: /bin/bash
+  register: _sbn_fips_charon
+  retries: 3
+  delay: 3
+  until: _sbn_fips_charon.rc == 0
+  changed_when: false
+  become: true
+  when: simple_bn_fips | bool
+
+- name: simple-bn | ipsec - load the connection (an initiator dials the gateway)
+  ansible.builtin.command: swanctl --load-all --noprompt
+  become: true
+  changed_when: true
+  when: _sbn_ipsec_conf.changed and not _sbn_ipsec_service.changed
+
+# Reports whether the tunnel is up. It never fails the play: before the receiver configures
+# their gateway, the far side is simply not there yet. Peer addresses are not printed.
+- name: simple-bn | ipsec - is the tunnel up
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      swanctl --list-sas --ike {{ _sbn_ipsec.conf.name }} 2>/dev/null | python3 -c "import re,sys;t=sys.stdin.read();
+      ike=re.search(r'#\d+, (\w+), IKEv2',t);child=re.search(r'reqid \d+, (\w+), ([\w-]+)',t);
+      i=re.search(r'\bin\s+\w+,\s+(\d+) bytes',t);o=re.search(r'\bout\s+\w+,\s+(\d+) bytes',t);
+      print('IKE',ike.group(1) if ike else 'none','CHILD',child.group(1)+' '+child.group(2) if child else 'none',
+      'in',i.group(1) if i else 0,'bytes out',o.group(1) if o else 0,'bytes')"
+    executable: /bin/bash
+  register: _sbn_ipsec_sas
+  retries: 3
+  delay: 5
+  until: "'INSTALLED' in _sbn_ipsec_sas.stdout"
+  changed_when: false
+  failed_when: false
+  become: true
+
+- name: simple-bn | ipsec - tunnel state
+  ansible.builtin.set_fact:
+    _sbn_ipsec_up: "{{ 'ESTABLISHED' in _sbn_ipsec_sas.stdout and 'INSTALLED' in _sbn_ipsec_sas.stdout }}"
+
+- name: simple-bn | ipsec - report
+  ansible.builtin.debug:
+    msg: >-
+      IPsec {{ _sbn_ipsec.conf.name }}: {{ 'up' if (_sbn_ipsec_up | bool) else 'not up yet' }}
+      ({{ _sbn_ipsec_sas.stdout | default('no answer from swanctl') }}).
+      {{ '' if (_sbn_ipsec_up | bool) else 'The far side may not be configured yet; sends to the receiver fail closed until it is.' }}

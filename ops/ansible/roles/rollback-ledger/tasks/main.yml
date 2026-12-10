@@ -8,8 +8,9 @@
 # rollback. changed_when:false throughout — the ledger is audit-only.
 #
 # Dedup: a row is appended only when the (ref, artifact_type, reversible)
-# tuple differs from the last row, so the jsonl carries one row per actual
-# change rather than one per ansible run.
+# tuple differs from the last row, or a deploy follows a rollback (or the
+# reverse), so the jsonl carries one row per actual change rather than one per
+# ansible run.
 
 - name: rollback-ledger | require a component name (fail-closed per ADR 1060)
   ansible.builtin.assert:
@@ -109,6 +110,7 @@
         or (_rbl_prev.artifact_type | default('')) != rollback_artifact_type
         or (_rbl_prev.reversible | default(true) | bool) != (rollback_reversible | bool)
         or ((rollback_served | length > 0) and (_rbl_prev.served | default({})) != _rbl_served_declared)
+        or ((_rbl_prev.action | default('')) == 'rollback') != (rollback_row_action == 'rollback')
       }}
 
 - name: rollback-ledger | build the ledger row
@@ -152,6 +154,16 @@
   ansible.builtin.set_fact:
     _rbl_row: "{{ _rbl_row | combine({'source': 'offline'}) }}"
   when: lookup('env', 'GOAT_DEPLOY_OFFLINE') == '1'
+
+# A deploy that went past the release-ladder gate with --skip-rung (ADR 1120,
+# GB-373; ops/release/ladder_gate.py) carries the operator's reason and ack in its
+# row, so the ledger shows which deploys skipped the rung below and why.
+# deploy-component.sh and ansible-preflight.sh export GOAT_DEPLOY_LADDER_SKIP as
+# {"reason": …, "ack": …}.
+- name: rollback-ledger | a run that skipped the rung below says so in its row
+  ansible.builtin.set_fact:
+    _rbl_row: "{{ _rbl_row | combine({'ladder_skip': (lookup('env', 'GOAT_DEPLOY_LADDER_SKIP') | from_json)}) }}"
+  when: (lookup('env', 'GOAT_DEPLOY_LADDER_SKIP') | default('', true) | length) > 0
 
 # The source of record the play rendered from, in one key: `source_tree`.
 # {"commit": <sha>} from a clone; {"goatcore": <sha>, "goatcore_ref": …,
@@ -240,7 +252,7 @@
 - name: rollback-ledger | queue this row for the end-of-play promote
   ansible.builtin.set_fact:
     _rbl_promote_queue: >-
-      {{ (_rbl_promote_queue | default([])) + [{'path': rollback_ledger_path, 'ref': rollback_ref,
+      {{ (_rbl_promote_queue | default([])) + [{'path': rollback_ledger_path, 'ref': rollback_ref, 'action': rollback_row_action,
            'served': dict(rollback_served | map(attribute='name')
                           | zip(rollback_served | map(attribute='file') | map('regex_replace', '^', rollback_served_root ~ '/')))}] }}
   when:
@@ -301,11 +313,16 @@
 # depends on PyYAML, which goat_consistency imports, so a deploy needs no
 # separate `pip install pyyaml` on the control node.
 - name: rollback-ledger | compute the applied-intent stamp on the deploying checkout
-  # argv: the checkout path (playbook_dir) and the interpreter's may hold a space.
+  # argv: the checkout path and the interpreter's may hold a space. The script is
+  # found from this role, not from the play: a play from a source repository
+  # (`source:`) runs from its kept copy, whose directory holds no
+  # ops/consistency, with goatcore's roles first on the roles path. stamp.py finds
+  # the checkout it reads from its own path, so it reads the deploying checkout
+  # either way.
   ansible.builtin.command:
     argv:
       - "{{ ansible_playbook_python }}"
-      - "{{ playbook_dir }}/../consistency/stamp.py"
+      - "{{ role_path }}/../../../consistency/stamp.py"
       - --goatnet
       - "{{ consistency_goatnet }}"
       - --member-group

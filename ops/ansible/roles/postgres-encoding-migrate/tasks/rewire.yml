@@ -44,24 +44,30 @@
       {%- endfor -%}
       {{ out }}
 
-# 8.0, before any node's pass: the revocation guard and the hub directive
-# ledger on every member. A node's spock-mesh-peering pass installs them
+# 8.0, before any node's pass: the revocation guard, the hub directive
+# ledger and the network serial floor (inventory rule X15) on every member. A node's spock-mesh-peering pass installs them
 # locally and then reconciles revocation history by reading the PEER's
 # goat_revocations; a peer wired before the guard existed (its dump has none)
 # fails that read until its own pass runs later. A fresh build installs them
 # on every site before history is read; this does the same. The SQL is the
-# role's own (ops/postgres/spock/), idempotent.
+# role's own (ops/postgres/spock/), idempotent. Only netbird and kratos have
+# these files, and postgres owns both (site-bootstrap.yml and the ory role check
+# it), so the install runs with the database's own path (_pem_psql_own).
 - name: "rewire | revocation guard and hub ledger on this member"
   ansible.builtin.command:
-    argv: "{{ _pem_psql + ['-d', item.0.name] }}"
+    argv: "{{ _pem_psql_own + ['-d', item.0.name] }}"
     stdin: "{{ lookup('ansible.builtin.file', item.1) }}"
   loop: >-
     {%- set out = [] -%}
     {%- for d in spock_mesh_databases | default([{'name': spock_mesh_database | default('netbird')}]) -%}
       {%- set g = playbook_dir ~ '/../postgres/spock/revocation-guard/' ~ d.name ~ '.sql' -%}
       {%- set h = playbook_dir ~ '/../postgres/spock/hub-authority/' ~ d.name ~ '.sql' -%}
+      {%- set c = playbook_dir ~ '/../postgres/spock/network-serial/' ~ d.name ~ '.sql' -%}
+      {%- set n = playbook_dir ~ '/../postgres/spock/apply-notify/' ~ d.name ~ '.sql' -%}
       {%- if (spock_mesh_revocation_guard | default(true) | bool) and g is file -%}{%- set _ = out.append([d, g]) -%}{%- endif -%}
       {%- if (spock_mesh_hub_authority | default(true) | bool) and h is file -%}{%- set _ = out.append([d, h]) -%}{%- endif -%}
+      {%- if (spock_mesh_network_serial | default(true) | bool) and c is file -%}{%- set _ = out.append([d, c]) -%}{%- endif -%}
+      {%- if (spock_mesh_apply_notify | default(true) | bool) and n is file -%}{%- set _ = out.append([d, n]) -%}{%- endif -%}
     {%- endfor -%}
     {{ out }}
   loop_control:
@@ -134,7 +140,7 @@
         executable: /bin/bash
         cmd: |
           set -euo pipefail
-          P=(docker exec -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
+          P=(docker exec -e 'PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none' -u postgres {{ _pem_c | quote }} psql -X -q -v ON_ERROR_STOP=1 -U postgres -tA)
           for db in {{ _pem_pre.spock | default([]) | map(attribute='db') | map('quote') | join(' ') }}; do
             "${P[@]}" -d "$db" -c "SELECT s.subscription_name || ' ' || s.status FROM spock.sub_show_status() s ORDER BY 1" | sed "s/^/$db /"
           done

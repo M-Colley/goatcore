@@ -31,8 +31,25 @@ This role replaces the previous NETHOST-only inline play (`ops/ansible/nethost-d
 | `mesh_coredns_dir` | `/opt/goat/dns` | Where Corefile + zone + compose live |
 | `mesh_coredns_image` | `coredns/coredns:1.11.3` | Pin per Block 13C / Chainguard procurement |
 | `mesh_coredns_port` | `5353` | UDP port the resolver listens on |
+| `mesh_coredns_bind_loopback` | true, false where lan-coredns runs on `mesh_coredns_port` | Whether mesh-dns also listens on 127.0.0.1. A host with a LAN name server on the same port leaves 127.0.0.1 to it. The role refuses (GB-581) an address another server already answers on: lan-coredns's, or the mesh IP at port 53, where the netbird daemon answers DNS. `goat-coredns.yml` runs the replica on 5353 |
 | `mesh_coredns_zone_dir` | `{{ playbook_dir }}/../dns` | Source location for mesh-hosts file |
 | `mesh_coredns_smoke_test_name` | `mgmt.{{ site_id }}.{{ site_dns_zone }}` | Known mesh record for post-deploy verification (per-instance; derives from site identity) |
+| `mesh_coredns_forwarders` | `["1.1.1.1", "8.8.8.8"]` | Where a name outside the mesh zone is forwarded: CoreDNS `forward` destinations, in order. `[]` forwards nothing: the zone is answered and every other name gets NXDOMAIN. See [Outside forwarders](#outside-forwarders) |
+| `mesh_coredns_negative_ttl` | `30` | With `mesh_coredns_forwarders: []`, how long a resolver caches this resolver's NXDOMAIN (the root zone's SOA minimum). Unused while forwarders are set |
+
+## The host's own resolver
+
+With `mesh_coredns_host_zone_route_enabled` (`goat-coredns.yml` sets it), the role writes `/etc/systemd/resolved.conf.d/50-goat-mesh-zone.conf` with `DNS=<mesh-dns's own address>:<port>` and `Domains=~<zone>`. A `DNS=` in the global `[Resolve]` section is a server for every name, not only for the zone: mesh-dns answers the zone and forwards every other name, and if it does not answer, resolved asks the next global server. It never names 127.0.0.1, which on a LAN site is lan-coredns, a server that forwards nothing and answers an outside name NXDOMAIN, which resolved takes as final.
+
+### The enrollment apex on a management host
+
+On a host that serves NetBird management, the role pins the enrollment apex (`mesh_coredns_mgmt_apex_fqdn`, by default `site_dns_zone`) to 127.0.0.1 in `/etc/hosts`, so the host's own NetBird client reaches management through local Traefik rather than through its own mesh address. The pin goes on only where the site's own management may take the client: a founder, or a joining site whose `signal_federation_proxy_enabled` is on. A joining site (`goatnet_founder: false`, or `join_founder_site` set) with signal federation off keeps the founder's apex, and the role removes a pin an earlier run wrote, because a pinned client reattaches to the joiner's own management and Signal, which reach the founder only through signal federation. A streaming standby (postgres-a in recovery) runs no management and keeps the public apex too. `tests/apex-pin-standby.sh` runs these tasks for each case; the acceptance row `mesh-dns-joiner-apex-not-loopback` checks a joiner's DNS host.
+
+## Outside forwarders
+
+`mesh_coredns_forwarders` names where CoreDNS sends a name that is not in the mesh zone. The default keeps the forwarders every goatnet ran before the variable existed. A goatnet that reaches no outside DNS service sets `mesh_coredns_forwarders: []`: no `forward` directive is rendered, and no query leaves the resolver. It is then the only source of answers, so the mesh-hosts file falls through to a zone file for the root, `mesh-root.zone` (rendered and mounted only then), that holds one SOA and one NS: a name the mesh-hosts file and the decoy stanzas do not hold gets NXDOMAIN, outside names and names under an extra name included. A resolver caches that NXDOMAIN for `mesh_coredns_negative_ttl` seconds (30 by default, the SOA's minimum), so a name added to mesh-hosts later is not taken for missing for long. Without the root zone, CoreDNS's hosts plugin would answer SERVFAIL, which a resolver retries or takes to another server. A goatnet that runs its own resolver lists it. The shape is in `ops/ansible/group_vars/_examples/mesh-dns-forwarders.example.yml`; the design is in [mesh-dns-redundancy.md](../../../../docs/design/mesh-dns-redundancy.md#outside-forwarders).
+
+With handset DNS on (below), phones send every query here, so an empty list leaves them with mesh names only.
 
 ## Pre-requisites
 

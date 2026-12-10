@@ -117,6 +117,7 @@
 
     # 0600: this file carries a door credential.
     - name: door-credential-audit | render env
+      diff: false
       ansible.builtin.template:
         src: door-credential-audit.env.j2
         dest: /etc/goat/door-credential-audit.env
@@ -156,6 +157,7 @@
       register: _dca_rules_dir
 
     - name: door-credential-audit | drop alert rules
+      diff: false
       ansible.builtin.template:
         src: door-credential-audit.rules.yml.j2
         dest: "{{ door_credential_audit_rules_dir }}/door-credential-audit.rules.yml"

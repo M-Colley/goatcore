@@ -10,6 +10,34 @@
 #      oauth2-proxy-id-console:4180 (rendered by traefik-acme.yml
 #      when id_admin_console_enabled: true).
 
+# Gate G3 per write class (GB-475), in every play that runs this role and
+# whatever --tags selects: ops/ansible/tasks/assert-island-write-class-g3.yml.
+- name: "island write classes | gate G3"
+  ansible.builtin.import_tasks: ../../../tasks/assert-island-write-class-g3.yml
+  tags: [always]
+
+- name: Require the goatnet's hub when this host declares its site
+  ansible.builtin.assert:
+    that:
+      - (id_admin_console_site | trim | length) == 0 or (id_admin_console_hub_site | trim | length) > 0
+    fail_msg: >-
+      goatnet_site is {{ id_admin_console_site | trim }} for {{ inventory_hostname }} and goatnet_hub_site
+      is not set: declare the goatnet's hub in its group_vars, or remove goatnet_site to
+      run single-site (docs/design/island-mode-multi-writer.md §9.1 P5).
+    quiet: true
+
+- name: Require the console's SVID wiring when the front door dials it over mutual TLS
+  ansible.builtin.assert:
+    that:
+      - not (id_admin_console_frontdoor_tls_enabled | default(false) | bool)
+        or (id_admin_console_mtls_onboard_enabled | default(false) | bool)
+    fail_msg: >-
+      id_admin_console_frontdoor_tls_enabled is true and id_admin_console_mtls_onboard_enabled
+      is false on {{ inventory_hostname }}: the front-door listener presents the SVID that the
+      onboarding leg's spiffe-helper writes. Turn on id_admin_console_mtls_onboard_enabled, or
+      turn off id_admin_console_frontdoor_tls_enabled.
+    quiet: true
+
 - name: Require id-admin-console inputs
   ansible.builtin.assert:
     that:
@@ -246,6 +274,7 @@
     public: true
 
 - name: Render id-admin-console.env (mode 0600)
+  diff: false
   ansible.builtin.template:
     src: id-admin-console.env.j2
     dest: "{{ id_admin_console_envfile }}"
@@ -254,7 +283,7 @@
     mode: "0600"
   notify: reload id-admin-console compose
 
-# --- SPIFFE mTLS sidecar (default OFF) ---
+# --- SPIFFE sidecar (default OFF; mTLS onboarding or database TLS) ---
 - name: SVID bind dir owned by the console UID (spiffe-helper writes here)
   # The spiffe-helper (run as this UID) writes the 0600 SVID key here; the console
   # (same UID) reads it via the /svid mount. A host bind dir chowned to the UID,
@@ -266,7 +295,7 @@
     owner: "{{ id_admin_console_spire_uid }}"
     group: "{{ id_admin_console_spire_uid }}"
     mode: "0700"
-  when: id_admin_console_mtls_onboard_enabled | default(false) | bool
+  when: id_admin_console_svid_enabled | bool
 
 - name: Render the console spiffe-helper.conf
   ansible.builtin.template:
@@ -274,7 +303,7 @@
     dest: "{{ id_admin_console_compose_dir }}/id-admin-console-spiffe-helper.conf"
     owner: root
     mode: "0644"
-  when: id_admin_console_mtls_onboard_enabled | default(false) | bool
+  when: id_admin_console_svid_enabled | bool
   notify: reload id-admin-console compose
 
 - name: Lay down compose overlay
@@ -294,6 +323,7 @@
 # Bumps to id_admin_console_image MUST append a row to
 # deploy-history.yml (CI checks via deploy-history-check.yml).
 - name: Set ID_ADMIN_CONSOLE_IMAGE in /opt/mgmt-host/.env (ADR 0859 — easy rollback)
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^ID_ADMIN_CONSOLE_IMAGE="
@@ -320,6 +350,7 @@
       aarch64 Jetson the console crash-loops with `exec format error`.
 
 - name: Set ID_ADMIN_CONSOLE_PLATFORM in /opt/mgmt-host/.env
+  diff: false
   ansible.builtin.lineinfile:
     path: /opt/mgmt-host/.env
     regexp: "^ID_ADMIN_CONSOLE_PLATFORM="
@@ -330,6 +361,35 @@
     create: true
   notify: reload id-admin-console compose
 
+# The console reads its SVID at start and exits without it ("load server SVID
+# keypair"), so whenever it uses its SVID (id_admin_console_svid_enabled: the
+# mTLS onboarding listener, the front-door listener or the verify-full database
+# connection), its spiffe-helper is up and has written the SVID before the
+# console is (re)started below. Same compose project as the console; the helper
+# is named because `up -d goat-id-console` alone never creates it.
+- name: Bring up the console's spiffe-helper
+  ansible.builtin.command:
+    argv: [docker, compose, -f, /opt/mgmt-host/docker-compose.yml, -f, "{{ id_admin_console_compose_file }}",
+           up, -d, goat-id-console-spiffe-helper]
+    chdir: /opt/mgmt-host
+  register: id_console_helper_up
+  changed_when: >-
+    'Started' in (id_console_helper_up.stderr | default(''))
+    or 'Created' in (id_console_helper_up.stderr | default(''))
+    or 'Recreated' in (id_console_helper_up.stderr | default(''))
+  when: id_admin_console_svid_enabled | bool
+
+- name: Wait for the spiffe-helper to write the console's SVID
+  ansible.builtin.wait_for:
+    path: "{{ id_admin_console_svid_dir }}/goat-id-console-cert.pem"
+    timeout: 120
+    msg: >-
+      goat-id-console-spiffe-helper wrote no SVID to {{ id_admin_console_svid_dir }} in 120 s;
+      the console cannot start without it. Read
+      `docker logs goat-id-console-spiffe-helper` and check the SPIRE agent socket
+      ({{ id_admin_console_spire_socket_dir }}) and the console's SPIRE registration entry.
+  when: id_admin_console_svid_enabled | bool
+
 - name: Flush handlers so id-admin-console is up before the smoke fires
   ansible.builtin.meta: flush_handlers
 
@@ -339,7 +399,7 @@
       docker compose
       -f /opt/mgmt-host/docker-compose.yml
       -f {{ id_admin_console_compose_file }}
-      up -d goat-id-console
+      up -d{{ ' goat-id-console-spiffe-helper' if (id_admin_console_svid_enabled | bool) else '' }} goat-id-console
     chdir: /opt/mgmt-host
   register: id_console_compose_up
   changed_when: >-

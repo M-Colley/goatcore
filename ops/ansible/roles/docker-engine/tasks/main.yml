@@ -11,13 +11,9 @@
 
 - name: Ensure Docker apt prerequisites are present
   ansible.builtin.apt:
-    name:
-      - ca-certificates
-      - curl
-      - gnupg
-      - lsb-release
+    name: "{{ docker_engine_packages_prereq }}"
     state: present
-    update_cache: true
+    update_cache: "{{ lookup('env', 'GOAT_DEPLOY_OFFLINE') != '1' }}"
     cache_valid_time: 3600
   when: docker_present_probe.rc != 0
 
@@ -30,35 +26,11 @@
     mode: "0755"
   when: docker_present_probe.rc != 0
 
-- name: Add Docker apt signing key
-  args:
-    executable: /bin/bash
-  ansible.builtin.shell:
-    cmd: |
-      set -euo pipefail
-      curl -fsSL https://download.docker.com/linux/{{ docker_engine_apt_distro }}/gpg \
-        | gpg --dearmor -o {{ docker_engine_apt_keyring }}
-      chmod a+r {{ docker_engine_apt_keyring }}
-    creates: "{{ docker_engine_apt_keyring }}"
-    executable: /bin/bash
+# Docker's source: the site bundle's mirror when the bundle lists it on this
+# node, else Docker's internet source; neither refuses with GB-591 (source.yml).
+- name: Docker's apt source
+  ansible.builtin.include_tasks: source.yml
   when: docker_present_probe.rc != 0
-
-- name: Add Docker apt source list
-  ansible.builtin.copy:
-    content: "deb [arch={{ docker_engine_apt_arch }} signed-by={{ docker_engine_apt_keyring }}] https://download.docker.com/linux/{{ docker_engine_apt_distro }} {{ ansible_distribution_release }} stable\n"
-    dest: "{{ docker_engine_apt_sources_list }}"
-    owner: root
-    group: root
-    mode: "0644"
-  register: docker_apt_source_added
-  when: docker_present_probe.rc != 0
-
-- name: Refresh apt cache after adding Docker source
-  ansible.builtin.apt:
-    update_cache: true
-  when:
-    - docker_present_probe.rc != 0
-    - docker_apt_source_added is defined and docker_apt_source_added.changed
 
 - name: Install Docker CE + Compose plugin
   ansible.builtin.apt:
@@ -197,9 +169,14 @@
   changed_when: false
   when: docker_engine_containerd_root | length > 0
 
+# By process name, not -f: `pgrep -f` matches the shell running this very
+# command (its argv names containerd-shim), so a host with no container at all
+# counted 1 or 2 and the guard below refused every fresh host whose containerd
+# root had to move. A shim's process name is containerd-shim-runc-v2, which the
+# kernel truncates to containerd-shim.
 - name: Count running container shims
   ansible.builtin.shell:
-    cmd: pgrep -fc containerd-shim || true
+    cmd: pgrep -c containerd-shim || true
     executable: /bin/bash
   register: containerd_shim_count
   changed_when: false

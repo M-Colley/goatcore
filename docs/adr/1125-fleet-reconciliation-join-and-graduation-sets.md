@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted (2026-08-12) — built in part: coverage rows with the `instrument` and `enrol` remediations (A, C; `ops/consistency/grammar.yaml`, `ops/consistency/rust/goat-consistency/src/project.rs`, the console's `render.rs`) and graduation sets (D; `graduate-set` and check C7 in `ops/release/graduate.py`), from the initial imports a90d2249c and dc12db1c0; the `health` field, capability `observe:` probes (B) and the cross-env observed lens are not built. Per-step status: [fleet-reconciliation-join.md](../design/fleet-reconciliation-join.md) §7 |
 | Date | 2026-08-12 |
 | Repo scope | goat core |
 | Supersedes | — |

@@ -1,0 +1,88 @@
+---
+# admit-site.yml — at the goatnet's hub: the admit_site directive that lets a
+# site other than the hub join (ADR 1205 D9, ADR 1309). `goatbuilder
+# admit-site <env> --site <site> --reason TEXT --expires TIME --ack NAME`
+# runs it; join-node's phase 0 (GB-646) and spock-mesh-peering's join check
+# refuse a site the hub has not admitted.
+#
+# One INSERT into goat_hub_directives in the hub's netbird database, on its
+# primary Postgres (router_role A). The values go to psql as variables over
+# stdin, never into the SQL text. The row is written only when
+# goat_hub_admit_problem accepts its body (a reason, and an expiry with its
+# offset that is still ahead); otherwise nothing is written and the play
+# fails with what is wrong. Every site's spock-hub-directives timer applies
+# the row within its interval (30 s by default).
+#
+# Vars (set by goatbuilder admit-site):
+#   admit_site_group    the hub site's inventory group
+#   admit_site_node     the admitted site's netbird Spock node name
+#   admit_site_reason   why the site is admitted
+#   admit_site_expires  until when, an ISO 8601 time with its offset
+#   admit_site_actor    who issues it
+- name: "admit-site: the hub admits a site to join (ADR 1205 D9)"
+  hosts: "{{ admit_site_group | default('__no_hub_group__') }}"
+  gather_facts: false
+  become: true
+  vars:
+    _as_container: "{{ spock_mesh_postgres_container | default('postgres-a') }}"
+    _as_sql: |
+      INSERT INTO public.goat_hub_directives (kind, subject, body, actor)
+      SELECT 'admit_site', :'node', b, :'actor'
+        FROM (SELECT jsonb_build_object('reason', :'reason', 'expires', :'expires') AS b) x
+       WHERE public.goat_hub_admit_problem(b) IS NULL
+      RETURNING 'admitted', id;
+      SELECT 'problem', public.goat_hub_admit_problem(jsonb_build_object('reason', :'reason', 'expires', :'expires'));
+  tasks:
+    - name: "admit-site | insert admit_site into goat_hub_directives (netbird)"
+      when: (router_role | default('A')) | upper == 'A'
+      ansible.builtin.command:
+        argv:
+          - docker
+          - exec
+          - -i
+          - -u
+          - postgres
+          - -e
+          - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c standard_conforming_strings=on
+          - "{{ _as_container }}"
+          - psql
+          - -X
+          - -qAt
+          - -v
+          - ON_ERROR_STOP=1
+          - -d
+          - netbird
+          - -v
+          - "node={{ admit_site_node | mandatory }}"
+          - -v
+          - "reason={{ admit_site_reason | mandatory }}"
+          - -v
+          - "expires={{ admit_site_expires | mandatory }}"
+          - -v
+          - "actor={{ admit_site_actor | mandatory }}"
+          - -f
+          - "-"
+        stdin: "{{ _as_sql }}"
+      register: admit_site_insert
+      changed_when: admit_site_insert.stdout_lines | select('match', '^admitted\\|') | list | length == 1
+      failed_when: admit_site_insert.rc != 0
+
+    - name: "admit-site | refused: the hub's ledger did not accept the body"
+      when:
+        - (router_role | default('A')) | upper == 'A'
+        - admit_site_insert.stdout_lines | select('match', '^admitted\\|') | list | length != 1
+      ansible.builtin.fail:
+        msg: >-
+          GB-646: nothing was written at {{ inventory_hostname }}: the admit_site for {{ admit_site_node }} was
+          refused by goat_hub_admit_problem:
+          {{ (admit_site_insert.stdout_lines | select('match', '^problem\\|') | first | default('problem|no answer')).split('|', 1)[1] }}.
+          Give a reason and an expiry ahead of now with its offset, e.g. 2026-12-15T00:00:00+00:00.
+
+    - name: "admit-site | the directive written"
+      when: (router_role | default('A')) | upper == 'A'
+      ansible.builtin.debug:
+        msg: >-
+          admit_site {{ (admit_site_insert.stdout_lines | select('match', '^admitted\\|') | first).split('|')[1] }}
+          for {{ admit_site_node }} until {{ admit_site_expires }}, written at {{ inventory_hostname }}.
+          Each site's spock-hub-directives timer applies it within its interval; read it back there with
+          SELECT verdict, detail FROM goat_hub_directive_applied WHERE id = '<id>'; in netbird.

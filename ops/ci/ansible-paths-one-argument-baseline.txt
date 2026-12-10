@@ -5,22 +5,11 @@
 # these to argv: (command, script) or | quote (shell, raw) is follow-up work; each
 # removes its line here.
 ops/ansible/roles/admit-audit/tasks/deploy.yml :: Package admit-audit source into base64 tarball
-ops/ansible/roles/ca-signing-host/tasks/main.yml :: Build bundle-create binary
-ops/ansible/roles/ca-signing-host/tasks/main.yml :: Build bundle-extract binary
-ops/ansible/roles/ca-signing-host/tasks/main.yml :: Configure git safe.directory for the shared repo
 ops/ansible/roles/compliance-proxy/handlers/main.yml :: reload compliance-proxy compose
 ops/ansible/roles/compliance-proxy/tasks/main.yml :: Bring up compliance-proxy sidecars (idempotent)
 ops/ansible/roles/e2e-canary/tasks/main.yml :: e2e-canary | docker compose up -d (recreate when the file changed)
 ops/ansible/roles/egress-shaping/tasks/main.yml :: egress-shaping | belt-and-braces teardown (revert qdisc + drop nft table)
 ops/ansible/roles/goat-fed-republisher/tasks/main.yml :: republisher | the certificate carries the name the core admits
-ops/ansible/roles/goat-host-firewall/tasks/apply.yml :: host-firewall | load the candidate (one transaction)
-ops/ansible/roles/goat-host-firewall/tasks/apply.yml :: host-firewall | the kernel accepts it
-ops/ansible/roles/goat-peering-forwarder/tasks/absent.yml :: peering-forwarder | absent | load it (replaces only this table)
-ops/ansible/roles/goat-peering-forwarder/tasks/carrier-key.yml :: peering-forwarder | make each carrier's private key if there is none
-ops/ansible/roles/goat-peering-wg/tasks/carrier-key.yml :: peering-wg | carrier | make the carrier's private key if there is none
-ops/ansible/roles/goat-peering-wg/tasks/carrier.yml :: peering-wg | carrier | read the carrier's public key
-ops/ansible/roles/goat-peering-wg/tasks/transport-key.yml :: peering-wg | make the private key if there is none
-ops/ansible/roles/goat-peering-wg/tasks/transport-live.yml :: peering-wg | peering key | the public half of the key on disk
 ops/ansible/roles/goat-zenoh-portal/tasks/main.yml :: Read the Traefik dynamic dir to check referenced middlewares exist
 ops/ansible/roles/goat-zenoh/tasks/acl-migrate.yml :: F-258 migrate | BYTE-VERIFY reassembled == live
 ops/ansible/roles/goat-zenoh/tasks/acl-migrate.yml :: F-258 migrate | capture the drift diff if verify failed
@@ -62,13 +51,8 @@ ops/ansible/roles/snitch-bundle/tasks/Linux.yml :: Extract snitch probe key from
 ops/ansible/roles/spire/tasks/agent-only.yml :: spire agent-only | export the trust bundle on the CA holder
 ops/ansible/roles/spire/tasks/agent-only.yml :: spire agent-only | mint a join token on the CA holder
 ops/ansible/roles/spire/tasks/agent-only.yml :: spire agent-only | up spire-agent
-ops/ansible/roles/spire/tasks/main.yml :: spire | bootstrap federated partner bundles (one-time bundle set)
-ops/ansible/roles/spire/tasks/main.yml :: spire | check which registration entries exist
-ops/ansible/roles/spire/tasks/main.yml :: spire | create missing registration entries (CN-bearing via dns_name)
 ops/ansible/roles/spire/tasks/main.yml :: spire | drop a retired partner's bundle from the SPIRE datastore
 ops/ansible/roles/spire/tasks/main.yml :: spire | export trust-bundle (CA) to host for the router to trust
-ops/ansible/roles/spire/tasks/main.yml :: spire | generate one-time join token (only when agent not yet attested)
-ops/ansible/roles/spire/tasks/main.yml :: spire | wait for spire-server healthcheck
 ops/ansible/roles/surface-visit/tasks/main.yml :: surface-visit | write a deploy marker through the door log
 ops/ansible/roles/tang-server/tasks/main.yml :: Generate Tang ECDH keys (only when the server has none)
 ops/ansible/roles/traefik-compression-metrics/tasks/main.yml :: traefik-compression-metrics | read back what was published
@@ -77,4 +61,3 @@ ops/ansible/roles/wg-cp0-client/tasks/main.yml :: Generate fresh wg-cp0 keypair 
 ops/ansible/roles/wg-cp0-client/tasks/main.yml :: Read on-disk privkey
 ops/ansible/roles/wg-cp0-server/tasks/main.yml :: Generate fresh wg-cp0 keypair (when no on-disk key exists)
 ops/ansible/roles/wg-cp0-server/tasks/main.yml :: Read on-disk privkey + derive pubkey
-ops/ansible/roles/zenoh/tasks/main.yml :: Start zenoh router

@@ -33,8 +33,9 @@ const AUDIT_QUERY_TIMEOUT: Duration = Duration::from_secs(5);
 
 // ---------------------------------------------------------------------------
 // Wire type — hand-written prost-derive struct. Keep field tags in lock-step
-// with ops/zenoh-trial-peers/operator-action-audit/proto/operator_action_v1.proto
-// (there is NO build.rs codegen — same convention as fabric-health / time-health).
+// with proto/events/operator_action_v1.proto; tests/event_protos.rs refuses a
+// difference (there is NO build.rs codegen — same convention as fabric-health /
+// time-health).
 // ---------------------------------------------------------------------------
 
 #[derive(Clone, PartialEq, prost::Message)]
@@ -240,6 +241,8 @@ fn args_digest(redacted_summary: &str) -> String {
 /// be pasted in directly). Returns the parsed recipients, or an error naming
 /// the offending entry. An empty/unset env => `Ok(empty)` so the caller can take
 /// the best-effort fallback path rather than treating "not configured" as fatal.
+// age 0.13 marks X25519 encryption deprecated; the roster is X25519 (above).
+#[allow(deprecated)]
 fn load_recipients() -> anyhow::Result<Vec<age::x25519::Recipient>> {
     let raw = std::env::var("GOAT_OPERATOR_AGE_RECIPIENTS").unwrap_or_default();
     let mut out = Vec::new();
@@ -258,6 +261,7 @@ fn load_recipients() -> anyhow::Result<Vec<age::x25519::Recipient>> {
 /// Encrypt `plaintext` to the given X25519 recipients, binary (non-armored)
 /// age format. Mirrors the Go `encryptAgePEM` shape (age.Encrypt -> write ->
 /// close) at ops/enrollment/cmd/ca-init/main.go.
+#[allow(deprecated)]
 fn encrypt_to_roster(
     plaintext: &[u8],
     recipients: &[age::x25519::Recipient],
@@ -266,11 +270,9 @@ fn encrypt_to_roster(
         anyhow::bail!("no age recipients configured (GOAT_OPERATOR_AGE_RECIPIENTS)");
     }
     // age 0.11 takes an iterator of `&dyn Recipient` and returns a Result.
-    let recs = recipients
-        .iter()
-        .map(|r| r as &dyn age::Recipient);
-    let encryptor = age::Encryptor::with_recipients(recs)
-        .map_err(|e| anyhow::anyhow!("age encryptor: {e}"))?;
+    let recs = recipients.iter().map(|r| r as &dyn age::Recipient);
+    let encryptor =
+        age::Encryptor::with_recipients(recs).map_err(|e| anyhow::anyhow!("age encryptor: {e}"))?;
     let mut out = Vec::new();
     let mut writer = encryptor
         .wrap_output(&mut out)
@@ -278,7 +280,9 @@ fn encrypt_to_roster(
     writer
         .write_all(plaintext)
         .map_err(|e| anyhow::anyhow!("age write: {e}"))?;
-    writer.finish().map_err(|e| anyhow::anyhow!("age finish: {e}"))?;
+    writer
+        .finish()
+        .map_err(|e| anyhow::anyhow!("age finish: {e}"))?;
     Ok(out)
 }
 
@@ -309,8 +313,8 @@ fn decrypt_from_identity(
             identity_path.display()
         );
     }
-    let decryptor = age::Decryptor::new(ciphertext)
-        .map_err(|e| anyhow::anyhow!("age decryptor: {e}"))?;
+    let decryptor =
+        age::Decryptor::new(ciphertext).map_err(|e| anyhow::anyhow!("age decryptor: {e}"))?;
     let mut reader = decryptor
         .decrypt(identities.iter().map(|i| i as &dyn age::Identity))
         .map_err(|e| anyhow::anyhow!("age decrypt (not encrypted to your key?): {e}"))?;
@@ -611,7 +615,9 @@ async fn run_ops(ctx: &super::Ctx, args: AuditOpsArgs) -> anyhow::Result<()> {
             print_row(&row, args.json);
         };
         let _ = session.close().await;
-        anyhow::bail!("audit watch on `{pattern}` ended (connection lost, not Ctrl-C) — {recv_error}");
+        anyhow::bail!(
+            "audit watch on `{pattern}` ended (connection lost, not Ctrl-C) — {recv_error}"
+        );
     }
 
     // One-shot: query the rocksdb-backed storage for stored events. Mirrors
@@ -662,10 +668,7 @@ async fn run_ops(ctx: &super::Ctx, args: AuditOpsArgs) -> anyhow::Result<()> {
         for r in &rows {
             print_row(r, false);
         }
-        let decoded = rows
-            .iter()
-            .filter(|r| matches!(r, Row::Decoded(_)))
-            .count();
+        let decoded = rows.iter().filter(|r| matches!(r, Row::Decoded(_))).count();
         eprintln!("{decoded} event(s) decoded, {} total", rows.len());
         if rows.is_empty() {
             eprintln!(
@@ -721,10 +724,7 @@ fn print_row(row: &Row, json: bool) {
         }
         Row::Undecryptable { key } => {
             if json {
-                println!(
-                    "{}",
-                    serde_json::json!({"undecryptable": true, "key": key})
-                );
+                println!("{}", serde_json::json!({"undecryptable": true, "key": key}));
             } else {
                 println!("{key}  <undecryptable: not encrypted to your key>");
             }
@@ -888,6 +888,7 @@ mod tests {
     }
 
     #[test]
+    #[allow(deprecated)]
     fn age_round_trips_protobuf_body() {
         // Generate an ephemeral X25519 identity, encrypt to its recipient, and
         // decrypt back — the exact §7 path (whole encoded message encrypted).
@@ -906,7 +907,10 @@ mod tests {
         let plaintext = action.encode_to_vec();
 
         let ciphertext = encrypt_to_roster(&plaintext, &[recipient]).expect("encrypt");
-        assert_ne!(ciphertext, plaintext, "wire bytes are ciphertext, not plaintext");
+        assert_ne!(
+            ciphertext, plaintext,
+            "wire bytes are ciphertext, not plaintext"
+        );
 
         // Write the identity to a temp file and decrypt through the file path
         // (exercises decrypt_from_identity end-to-end, the read-side helper).

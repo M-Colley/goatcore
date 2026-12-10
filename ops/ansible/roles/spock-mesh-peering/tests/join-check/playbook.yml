@@ -1,0 +1,22 @@
+---
+# Runs the join check (tasks/join-check.yml) on localhost against the stand-in
+# docker in bin/: this site is site_here in container pg-here, its one peer is
+# site_peer in pg-peer. run.sh names the hub (-e goatnet_hub_site) and each
+# container's subscriptions and authorizations.
+- name: spock-mesh-peering | join check
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    spock_mesh_postgres_container: pg-here
+    spock_mesh_local_node_name: site_here
+    spock_db:
+      name: netbird
+    spock_mesh_target_peers:
+      - inventory_hostname: peer
+        node_name: site_peer
+  tasks:
+    - name: The join check
+      ansible.builtin.include_role:
+        name: spock-mesh-peering
+        tasks_from: join-check.yml

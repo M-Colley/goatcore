@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=Run wal-retention-governor every {{ wal_retention_governor_interval }}
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec={{ wal_retention_governor_interval }}
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

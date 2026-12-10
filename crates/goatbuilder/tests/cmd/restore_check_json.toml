@@ -1,0 +1,11 @@
+# restore-check --json prints the goat-restore-check/v1 record and still refuses (GB-674).
+bin.name = "goatbuilder"
+args = ["restore-check", "tests/fixtures/restore-check/refused", "--kind", "files", "--json"]
+status.code = 1
+stdout = """
+{"bytes":63,"files":3,"kind":"files","passed":false,"refused":[{"path":"etc/cron.d/job","why":"a cron entry (by its name or directory)"},{"path":"run.sh","why":"a script (a #! line)"}],"schema":"goat-restore-check/v1"}
+"""
+stderr = """
+goatbuilder: the restore holds something other than data: 2 paths refused, 3 files read (etc/cron.d/job, run.sh). In an eviction rebuild a restore is loaded only when it holds data only (ADR 1319 decision 9)
+  (GB-674 — goatbuilder explain GB-674)
+"""

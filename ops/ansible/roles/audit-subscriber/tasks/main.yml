@@ -308,6 +308,7 @@
     mode: "0644"
 
 - name: audit-subscriber | render .env (S3 creds; mode 0600)
+  diff: false
   ansible.builtin.template:
     src: env.j2
     dest: "{{ audit_subscriber_compose_dir }}/.env"

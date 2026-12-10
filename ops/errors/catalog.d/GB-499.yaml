@@ -1,0 +1,14 @@
+code: GB-499
+tool: goatbuilder
+title: the re-seed will not read a table that changed under it or holds a column type defined outside pg_catalog
+what: "spock-reseed reads a replicated table's rows only after taking the table's lock and checking, in the same transaction, that the name still means the plain table it looked up, with the same owner, and that every column's type (with a domain's base type, an array's element type, a composite type's members and a range's subtype) is defined in pg_catalog. The table named in the message failed that check, so the step stopped before reading it. The message names the table and, for a type, the column."
+causes:
+  - "the table was renamed, replaced or given another owner while the re-seed ran"
+  - "a column of the table has a type, domain or enum created in the database rather than one of Postgres's own"
+fixes:
+  - "for a changed table: run the step again"
+  - "for a column type: change the column to a Postgres type (for example text with a CHECK constraint), then run the step again"
+read: docs/operations/spock-site-rebuild.md
+exit: 1
+matches:
+  - "GB-499: "

@@ -73,8 +73,9 @@ crutch_traefik_image: "traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b0
 crutch_data_root: "/opt/docker-data/goat-public-mtls-crutch"
 
 # CRL refresh — pulls the offline-enrollment CRL on the cadence below and
-# writes atomically to {{ crutch_crl_path_host }}. Traefik's file-watcher
-# picks up the change without restart.
+# writes it atomically to {{ crutch_data_root }}/traefik/crl.pem, the file the
+# Traefik container mounts at crutch_crl_path_host. Traefik does not read it
+# yet: revocation at the crutch gate is designed, not built (docs/design/env-doors.md).
 crutch_crl_endpoint: ""  # e.g. https://mgmt.vega.internal/crl/mobile-revoked.pem
 crutch_crl_path_host: "/etc/traefik/crl.pem"
 crutch_crl_pull_interval_seconds: 300            # 5 min cadence (design §6)

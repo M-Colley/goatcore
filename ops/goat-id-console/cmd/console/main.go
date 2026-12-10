@@ -20,14 +20,15 @@ import (
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/audit"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/config"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/enrollwatch"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/fipsmode"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/handlers"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/hydra"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/kratos"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/orgstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/permissions"
+	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/siteid"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/spiffemtls"
-	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/store"
 )
 
 const version = "0.1.0"
@@ -36,6 +37,7 @@ func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{
 		Level: slog.LevelInfo,
 	})))
+	fipsmode.Log(slog.Default())
 	if err := run(); err != nil {
 		slog.Error("fatal", slog.String("err", err.Error()))
 		os.Exit(1)
@@ -62,6 +64,9 @@ func run() error {
 		)
 	}
 
+	cfg.Site.Log(slog.Default())
+	siteid.LogWriteClasses(slog.Default(), cfg.Site, cfg.WriteClasses)
+
 	perms, err := permissions.Load(cfg.PermissionsYAMLPath)
 	if err != nil {
 		return fmt.Errorf("permissions: %w", err)
@@ -75,7 +80,6 @@ func run() error {
 		hydraClients[key] = hydra.NewClient(idp.HydraAdminURL)
 	}
 
-	invites := store.NewMemory()
 	var auditEmitter audit.Emitter
 	if cfg.AuditBackend == "file" {
 		fe, ferr := audit.NewFileEmitter(200, cfg.AuditFilePath)
@@ -98,18 +102,24 @@ func run() error {
 	if err := requireDSN("ONBOARD_DB_DSN", cfg.OnboardDBDSN, "ONBOARD_DB_PATH"); err != nil {
 		return err
 	}
-	onboard, err := onboardstore.Open(cfg.OnboardDBDSN)
+	// With a site configured the store stamps new rows with it and limits
+	// runner claims and reapers to rows this site owns (design
+	// island-mode-multi-writer.md §3.1, class 2).
+	onboard, err := onboardstore.Open(cfg.OnboardDBDSN, onboardstore.WithSite(cfg.Site))
 	if err != nil {
 		return fmt.Errorf("onboard store: %w", err)
 	}
 	defer func() { _ = onboard.Close() }() //nolint:errcheck // process-exit cleanup cannot change a completed request
 	slog.Info("onboarding store opened")
+	// The console's admin invites (POST /invites) are rows of the onboarding
+	// store's admin_invites table (inventory C38).
+	invites := onboard.AdminInvites()
 
 	// Org registry (ADR 1112) — its own database beside the onboarding store's.
 	if err := requireDSN("ORG_DB_DSN", cfg.OrgDBDSN, "ORG_DB_PATH"); err != nil {
 		return err
 	}
-	orgs, err := orgstore.Open(cfg.OrgDBDSN)
+	orgs, err := orgstore.Open(cfg.OrgDBDSN, orgstore.WithSite(cfg.Site))
 	if err != nil {
 		return fmt.Errorf("org store: %w", err)
 	}
@@ -130,7 +140,18 @@ func run() error {
 	// the derived affiliation.kind). Failure is logged, not fatal: a stuck
 	// sweep must not keep the console down, and one failed row does not stop
 	// the rest, so the counts are reported alongside any failure.
-	done, left, err := srv.CompleteDrafts(context.Background())
+	// The jobs below write owned records (write class 2) on a timer or at
+	// start. Away from the hub they run only while class 2 is open at this
+	// site; the HTTP routes have their own gate (handlers/write_classes.go).
+	ownedWrites := cfg.WriteClassOpen(siteid.ClassOwnedRecord)
+	if !ownedWrites {
+		slog.Info("write class 2 is not open at this site: the draft sweep, the enrollment watcher, the stale-invite sweep and the stale-claim requeue sweep do not run here",
+			slog.String("site", cfg.Site.Site), slog.String("hub", cfg.Site.Hub))
+	}
+	var done, left int
+	if ownedWrites {
+		done, left, err = srv.CompleteDrafts(context.Background())
+	}
 	if err != nil {
 		slog.Warn("onboarding draft sweep: some rows failed", slog.Any("err", err))
 	}
@@ -162,9 +183,9 @@ func run() error {
 		Interval: cfg.EnrollWatchInterval,
 		Audit:    auditEmitter,
 	}
-	if enrollWatcher.Enabled() {
+	if ownedWrites && enrollWatcher.Enabled() {
 		go enrollWatcher.Run(ctx)
-	} else {
+	} else if ownedWrites {
 		slog.Info("enrollment watcher disabled (no ENROLL_WATCH_NB_TOKEN); proposals stay at `onboarded`")
 	}
 
@@ -177,7 +198,7 @@ func run() error {
 	// proposal is pending — so an invite sweep hung off it would quietly stop
 	// running in three situations that have nothing to do with invites. This
 	// touches only the console's own SQLite.
-	if cfg.InviteArchiveAfter > 0 {
+	if ownedWrites && cfg.InviteArchiveAfter > 0 {
 		// Say the sweep is armed, once, at boot. Without this line the healthy
 		// steady state — nothing stale, nothing moved — is INDISTINGUISHABLE
 		// from the sweep never having started, because the only other output is
@@ -220,22 +241,22 @@ func run() error {
 				}
 			}
 		}()
-	} else {
+	} else if ownedWrites {
 		slog.Info("stale-invite sweep disabled (ONBOARD_INVITE_ARCHIVE_AFTER=off); dead invites stay on the working list")
 	}
 
 	// Stale-claim requeue sweep (goat#977): a claim a dead runner abandoned has
 	// no other exit, so this puts it back on the runner's queue. See
 	// RequeueStaleClaims.
-	if cfg.ClaimRequeueAfter > 0 {
+	if ownedWrites && cfg.ClaimRequeueAfter > 0 {
 		// Announce at boot so a healthy empty steady state is distinguishable
 		// from the sweep never starting (same as the invite sweep).
 		slog.Info("stale-claim requeue sweep armed",
 			slog.Duration("requeue_after", cfg.ClaimRequeueAfter),
+			slog.Duration("every", cfg.ClaimSweepEvery),
 			slog.String("moves", "onboarding -> approved, offboarding -> offboard-requested"))
 		go func() {
-			// Minute granularity: the window is minutes, not days.
-			const sweepEvery = time.Minute
+			sweepEvery := cfg.ClaimSweepEvery
 			sweep := func() {
 				moved, err := onboard.RequeueStaleClaims(ctx, cfg.ClaimRequeueAfter)
 				if err != nil {
@@ -278,7 +299,7 @@ func run() error {
 				}
 			}
 		}()
-	} else {
+	} else if ownedWrites {
 		slog.Info("stale-claim requeue sweep disabled (ONBOARD_CLAIM_REQUEUE_AFTER=off); a claim a runner never reports back on stays stuck")
 	}
 
@@ -326,6 +347,37 @@ func run() error {
 		}()
 	}
 
+	// Front-door listener (Traefik -> console), default OFF: the same routes over
+	// mutual TLS, admitting only the front door's SPIFFE ID (ADR 1302 decision
+	// 2). Fail-closed like the onboarding listener.
+	var frontDoorServer *http.Server
+	if cfg.FrontDoorTLSEnabled {
+		tlsCfg, err := spiffemtls.ServerConfig(
+			cfg.MTLSOnboardCertFile, cfg.MTLSOnboardKeyFile, cfg.MTLSOnboardBundleFile,
+			cfg.FrontDoorAllowedClientIDs,
+		)
+		if err != nil {
+			return fmt.Errorf("front-door mTLS listener: %w", err)
+		}
+		frontDoorServer = &http.Server{
+			Addr:              cfg.FrontDoorTLSAddr,
+			Handler:           srv.Routes(),
+			TLSConfig:         tlsCfg,
+			ReadHeaderTimeout: 5 * time.Second,
+			ReadTimeout:       15 * time.Second,
+			WriteTimeout:      30 * time.Second,
+			IdleTimeout:       60 * time.Second,
+		}
+		go func() {
+			slog.Info("front-door mTLS listener",
+				slog.String("addr", frontDoorServer.Addr),
+				slog.Any("allowed_client_spiffe_ids", cfg.FrontDoorAllowedClientIDs))
+			if err := frontDoorServer.ListenAndServeTLS("", ""); err != nil && !errors.Is(err, http.ErrServerClosed) {
+				errCh <- err
+			}
+		}()
+	}
+
 	select {
 	case <-ctx.Done():
 		slog.Info("shutdown signal received")
@@ -338,6 +390,11 @@ func run() error {
 	if mtlsServer != nil {
 		if err := mtlsServer.Shutdown(shutdownCtx); err != nil {
 			slog.Warn("mTLS listener shutdown", slog.String("err", err.Error()))
+		}
+	}
+	if frontDoorServer != nil {
+		if err := frontDoorServer.Shutdown(shutdownCtx); err != nil {
+			slog.Warn("front-door mTLS listener shutdown", slog.String("err", err.Error()))
 		}
 	}
 	if err := httpServer.Shutdown(shutdownCtx); err != nil {

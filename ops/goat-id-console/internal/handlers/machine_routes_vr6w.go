@@ -9,6 +9,7 @@ package handlers
 // TestTargetGate_coversEveryTargetRoute.
 var machineRecordRoutesVr6w = map[string]string{
 	"GET /api/onboard/actions":                         "read only, no credential",
+	"GET /api/onboard/departures":                      "departures register read; handles only, no login email, no credential",
 	"GET /api/onboard/invites":                         "onboarding invite record, not a login identity",
 	"GET /api/onboard/invites/{id}":                    "onboarding invite record, not a login identity",
 	"GET /api/onboard/operator-keys":                   "operator-key request record; two-person rule in the store",
@@ -41,6 +42,7 @@ var machineRecordRoutesVr6w = map[string]string{
 	"POST /api/onboard/proposals/{id}/github":          "proposal record, not a login identity",
 	"POST /api/onboard/proposals/{id}/github-request":  "proposal record, not a login identity",
 	"POST /api/onboard/proposals/{id}/offboard-claim":  "runner claim of a queued access cut",
+	"POST /api/onboard/proposals/{id}/offboard-finish": "records the finish step's outcome on a departure; changes no access",
 	"POST /api/onboard/proposals/{id}/onboarded":       "runner bookkeeping: marks a minted proposal onboarded",
 	"POST /api/onboard/proposals/{id}/reject":          "proposal record, not a login identity",
 	"POST /api/onboard/proposals/{id}/repo-access":     "proposal record, not a login identity",

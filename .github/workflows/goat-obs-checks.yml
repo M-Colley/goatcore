@@ -39,6 +39,8 @@ on:
       - 'ops/scripts/reap-orphans.py'
       - 'ops/scripts/test_reap_orphans.py'
       - 'ops/scripts/sync-slot-anchors.py'
+      # Where the registry is (admin_stores_shared_database, ADR 1296).
+      - 'ops/ansible/roles/goat-zenoh-portal-store/defaults/main.yml'
       # The Thor probe's delivery-stall counters feed rules/zenoh-wedge.yml.
       - 'ops/relay/health/zenoh-router-signals.py'
       - 'ops/relay/health/test_zenoh_router_signals.py'
@@ -56,6 +58,19 @@ on:
       - 'ops/relay/health/test_relay_metrics_ingest_allowlist.py'
       - 'ops/relay/health/test_relay_metrics_ingest.py'
       - 'ops/relay/health/test_atomic_ingest.py'
+      - 'ops/relay/health/relay-metrics-ingest-openssl.cnf'
+      - 'ops/relay/health/test_relay_metrics_ingest_frontdoor.py'
+      # The publishers that post to it send valid JSON on their first run.
+      - 'ops/relay/metrics-publish.sh'
+      - 'ops/relay/health/host-net-publish.sh'
+      - 'ops/relay/health/test_publishers_first_run.py'
+      # The peer-names writer carries each peer's owner (peer-identity-resolution.md).
+      - 'ops/relay/health/relay-peer-names.py'
+      - 'ops/relay/health/test_relay_peer_names_owner.py'
+      - 'ops/relay/health/test_peer_names_role.py'
+      - 'ops/ansible/roles/relay-health/tasks/peer-names.yml'
+      - 'ops/identity/peerowner.py'
+      - 'ops/identity/test_peerowner.py'
       - 'ops/ci/check-grafana-dashboard-promql.sh'
       - 'ops/ci/check-textfile-exposition.sh'
       - 'ops/ci/check-blackbox-covers-registry.sh'
@@ -64,10 +79,18 @@ on:
       - 'ops/ansible/roles/obs-host/**'
       - 'ops/ansible/roles/observability/templates/alertmanager.yml.j2'
       - 'ops/ci/check-alertmanager-renders.py'
+      - 'ops/ci/check-alertmanager-inhibits-name-alerts.py'
+      - 'ops/compose/mgmt-host/monitoring/alertmanager.yml'
       - 'ops/ci/test_zenoh_admission_routing.py'
+      - 'ops/ci/test_spock_ceiling_refused_routing.py'
+      # The mgmt host's node-exporter reads the textfile directory spock-drift-watch writes.
+      - 'ops/compose/mgmt-host/docker-compose.obs.yml'
+      - 'ops/ansible/roles/spock-drift-watch/defaults/main.yml'
       - 'ops/ci/check-alert-severity-deliverable.py'
       - 'ops/ci/check-obs-rules-have-scrapers.sh'
       - 'ops/ci/test_obs_rule_sources.py'
+      - 'ops/ci/test_alertmanager_receiver_guard.py'
+      - 'ops/ansible/obs-alertmanager-render.yml'
       # The dashboards are an input to the PromQL parse check.
       - 'ops/compose/goat-obs/grafana/dashboards/**'
       # A goatnet's group_vars are inputs to the stream-exclusion and blackbox
@@ -103,7 +126,7 @@ jobs:
       PROM_VERSION: '2.54.1'
       PROM_SHA256: '31715ef65e8a898d0f97c8c08c03b6b9afe485ac84e1698bcfec90fc6e62924f'
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: install promtool (version-pinned + checksum-verified)
         run: |
@@ -137,6 +160,14 @@ jobs:
       - name: promtool test rules
         working-directory: ops/compose/goat-obs/prometheus
         run: promtool test rules tests/*.yml
+
+      # The exporter's own queries (postgres-exporter/queries.yml) against the
+      # exporter image the stack pins and a real PostgreSQL: a query that
+      # fails in one database fails the whole scrape, which no promtool test
+      # can see.
+      - name: postgres-exporter queries against a real PostgreSQL
+        timeout-minutes: 5
+        run: bash ops/compose/goat-obs/postgres-exporter/test-queries.sh
 
       # The mgmt-host compose stack's own Prometheus (docker-compose.obs.yml,
       # the same v2.54.1) loads monitoring/rules/*.yml, which no step checked:
@@ -198,8 +229,14 @@ jobs:
       # run on the assembled tree of the repository that holds them.
       - name: alertmanager templates render a clean pager severity — previously run by nothing
         run: python3 ops/ci/check-alertmanager-renders.py
+      - name: every alert an Alertmanager inhibit rule names is defined by a rule
+        run: |
+          python3 ops/ci/check-alertmanager-inhibits-name-alerts.py --self-test
+          python3 ops/ci/check-alertmanager-inhibits-name-alerts.py
       - name: admission pages preserve short failures and receiver fan-out
         run: python3 ops/ci/test_zenoh_admission_routing.py
+      - name: a platform-admin grant refused away from the hub pages the critical receivers
+        run: python3 ops/ci/test_spock_ceiling_refused_routing.py
       - name: every alert rule's severity is one the pager delivers — previously run by nothing
         run: python3 ops/ci/check-alert-severity-deliverable.py
 
@@ -208,8 +245,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
@@ -228,6 +265,9 @@ jobs:
       # live; its fixtures (a scratch tree per case) run here.
       - name: every alert rule's metric has a scraper — the guard proves itself on fixtures
         run: python3 ops/ci/test_obs_rule_sources.py
+
+      - name: The scoped Alertmanager render refuses to drop a receiver
+        run: python3 ops/ci/test_alertmanager_receiver_guard.py
 
       - name: identity-reconcile
         working-directory: ops/compose/goat-obs/identity-reconcile
@@ -277,3 +317,23 @@ jobs:
         run: |
           python -m py_compile relay-metrics-ingest.py
           python -W error::ResourceWarning -m unittest test_atomic_ingest -v
+
+      # The front-door listener Traefik reaches over mutual TLS (ADR 1302):
+      # TLS 1.3, AES-GCM, SecP256r1MLKEM768/P-256/P-384, Traefik's SPIFFE ID only.
+      # Needs the openssl CLI.
+      - name: relay-metrics-ingest front door (mutual TLS)
+        working-directory: ops/relay/health
+        run: |
+          python -W error::ResourceWarning -m unittest test_relay_metrics_ingest_frontdoor -v
+
+      - name: relay publishers send valid JSON on their first run
+        working-directory: ops/relay/health
+        run: |
+          python -W error::ResourceWarning -m unittest test_publishers_first_run -v
+
+      - name: peer owners (shared client + relay-peer-names writer)
+        run: |
+          python -m pip install --quiet jinja2 pyyaml
+          python -m py_compile ops/relay/health/relay-peer-names.py
+          python -W error::ResourceWarning ops/identity/test_peerowner.py
+          cd ops/relay/health && python -W error::ResourceWarning -m unittest test_relay_peer_names_owner test_peer_names_role -v

@@ -1,7 +1,7 @@
 # teardown.yaml — how each standup step comes down, for `goatbuilder teardown`
 # and ops/scripts/goat-teardown.sh (ADR 1201: both avenues read this file).
 #
-# A teardown walks the standup's applied steps in reverse. Each step is matched
+# A teardown walks the standup's applied steps ([A]) in reverse. Each step is matched
 # by the start of its label (after any "[internet] ", "[lan] " or "[joiner] "
 # tag) and declared as one of:
 #
@@ -19,6 +19,13 @@
 #                 and `{site}` are filled in). Not a service stop, so
 #                 `--services` lists it as left in place; a full teardown whose
 #                 range reaches no refused step runs it.
+#   forget-stale  run the declared `run` line on the operator machine, in a full
+#                 teardown and under `--services` alike. For a step whose only
+#                 trace outside the NetBird account is a copy the operator
+#                 machine keeps (a stored token): the line clears a copy only
+#                 when the standing control plane proves it stale, and touches
+#                 no host and no account. The one action a tool step ([T]) can
+#                 carry: teardown walks a [T] step only when it is declared so.
 #   keep          nothing to reverse here (a gate, a file written on the laptop,
 #                 the host baseline the next standup reuses).
 #   refused       reversing it destroys data (the NetBird account, the identity
@@ -40,6 +47,18 @@ steps:
     action: compose-down
     component: synth-vendors
     dirs: [{var: synth_vendor_compose_dir, default: /opt/synth-vendors}]
+  - label: "isitup status page"
+    action: service-stop
+    component: isitup
+    project: /opt/mgmt-host
+    services: [isitup, oauth2-proxy-isitup]
+    why: "the status page and its fence; their Hydra client stays in the identity store, and the next standup starts them again"
+  - label: "id-admin console"
+    action: service-stop
+    component: id-admin-console
+    project: /opt/mgmt-host
+    services: [goat-id-console, goat-id-console-spiffe-helper]
+    why: "the admin console and its SVID helper; its Hydra client and SPIRE entry stay, and the next standup starts them again"
   - label: "grant-keyd"
     action: compose-down
     component: grant-keyd
@@ -64,38 +83,79 @@ steps:
     component: mesh-coredns
     dirs: [{var: mesh_coredns_dir, default: /opt/goat/dns}]
     why: "the nameserver group that points peers at it is a NetBird account row; it stays with the account baseline"
+  - label: "the dashboard's admin reconcile"
+    action: systemd-stop
+    component: netbird-admin-reconcile
+    units: ["netbird-admin-reconcile.timer", "netbird-admin-reconcile.service"]
   - label: "netbird account baseline"
     action: refused
     why: "writes rows into the NetBird account; removing them is an account change, not a service stop"
   - label: "mint the NetBird service identities"
+    action: forget-stale
+    component: service-identity-tokens
+    run: "python3 '{repo}/ops/scripts/netbird-service-identities.py' {site} --clear-stale {site} </dev/null"
+    why: "the service users stay in the NetBird account; a stored token it no longer authenticates is cleared where the mint wrote it"
+  - label: "the site's own hosts' peers in its INFRA group"
     action: refused
-    why: "service users live in the NetBird account and their tokens in the secrets store"
+    why: "group membership lives in the NetBird account"
+  - label: "enrol the site's own hosts on its mesh"
+    action: refused
+    why: "a host's peer lives in the NetBird account; netbird down on the host and removing its peer is an account change"
   - label: "declared NetBird"
     action: refused
     why: "the declared ACL lives in the NetBird account"
   - label: "register OIDC clients"
     action: refused
     why: "clients live in the identity store (Hydra)"
+  - label: "TLS routes for the mgmt stack"
+    action: service-stop
+    component: traefik
+    project: /opt/mgmt-host
+    services: [traefik]
+    why: "the LAN TLS front door; the route files and certificates stay on disk, and the next standup starts it again"
+  - label: "LAN service surface"
+    action: compose-down
+    component: lan-dns
+    dirs: [{var: lan_coredns_dir, default: /opt/lan-dns}]
+    why: "the LAN name server for the site's zone; Traefik comes down with the TLS routes step, and STUN (the coturn host package's unit) is left running"
+  - label: "fences in front of the dashboard"
+    action: service-stop
+    component: oauth2-proxy-dashboard
+    project: /opt/mgmt-host
+    services: [oauth2-proxy-dashboard, oauth2-proxy-dashboard-admin]
+    why: "the dashboard's oauth2-proxy fences; their Hydra clients stay in the identity store, and the next standup starts them again"
   - label: "dashboard"
     action: service-stop
     component: netbird-dashboard
     project: /opt/mgmt-host
     services: [dashboard, dashboard-admin]
-  - label: "SPIRE server on the founder"
+  - label: "SPIRE server on this site"
     action: service-stop
     component: spire
     project: /opt/mgmt-host
-    services: [spire-server]
+    services: [spire-server, spire-agent]
   - label: "zenoh router"
     action: compose-down
     component: goat-zenoh
     dirs: [{var: goat_zenoh_compose_dir, default: "/opt/<site>-zenoh"}]
+  - label: "mesh-enroll the goatnet's relay-health box"
+    action: keep
+    why: "the box stays a peer of its own goatnet; removing its peer is a NetBird account change, and the box itself is cloud infrastructure with its own teardown (terraform)"
+  - label: "record the relay-health box's mesh address"
+    action: keep
+    why: "a value written in the operator's tree; the next standup records it again"
+  - label: "dead-man watcher on the goatnet's relay-health box"
+    action: keep
+    why: "the watcher runs on the goatnet's cloud relay-health box, which is not a host of the site; it keeps listening for the site's heartbeat and pages when the site is down"
   - label: "mesh-enroll the hosts"
     action: keep
     why: "the host stays a peer of its own goatnet; removing the peer is a NetBird account change, and the next standup finds it enrolled"
   - label: "[signal federation]"
     action: refused
     why: "founder-side federation state; take it down by hand, both sides at once (federation_peers_for_a empty on each, then signal-federation-transport.yml on each; tutorial 2, Undo): the founder's signal proxy forwarding to this site, the founder's relay backend and pin for it, this site's tunnel to the founder's relays"
+  - label: "the relay hosts as goat_relay_hosts"
+    action: keep
+    why: "a one-line overlay inventory file naming the relay hosts; the relays outlive the site, and a joining site reads its founder's"
   - label: "relay tier"
     action: refused
     why: "the relays are shared cloud infrastructure, torn down by terraform, not by a site"
@@ -111,6 +171,9 @@ steps:
   - label: "re-run site-bootstrap"
     action: refused
     why: "the mgmt stack holds the database: NetBird account, Ory identities, Spock replication"
+  - label: "drift-watch on"
+    action: keep
+    why: "it renders drift-watch's peer list and grants the replicator SELECT on what drift-watch reads; drift-watch itself is site-bootstrap's, whose database the mgmt stack's refused teardown keeps"
   - label: "mgmt-stack (site-bootstrap"
     action: refused
     why: "the mgmt stack holds the database: NetBird account, Ory identities, Spock replication"

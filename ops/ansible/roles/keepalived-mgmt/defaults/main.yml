@@ -99,3 +99,8 @@ keepalived_allow_lone_node: false
 # auto-preempts B and produces a flap. Failback is operator-fired
 # (matches the no-auto-failback stance in the role README + ADR 0318).
 keepalived_nopreempt: true
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+keepalived_mgmt_packages:
+  - keepalived

@@ -1,4 +1,10 @@
 ---
+# First, before anything on the host changes: an encrypted LV's mount point
+# must be safe to mount over (encrypted-lv-mount-point-check.yml).
+- name: Check each encrypted LV's mount point before anything changes
+  ansible.builtin.include_tasks: encrypted-lv-mount-point-check.yml
+  when: (luks_encrypted_lvs | default([])) | length > 0
+
 - name: Install base cryptsetup tooling
   ansible.builtin.apt:
     name: "{{ luks_packages_base }}"
@@ -962,3 +968,13 @@
   loop_control:
     label: "{{ item.item.name }} (mounted={{ item.rc == 0 }})"
   when: item.rc != 0
+
+# Each service that requires a volume's mount starts now that it is mounted
+# (start-mount-consumers.yml): after a reboot locked the volume, it failed its
+# RequiresMountsFor dependency at boot. The drop-ins and the mount unit are
+# loaded first (the reload systemd handler).
+- name: Load the RequiresMountsFor drop-ins before any service starts
+  ansible.builtin.meta: flush_handlers
+
+- name: Start each service that requires a LUKS mount
+  ansible.builtin.include_tasks: start-mount-consumers.yml

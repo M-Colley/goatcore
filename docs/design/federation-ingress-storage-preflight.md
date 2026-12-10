@@ -30,8 +30,20 @@ explicit operator review.
 
 ## Observation and verdicts
 
-The edge role reads the core router's configuration from inside its container
-using an argument-vector command (`docker exec <core> cat <path>`). The path is
+The edge role reads the configuration the core router will run with once it
+restarts (`tasks/core-config-read.yml`, built). The goat-zenoh role mounts that
+configuration into the container as one file and writes it by rename, so a running
+router keeps the file it started with until it restarts. When a run owes the core
+its restart to phase 12's joint restart ([federation-key-rotation.md](federation-key-rotation.md)),
+the new receive stores are only in the host file while the edge's checks run. So
+when a bind mount covers the path (`docker inspect`, `.Mounts`: the deepest bind
+mount whose destination is the path or a directory above it), the role reads the
+host file at the mount's source on the core's host (`cat <host path>`); a path no
+bind mount covers is read from inside the container using an argument-vector
+command (`docker exec <core> cat <path>`). Mounts that cannot be read refuse the
+check, naming `docker inspect`'s error: the running container's copy can be stale,
+so it is never read in their place. Test:
+`roles/goat-zenoh-edge/tests/test-core-config-read.sh`. The path is
 the one the container was started with (`docker inspect`, `.Args`): `-c <path>`,
 `--config <path>`, `-c=<path>`, `-c<path>` (only when the path begins with `/` or `.`) or `--config=<path>`, never the value of another option (`-l`/`--listen`, `-e`/`--connect`, `-i`/`--id`, `--cfg`), so a core run by
 hand with `-c /etc/goat-core/config.json5` is read where it reads

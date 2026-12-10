@@ -40,7 +40,7 @@ Per ADR 0839:
 ## Per-task workflow
 
 ```
-operator: "great work, let's pause for now and pick up tomorrow"
+request: "Pause here; we continue tomorrow."
 
 your action:
   /handoff
@@ -51,7 +51,7 @@ your action:
 ```
 
 ```
-operator: "kick off the site rebuild"
+request: "Rebuild the test site."
 (implies: long task, likely overnight)
 
 your action:

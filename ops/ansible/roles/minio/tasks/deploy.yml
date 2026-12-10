@@ -121,6 +121,7 @@
   notify: minio compose changed
 
 - name: Render .env (root creds)
+  diff: false
   ansible.builtin.template:
     src: env.j2
     dest: "{{ minio_compose_dir }}/.env"
@@ -180,6 +181,7 @@
     label: "{{ item.policy_name }}"
 
 - name: Render mc-extra-users.env (per-user secrets, mc-init container env_file)
+  diff: false
   ansible.builtin.template:
     src: mc-extra-users.env.j2
     dest: "{{ minio_compose_dir }}/mc-extra-users.env"
@@ -218,10 +220,13 @@
 # 4. Bring up MinIO server
 
 - name: Pull MinIO + mc images
-  ansible.builtin.command:
-    cmd: docker compose pull
+  # pull-needed.py: no registry question for a digest the host holds.
+  ansible.builtin.script:
+    cmd: "{{ (role_path ~ '/../../files/pull-needed.py') | quote }} compose"
     chdir: "{{ minio_compose_dir }}"
-  changed_when: true
+    executable: python3
+  register: _minio_pull
+  changed_when: "'pulled: 0' not in _minio_pull.stdout"
 
 - name: Bring up MinIO server (mc-init runs only on demand below)
   ansible.builtin.command:

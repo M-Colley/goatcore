@@ -2,8 +2,8 @@ name: zenoh-pqc-image
 
 # Builds ops/zenoh/pqc-image/Dockerfile — the PQ-hybrid-TLS zenoh router
 # (docs/design/zenoh-pqc-tls.md): digest-pinned upstream eclipse/zenoh 1.9.0
-# with /zenohd rebuilt from the same source tag + the 14-line aws-lc-rs
-# CryptoProvider patch (X25519MLKEM768 preferred). Publishes to
+# with /zenohd rebuilt from the same source tag + the aws-lc-rs
+# CryptoProvider patch (X25519MLKEM768 preferred, SecP256r1MLKEM768 accepted). Publishes to
 # ghcr.io/usareur-af/zenoh-pqc.
 #
 # Per-arch native build + manifest combine (same pattern as
@@ -68,18 +68,18 @@ jobs:
     steps:
       - name: Resolve self-referential registry namespace (lowercased)
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
         if: github.event_name != 'pull_request'
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Build (${{ matrix.arch }})
         id: build
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: ops/zenoh/pqc-image
           file: ops/zenoh/pqc-image/Dockerfile
@@ -95,10 +95,10 @@ jobs:
         run: |
           set -euo pipefail
           # Fetch the exact rocksdb backend .so the ansible role bind-mounts
-          # (ops/ansible/roles/zenoh/defaults/main.yml url template).
+          # (ops/ansible/roles/goat-zenoh/defaults/main.yml url template).
           arch_triple="$([ "${{ matrix.arch }}" = amd64 ] && echo x86_64 || echo aarch64)"
           curl -sSfL -o /tmp/rocksdb.zip \
-            "https://github.com/eclipse-zenoh/zenoh-backend-rocksdb/releases/download/1.9.0/zenoh-backend-rocksdb-1.9.0-${arch_triple}-unknown-linux-musl-standalone.zip"
+            "https://github.com/eclipse-zenoh/zenoh-backend-rocksdb/releases/download/1.10.2/zenoh-backend-rocksdb-1.10.2-${arch_triple}-unknown-linux-musl-standalone.zip"
           mkdir -p /tmp/plugins && unzip -o /tmp/rocksdb.zip -d /tmp/plugins
           cat > /tmp/smoke.json5 <<'EOF'
           {
@@ -130,8 +130,12 @@ jobs:
       - name: Push by digest (${{ matrix.arch }})
         if: github.event_name != 'pull_request'
         id: push
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
+          # The attestations are signed in the attest job (ADR 1318); BuildKit's
+          # own would put attestation manifests in the index.
+          provenance: false
+          sbom: false
           context: ops/zenoh/pqc-image
           file: ops/zenoh/pqc-image/Dockerfile
           target: runtime
@@ -149,7 +153,7 @@ jobs:
           touch "/tmp/digests/${digest#sha256:}"
       - name: Upload digest
         if: github.event_name != 'pull_request'
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: digests-${{ matrix.arch }}
           path: /tmp/digests/*
@@ -164,25 +168,28 @@ jobs:
     permissions:
       contents: read
       packages: write
+    outputs:
+      image: ${{ steps.index.outputs.image }}
+      digest: ${{ steps.index.outputs.digest }}
     steps:
       - name: Resolve self-referential registry namespace (lowercased)
         run: echo "REGISTRY_IMAGE=ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/${IMAGE_NAME}" >> "$GITHUB_ENV"
       - name: Download digests
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           path: /tmp/digests
           pattern: digests-*
           merge-multiple: true
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Log in to GHCR
-        uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Docker metadata
         id: meta
-        uses: docker/metadata-action@c299e40c65443455700f0fdfc63efafe5b349051 # v5
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
         with:
           images: ${{ env.REGISTRY_IMAGE }}
           tags: |
@@ -197,9 +204,61 @@ jobs:
           # heredoc), and jq parses `Invalid literal at line 1, column 6`.
           META_JSON: ${{ steps.meta.outputs.json }}
         run: |
-          docker buildx imagetools create \
-            $(jq -cr '.tags | map("-t " + .) | join(" ")' <<< "$META_JSON") \
-            $(printf "${{ env.REGISTRY_IMAGE }}@sha256:%s " *)
+          mapfile -t tag_args < <(jq -r '.tags[] | "-t", .' <<< "$META_JSON")
+          sources=()
+          for digest in *; do sources+=("${REGISTRY_IMAGE}@sha256:${digest}"); done
+          docker buildx imagetools create "${tag_args[@]}" "${sources[@]}"
       - name: Inspect image
         run: |
           docker buildx imagetools inspect ${{ env.REGISTRY_IMAGE }}:latest
+
+      - name: The index digest, and an index of exactly the two platform images
+        id: index
+        env:
+          META_JSON: ${{ steps.meta.outputs.json }}
+        run: |
+          set -euo pipefail
+          # The sha- tag names this commit alone; latest or a version tag can move to another run's index.
+          tag=$(jq -r '[.tags[] | select(test(":sha-[0-9a-f]+$"))] | if length == 1 then .[0] else empty end' <<< "$META_JSON")
+          if [ -z "$tag" ]; then
+            echo "::error::no single sha- tag in the metadata tags"
+            exit 1
+          fi
+          docker buildx imagetools inspect "$tag" --format '{{json .Manifest}}' > index.json
+          digest=$(jq -r .digest index.json)
+          platforms=$(jq -r '[.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | join(" ")' index.json)
+          if [ "$platforms" != "linux/amd64 linux/arm64" ]; then
+            echo "::error::$tag ($digest) holds '$platforms', not linux/amd64 and linux/arm64 alone"
+            exit 1
+          fi
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "image=$REGISTRY_IMAGE" >> "$GITHUB_OUTPUT"
+          echo "- \`${{ env.REGISTRY_IMAGE }}@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # Signed provenance and per-platform SBOMs for an index published from main
+  # or a tag, the refs a pin may name (ADR 1318 decision 4). An index pushed
+  # from any other ref (a workflow_dispatch on a branch) is never attested.
+  # The action's steps run in this job, so the certificate names this
+  # workflow as the signer.
+  attest:
+    needs: [merge]
+    if: ${{ (github.ref == 'refs/heads/main' || startsWith(github.ref, 'refs/tags/')) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      # push-to-registry writes the attestations beside the image.
+      packages: write
+      # Signed under this job's OIDC identity, recorded in this repository's attestations.
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Provenance and per-platform SBOMs, signed and verified
+        uses: ./.github/actions/attest-image
+        with:
+          image: ${{ needs.merge.outputs.image }}
+          digest: ${{ needs.merge.outputs.digest }}
+          signer-workflow: .github/workflows/zenoh-pqc-image.yml

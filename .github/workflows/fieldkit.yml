@@ -1,0 +1,74 @@
+name: fieldkit
+
+# Fieldkit tools and the Bleating Edge design system (ops/fieldkit/,
+# docs/design/fieldkit-and-bleating-edge.md). One job: the scope guard, the
+# inlined design-system copy, the Gatepost mock's own tests, and a headless
+# browser run of every tool against its local mock. No pod or goatnet is needed.
+# The browser run uses the portal's Playwright install
+# (ops/goat-zenoh-portal/web/e2e, config playwright.fieldkit.config.ts), so
+# Fieldkit carries no package manifest of its own.
+# docs-guards.yml also runs the scope guard on docs and CI changes.
+
+on:
+  workflow_dispatch:  # the weekly path-filtered run starts it on main
+  pull_request:
+    paths:
+      - 'ops/fieldkit/**'
+      - 'ops/ci/check-fieldkit-scope.py'
+      - 'ops/ci/fieldkit-cli-allowlist.txt'
+      - 'docs/goat-cli-book/src/reference.md'
+      - 'ops/goat-zenoh-portal/web/e2e/fieldkit/**'
+      - 'ops/goat-zenoh-portal/web/e2e/playwright.fieldkit.config.ts'
+      - 'ops/goat-zenoh-portal/web/e2e/package-lock.json'
+      - '.github/workflows/fieldkit.yml'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  fieldkit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Scope guard self-test
+        run: python3 ops/ci/check-fieldkit-scope.py --self-test
+      # The CLI's verbs come from the committed `goat docs --markdown` (the book
+      # reference), which goat-cli's tests hold equal to the clap tree.
+      - name: Every Fieldkit action equals an allowed goat command the CLI defines
+        run: python3 ops/ci/check-fieldkit-scope.py --docs docs/goat-cli-book/src/reference.md
+      - name: Every tool carries the current Bleating Edge
+        run: python3 ops/fieldkit/inline.py --check
+      - name: The Gatepost mock refuses what the pod refuses
+        run: python3 ops/fieldkit/gatepost/test_mock_pod_api.py
+
+      - uses: ./.github/actions/apt-failover
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: ops/goat-zenoh-portal/web/e2e/package-lock.json
+      - name: Install dependencies
+        working-directory: ops/goat-zenoh-portal/web/e2e
+        run: npm ci
+      - name: Install Playwright browsers
+        working-directory: ops/goat-zenoh-portal/web/e2e
+        run: npx playwright install --with-deps chromium
+      - name: Tools in a browser against their mocks
+        working-directory: ops/goat-zenoh-portal/web/e2e
+        run: npx playwright test -c playwright.fieldkit.config.ts --reporter=list
+      - name: Upload Playwright report on failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fieldkit-playwright-report
+          path: ops/goat-zenoh-portal/web/e2e/test-results/fieldkit/
+          retention-days: 7

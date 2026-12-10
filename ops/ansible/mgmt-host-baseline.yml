@@ -1,8 +1,10 @@
 ---
 # mgmt-host-baseline.yml — generic OS baseline for any mgmt-host.
 #
-# Idempotent. Safe to re-run. Runs BEFORE mgmt-host-luks.yml and the per-site
-# bootstrap playbook. Encodes the OS-level prep that's identical across every
+# Idempotent. Safe to re-run. Runs AFTER mgmt-host-luks.yml (so Docker's
+# data-root is created on the mounted encrypted LV), then mgmt-host-luks.yml
+# runs once more (this play's reboot locks a volume that does not unlock at
+# boot; only the LUKS play reopens it), then the per-site bootstrap playbook. Encodes the OS-level prep that's identical across every
 # mgmt-host so each new site
 # bring-up reuses the same baseline rather than open-coding it.
 #
@@ -30,9 +32,12 @@
 #
 # Standard mgmt-host bring-up sequence (turnkey):
 #   1. ops/scripts/seed-ssh-key.sh "$USER@$HOST" <PASS_VAR>
-#   2. ansible-playbook -l <host> mgmt-host-baseline.yml
-#   3. ansible-playbook -l <host> mgmt-host-luks.yml
-#   4. ansible-playbook -l <host> <site>-bootstrap.yml -e ...
+#   2. ansible-playbook -l <host> site-cache-client.yml
+#   3. ansible-playbook -l <host> tang-server.yml
+#   4. ansible-playbook -l <host> mgmt-host-luks.yml
+#   5. ansible-playbook -l <host> mgmt-host-baseline.yml
+#   6. ansible-playbook -l <host> mgmt-host-luks.yml   (again, after the reboot)
+#   7. ansible-playbook -l <host> <site>-bootstrap.yml -e ...
 # Each step is idempotent — re-running is safe.
 
 # ---------------------------------------------------------------------------

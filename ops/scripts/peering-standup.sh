@@ -208,6 +208,12 @@ step() {   # step <n> <kind> <label> <command...>
       # status of the negation, which is 0 whenever the command failed — so the
       # recovery text confidently reported "exit 0" on every failure.
       eval "$*"; rc=$?
+      # After compose passes, keep the package the agreement was composed from
+      # beside it: phase 3 rewrites $OURS on every run, and a later phase 3
+      # reads the offer the applied agreement holds from this copy.
+      if [ "$rc" -eq 0 ] && [ "$n" = 6 ]; then
+        cp "$OURS" "$FED_WORK/.ours.composed.json.tmp" && mv "$FED_WORK/.ours.composed.json.tmp" "$FED_WORK/ours.composed.json" || rc=$?
+      fi
       if [ "$rc" -ne 0 ]; then
         # QUOTED delimiter: this block contains backticks, and an unquoted
         # heredoc runs them. The first draft executed `goat federate` while
@@ -354,21 +360,33 @@ step 5 MANUAL "$EXCHANGE_LABEL" \
      for any party whose key is not bound. After compose, read the agreement
      digest to each other the same way."
 
-# Each `sovereign=key` line in the keyring becomes one --key argument. A missing
-# or empty keyring is not patched over here: compose's own refusal names the
-# party whose key is absent, which is a better error than anything this script
-# could invent.
+# The agreement is between us and the peering's declared partner
+# (FED_COUNTERPARTY_ID, else the peering named), named to compose as --party:
+# a package of any other party is refused, even when a keyring shared by several
+# peerings binds its key. Of the keyring, the lines of those two parties become
+# --key arguments; with our id not known, every line does. A missing or empty
+# keyring is not patched over here: compose's own refusal names the party whose
+# key is absent, which is a better error than anything this script could invent.
+PARTNER="${FED_COUNTERPARTY_ID:-$PEERING}"
 KEYARGS=""
 if [ -f "$FED_KEYRING" ]; then
   while IFS= read -r line; do
     case "$line" in ''|'#'*) continue ;; esac
     clean="$(printf '%s' "$line" | tr -d '[:space:]')"
+    if [ -n "$AS" ]; then
+      id="${clean%%=*}"
+      [ "$id" = "$AS" ] || [ "$id" = "$PARTNER" ] || continue
+    fi
     # These commands run through eval and this line holds a counterparty's
     # value: an unsafe one is left out, so compose refuses for the unbound party.
     case "$clean" in *[!A-Za-z0-9._:+/=-]*) continue ;; esac
     KEYARGS="$KEYARGS --key '$clean'"
   done < "$FED_KEYRING"
 fi
+for party in ${AS:+"$AS"} "$PARTNER"; do
+  case "$party" in ''|*[!A-Za-z0-9._:+/=-]*) continue ;; esac
+  KEYARGS="$KEYARGS --party '$party'"
+done
 
 step 6 T "compose — one agreement, one digest, no perspective" \
   "$FED_VERB compose '$OURS' '$FED_COUNTERPARTY'$KEYARGS --out '$AGREEMENT'"
@@ -436,7 +454,7 @@ if [ -n "$TRANSPORT_PLAY" ]; then
   step 11 A "open the $TRANSPORT transport" \
     "$(play "$TRANSPORT_PLAY")"
 else
-  step 11 GATE "open the transport — REFUSED, no play for '${TRANSPORT:-unknown}'" \
+  step 11 GATE "open the transport — REFUSED, no play for '${TRANSPORT:-unknown}' (GB-553)" \
     "echo \"    The agreement selected transport '${TRANSPORT:-<unreadable>}' and this repository\";
      echo \"    has no play that stands one up: wireguard is peering-wg.yml, ipsec-fips is peering-edge.yml.\";
      echo \"\";
@@ -456,8 +474,12 @@ fi
 #      reports `local_subscribed 1` and `edge_linked 1` with one `release -> wire`
 #      line per offered set.
 # ---------------------------------------------------------------------------
+#      Both plays defer their restarts (goat_peering_restart_together); the
+#      republisher's run, limited to the edge and our core, restarts both in one
+#      task at its end, so a CA stage stops the flow once.
+TOGETHER="-e goat_peering_restart_together=true"
 step 12 A "deploy the sovereign edge router and the outbound republisher" \
-  "$(play peering-zenoh-edge.yml) && $(play peering-republisher.yml "$CORE_GROUP")"
+  "$(play "$TOGETHER peering-zenoh-edge.yml") && $(play "$TOGETHER peering-republisher.yml" "$EDGE_GROUP:$CORE_GROUP")"
 
 # ---------------------------------------------------------------------------
 # Phase 13 — ADR 1157 STEP 2. Each side federates the other's SPIRE trust domain:

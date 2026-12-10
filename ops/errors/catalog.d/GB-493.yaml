@@ -1,0 +1,15 @@
+code: GB-493
+tool: goatbuilder
+title: a peering's SPIRE server host is at a joining site
+what: "A partner federates with the founder's SPIRE server (ADR 1164). The host a peering names as peering_spire_server_host has values that put it at a joining site: goatnet_founder is false, or join_founder_site is set, whichever the other says. federate's plan is BLOCKED with this code, and goat-peering-spire refuses before any task reaches that host. A named host that is not in the inventory, or whose values cannot be read, is refused the same way. The message names the host and the setting."
+causes:
+  - "peering_spire_server_host names the core host of a joining site, for example from group_vars copied from that site"
+  - "the host's own values (host_vars, its inventory line, its groups, group_vars/all or -e) set goatnet_founder false or join_founder_site"
+  - "the host named is not in the inventory the play or the plan reads, so its values cannot be read"
+fixes:
+  - "set peering_spire_server_host to the host of the founder's site that runs its SPIRE server, then make the plan again"
+  - "if the host is the founder's, remove the goatnet_founder false or join_founder_site value that reaches it"
+read: docs/design/federated-trust-model.md
+exit: 1
+matches:
+  - "GB-493: "

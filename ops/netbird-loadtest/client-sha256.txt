@@ -1,0 +1,6 @@
+# NetBird client release assets a load-test run may install, in sha256sum
+# format. Values are copied from each release's netbird_<version>_checksums.txt
+# (github.com/netbirdio/netbird/releases). peers/run.sh refuses a version that
+# has no line here and runs `sha256sum -c` on the tarball before extracting it.
+a7c55f50cafb4034425135253f96a6028edfceb723d09e260bb16eaf4c5a82c3  netbird_0.71.4_linux_amd64.tar.gz
+e061e51d3be75af429da4be5c09b969996b60ae9f0aff79546302001becd5197  netbird_0.85.0_linux_amd64.tar.gz

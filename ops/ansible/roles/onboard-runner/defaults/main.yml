@@ -51,7 +51,13 @@ onboard_runner_goat_bin_host: "/usr/local/bin/goat"
 # it; a reinstall or a second device then failed with "couldn't add peer: setup
 # key is invalid", indistinguishable from a revoked key. 0.4.41+ defaults to 5.
 # Check the host's goat version before relying on the reuse this field allows.
-onboard_runner_min_goat_version: "0.4.41"
+# 0.5.14 for a THIRD reason: from goat-cli-v0.5.14 the native onboard writes a
+# new person's groups, org and aff to admin-managed metadata_public. Older
+# binaries write them to self-editable traits, and since GHSA-9v3v every reader
+# (the consent claim included) takes groups ONLY from metadata_public, so a
+# person minted by an older host goat signs in with no groups and every fenced
+# surface answers 403 until their identity is backfilled.
+onboard_runner_min_goat_version: "0.5.14"
 
 # --- Keep the host goat binary in lockstep with what this goatnet's own
 #     download surface serves, so a CLI-release redeploy (bump goat_get_release_tag
@@ -70,6 +76,29 @@ onboard_runner_min_goat_version: "0.4.41"
 #     dir is absent (goat-get not deployed here) auto-sync skips and the freshness
 #     assert below still fail-closes on a too-old / missing binary. ---
 onboard_runner_goat_autoupdate: true
+# A host with no usable goat and no served copy (goat-get is not deployed there:
+# a founder stand-up deploys the runner and not the download surface) takes the
+# public goat-cli release of the pinned tag: the asset and its .sha256 from the
+# release, the hash checked on the host before anything is installed. The tag
+# and the repository are the download surface's own (goat_get_release_tag,
+# goat_get_release_repo), so there is one pin.
+onboard_runner_goat_release_tag: "{{ goat_get_release_tag | default('') }}"
+onboard_runner_goat_release_base: "https://github.com/{{ goat_get_release_repo | default(source_repo | default('usareur-af/goatcore')) }}/releases/download"
+# The sha256 of each Linux goat binary, by release tag, then asset name: the same
+# digests goat-get declares for the tag (goat_get_release_sha256). The release
+# install takes only these bytes, and refuses a tag with no digest here before
+# anything is downloaded. A goatnet that sets its own goat_get_release_tag adds
+# that tag's two digests here as well, from the release's SHA256SUMS.
+onboard_runner_goat_release_sha256:
+  "goat-cli-v0.5.21":
+    goat-linux-amd64: "786af2084b2779e460bbe068abb7e8e05792a133bde654a853781c30f8f5b721"
+    goat-linux-arm64: "01b9aa6d7a61899bfa269d423309cf7f60d4ea181974e9268385c10c4499b0c7"
+  "goat-cli-v0.5.20":
+    goat-linux-amd64: "e6f306ff4d63b1fac57a7c81ba7815f470048184a56e99bfd69386f85e4587b8"
+    goat-linux-arm64: "2519c121f558edd8744b5db3e7adf15a807980547f561bb2d73698da04353392"
+  "goat-cli-v0.5.15":
+    goat-linux-amd64: "307427a092c2b8065f615daa785ad765cf128dd42050c5900a47cd58c3642969"
+    goat-linux-arm64: "e3088e78837a2c3c0e90e9f6874ff1bf7742b7671e98a016aa476e0ca9f5b9bb"
 onboard_runner_goat_served_dir: "/opt/goat-get/www"
 # Where the version probe records the installed host goat as
 # {"version": X, "tag": "goat-cli-vX"}; the ledger reads it back (meta/main.yml).
@@ -106,8 +135,9 @@ onboard_runner_mtls_enabled: false
 # The console's mTLS onboarding listener (its :9443, container-name reachable on
 # the shared network). Only used when onboard_runner_mtls_enabled.
 onboard_runner_mtls_onboard_url: "https://goat-id-console:9443"
-# SPIFFE ID the runner accepts as the console (server-identity check).
-onboard_runner_console_spiffe_id: "spiffe://{{ spire_trust_domain | default('') }}/goat-id-console"
+# SPIFFE ID the runner accepts as the console (server-identity check). The
+# trust domain falls back to the spire role's own default, <site_id>.<site_dns_zone>.
+onboard_runner_console_spiffe_id: "spiffe://{{ spire_trust_domain | default(site_id ~ '.' ~ site_dns_zone) }}/goat-id-console"
 # spiffe-helper sidecar wiring (mirrors the fabric-health role). The helper runs
 # as the runner's UID so the 0600 SVID key it writes is readable by the runner.
 # The sidecar image is the digest-pinned fabric_health_spiffe_helper_image from
@@ -139,12 +169,14 @@ onboard_runner_portal_key_seed: "{{ lookup('env', (site_id | upper) + '_ONBOARD_
 onboard_runner_portal_key: ""   # set in tasks from onboard_runner_key_file
 # The site NetBird admin token — the native mesh-enrollment leg mints the setup
 # key with it (goat reads <SITE>_NB_API_TOKEN, e.g. ACME_NB_API_TOKEN). Inherent,
-# unchanged from the host-process shape.
+# unchanged from the host-process shape. A joining site (join_founder_site)
+# replicates its founder's NetBird and has no token of its own, so it reads the
+# founder's; onboard_runner_netbird_token_env names the same variable.
 # `| replace('-', '_')` is load-bearing: a hyphenated site_id (acme-prod) otherwise
 # derives "ACME-PROD_NB_API_TOKEN", which cannot be an env var name, so the
 # lookup silently returns "" and the role fails its own precondition with a
 # message that points at the portal key instead.
-onboard_runner_nb_api_token: "{{ lookup('env', (site_id | upper | replace('-', '_')) + '_NB_API_TOKEN') }}"
+onboard_runner_nb_api_token: "{{ lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) + '_NB_API_TOKEN') }}"
 # --- operator-action audit encrypt roster. When the runner mints on an
 #     operator's behalf, goat emits one OperatorActionV1 age-encrypted to these
 #     recipients; unset ⇒ goat falls back to a local plaintext log (no roster
@@ -199,6 +231,22 @@ onboard_runner_defer_credential: false
 # override for a host where :443 is not published on the host.
 onboard_runner_mgmt_fqdn_addr: "{{ onboard_runner_traefik_ip | default('host-gateway', true) }}"
 
+# The goatnet's own CA root, given to the runner when this site's management API
+# serves a certificate from that CA: a LAN goatnet (dashboard_cert_delivery_mode
+# file) whose netbird_api_ca is not `public`, the rule goat-coredns.yml verifies
+# with. The goatnet's CA is its founder's, so a joining site uses the root of
+# join_founder_site. The runner's curl and its goat trust only public roots
+# otherwise, and every mint fails at GET /api/groups (curl rc 60). Empty where
+# the management API serves a publicly trusted certificate. When set, the file
+# must exist in the checkout: the role refuses the host otherwise.
+onboard_runner_goatnet_root: >-
+  {{ '' if ((netbird_api_ca | default('auto')) == 'public'
+            or (dashboard_cert_delivery_mode | default('file')) != 'file')
+     else (playbook_dir ~ '/../enrollment/ca/' ~ (join_founder_site | default(site_id, true)) ~ '/root-cert.pem') }}
+# Where the container reads it, and where the runner's goat context takes it as
+# ca-roots.pem (goat's NetBird client reads extra roots only from there).
+onboard_runner_goatnet_root_container: /etc/goat/goatnet-root.pem
+
 # Record id cited in the healthcheck's "mgmt API unreachable" message; empty
 # cites none.
 onboard_runner_mgmt_probe_record: ""
@@ -219,11 +267,20 @@ onboard_runner_router_endpoint: "{{ portal_router_endpoint | default('', true) }
 # truth, so a correctly-configured goatnet needs no new declaration. An empty
 # value is written nowhere and leaves the table's entry standing.
 onboard_runner_netbird_mgmt_url: "https://{{ public_mgmt_fqdn }}"
-onboard_runner_netbird_token_env: "{{ (site_id | upper | replace('-', '_')) ~ '_NB_API_TOKEN' }}"
-onboard_runner_netbird_site_prefix: "{{ site_id | upper }}"
+onboard_runner_netbird_token_env: "{{ ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_NB_API_TOKEN' }}"
+# The goatnet's NetBird group prefix. The taxonomy's groups are goatnet-wide and
+# a joining site replicates its founder's NetBird, so a joining site mints into its
+# founder's groups (ZAGROS-DEVELOPER), which the founder's standup made and which
+# replicate to it; like the token above, it follows join_founder_site. A group is
+# made only at the hub (write class 5), so a BETA-* group would not exist at beta,
+# least of all while cut off; the setup key the mint writes is class 1.
+onboard_runner_netbird_site_prefix: "{{ (join_founder_site | default(site_id, true)) | upper }}"
 # Absent/unparseable is NOT false — goat leaves the table's value alone rather
 # than turning an intra-mesh transport on or off by omission.
 onboard_runner_netbird_rosenpass: "{{ rosenpass_enabled | default('') }}"
+# NetBird ML-KEM mode (ADR 1303): off, permissive or strict, from pq_mlkem_enabled
+# and pq_mlkem_strict. Empty when neither is set: goat then adds no ML-KEM flag.
+onboard_runner_netbird_pq_mlkem: "{{ '' if (pq_mlkem_enabled is not defined and pq_mlkem_strict is not defined) else ('strict' if (pq_mlkem_strict | default(false) | bool) else ('permissive' if (pq_mlkem_enabled | default(false) | bool) else 'off')) }}"
 onboard_runner_ory_auth_url: "https://auth.{{ site_id }}.{{ site_dns_zone }}"
 onboard_runner_ory_ssh_host: "{{ mesh_ip_a | default('', true) }}"
 onboard_runner_ory_ssh_user: "{{ ansible_user | default('', true) }}"
@@ -240,3 +297,32 @@ onboard_runner_ory_ssh_user: "{{ ansible_user | default('', true) }}"
 #     with 400) AND the consent UI runs patch 0004. Host goat >= 0.4.15 reads the
 #     variable (#1403). ---
 onboard_runner_aff_trait_enabled: false
+
+# --- Site and hub (ADR 1165; docs/design/island-mode-multi-writer.md §9.1 P5).
+#     The runner reads GOAT_SITE (this site's Spock node name) and GOAT_HUB_SITE
+#     (the goatnet's hub, ADR 1205 D1) and logs both once at start. The site is
+#     what turns this on: declare `goatnet_site` per host (host_vars: the node
+#     name spock-mesh-peering gives the site, for example `zagros_a`). The hub
+#     is `goatnet_hub_site`, declared once per goatnet (group_vars; the same
+#     variable spock-hub-directives reads). With no `goatnet_site`, the default,
+#     neither variable is rendered and it runs single-site, as before, whether
+#     or not the goatnet declares a hub. A site without a hub fails the deploy,
+#     and the binary refuses to start on one of the two without the other. ---
+onboard_runner_site: "{{ goatnet_site | default('') }}"
+onboard_runner_hub_site: "{{ goatnet_hub_site | default('') }}"
+
+# --- The write classes open at every site (island_write_classes, a
+#     goatnet-level list of 1 to 5 declared once in the goatnet's group_vars;
+#     docs/design/island-mode-multi-writer.md §9.2). Rendered as
+#     GOAT_ISLAND_WRITE_CLASSES on every host, empty when no class is open;
+#     the surface reads it only when the host declares `goatnet_site`. The runner reads it when it has a site: at
+#     the hub it accepts every write; anywhere else it refuses every write
+#     whose class is not in the list. With no site it ignores the setting. ---
+onboard_runner_island_write_classes: "{{ island_write_classes | default([]) }}"
+
+# --- the Kratos revoker login (GOAT_KRATOS_REVOKER_DSN). The password is read
+#     from /etc/goat/kratos-revoker.env, which ory-narrow-repset writes on this
+#     host; empty leaves the DSN out. The host is the Kratos database's
+#     container on onboard_runner_network. ---
+onboard_runner_kratos_revoker_password: ""
+onboard_runner_kratos_postgres_host: "{{ ory_spock_postgres_container | default('postgres-a', true) }}"

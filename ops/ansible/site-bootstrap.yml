@@ -25,23 +25,24 @@
 #                           Per ADR 0827 §"Mgmt-stack scope expansion"
 #                           decision (a).
 #
-# Operator contract (unchanged from prior site-bootstrap.yml shim — same
-# command line still works):
+# Operator contract. Each secret is read from the operator's environment by
+# the play (lookup("env", ...) inside single quotes), so no value is on the
+# command line; the -e name="$VALUE" form still works but puts the value there:
 #
 #   OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES \
 #     ansible-playbook -i inventory/hosts.ini -i inventory/mgmt-hosts.ini \
 #       site-bootstrap.yml \
 #       -e site_id=<site> \
-#       -e postgres_superuser_password="$SITE_PG_PASS" \
-#       -e netbird_encryption_key="$SITE_NB_ENCKEY" \
-#       -e pgbackrest_cipher_pass="$SITE_BKP_KEY" \
+#       -e 'postgres_superuser_password={{ lookup("env", "SITE_PG_PASS") }}' \
+#       -e 'netbird_encryption_key={{ lookup("env", "SITE_NB_ENCKEY") }}' \
+#       -e 'pgbackrest_cipher_pass={{ lookup("env", "SITE_BKP_KEY") }}' \
 #       -e bootstrap_owner_email="ops@example.net"
 #
 #   For postgres-spock-only sites, the secret surface is smaller:
 #
 #     site-bootstrap.yml \
 #       -e site_id=<site> \
-#       -e postgres_superuser_password="$SITE_PG_PASS"
+#       -e 'postgres_superuser_password={{ lookup("env", "SITE_PG_PASS") }}'
 #
 # Each phase is idempotent on its own; safe to re-run.
 #
@@ -109,6 +110,26 @@
           profile + axis vars (has_mgmt_api / intra_site_pair /
           has_durable_independent_state / participates_in_spock /
           has_obs_host) to your group_vars file, then re-run.
+
+    # postgres-a's TLS (design row 5) is built for a host that runs
+    # mgmt-host.yml: the postgres-spock-only play below renders an .env with no
+    # GOAT_PG_TLS and starts no certificate helper. So postgres_tls on such a
+    # host is refused here, in the first play, before any play touches a host,
+    # not left to do nothing.
+    - name: "postgres_tls is refused on a postgres-spock-only host"
+      ansible.builtin.assert:
+        that:
+          - _pg_tls is none or (_pg_tls is string and _pg_tls in ['', 'off'])
+        fail_msg: >-
+          postgres_tls is {{ _pg_tls | to_json }} on {{ item }}, a postgres-spock-only
+          host (mgmt_stack_profile). postgres-a's TLS is not built for this host kind:
+          its .env carries no GOAT_PG_TLS and no certificate helper starts. Unset
+          postgres_tls for {{ item }}. Nothing was changed.
+        quiet: true
+      loop: "{{ groups[(site_id | replace('-', '_')) ~ '_hosts'] | default([]) }}"
+      when: (hostvars[item].mgmt_stack_profile | default(mgmt_stack_profile | default(''))) == 'postgres-spock-only'
+      vars:
+        _pg_tls: "{{ hostvars[item].postgres_tls | default(none) }}"
 
     - name: "required env vars are set"
       ansible.builtin.assert:
@@ -286,10 +307,9 @@
   gather_facts: true
   become: true
   pre_tasks:
-    # Turnkey: the ntp-health-agent / ntp-admit-sidecar roles copy a prebuilt
-    # Go binary from ops/time-hygiene/bin/<goos>-<goarch>/, which is gitignored
-    # build output — a fresh checkout doesn't have it and the role fails loud
-    # build output — a fresh checkout doesn't have it and the role fails loud.
+    # Turnkey: the ntp-health-agent role copies a prebuilt Go binary from
+    # ops/time-hygiene/bin/<goos>-<goarch>/, which is gitignored build output —
+    # a fresh checkout doesn't have it and the role fails loud when it is
     # absent. `creates` skips when already built; the Makefile cross-compiles
     # both arches. Needs Go on the controller (the operator's machine).
     - name: Build ops/time-hygiene binaries on the controller if absent
@@ -305,21 +325,46 @@
     - ntp-health-agent
 
 # ============================================================================
-# Phase 1B — NTP admit-fail-safe sidecar
+# Phase 1B — remove the retired ntp-admit-sidecar
 #
-# Sits in front of management-a and blocks peer-admit when NTP verdict is
-# unhealthy. Only meaningful when management-a is running (full profile).
+# Management ingress carries no clock gate: Traefik routes management to
+# management-a over the Docker network. A clock check on new-peer registration
+# belongs inside the management server, where a setup-key registration can be
+# told apart from a re-login (designed, not built; universal-ntp-hygiene.md §6).
+# A host that still carries the sidecar's systemd unit has it stopped,
+# disabled and removed here; on a host without it every task is skipped.
 # ============================================================================
-- name: "site-bootstrap: NTP admit-fail-safe sidecar"
+- name: "site-bootstrap: remove the retired ntp-admit-sidecar"
   tags: [stack]
   hosts: "{{ (site_id | replace('-', '_')) ~ '_hosts' }}"
   gather_facts: false
   become: true
   tasks:
-    - name: Apply ntp-admit-sidecar role (when has_mgmt_api)
-      ansible.builtin.import_role:
-        name: ntp-admit-sidecar
-      when: has_mgmt_api | default(false) | bool
+    - name: Look for the ntp-admit-sidecar unit file
+      ansible.builtin.stat:
+        path: /etc/systemd/system/ntp-admit-sidecar.service
+      register: ntp_admit_sidecar_unit
+
+    - name: Remove the ntp-admit-sidecar from a host that has it
+      when: ntp_admit_sidecar_unit.stat.exists
+      block:
+        - name: Stop and disable ntp-admit-sidecar
+          ansible.builtin.systemd_service:
+            name: ntp-admit-sidecar
+            state: stopped
+            enabled: false
+
+        - name: Remove the ntp-admit-sidecar unit file and binary
+          ansible.builtin.file:
+            path: "{{ item }}"
+            state: absent
+          loop:
+            - /etc/systemd/system/ntp-admit-sidecar.service
+            - /usr/local/bin/ntp-admit-sidecar
+
+        - name: Reload systemd after removing the ntp-admit-sidecar unit
+          ansible.builtin.systemd_service:
+            daemon_reload: true
 
 # ============================================================================
 # Phase 1C — a joiner's cluster encoding follows its founder's
@@ -404,8 +449,12 @@
               {{ _local_encoding.stdout | trim }}; the founder {{ _founder_host }}
               is {{ postgres_initdb_encoding }}. Spock cannot replicate between
               them, and initdb never re-runs on an existing PGDATA. On a joiner
-              that holds no data yet: stop the stack, remove the pgdata-a volume,
-              and re-run this play so Postgres initialises as {{ postgres_initdb_encoding }}.
+              that holds no data yet: first pause the stack's watcher, or it
+              starts the old Postgres again (echo postgres-reinit | sudo tee
+              /run/mgmt-host-compose-watch.paused); then stop the stack, remove
+              the pgdata-a volume, and re-run this play so Postgres initialises
+              as {{ postgres_initdb_encoding }}. The play clears the pause once
+              the cluster has that encoding.
             quiet: true
 
 # ============================================================================
@@ -452,14 +501,31 @@
     - name: postgres-spock-only block (gated)
       when: mgmt_stack_profile == 'postgres-spock-only'
       block:
+        # The same refusal as play 1, on this host: a run with --limit <host>
+        # matches no host in play 1 (hosts: localhost) and would skip it there.
+        - name: "postgres_tls is refused on a postgres-spock-only host (this host)"
+          ansible.builtin.assert:
+            that:
+              - _pg_tls is none or (_pg_tls is string and _pg_tls in ['', 'off'])
+            fail_msg: >-
+              postgres_tls is {{ _pg_tls | to_json }} on {{ inventory_hostname }}, a
+              postgres-spock-only host (mgmt_stack_profile). postgres-a's TLS is not
+              built for this host kind: its .env carries no GOAT_PG_TLS and no
+              certificate helper starts. Unset postgres_tls for {{ inventory_hostname }}.
+              Nothing was changed.
+            quiet: true
+          vars:
+            _pg_tls: "{{ postgres_tls | default(none) }}"
+
         - name: require postgres_superuser_password
           ansible.builtin.assert:
             that:
               - postgres_superuser_password is defined
               - postgres_superuser_password | length > 0
             fail_msg: >-
-              Pass -e postgres_superuser_password="${{ site_id_upper }}_PG_PASS"
-              (sourced from .envrc.local; do NOT hardcode or check in).
+              Pass -e 'postgres_superuser_password={{ "{{" }} lookup("env",
+              "{{ site_id_upper }}_PG_PASS") {{ "}}" }}' (the variable sourced from
+              .envrc.local; do NOT hardcode or check in).
           vars:
             site_id_upper: "{{ site_id | upper | replace('-', '_') }}"
 
@@ -486,6 +552,9 @@
             mode: "0644"
 
         - name: render minimal .env for postgres-spock-only
+          diff: false
+          # The content carries the superuser password.
+          no_log: true
           ansible.builtin.copy:
             dest: "{{ compose_dir }}/.env"
             mode: "0600"
@@ -505,6 +574,11 @@
               {% if postgres_initdb_encoding is defined and postgres_initdb_encoding %}
               POSTGRES_INITDB_ARGS="--locale=C --encoding={{ postgres_initdb_encoding }}"
               {% endif %}
+              {# ADR 1296: a host born with admin_stores_shared_database makes #}
+              {# goat_admin and none of the admin stores' own databases.     #}
+              {% if admin_stores_shared_database | default(false) | bool %}
+              GOAT_ADMIN_STORES_SHARED=true
+              {% endif %}
               {% if postgres_spock_image is defined and postgres_spock_image %}
               POSTGRES_SPOCK_IMAGE={{ postgres_spock_image }}
               {% endif %}
@@ -522,10 +596,13 @@
               {% endif %}
 
         - name: pull postgres-spock image
-          ansible.builtin.command:
-            cmd: docker compose pull postgres-a
+          # files/pull-needed.py: no registry question for a digest the host holds.
+          ansible.builtin.script:
+            cmd: pull-needed.py compose postgres-a
             chdir: "{{ compose_dir }}"
-          changed_when: true
+            executable: python3
+          register: _pg_pull
+          changed_when: "'pulled: 0' not in _pg_pull.stdout"
 
         - name: bring up postgres-a only (selective service start)
           # Critical: do NOT use `docker compose up -d` (no service arg). That
@@ -545,45 +622,78 @@
           until: pg_ready.rc == 0
           changed_when: false
 
+        # Same as mgmt-host.yml: goat's blocks in pg_hba.conf and pg_ident.conf.
+        - name: postgres-a pg_hba and pg_ident blocks
+          ansible.builtin.include_tasks: tasks/postgres-a-hba.yml
+
         # F-044 preflight — same shape as mgmt-host.yml. Catches the pgEdge-
         # baked-data-dir case (POSTGRES_PASSWORD env silently ignored) at
         # compose-up time instead of at first Spock subscription attempt.
-        - name: F-044 preflight — postgres password auth round-trip
+        - name: F-044 preflight — the password from a 0600 env file
           block:
-            - name: F-044 — psql connect via TCP with env-derived password
-              ansible.builtin.command:
-                argv:
-                  - docker
-                  - exec
-                  - postgres-a
-                  - sh
-                  - -c
-                  - "PGPASSWORD={{ postgres_superuser_password | quote }} psql -h 127.0.0.1 -U postgres -d postgres -tAc 'SELECT 1'"
-              register: pg_pwcheck
-              changed_when: false
-              # A freshly-basebackup'd streaming standby refuses connections with
-              # "the database system is in recovery mode" until it reaches a
-              # consistent state — not an auth failure, not F-044. Retry so a
-              # healthy standby passes on its own (mirrors the mgmt-host.yml fix,
-              # F-538).
-              retries: 12
-              delay: 5
-              until: pg_pwcheck.rc == 0
-          rescue:
-            - name: F-044 — a standby still in recovery is not an auth failure (tolerate)
-              ansible.builtin.debug:
-                msg: >-
-                  postgres-a reports "in recovery mode" — a streaming standby that
-                  has not yet reached consistency. Not F-044; convergence is
-                  verified by the postgres-streaming-replication role.
-              when: "'in recovery mode' in (pg_pwcheck.stderr | default(''))"
-            - name: F-044 — postgres password mismatch; fail loud with operator path
-              when: "'in recovery mode' not in (pg_pwcheck.stderr | default(''))"
-              ansible.builtin.fail:
-                msg: |
-                  POSTGRES PASSWORD AUTH FAILED — F-044 likely cause.
-                  See docs/findings/F-044-pgedge-postgres-baked-data-dir.md
-                  for the fix path.
+            - name: F-044 preflight — create the postgres env file (0600)
+              ansible.builtin.tempfile:
+                state: file
+                suffix: .pgenv
+              register: pg_env
+
+            - name: F-044 preflight — write the superuser password to the postgres env file
+              ansible.builtin.copy:
+                dest: "{{ pg_env.path }}"
+                content: "PGPASSWORD={{ postgres_superuser_password }}\n"
+                mode: "0600"
+              no_log: true
+
+            - name: F-044 preflight — postgres password auth round-trip
+              block:
+                - name: F-044 — psql connect via TCP with env-derived password
+                  ansible.builtin.command:
+                    argv:
+                      - docker
+                      - exec
+                      - --env-file
+                      - "{{ pg_env.path }}"
+                      - postgres-a
+                      - psql
+                      - -h
+                      - 127.0.0.1
+                      - -U
+                      - postgres
+                      - -d
+                      - postgres
+                      - -tAc
+                      - "SELECT 1"
+                  register: pg_pwcheck
+                  changed_when: false
+                  # A freshly-basebackup'd streaming standby refuses connections with
+                  # "the database system is in recovery mode" until it reaches a
+                  # consistent state — not an auth failure, not F-044. Retry so a
+                  # healthy standby passes on its own (mirrors the mgmt-host.yml fix,
+                  # F-538).
+                  retries: 12
+                  delay: 5
+                  until: pg_pwcheck.rc == 0
+              rescue:
+                - name: F-044 — a standby still in recovery is not an auth failure (tolerate)
+                  ansible.builtin.debug:
+                    msg: >-
+                      postgres-a reports "in recovery mode" — a streaming standby that
+                      has not yet reached consistency. Not F-044; convergence is
+                      verified by the postgres-streaming-replication role.
+                  when: "'in recovery mode' in (pg_pwcheck.stderr | default(''))"
+                - name: F-044 — postgres password mismatch; fail loud with operator path
+                  when: "'in recovery mode' not in (pg_pwcheck.stderr | default(''))"
+                  ansible.builtin.fail:
+                    msg: |
+                      POSTGRES PASSWORD AUTH FAILED — F-044 likely cause.
+                      See docs/findings/F-044-pgedge-postgres-baked-data-dir.md
+                      for the fix path.
+          always:
+            - name: F-044 preflight — remove the postgres env file
+              ansible.builtin.file:
+                path: "{{ pg_env.path }}"
+                state: absent
+              when: pg_env.path is defined
 
         - name: confirm signal-a / management-a / traefik are NOT running
           # If any of these come back non-empty, someone has expanded the
@@ -608,6 +718,43 @@
   gather_facts: false
   become: true
   tasks:
+    # NetBird management connects as postgres, and queries run as postgres in
+    # its databases use the databases' own path, so postgres must own all three
+    # (ops/ci/postgres-search-path-databases.yaml). The image's init script
+    # (ops/postgres/spock/init/01-databases.sql) makes them as postgres.
+    - name: "databases | NetBird's databases are owned by postgres"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, postgres-a, psql, -X, -U, postgres, -d, postgres, -tAc,
+               "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ item }}'"]
+      loop:
+        - netbird
+        - netbird_idp
+        - netbird_events
+      register: _netbird_db_owner
+      changed_when: false
+      failed_when: _netbird_db_owner.rc != 0 or (_netbird_db_owner.stdout | trim) != 'postgres'
+      # The Spock node; a B standby's cluster is a copy of A's.
+      when: (router_role | default('A')) == 'A'
+
+    # Postgres owning the database is not enough on its own: nothing in it (a table,
+    # index, sequence, view or schema) may be owned by a role that is not a superuser
+    # (pg_database_owner, which owns public, stands for postgres here), unless no
+    # login can act as it: a role that cannot log in and has no members, such as
+    # cj_owner, which owns the change journal (ADR 1290).
+    # The failure names each object and its owner.
+    - name: "databases | nothing in NetBird's databases is owned by a login"
+      ansible.builtin.command:
+        argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", postgres-a, psql, -X, -U, postgres, -d, "{{ item }}", -tAc,
+               "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' AND (r.rolcanlogin OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid)) ORDER BY 1"]
+      loop:
+        - netbird
+        - netbird_idp
+        - netbird_events
+      when: (router_role | default('A')) == 'A'
+      register: _netbird_db_objects
+      changed_when: false
+      failed_when: _netbird_db_objects.rc != 0 or (_netbird_db_objects.stdout | trim | length > 0)
+
     - name: "encoding | read this node's cluster encoding"
       ansible.builtin.command:
         argv: [docker, exec, -u, postgres, postgres-a, psql, -X, -U, postgres, -tAc,
@@ -628,13 +775,33 @@
           {{ inventory_hostname }}'s cluster is {{ _joiner_encoding.stdout | trim }};
           the founder's is {{ postgres_initdb_encoding }}. The PGDATA existed
           before this run, so initdb did not run with the founder's encoding.
-          On a joiner that holds no data yet: stop the stack, remove the
-          pgdata-a volume, and re-run.
+          On a joiner that holds no data yet: first pause the stack's watcher,
+          or it starts the old Postgres again (echo postgres-reinit | sudo tee
+          /run/mgmt-host-compose-watch.paused); then stop the stack, remove the
+          pgdata-a volume, and re-run. The play clears the pause once the
+          cluster has the founder's encoding.
         quiet: true
       when:
         - not (goatnet_founder | default(true) | bool)
         - postgres_initdb_encoding is defined
         # The Spock node; a B standby's cluster is a copy of A's.
+        - (router_role | default('A')) == 'A'
+
+    # The operator paused mgmt-host-compose-watch for the re-initialisation
+    # (the refusals above say how), so the old postgres-a stayed down. The
+    # cluster now has the founder's encoding: clear that pause, and only a
+    # pause whose reason is postgres-reinit, so another procedure's is kept.
+    - name: "encoding | clear the watcher's postgres-reinit pause"
+      ansible.builtin.shell: |
+        f=/run/mgmt-host-compose-watch.paused
+        if [ "$(tr -d '[:space:]' < "$f" 2>/dev/null)" = postgres-reinit ]; then
+          rm -f "$f" && echo "cleared $f"
+        fi
+      register: _reinit_pause
+      changed_when: "'cleared' in _reinit_pause.stdout"
+      when:
+        - not (goatnet_founder | default(true) | bool)
+        - postgres_initdb_encoding is defined
         - (router_role | default('A')) == 'A'
 
 # ============================================================================
@@ -854,8 +1021,12 @@
               CLI output (key plaintext is in here):
               {{ create_key.stdout }}
               -----------------------------------------------------------
+              {% if setup_key_custody is defined %}
+              {{ setup_key_custody }}
+              {% else %}
               Copy to 1Password as
                 "goat / {{ site_id }} / bootstrap key / <today>"
+              {% endif %}
               Revoke within 24 h via:
                 mgmt-host-bootstrap rotate-setup-key --id <sk_...>
               -----------------------------------------------------------
@@ -1019,6 +1190,30 @@
       ansible.builtin.import_role:
         name: pgbackrest
       when: has_durable_independent_state | default(true) | bool
+
+    # The role installs the WAL retention governor too; it is its own
+    # component (fleet pin wal-retention-governor), recorded in its own
+    # ledger, as wal-retention-governor-deploy.yml records it.
+    - name: The governor script's digest
+      ansible.builtin.stat:
+        path: "{{ playbook_dir }}/roles/pgbackrest/files/wal-retention-governor.sh"
+        checksum_algorithm: sha256
+      delegate_to: localhost
+      become: false
+      run_once: true
+      register: wal_governor_script
+      when: has_durable_independent_state | default(true) | bool
+
+    - name: Record the WAL retention governor in its own ledger
+      ansible.builtin.include_role:
+        name: rollback-ledger
+      vars:
+        rollback_component: wal-retention-governor
+        rollback_artifact_type: config
+        rollback_ref: "wal-retention-governor@sha256:{{ wal_governor_script.stat.checksum }}"
+      when:
+        - has_durable_independent_state | default(true) | bool
+        - wal_retention_governor_enabled | default(true) | bool
 
 # ============================================================================
 # Phase 6 — admit-audit C1+C3 sidecar
@@ -1283,6 +1478,15 @@
   gather_facts: false
   become: true
   tasks:
+    - name: The peers this run wires, less each that does not answer (tasks/spock-peers-owed.yml)
+      # A peer that does not answer over SSH is named as owed and left out of
+      # Phase 7B and 7D for this run, so a site can be added or bootstrapped
+      # again while another site is down.
+      ansible.builtin.include_tasks: tasks/spock-peers-owed.yml
+      when:
+        - participates_in_spock | default(false) | bool
+        - (inter_site_spock_topology | default('none')) != 'none'
+
     - name: Refuse Spock subscriptions with forward_origins set (GB-351)
       # A subscription with forward_origins set in a mesh replicates in a loop.
       # Reads every subscription here and at each peer, and installs the timer
@@ -1416,6 +1620,19 @@
         - participates_in_spock | default(false) | bool
         - (inter_site_spock_topology | default('none')) != 'none'
         - ory_spock_enabled | default(false) | bool
+
+    - name: Apply spock-drift-watch role again, reading the sites the peering step wired
+      # The first application ran before any peer was known. The peering step
+      # (spock-mesh-peering) set spock_mesh_target_peers on this host, so
+      # drift-watch now reads this site
+      # and each peer site it wires, and after the role above the replicator may
+      # read goat_ceiling_refused here (ADR 1205 D10).
+      ansible.builtin.include_role:
+        name: spock-drift-watch
+      when:
+        - participates_in_spock | default(false) | bool
+        - (inter_site_spock_topology | default('none')) != 'none'
+        - spock_mesh_target_peers is defined
 
 # ============================================================================
 # Phase 8 — obs-host bringup (separate operator-fired step)

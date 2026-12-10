@@ -334,7 +334,16 @@ logship_expose_guard_nft_path: /etc/goat/logship-expose-guard.nft
 # Count drops in the guard rules: auto = when the kernel has nft counters
 # (checked with nft -c at deploy), true / false to force.
 logship_expose_guard_counter: auto
+# Match the DNAT path with nft conntrack (forward chain): auto = when the
+# kernel has it (checked with nft -c at deploy); without it the guard drops
+# the same traffic in prerouting, before the DNAT rewrite. true / false to force.
+logship_expose_guard_ct: auto
 
 # -- Healthcheck timing ------------------------------------------------------
 logship_health_retries: 30
 logship_health_delay_seconds: 2
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+goat_logship_packages:
+  - nftables

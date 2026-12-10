@@ -42,14 +42,16 @@ heartbeat() {
 sessions() {
   [ -n "$ADMIN" ] || return 0
   while :; do
-    if curl -fsS -m 8 "$ADMIN/@/*/router" -o "$DIR/.router.json" 2>/dev/null; then
-      python3 - "$DIR/.router.json" "$DIR/sessions.json" <<'PY' || true
+    # The router's status is read into memory and handed to the parser on fd 3;
+    # nothing fetched is written to disk.
+    if router_json="$(curl -fsS -m 8 "$ADMIN/@/*/router" 2>/dev/null)"; then
+      python3 - "$DIR/sessions.json" 3<<<"$router_json" <<'PY' || true
 import json, os, sys
-src, dst = sys.argv[1], sys.argv[2]
+dst = sys.argv[1]
 zids = []
 addrs = []
 router = ""
-for entry in json.load(open(src)):
+for entry in json.load(os.fdopen(3)):
     parts = (entry.get("key") or "").split("/")
     if len(parts) >= 3 and parts[0] == "@" and parts[2] == "router":
         router = parts[1]

@@ -48,7 +48,10 @@ pub struct DemoArgs {
 }
 
 pub async fn run(ctx: &super::Ctx, args: DemoArgs) -> anyhow::Result<()> {
-    let name = demo_name(args.target.as_deref(), ctx.profile.goatnet_endpoints().demo_service)?;
+    let name = demo_name(
+        args.target.as_deref(),
+        ctx.profile.goatnet_endpoints().demo_service,
+    )?;
     run_demo(ctx, &name, args).await
 }
 
@@ -68,7 +71,9 @@ fn demo_name(given: Option<&str>, published: Option<String>) -> anyhow::Result<S
     };
     let ok = !name.is_empty()
         && name.len() <= 63
-        && name.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && name
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
         && !name.starts_with('-')
         && !name.ends_with('-');
     if !ok {
@@ -133,12 +138,17 @@ async fn run_demo(ctx: &super::Ctx, name: &str, args: DemoArgs) -> anyhow::Resul
         // is a seeded vendor prefix, not a slot alias — on a slot-pool
         // goatnet the resolver would refuse it.
         literal: true,
+        provenance: false,
     };
     super::pubsub::run_sub(ctx, sub_args).await
 }
 
 /// Resolve (base_url, site_id) from explicit flags or the active profile.
-fn resolve_target(ctx: &super::Ctx, name: &str, args: &DemoArgs) -> anyhow::Result<(String, String)> {
+fn resolve_target(
+    ctx: &super::Ctx,
+    name: &str,
+    args: &DemoArgs,
+) -> anyhow::Result<(String, String)> {
     // Both flags given: trust them outright (covers localhost / off-profile).
     if let (Some(url), Some(site)) = (&args.url, &args.site) {
         return Ok((url.clone(), site.clone()));
@@ -148,17 +158,14 @@ fn resolve_target(ctx: &super::Ctx, name: &str, args: &DemoArgs) -> anyhow::Resu
 
     let base_url = match &args.url {
         Some(u) => u.clone(),
-        None => derived
-            .as_ref()
-            .map(|(u, _)| u.clone())
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "couldn't derive the `{name}` URL from profile '{}'. \
+        None => derived.as_ref().map(|(u, _)| u.clone()).ok_or_else(|| {
+            anyhow::anyhow!(
+                "couldn't derive the `{name}` URL from profile '{}'. \
                      Pass --url (e.g. --url https://{name}.<site>.netbird.<backbone>, \
                      or --url http://localhost:<port> for a local server).",
-                    ctx.profile.context
-                )
-            })?,
+                ctx.profile.context
+            )
+        })?,
     };
 
     let site = match &args.site {
@@ -231,7 +238,10 @@ mod tests {
 
     #[test]
     fn demo_name_prefers_the_argument_then_the_published_fact() {
-        assert_eq!(demo_name(Some("tagdemo"), Some("other".into())).unwrap(), "tagdemo");
+        assert_eq!(
+            demo_name(Some("tagdemo"), Some("other".into())).unwrap(),
+            "tagdemo"
+        );
         assert_eq!(demo_name(None, Some("tagdemo".into())).unwrap(), "tagdemo");
         assert!(demo_name(None, None).is_err());
     }

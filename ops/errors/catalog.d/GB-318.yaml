@@ -1,0 +1,17 @@
+code: GB-318
+tool: goatbuilder
+title: a stage of our CA's rotation cannot run yet
+what: '`goatbuilder federate rotate <partner> ca <stage>` checks the stage''s preconditions before anything runs (ADR 1242; the key-rotation design §4), and one does not hold: announce on a package v1 peering (its CA rotates with gap), announce or gap while a rotation is under way, announce for a peering whose record marks our CA compromised, a --next-ca that is missing, unreadable, not exactly one CA certificate, holding a private key, our current CA or valid too briefly, switch before the agreement both sides confirmed names our next CA or before the announce run''s phase 14 passed, retire before every leaf our hosts present is read back as issued by our next CA, or gap on a package v2 peering without --compromised. The refusal names which. Nothing ran.'
+causes:
+- the stages were run out of order
+- the partner has not yet confirmed the agreement naming our next CA
+- a leaf under the old CA is still presented by one of our hosts
+- --next-ca names the wrong file
+fixes:
+- goatbuilder federate rotate <partner> ca   (prints where the rotation stands and the next stage)
+- run the peering until phase 14 passes, then the next stage
+- give --next-ca our next CA's certificate alone, valid for at least a leaf's lifetime (FED_LEAF_DAYS)
+read: docs/design/federation-key-rotation.md
+exit: 1
+matches:
+- '^`rotate [^ ]+ ca [a-z]+` cannot run yet: '

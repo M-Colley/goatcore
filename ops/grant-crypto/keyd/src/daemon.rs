@@ -6,7 +6,7 @@
 //! first sight). This is the honest poll-based realization of the design's
 //! "rotate on access-rule change" trigger: no change-feed yet, so we diff.
 //!
-//! The audience fingerprint covers each member's id and public key, order-
+//! The audience fingerprint covers each member's id, public key and hybrid key, order-
 //! independent — so a reorder does not trigger a needless rotation, but an add,
 //! remove, or key change does.
 
@@ -17,7 +17,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use p256::elliptic_curve::sec1::ToSec1Point;
 
-use grant_crypto::service::{AudienceResolver, BundlePublisher, KeyService, Member};
+use grant_crypto::service::{recipients, AudienceResolver, BundlePublisher, KeyService, Member};
 
 /// Which step of a release-set's sweep failed. Carried as a type rather than
 /// parsed back out of the error text, so the metrics surface can count failures
@@ -49,13 +49,28 @@ pub enum SweepOutcome {
     },
 }
 
-/// An order-independent fingerprint of an audience (member ids + public keys).
+/// An order-independent fingerprint of an audience (member ids + public keys),
+/// taken over the same recipient map the bundle wraps to.
 fn fingerprint(members: &[Member]) -> u64 {
-    let mut entries: Vec<(String, Vec<u8>)> = members
+    // A BTreeMap iterates in id order, so the entries are already sorted.
+    // Same last-wins-per-id rule as the recipient map the bundle wraps to; the
+    // hybrid key is covered too, so publishing a new one triggers a rotation.
+    let hybrid: BTreeMap<&str, Vec<u8>> = members
         .iter()
-        .map(|m| (m.id.clone(), m.key.to_sec1_point(true).as_bytes().to_vec()))
+        .map(|m| {
+            (
+                m.id.as_str(),
+                m.hybrid.as_ref().map(|h| h.to_bytes()).unwrap_or_default(),
+            )
+        })
         .collect();
-    entries.sort();
+    let entries: Vec<(String, Vec<u8>, Vec<u8>)> = recipients(members)
+        .into_iter()
+        .map(|(id, key)| {
+            let h = hybrid.get(id.as_str()).cloned().unwrap_or_default();
+            (id, key.to_sec1_point(true).as_bytes().to_vec(), h)
+        })
+        .collect();
     let mut h = DefaultHasher::new();
     entries.hash(&mut h);
     h.finish()
@@ -86,6 +101,8 @@ pub struct Daemon<R: AudienceResolver, P: BundlePublisher> {
     /// shows the flat-wrap ceiling approaching on a real audience rather than
     /// in a benchmark.
     last_rotation_ms: BTreeMap<String, u64>,
+    /// Standby (config `standby`): sweep and republish publish nothing.
+    standby: bool,
 }
 
 fn now_secs() -> u64 {
@@ -104,7 +121,15 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
             fingerprints: BTreeMap::new(),
             unpublished_since: BTreeMap::new(),
             last_rotation_ms: BTreeMap::new(),
+            standby: false,
         }
+    }
+
+    /// A daemon that publishes nothing: every sweep and republish is a no-op, so
+    /// it stands ready while another site's key service answers.
+    pub fn with_standby(mut self, standby: bool) -> Self {
+        self.standby = standby;
+        self
     }
 
     /// Per-release-set unix second at which a still-unpublished audience change
@@ -122,7 +147,10 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
     /// changed since the last generation. Never returns Err — each release-set's
     /// outcome is reported independently so one failure doesn't stall the others.
     pub fn sweep(&mut self, release_sets: &[String]) -> Vec<SweepOutcome> {
-        // Disjoint field borrows so `svc.rotate(resolver, publisher)` type-checks.
+        if self.standby {
+            return Vec::new();
+        }
+        // Disjoint field borrows so `svc.rotate_to(.., publisher)` type-checks.
         let Self {
             svc,
             resolver,
@@ -130,6 +158,7 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
             fingerprints,
             unpublished_since,
             last_rotation_ms,
+            ..
         } = self;
         // Drop bookkeeping for release-sets that have left the sweep list, so a
         // retired set does not leave a drift series pinned at its last value.
@@ -157,8 +186,10 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
                 });
                 continue;
             }
-            // Changed (or first sight): rotate. rotate() re-resolves — a benign
-            // second read of the (cheap, local) audience source.
+            // Changed (or first sight): rotate to the audience just resolved and
+            // fingerprinted. Resolving again here could wrap a different
+            // audience from the one whose fingerprint is stored below, and a
+            // later sweep would then call the live bundle unchanged.
             //
             // Stamp the change BEFORE attempting to publish, and only if it is
             // not already stamped: a rotate that keeps failing must show one
@@ -166,7 +197,7 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
             // reset to zero on every retry.
             unpublished_since.entry(rs.clone()).or_insert_with(now_secs);
             let started = Instant::now();
-            match svc.rotate(rs, resolver, publisher) {
+            match svc.rotate_to(rs, &audience, publisher) {
                 Ok(r) => {
                     fingerprints.insert(rs.clone(), fp);
                     unpublished_since.remove(rs);
@@ -199,6 +230,9 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
 
     /// Re-sign and republish every retained bundle under the current signer.
     pub fn republish(&mut self) -> Result<usize, grant_crypto::service::ServiceError> {
+        if self.standby {
+            return Ok(0);
+        }
         self.svc.republish(&self.publisher)
     }
 
@@ -216,7 +250,7 @@ impl<R: AudienceResolver, P: BundlePublisher> Daemon<R, P> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use grant_crypto::service::{Member, ServiceError};
+    use grant_crypto::service::{Member, ServiceError, WriteSuite};
     use p256::ecdsa::SigningKey;
     use p256::elliptic_curve::Generate;
     use p256::SecretKey;
@@ -226,7 +260,22 @@ mod tests {
         Member {
             id: id.into(),
             key: SecretKey::generate().public_key(),
+            hybrid: None,
         }
+    }
+
+    #[test]
+    fn fingerprint_covers_the_hybrid_key() {
+        use grant_crypto::pqc::HybridSecret;
+        let mut m = member("a");
+        let none = fingerprint(std::slice::from_ref(&m));
+        m.hybrid = Some(HybridSecret::generate().public());
+        let one = fingerprint(std::slice::from_ref(&m));
+        m.hybrid = Some(HybridSecret::generate().public());
+        let two = fingerprint(std::slice::from_ref(&m));
+        assert_ne!(none, one);
+        assert_ne!(one, two);
+        assert_eq!(two, fingerprint(std::slice::from_ref(&m)));
     }
 
     // A resolver whose audience is swappable, to drive change-detection.
@@ -251,7 +300,7 @@ mod tests {
         let a = member("a");
         let b = member("b");
         let resolver = MutResolver(RefCell::new(vec![a.clone(), b.clone()]));
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         // We can't read the publisher's count through the moved value, so keep the
         // audience swaps observable via SweepOutcome instead.
         let mut d = Daemon::new(svc, resolver, CountingPublisher::default());
@@ -294,6 +343,27 @@ mod tests {
     }
 
     #[test]
+    fn a_standby_daemon_publishes_nothing() {
+        let resolver = MutResolver(RefCell::new(vec![member("a"), member("b")]));
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
+        let mut d = Daemon::new(svc, resolver, CountingPublisher::default()).with_standby(true);
+        let sets = vec!["rs".to_string()];
+        assert_eq!(d.sweep(&sets), vec![]);
+        d.resolver.0.borrow_mut().pop();
+        assert_eq!(d.sweep(&sets), vec![]);
+        assert_eq!(d.republish().unwrap(), 0);
+        assert_eq!(*d.publisher.0.borrow(), 0, "nothing reached the publisher");
+        assert!(d.unpublished_since().is_empty());
+        // Turned off, the same daemon rotates on its next sweep.
+        let mut d = d.with_standby(false);
+        assert!(matches!(
+            d.sweep(&sets).as_slice(),
+            [SweepOutcome::Rotated { generation: 1, .. }]
+        ));
+        assert_eq!(*d.publisher.0.borrow(), 1);
+    }
+
+    #[test]
     fn a_failed_rotate_leaves_the_set_drifting_until_it_lands() {
         // The revocation-latency case. A publish failure must not be spent as a
         // single error tick: the release-set stays stamped as unpublished so the
@@ -311,7 +381,7 @@ mod tests {
         }
 
         let resolver = MutResolver(RefCell::new(vec![member("a"), member("b")]));
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, resolver, FlakyPublisher(RefCell::new(false)));
         let sets = vec!["rs".to_string()];
 
@@ -355,7 +425,7 @@ mod tests {
     #[test]
     fn an_unchanged_set_is_never_drifting() {
         let resolver = MutResolver(RefCell::new(vec![member("a")]));
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, resolver, CountingPublisher::default());
         let sets = vec!["rs".to_string()];
         d.sweep(&sets); // first sight -> rotates
@@ -374,7 +444,7 @@ mod tests {
             }
         }
         let resolver = MutResolver(RefCell::new(vec![member("a")]));
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, resolver, DeadPublisher);
         d.sweep(&["rs".to_string()]);
         assert!(d.unpublished_since().contains_key("rs"));
@@ -386,6 +456,73 @@ mod tests {
     }
 
     #[test]
+    fn the_published_bundle_wraps_exactly_the_audience_that_was_fingerprinted() {
+        // The audience source can change between two reads in one sweep (a
+        // grant row removed and restored, a cache refresh). The sweep must read
+        // it once: the generation it publishes wraps the members it
+        // fingerprinted, so a later sweep that sees the same audience does not
+        // leave a bundle live that wraps a member outside it.
+        struct SequenceResolver {
+            calls: RefCell<usize>,
+            first: Vec<Member>,
+            later: Vec<Member>,
+        }
+        impl AudienceResolver for SequenceResolver {
+            fn resolve(&self, _rs: &str) -> Result<Vec<Member>, ServiceError> {
+                let mut n = self.calls.borrow_mut();
+                *n += 1;
+                Ok(if *n == 1 {
+                    self.first.clone()
+                } else {
+                    self.later.clone()
+                })
+            }
+        }
+        #[derive(Default)]
+        struct CapturePublisher(RefCell<Vec<Vec<u8>>>);
+        impl BundlePublisher for CapturePublisher {
+            fn publish(&self, _topic: &str, payload: &[u8]) -> Result<(), ServiceError> {
+                self.0.borrow_mut().push(payload.to_vec());
+                Ok(())
+            }
+        }
+
+        let a = member("a");
+        let c = member("c");
+        let resolver = SequenceResolver {
+            calls: RefCell::new(0),
+            first: vec![a.clone()],
+            later: vec![a.clone(), c.clone()],
+        };
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
+        let mut d = Daemon::new(svc, resolver, CapturePublisher::default());
+        let sets = vec!["rs".to_string()];
+
+        let out = d.sweep(&sets);
+        assert_eq!(
+            out,
+            vec![SweepOutcome::Rotated {
+                release_set: "rs".into(),
+                generation: 1,
+                members: 1
+            }]
+        );
+        assert_eq!(
+            *d.resolver.calls.borrow(),
+            1,
+            "one resolve per release-set per sweep"
+        );
+        let published = d.publisher.0.borrow();
+        let bundle: grant_crypto::KeyBundle = serde_json::from_slice(&published[0]).unwrap();
+        let wrapped: Vec<&String> = bundle.members.keys().collect();
+        assert_eq!(
+            wrapped,
+            vec!["a"],
+            "the bundle wraps the fingerprinted audience only"
+        );
+    }
+
+    #[test]
     fn a_resolve_failure_is_reported_not_fatal() {
         struct FailResolver;
         impl AudienceResolver for FailResolver {
@@ -393,7 +530,7 @@ mod tests {
                 Err(ServiceError::Resolve("boom".into()))
             }
         }
-        let svc = KeyService::new(SigningKey::generate(), "ks");
+        let svc = KeyService::new(SigningKey::generate(), "ks").with_write_suite(WriteSuite::V1);
         let mut d = Daemon::new(svc, FailResolver, CountingPublisher::default());
         let out = d.sweep(&["rs".to_string()]);
         assert!(matches!(

@@ -3,6 +3,17 @@
 # Deploy budget-notify (cardinality design §2c) — script + handle->email
 # projection + root-only SMTP env + systemd timer.
 
+- name: budget-notify | say why nothing is changed when the switch is off
+  ansible.builtin.debug:
+    msg: >-
+      budget-notify: budget_notify_enabled is false for this host's group, so
+      nothing was changed. Set it in group_vars to run it.
+  when: not (budget_notify_enabled | default(false) | bool)
+
+- name: budget-notify | skip unless enabled
+  ansible.builtin.meta: end_host
+  when: not (budget_notify_enabled | default(false) | bool)
+
 # The band file is written by the fabric-crawler role ONLY when
 # fabric_crawler_json_out_host_path is set. Deploying the notifier against an
 # empty path renders `--fabric ` and the timer declines every run as stale.
@@ -89,6 +100,7 @@
   when: budget_notify_smtp_from | length == 0
 
 - name: budget-notify | write SMTP env (root-only; standing credentials flow)
+  diff: false
   ansible.builtin.copy:
     content: |
       SMTP_HOST={{ budget_notify_smtp_host }}
@@ -108,16 +120,21 @@
   when: budget_notify_metrics_out | length > 0
   block:
     - name: budget-notify | ensure node-exporter textfile dir
-      ansible.builtin.file:
-        path: "{{ budget_notify_textfile_dir }}"
-        state: directory
-        mode: "0755"
+      ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+      vars:
+        textfile_dir_path: "{{ budget_notify_textfile_dir }}"
 
     - name: budget-notify | systemd OnFailure unit (records a crashed run)
       ansible.builtin.template:
         src: budget-notify-failure.service.j2
         dest: /etc/systemd/system/budget-notify-failure.service
         mode: "0644"
+
+- name: budget-notify | where the portal registry is (goat-zenoh-portal-store's defaults)
+  ansible.builtin.include_role:
+    name: goat-zenoh-portal-store
+    tasks_from: location.yml
+    public: true
 
 - name: budget-notify | systemd service
   ansible.builtin.template:

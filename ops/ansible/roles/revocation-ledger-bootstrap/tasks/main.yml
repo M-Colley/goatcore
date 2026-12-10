@@ -1,7 +1,46 @@
 ---
 # Only used after both subscription directions report replicating. Historical
 # rows predate that boundary, so copy them explicitly without changing IDs.
+#
+# goat_revocations_merge() resolves names through the database's own path, so
+# the history moves only between databases postgres owns, checked first at both
+# ends.
+- name: Revocation history | the database is owned by postgres at the provider and here
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, "{{ item.container }}", psql, -X, -U, postgres, -d, postgres, -tAc,
+           "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = '{{ revocation_database }}'"]
+  delegate_to: "{{ item.host }}"
+  loop:
+    - {host: "{{ revocation_peer_host }}", container: "{{ revocation_peer_container }}"}
+    - {host: "{{ inventory_hostname }}", container: "{{ revocation_local_container }}"}
+  loop_control:
+    label: "{{ item.host }} {{ revocation_database }}"
+  register: revocation_database_owner
+  changed_when: false
+  failed_when: revocation_database_owner.rc != 0 or (revocation_database_owner.stdout | trim) != 'postgres'
+
+# Postgres owning the database is not enough on its own: nothing in it (a table,
+# index, sequence, view or schema) may be owned by a role that is not a superuser
+# (pg_database_owner, which owns public, stands for postgres here), unless no
+# login can act as it: a role that cannot log in and has no members, such as
+# cj_owner, which owns the change journal (ADR 1290).
+# The failure names each object and its owner.
+- name: "Revocation history | nothing in the database is owned by a login at the provider or here"
+  ansible.builtin.command:
+    argv: [docker, exec, -u, postgres, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none", "{{ item.container }}", psql, -X, -U, postgres, -d, "{{ revocation_database }}", -tAc,
+           "SELECT o.kind || ' ' || o.name || ' owned by ' || pg_get_userbyid(o.owner) FROM (SELECT c.relkind::text AS kind, n.nspname || '.' || c.relname AS name, c.relowner AS owner FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace UNION ALL SELECT 'schema', n.nspname::text, n.nspowner FROM pg_namespace n) o JOIN pg_roles r ON r.oid = o.owner WHERE NOT r.rolsuper AND r.rolname <> 'pg_database_owner' AND (r.rolcanlogin OR EXISTS (SELECT 1 FROM pg_auth_members m WHERE m.roleid = r.oid)) ORDER BY 1"]
+  delegate_to: "{{ item.host }}"
+  loop:
+    - {host: "{{ revocation_peer_host }}", container: "{{ revocation_peer_container }}"}
+    - {host: "{{ inventory_hostname }}", container: "{{ revocation_local_container }}"}
+  loop_control:
+    label: "{{ item.host }} {{ revocation_database }}"
+  register: revocation_database_objects
+  changed_when: false
+  failed_when: revocation_database_objects.rc != 0 or (revocation_database_objects.stdout | trim | length > 0)
+
 - name: Revocation history | read provider history (guard must already be installed)
+  # psql-search-path: only netbird, kratos, hydra — the ledger resolves names through the database's own path; postgres owns it (checked above)
   ansible.builtin.command:
     argv: [docker, exec, -u, postgres, "{{ revocation_peer_container }}", psql, -X,
            -U, postgres, -d, "{{ revocation_database }}", -v, ON_ERROR_STOP=1, -tAXq,
@@ -12,6 +51,7 @@
   no_log: true
 
 - name: Revocation history | import provider events atomically and reject ID collisions
+  # psql-search-path: only netbird, kratos, hydra — the ledger resolves names through the database's own path; postgres owns it (checked above)
   ansible.builtin.command:
     argv: [docker, exec, -i, -u, postgres, "{{ revocation_local_container }}", psql, -X,
            -U, postgres, -d, "{{ revocation_database }}", -v, ON_ERROR_STOP=1, -tAXq]
@@ -23,6 +63,7 @@
   no_log: true
 
 - name: Revocation history | read local union
+  # psql-search-path: only netbird, kratos, hydra — the ledger resolves names through the database's own path; postgres owns it (checked above)
   ansible.builtin.command:
     argv: [docker, exec, -u, postgres, "{{ revocation_local_container }}", psql, -X,
            -U, postgres, -d, "{{ revocation_database }}", -v, ON_ERROR_STOP=1, -tAXq,
@@ -32,6 +73,7 @@
   no_log: true
 
 - name: Revocation history | import union at provider with original IDs and timestamps
+  # psql-search-path: only netbird, kratos, hydra — the ledger resolves names through the database's own path; postgres owns it (checked above)
   ansible.builtin.command:
     argv: [docker, exec, -i, -u, postgres, "{{ revocation_peer_container }}", psql, -X,
            -U, postgres, -d, "{{ revocation_database }}", -v, ON_ERROR_STOP=1, -tAXq]

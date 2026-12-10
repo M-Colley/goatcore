@@ -220,12 +220,12 @@ pub fn dispatch(input: &[String], report: bool, format: OutputFormat) -> Option<
         return None;
     }
     if report {
-        eprintln!(
+        crate::progress::human(&format!(
             "goatbuilder: --report writes a report of an error explain interpreted; `explain {}` answers from the phase catalog and has none to write. Run it without --report",
             input.join(" ")
-        );
+        ));
         // Two requests that exclude each other: the command line's own code.
-        eprintln!("  (GB-242 — goatbuilder explain GB-242)");
+        crate::progress::human("  (GB-242 — goatbuilder explain GB-242)");
         return Some(2);
     }
     let exit = match answer(&input[0], input.get(1).map(String::as_str), format) {
@@ -234,11 +234,11 @@ pub fn dispatch(input: &[String], report: bool, format: OutputFormat) -> Option<
             0
         }
         Answer::Refused(text) => {
-            eprintln!("goatbuilder: {text}");
+            crate::progress::human(&format!("goatbuilder: {text}"));
             match format {
-                OutputFormat::Table => {
-                    eprintln!("  ({NO_SUCH_PHASE} — goatbuilder explain {NO_SUCH_PHASE})")
-                }
+                OutputFormat::Table => crate::progress::human(&format!(
+                    "  ({NO_SUCH_PHASE} — goatbuilder explain {NO_SUCH_PHASE})"
+                )),
                 _ => {
                     let interp = goat_errors::interpret_coded(NO_SUCH_PHASE, &text);
                     let doc = ErrorOut {
@@ -288,29 +288,19 @@ pub struct FailedPhase {
 /// its end, where the error that stopped it is.
 pub const TAIL_BYTES: usize = 64 * 1024;
 
-/// Interpret the output of `verb`'s failed `phase`, the key the runner recorded
-/// it under: a phase number (`"12"`) or a step's name (`"image-pull"`,
-/// `"observability-leg-host"`). `None` when the phase catalog has no such phase.
-pub fn failed_phase(
-    verb: &str,
-    phase: &str,
-    output: &str,
-    log: Option<&str>,
-) -> Option<FailedPhase> {
-    let p = goat_errors::phases::explain_phase(verb, phase)?;
-    let phase = p.phase.clone();
+/// The catalogued error nearest the end of `output` (its last
+/// [`TAIL_BYTES`]), and the codes of the others it names, nearest first.
+/// A code the output carries, or a pattern of the catalog it matches; never a
+/// lexical guess. The one nearest the end is what stopped the step: a later
+/// line, or, on one line, the innermost tool's words that a wrapper quotes
+/// (ansible's UNREACHABLE carrying ssh's "Permission denied").
+fn nearest_hit(output: &str) -> (Option<goat_errors::Hit>, Vec<String>) {
     // The end of the output, cut at a character boundary.
     let mut start = output.len().saturating_sub(TAIL_BYTES);
     while !output.is_char_boundary(start) {
         start += 1;
     }
-    let tail = &output[start..];
-    // A code the output carries, or a pattern of the catalog it matches;
-    // never a lexical guess. The one nearest the end of the output is what
-    // stopped the phase: a later line, or, on one line, the innermost tool's
-    // words that a wrapper quotes (ansible's UNREACHABLE carrying ssh's
-    // "Permission denied").
-    let mut hits: Vec<goat_errors::Hit> = goat_errors::interpret(tail)
+    let mut hits: Vec<goat_errors::Hit> = goat_errors::interpret(&output[start..])
         .hits
         .into_iter()
         .filter(|h| {
@@ -322,7 +312,72 @@ pub fn failed_phase(
         .collect();
     hits.sort_by_key(|h| h.at);
     let hit = hits.pop();
-    let also: Vec<String> = hits.iter().rev().map(|h| h.entry.code.clone()).collect();
+    let also = hits.iter().rev().map(|h| h.entry.code.clone()).collect();
+    (hit, also)
+}
+
+/// A catalogued error a failed step's output names: the code, its title, its
+/// first cause and its fixes.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Matched {
+    pub code: String,
+    pub title: String,
+    pub cause: String,
+    pub fix: String,
+}
+
+/// What the error catalog knows of a failed step's output, for a verb whose
+/// steps have no phase-catalog entry (teardown's stops). None when `log` is
+/// unreadable or names no catalogued error.
+pub fn catalogued(log: Option<&str>) -> Option<Matched> {
+    let output = std::fs::read_to_string(log?).ok()?;
+    let h = nearest_hit(&output).0?;
+    Some(Matched {
+        code: h.entry.code.clone(),
+        title: h.entry.title.clone(),
+        cause: h
+            .entry
+            .causes
+            .first()
+            .cloned()
+            .unwrap_or_else(|| h.entry.what.clone()),
+        fix: h.entry.fixes.join("; "),
+    })
+}
+
+/// Whether `p` runs before the goatnet exists: standup's phases 1 to 12 (the
+/// goatnet's control plane is made by phase 12) and its background steps, which
+/// all run within them. Every other verb works on a goatnet that exists.
+pub fn before_goatnet(p: &Phase) -> bool {
+    p.verb == "standup"
+        && match &p.phase {
+            goat_errors::phases::PhaseKey::Number(n) => *n <= 12,
+            goat_errors::phases::PhaseKey::Name(_) => true,
+        }
+}
+
+/// The fixes an error's entry offers at `p`: its `fixes_before_goatnet` before
+/// the goatnet exists, when it has them, else its `fixes`.
+fn fixes_at(e: &goat_errors::Entry, p: &Phase) -> String {
+    if before_goatnet(p) && !e.fixes_before_goatnet.is_empty() {
+        e.fixes_before_goatnet.join("; ")
+    } else {
+        e.fixes.join("; ")
+    }
+}
+
+/// Interpret the output of `verb`'s failed `phase`, the key the runner recorded
+/// it under: a phase number (`"12"`) or a step's name (`"image-pull"`,
+/// `"observability-leg-host"`). `None` when the phase catalog has no such phase.
+pub fn failed_phase(
+    verb: &str,
+    phase: &str,
+    output: &str,
+    log: Option<&str>,
+) -> Option<FailedPhase> {
+    let p = goat_errors::phases::explain_phase(verb, phase)?;
+    let phase = p.phase.clone();
+    let (hit, also) = nearest_hit(output);
     Some(match hit {
         Some(h) => FailedPhase {
             verb: verb.to_string(),
@@ -336,7 +391,7 @@ pub fn failed_phase(
                 .first()
                 .cloned()
                 .unwrap_or_else(|| h.entry.what.clone()),
-            fix: h.entry.fixes.join("; "),
+            fix: fixes_at(&h.entry, p),
             log: log.map(str::to_string),
             by_hand: p.by_hand.clone(),
             read: if h.entry.read.is_empty() {
@@ -649,6 +704,59 @@ mod tests {
         }
     }
 
+    /// X-SSH-001 at a standup phase before the goatnet exists (C4 round 2 met it
+    /// at phase 1) offers the key on this laptop, not `goat admin ssh-key`,
+    /// which needs a goatnet. Once the goatnet exists, and at every other verb,
+    /// it offers `goat admin ssh-key` as before.
+    #[test]
+    fn a_refused_key_before_the_goatnet_exists_offers_the_laptop_s_key() {
+        let out = "fatal: [box]: UNREACHABLE! => {\"msg\": \"Failed to connect to the host via ssh: ubuntu@192.0.2.50: Permission denied (publickey).\"}\n";
+        for phase in ["1", "12", "image-pull"] {
+            let f = failed_phase("standup", phase, out, None).unwrap();
+            assert_eq!(f.code.as_deref(), Some("X-SSH-001"), "{phase}: {f:?}");
+            assert!(!f.fix.contains("goat admin ssh-key"), "{phase}: {}", f.fix);
+            for part in ["ssh-add", "IdentityFile", "ssh-copy-id"] {
+                assert!(f.fix.contains(part), "{phase}: {part} in {}", f.fix);
+            }
+        }
+        for (verb, phase) in [("standup", "13"), ("join-node", "1"), ("federate", "12")] {
+            let f = failed_phase(verb, phase, out, None).unwrap();
+            assert_eq!(
+                f.code.as_deref(),
+                Some("X-SSH-001"),
+                "{verb} {phase}: {f:?}"
+            );
+            assert!(
+                f.fix.contains("goat admin ssh-key"),
+                "{verb} {phase}: {}",
+                f.fix
+            );
+            assert!(!f.fix.contains("ssh-add"), "{verb} {phase}: {}", f.fix);
+        }
+    }
+
+    /// Phase 12's portal role refusing the example release-set registry is the
+    /// goatnet's missing release-set decision (GB-573), not X-ANSIBLE-003's "a
+    /// secret the play templates was empty". The fixture is the guard's output
+    /// (roles/goat-zenoh-portal/tasks/release-sets-guard.yml).
+    #[test]
+    fn the_release_set_guard_names_the_decision_not_a_secret() {
+        let out = include_str!("../tests/fixtures/failed-phase/portal-release-sets-guard.log");
+        let f = failed_phase("standup", "12", out, None).unwrap();
+        assert_eq!(f.code.as_deref(), Some("GB-573"), "{f:?}");
+        let e = goat_errors::explain("GB-573").unwrap();
+        assert_eq!(f.cause, e.causes[0]);
+        assert!(f.cause.contains("portal_release_sets"), "{f:?}");
+        assert!(!f.cause.contains("secret"), "{f:?}");
+        assert!(
+            f.fix.contains("portal_release_sets_use_example: true"),
+            "{f:?}"
+        );
+        let d = f.detail();
+        assert!(d.contains("goatbuilder explain GB-573"), "{d}");
+        assert!(!d.contains("GB-007"), "{d}");
+    }
+
     /// F5 on phase 11: the peering-wg read-back that found the interface without
     /// the agreed peer and address is its own error (GB-271), not X-ANSIBLE-003's
     /// "a secret the play templates was empty". The fixture is the play's real
@@ -695,6 +803,25 @@ mod tests {
         // With no known error, the phase's own guidance is the fix, once.
         let f = failed_phase("federate", "12", "something odd happened\nexit 2\n", None).unwrap();
         assert!(!f.detail().contains(&f.fix), "{}", f.detail());
+    }
+
+    /// join-node phase 3 on a joining site whose secrets store is 1Password and
+    /// whose vault is not set: newsite-secrets.sh refuses before minting the
+    /// site's own values. That refusal is a known error with its fix, not
+    /// "No known error in its output".
+    #[test]
+    fn join_node_s_unset_vault_is_a_known_error_naming_the_variable() {
+        let out = "newsite-secrets: set GOAT_SECRET_VAULT or pass --vault; no vault is assumed\n\
+                   join-site-secrets: newsite-secrets.sh did not mint the site's own values\n";
+        let f = failed_phase("join-node", "3", out, None).unwrap();
+        let code = f.code.clone().unwrap_or_else(|| panic!("no code: {f:?}"));
+        let e = goat_errors::explain(&code).unwrap();
+        assert!(
+            e.fixes.iter().any(|x| x.contains("GOAT_SECRET_VAULT")),
+            "{code}: {:?}",
+            e.fixes
+        );
+        assert!(!f.detail().contains("No known error"), "{}", f.detail());
     }
 
     /// Output that names no known error gets the phase catalog's own guidance,

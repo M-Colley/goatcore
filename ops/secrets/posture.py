@@ -19,7 +19,7 @@ Where the posture comes from, first match wins:
 
 Stores:
   1password  references (op://) in the environment, resolved by `op run`   (goat's posture)
-  openbao    references (bao://), resolved by ops/secrets/openbao/run      (ADR 1203)
+  openbao    references (bao://), resolved by ops/secrets/openbao/run      (ADR 1212)
   vaultwarden references (bw://), resolved by ops/secrets/vaultwarden/run  (ADR 1212)
   custom     references, resolved by $GOAT_SECRET_RUN
   sops       values in a sops-encrypted dotenv file, decrypted per command
@@ -29,12 +29,13 @@ Stores:
 
 usage:
   posture.py store                       print the store in force
-  posture.py available                   print every variable name that has a value or a reference
+  posture.py available [NAME...]         print the NAMEs that have a value or a reference (every such name with none)
   posture.py missing NAME...             print the names with neither; exit 1 if any
   posture.py hint NAME...                print how to supply those names under this posture
   posture.py op-account                  print the 1Password account to pin (OP_ACCOUNT, else
                                          declared); exit 3 if unset and >1 account is configured
   posture.py doctor                      print `ok|FAIL <check> <detail>` rows for the posture
+  posture.py writable                    can the run write the store now (a scratch item, deleted; GB-453)
   posture.py exec -- CMD...              run CMD with the posture's values in its environment
   posture.py init --env GOATNET [--file PATH] [--force] [--if-env-file]
                                          write an env file with strong random values for every
@@ -57,6 +58,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.dirname(os.path.dirname(HERE))
@@ -450,6 +452,146 @@ def _hint(names: list, repo: str) -> list:
     return [f"export {joined} in this shell before the command (the env store resolves nothing)"]
 
 
+STORE_ANSWER_SECONDS = int(os.environ.get("GOAT_STORE_ANSWER_SECONDS", "30"))
+
+
+def answers(repo: str = REPO, run=subprocess.run) -> tuple:
+    """(ok, text): does the declared store answer a read, now, without a person?
+
+    A run that will read or write the store later asks this once, before it
+    touches a host. Only the 1Password CLI is asked: it is the store that waits
+    on an approval at the operator machine, without limit and without a word.
+    One bounded read with no standard input: the first op:// reference this
+    environment holds (the value is discarded, never printed), or the vault list
+    when it holds none yet. `whoami` is not the question: it answers while item
+    reads still wait on the desktop app. Other stores report ok here; their own
+    commands fail fast and say why."""
+    if store(repo) != "1password" or os.environ.get("GOAT_STORE_PROBE") == "0":
+        return True, "not asked"
+    acct, _err = op_account_resolve()
+    base = ["op"] + (["--account", acct] if acct else [])
+    ref = next((v for _k, v in sorted(os.environ.items()) if isinstance(v, str) and re.fullmatch(r"op://[^/\s]+/[^/\s]+/[^/\s]+", v)), None)
+    if ref is None:
+        d = __import__("pathlib").Path(repo) / ".envrc.local.d"
+        for f in sorted(d.glob("*.refs")) if d.is_dir() else []:
+            m = re.search(r'=["\']?(op://[^/\s"\']+/[^/\s"\']+/[^/\s"\']+)', f.read_text())
+            if m:
+                ref = m.group(1)
+                break
+    cmd = base + (["read", "--no-newline", ref] if ref else ["vault", "list", "--format", "json"])
+    what = "1Password (unlock the desktop app or approve its prompt on this machine, or sign in: eval $(op signin))"
+    try:
+        r = run(cmd, capture_output=True, text=True, timeout=STORE_ANSWER_SECONDS, stdin=subprocess.DEVNULL)
+    except subprocess.TimeoutExpired:
+        return False, f"the secret store did not answer a read in {STORE_ANSWER_SECONDS} s: {what}"
+    except OSError:
+        # No CLI on this machine: nothing here can wait on a prompt. A step that
+        # needs the store says so itself.
+        return True, "not asked"
+    if r.returncode != 0:
+        return False, f"the secret store refused a read (op exited {r.returncode}): {what}"
+    return True, "the secret store answered a read"
+
+
+# The scratch item the write check creates and deletes again. Its title says
+# what it is and when it was made (goatbuilder-write-check-<UTC time>-<random>,
+# no value inside), so one left behind by a failed delete is plainly safe to delete.
+WRITE_CHECK_PREFIX = "goatbuilder-write-check-"
+
+
+def token_vault(repo: str = REPO) -> str:
+    """The 1Password vault the stand-up's service tokens are written to: the
+    `onepassword: vault:` of ops/netbird/service-identities.yaml, '' if none."""
+    try:
+        text = _read(os.path.join(repo, "ops", "netbird", "service-identities.yaml"))
+    except OSError:
+        return ""
+    inside = False
+    for line in text.splitlines():
+        if line and not line[0].isspace():
+            inside = line.split("#", 1)[0].strip() == "onepassword:"
+        elif inside and line.strip().startswith("vault:"):
+            return line.split(":", 1)[1].split("#", 1)[0].strip().strip("'\"")
+    return ""
+
+
+def writable(repo: str = REPO, vault: str = "", run=subprocess.run) -> tuple:
+    """(ok, text): can the run write what it will store, now, without a person?
+
+    Asked once before phase 1, beside answers(), and by `secrets doctor`. It
+    leaves the store as it found it and never touches a real secret's item:
+      1password   create a scratch item (WRITE_CHECK_PREFIX + UTC time + random) in `vault`,
+                  the vault the service tokens go to, then delete it. A delete
+                  that fails is a failure, naming the item to remove.
+      env-file, sops, git-crypt
+                  the values file's directory is writable by this user (the store
+                  writes a new file there and renames it into place), and
+                  git-crypt's file is unlocked. No write.
+      openbao, custom, env
+                  the run writes references to .envrc.local.d: that directory
+                  (or the checkout, before it exists) is writable. No write.
+    vaultwarden is not asked here; its own commands fail fast and say why."""
+    try:
+        s = store(repo)
+    except PostureError as err:
+        return False, str(err)
+    if os.environ.get("GOAT_STORE_PROBE") == "0":
+        return True, "not asked"
+    if s == "1password":
+        vault = vault or token_vault(repo)
+        if not vault:
+            return True, "not asked: no vault is declared for the service tokens"
+        acct, _err = op_account_resolve(repo)
+        base = ["op"] + (["--account", acct] if acct else [])
+        title = WRITE_CHECK_PREFIX + time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()) + "-" + _secrets.token_hex(3)
+        what = "1Password (unlock the desktop app or approve its prompt on this machine, or sign in: eval $(op signin))"
+        kw = {"capture_output": True, "text": True, "timeout": STORE_ANSWER_SECONDS, "stdin": subprocess.DEVNULL}
+        try:
+            made = run(base + ["item", "create", "--vault", vault, "--category", "Secure Note",
+                               "--title", title, "--format", "json"], **kw)
+        except subprocess.TimeoutExpired:
+            return False, (f"the secret store did not take a write in the service tokens' vault in {STORE_ANSWER_SECONDS} s: "
+                           f"{what}. If an item titled {title} appears there later, delete it")
+        except OSError:
+            return True, "not asked"
+        if made.returncode != 0:
+            return False, (f"the secret store refused a write in the service tokens' vault (op exited {made.returncode}): "
+                           f"this account cannot create items there, or {what}")
+        try:
+            item_id = json.loads(made.stdout).get("id") or title
+        except ValueError:
+            item_id = title
+        try:
+            gone = run(base + ["item", "delete", item_id, "--vault", vault], **kw)
+            ok = gone.returncode == 0
+        except subprocess.TimeoutExpired:
+            ok = False
+        if not ok:
+            return False, (f"the write check created {title} in the service tokens' vault and could not delete it: "
+                           f"delete it by hand (op item delete {title} --vault <that vault>); the run did not start")
+        return True, "the secret store took a write in the service tokens' vault (a scratch item, deleted again)"
+    if s in VALUE_STORES:
+        path = store_file(repo)
+        if s == "git-crypt" and os.path.isfile(path) and _is_git_crypt_locked(path):
+            return False, "the git-crypt values file is still encrypted: git-crypt unlock"
+        # The store writes a new file beside the old one and renames it into place
+        # (_write_dotenv, _sops_reencrypt), so the directory decides, not the file's
+        # own mode. Before the directory exists, its nearest existing parent does.
+        target = os.path.dirname(path) or repo
+        while not os.path.isdir(target) and os.path.dirname(target) != target:
+            target = os.path.dirname(target)
+        if not os.access(target, os.W_OK | os.X_OK):
+            return False, "the values file cannot be written by this user: its directory is not writable"
+        return True, "the values file can be written (its directory is writable)"
+    if s in ("openbao", "custom", "env"):
+        d = os.path.join(_main_checkout(repo) or repo, ".envrc.local.d")
+        target = d if os.path.isdir(d) else os.path.dirname(d)
+        if not os.access(target, os.W_OK):
+            return False, ".envrc.local.d cannot be written by this user, and the run writes its references there"
+        return True, ".envrc.local.d can be written"
+    return True, "not asked"
+
+
 def doctor(repo: str = REPO) -> list:
     """(ok, check, detail, fix) rows for the posture in force."""
     rows = []
@@ -496,7 +638,52 @@ def doctor(repo: str = REPO) -> list:
             rows.append((False, "secrets:sops", "the sops CLI is not installed", "install sops and the key its .sops.yaml names (age or a cloud KMS)"))
         if not os.path.isfile(path):
             rows.append((False, "secrets:sops-file", f"{rel} does not exist", f"sops --input-type dotenv --output-type dotenv {rel}"))
+    # The run writes the store too (phase 3 the site's secrets, phase 12 the
+    # service tokens). Same check as the stand-up's gate before phase 1.
+    if os.environ.get("GOAT_STORE_PROBE") != "0":
+        wok, wtext = writable(repo)
+        if wtext != "not asked":
+            rows.append((wok, "secrets:writable", wtext, "" if wok else "GB-453: restore write access to the store (see the detail), then re-run"))
+    rows += _rotation_leftover_rows(repo, s)
     return rows
+
+
+# The old bootstrap NetBird token is kept under <NAME>_PREVIOUS only during a
+# rotation (ADR 1274), which removes it at its last step. Rotation is not built
+# yet, so one present now is always a leftover: a crashed rotation, or a hand
+# edit, keeping a second admin token in the store.
+PREVIOUS_NAME = re.compile(r"^[A-Z0-9_]+_NB_API_TOKEN_PREVIOUS$")
+
+
+def _rotation_leftover_rows(repo: str, s: str) -> list:
+    names = {n for n in os.environ if PREVIOUS_NAME.match(n) and os.environ.get(n)}
+    if s in VALUE_STORES:
+        try:
+            names |= {n for n, v in values(repo).items() if PREVIOUS_NAME.match(n) and v}
+        except PostureError:
+            pass  # the store's own rows above already say why it cannot be read
+    # The export and reference lines in the checkout's .envrc.local.d (under
+    # 1password the old value is the item's api_token_previous field, which a
+    # reference line names; the doctor reads no value).
+    envrc = os.path.join(_main_checkout(repo) or repo, ".envrc.local.d")
+    if os.path.isdir(envrc):
+        for f in sorted(os.listdir(envrc)):
+            if not f.endswith((".envrc", ".refs")):
+                continue
+            try:
+                with open(os.path.join(envrc, f), encoding="utf-8") as fh:
+                    text = fh.read()
+            except OSError:
+                continue
+            for m in re.finditer(r"^\s*(?:export\s+)?([A-Z0-9_]+)=", text, re.M):
+                if PREVIOUS_NAME.match(m.group(1)):
+                    names.add(m.group(1))
+    if not names:
+        return []
+    joined = ", ".join(sorted(names))
+    return [(False, "secrets:rotation-leftover",
+             f"{joined} is set outside a rotation: an old bootstrap NetBird token kept beside the current one (ADR 1274)",
+             f"once the current token is confirmed working (netbird-service-identities.py <goatnet> --live), remove {joined} from the store")]
 
 
 def _refs_in_env(scheme: str) -> list:
@@ -545,13 +732,13 @@ def _op_rows() -> list:
 
 
 def _bao_rows(repo: str) -> list:
-    # The store's contract (ADR 1203): references bao://<mount>/<path>/<field> (mount
+    # The store's contract (ADR 1212): references bao://<mount>/<path>/<field> (mount
     # 'goat'); BAO_ADDR is the store's certificate-only public edge (or an admin tunnel to its private address); BAO_CACERT is
     # the instance's CA certificate; the token comes from `bao login -method=oidc`
     # (~/.vault-token) or BAO_TOKEN; machines use AppRole.
     rows = []
     if not os.path.isfile(os.path.join(repo, "ops/secrets/openbao/run")):
-        rows.append((False, "secrets:openbao", "the openbao store's injector (ops/secrets/openbao/run) is not on this checkout yet (ADR 1203)", "use another store until it lands"))
+        rows.append((False, "secrets:openbao", "the openbao store's injector (ops/secrets/openbao/run) is not on this checkout yet (ADR 1212)", "use another store until it lands"))
     addr = os.environ.get("BAO_ADDR", "")
     if not addr:
         rows.append((False, "secrets:openbao-addr", "BAO_ADDR is not set", "export BAO_ADDR=https://store.team.<zone>:8443 (a card or YubiKey certificate completes the handshake) or an admin tunnel to the private address"))
@@ -645,7 +832,7 @@ def _bw_status_row(repo: str) -> tuple:
 
 EXTERNAL = re.compile(
     r"(CLOUDFLARE|(^|_)AWS(_|$)|_SES(_|$)|SMTP|GITHUB|GHCR|(^|_)PAT$|NETBIRD.*(TOKEN|PAT)|SERVICE_USER|"
-    r"(^|_)API_TOKEN$|ROUTE53|DIGITALOCEAN|HCLOUD|SLACK|PAGERDUTY|TWILIO)"
+    r"(^|_)API_TOKEN$|ROUTE53|(^|_)AZURE(_|$)|DIGITALOCEAN|HCLOUD|SLACK|PAGERDUTY|TWILIO)"
 )
 
 
@@ -702,6 +889,38 @@ def generated_value(name: str) -> str:
     return _secrets.token_urlsafe(32)
 
 
+# Values standup's phase 1 needs that no generator can make: the operator supplies
+# them (also listed, with their source, in .envrc.example). The operator's own SSH
+# public key, when there is one, is a sound first value for the administrators' keys.
+OPERATOR_VALUES = {
+    "OWNER_EMAIL": "the goatnet's first administrator's email address (or declare deploy.owner "
+                   "in ops/goatbuilder/goatbuilder.yaml)",
+    "PLATFORM_ADMIN_SSH_PUBKEYS": "the SSH public key of each person who will SSH into the hosts",
+}
+
+
+# The key types an OpenSSH public key line starts with.
+SSH_PUBKEY = re.compile(r"^(ssh-ed25519|ssh-rsa|ecdsa-sha2-[a-z0-9-]+|sk-ssh-ed25519@openssh\.com|"
+                        r"sk-ecdsa-sha2-[a-z0-9-]+@openssh\.com) [A-Za-z0-9+/=]+( |$)")
+
+
+def own_ssh_pubkey():
+    """(value, path, problem): the operator's own SSH public key line and its file, when exactly
+    one of ~/.ssh/id_ed25519.pub, id_ecdsa.pub, id_rsa.pub exists and holds a public key line.
+    Otherwise the value is "" and problem says why: none of them, several (the operator
+    chooses), or a file whose first line is not an SSH public key (nothing from it is written)."""
+    found = [f for f in (os.path.expanduser(f"~/.ssh/{k}.pub") for k in ("id_ed25519", "id_ecdsa", "id_rsa"))
+             if os.path.isfile(f)]
+    if not found:
+        return "", None, None
+    if len(found) > 1:
+        return "", None, f"several SSH public keys ({', '.join(found)}): set the one (or ones) for the hosts"
+    line = next((l.strip() for l in _read(found[0]).splitlines() if l.strip()), "")
+    if "PRIVATE KEY" in line or not SSH_PUBKEY.match(line):
+        return "", None, f"{found[0]} is not an SSH public key (its first line is no key type and key): nothing taken from it"
+    return line, found[0], None
+
+
 def init(goatnet: str, path: str, force: bool, repo: str = REPO, if_env_file: bool = False) -> int:
     """Write (or extend) a 0600 env file with a strong random value for every variable the
     goatnet's plays template. Values already in the file are kept — a re-run never rotates.
@@ -738,26 +957,67 @@ def init(goatnet: str, path: str, force: bool, repo: str = REPO, if_env_file: bo
         else:
             generated.append(env)
             lines.append(f"{env}={generated_value(env)}")
+    # A goatlite's phase 1 (if_env_file) has both already: lite.admin is its owner and
+    # goatlite-render.py stores the administrator's key (admin_ssh_pubkey).
+    # A grown goatnet declares its owner as deploy.owner, which standup reads; no line.
+    # A value init does not have is written commented out: an empty assignment would
+    # replace the value the operator exports when the run loads this file.
+    owner_declared = bool(_flat_block(os.environ.get("GOAT_BUILDER_CONFIG")
+                                      or os.path.join(repo, "ops/goatbuilder/goatbuilder.yaml"),
+                                      "deploy:").get("owner"))
+    operator, from_key, key_problem = [], None, None
+    for env, why in ({} if if_env_file else OPERATOR_VALUES).items():
+        if env in names or (env == "OWNER_EMAIL" and owner_declared and not existing.get(env)):
+            continue
+        if existing.get(env):
+            kept.append(env)
+            lines.append(f"{env}={existing[env]}")
+            continue
+        value = ""
+        if env == "PLATFORM_ADMIN_SSH_PUBKEYS":
+            value, from_key, key_problem = own_ssh_pubkey()
+        lines.append(f"# OPERATOR: {why}")
+        lines.append(f"{env}={value}" if value else f"# {env}=")
+        if not value:
+            operator.append(env)
     for env, value in sorted(existing.items()):  # keep anything the operator added by hand
-        if env not in names:
+        if env not in names and (if_env_file or env not in OPERATOR_VALUES):
             lines.append(f"{env}={value}")
-    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-    fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".secrets-init-")
+    body = "\n".join(lines) + "\n"
+    # A re-run that would write the same file writes nothing: only its mode is set.
+    # A write that fails is the store refusing a write, said as such (GB-453).
     try:
-        os.fchmod(fd, 0o600)
-        with os.fdopen(fd, "w", encoding="utf-8") as fh:
-            fh.write("\n".join(lines) + "\n")
-        os.replace(tmp, path)
-    except BaseException:
-        if os.path.exists(tmp):
-            os.unlink(tmp)
-        raise
-    os.chmod(path, 0o600)
+        if not (os.path.isfile(path) and _read(path) == body):
+            os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
+            fd, tmp = tempfile.mkstemp(dir=os.path.dirname(path) or ".", prefix=".secrets-init-")
+            try:
+                os.fchmod(fd, 0o600)
+                with os.fdopen(fd, "w", encoding="utf-8") as fh:
+                    fh.write(body)
+                os.replace(tmp, path)
+            except BaseException:
+                if os.path.exists(tmp):
+                    os.unlink(tmp)
+                raise
+        os.chmod(path, 0o600)
+    except OSError as err:
+        raise PostureError(f"GB-453: the env-file values file cannot be written by this user ({err.strerror}): "
+                           "make its directory writable, then re-run") from err
     print(f"secrets init: {rel} (mode 0600, gitignored) for {goatnet}: "
-          f"{len(generated)} generated, {len(kept)} kept, {len(external)} need an outside value")
+          f"{len(generated)} generated, {len(kept)} kept, {len(external)} need an outside value, "
+          f"{len(operator)} need your value")
     for env in external:
         print(f"  EXTERNAL  {env}  (issued by an outside service; see docs/design/pluggable-dependencies.md §Quickstart)")
-    print(f"declare the posture: secrets: {{store: env-file}} in ops/goatbuilder/goatbuilder.yaml, or export GOAT_SECRET_STORE=env-file")
+    if from_key:
+        print(f"  OPERATOR  PLATFORM_ADMIN_SSH_PUBKEYS  written from {from_key}; each other administrator's key "
+              f"joins it, one per line, in a store that holds a multi-line value ({rel} holds one line per value)")
+    for env in operator:
+        why = f"{key_problem}; " if env == "PLATFORM_ADMIN_SSH_PUBKEYS" and key_problem else ""
+        print(f"  OPERATOR  {env}  ({why}{OPERATOR_VALUES[env]}): set it in {rel}")
+    if not if_env_file:
+        # A goatlite's phase 1 runs this only when env-file is already the store
+        # in force, so it has nothing to declare (and no goatbuilder.yaml).
+        print(f"declare the posture: secrets: {{store: env-file}} in ops/goatbuilder/goatbuilder.yaml, or export GOAT_SECRET_STORE=env-file")
     return 0
 
 
@@ -854,6 +1114,42 @@ def set_values(new: dict, repo: str = REPO) -> dict:
     return result
 
 
+def unset_values(names: list, repo: str = REPO) -> dict:
+    """Remove each of `names` from the value store in force: the one way to
+    replace a value set_values keeps. For a caller that has proved the stored
+    value dead (a token the service it is for no longer accepts). Returns
+    {NAME: 'removed'|'absent'}. Refuses where set_values refuses. Values are
+    never printed."""
+    s = store(repo)
+    bad = [n for n in names if not NAME.match(n)]
+    if bad:
+        raise PostureError(f"unset: not a variable name: {', '.join(sorted(bad))}")
+    if s not in VALUE_STORES:
+        raise PostureError(f"unset: the {s} store holds no values this tool wrote — remove each one with "
+                           "the store's own tooling")
+    path = store_file(repo)
+    if not os.path.isfile(path):
+        return {n: "absent" for n in names}
+    if s == "sops":
+        current = values(repo)
+        lines = [f"{k}={v}" for k, v in current.items()]
+    else:
+        if s == "git-crypt" and _is_git_crypt_locked(path):
+            raise PostureError(f"git-crypt store: {path} is still encrypted — run: git-crypt unlock")
+        current = parse_dotenv(_read(path))
+        lines = _read(path).rstrip("\n").splitlines()
+    result = {n: ("removed" if n in current else "absent") for n in names}
+    gone = [n for n in names if result[n] == "removed"]
+    if gone:
+        pattern = re.compile(r"^(export\s+)?(" + "|".join(re.escape(n) for n in gone) + r")\s*=")
+        lines = [ln for ln in lines if not pattern.match(ln.strip())]
+        if s == "sops":
+            _sops_reencrypt(path, lines)
+        else:
+            _write_dotenv(path, lines)
+    return result
+
+
 # --------------------------------------------------------------------------- cli
 
 def main(argv: list) -> int:
@@ -861,6 +1157,14 @@ def main(argv: list) -> int:
         print(__doc__)
         return 0 if argv else 2
     cmd, rest = argv[0], argv[1:]
+    # `-h` or `--help` after a subcommand asks for the usage, and changes
+    # nothing: `goatbuilder secrets <subcommand> ... --help` hands its arguments
+    # here. After `exec --` they are the command's own, so only a help flag
+    # before `--` counts there.
+    asked = rest[:rest.index("--")] if "--" in rest else rest
+    if any(a in ("-h", "--help") for a in asked):
+        print(__doc__[__doc__.index("usage:"):].rstrip())
+        return 0
     try:
         if cmd == "store":
             print(store())
@@ -873,7 +1177,15 @@ def main(argv: list) -> int:
             s = store()
             print("reference" if s in REFERENCE_STORES else "value")
         elif cmd == "available":
-            print("\n".join(sorted(available())))
+            # With names: only those of them that are available, so a run's record
+            # of this probe names nothing the run does not read. An alternative
+            # A|B is answered for each of its names. With none: every name, for
+            # the operator's own terminal (goatbuilder secrets available).
+            have = available()
+            if rest:
+                asked = {n for r in rest for n in r.split("|") if n}
+                have = have & asked
+            print("\n".join(sorted(have)))
         elif cmd == "missing":
             have = available()
             miss = [n for n in rest if n not in have]
@@ -893,6 +1205,14 @@ def main(argv: list) -> int:
             if acct:
                 print(acct)
             return 0
+        elif cmd == "answers":
+            ok, text = answers()
+            print(("ok    " if ok else "FAIL  ") + text)
+            return 0 if ok else 3
+        elif cmd == "writable":
+            ok, text = writable()
+            print(("ok    " if ok else "FAIL  ") + text)
+            return 0 if ok else 3
         elif cmd == "doctor":
             bad = 0
             for ok, check, detail, fix in doctor():
@@ -905,8 +1225,10 @@ def main(argv: list) -> int:
             if not rest:
                 print("usage: posture.py exec -- CMD...", file=sys.stderr)
                 return 2
+            # An empty value in the file never replaces one the environment sets
+            # (goatbuilder 0.14.0's secrets init wrote `OWNER_EMAIL=`).
             env = dict(os.environ)
-            env.update(values())
+            env.update({k: v for k, v in values().items() if v or not env.get(k)})
             env["GOAT_SECRETS_RESOLVED"] = "1"
             os.execvpe(rest[0], rest, env)
         elif cmd == "init":

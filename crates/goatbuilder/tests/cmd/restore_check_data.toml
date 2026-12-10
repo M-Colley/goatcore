@@ -1,0 +1,9 @@
+# restore-check --kind files passes a restore that holds data only (ADR 1319 decision 9).
+bin.name = "goatbuilder"
+args = ["restore-check", "tests/fixtures/restore-check/data", "--kind", "files"]
+status.code = 0
+stdout = """
+ok    data only  2 files, 47 bytes: nothing but data
+restore-check: ok (1 check)
+"""
+stderr = ""

@@ -17,6 +17,13 @@
 #   2  A SOURCE COULD NOT BE READ. Says nothing about provenance. Never treat a
 #      2 as clean.
 #
+# With CENSUS_ENABLED=1 the same run also asks whether every live machine is
+# declared in the inventory on main (ops/scripts/host-census-reconcile.py: the
+# infra group's peers, and spock.node). Its sources join the contract: a census
+# source it could not read is a 2; an undeclared machine is a 1 under
+# PROVENANCE_ENFORCE=1 and, like a violation, standing debt in the report and
+# the metrics otherwise.
+#
 # Why 2 needs synthesising here rather than in the check: the check grades an
 # unreachable portal as `unknown` and still exits 0, deliberately, because its
 # membership stage is worth running on a mesh it CAN read. That is right for a
@@ -41,6 +48,30 @@ tmp="$(mktemp)"
 rc=0
 "$CHECK" > "$tmp" 2>&1 || rc=$?
 
+# --- census -------------------------------------------------------------------
+census_rc=0
+census_on=0
+if [ "${CENSUS_ENABLED:-0}" = "1" ]; then
+  census_on=1
+  CENSUS="${LIB_DIR}/ops/scripts/host-census-reconcile.py"
+  set -- --goatnet "${CENSUS_GOATNET:-}" --infra-group "${CENSUS_INFRA_GROUP:-}" \
+    --declared "${CENSUS_DECLARED:-}" --report "${REPORT_DIR}/census.json" --prom "${tmp}.census.prom"
+  if [ -n "${CENSUS_SPOCK_DBS:-}" ]; then
+    set -- "$@" --spock-host "${CENSUS_SPOCK_HOST:-}" --spock-port "${CENSUS_SPOCK_PORT:-5432}" \
+      --spock-user "${CENSUS_SPOCK_USER:-}"
+    for db in $CENSUS_SPOCK_DBS; do set -- "$@" --spock-db "$db"; done
+  fi
+  if [ ! -f "$CENSUS" ]; then
+    echo "FAIL: ${CENSUS} missing — the census read nothing." > "${tmp}.census"
+    census_rc=2
+  else
+    python3 "$CENSUS" "$@" > "${tmp}.census" 2>&1 || census_rc=$?
+  fi
+else
+  # Off: no census report may outlive the leg, or the console would show it.
+  rm -f "${REPORT_DIR}/census.json"
+fi
+
 # --- classify -----------------------------------------------------------------
 # Markers the check prints when it could not read one of its two sources. Kept as
 # literal strings from the check's own output; the test pins each one, so a
@@ -61,9 +92,20 @@ if awk '/^  unknown  +[0-9]+\/[0-9]+$/ { split($2, a, "/"); if (a[1] + 0 > 0) fo
   unreadable=1
 fi
 
+# The census: 1 = an undeclared machine, 0 = none, anything else = it read
+# nothing (2 a live source or GB-677, 3 the declared set).
+undeclared=0
+case "$census_rc" in
+  0) ;;
+  1) undeclared=1 ;;
+  *) unreadable=1 ;;
+esac
+
 if [ "$unreadable" -eq 1 ]; then
   final_rc=2
 elif [ "$rc" -ne 0 ]; then
+  final_rc=1
+elif [ "$undeclared" -eq 1 ] && [ "${PROVENANCE_ENFORCE:-0}" = "1" ]; then
   final_rc=1
 else
   final_rc=0
@@ -76,11 +118,16 @@ fi
   echo "# exit:      ${final_rc}  (check rc ${rc})"
   case "$final_rc" in
     0) echo "# meaning:   read both sources; nothing unaccounted for" ;;
-    1) echo "# meaning:   a gear peer has no custody edge — it did not come through the mint" ;;
+    1) echo "# meaning:   a gear peer has no custody edge, or a live machine has no inventory record on main" ;;
     2) echo "# meaning:   A SOURCE COULD NOT BE READ. This says nothing. Not clean." ;;
   esac
   echo
   cat "$tmp"
+  if [ "$census_on" -eq 1 ]; then
+    echo
+    echo "# census (exit ${census_rc})"
+    cat "${tmp}.census"
+  fi
 } > "${tmp}.final"
 mv -f "${tmp}.final" "${REPORT_DIR}/last-run.txt"
 
@@ -114,11 +161,14 @@ else
     echo "# HELP machine_provenance_guard_enforcing 1 when a violation fails this unit."
     echo "# TYPE machine_provenance_guard_enforcing gauge"
     echo "machine_provenance_guard_enforcing ${PROVENANCE_ENFORCE:-0}"
+    if [ "$census_on" -eq 1 ] && [ -f "${tmp}.census.prom" ]; then
+      cat "${tmp}.census.prom"
+    fi
   } > "$ptmp"
   mv -f "$ptmp" "$prom"   # atomic: node_exporter must never read a half-written file
 fi
 
-rm -f "$tmp"
+rm -f "$tmp" "${tmp}.census" "${tmp}.census.prom"
 
 # To the journal too, so `journalctl -u machine-provenance-guard` is
 # self-sufficient and nobody needs to know the report path exists.

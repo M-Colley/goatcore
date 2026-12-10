@@ -28,7 +28,7 @@ RESTORE = next(t["ansible.builtin.shell"]["cmd"] for t in BLOCK
 DUMP = next(t["ansible.builtin.shell"]["cmd"] for t in BLOCK
             if t["name"].startswith("seed | dump each"))
 PROBE = next(t["ansible.builtin.shell"]["cmd"] for t in PLAY["tasks"]
-             if t["name"].startswith("seed | with force_reseed"))
+             if t["name"].startswith("seed | probe whether this node is already a Spock node"))
 IMAGE = "postgres:16@sha256:ca0bd484cb98bf4b24eb1010e73fb3fcbd6714d240fbc1a10eea5b7dbecb641d"
 IDENTITY = "00000000-0000-4000-8000-000000000001"
 # SQL and shell fixtures are never served as HTML. HTML escaping would corrupt
@@ -214,9 +214,10 @@ def main():
             print(f"PASS {kind}: populated retry, exact rows and trigger modes, failed/missing load rollback, non-seed preservation", flush=True)
 
         # A normal initial seed with empty tables still works; use Hydra, whose
-        # fixture has no guard backfill. Non-default trigger modes survive too.
+        # fixture has no guard backfill, and empty each of its seed tables, the
+        # ledger included. Non-default trigger modes survive too.
         sql("hydra", """
-            DELETE FROM hydra_client; DELETE FROM hydra_jwk;
+            DELETE FROM hydra_client; DELETE FROM hydra_jwk; DELETE FROM goat_revocations;
             CREATE FUNCTION fixture_trigger() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
             CREATE TRIGGER fixture_disabled BEFORE INSERT ON hydra_client FOR EACH ROW EXECUTE FUNCTION fixture_trigger();
             ALTER TABLE hydra_client DISABLE TRIGGER fixture_disabled;

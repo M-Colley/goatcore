@@ -63,7 +63,6 @@ tutor-prereq = Πριν ξεκινήσεις: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Χρωματισμός των συμβόλων ok/FAIL και του verdict στον πίνακα (auto|always|never). Το `auto` χρωματίζει μόνο σε τερματικό· τα NO_COLOR και CLICOLOR_FORCE υπερισχύουν. Τα JSON και YAML δεν χρωματίζονται ποτέ
-help-flag-verbose = Καταγραφή στο stderr όσων κάνει μια εκτέλεση — τις εξωτερικές εντολές που καλεί και τη φάση δικτύου του `update` — ώστε το `-o json|yaml` να μένει καθαρό έγγραφο. Ή ορίστε RUST_LOG=goatbuilder=debug
 help-flag-timeout = Δευτερόλεπτα ορίου για τη φάση σύνδεσης/προσέγγισης πριν από άμεση αποτυχία — η μία φάση που μπορεί να μπλοκάρει σε μη προσβάσιμο host (η λήψη της διαθέσιμης έκδοσης από το `update`). ΔΕΝ περιορίζει την εκτέλεση ενός play ούτε τη λήψη του binary (όριο στασιμότητας). Διαβάζει και το GOATBUILDER_TIMEOUT
 help-cmd-completion = Εκτύπωση script συμπλήρωσης κελύφους στο stdout (`goatbuilder completion zsh >> ~/.zshrc`). Για ζωντανές προτάσεις που ένα στατικό script δεν μπορεί να γνωρίζει — τα sites, τα components και τα goatnets που δηλώνει αυτό το checkout — συνδέστε ένα hook στο `goatbuilder _complete` (δείτε την κεφαλίδα του παραγόμενου script)
 help-cmd-docs = Η αναφορά εντολών: το `goatbuilder docs` οδηγεί σε αυτήν· το `--markdown` εκπέμπει ολόκληρο το κείμενο, παραγμένο από το ζωντανό δέντρο εντολών ώστε να μην αποκλίνει ποτέ από το `--help`
@@ -146,12 +145,6 @@ tutor-l9-title = Εξήγησε ένα σφάλμα
 tutor-l9-s2 = Εξήγησε το σφάλμα με τον κωδικό του
 tutor-l9-s3 = Εξήγησε το σφάλμα με το κείμενό του
 tutor-l10-title = Tutorial 1: χτίσε το πρώτο site ενός νέου goatnet
-tutor-l10-text =
-    Αυτό το μάθημα χτίζει ένα ολόκληρο goatnet σε ένα αντίγραφο εξάσκησης. Το goatnet παράδειγμα είναι το `zagros`. Το πρώτο του site, το `alpha`, έχει δύο βασικά μηχανήματα, ένα μηχάνημα παρακολούθησης και ένα μηχάνημα διάσωσης.
-
-    Το goatbuilder `standup` στήνει κάθε μηχάνημα με σταθερή σειρά και ελέγχει κάθε καταγραφή. Η τελευταία του γραμμή λέει ότι το site είναι έτοιμο. Σε πραγματικά μηχανήματα, αυτή η γραμμή δείχνει και πόση ώρα χρειάστηκε.
-
-    Το πλήρες tutorial είναι το `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Χτίσε το πρώτο site, alpha
 tutor-l10-s2 = Έλεγξε το αποτέλεσμα
 tutor-l11-title = Tutorial 2: πρόσθεσε ένα δεύτερο site

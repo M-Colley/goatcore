@@ -1,0 +1,14 @@
+code: GB-503
+tool: goatbuilder
+title: the router leaf does not carry a declared mesh address
+what: 'Once a node''s mesh address is declared (mesh_ip_a, mesh_ip_b), the router leaf in ops/enrollment/manifests/<site>-certs.yaml must carry it as a SAN, with no TBD_ placeholder left: peers dial the router at that address and refuse a certificate without it. The leaf lacks a declared address or still carries a placeholder. Nothing was changed.'
+causes:
+- the mesh address was recorded in group_vars but not in the manifest
+- the leaf was minted before enrolment and never minted again
+fixes:
+- 'put each declared mesh address in the leaf''s sans, move <state>/<site>-leaves/router-cert.pem and router-key.pem aside, then: ops/scripts/mint-site-certs.sh <site> --only router'
+- 'then redeploy the router: zenoh-deploy.yml, limited to the node'
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+- 'GB-503: '

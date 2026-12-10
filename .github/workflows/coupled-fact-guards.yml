@@ -80,9 +80,19 @@ on:
       - 'ops/ci/check-deadman-sources.py'
       - 'ops/ci/check-fence-client-registered.py'
       - 'ops/ci/check-fence-cookie-secret-length.py'
+      - 'ops/ci/check-logship-dictionary.sh'
+      - 'ops/logging/goat-logship/dictionary.yaml'
+      - 'ops/ci/check-shared-traefik-middlewares-agree.sh'
+      - 'ops/ci/check-per-partner-trust-isolation.sh'
       - 'ops/ansible/roles/*/tasks/**'
       - 'ops/ansible/roles/*/templates/**'
       - 'ops/ansible/roles/rollback-ledger/**'
+      - 'ops/ansible/roles/*/meta/**'
+      - 'ops/ansible/roles/*/handlers/**'
+      - 'ops/ci/check-rollback-coverage.sh'
+      - 'ops/ci/rollback-coverage-argv.py'
+      - 'ops/ci/test-rollback-coverage.sh'
+      - 'ops/ci/rollback-coverage-allowlist.txt'
       - 'ops/ansible/roles/goat-get/meta/**'
       - 'ops/ansible/roles/goat-docs/meta/**'
       - 'ops/scripts/served-payloads.py'
@@ -100,6 +110,8 @@ on:
       - 'crates/goatbuilder/src/doctor.rs'
       - 'ops/ansible/filter_plugins/goat_leaf.py'
       - 'tests/ansible_filter_plugins/test_goat_leaf.py'
+      - 'ops/ansible/filter_plugins/dotenv_merge.py'
+      - 'tests/ansible_filter_plugins/test_dotenv_merge.py'
       - 'ops/scripts/mint-site-certs.sh'
       - 'ops/enrollment/manifests/**'
       - 'ops/scripts/create-assay-probe-identity.sh'
@@ -116,19 +128,30 @@ on:
       - 'ops/scripts/ansible-preflight.sh'
       - 'ops/scripts/newsite-secrets.sh'
       - 'ops/scripts/newsite-secret-store.py'
+      - 'ops/scripts/join-site-secrets.py'
       - 'tests/test_newsite_secrets.py'
+      - 'tests/test_join_site_secrets.py'
       - 'tests/test_scaffold_reference_address.py'
+      - 'tests/test_scaffold_joiner_values.py'
       - 'tests/test_traefik_acme_dns_resolvers.py'
       - 'tests/newsite-secrets.bats'
       - '.github/workflows/**'
       - 'ops/ansible/zenoh-deploy.yml'
       - 'ops/ansible/zenoh-acl-migrate.yml'
       - '.github/workflows/coupled-fact-guards.yml'
+      # Admin stores' replication-set lists: the check and the Go table lists it reads.
+      - 'ops/ci/check-admin-repset-tables.py'
+      - 'ops/goat-zenoh-portal/internal/registry/registry.go'
+      - 'ops/goat-zenoh-portal/internal/registry/leaves.go'
+      - 'ops/goat-id-console/internal/onboardstore/store.go'
+      - 'ops/goat-id-console/internal/orgstore/store.go'
       # Image digest guard (ADR 0703): anything that names an image.
       # Rust toolchain guard: every workflow names an exact Rust release.
       - 'ops/ci/check-rust-toolchain-pinned.sh'
       # Reusable-workflow permission guard: a called workflow asks no more than its caller grants.
       - 'ops/ci/check-reusable-workflow-permissions.py'
+      # A release-candidate tag publishes a GitHub pre-release, never Latest.
+      - 'ops/ci/test_release_prerelease_from_tag.py'
       - 'ops/ci/check-expected-workflows-ran.py'
       - 'ops/ci/check-no-floating-image-pins.sh'
       - 'ops/ci/check-image-refs-pinned.py'
@@ -171,7 +194,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install credential coverage parser
         run: pip install --quiet pyyaml ansible-core==2.21.3
       # amtool from the same Alertmanager release the fleet runs
@@ -190,7 +213,9 @@ jobs:
       - name: Verify newsite credential persistence
         run: |
           python3 tests/test_newsite_secrets.py
+          python3 tests/test_join_site_secrets.py
           python3 tests/test_scaffold_reference_address.py
+          python3 tests/test_scaffold_joiner_values.py
           python3 tests/test_traefik_acme_dns_resolvers.py
       - name: "self-test: every guard proves RED on a broken fixture first (P6)"
         run: |
@@ -229,6 +254,12 @@ jobs:
         run: python3 ops/ci/check-fence-cookie-secret-length.py
       - name: no certificate request names a host its wildcard covers (#2149)
         run: python3 ops/ci/check-acme-san-requests.py
+      - name: every dictionary_id the log collector emits is a dictionary row (ADR 1078)
+        run: bash ops/ci/check-logship-dictionary.sh
+      - name: the middlewares both Traefik config paths define are identical
+        run: bash ops/ci/check-shared-traefik-middlewares-agree.sh
+      - name: each federated edge trust file carries one partner's authority
+        run: bash ops/ci/check-per-partner-trust-isolation.sh
       # The full render (every mgmt host's real group_vars through
       # render-alertmanager.yml) needs goatnets in inventory/mgmt-hosts.ini;
       # this repository carries none, so it runs in an environment repository's
@@ -237,10 +268,16 @@ jobs:
         run: python3 ops/ci/check-assay-probe-identity.py
       - name: every leaf read goes through goat_leaf, never a checkout-staged copy (#2165)
         run: python3 ops/ci/check-leaf-paths-through-goat-leaf.py
+      - name: The admin stores' replication-set lists match the tables each store declares
+        run: |
+          python3 ops/ci/check-admin-repset-tables.py --self-test
+          python3 ops/ci/check-admin-repset-tables.py
       - name: no acceptance row needs an operator context on a host (ADR 1207)
         run: python3 ops/ci/check-no-operator-context-on-hosts.py
       - name: goat_leaf finds a leaf from a brand-new worktree (#2165)
         run: python3 tests/ansible_filter_plugins/test_goat_leaf.py
+      - name: mgmt-host.yml merges its keys into .env and keeps every other role's (6x9h deploy path)
+        run: python3 tests/ansible_filter_plugins/test_dotenv_merge.py
       - name: the dead-man watcher judges each sender separately
         run: bash ops/deadman-watch/test-deadman.sh
       # The universal-read coverage assert itself can only run on a target host
@@ -272,6 +309,16 @@ jobs:
       - name: goat-zenoh router template render contract
         run: python3 ops/ansible/roles/goat-zenoh/tests/render-check.py
 
+      # ADR 1251 phase 4: a pod's connection writes exactly the slots its
+      # carriage rules cover and an ingress adapter exactly its keyless
+      # sources, decided by the evaluator above, through the transition and
+      # with the flag off; and GHSA-rr3p's leaf sequence still holds.
+      - name: core router carriage admits what the rules say, nothing else
+        run: |
+          python3 ops/ansible/roles/goat-zenoh/tests/carriage-core-check.py
+          python3 ops/ansible/roles/goat-zenoh/tests/rr3p-check.py
+          python3 ops/ansible/roles/goat-zenoh/tests/slot-fragment-reload-cns-check.py
+
       # The goatlite founder grant: inert where zenoh_founder_cn is
       # unset (byte-identical to main), exactly one rule, subject and policy
       # where it is set.
@@ -294,6 +341,16 @@ jobs:
       - name: deploy ledger promotes pending only on success
         run: python3 ops/ci/test-ledger-promote-pending.py
 
+      # Every deploying role (one whose tasks or handlers deploy a container)
+      # records its deploys in that ledger: it depends on rollback-ledger, or
+      # sits on the shrink-only allowlist (ADR 1060). A new deploying role
+      # without it fails here, on its own pull request.
+      - name: every deploying role carries the rollback ledger
+        run: bash ops/ci/check-rollback-coverage.sh
+
+      - name: the rollback coverage check sees a role whose deploy command is a YAML list
+        run: bash ops/ci/test-rollback-coverage.sh
+
       # A serving surface (goat-get, goat-docs) is versioned by role vars, not by
       # its image: the ledger row records what the host serves, and both avenues
       # judge it against main through one module (served payloads).
@@ -314,6 +371,11 @@ jobs:
       # callers, so the gap shows only when a tag is pushed.
       - name: check-reusable-workflow-permissions
         run: python3 ops/ci/check-reusable-workflow-permissions.py
+
+      # The release job reads its tag: a semver pre-release part (-rc.1) publishes
+      # a GitHub pre-release, which is never marked Latest.
+      - name: a release-candidate tag publishes a pre-release
+        run: python3 ops/ci/test_release_prerelease_from_tag.py
 
       - name: check-expected-workflows-ran --self-test
         run: python3 ops/ci/check-expected-workflows-ran.py --self-test

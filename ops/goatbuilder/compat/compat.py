@@ -38,6 +38,7 @@ Needs PyYAML.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import datetime
 import hashlib
@@ -432,6 +433,31 @@ def shape(v):
     return {"type": k}
 
 
+def shape_common(v):
+    """Like `shape`, but a list's items hold only the fields every item carried:
+    what a machine-dependent document promises (`machine_dependent:` in
+    documents/manifest.yaml), whose rows differ from machine to machine."""
+    k = _kind(v)
+    if k == "object":
+        return {"type": "object", "fields": {key: shape_common(val) for key, val in v.items()}}
+    if k == "array":
+        items = None
+        for item in v:
+            items = intersect(items, shape_common(item))
+        return {"type": "array", "items": items}
+    return {"type": k}
+
+
+def intersect(a, b):
+    """Two item shapes merged as `merge` does, but an object keeps only the
+    fields both carried."""
+    if a is None or b is None:
+        return b if a is None else a
+    if a["type"] == "object" and b["type"] == "object":
+        return {"type": "object", "fields": {key: intersect(val, b["fields"][key]) for key, val in a["fields"].items() if key in b["fields"]}}
+    return merge(a, b)
+
+
 def merge(a, b):
     if a is None:
         return b
@@ -538,18 +564,20 @@ def _conditional(base, new, cond: list):
     return base, new, out
 
 
-def document_problems(base, new, conditional=()) -> list:
+def document_problems(base, new, conditional=(), machine_dependent=False) -> list:
     """What the last release's document carries that this build's does not.
 
     A field `conditional` names (conditional.yaml) is held per entry instead of by
-    the merged shape: it may be absent from an entry its condition does not name."""
+    the merged shape: it may be absent from an entry its condition does not name.
+    A `machine_dependent` document holds, in each list, only the fields every
+    entry of the release's document carried ([`shape_common`])."""
     out = []
     # A document that carried no version may gain one (an added field); one that
     # carried a version keeps exactly that version.
     if isinstance(base, dict) and isinstance(new, dict) and "schema" in base and base.get("schema") != new.get("schema"):
         out.append(f"schema: the document's version was {base.get('schema')!r}, is now {new.get('schema')!r}")
     base, new, held = _conditional(base, new, list(conditional))
-    return out + held + _shape_problems(shape(base), shape(new), "")
+    return out + held + _shape_problems(shape_common(base) if machine_dependent else shape(base), shape(new), "")
 
 
 RELEASE_TAG = re.compile(r"^goatbuilder/v(\d+)\.\d+\.\d+$")
@@ -602,6 +630,22 @@ def exit_problems(d: dict, base_release: str | None = None, version: str | None 
     if d.get("exit") != d["release_exit"] and not (isinstance(reason, str) and reason.strip()):
         return [f"{name}: `exit` is {d.get('exit')} but the release exited {d['release_exit']}; "
                 f"give the reason in `exit_changed:`, or restore {d['release_exit']}"]
+    return []
+
+
+def exit_compared(d: dict) -> bool:
+    """Whether a run's exit code is compared with the kept one: not for a
+    machine-dependent document, whose exit says how this machine fared."""
+    return not d.get("machine_dependent")
+
+
+def machine_dependent_problems(d: dict) -> list:
+    """`machine_dependent:` is the reason a document differs from machine to machine, in words."""
+    if "machine_dependent" not in d:
+        return []
+    why = d["machine_dependent"]
+    if not (isinstance(why, str) and why.strip()):
+        return [f"{d.get('name', '?')}: `machine_dependent:` must say, in words, why the document differs from machine to machine"]
     return []
 
 
@@ -782,8 +826,8 @@ def check_all(repo: str, root: str, binary: str, only=("surface", "documents")) 
             if err:
                 rows.append((False, "documents", item, err))
                 continue
-            p = exit_problems(d, b.release, build_version) + document_problems(b.document(d), doc, cond)
-            if rc != d["exit"]:
+            p = exit_problems(d, b.release, build_version) + machine_dependent_problems(d) + document_problems(b.document(d), doc, cond, bool(d.get("machine_dependent")))
+            if exit_compared(d) and rc != d["exit"]:
                 p.append(f"exit {d['exit']} in {b.release}, {rc} now")
             rows.append((not p, "documents", item, "; ".join(p) if p else "a superset of the release's document"))
 
@@ -795,6 +839,24 @@ def check_all(repo: str, root: str, binary: str, only=("surface", "documents")) 
 
 def _git(repo: str, *args: str) -> str:
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout
+
+
+@contextlib.contextmanager
+def release_tree(repo: str, commit: str):
+    """A detached worktree of `repo` at `commit`, removed on the way out.
+
+    `refresh` runs the released binary's kept invocations here, not in the
+    checkout it is run from: a checkout ahead of the tag holds files the
+    release never read, and the documents it answers with there are not the
+    release's own."""
+    parent = tempfile.mkdtemp(prefix="compat-release-tree-", dir=os.environ.get("TMPDIR"))
+    tree = os.path.join(parent, "tree")
+    _git(repo, "worktree", "add", "--detach", tree, commit)
+    try:
+        yield tree
+    finally:
+        subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", tree], capture_output=True)
+        shutil.rmtree(parent, ignore_errors=True)
 
 
 # The one list of published release checksums, shared with the upgrade tests
@@ -876,7 +938,8 @@ def refresh(repo: str, root: str, tag: str, binary: str, sums=None) -> int:
         print(f"compat: {PINS} pins no {name} of {tag} yet; `check` refuses the baseline until the upgrade tests' owners add the release's lines from its SHA256SUMS", file=sys.stderr)
 
     b = Baseline(root)
-    _refresh_last_release(repo, root, tag, binary, b)
+    with release_tree(repo, commit) as tree:
+        _refresh_last_release(tree, root, tag, binary, b)
 
     meta = dict(b.meta)
     meta.update({

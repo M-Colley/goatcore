@@ -79,6 +79,70 @@ use is what that session does.
 - **Why both.** The role alone would leave the three writers writing from the
   everyday address; the address alone would leave any admin token writing
   through `mgmt.<site>`. Each closes a path the other cannot.
+- **A site that is not the hub.** `netbird_dashboard_read_only: true` runs the
+  everyday address alone, on `mgmt-read.<site>`, with no admin address: on a
+  goatnet whose sites each write ([island-mode-multi-writer.md](island-mode-multi-writer.md)
+  §9.2), the dashboard has no write-class gate of its own, and groups,
+  policies, DNS settings and roles are written only at the hub, whatever
+  `island_write_classes` holds. The rule is that no REST write reaches the
+  site's management through Traefik, and that a read there creates no account
+  and writes no groups:
+  - Every Traefik router that reaches management at the site, on both surfaces
+    (the internet one, `mgmt-dynamic.yml.j2`, and the LAN one,
+    `lan-mgmt-dynamic.yml.j2`), has a twin at a higher priority on the same
+    name, entry points and certificate that answers 403 to any `/api` request
+    other than GET, HEAD or OPTIONS. gRPC, outside `/api`, still reaches
+    management for peer login and sync. `mgmt-read` forwards only reads, and
+    its name is the one the dashboard calls (`netbird_dashboard_mgmt_read_url`,
+    read by both templates). The two lab plays that expose management on a
+    host port past Traefik (`cgnat-validation.yml`, `goat-relay-tier4b.yml`)
+    refuse a host that declares the flag. **Built**.
+  - `dashboard-deploy.yml` deploys the read-only dashboard only once the site's
+    NetBird store holds exactly one account, replicated from the hub, with its
+    owner and with JWT group sync off, so a sign-in at the site adds no account
+    and writes no groups. It reads the store and changes nothing; group sync
+    is an account setting that replicates, changed at the hub. It makes no
+    first-admin promotion (a role change, made at the hub). **Built**.
+  - What a read at the site still writes, in NetBird management itself: each
+    authenticated request sets the person's `users.last_login` and records a
+    login event; a request made with a personal access token marks the token
+    used; a person the store does not yet hold gets a `users` row in the
+    account. `users` and `personal_access_tokens` replicate to every site; the
+    login event goes to the events store, which does not.
+  - **Not built**: the site refuses management reads and gRPC logins until the
+    goatnet's account has replicated from the hub (the routes cannot read the
+    store; a gRPC login is outside them).
+  - NetBird management's own read-only mode, set at every site that is not the
+    hub: the HTTP API refuses every write for every caller, a read writes
+    nothing, and a caller the store does not hold is refused. It covers the two
+    items above. This is a change to
+    the NetBird fork. **Designed**, not built.
+
+  The read-only dashboard's OAuth2 client is public
+  (`netbird_dashboard_oidc_public_client`, on with the flag):
+  `token_endpoint_auth_method: none` with PKCE, which Hydra enforces for public
+  clients, no secret in its env, and no refresh grant or `offline_access`.
+  The client is written at the hub (`dashboard-oidc-client-at-hub.yml`, as
+  `netbird-dashboard-<site_id>`): the role and `dashboard-deploy.yml` refuse
+  `netbird_dashboard_read_only` without `netbird_dashboard_oidc_client_at_hub`.
+  **Built**. `goatbuilder join-node` runs both plays in phase 13 at a joining
+  site that sets the flag, the hub play first (GB-476 before any phase when it
+  cannot); built on the fixture, not measured on a joined site.
+
+  The role refuses the flag together with `netbird_dashboard_split_enabled`.
+  The dashboard's audience (`netbird_dashboard_oidc_audience`, default the
+  client id) is the one its client whitelists, and must equal the site's
+  `auth_audience`; with `netbird_dashboard_oidc_client_at_hub` the role writes
+  no client at the site's Hydra. Tested in
+  `ops/ansible/tests/dashboard-read-only/test_dashboard_read_only.py` and
+  `test_read_only_every_route.py` (both templates rendered and requests routed
+  through them as Traefik picks a router; the dashboard's env against the read
+  route's name; the deploy gate against a stand-in store) and
+  `roles/netbird-dashboard/tests/test-structure.py`. The client at the hub is
+  **built** (`ops/ansible/tests/dashboard-client-at-hub/`), and the join-node
+  step is **built** on the fixture
+  (`a_read_only_joiner_takes_its_dashboard_client_from_the_hub`); both are
+  **not measured** on a joined site.
 - All three names (`admin-dashboard`, `mgmt-read`, and `mgmt-admin` where
   membership is governed) are mesh-only: an `isitup_services` row each (the mesh
   zone is generated from those rows), a SAN on the site-CA dashboard
@@ -274,6 +338,16 @@ built on the transfer-engine primitives in `members.rs`.
   role installs both files in `/etc/goat/warrant/acl/` from the checkout it
   deploys from, and the unit names that directory in
   `GOAT_ACL_DECLARATION_DIR`.
+- It reaches the NetBird management API over TLS with the public roots, and
+  also trusts the CA certificates the goat context names in its `ca-roots.pem`
+  (and nothing else): a goatlite's management serves a certificate its own
+  goatnet CA signed. Built; the `goat admin peer` verbs use the same client.
+- `goat admin onboard`, `goat admin revoke`, the handset and device key
+  reissue, and `goat platform-admin` trust the same roots, read from the context
+  that describes the goatnet they act on: with `--env` naming another goatnet,
+  that goatnet's context, the one its NetBird endpoints come from. An unusable
+  `ca-roots.pem` stops the command (a minted key not revoked is reported).
+  Built.
 - `--mode report|enforce`; the file's `converge:` is the ceiling — the CLI can
   lower `enforce` to `report`, never raise it.
 - Enforce adds before it removes, per group, and re-reads to verify (ADR 1088's

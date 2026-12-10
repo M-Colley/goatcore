@@ -18,6 +18,7 @@ on:
       - '**/*.yaml'
       - '**/*.yml'
       - 'ops/scripts/trivy-scan.py'
+      - 'ops/ci/test_trivy_scan_unpullable.py'
       - 'ops/scripts/trivy-images.txt'
       - '.github/workflows/trivy-advisory.yml'
   schedule:
@@ -36,11 +37,13 @@ jobs:
     name: Trivy advisory scan
     runs-on: ubuntu-24.04
     timeout-minutes: 60
-    # Findings and scanner/setup/report errors are informational during this
-    # rollout. The job summary and artifacts retain the outcome for review.
-    continue-on-error: true
+    # Findings are advisory: ops/scripts/trivy-scan.py reports them in the
+    # summary and the artifacts and exits 0, and an unpullable curated image
+    # is a warning. A scan that errors or a report that cannot be read exits 1
+    # and fails the job ("an error is not a clean scan"), so an error is never
+    # shown as a clean result.
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       # Installed from the GitHub release and checked against a pinned digest,
       # not through setup-trivy: its installer downloads via get.trivy.dev,
@@ -60,6 +63,11 @@ jobs:
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
           "$HOME/.local/bin/trivy" --version
 
+      # The classifier decides warning versus failure for every image, so its
+      # fixtures run before the scan trusts it.
+      - name: Unpullable classifier fixtures
+        run: python3 ops/ci/test_trivy_scan_unpullable.py
+
       - name: Scan repository and curated images
         id: scan
         run: python3 ops/scripts/trivy-scan.py --no-secrets
@@ -67,7 +75,7 @@ jobs:
       - name: Upload Trivy reports
         id: reports
         if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: trivy-reports-${{ github.run_id }}
           path: .envrc.local.d/trivy-reports/**

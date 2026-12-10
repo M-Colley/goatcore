@@ -159,7 +159,10 @@
 
         - name: Derive the apex host
           ansible.builtin.set_fact:
-            _founder_apex: "{{ (_apex_line.stdout | regex_replace('^[^:]+:\\s*', '') | regex_replace('[\"\\x27]', '')) | trim }}"
+            # A group_vars line may end in a YAML comment
+            # (site_enrollment_dns: "apex"   # why); drop it before the quotes,
+            # or the probe waits on the comment text as a host name.
+            _founder_apex: "{{ (_apex_line.stdout | regex_replace('^[^:]+:\\s*', '') | regex_replace('\\s+#.*$', '') | regex_replace('[\"\\x27]', '')) | trim }}"
 
         - name: Probe the founder relay fleet's public :443 (fail-closed precondition)
           ansible.builtin.wait_for:
@@ -186,6 +189,17 @@
           - "{{ join_ingress_weight }}"
       register: _merge
       changed_when: "'CHANGED' in _merge.stdout_lines"
+
+    - name: Record the alias file as this stand-up's own write (the next play's source-of-record check names it to commit, not refuses it)
+      ansible.builtin.command:
+        argv:
+          - python3
+          - "{{ playbook_dir }}/../scripts/lib/standup_written.py"
+          - record
+          - "{{ playbook_dir }}/../.."
+          - "{{ _alias_file }}"
+      changed_when: false
+      when: _merge is changed
 
     - name: Note — commit the alias file if it changed
       ansible.builtin.debug:

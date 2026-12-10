@@ -29,12 +29,16 @@
 # the whole tree must also equal the trunk; a feature branch is SUPPOSED
 # to carry its own commits, so it is judged only on what a deploy reads.
 #
-# - HEAD == origin/<branch>      → exec ansible-playbook with args.
+# - HEAD == origin/<branch>      → run ansible-playbook with args.
 # - HEAD ancestor of origin      → REFUSE; print the fast-forward
 #                                  command operator must run first.
 # - Diverged (local commits ahead OR forked) → REFUSE; list local-only
 #                                  commits; "investigate before
 #                                  applying."
+# - Ahead of a release tag's commit → the release checkout: fresh-source's
+#                                  release arm judges it against the tag
+#                                  (goat_release_checkout), as on a detached
+#                                  HEAD; accepted, or its GB-064 refusal.
 #
 # Override sentinel
 # -----------------
@@ -65,8 +69,67 @@
 # the overlay checkout's master worktree. Every play exports
 # GOAT_DEPLOY_SOURCE_TREE, which the deploy ledger row records as
 # `source_tree` (both avenues, clone or assembled).
+#
+# The one-role route (ops/ansible/one-role.yml)
+# ---------------------------------------------
+# A play named one-role.yml never runs from this checkout. Stage 1, below and
+# before anything else runs, refuses the dynamic loader's variables, then hands
+# the environment as data to ops/scripts/lib/one_role.py bootstrap (run under
+# env -i), which refuses what the route never runs with and copies the reviewed
+# commit (the trunk, or for an assembled tree the overlay's main and the tree its
+# assemble.sh builds) into a fresh folder under ~/.cache/goat/one-role. The
+# copy's own preflight then runs from the copy's ops/ansible with only the
+# environment the copy names (env -i), and this script removes the folder when it
+# ends. The commits copied are printed and recorded in the deploy ledger row.
 
 set -euo pipefail
+# The one-role route, stage 1: only bash builtins until the loader's variables are
+# refused; then one_role.py makes the copy, and the copy's preflight runs.
+_goat_route=0
+for _goat_a in "$@"; do
+  case "$_goat_a" in -*) ;; *)
+    case "${_goat_a##*/}" in [Oo][Nn][Ee]-[Rr][Oo][Ll][Ee].[Yy][Mm][Ll]) _goat_route=1 ;; esac ;;
+  esac
+done
+if [ "$_goat_route" = 1 ]; then
+  for _goat_n in $(compgen -e); do
+    case "$_goat_n" in LD_*|DYLD_*)
+      echo "ansible-preflight: GB-537 REFUSE — $_goat_n is set; on one-role.yml nothing in the environment may load code into the run; nothing was run." >&2
+      echo "  unset $_goat_n and re-run" >&2
+      exit 1 ;;
+    esac
+  done
+fi
+if [ "$_goat_route" = 1 ] && [ -z "${GOAT_ONE_ROLE_COPY+x}" ]; then
+  case "${BASH_SOURCE[0]}" in */*) _goat_here="${BASH_SOURCE[0]%/*}" ;; *) _goat_here=. ;; esac
+  _goat_here="$(cd "$_goat_here" && pwd -P)"
+  _goat_boot=()
+  while IFS= read -r -d '' _goat_kv; do _goat_boot+=("$_goat_kv"); done < <(
+    for _goat_n in $(compgen -e); do printf '%s=%s\0' "$_goat_n" "${!_goat_n}"; done \
+      | env -i PATH="$PATH" python3 -I "$_goat_here/lib/one_role.py" bootstrap --repo "$_goat_here/../.." -- "$@")
+  _goat_k=${#_goat_boot[@]}
+  # one_role.py printed its refusal; it prints --end-- last only when the copy is made.
+  if [ "$_goat_k" -lt 3 ] || [ "${_goat_boot[$((_goat_k - 1))]}" != --end-- ]; then exit 1; fi
+  _goat_folder="${_goat_boot[0]}"; _goat_tree="${_goat_boot[1]}"
+  trap 'rm -rf -- "$_goat_folder"' EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  _goat_rc=0
+  ( cd "$_goat_tree/ops/ansible" \
+      && exec env -i "${_goat_boot[@]:2:$((_goat_k - 3))}" GOAT_ONE_ROLE_COPY="$_goat_tree" \
+         bash "$_goat_tree/ops/scripts/ansible-preflight.sh" "$@" ) || _goat_rc=$?
+  exit "$_goat_rc"
+fi
+# The step's start-up trace (docs/design/goatbuilder-speed.md, "Where a step's
+# start-up goes"): this layer's name and the time, appended to the file the run
+# named in GOAT_STARTUP_TRACE. Never an argument, a variable or a value.
+goat_startup_mark() {
+  [ -n "${GOAT_STARTUP_TRACE:-}" ] || return 0
+  local t="${EPOCHREALTIME-}"; t="${t/,/.}"; [ -n "$t" ] || t="$(date +%s)"
+  ( umask 077; printf '%s\t%s\n' "$t" "$1" >> "$GOAT_STARTUP_TRACE" ) 2>/dev/null || true
+}
+# The first entry, or the re-entry after with-secrets resolved the references.
+if [ -n "${GOAT_SECRETS_RESOLVED:-}" ]; then goat_startup_mark preflight-resolved; else goat_startup_mark preflight; fi
 # Hold the Mac awake for the whole run (#2122; ops/scripts/lib/keep-awake.sh).
 _keep_awake="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/lib/keep-awake.sh"
 # shellcheck source=ops/scripts/lib/keep-awake.sh
@@ -150,7 +213,87 @@ SAFE_ARGV="$(__safe_argv "$@")"
 # another is present, or a caller that skipped the injector. Rendered as-is it
 # becomes a container's literal password or cookie secret. Refuse, naming the
 # variables, never their values. No opt-out: resolve the reference or unset it.
+# The refusal carries GB-368 (ops/errors/catalog.yaml), so it is not read as
+# X-ANSIBLE-005, the stale-checkout refusal its prefix would otherwise match.
 # ---------------------------------------------------------------------------
+# Release ladder (ADR 1120, GB-373): a direct play that deploys a fleet component
+# to a member group on a rung above the lowest is refused unless the rung below
+# pins the same digest (an -e override of the component's image variable is the
+# digest judged). ops/release/ladder_gate.py decides; an open hotfix record for
+# the ref, or GOAT_LADDER_SKIP_REASON plus GOAT_LADDER_SKIP_ACK, are the ways
+# past it, and the skip is written into the deploy ledger row (ladder_skip).
+# deploy-component.sh gates before it calls this wrapper and reads the lower
+# rung's ledgers too; it sets GOAT_LADDER_CHECKED=1 so the play is not gated twice.
+# Listing and check-only runs are not gated. GOAT_SKIP_ANSIBLE_PREFLIGHT does not
+# skip this: that bypass is for staleness, not for the ladder.
+goat_ladder_gate() {
+  [ "${GOAT_LADDER_CHECKED:-}" = "1" ] && return 0
+  local gate="$REPO_ROOT/ops/release/ladder_gate.py" out rc
+  [ -f "$gate" ] || return 0
+  out="$(python3 "$gate" play --repo "$REPO_ROOT" \
+        --skip-reason "${GOAT_LADDER_SKIP_REASON:-}" --skip-ack "${GOAT_LADDER_SKIP_ACK:-}" -- "$@")" && rc=0 || rc=$?
+  [ -n "$out" ] && printf '%s\n' "$out" | python3 -c 'import json,sys
+for l in sys.stdin:
+    l=l.strip()
+    if l: print("ansible-preflight: %s: %s" % (json.loads(l).get("group",""), json.loads(l)["message"]))' >&2
+  if [ "$rc" != 0 ]; then
+    echo "ansible-preflight: REFUSE — release ladder (GB-373), above. Nothing was run." >&2
+    exit 1
+  fi
+  if [ -n "${GOAT_LADDER_SKIP_REASON:-}" ] && printf '%s' "$out" | grep -q '"exception": "skip-rung"'; then
+    GOAT_DEPLOY_LADDER_SKIP="$(python3 -c 'import json,sys; print(json.dumps({"reason": sys.argv[1], "ack": sys.argv[2]}))' "$GOAT_LADDER_SKIP_REASON" "${GOAT_LADDER_SKIP_ACK:-}")"
+    export GOAT_DEPLOY_LADDER_SKIP
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Rehearsal record (GB-397): a play that deploys a fleet component to a member
+# group of a goatnet a passing rehearsal record governs (ops/release/rehearsals/
+# in the overlay) is refused unless the digest it would deploy is the one the
+# newest passing record tested, or one that record rolled back to.
+# ops/release/rehearsal_gate.py decides and names each mismatch. It runs for
+# every play, deploy-component.sh's included (GOAT_LADDER_CHECKED does not skip
+# it), and GOAT_SKIP_ANSIBLE_PREFLIGHT does not skip it either. A tree with no
+# records passes. Listing and check-only runs are not judged.
+goat_rehearsal_gate() {
+  local gate="$REPO_ROOT/ops/release/rehearsal_gate.py" out rc
+  [ -f "$gate" ] || return 0
+  out="$(python3 "$gate" play --repo "$REPO_ROOT" -- "$@")" && rc=0 || rc=$?
+  [ -n "$out" ] && printf '%s\n' "$out" | python3 -c 'import json,sys
+for l in sys.stdin:
+    l=l.strip()
+    if l: print("ansible-preflight: %s: %s" % (json.loads(l).get("group",""), json.loads(l)["message"]))' >&2
+  if [ "$rc" != 0 ]; then
+    echo "ansible-preflight: REFUSE — rehearsal record (GB-397), above. Nothing was run." >&2
+    exit 1
+  fi
+}
+
+# ---------------------------------------------------------------------------
+# Goatnet mutation lock (ADR 1294): a play whose hosts belong to a goatnet that
+# another holder has locked, unexpired, is refused (GB-510), and so is a play
+# when the lock cannot be read (GB-517). ops/scripts/goatnet-lock.py decides; it
+# reads the play's inventory only when such a lock exists, and passes at once
+# where goatbuilder.yaml declares no environments. Listing and check-only runs
+# are not gated. GOAT_SKIP_ANSIBLE_PREFLIGHT does not skip this; the one way past
+# it is GOAT_LOCK_SKIP_REASON, which is printed with the run.
+goat_lock_gate() {
+  local lock="$REPO_ROOT/ops/scripts/goatnet-lock.py" a rc
+  [ -f "$lock" ] || return 0
+  for a in "$@"; do
+    case "$a" in --list-tasks|--list-hosts|--list-tags|--syntax-check|--check|-C) return 0 ;; esac
+  done
+  if [ -n "${GOAT_LOCK_SKIP_REASON:-}" ]; then
+    echo "ansible-preflight: goatnet lock NOT checked (GOAT_LOCK_SKIP_REASON: ${GOAT_LOCK_SKIP_REASON})" >&2
+    return 0
+  fi
+  python3 "$lock" --repo "$REPO_ROOT" check-play -- "$@" >&2 && rc=0 || rc=$?
+  if [ "$rc" != 0 ]; then
+    echo "ansible-preflight: REFUSE — goatnet lock (GB-510/GB-517), above. Nothing was run. Past it only with a reason: GOAT_LOCK_SKIP_REASON='...' <your command>" >&2
+    exit 1
+  fi
+}
+
 goat_unresolved_reference_guard() {
   local name value found=""
   for name in $(compgen -e); do
@@ -163,7 +306,7 @@ goat_unresolved_reference_guard() {
   [ -z "$found" ] && return 0
   {
     echo ""
-    echo "ansible-preflight: REFUSE — unresolved secret references in the environment:"
+    echo "ansible-preflight: GB-368 REFUSE — unresolved secret references in the environment:"
     for name in $found; do echo "    $name"; done
     echo ""
     echo "  The play would render each one as a literal string (a container password,"
@@ -251,6 +394,11 @@ EOF
 # Resolve repo root from this script's own location.
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# On the one-role route this is the copy stage 1 made; GOAT_ONE_ROLE_COPY set
+# anywhere else is refused.
+if [ "$_goat_route" = 1 ] || [ -n "${GOAT_ONE_ROLE_COPY+x}" ]; then
+  python3 -I "$SCRIPT_DIR/lib/one_role.py" copy --repo "$REPO_ROOT" || exit 1
+fi
 
 # An ASSEMBLED tree (ops/scripts/lib/source_of_record.py): goatcore at the commit
 # in goatcore.ref with an environment overlay copied over it, marked by
@@ -258,11 +406,23 @@ REPO_ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
 # reasoning below does not apply to it: fresh-source.sh judges it against the pair
 # (goatcore.ref, the overlay's main), and the operator's secret references live in
 # the overlay checkout's master worktree, not in this tree's.
+# The overlay checkout an assembled tree names: overlay_path= (what assemble.sh
+# writes, and what goatbuilder's fresh.rs, goatnet-lock.py and rc.sh read), else
+# the older overlay_dir=, else GOAT_OVERLAY_DIR. Reading overlay_dir alone found
+# nothing in a tree assemble.sh made, so the secret references below were read
+# from the goatcore clone, none loaded, and every lookup('env') was empty.
+goat_assembled_overlay_dir() { # goat_assembled_overlay_dir <marker file>
+  local key v
+  for key in overlay_path overlay_dir; do
+    v="$(awk -F= -v k="$key" '$1==k{print substr($0, index($0, "=") + 1); exit}' "$1" 2>/dev/null || true)"
+    [ -n "$v" ] && { printf '%s\n' "$v"; return 0; }
+  done
+  printf '%s\n' "${GOAT_OVERLAY_DIR:-}"
+}
 ASSEMBLED=0; OVERLAY_DIR=""
 if [ -f "$REPO_ROOT/.goat-assembled" ]; then
   ASSEMBLED=1
-  OVERLAY_DIR="$(awk -F= '$1=="overlay_dir"{print substr($0, index($0, "=") + 1); exit}' "$REPO_ROOT/.goat-assembled" || true)"
-  [ -n "$OVERLAY_DIR" ] || OVERLAY_DIR="${GOAT_OVERLAY_DIR:-}"
+  OVERLAY_DIR="$(goat_assembled_overlay_dir "$REPO_ROOT/.goat-assembled")"
 fi
 
 # ---------------------------------------------------------------------
@@ -282,19 +442,27 @@ fi
 # So: load the master worktree's secret files when the current worktree
 # has none. Loudly — file names only, never values.
 # In an assembled tree the master worktree is the overlay checkout's.
+#
+# Once per run: GOAT_PREFLIGHT_SECRETS_LOADED marks the files read, so the
+# re-entry through with-secrets does not read them again. Under a store that
+# resolves nothing (GOAT_SECRET_STORE=env) a second read would find its own
+# references still unresolved, export them, clear GOAT_SECRETS_RESOLVED and
+# re-enter again, without end. The unresolved-reference guard below refuses
+# them instead.
 SECRETS_FROM="$REPO_ROOT"
 [ "$ASSEMBLED" = 1 ] && [ -n "$OVERLAY_DIR" ] && SECRETS_FROM="$OVERLAY_DIR"
 GIT_COMMON="$(git -C "$SECRETS_FROM" rev-parse --path-format=absolute --git-common-dir 2>/dev/null || echo "")"
 if [ -n "$GIT_COMMON" ]; then
   MASTER_ROOT="$(cd "$(dirname "$GIT_COMMON")" 2>/dev/null && pwd || echo "")"
   SECRET_DIR="$MASTER_ROOT/.envrc.local.d"
-  # Blue/green (ADR 1203): the green store keeps its reference tree one
+  # Blue/green (ADR 1212): the green store keeps its reference tree one
   # directory down, and its references start with bao://.
   if [ "${GOAT_SECRET_STORE:-1password}" = "openbao" ]; then
     SECRET_DIR="$SECRET_DIR/openbao"
     : "${GOAT_SECRET_REF_PREFIX:=bao://}"; export GOAT_SECRET_REF_PREFIX
   fi
-  if [ -n "$MASTER_ROOT" ] && [ "$MASTER_ROOT" != "$REPO_ROOT" ] \
+  if [ -z "${GOAT_PREFLIGHT_SECRETS_LOADED:-}" ] \
+     && [ -n "$MASTER_ROOT" ] && [ "$MASTER_ROOT" != "$REPO_ROOT" ] \
      && [ ! -d "$REPO_ROOT/.envrc.local.d" ] && [ -d "$SECRET_DIR" ]; then
     LOADED=""
     # Validate the complete file before exporting anything. References are data,
@@ -358,6 +526,7 @@ PYREFS
       set -u
     fi
     [ -n "$LOADED" ] && echo "ansible-preflight: loaded operator secrets from the master worktree (this worktree has none):$LOADED" >&2
+    export GOAT_PREFLIGHT_SECRETS_LOADED=1
   fi
 fi
 
@@ -381,8 +550,60 @@ if [ -z "${GOAT_SECRETS_RESOLVED:-}" ]; then
   esac
 fi
 
+# The one-role route (ops/ansible/one-role.yml, ops/scripts/lib/one_role.py): a
+# role listed in ops/ansible/one-role-roles.txt, on hosts named on the command
+# line by plain name and never all, extra vars only as -e key=value, else
+# GB-537. Checked before the argument guards and the bypass, and the route
+# refuses the bypass switch: it exists so that a one-role fix runs with every
+# check. It runs here only in the copy stage 1 made (one_role.py copy, above);
+# the fresh-source check below judges the copy offline against the commit copied.
+ONE_ROLE=""
+if [ -f "$SCRIPT_DIR/lib/one_role.py" ]; then
+  # -I: no PYTHON* setting reaches the checker, which refuses them by name.
+  ONE_ROLE_OUT="$(python3 -I "$SCRIPT_DIR/lib/one_role.py" check --repo "$REPO_ROOT" -- "$@")" || exit 1
+  ONE_ROLE="$(printf '%s\n' "$ONE_ROLE_OUT" | sed -n 1p)"
+  # On the route: Ansible's module and plugin paths pinned to this tree, facts
+  # cached in memory only, Python bytecode from a fresh folder only (one_role.py).
+  if [ "$ONE_ROLE" = one-role ] && [ -z "${GOAT_ONE_ROLE_COPY:-}" ]; then
+    echo "ansible-preflight: GB-537 REFUSE — one-role.yml runs only from the copy of the reviewed commit this script makes; nothing was run." >&2
+    exit 1
+  fi
+  if [ "$ONE_ROLE" = one-role ]; then
+    while IFS= read -r line; do
+      case "$line" in ANSIBLE_*=*|PYTHONPYCACHEPREFIX=*|PYTHONDONTWRITEBYTECODE=*) export "${line%%=*}=${line#*=}" ;; esac
+    done <<< "$ONE_ROLE_OUT"
+  fi
+else
+  for a in "$@"; do
+    case "$(printf '%s' "$a" | tr '[:upper:]' '[:lower:]')" in -*) ;; *one-role.yml)
+      echo "ansible-preflight: GB-537 REFUSE — ops/scripts/lib/one_role.py is missing, so the one-role route cannot be checked; nothing was run." >&2
+      exit 1 ;;
+    esac
+  done
+fi
+
 goat_arg_guards "$@"
 goat_unresolved_reference_guard
+goat_ladder_gate "$@"
+goat_rehearsal_gate "$@"
+goat_lock_gate "$@"
+
+# Every ansible-playbook start goes through here. On the one-role route it starts
+# with only the environment the copy names (one_role.py env: a fixed base, LC_*,
+# secret-store settings and references, the route's own settings, and the names
+# the copy's route files read), so no other variable reaches the run.
+goat_exec_ansible() {
+  if [ "$ONE_ROLE" = one-role ]; then
+    local keep=() kv
+    while IFS= read -r -d '' kv; do keep+=("$kv"); done < <(python3 -I "$SCRIPT_DIR/lib/one_role.py" env --repo "$REPO_ROOT")
+    if [ "${#keep[@]}" -eq 0 ]; then
+      echo "ansible-preflight: GB-537 REFUSE — the one-role route could not build its environment (ops/scripts/lib/one_role.py env); nothing was run." >&2
+      exit 1
+    fi
+    exec env -i "${keep[@]}" ansible-playbook "$@"
+  fi
+  exec ansible-playbook "$@"
+}
 
 # The source of record this play renders from, for the deploy ledger row
 # (rollback-ledger records it as `source_tree`): {"commit": HEAD} from a clone,
@@ -398,7 +619,7 @@ fi
 # The override bypasses staleness checks, not credential loading or argument guards.
 if [ "${GOAT_SKIP_ANSIBLE_PREFLIGHT:-}" = "1" ]; then
   echo "ansible-preflight: BYPASS (GOAT_SKIP_ANSIBLE_PREFLIGHT=1) — running ansible-playbook from possibly-stale tree." >&2
-  exec ansible-playbook "$@"
+  { goat_startup_mark ansible; goat_exec_ansible "$@"; }
 fi
 
 # Current branch on the cwd's worktree. (cwd determines what
@@ -442,7 +663,9 @@ ops/ansible/mgmt-host.yml
 # Resolution order: $GOAT_ANSIBLE_TRUNK_REMOTE, else the remote whose URL is the
 # source repository this checkout declares (repo.source in
 # ops/goatbuilder/goatbuilder.yaml, read by project-setting.sh), else `origin`.
-# Repos with a single remote are unaffected.
+# Repos with a single remote are unaffected. The trunk branch is main, or
+# $GOAT_ANSIBLE_TRUNK_BRANCH (fresh-source.sh reads the same variable).
+TRUNK_BRANCH="${GOAT_ANSIBLE_TRUNK_BRANCH:-main}"
 if [ "$ASSEMBLED" = 1 ]; then
   TRUNK_REMOTE="goatcore.ref"   # a label for the messages; no remote of this checkout is the trunk
 elif [ -n "${GOAT_ANSIBLE_TRUNK_REMOTE:-}" ]; then
@@ -452,8 +675,8 @@ else
   [ -n "$TRUNK_REMOTE" ] || TRUNK_REMOTE="origin"
 fi
 if [ "$ASSEMBLED" = 0 ] \
-   && ! git -C "$REPO_ROOT" rev-parse --verify --quiet "$TRUNK_REMOTE/main" >/dev/null 2>&1 \
-   && [ "$TRUNK_REMOTE" != "origin" ]; then
+   && ! git -C "$REPO_ROOT" rev-parse --verify --quiet "$TRUNK_REMOTE/$TRUNK_BRANCH" >/dev/null 2>&1 \
+   && [ "$TRUNK_REMOTE" != "origin" ] && [ "$TRUNK_BRANCH" = main ]; then
   echo "ansible-preflight: $TRUNK_REMOTE/main not present, falling back to origin/main" >&2
   TRUNK_REMOTE="origin"
 fi
@@ -470,11 +693,18 @@ fi
 FS_ARGS=(--repo "$REPO_ROOT")
 [ "$ASSEMBLED" = 1 ] || FS_ARGS+=(--remote "$TRUNK_REMOTE")
 [ -n "${GOAT_FRESH_SOURCE_TRUNK:-}" ] && FS_ARGS+=(--quiet)
+if [ "$ONE_ROLE" = one-role ]; then FS_ARGS+=(--offline); fi
 if ! trunk_sha="$("$SCRIPT_DIR/fresh-source.sh" "${FS_ARGS[@]}")"; then
-  echo "ansible-preflight: REFUSE — see fresh-source above. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
+  # Not "ansible-preflight: REFUSE": that prefix reads as X-ANSIBLE-005 (pull
+  # main), and fresh-source's own refusal above carries the code that names the fix.
+  if [ "$ONE_ROLE" = one-role ]; then
+    echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. The one-role route has no bypass: fix what it names and re-run." >&2
+  else
+    echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
+  fi
   exit 1
 fi
-TRUNK_CMP="${trunk_sha:-$TRUNK_REMOTE/main}"
+TRUNK_CMP="${trunk_sha:-$TRUNK_REMOTE/$TRUNK_BRANCH}"
 STALE_CRITICAL=""
 for path in $SAFETY_CRITICAL_PATHS; do
   [ -f "$REPO_ROOT/$path" ] || continue
@@ -519,7 +749,7 @@ if [ -n "$STALE_CRITICAL" ] && [ "$ASSEMBLED" = 1 ]; then
 fi
 if [ -n "$STALE_CRITICAL" ]; then
   {
-    echo "ansible-preflight: REFUSE — this checkout differs from $TRUNK_REMOTE/main in a SAFETY-CRITICAL path:"
+    echo "ansible-preflight: REFUSE — this checkout differs from $TRUNK_REMOTE/$TRUNK_BRANCH in a SAFETY-CRITICAL path:"
     printf '%s' "$STALE_CRITICAL"
     echo ""
     echo "These files decide whether traefik keeps its ACME certificate resolver."
@@ -529,7 +759,7 @@ if [ -n "$STALE_CRITICAL" ]; then
     echo "now happened twice."
     echo ""
     echo "If you did not deliberately change these files, fast-forward this worktree"
-    echo "onto $TRUNK_REMOTE/main (or rebase your branch onto it) and re-run."
+    echo "onto $TRUNK_REMOTE/$TRUNK_BRANCH (or rebase your branch onto it) and re-run."
     echo ""
     echo "If you ARE deliberately changing them, this refusal is the point: land the"
     echo "change first, then deploy from a checkout that carries it. Bypass only with"
@@ -561,60 +791,162 @@ fi
 # problem). Anything that is not a gap — no crane and no buildx, no network, a
 # credential that reads neither namespace — WARNS and proceeds, so island-mode
 # and airgap runs are never blocked by a check that could not reach the registry.
-if [ "${GOAT_SKIP_GHCR_PARITY:-}" != "1" ]; then
-  PARITY="$REPO_ROOT/ops/ci/check-ghcr-namespace-parity.sh"
+#
+# CREDENTIAL. The hosts pull private packages with GHCR_READ_TOKEN (the
+# docker-engine role logs each host in with it). The check asks the registry
+# with that same token when it is set, so it verifies what the hosts will be
+# able to pull; it is handed to the checker as GHCR_TOKEN, in the environment
+# only. Without it the checker keeps its own order: GHCR_TOKEN, then
+# MIRROR_GHCR_TOKEN, then `gh auth token`. The login user name plays no part:
+# the registry's token endpoint ignores it.
+#
+# ONCE PER TREE STATE. A stand-up runs many plays from one tree, and the answer
+# cannot change between them. A verified result, and a "could not verify"
+# result, are recorded under the cache directory keyed on the pinned references,
+# the namespace, the checker and the NAME of the credential variable, and are
+# honored for GOAT_PARITY_TTL_MIN minutes: the registry can change under an
+# unchanged tree, so no record is kept forever. A gap is never recorded: it is
+# checked and refused on every run.
+GOAT_PARITY_TTL_MIN=720
+goat_ghcr_parity_check() {
+  [ "${GOAT_SKIP_GHCR_PARITY:-}" != "1" ] || return 0
+  local parity="$REPO_ROOT/ops/ci/check-ghcr-namespace-parity.sh"
   # Same rule as group_vars/all.yml: GHCR_ORG wins, else the organisation of the
   # image namespace this checkout declares (repo.image_namespace in
   # ops/goatbuilder/goatbuilder.yaml, as the builder reads it). No declaration
   # under ghcr.io: there is no namespace to check, and the check is skipped.
-  RESOLVED_ORG="${GHCR_ORG:-}"
-  if [ -z "$RESOLVED_ORG" ]; then
-    DECLARED_NS="$("$SCRIPT_DIR/project-setting.sh" --repo "$REPO_ROOT" repo image_namespace 2>/dev/null || true)"
-    case "$DECLARED_NS" in ghcr.io/*) RESOLVED_ORG="${DECLARED_NS#ghcr.io/}" ;; esac
+  local org="${GHCR_ORG:-}" declared_ns=""
+  if [ -z "$org" ]; then
+    declared_ns="$("$SCRIPT_DIR/project-setting.sh" --repo "$REPO_ROOT" repo image_namespace 2>/dev/null || true)"
+    case "$declared_ns" in ghcr.io/*) org="${declared_ns#ghcr.io/}" ;; esac
   fi
-  if [ -x "$PARITY" ] && [ -n "$RESOLVED_ORG" ]; then
-    # `|| PARITY_RC=$?` rather than set +e: a failing command inside a bare
-    # assignment still fires the ERR trap above, which printed "INTERNAL ABORT"
-    # for every probe that merely could not decide (rc 75) and then went on.
-    # A command on the left of `||` fires no ERR trap.
-    PARITY_RC=0
-    PARITY_OUT="$("$PARITY" --live-only --require "$RESOLVED_ORG" --quiet 2>&1)" || PARITY_RC=$?
-    if [ "$PARITY_RC" = 1 ]; then
-      {
-        printf '%s\n' "$PARITY_OUT"
-        echo ""
-        echo "ansible-preflight: REFUSE — this checkout resolves ghcr_org to '$RESOLVED_ORG'"
-        echo "and at least one live pin does not exist under that namespace."
-        echo ""
-        echo "Two ways out, in order of preference:"
-        echo ""
-        echo "  1. Repair the registry (right fix, and it fixes every other deploy too):"
-        echo "       ops/ci/check-ghcr-namespace-parity.sh --backfill"
-        echo ""
-        echo "  2. Pull from the other namespace for this run only:"
-        echo "       GHCR_ORG=<other-org> <your command>"
-        echo ""
-        echo "Bypass entirely with GOAT_SKIP_GHCR_PARITY=1 — but read the refusal first:"
-        echo "the pull that fails is not the first task in the play, so the host does not"
-        echo "stay untouched."
-      } >&2
-      exit 3
-    elif [ "$PARITY_RC" != 0 ]; then
-      echo "ansible-preflight: WARN — could not verify ghcr namespace parity (rc=$PARITY_RC); proceeding." >&2
-      [ -n "$PARITY_OUT" ] && printf '%s\n' "$PARITY_OUT" | tail -4 >&2
+  [ -x "$parity" ] && [ -n "$org" ] || return 0
+
+  # The NAME of the variable the credential comes from; never its value.
+  local cred="gh auth token"
+  if   [ -n "${GHCR_READ_TOKEN:-}" ];   then cred="GHCR_READ_TOKEN"
+  elif [ -n "${GHCR_TOKEN:-}" ];        then cred="GHCR_TOKEN"
+  elif [ -n "${MIRROR_GHCR_TOKEN:-}" ]; then cred="MIRROR_GHCR_TOKEN"
+  fi
+
+  # The record's key. Every line that names a registry image in the paths the
+  # checker scans, so any pin change is a new key. No hashing tool or no
+  # writable cache directory: no record, and the check runs every time.
+  local sum="" stamp="" state_dir="${XDG_CACHE_HOME:-${HOME:-}/.cache}/goat/preflight"
+  if command -v shasum >/dev/null 2>&1; then sum="shasum -a 256"
+  elif command -v sha256sum >/dev/null 2>&1; then sum="sha256sum"
+  fi
+  if [ -n "$sum" ] && mkdir -p "$state_dir" 2>/dev/null; then
+    local key=""
+    key="$( {
+        printf 'org=%s\ncred=%s\n' "$org" "$cred"
+        $sum < "$parity"
+        (cd "$REPO_ROOT" && grep -rh --include='*.yml' --include='*.yaml' --include='*.j2' \
+            --include='*.ini' 'ghcr\.io/' ops/pins/fleet-pins.yaml ops/ansible 2>/dev/null) || true
+      } | $sum | cut -c1-32 )" || key=""
+    [ -n "$key" ] && stamp="$state_dir/ghcr-parity-$key"
+  fi
+  if [ -n "$stamp" ] && [ -f "$stamp" ]; then
+    if [ -n "$(find "$stamp" -mmin "-$GOAT_PARITY_TTL_MIN" 2>/dev/null)" ]; then
+      return 0
     fi
+    rm -f "$stamp"
   fi
-fi
+
+  # `|| rc=$?` rather than set +e: a failing command inside a bare assignment
+  # still fires the ERR trap above, which printed "INTERNAL ABORT" for every
+  # probe that merely could not decide (rc 75) and then went on. A command on
+  # the left of `||` fires no ERR trap.
+  local rc=0 out=""
+  if [ "$cred" = "GHCR_READ_TOKEN" ]; then
+    out="$(GHCR_TOKEN="$GHCR_READ_TOKEN" "$parity" --live-only --require "$org" --quiet 2>&1)" || rc=$?
+  else
+    out="$("$parity" --live-only --require "$org" --quiet 2>&1)" || rc=$?
+  fi
+
+  if [ "$rc" = 0 ]; then
+    [ -z "$stamp" ] || echo verified > "$stamp" 2>/dev/null || true
+    return 0
+  fi
+  if [ "$rc" = 1 ]; then
+    {
+      printf '%s\n' "$out"
+      echo ""
+      echo "ansible-preflight: REFUSE — this checkout resolves ghcr_org to '$org'"
+      echo "and at least one live pin does not exist under that namespace."
+      echo ""
+      echo "Two ways out, in order of preference:"
+      echo ""
+      echo "  1. Repair the registry (right fix, and it fixes every other deploy too):"
+      echo "       ops/ci/check-ghcr-namespace-parity.sh --backfill"
+      echo ""
+      echo "  2. Pull from the other namespace for this run only:"
+      echo "       GHCR_ORG=<other-org> <your command>"
+      echo ""
+      echo "Bypass entirely with GOAT_SKIP_GHCR_PARITY=1 — but read the refusal first:"
+      echo "the pull that fails is not the first task in the play, so the host does not"
+      echo "stay untouched."
+    } >&2
+    exit 3
+  fi
+
+  # Could not decide. Say so once for this tree state, then proceed: an
+  # unreachable registry or an unreadable package never blocks a run.
+  {
+    echo "ansible-preflight: WARN — ghcr namespace parity for '$org' was NOT verified (rc=$rc, credential: $cred); proceeding."
+    [ -z "$out" ] || printf '%s\n' "$out" | tail -4
+    if [ "$cred" = "GHCR_READ_TOKEN" ]; then
+      echo "GHCR_READ_TOKEN is the token the hosts pull with: if it cannot read a package"
+      echo "under '$org', the pull of that image on the host fails too."
+    else
+      echo "Set GHCR_READ_TOKEN to the token the hosts pull with (read access to the"
+      echo "packages under '$org') and this check verifies with it."
+    fi
+    if [ -n "$stamp" ]; then
+      echo "Said once for this tree state: later plays skip the check until the pins or the"
+      echo "credential variable change. To ask again now, remove $stamp"
+    fi
+  } >&2
+  [ -z "$stamp" ] || echo unverified > "$stamp" 2>/dev/null || true
+  return 0
+}
+goat_ghcr_parity_check
+
+# A checkout on a trunk branch whose trunk commit is a release tag's commit
+# (goatbuilder/v<version>, an annotated tag): the release checkout the README
+# clones, on `main` because `main` was the tag's commit when it was cloned, with
+# the site's own commits on top (the federation page's SPIRE lines). goatbuilder
+# pins that commit for every play (GOAT_FRESH_SOURCE_TRUNK). The trunk-branch
+# check below would call it diverged; fresh-source's release arm is the judge
+# instead, the same one a detached checkout of the tag gets: what a deploy reads
+# from upstream must be the tag's, byte for byte. Prints the tag. Returns 0 when
+# fresh-source accepts it, 1 when it refuses (GB-064, said on stderr), 3 when
+# this is no release checkout (the check below then judges it).
+goat_release_checkout() { # <repo> <trunk remote> <trunk commit>
+  local repo="$1" remote="$2" trunk="$3" tag rc=0
+  [ -n "$trunk" ] || return 3
+  tag="$(git -C "$repo" for-each-ref --points-at "$trunk" --sort=-version:refname \
+    --format='%(objecttype) %(refname:strip=2)' 'refs/tags/goatbuilder/v*' 2>/dev/null \
+    | awk '$1 == "tag" { print $2; exit }')"
+  [ -n "$tag" ] || return 3
+  GOAT_FRESH_SOURCE_TRUNK="" "$SCRIPT_DIR/fresh-source.sh" --repo "$repo" --remote "$remote" \
+    --release-tag "$tag" --release-only --quiet >/dev/null || rc=$?
+  case "$rc" in
+    0) echo "$tag"; return 0 ;;
+    3) return 3 ;;
+    *) return 1 ;;
+  esac
+}
 
 # Only enforce whole-tree staleness on trunk branches. Feature-branch worktrees
 # are SUPPOSED to be ahead/behind of origin/<branch> — the safety-critical check
 # above is what covers them.
 # An assembled tree has no trunk branch of its own: fresh-source.sh above judged
 # it against goatcore.ref and the overlay's main, which is the whole-tree check.
-[ "$ASSEMBLED" = 1 ] && exec ansible-playbook "$@"
+[ "$ASSEMBLED" = 1 ] && { goat_startup_mark ansible; goat_exec_ansible "$@"; }
 case "$BRANCH" in
   main|master) ;;
-  *) exec ansible-playbook "$@" ;;
+  *) { goat_startup_mark ansible; goat_exec_ansible "$@"; } ;;
 esac
 
 # Fetch <trunk-remote>/<branch>. Soft-fail: airgap / network blip shouldn't
@@ -638,12 +970,12 @@ if [ "$BRANCH" = main ] && [ -n "$trunk_sha" ]; then
   ORIGIN_SHA="$trunk_sha"; ORIGIN_REF="$trunk_sha"
 elif ! ORIGIN_SHA="$(git -C "$REPO_ROOT" rev-parse "$ORIGIN_REF" 2>/dev/null)"; then
   echo "ansible-preflight: WARN — no $ORIGIN_REF ref locally (never fetched?). Proceeding without check." >&2
-  exec ansible-playbook "$@"
+  { goat_startup_mark ansible; goat_exec_ansible "$@"; }
 fi
 
 # Happy path.
 if [ "$HEAD_SHA" = "$ORIGIN_SHA" ]; then
-  exec ansible-playbook "$@"
+  { goat_startup_mark ansible; goat_exec_ansible "$@"; }
 fi
 
 # HEAD is ancestor of the trunk remote → cleanly behind, can fast-forward.
@@ -677,6 +1009,23 @@ EOF
   exit 2
 fi
 
+# Ahead of a release tag's commit: the release checkout (goat_release_checkout).
+rel_rc=0
+REL_TAG="$(goat_release_checkout "$REPO_ROOT" "$TRUNK_REMOTE" "$trunk_sha")" || rel_rc=$?
+case "$rel_rc" in
+  0)
+    echo "ansible-preflight: local $BRANCH is on top of the release tag $REL_TAG; fresh-source judged it against the tag, so the trunk-branch check does not apply." >&2
+    { goat_startup_mark ansible; goat_exec_ansible "$@"; } ;;
+  3) ;;
+  *)
+    if [ "$ONE_ROLE" = one-role ]; then
+      echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. The one-role route has no bypass: fix what it names and re-run." >&2
+    else
+      echo "ansible-preflight: stopped — fresh-source refused above; its code names the fix. Bypass only with a reason: GOAT_SKIP_ANSIBLE_PREFLIGHT=1 <your command>" >&2
+    fi
+    exit 1 ;;
+esac
+
 # Diverged: local has commits not on the trunk remote (or branches forked).
 # Investigate before applying — likely a worktree mistake.
 LOCAL_ONLY_COUNT="$(git -C "$REPO_ROOT" rev-list --count "$ORIGIN_REF..HEAD" 2>/dev/null || echo "?")"
@@ -691,9 +1040,12 @@ ansible-preflight: REFUSE — local $BRANCH has diverged from $ORIGIN_REF.
 
 $LOCAL_ONLY
 
-This is an unusual state on a trunk branch — investigate before
-applying. Typical cause: a local commit was made on master instead
-of a feature branch.
+This checkout carries commits $ORIGIN_REF does not have, so
+git pull --ff-only cannot fix it. Typical cause: a local commit was made
+on $BRANCH instead of a branch of its own. Keep the commits on a branch of
+their own and put $BRANCH back on the trunk:
+
+  git -C $REPO_ROOT switch -c <branch> && git -C $REPO_ROOT branch -f $BRANCH $ORIGIN_SHA
 
 If you genuinely intend to run from this state, bypass with:
 

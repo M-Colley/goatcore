@@ -1,0 +1,579 @@
+---
+- name: simple-bn | the declaration is complete
+  ansible.builtin.assert:
+    that:
+      - simple_bn.node is defined
+      - simple_bn.receiver.label is defined and simple_bn.receiver.label is match('^[a-z0-9][a-z0-9-]{0,62}$')
+      - simple_bn.receiver.dest_env is defined or (simple_bn.input | default('notional')) in ['relay', 'fabric']
+      - (simple_bn.input | default('notional')) in ['notional', 'relay', 'fabric']
+      - simple_bn.scene is not defined or ((simple_bn.input | default('notional')) == 'notional' and (simple_bn.scene.reference | length) == 2)
+      - (simple_bn.input | default('notional')) != 'fabric' or (simple_bn.fabric.context is defined and simple_bn.fabric.relay_dest_env is defined)
+      - (simple_bn.input | default('notional')) != 'relay' or (simple_bn.relay.from_env is defined)
+      - (simple_bn.encryption.stage | default(0) | int) != 1 or (simple_bn.wireguard.interface is defined)
+      - (simple_bn.receiver.transport | default('udp')) in ['udp', 'tcp']
+      - (simple_bn.encryption.stage | default(0) | int) in [0, 1, 2]
+      - simple_bn.feeds is defined and (simple_bn.feeds | length > 0)
+      - (simple_bn.receiver.feedback_port | default(0) | int) == 0 or ((simple_bn.receiver.feedback_port | int) >= 1024 and (simple_bn.receiver.feedback_port | int) <= 65535)
+      # Stage 0 (plain) carries notional data only; the sender refuses it too.
+      - (simple_bn.encryption.stage | default(0) | int) != 0 or (simple_bn.input | default('notional')) == 'notional'
+    fail_msg: >-
+      simple_bn needs node, receiver.label (one DNS label), receiver.dest_env (a relay may leave
+      it out and hold), transport udp|tcp, encryption.stage 0|1|2 (stage 1 names
+      wireguard.interface), input notional|relay|fabric (a relay names relay.from_env; the fabric
+      sender names fabric.context and fabric.relay_dest_env) and feeds;
+      stage 0 carries notional input only (docs/design/simple-boundary-node.md §7).
+  when: simple_bn_state == 'present'
+
+# Encryption stage 2 with IPsec to the receiver's gateway (tasks/ipsec.yml). The filter reads the
+# declaration with the values of the env vars it names; its errors name keys and variables only.
+- name: simple-bn | ipsec - read the declaration (stage 2; values never printed)
+  ansible.builtin.set_fact:
+    _sbn_ipsec: "{{ simple_bn | simple_bn_ipsec(_sbn_ipsec_env) }}"
+  vars:
+    _ip: "{{ simple_bn.encryption.ipsec if (simple_bn.encryption.ipsec | default(none)) is mapping else {} }}"
+    _our_env: "{{ _ip.our_public_env | default(simple_bn.receiver.our_source_env | default('')) }}"
+    _sbn_ipsec_env:
+      gateway: "{{ lookup('env', _ip.gateway_env) if _ip.gateway_env is defined else '' }}"
+      our_public: "{{ lookup('env', _our_env) if _our_env else '' }}"
+      psk: "{{ lookup('env', _ip.psk_env) if _ip.psk_env is defined else '' }}"
+      remote_ts: "{{ lookup('env', _ip.remote_ts_env) if _ip.remote_ts_env is defined else '' }}"
+      dest: "{{ lookup('env', simple_bn.receiver.dest_env) if simple_bn.receiver.dest_env is defined else '' }}"
+      tunnel_cidr: "{{ lookup('env', _ip.tunnel_cidr_env) if _ip.tunnel_cidr_env is defined else '' }}"
+      tunnel_local: "{{ lookup('env', _ip.tunnel_local_env) if _ip.tunnel_local_env is defined else '' }}"
+      tunnel_remote: "{{ lookup('env', _ip.tunnel_remote_env) if _ip.tunnel_remote_env is defined else '' }}"
+  no_log: true
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | ipsec - the declaration is complete
+  ansible.builtin.assert:
+    that: _sbn_ipsec.errors | length == 0
+    fail_msg: "encryption stage 2 (IPsec): {{ _sbn_ipsec.errors | join('; ') }} (docs/design/simple-boundary-node.md §4, §7)"
+  when: simple_bn_state == 'present'
+
+# Every feed sends from a fixed, declared source port, so a receiver's firewall can pin it.
+# A kernel-chosen port changes on every restart and cannot be allowlisted.
+- name: simple-bn | read the feed profiles
+  ansible.builtin.set_fact:
+    _simple_bn_profiles: "{{ lookup('file', simple_bn_tree_root ~ '/' ~ simple_bn.profiles) | from_json }}"
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | every feed declares its own fixed source port
+  ansible.builtin.assert:
+    that:
+      - simple_bn.feeds | reject('in', _simple_bn_profiles.keys() | list) | list | length == 0
+      - simple_bn.feeds | map('extract', _simple_bn_profiles) | selectattr('src_port', 'undefined') | list | length == 0
+      - (simple_bn.feeds | map('extract', _simple_bn_profiles) | map(attribute='src_port') | list | unique | length) == (simple_bn.feeds | length)
+      - simple_bn.feeds | map('extract', _simple_bn_profiles) | map(attribute='src_port') | map('int') | select('lt', 1024) | list | length == 0
+    fail_msg: >-
+      every feed in simple_bn.feeds needs a profile in {{ simple_bn.profiles }} with its own
+      src_port (1024-65535, unique): the receiver allowlists our address and these ports.
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | the receiver address is in the env (a relay with none declared holds)
+  ansible.builtin.set_fact:
+    _simple_bn_dest: "{{ (lookup('env', simple_bn.receiver.dest_env) | trim) if simple_bn.receiver.dest_env is defined else '' }}"
+    _simple_bn_relay: "{{ (simple_bn.input | default('notional')) == 'relay' or (simple_bn.relay is defined) }}"
+    _simple_bn_fabric: "{{ (simple_bn.input | default('notional')) == 'fabric' }}"
+  no_log: true
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | the receiver address is HOST:PORT
+  ansible.builtin.assert:
+    that: _simple_bn_dest is match('^[A-Za-z0-9.-]+:[0-9]{1,5}$') or ((_simple_bn_relay | bool or _simple_bn_fabric | bool) and _simple_bn_dest == '')
+    fail_msg: "export {{ simple_bn.receiver.dest_env | default('the receiver.dest_env variable') }} as HOST:PORT (resolve it from the secret store with with-secrets); the value is never printed."
+  no_log: true
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | directories
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: directory
+    owner: root
+    group: root
+    mode: "{{ item.mode }}"
+  loop:
+    - {path: "{{ simple_bn_root }}", mode: "0755"}
+    - {path: "{{ simple_bn_etc }}", mode: "0755"}
+    - {path: /etc/systemd/system/simple-bn-sender.service.d, mode: "0755"}
+    - {path: /etc/systemd/system/bn-monitor.service.d, mode: "0755"}
+    - {path: /etc/systemd/system/bn-monitor-receiver.service.d, mode: "0755"}
+    - {path: /etc/systemd/system/strongswan.service.d, mode: "0755"}
+  become: true
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | the sender and the monitor (goatcore ops/simple-bn/)
+  ansible.builtin.copy:
+    src: "{{ simple_bn_src }}/{{ item }}"
+    dest: "{{ simple_bn_root }}/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [simple_bn_sender.py, scene.py, bn_monitor.py, bn_monitor_check.py, asterix_inspect.py]
+  become: true
+  notify: [restart simple-bn, restart bn-monitor-receiver]
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | the out-of-band sim/real declaration tool (writes /etc/simple-bn/sim-status.json; never overwritten here)
+  ansible.builtin.copy:
+    src: "{{ simple_bn_src }}/sim_status.py"
+    dest: "{{ simple_bn_root }}/sim_status.py"
+    owner: root
+    group: root
+    mode: "0755"
+  become: true
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | simple-bn-sim-status on the path
+  ansible.builtin.file:
+    src: "{{ simple_bn_root }}/sim_status.py"
+    dest: /usr/local/bin/simple-bn-sim-status
+    state: link
+  become: true
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | the systemd units
+  ansible.builtin.copy:
+    src: "{{ simple_bn_src }}/systemd/{{ item }}"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [simple-bn-sender.service, bn-monitor.service]
+  become: true
+  notify: restart simple-bn
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | the feed profiles (the overlay's names, SICs and target mix)
+  ansible.builtin.copy:
+    src: "{{ simple_bn_tree_root }}/{{ simple_bn.profiles }}"
+    dest: "{{ simple_bn_etc }}/profiles.json"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  notify: restart simple-bn
+  when: simple_bn_state == 'present' and simple_bn.profiles is defined
+
+- name: simple-bn | relay - this host's mesh address (the inside sender sends here)
+  ansible.builtin.shell:
+    cmd: set -o pipefail; ip -4 -o addr show wt0 | awk '{print $4}' | cut -d/ -f1
+    executable: /bin/bash
+  register: _simple_bn_intake
+  changed_when: false
+  failed_when: _simple_bn_intake.rc != 0 or _simple_bn_intake.stdout | trim == ''
+  when: simple_bn_state == 'present' and (_simple_bn_relay | bool)
+
+- name: simple-bn | relay - the inside senders (mesh addresses, from the env the declaration names)
+  ansible.builtin.set_fact:
+    _simple_bn_relay_from: "{{ lookup('env', simple_bn.relay.from_env) | trim | regex_replace('\\s+', '') }}"
+  no_log: true
+  when: simple_bn_state == 'present' and (_simple_bn_relay | bool)
+
+- name: simple-bn | relay - forwarding needs a declared sender and an encrypted path
+  ansible.builtin.assert:
+    that:
+      - _simple_bn_dest == '' or (_simple_bn_relay_from | length > 0)
+      - _simple_bn_dest == '' or (simple_bn.encryption.stage | default(0) | int) > 0
+      - _simple_bn_relay_from == '' or (_simple_bn_relay_from is match('^[0-9.]+(,[0-9.]+)*$'))
+    fail_msg: >-
+      a relay that forwards needs {{ simple_bn.relay.from_env }} (comma-separated IPv4 mesh addresses of the
+      inside senders) and encryption stage 1 or 2; with no receiver declared it holds and may have no sender yet.
+  when: simple_bn_state == 'present' and (_simple_bn_relay | bool)
+
+- name: simple-bn | fabric - every feed reads a released key
+  ansible.builtin.assert:
+    that: >-
+      simple_bn.feeds | map('extract', _simple_bn_profiles) | map(attribute='key', default='')
+      | reject('match', '^release/') | list | length == 0
+    fail_msg: "input fabric: every feed's profile needs a key under release/ (only released data leaves, ADR 1208)"
+  when: simple_bn_state == 'present' and (_simple_bn_fabric | bool)
+
+- name: simple-bn | fabric - the relay's mesh address (from the env the declaration names)
+  ansible.builtin.set_fact:
+    _simple_bn_relay_dest: "{{ lookup('env', simple_bn.fabric.relay_dest_env) | trim }}"
+  no_log: true
+  when: simple_bn_state == 'present' and (_simple_bn_fabric | bool)
+
+- name: simple-bn | fabric - the relay's address is an IPv4 address or a name
+  ansible.builtin.assert:
+    that: _simple_bn_relay_dest is match('^[A-Za-z0-9.-]+$')
+    fail_msg: "export {{ simple_bn.fabric.relay_dest_env }} as the egress relay's mesh address"
+  when: simple_bn_state == 'present' and (_simple_bn_fabric | bool)
+
+- name: simple-bn | fabric - this machine's goat context is on the host
+  ansible.builtin.stat:
+    path: "{{ simple_bn.fabric.context }}/{{ item }}"
+  loop: [profile.toml, mtls.cert.pem, mtls.key.pem, ca-roots.pem]
+  register: _simple_bn_ctx
+  become: true
+  when: simple_bn_state == 'present' and (_simple_bn_fabric | bool)
+
+- name: simple-bn | fabric - the context is complete
+  ansible.builtin.assert:
+    that: _simple_bn_ctx.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: "{{ simple_bn.fabric.context }} needs profile.toml, mtls.cert.pem, mtls.key.pem and ca-roots.pem (enroll the machine first)"
+  when: simple_bn_state == 'present' and (_simple_bn_fabric | bool)
+
+- name: simple-bn | fabric - python venv support
+  ansible.builtin.apt:
+    name: "{{ simple_bn_packages_fabric }}"
+    state: present
+    update_cache: true
+    cache_valid_time: 86400
+  become: true
+  when: simple_bn_state == 'present' and (_simple_bn_fabric | bool)
+
+- name: simple-bn | fabric - the zenoh client in its own venv
+  ansible.builtin.pip:
+    name: "eclipse-zenoh=={{ simple_bn_zenoh_version }}"
+    virtualenv: "{{ simple_bn_root }}/venv"
+    virtualenv_command: python3 -m venv
+  become: true
+  notify: restart simple-bn
+  when: simple_bn_state == 'present' and (_simple_bn_fabric | bool)
+
+- name: simple-bn | fabric - the sender runs from the venv with the context as credentials
+  ansible.builtin.template:
+    src: fabric.conf.j2
+    dest: /etc/systemd/system/simple-bn-sender.service.d/fabric.conf
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  notify: restart simple-bn
+  when: simple_bn_state == 'present' and (_simple_bn_fabric | bool)
+
+- name: simple-bn | not fabric - no fabric drop-in
+  ansible.builtin.file:
+    path: /etc/systemd/system/simple-bn-sender.service.d/fabric.conf
+    state: absent
+  become: true
+  notify: restart simple-bn
+  when: simple_bn_state == 'present' and not (_simple_bn_fabric | bool)
+
+- name: simple-bn | reshape - the position variables the feed profiles name
+  vars:
+    _doc: "{{ lookup('file', simple_bn_tree_root ~ '/' ~ simple_bn.profiles) | from_json }}"
+  ansible.builtin.set_fact:
+    _simple_bn_position_envs: >-
+      {{ simple_bn.feeds | map('extract', _doc) | selectattr('reshape', 'defined') | map(attribute='reshape')
+         | map('dict2items') | flatten | selectattr('key', 'in', ['position_env', 'reference_env'])
+         | map(attribute='value') | unique | list }}
+  when: simple_bn_state == 'present' and simple_bn.profiles is defined
+
+- name: simple-bn | reshape - every named position is set, as lat,lon[,height_m]
+  ansible.builtin.assert:
+    that: lookup('env', item) | trim is match('^-?[0-9]+(\\.[0-9]+)?,-?[0-9]+(\\.[0-9]+)?(,-?[0-9]+(\\.[0-9]+)?)?$')
+    fail_msg: "export {{ item }} as lat,lon[,height_m] (resolve it from the secret store with with-secrets); the value is never printed."
+    quiet: true
+  loop: "{{ _simple_bn_position_envs | default([]) }}"
+  no_log: true
+  when: simple_bn_state == 'present'
+
+# I048/110 is a height above mean sea level and I062/130 a height above the ellipsoid: a radar
+# reshape subtracts the geoid undulation its profile names (simple_bn_sender.py, "Height datum").
+- name: simple-bn | reshape - the geoid undulation variables the feed profiles name
+  vars:
+    _doc: "{{ lookup('file', simple_bn_tree_root ~ '/' ~ simple_bn.profiles) | from_json }}"
+  ansible.builtin.set_fact:
+    _simple_bn_undulation_envs: >-
+      {{ simple_bn.feeds | map('extract', _doc) | selectattr('reshape', 'defined') | map(attribute='reshape')
+         | map('dict2items') | flatten | selectattr('key', 'equalto', 'geoid_undulation_env')
+         | map(attribute='value') | unique | list }}
+  when: simple_bn_state == 'present' and simple_bn.profiles is defined
+
+- name: simple-bn | reshape - every named geoid undulation is set, in metres
+  ansible.builtin.assert:
+    that: lookup('env', item) | trim is match('^-?[0-9]+(\\.[0-9]+)?$')
+    fail_msg: "export {{ item }} as the geoid undulation of the feed's area in metres (resolve it from the secret store with with-secrets); the value is never printed."
+    quiet: true
+  loop: "{{ _simple_bn_undulation_envs | default([]) }}"
+  no_log: true
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | fips - validated cryptography (before the tunnel and the monitors start)
+  ansible.builtin.include_tasks: fips.yml
+  when: simple_bn_state == 'present' and (simple_bn_fips | bool)
+
+# TLS on both monitors (simple_bn_monitor_tls): the certificate, key and client CA reach the
+# monitor as systemd credentials, and BN_MONITOR_ARGS turns TLS on (and, with simple_bn_fips, the
+# FIPS check). One drop-in per unit; the receiver's unit gets it only when it is declared.
+- name: simple-bn | monitor TLS - the files are on the host
+  ansible.builtin.stat:
+    path: "{{ item }}"
+  loop: ["{{ simple_bn_monitor_tls_cert }}", "{{ simple_bn_monitor_tls_key }}", "{{ simple_bn_monitor_tls_client_ca }}"]
+  register: _sbn_tls_files
+  become: true
+  when: simple_bn_state == 'present' and (simple_bn_monitor_tls | bool)
+
+- name: simple-bn | monitor TLS - refuse without them
+  ansible.builtin.assert:
+    that:
+      - _sbn_tls_files.results | rejectattr('stat.exists') | list | length == 0
+    fail_msg: >-
+      simple_bn_monitor_tls: true needs simple_bn_monitor_tls_cert, simple_bn_monitor_tls_key and
+      simple_bn_monitor_tls_client_ca on the host; missing:
+      {{ _sbn_tls_files.results | rejectattr('stat.exists') | map(attribute='item') | join(', ') }}
+    quiet: true
+  when: simple_bn_state == 'present' and (simple_bn_monitor_tls | bool)
+
+- name: simple-bn | monitor TLS - drop-ins
+  ansible.builtin.copy:
+    dest: "/etc/systemd/system/{{ item }}.service.d/goat-tls.conf"
+    content: |
+      [Service]
+      LoadCredential=monitor.crt:{{ simple_bn_monitor_tls_cert }}
+      LoadCredential=monitor.key:{{ simple_bn_monitor_tls_key }}
+      LoadCredential=monitor-ca.crt:{{ simple_bn_monitor_tls_client_ca }}
+      Environment="BN_MONITOR_ARGS=--tls-credentials{{ ' --require-fips' if (simple_bn_fips | bool) else '' }}"
+      {% if simple_bn_fips | bool %}
+      Environment=OPENSSL_CONF={{ simple_bn_fips_openssl_conf }}
+      {% endif %}
+    owner: root
+    group: root
+    mode: "0644"
+  loop: "{{ ['bn-monitor'] + (['bn-monitor-receiver'] if (simple_bn.monitor.receiver | default(false) | bool) else []) }}"
+  become: true
+  notify: [restart simple-bn, restart bn-monitor-receiver]
+  when: simple_bn_state == 'present' and (simple_bn_monitor_tls | bool)
+
+- name: simple-bn | monitor TLS - drop-ins removed (TLS off, or absent)
+  ansible.builtin.file:
+    path: "/etc/systemd/system/{{ item }}.service.d/goat-tls.conf"
+    state: absent
+  loop: [bn-monitor, bn-monitor-receiver]
+  become: true
+  notify: [restart simple-bn, restart bn-monitor-receiver]
+  when: simple_bn_state == 'absent' or not (simple_bn_monitor_tls | bool)
+
+- name: simple-bn | fips - its files removed (simple_bn_fips off, or absent)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/strongswan.d/goat-fips.conf
+    - /etc/systemd/system/strongswan.service.d/goat-fips.conf
+    - "{{ simple_bn_fips_openssl_conf }}"
+  become: true
+  when: simple_bn_state == 'absent' or not (simple_bn_fips | bool)
+
+- name: simple-bn | ipsec - the tunnel (before the sender, which binds its source address there)
+  ansible.builtin.include_tasks: ipsec.yml
+  when: simple_bn_state == 'present' and (_sbn_ipsec.wanted | bool)
+
+- name: simple-bn | the receiver env (mode 600)
+  diff: false
+  ansible.builtin.template:
+    src: receiver.env.j2
+    dest: "{{ simple_bn_etc }}/receiver.env"
+    owner: root
+    group: root
+    mode: "0600"
+  become: true
+  no_log: true
+  notify: restart simple-bn
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | enabled and running
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: true
+  loop: [simple-bn-sender, bn-monitor]
+  become: true
+  when: simple_bn_state == 'present'
+
+# The receiver's view of the monitor (monitor.receiver: true): the same read-only API, bound to our
+# tunnel address so only the tunnel's one peer, the receiver, reaches it. Its own handler, so adding it
+# never restarts the sender.
+- name: simple-bn | the receiver's monitor address (our tunnel address)
+  ansible.builtin.set_fact:
+    _simple_bn_rx_bind: >-
+      {{ ((simple_bn.wireguard.peer.address | default('')) | regex_replace('/.*$', ''))
+         if (simple_bn.encryption.stage | default(0) | int) == 1
+         else (simple_bn.encryption.ipsec.tunnel_local | default('')) }}
+  when: simple_bn_state == 'present' and (simple_bn.monitor.receiver | default(false) | bool)
+
+- name: simple-bn | the receiver's monitor needs a tunnel address of ours
+  ansible.builtin.assert:
+    that:
+      - _simple_bn_rx_bind is match('^[0-9]{1,3}(\.[0-9]{1,3}){3}$')
+    fail_msg: >-
+      monitor.receiver: true needs encryption stage 1 with wireguard.peer.address, or stage 2 route mode with
+      encryption.ipsec.tunnel_local (a literal address); the API is only ever served inside the tunnel.
+  when: simple_bn_state == 'present' and (simple_bn.monitor.receiver | default(false) | bool)
+
+- name: simple-bn | the receiver's monitor (unit and address)
+  ansible.builtin.copy:
+    dest: "{{ item.dest }}"
+    content: "{{ item.content | default(omit) }}"
+    src: "{{ item.src | default(omit) }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - {dest: /etc/systemd/system/bn-monitor-receiver.service, src: "{{ simple_bn_src }}/systemd/bn-monitor-receiver.service"}
+    - {dest: "{{ simple_bn_etc }}/monitor-receiver.env", content: "BN_MONITOR_RECEIVER_BIND={{ _simple_bn_rx_bind | default('') }}\nBN_MONITOR_RECEIVER_PORT={{ simple_bn_monitor_port }}\n"}
+  become: true
+  register: _simple_bn_rx_files
+  when: simple_bn_state == 'present' and (simple_bn.monitor.receiver | default(false) | bool)
+
+- name: simple-bn | the receiver's monitor running
+  ansible.builtin.systemd:
+    name: bn-monitor-receiver
+    enabled: true
+    state: "{{ 'restarted' if (_simple_bn_rx_files is changed) else 'started' }}"
+    daemon_reload: true
+  become: true
+  when: simple_bn_state == 'present' and (simple_bn.monitor.receiver | default(false) | bool)
+
+- name: simple-bn | the receiver's monitor removed (not declared, or absent)
+  ansible.builtin.systemd:
+    name: bn-monitor-receiver
+    enabled: false
+    state: stopped
+  become: true
+  failed_when: false
+  when: simple_bn_state == 'absent' or not (simple_bn.monitor.receiver | default(false) | bool)
+
+- name: simple-bn | the receiver's monitor files removed (not declared, or absent)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop: [/etc/systemd/system/bn-monitor-receiver.service, "{{ simple_bn_etc }}/monitor-receiver.env"]
+  become: true
+  when: simple_bn_state == 'absent' or not (simple_bn.monitor.receiver | default(false) | bool)
+
+- name: simple-bn | apply any change now, so the checks below see it
+  ansible.builtin.meta: flush_handlers
+
+- name: simple-bn | the sender writes a fresh status file with every feed sending (a relay - holding or waiting)
+  ansible.builtin.command:
+    cmd: >-
+      python3 -c "import json,time;d=json.load(open('/run/simple-bn/status.json'));
+      assert time.time()-d['now']<30, 'stale';
+      bad=[f['feed']+':'+f['state'] for f in d['feeds'] if f['state'] not in '{{ _simple_bn_ok_states | join(',') }}'.split(',')];
+      assert not bad, bad; print(len(d['feeds']), 'feeds', d['receiver']['transport'], d['receiver']['encryption'])"
+  vars:
+    # A relay may hold or wait for input; with IPsec not up yet, sends fail closed (send-error).
+    _simple_bn_ok_states: >-
+      {{ ['sending', 'receiver-refusing']
+         + (['holding', 'waiting-for-input'] if (_simple_bn_relay | bool or _simple_bn_fabric | bool) else [])
+         + (['send-error'] if (_sbn_ipsec.wanted | bool and not (_sbn_ipsec_up | default(false) | bool)) else []) }}
+  register: _simple_bn_status
+  retries: 6
+  delay: 10
+  until: _simple_bn_status.rc == 0
+  changed_when: false
+  become: true
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | the monitor answers on the mesh address
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      ip=$(ip -4 -o addr show wt0 | awk '{print $4}' | cut -d/ -f1);
+      python3 -c "import urllib.request,sys;print(urllib.request.urlopen('http://'+sys.argv[1]+':{{ simple_bn_monitor_port }}/healthz',timeout=5).read().decode().strip())" "$ip"
+    executable: /bin/bash
+  register: _simple_bn_monitor
+  retries: 6
+  delay: 5
+  until: _simple_bn_monitor.rc == 0 and _simple_bn_monitor.stdout == 'ok'
+  changed_when: false
+  when: simple_bn_state == 'present' and not (simple_bn_monitor_tls | bool)
+
+# With TLS: the server's certificate verifies against the client CA (no name check: the monitor is
+# reached by address), and the request succeeds with the check certificate when one is set, or is
+# refused without a client certificate when none is.
+- name: simple-bn | the monitor answers on the mesh address over TLS
+  ansible.builtin.shell:
+    cmd: >-
+      set -o pipefail;
+      ip=$(ip -4 -o addr show wt0 | awk '{print $4}' | cut -d/ -f1);
+      python3 {{ (simple_bn_root ~ '/bn_monitor_check.py') | quote }} "$ip" {{ simple_bn_monitor_port | string | quote }}
+      {{ simple_bn_monitor_tls_client_ca | quote }}
+      {{ ((simple_bn_monitor_tls_check_cert | quote) ~ ' ' ~ (simple_bn_monitor_tls_check_key | quote))
+         if (simple_bn_monitor_tls_check_cert | length > 0) else '' }}
+    executable: /bin/bash
+  environment: "{{ {'OPENSSL_CONF': simple_bn_fips_openssl_conf} if (simple_bn_fips | bool) else {} }}"
+  register: _simple_bn_monitor_tls
+  retries: 6
+  delay: 5
+  until: >-
+    _simple_bn_monitor_tls.rc == 0 and
+    _simple_bn_monitor_tls.stdout in ['ok', 'ok: refused without a client certificate']
+  changed_when: false
+  become: true
+  when: simple_bn_state == 'present' and (simple_bn_monitor_tls | bool)
+
+- name: simple-bn | summary
+  ansible.builtin.debug:
+    msg: "{{ simple_bn.node }}: {{ _simple_bn_status.stdout }}; monitor ok on port {{ simple_bn_monitor_port }}; receiver {{ simple_bn.receiver.label }}"
+  when: simple_bn_state == 'present'
+
+# What the receiver needs for its firewall and its decoder, read from what the sender is
+# actually doing (its status file: each feed's SAC, SIC and bound source port). Our public
+# source address comes from the env var the declaration names; the receiver's own address
+# is never printed, only its port.
+- name: simple-bn | read the running feeds
+  ansible.builtin.command:
+    cmd: >-
+      python3 -c "import json;d=json.load(open('/run/simple-bn/status.json'));
+      print(json.dumps([{'feed':f['feed'],'title':f['title'],'sac':f['sac'],'sic':f['sic'],'src_port':f['src_port']} for f in d['feeds']]))"
+  register: _simple_bn_running
+  changed_when: false
+  become: true
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | the running source ports are the declared ones
+  ansible.builtin.assert:
+    that: (_simple_bn_running.stdout | from_json | map(attribute='src_port') | map('int') | list | sort)
+          == (simple_bn.feeds | map('extract', _simple_bn_profiles) | map(attribute='src_port') | map('int') | list | sort)
+    fail_msg: "a feed is not sending from its declared src_port: {{ _simple_bn_running.stdout }}"
+  when: simple_bn_state == 'present' and not (_simple_bn_fabric | bool)
+
+- name: simple-bn | facts for the receiver (firewall and decoder)
+  ansible.builtin.debug:
+    msg: "{{ _simple_bn_facts | split('\n') }}"
+  vars:
+    _simple_bn_src: "{{ (lookup('env', simple_bn.receiver.our_source_env) if simple_bn.receiver.our_source_env is defined else '') | trim }}"
+    _simple_bn_facts: |-
+      give {{ simple_bn.receiver.label }}:
+        our source address: {{ _simple_bn_src or '(export ' ~ (simple_bn.receiver.our_source_env | default('receiver.our_source_env')) ~ ')' }}
+        protocol: {{ simple_bn.receiver.transport | default('udp') }}, to your port {{ (_simple_bn_dest.split(':') | last) if _simple_bn_dest else '(not declared yet)' }}
+        format: {{ simple_bn.receiver.format | default('ASTERIX CAT034/CAT048') }}
+        feedback (goat.bn-feedback/v1, JSON over UDP): {{ ('to our port ' ~ simple_bn.receiver.feedback_port ~ ', or ') if (simple_bn.receiver.feedback_port | default(0) | int) else '' }}as a reply from your port to a feed's source port
+      {% for f in (_simple_bn_running.stdout | from_json) %}
+        {{ f.title }}: SAC {{ f.sac if f.sac is not none else "(the radar's own)" }}, SIC {{ f.sic if f.sic is not none else "(the radar's own)" }}, source port {{ f.src_port }}
+      {% endfor %}
+  when: simple_bn_state == 'present'
+
+- name: simple-bn | stopped and disabled (absent)
+  ansible.builtin.systemd:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop: [simple-bn-sender, bn-monitor]
+  become: true
+  failed_when: false
+  when: simple_bn_state == 'absent'
+
+- name: simple-bn | files removed (absent)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/simple-bn-sender.service
+    - /etc/systemd/system/bn-monitor.service
+    - /etc/systemd/system/simple-bn-sender.service.d
+    - /usr/local/bin/simple-bn-sim-status
+    - "{{ simple_bn_root }}"
+    - "{{ simple_bn_etc }}"
+  become: true
+  when: simple_bn_state == 'absent'
+
+# Stage 2 IPsec off this host when it is no longer declared (absent, or back at stage 0 or 1).
+- name: simple-bn | ipsec - removed where not declared
+  ansible.builtin.include_tasks: ipsec-absent.yml
+  when: simple_bn_state == 'absent' or not (_sbn_ipsec.wanted | default(false) | bool)

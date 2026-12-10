@@ -129,3 +129,95 @@ func TestLegacyGrantIsNotNetworkAdmin(t *testing.T) {
 		t.Error("a grant created without the entitlement reads as entitled — migration default is not fail-closed")
 	}
 }
+
+// asReplica runs stmt as Spock's apply writes another site's row
+// (session_replication_role = replica, which fires only ALWAYS triggers).
+func asReplica(t *testing.T, reg *Registry, stmt string, args ...any) {
+	t.Helper()
+	tx, err := reg.db.BeginTxx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if _, err := tx.ExecContext(t.Context(), `SET LOCAL session_replication_role = replica`); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tx.ExecContext(t.Context(), stmt, args...); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A removed entitlement is a portal.network_admin ledger row, and it holds:
+// another site's later row for the same grant (here a quota change made
+// before it saw the removal) does not bring network_admin back, and the
+// ledger row arriving from another site turns it off. Granting it again
+// reinstates it.
+func TestNetworkAdminRemovalHoldsAcrossSites(t *testing.T) {
+	reg := testRegistry(t)
+	ctx := t.Context()
+	for _, c := range []string{"riley", "sam"} {
+		if err := reg.SetMachineGrant(ctx, c, 5, "usareur-af", "harbor", "operator"); err != nil {
+			t.Fatalf("seed grant %s: %v", c, err)
+		}
+		if err := reg.SetNetworkAdmin(ctx, c, true, "operator"); err != nil {
+			t.Fatalf("grant entitlement %s: %v", c, err)
+		}
+	}
+	riley := reg.normalizeCustodian(ctx, "riley")
+	sam := reg.normalizeCustodian(ctx, "sam")
+	admin := func(c string) bool {
+		t.Helper()
+		g, err := reg.MachineGrantFor(ctx, c)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return g.NetworkAdmin
+	}
+
+	if err := reg.SetNetworkAdmin(ctx, "riley", false, "operator"); err != nil {
+		t.Fatalf("clear entitlement: %v", err)
+	}
+	var revoked bool
+	if err := reg.db.GetContext(ctx, &revoked, `SELECT goat_revoked('portal.network_admin', $1)`, riley); err != nil {
+		t.Fatal(err)
+	}
+	if !revoked {
+		t.Fatal("clearing the entitlement wrote no portal.network_admin ledger row")
+	}
+
+	asReplica(t, reg, `UPDATE machine_grants SET network_admin = 1, quota = 9, granted_by = 'site_b', updated_at = updated_at + 1
+	                    WHERE custodian = $1`, riley)
+	if admin("riley") {
+		t.Error("another site's later row brought back an entitlement the ledger holds removed")
+	}
+	if g, _ := reg.MachineGrantFor(ctx, "riley"); g.Quota != 9 {
+		t.Errorf("quota = %d, want 9: the other site's quota change must still apply", g.Quota)
+	}
+
+	var before int64
+	if err := reg.db.GetContext(ctx, &before, `SELECT updated_at FROM machine_grants WHERE custodian = $1`, sam); err != nil {
+		t.Fatal(err)
+	}
+	asReplica(t, reg, `INSERT INTO goat_revocations (kind, subject_id, action, actor, site)
+	                   VALUES ('portal.network_admin', $1, 'revoke', 'operator', 'site_b')`, sam)
+	if admin("sam") {
+		t.Error("the removal arriving from another site left the entitlement on")
+	}
+	var after int64
+	if err := reg.db.GetContext(ctx, &after, `SELECT updated_at FROM machine_grants WHERE custodian = $1`, sam); err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Errorf("updated_at moved from %d to %d: applying the removal must change network_admin only", before, after)
+	}
+
+	if err := reg.SetNetworkAdmin(ctx, "riley", true, "operator"); err != nil {
+		t.Fatalf("grant again: %v", err)
+	}
+	if !admin("riley") {
+		t.Error("granting the entitlement again did not take")
+	}
+}

@@ -29,20 +29,28 @@
 //!     1.3.6.1.4.1.57264.1.* extensions, docs/oid-info.md in sigstore/fulcio):
 //!     the GitHub Actions issuer, the source repository, the tag
 //!     goatbuilder/v<version> as the source ref, and goatbuilder-release.yml
-//!     at that tag as the Build Config URI. The certificate's SAN names the
-//!     reusable workflow both goat and goatbuilder releases run, so it cannot
-//!     tell them apart; the Build Config URI is the workflow that was
-//!     triggered;
+//!     at that tag as the Build Config URI, and the signer's
+//!     _release-binary.yml at that tag as the SAN. The SAN names the reusable
+//!     workflow both goat and goatbuilder releases run, so it cannot tell
+//!     them apart; the Build Config URI is the workflow that was triggered.
+//!     The SAN is checked too, so the binary trusts the same identity that a
+//!     cosign reinstall line pins with --certificate-identity;
 //!  7. the leaf carries an SCT from a Certificate Transparency log of the
 //!     trusted root, valid at the SCT's time, over its precertificate (RFC
 //!     6962 sections 3.2 and 3.3; cosign v2 verify-blob checks it by default,
 //!     pkg/cosign/verify.go VerifyEmbeddedSCT).
 //!
 //! ECDSA is P-256 with SHA-256 or P-384 with SHA-384; any other key or curve
-//! fails closed. Ed25519 log keys are read, but a legacy bundle's SET is
-//! always from an ECDSA Rekor log, so that path is not reached by a release.
+//! fails closed. Ed25519 log keys are read and sign no SET: one under such a
+//! key is refused.
 
 use std::path::Path;
+
+#[path = "sigstore_bundle.rs"]
+pub mod sigstore_bundle;
+
+#[path = "attestation.rs"]
+pub mod attestation;
 
 use base64::Engine as _;
 use sha2::{Digest, Sha256};
@@ -50,7 +58,7 @@ use x509_parser::prelude::*;
 
 /// The public Sigstore instance's trusted root (sigstore/root-signing,
 /// targets/trusted_root.json): Fulcio's CAs and Rekor's log keys.
-const EMBEDDED_ROOT: &str = include_str!("sigstore-trusted-root.json");
+pub const EMBEDDED_ROOT: &str = include_str!("sigstore-trusted-root.json");
 
 /// The environment variable naming an operator-supplied trusted_root.json,
 /// whose keys are trusted beside the embedded ones (an islanded site takes a
@@ -62,6 +70,12 @@ const GITHUB_ISSUER: &str = "https://token.actions.githubusercontent.com";
 
 /// The workflow a goatbuilder release is triggered by, at the release's tag.
 pub const RELEASE_WORKFLOW: &str = "goatbuilder-release.yml";
+/// The release workflow's `name:`, which the certificate's legacy GitHub
+/// workflow name extension (1.3.6.1.4.1.57264.1.4) carries.
+pub const RELEASE_WORKFLOW_NAME: &str = "goatbuilder-release";
+/// The reusable workflow the release workflow calls, which signs: the
+/// certificate's SAN names it, at the release's tag.
+pub const SIGNING_WORKFLOW: &str = "_release-binary.yml";
 /// The tag prefix of a goatbuilder release.
 pub const TAG_PREFIX: &str = "goatbuilder/v";
 
@@ -72,8 +86,14 @@ pub struct Expect<'a> {
     pub signer: &'a str,
     /// The release's version, as version.json serves it (`0.5.1`).
     pub version: &'a str,
-    /// The workflow file that was triggered ([`RELEASE_WORKFLOW`]).
+    /// The workflow file that was triggered ([`RELEASE_WORKFLOW`]): the
+    /// Build Config URI.
     pub workflow: &'a str,
+    /// The reusable workflow file that signed ([`SIGNING_WORKFLOW`]): the SAN.
+    pub signing_workflow: &'a str,
+    /// The triggered workflow's `name:` ([`RELEASE_WORKFLOW_NAME`]): the
+    /// legacy GitHub workflow name extension, when the certificate has it.
+    pub workflow_name: &'a str,
 }
 
 /// What was verified, for the update's report.
@@ -110,10 +130,28 @@ fn refuse(check: &'static str, detail: impl Into<String>) -> Refusal {
 #[derive(Debug, Clone)]
 struct LogKey {
     id: Vec<u8>,
+    /// The log's host name (its baseUrl), the name it signs checkpoints under.
+    name: String,
     spki: Vec<u8>,
     ed25519: bool,
     start: i64,
     end: Option<i64>,
+}
+
+impl LogKey {
+    /// `sig` is this key's over `msg`.
+    fn verifies(&self, msg: &[u8], sig: &[u8]) -> bool {
+        match SubjectPublicKeyInfo::from_der(&self.spki) {
+            Ok((_, spki)) if self.ed25519 => ring::signature::UnparsedPublicKey::new(
+                &ring::signature::ED25519,
+                &spki.subject_public_key.data,
+            )
+            .verify(msg, sig)
+            .is_ok(),
+            Ok((_, spki)) => verify_raw(&spki, msg, sig),
+            Err(_) => false,
+        }
+    }
 }
 
 /// One Fulcio CA: its chain (the issuing certificate first, the root last)
@@ -134,6 +172,14 @@ pub struct TrustRoot {
     authorities: Vec<Authority>,
     /// Where each part came from, for a refusal's message.
     sources: Vec<String>,
+}
+
+/// A URL's host, in small letters: no scheme, port or path.
+fn host_of(url: &str) -> String {
+    let rest = url.split_once("://").map_or(url, |(_, r)| r);
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = authority.rsplit_once(':').map_or(authority, |(h, _)| h);
+    host.to_ascii_lowercase()
 }
 
 fn rfc3339(s: &str) -> Option<i64> {
@@ -181,8 +227,10 @@ impl TrustRoot {
                     _ => continue,
                 };
                 let (start, end) = window(&t["publicKey"]["validFor"])?;
+                let url = t["baseUrl"].as_str().unwrap_or("");
                 let key = LogKey {
                     id: b64(&t["logId"]["keyId"])?,
+                    name: host_of(url),
                     spki: b64(&t["publicKey"]["rawBytes"])?,
                     ed25519,
                     start,
@@ -229,7 +277,10 @@ impl TrustRoot {
         if let Some(path) = extra {
             let text = std::fs::read_to_string(path)
                 .map_err(|e| format!("--trusted-root {}: {e}", path.display()))?;
-            root.add(Self::parse(&text, &format!("--trusted-root {}", path.display()))?);
+            root.add(Self::parse(
+                &text,
+                &format!("--trusted-root {}", path.display()),
+            )?);
         }
         if let Some(p) = std::env::var_os(TRUSTED_ROOT_ENV).filter(|p| !p.is_empty()) {
             let path = Path::new(&p);
@@ -250,6 +301,15 @@ impl TrustRoot {
         self.sources.extend(other.sources);
     }
 
+    /// Every Rekor log key `log_id` (hex) names that was valid at `time`. The
+    /// embedded root and an operator's may both hold one, as two entries.
+    fn log_keys<'a>(&'a self, log_id: &str, time: i64) -> impl Iterator<Item = &'a LogKey> {
+        let id = unhex(log_id);
+        self.logs.iter().filter(move |k| {
+            Some(&k.id) == id.as_ref() && k.start <= time && k.end.is_none_or(|e| time <= e)
+        })
+    }
+
     fn named(&self) -> String {
         self.sources.join(" and ")
     }
@@ -264,6 +324,132 @@ pub fn verify(
     expect: &Expect,
     root: &TrustRoot,
 ) -> Result<Verified, Refusal> {
+    let (ids, log_index, integrated_time) = verified_bundle(sums, bundle, root)?;
+    let identity = check_identity(&ids, expect)?;
+    Ok(Verified {
+        identity,
+        log_index,
+        integrated_time,
+    })
+}
+
+/// A release's checksums file verified for its release workflow, with the
+/// commit the signing certificate names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tagged {
+    pub verified: Verified,
+    /// The certificate's source repository digest (1.3.6.1.4.1.57264.1.13),
+    /// lowercased hex; None when the certificate carries none.
+    pub source_digest: Option<String>,
+}
+
+/// [`verify`] for a release tagged `<tag_prefix><version>` (goat's
+/// `goat-cli-v`, goatbuilder's [`TAG_PREFIX`]), from either signature file
+/// a release publishes over its checksums: `format` is [`Format::Cosign`]
+/// for `SHA256SUMS.cosign-bundle` or [`Format::Sigstore`] for
+/// `SHA256SUMS.sigstore.json`. Returns the certificate's commit besides.
+pub fn verify_tagged(
+    sums: &[u8],
+    bundle: &str,
+    format: Format,
+    expect: &Expect,
+    tag_prefix: &str,
+    root: &TrustRoot,
+) -> Result<Tagged, Refusal> {
+    let (ids, log_index, integrated_time) = match format {
+        Format::Cosign => verified_bundle(sums, bundle, root)?,
+        Format::Sigstore => verified_sigstore_bundle(sums, bundle, root)?,
+        Format::Attestation => {
+            return Err(refuse(
+                "bundle",
+                "an attestation is over a file of the release, not over its checksums file",
+            ))
+        }
+    };
+    let identity = check_identity_at(&ids, expect, tag_prefix)?;
+    Ok(Tagged {
+        verified: Verified {
+            identity,
+            log_index,
+            integrated_time,
+        },
+        source_digest: ids.source_digest.map(|d| d.to_ascii_lowercase()),
+    })
+}
+
+/// Whose signature a release component (fleet-pins `artifact_type: release`,
+/// gate J23) must carry: GitHub's issuer, its repository as the source
+/// repository, the pin's tag as the source ref, and its declared signer, the
+/// workflow that signs, at that tag as the certificate's SAN.
+#[derive(Debug, Clone)]
+pub struct Component<'a> {
+    /// `<owner>/<repo>`, from the pin.
+    pub repo: &'a str,
+    /// The release's tag, from the pin (`v1.2.0`, `tool/v1.2.0`).
+    pub tag: &'a str,
+    /// `https://github.com/<owner>/<repo>/.github/workflows/<file>`, the
+    /// component's `release.signer`, without a ref.
+    pub signer: &'a str,
+}
+
+/// The workflow a release was triggered from, for [`verify_attestation_for_release`].
+#[derive(Debug, Clone, Copy)]
+pub struct ReleaseWorkflow<'a> {
+    /// Its file under `.github/workflows/` (`goatbuilder-release.yml`).
+    pub file: &'a str,
+    /// Its `name:` (`goatbuilder-release`).
+    pub name: &'a str,
+}
+
+/// Which signature a release's checksums file carries. The pins name it
+/// (`release.bundle`); a release never chooses.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Format {
+    /// cosign's older bundle, `<checksums>.cosign-bundle`.
+    #[default]
+    Cosign,
+    /// A Sigstore bundle v0.3, `<checksums>.sigstore.json`.
+    Sigstore,
+    /// No signature over the checksums file, which the pin's digest fixes:
+    /// each file has a GitHub artifact attestation of its own
+    /// ([`verify_attestation`]).
+    Attestation,
+}
+
+/// [`verify`] for a release component: every check but the sixth is the same;
+/// the identity is [`Component`]'s. Returns the SAN as the identity.
+pub fn verify_component(
+    sums: &[u8],
+    bundle: &str,
+    format: Format,
+    expect: &Component,
+    root: &TrustRoot,
+) -> Result<Verified, Refusal> {
+    let (ids, log_index, integrated_time) = match format {
+        Format::Cosign => verified_bundle(sums, bundle, root)?,
+        Format::Sigstore => verified_sigstore_bundle(sums, bundle, root)?,
+        Format::Attestation => {
+            return Err(refuse(
+                "bundle",
+                "an attestation is over a file of the release, not over its checksums file",
+            ))
+        }
+    };
+    let identity = check_component_identity(&ids, expect, None)?;
+    Ok(Verified {
+        identity,
+        log_index,
+        integrated_time,
+    })
+}
+
+/// Checks 1 to 5 and 7 of the module's list, and the certificate's identity
+/// fields for check 6, with the entry's log index and time.
+fn verified_bundle(
+    sums: &[u8],
+    bundle: &str,
+    root: &TrustRoot,
+) -> Result<(Identity, i64, i64), Refusal> {
     let b: serde_json::Value = serde_json::from_str(bundle).map_err(|e| {
         refuse(
             "bundle",
@@ -291,58 +477,329 @@ pub fn verify(
         .get("Payload")
         .ok_or_else(|| refuse("bundle", "the rekorBundle has no Payload"))?;
 
-    // 4. Rekor's promise: the SET over the canonical payload, under a log key
-    //    of the trusted root valid at the entry's time.
+    let body = b64(payload["body"].as_str().unwrap_or_default(), "Payload.body");
     let canon = set_payload(payload)?;
-    let time = payload["integratedTime"].as_i64().unwrap_or_default();
-    let index = payload["logIndex"].as_i64().unwrap_or_default();
-    let log_id = payload["logID"].as_str().unwrap_or_default();
-    check_set(&canon, &set, log_id, time, root)?;
+    let e = Entry {
+        sig,
+        leaf,
+        body: body?,
+        time: payload["integratedTime"].as_i64().unwrap_or_default(),
+        index: payload["logIndex"].as_i64().unwrap_or_default(),
+        log_id: payload["logID"].as_str().unwrap_or_default().to_string(),
+        set,
+    };
+    e.check(Signed::Message(sums), &canon, root)
+}
 
-    // 5. The entry is for this file, this signature and this certificate.
-    let body_text = b64(payload["body"].as_str().unwrap_or_default(), "Payload.body")?;
-    let body: serde_json::Value = serde_json::from_slice(&body_text)
-        .map_err(|e| refuse("entry", format!("the Rekor entry's body is not JSON: {e}")))?;
-    let digest = Sha256::digest(sums);
-    check_entry(&body, &digest, &sig, &leaf)?;
+/// [`verified_bundle`] for a Sigstore bundle v0.3: the same checks, and the
+/// log's inclusion proof besides.
+fn verified_sigstore_bundle(
+    sums: &[u8],
+    bundle: &str,
+    root: &TrustRoot,
+) -> Result<(Identity, i64, i64), Refusal> {
+    let (e, proof) = sigstore_bundle::read(sums, bundle)?;
+    logged(&e, &proof, Signed::Message(sums), root)
+}
 
-    // 1. and 2. The certificate chain at the entry's time, and its usage.
-    let issuer = chain_to(&leaf, time, root)?;
-    let (_, cert) = X509Certificate::from_der(&leaf).map_err(|e| {
+/// Checks 1 to 7 of an entry read from a Sigstore bundle v0.3, and its
+/// inclusion proof against a checkpoint of the same log.
+fn logged(
+    e: &Entry,
+    proof: &sigstore_bundle::Inclusion,
+    signed: Signed,
+    root: &TrustRoot,
+) -> Result<(Identity, i64, i64), Refusal> {
+    let canon = canon_v03(e)?;
+    let got = e.check(signed, &canon, root)?;
+    included(e, proof, root)?;
+    Ok(got)
+}
+
+/// What Rekor's signed entry timestamp of a Sigstore bundle v0.3's entry is
+/// over, in the older bundle's shape.
+fn canon_v03(e: &Entry) -> Result<Vec<u8>, Refusal> {
+    set_payload(&serde_json::json!({
+        "body": base64::engine::general_purpose::STANDARD.encode(&e.body),
+        "integratedTime": e.time,
+        "logID": e.log_id,
+        "logIndex": e.index,
+    }))
+}
+
+/// The entry's inclusion proof checks against a checkpoint of its log, under
+/// a log key of the trusted root.
+fn included(
+    e: &Entry,
+    proof: &sigstore_bundle::Inclusion,
+    root: &TrustRoot,
+) -> Result<(), Refusal> {
+    let mut refused = refuse("inclusion", "the entry's log key is in no trusted root");
+    for key in root.log_keys(&e.log_id, e.time) {
+        match proof.check(&e.body, key) {
+            Ok(()) => return Ok(()),
+            Err(r) => refused = r,
+        }
+    }
+    Err(refused)
+}
+
+/// Who signed a file keylessly, whoever it was: an operator's own signature,
+/// such as a site bundle's (`goatbuilder bundle --sign`, ADR 1279 decision 4).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Signer {
+    /// The certificate's subject alternative name: an email address or a URI.
+    pub identity: String,
+    /// The OIDC issuer that vouched for it.
+    pub issuer: String,
+    pub log_index: i64,
+    pub integrated_time: i64,
+}
+
+/// A Sigstore bundle v0.3 over `msg`: checks 1 to 5 and 7 of the module's
+/// list and the log's inclusion proof, against `root`. Check 6 is not made:
+/// nothing is expected of the signer, who is returned for a person to read.
+pub fn verify_signer(msg: &[u8], bundle: &str, root: &TrustRoot) -> Result<Signer, Refusal> {
+    let (e, proof) = sigstore_bundle::read(msg, bundle)?;
+    let canon = canon_v03(&e)?;
+    let cert = e.checked(Signed::Message(msg), &canon, root)?;
+    included(&e, &proof, root)?;
+    let ext = |oid: &str, der: bool| -> Option<String> {
+        cert.extensions()
+            .iter()
+            .find(|x| x.oid.to_id_string() == oid)
+            .and_then(|x| {
+                if der {
+                    der_utf8(x.value)
+                } else {
+                    String::from_utf8(x.value.to_vec()).ok()
+                }
+            })
+    };
+    let issuer = ext("1.3.6.1.4.1.57264.1.8", true)
+        .or_else(|| ext("1.3.6.1.4.1.57264.1.1", false))
+        .ok_or_else(|| {
+            refuse(
+                "identity",
+                "the signing certificate carries no OIDC issuer (1.3.6.1.4.1.57264.1.8)",
+            )
+        })?;
+    let identity = match cert.subject_alternative_name() {
+        Ok(Some(s)) => s.value.general_names.iter().find_map(|g| match g {
+            GeneralName::RFC822Name(m) => Some(m.to_string()),
+            GeneralName::URI(u) => Some(u.to_string()),
+            _ => None,
+        }),
+        _ => None,
+    }
+    .ok_or_else(|| {
         refuse(
-            "chain",
-            format!("the signing certificate does not parse: {e}"),
+            "identity",
+            "the signing certificate names no email address or URI",
         )
     })?;
-    check_leaf(&cert)?;
-    // 7. The leaf was logged: an embedded SCT from a trusted CT log verifies
-    //    over its precertificate (cosign v2 verify-blob checks this by
-    //    default: pkg/cosign/verify.go, VerifyEmbeddedSCT).
-    check_sct(&cert, &issuer, root)?;
-    let code_signing = matches!(cert.extended_key_usage(), Ok(Some(eku)) if eku.value.code_signing);
-    if !code_signing {
-        return Err(refuse(
-            "chain",
-            "the signing certificate is not for code signing (no extended key usage codeSigning)",
-        ));
-    }
-
-    // 3. The signature over SHA256SUMS, by the certificate's key.
-    if !verify_raw(cert.public_key(), sums, &sig) {
-        return Err(refuse(
-            "signature",
-            "the signature does not verify over this SHA256SUMS with the signing certificate's key",
-        ));
-    }
-
-    // 6. Who signed: the release workflow, at the served version's tag.
-    let ids = identity_of(&cert)?;
-    let identity = check_identity(&ids, expect)?;
-    Ok(Verified {
+    Ok(Signer {
         identity,
-        log_index: index,
-        integrated_time: time,
+        issuer,
+        log_index: e.index,
+        integrated_time: e.time,
     })
+}
+
+/// What a signature is over: a file, or a DSSE envelope's payload of a type.
+#[derive(Clone, Copy)]
+enum Signed<'a> {
+    Message(&'a [u8]),
+    Dsse {
+        payload_type: &'a str,
+        payload: &'a [u8],
+    },
+}
+
+/// DSSE's pre-authentication encoding (the DSSE protocol, v1.0.0): what a
+/// DSSE signature is over, so a payload is never read as another type.
+fn pae(payload_type: &str, payload: &[u8]) -> Vec<u8> {
+    let mut m = format!(
+        "DSSEv1 {} {payload_type} {} ",
+        payload_type.len(),
+        payload.len()
+    )
+    .into_bytes();
+    m.extend_from_slice(payload);
+    m
+}
+
+/// A verified attestation: who signed it, where the log has it, and the
+/// in-toto statement it carries, whose subject names the file.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Attested {
+    pub verified: Verified,
+    /// The statement as it was signed (the DSSE payload, JSON).
+    pub statement: Vec<u8>,
+}
+
+/// A GitHub artifact attestation of a release's file (a Sigstore bundle v0.3
+/// holding a DSSE envelope): checks 1 to 7 over the envelope, the signer's
+/// identity at the pin's tag as [`verify_component`]'s, and the statement
+/// held to the file as the `kind` asked for (update/attestation.rs).
+/// `sha256` is the file's, computed by the caller from its bytes.
+pub fn verify_attestation(
+    kind: attestation::Kind,
+    name: &str,
+    sha256: &str,
+    bundle: &str,
+    expect: &Component,
+    root: &TrustRoot,
+) -> Result<Attested, Refusal> {
+    attested(kind, name, sha256, bundle, expect, None, root)
+}
+
+/// [`verify_attestation`], and the certificate also names `release` as the
+/// workflow that was triggered: its file is the Build Config URI at the tag,
+/// and its `name:` the legacy workflow name extension when the certificate has
+/// it. The offline bundle holds each asset's attestations to this (ADR 1317
+/// decision 3: the same signer, workflow and tag as the asset's signature).
+pub fn verify_attestation_for_release(
+    kind: attestation::Kind,
+    name: &str,
+    sha256: &str,
+    bundle: &str,
+    expect: &Component,
+    release: ReleaseWorkflow,
+    root: &TrustRoot,
+) -> Result<Attested, Refusal> {
+    attested(kind, name, sha256, bundle, expect, Some(release), root)
+}
+
+fn attested(
+    kind: attestation::Kind,
+    name: &str,
+    sha256: &str,
+    bundle: &str,
+    expect: &Component,
+    release: Option<ReleaseWorkflow>,
+    root: &TrustRoot,
+) -> Result<Attested, Refusal> {
+    let (e, proof, dsse) = sigstore_bundle::read_dsse(bundle)?;
+    let signed = Signed::Dsse {
+        payload_type: &dsse.payload_type,
+        payload: &dsse.payload,
+    };
+    let (ids, log_index, integrated_time) = logged(&e, &proof, signed, root)?;
+    let identity = check_component_identity(&ids, expect, release)?;
+    attestation::check_statement(
+        &dsse.payload_type,
+        &dsse.payload,
+        kind,
+        name,
+        sha256,
+        expect,
+        &ids.build_config,
+    )?;
+    Ok(Attested {
+        verified: Verified {
+            identity,
+            log_index,
+            integrated_time,
+        },
+        statement: dsse.payload,
+    })
+}
+
+/// What a bundle of either format claims: nothing in it is trusted until
+/// [`Entry::check`].
+pub struct Entry {
+    sig: Vec<u8>,
+    /// The leaf certificate, DER.
+    leaf: Vec<u8>,
+    /// The log entry's body, as the log has it.
+    body: Vec<u8>,
+    time: i64,
+    index: i64,
+    /// The log's key id, hex.
+    log_id: String,
+    set: Vec<u8>,
+}
+
+impl Entry {
+    /// Checks 1 to 5 and 7; `canon` is what the SET must be over. Returns the
+    /// leaf's identity fields for check 6, which the caller makes.
+    fn check(
+        &self,
+        signed: Signed,
+        canon: &[u8],
+        root: &TrustRoot,
+    ) -> Result<(Identity, i64, i64), Refusal> {
+        let cert = self.checked(signed, canon, root)?;
+        // 6. Who signed: the caller checks these fields.
+        let ids = identity_of(&cert)?;
+        Ok((ids, self.index, self.time))
+    }
+
+    /// Checks 1 to 5 and 7, whoever signed; returns the parsed leaf.
+    fn checked(
+        &self,
+        signed: Signed,
+        canon: &[u8],
+        root: &TrustRoot,
+    ) -> Result<X509Certificate<'_>, Refusal> {
+        let Entry {
+            sig, leaf, time, ..
+        } = self;
+        let time = *time;
+        // 4. Rekor's promise: the SET over the canonical payload, under a log key
+        //    of the trusted root valid at the entry's time.
+        check_set(canon, &self.set, &self.log_id, time, root)?;
+
+        // 5. The entry is for this file, this signature and this certificate.
+        let body: serde_json::Value = serde_json::from_slice(&self.body)
+            .map_err(|e| refuse("entry", format!("the Rekor entry's body is not JSON: {e}")))?;
+        match signed {
+            Signed::Message(sums) => check_entry(&body, &Sha256::digest(sums), sig, leaf)?,
+            Signed::Dsse { payload, .. } => check_dsse_entry(&body, payload, sig, leaf)?,
+        }
+
+        // 1. and 2. The certificate chain at the entry's time, and its usage.
+        let issuer = chain_to(leaf, time, root)?;
+        let (_, cert) = X509Certificate::from_der(leaf).map_err(|e| {
+            refuse(
+                "chain",
+                format!("the signing certificate does not parse: {e}"),
+            )
+        })?;
+        check_leaf(&cert)?;
+        // 7. The leaf was logged: an embedded SCT from a trusted CT log verifies
+        //    over its precertificate (cosign v2 verify-blob checks this by
+        //    default: pkg/cosign/verify.go, VerifyEmbeddedSCT).
+        check_sct(&cert, &issuer, root)?;
+        let code_signing =
+            matches!(cert.extended_key_usage(), Ok(Some(eku)) if eku.value.code_signing);
+        if !code_signing {
+            return Err(refuse(
+                "chain",
+                "the signing certificate is not for code signing (no extended key usage codeSigning)",
+            ));
+        }
+
+        // 3. The signature over SHA256SUMS, or over the envelope's encoding of
+        //    its payload and type, by the certificate's key.
+        let (msg, what) = match signed {
+            Signed::Message(sums) => (sums.to_vec(), "this SHA256SUMS"),
+            Signed::Dsse {
+                payload_type,
+                payload,
+            } => (pae(payload_type, payload), "the envelope's payload"),
+        };
+        if !verify_raw(cert.public_key(), &msg, sig) {
+            return Err(refuse(
+                "signature",
+                format!(
+                    "the signature does not verify over {what} with the signing certificate's key"
+                ),
+            ));
+        }
+        Ok(cert)
+    }
 }
 
 fn b64(s: &str, what: &str) -> Result<Vec<u8>, Refusal> {
@@ -417,13 +874,17 @@ fn check_set(
     time: i64,
     root: &TrustRoot,
 ) -> Result<(), Refusal> {
-    let id = unhex(log_id)
-        .ok_or_else(|| refuse("timestamp", format!("the logID {log_id} is not hex")))?;
-    let Some(key) = root
-        .logs
-        .iter()
-        .find(|k| k.id == id && k.start <= time && k.end.is_none_or(|e| time <= e))
-    else {
+    if unhex(log_id).is_none() {
+        return Err(refuse(
+            "timestamp",
+            // The cosign bundle's own text: shown, never printed as it is.
+            format!(
+                "the logID {:?} is not hex",
+                log_id.chars().take(80).collect::<String>()
+            ),
+        ));
+    }
+    if root.log_keys(log_id, time).next().is_none() {
         return Err(refuse(
             "timestamp",
             format!(
@@ -432,18 +893,12 @@ fn check_set(
                 root.named()
             ),
         ));
-    };
-    let ok = match SubjectPublicKeyInfo::from_der(&key.spki) {
-        Ok((_, spki)) if key.ed25519 => ring::signature::UnparsedPublicKey::new(
-            &ring::signature::ED25519,
-            &spki.subject_public_key.data,
-        )
-        .verify(canon, set)
-        .is_ok(),
-        Ok((_, spki)) => verify_raw(&spki, canon, set),
-        Err(_) => false,
-    };
-    if !ok {
+    }
+    // A log with an Ed25519 key signs no entry timestamps (it is a Rekor v2 log).
+    if !root
+        .log_keys(log_id, time)
+        .any(|k| !k.ed25519 && k.verifies(canon, set))
+    {
         return Err(refuse(
             "timestamp",
             format!("Rekor's SignedEntryTimestamp does not verify under log key {log_id}: the entry's payload is not the one the log signed"),
@@ -498,6 +953,71 @@ fn check_entry(
                 .as_str()
                 .unwrap_or_default(),
         )
+        .ok()
+        .and_then(|p| pem_to_der(&p));
+    if named_cert.as_deref() != Some(leaf) {
+        return Err(refuse(
+            "entry",
+            "the Rekor entry names another certificate than the bundle's",
+        ));
+    }
+    Ok(())
+}
+
+/// The entry is a dsse v0.0.1 that names this payload's SHA-256, and exactly one
+/// signature: this one, by this certificate (rekor pkg/types/dsse). The
+/// envelope's hash is Rekor's own reading of the envelope and is not compared.
+fn check_dsse_entry(
+    body: &serde_json::Value,
+    payload: &[u8],
+    sig: &[u8],
+    leaf: &[u8],
+) -> Result<(), Refusal> {
+    if body["kind"] != "dsse" || body["apiVersion"] != "0.0.1" {
+        return Err(refuse(
+            "entry",
+            format!(
+                "the Rekor entry is {:?} {:?}, not dsse 0.0.1",
+                body["kind"]
+                    .to_string()
+                    .chars()
+                    .take(40)
+                    .collect::<String>(),
+                body["apiVersion"]
+                    .to_string()
+                    .chars()
+                    .take(20)
+                    .collect::<String>()
+            ),
+        ));
+    }
+    let spec = &body["spec"];
+    let want = hex(&Sha256::digest(payload));
+    if spec["payloadHash"]["algorithm"] != "sha256"
+        || spec["payloadHash"]["value"].as_str() != Some(want.as_str())
+    {
+        return Err(refuse(
+            "entry",
+            "the Rekor entry names the hash of another payload than the envelope's",
+        ));
+    }
+    let Some([one]) = spec["signatures"].as_array().map(Vec::as_slice) else {
+        return Err(refuse(
+            "entry",
+            "the Rekor entry does not name exactly one signature",
+        ));
+    };
+    let named_sig = base64::engine::general_purpose::STANDARD
+        .decode(one["signature"].as_str().unwrap_or_default())
+        .unwrap_or_default();
+    if named_sig != sig {
+        return Err(refuse(
+            "entry",
+            "the Rekor entry names another signature than the envelope's",
+        ));
+    }
+    let named_cert = base64::engine::general_purpose::STANDARD
+        .decode(one["verifier"].as_str().unwrap_or_default())
         .ok()
         .and_then(|p| pem_to_der(&p));
     if named_cert.as_deref() != Some(leaf) {
@@ -831,6 +1351,16 @@ struct Identity {
     source_ref: String,
     build_config: String,
     san: String,
+    /// Fulcio's legacy GitHub workflow extensions (1.3.6.1.4.1.57264.1.4,
+    /// .5 and .6), which cosign's --certificate-github-workflow-name,
+    /// -repository and -ref read. Deprecated by Fulcio, so optional here.
+    workflow_name: Option<String>,
+    workflow_repo: Option<String>,
+    workflow_ref: Option<String>,
+    /// The source repository digest (1.3.6.1.4.1.57264.1.13): the commit
+    /// the workflow ran on, as hex. Optional here; the offline bundle's
+    /// commit check requires it (ADR 1317).
+    source_digest: Option<String>,
 }
 
 /// A DER UTF8String's text (Fulcio's 1.3.6.1.4.1.57264.1.8 and later
@@ -898,6 +1428,10 @@ fn identity_of(c: &X509Certificate) -> Result<Identity, Refusal> {
             "Build Config URI (1.3.6.1.4.1.57264.1.18)",
         )?,
         san: san.unwrap_or_default(),
+        workflow_name: ext("1.3.6.1.4.1.57264.1.4", false),
+        workflow_repo: ext("1.3.6.1.4.1.57264.1.5", false),
+        workflow_ref: ext("1.3.6.1.4.1.57264.1.6", false),
+        source_digest: ext("1.3.6.1.4.1.57264.1.13", true),
     })
 }
 
@@ -905,6 +1439,11 @@ fn identity_of(c: &X509Certificate) -> Result<Identity, Refusal> {
 /// repository (GitHub names are matched without case), the tag of the served
 /// version, and the release workflow at that tag. Returns the Build Config URI.
 fn check_identity(i: &Identity, e: &Expect) -> Result<String, Refusal> {
+    check_identity_at(i, e, TAG_PREFIX)
+}
+
+/// [`check_identity`] for a release whose tag is `<tag_prefix><version>`.
+fn check_identity_at(i: &Identity, e: &Expect, tag_prefix: &str) -> Result<String, Refusal> {
     if i.issuer != GITHUB_ISSUER {
         return Err(refuse(
             "identity",
@@ -921,7 +1460,7 @@ fn check_identity(i: &Identity, e: &Expect) -> Result<String, Refusal> {
             ),
         ));
     }
-    let tag = format!("refs/tags/{TAG_PREFIX}{}", e.version);
+    let tag = format!("refs/tags/{tag_prefix}{}", e.version);
     if i.source_ref != tag {
         return Err(refuse(
             "identity",
@@ -942,7 +1481,175 @@ fn check_identity(i: &Identity, e: &Expect) -> Result<String, Refusal> {
             ),
         ));
     }
+    let signed_by = format!("/.github/workflows/{}@{tag}", e.signing_workflow);
+    let san_matches = i
+        .san
+        .strip_suffix(&signed_by)
+        .is_some_and(|head| head.eq_ignore_ascii_case(&repo));
+    if !san_matches {
+        return Err(refuse(
+            "identity",
+            format!("the certificate's SAN is {}, not {repo}{signed_by} (the reusable workflow that signs a release)", i.san),
+        ));
+    }
+    // The legacy workflow extensions a cosign reinstall line pins: matched
+    // when present, so the binary and that line trust one definition, and
+    // never required, so a Fulcio that stops writing them strands nothing.
+    let legacy = [
+        (
+            "workflow repository (1.3.6.1.4.1.57264.1.5)",
+            &i.workflow_repo,
+            e.signer.to_string(),
+            true,
+        ),
+        (
+            "workflow ref (1.3.6.1.4.1.57264.1.6)",
+            &i.workflow_ref,
+            tag.clone(),
+            false,
+        ),
+        (
+            "workflow name (1.3.6.1.4.1.57264.1.4)",
+            &i.workflow_name,
+            e.workflow_name.to_string(),
+            false,
+        ),
+    ];
+    for (what, got, want, any_case) in legacy {
+        if let Some(got) = got {
+            let same = if any_case {
+                got.eq_ignore_ascii_case(&want)
+            } else {
+                *got == want
+            };
+            if !same {
+                return Err(refuse(
+                    "identity",
+                    format!("the certificate's {what} is {got}, not {want}"),
+                ));
+            }
+        }
+    }
     Ok(i.build_config.clone())
+}
+
+/// A release component's identity: GitHub's issuer, the pin's repository and
+/// tag, and the declared signer at that tag as the SAN. GitHub names match
+/// without case; the tag matches exactly. The legacy workflow repository and
+/// ref are matched when the certificate carries them.
+/// A certificate's own text in a refusal: as it is when it is plain, escaped
+/// and cut short otherwise, so no control or direction character reaches a terminal.
+fn said(s: &str) -> String {
+    if s.len() <= 200 && s.chars().all(|c| c.is_ascii_graphic()) {
+        s.to_string()
+    } else {
+        format!(
+            "\"{}\"",
+            s.chars().take(200).collect::<String>().escape_default()
+        )
+    }
+}
+
+fn check_component_identity(
+    i: &Identity,
+    e: &Component,
+    release: Option<ReleaseWorkflow>,
+) -> Result<String, Refusal> {
+    if i.issuer != GITHUB_ISSUER {
+        return Err(refuse(
+            "identity",
+            format!(
+                "the OIDC issuer is {}, not {GITHUB_ISSUER}",
+                said(&i.issuer)
+            ),
+        ));
+    }
+    let repo = format!("https://github.com/{}", e.repo);
+    if !i.source_repo.eq_ignore_ascii_case(&repo) {
+        return Err(refuse(
+            "identity",
+            format!(
+                "the source repository is {}, not {repo} (the pin's)",
+                said(&i.source_repo)
+            ),
+        ));
+    }
+    let tag = format!("refs/tags/{}", e.tag);
+    if i.source_ref != tag {
+        return Err(refuse(
+            "identity",
+            format!(
+                "the source ref is {}, not {tag} (the pin's tag)",
+                said(&i.source_ref)
+            ),
+        ));
+    }
+    // The owner and repository match without case, as GitHub names do; the
+    // workflow's path matches exactly.
+    let split = |u: &str| {
+        u.split_once("/.github/workflows/")
+            .map(|(r, w)| (r.to_ascii_lowercase(), w.to_string()))
+    };
+    let san_matches = i
+        .san
+        .strip_suffix(&format!("@{tag}"))
+        .and_then(split)
+        .is_some_and(|got| Some(got) == split(e.signer));
+    if !san_matches {
+        return Err(refuse(
+            "identity",
+            format!("the certificate's SAN is {}, not {}@{tag} (the component's release.signer at the pin's tag)", said(&i.san), e.signer),
+        ));
+    }
+    let mut legacy = vec![
+        (
+            "workflow repository (1.3.6.1.4.1.57264.1.5)",
+            &i.workflow_repo,
+            e.repo.to_string(),
+            true,
+        ),
+        (
+            "workflow ref (1.3.6.1.4.1.57264.1.6)",
+            &i.workflow_ref,
+            tag.clone(),
+            false,
+        ),
+    ];
+    if let Some(w) = release {
+        let tail = format!("/.github/workflows/{}@{tag}", w.file);
+        let triggered = i
+            .build_config
+            .strip_suffix(&tail)
+            .is_some_and(|head| head.eq_ignore_ascii_case(&repo));
+        if !triggered {
+            return Err(refuse(
+                "identity",
+                format!("the Build Config URI is {}, not {repo}{tail} (the release workflow at the pin's tag)", said(&i.build_config)),
+            ));
+        }
+        legacy.push((
+            "workflow name (1.3.6.1.4.1.57264.1.4)",
+            &i.workflow_name,
+            w.name.to_string(),
+            false,
+        ));
+    }
+    for (what, got, want, any_case) in legacy {
+        if let Some(got) = got {
+            let same = if any_case {
+                got.eq_ignore_ascii_case(&want)
+            } else {
+                *got == want
+            };
+            if !same {
+                return Err(refuse(
+                    "identity",
+                    format!("the certificate's {what} is {}, not {want}", said(got)),
+                ));
+            }
+        }
+    }
+    Ok(i.san.clone())
 }
 
 /// The DER of the first certificate in a PEM text.
@@ -954,11 +1661,24 @@ fn pem_to_der(pem: &[u8]) -> Option<Vec<u8>> {
 /// The update tests' stand-in Sigstore, for the verifier's own tests.
 #[cfg(test)]
 #[path = "../../tests/support/sigstore.rs"]
-mod stand_in;
+pub(crate) mod stand_in;
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cosign bundle's logID is its sender's text: a refusal shows it, escaped.
+    #[test]
+    fn a_log_id_that_is_not_hex_is_shown_and_never_printed_as_it_is() {
+        let root = TrustRoot::parse(EMBEDDED_ROOT, "embedded").unwrap();
+        let e = check_set(b"", b"", "\u{1b}]0;title\u{7}", 0, &root).unwrap_err();
+        assert!(
+            e.check == "timestamp"
+                && e.detail.contains("is not hex")
+                && !e.detail.contains('\u{1b}'),
+            "{e}"
+        );
+    }
 
     const SUMS: &[u8] = include_bytes!("../../tests/fixtures/signature/v0.5.1/SHA256SUMS");
     const BUNDLE: &str =
@@ -969,6 +1689,8 @@ mod tests {
             signer: "USAREUR-AF/goatcore",
             version: "0.5.1",
             workflow: RELEASE_WORKFLOW,
+            signing_workflow: SIGNING_WORKFLOW,
+            workflow_name: RELEASE_WORKFLOW_NAME,
         }
     }
 
@@ -1028,6 +1750,7 @@ mod tests {
                 &include_bytes!("../../tests/fixtures/signature/v0.5.3/SHA256SUMS")[..],
                 include_str!("../../tests/fixtures/signature/v0.5.3/SHA256SUMS.cosign-bundle"),
             ),
+            ("0.7.3", SUMS_0_7_3, BUNDLE_0_7_3),
         ] {
             let e = Expect {
                 version: v,
@@ -1070,6 +1793,35 @@ mod tests {
         let r = verify(SUMS, BUNDLE, &e, &root()).unwrap_err();
         assert_eq!(r.check, "identity", "{r}");
         assert!(r.detail.contains("Build Config URI"), "{r}");
+    }
+
+    /// The SAN, the reusable workflow that signed, must be the signer's
+    /// `_release-binary.yml` at the served version's tag: the same identity
+    /// the reinstall line gives cosign as --certificate-identity.
+    #[test]
+    fn a_san_that_is_not_the_signers_reusable_workflow_at_the_tag_is_refused() {
+        let leaf = leaf_der();
+        let (_, cert) = X509Certificate::from_der(&leaf).unwrap();
+        let ids = identity_of(&cert).unwrap();
+        assert_eq!(ids.san, "https://github.com/USAREUR-AF/goatcore/.github/workflows/_release-binary.yml@refs/tags/goatbuilder/v0.5.1");
+        assert!(check_identity(&ids, &release()).is_ok());
+        for san in [
+            "https://github.com/example-org/goatcore/.github/workflows/_release-binary.yml@refs/tags/goatbuilder/v0.5.1",
+            "https://github.com/USAREUR-AF/goatcore/.github/workflows/other-signing.yml@refs/tags/goatbuilder/v0.5.1",
+            "https://github.com/USAREUR-AF/goatcore/.github/workflows/_release-binary.yml@refs/heads/main",
+            "",
+        ] {
+            let mut i = identity_of(&cert).unwrap();
+            i.san = san.into();
+            let r = check_identity(&i, &release()).unwrap_err();
+            assert!(r.detail.contains("SAN"), "{san}: {r}");
+        }
+        let e = Expect {
+            signing_workflow: "other-signing.yml",
+            ..release()
+        };
+        let r = check_identity(&ids, &e).unwrap_err();
+        assert!(r.detail.contains("SAN"), "{r}");
     }
 
     /// The signature is for the served version's tag, so an older release's
@@ -1224,6 +1976,7 @@ mod tests {
         let mut r = root();
         r.logs.clear();
         r.logs.push(LogKey {
+            name: "log.example.org".into(),
             id: vec![0; 32],
             spki: vec![],
             ed25519: false,
@@ -1263,6 +2016,8 @@ mod tests {
             signer: "example-org/releases",
             version: "9.9.9",
             workflow: RELEASE_WORKFLOW,
+            signing_workflow: SIGNING_WORKFLOW,
+            workflow_name: RELEASE_WORKFLOW_NAME,
         };
         verify(SUMS, &bundle, &e, &root)
     }
@@ -1425,8 +2180,215 @@ mod tests {
         assert!(TrustRoot::parse(&v.to_string(), "operator").is_err());
     }
 
+    const SUMS_0_7_3: &[u8] = include_bytes!("../../tests/fixtures/signature/v0.7.3/SHA256SUMS");
+    const BUNDLE_0_7_3: &str =
+        include_str!("../../tests/fixtures/signature/v0.7.3/SHA256SUMS.cosign-bundle");
+
+    /// The published 0.7.3's certificate, as its release serves it.
+    fn leaf_der_0_7_3() -> Vec<u8> {
+        let b = json(BUNDLE_0_7_3);
+        pem_to_der(&b64d(b["cert"].as_str().unwrap())).unwrap()
+    }
+
+    /// 0.7.3's real certificate carries the fields the reinstall line pins
+    /// with cosign: the SAN (--certificate-identity), the GitHub workflow
+    /// repository, ref and name. Each one is matched: changed, it is refused.
+    /// The legacy workflow extensions (1.3.6.1.4.1.57264.1.4 to 1.6) are
+    /// matched when the certificate carries them; Fulcio marks them
+    /// deprecated, and a certificate without them is judged on the rest.
+    #[test]
+    fn the_0_7_3_certificate_matches_the_fields_the_reinstall_line_pins() {
+        let leaf = leaf_der_0_7_3();
+        let (_, cert) = X509Certificate::from_der(&leaf).unwrap();
+        let ids = identity_of(&cert).unwrap();
+        let at = "refs/tags/goatbuilder/v0.7.3";
+        assert_eq!(
+            ids.san,
+            format!(
+                "https://github.com/USAREUR-AF/goatcore/.github/workflows/_release-binary.yml@{at}"
+            )
+        );
+        assert_eq!(ids.build_config, format!("https://github.com/USAREUR-AF/goatcore/.github/workflows/goatbuilder-release.yml@{at}"));
+        assert_eq!(ids.source_repo, "https://github.com/USAREUR-AF/goatcore");
+        assert_eq!(ids.source_ref, at);
+        assert_eq!(ids.workflow_repo.as_deref(), Some("USAREUR-AF/goatcore"));
+        assert_eq!(ids.workflow_ref.as_deref(), Some(at));
+        assert_eq!(ids.workflow_name.as_deref(), Some("goatbuilder-release"));
+        let e = Expect {
+            version: "0.7.3",
+            ..release()
+        };
+        assert!(check_identity(&ids, &e).is_ok());
+        assert!(verify(SUMS_0_7_3, BUNDLE_0_7_3, &e, &root()).is_ok());
+
+        type Change = (&'static str, fn(&mut Identity));
+        let changed: [Change; 3] = [
+            ("workflow repository", |i| {
+                i.workflow_repo = Some("example-org/goatcore".into())
+            }),
+            ("workflow ref", |i| {
+                i.workflow_ref = Some("refs/heads/main".into())
+            }),
+            ("workflow name", |i| {
+                i.workflow_name = Some("goat-release".into())
+            }),
+        ];
+        for (field, change) in changed {
+            let mut i = identity_of(&cert).unwrap();
+            change(&mut i);
+            let r = check_identity(&i, &e).unwrap_err();
+            assert!(r.detail.contains(field), "{field}: {r}");
+        }
+        let mut i = identity_of(&cert).unwrap();
+        (i.workflow_repo, i.workflow_ref, i.workflow_name) = (None, None, None);
+        assert!(
+            check_identity(&i, &e).is_ok(),
+            "without the deprecated extensions, the rest decide"
+        );
+        let r = check_identity(
+            &ids,
+            &Expect {
+                workflow_name: "goat-release",
+                ..e
+            },
+        )
+        .unwrap_err();
+        assert!(r.detail.contains("workflow name"), "{r}");
+    }
+
     fn leaf_der() -> Vec<u8> {
         let b = json(BUNDLE);
         pem_to_der(&b64d(b["cert"].as_str().unwrap())).unwrap()
+    }
+
+    /// A release component is verified against its own identity: the pin's
+    /// repository and tag, and its declared signer at that tag. goatbuilder's
+    /// own published 0.7.3, taken as a component, verifies; each field
+    /// changed is refused, by the identity check.
+    #[test]
+    fn a_release_component_is_held_to_its_pin_and_signer() {
+        let signer = "https://github.com/USAREUR-AF/goatcore/.github/workflows/_release-binary.yml";
+        let good = Component {
+            repo: "USAREUR-AF/goatcore",
+            tag: "goatbuilder/v0.7.3",
+            signer,
+        };
+        let v = verify_component(SUMS_0_7_3, BUNDLE_0_7_3, Format::Cosign, &good, &root()).unwrap();
+        assert_eq!(v.identity, format!("{signer}@refs/tags/goatbuilder/v0.7.3"));
+        let lower = Component {
+            repo: "usareur-af/goatcore",
+            signer: "https://github.com/usareur-af/GOATCORE/.github/workflows/_release-binary.yml",
+            ..good.clone()
+        };
+        assert!(
+            verify_component(SUMS_0_7_3, BUNDLE_0_7_3, Format::Cosign, &lower, &root()).is_ok(),
+            "GitHub names match without case"
+        );
+        for (bad, says) in [
+            (Component { tag: "goatbuilder/v0.7.2", ..good.clone() }, "the source ref"),
+            (Component { repo: "example-org/goatcore", ..good.clone() }, "the source repository"),
+            (Component { signer: "https://github.com/USAREUR-AF/goatcore/.github/workflows/goatbuilder-release.yml", ..good.clone() }, "SAN"),
+            (Component { signer: "https://github.com/USAREUR-AF/goatcore/.github/workflows/_release-binary.yml@refs/tags/goatbuilder/v0.7.3", ..good.clone() }, "SAN"),
+            (Component { signer: "https://github.com/USAREUR-AF/goatcore/.github/workflows/_RELEASE-binary.yml", ..good.clone() }, "SAN"),
+        ] {
+            let e = verify_component(SUMS_0_7_3, BUNDLE_0_7_3, Format::Cosign, &bad, &root()).unwrap_err();
+            assert_eq!(e.check, "identity", "{e}");
+            assert!(e.detail.contains(says), "{e}");
+        }
+        // Another file under the same bundle is refused before any identity.
+        let e = verify_component(
+            b"not the published SHA256SUMS\n",
+            BUNDLE_0_7_3,
+            Format::Cosign,
+            &good,
+            &root(),
+        )
+        .unwrap_err();
+        assert_ne!(e.check, "identity", "{e}");
+    }
+
+    /// An operator's keyless signature (a site bundle's, ADR 1279 decision 4)
+    /// is checked as a release's is, and whoever signed is returned, not
+    /// held to a release workflow; another file under it is refused.
+    #[test]
+    fn verify_signer_returns_whoever_signed_and_refuses_another_file() {
+        let s = stand_in::Sigstore::new();
+        let root = TrustRoot::parse(&s.trusted_root(), "stand-in").unwrap();
+        let w = stand_in::Workflow {
+            repo: "example-org/site-ops".into(),
+            workflow: "bundle.yml".into(),
+            tag: "v1".into(),
+        };
+        let leaf = stand_in::Leaf {
+            issuer: Some("https://accounts.example.org"),
+            ..Default::default()
+        };
+        let b = s.bundle_v03_with(b"manifest\n", &w, leaf, stand_in::Checkpoint::Good);
+        let got = verify_signer(b"manifest\n", &b, &root).unwrap();
+        assert!(
+            got.identity
+                .starts_with("https://github.com/example-org/site-ops/"),
+            "{got:?}"
+        );
+        assert_eq!(got.issuer, "https://accounts.example.org");
+        assert!(verify_signer(b"another manifest\n", &b, &root).is_err());
+        let other = TrustRoot::parse(&stand_in::Sigstore::new().trusted_root(), "another").unwrap();
+        assert!(verify_signer(b"manifest\n", &b, &other).is_err());
+    }
+}
+
+#[cfg(test)]
+mod release_workflow_tests {
+    use super::*;
+
+    const REPO: &str = "example-org/example-tool";
+    const TAG: &str = "tool/v1.2.0";
+    const SIGNER: &str =
+        "https://github.com/example-org/example-tool/.github/workflows/_release-binary.yml";
+
+    fn ids(build_config: &str, workflow_name: Option<&str>) -> Identity {
+        Identity {
+            issuer: GITHUB_ISSUER.into(),
+            source_repo: format!("https://github.com/{REPO}"),
+            source_ref: format!("refs/tags/{TAG}"),
+            build_config: build_config.into(),
+            san: format!("{SIGNER}@refs/tags/{TAG}"),
+            workflow_name: workflow_name.map(String::from),
+            workflow_repo: None,
+            workflow_ref: None,
+            source_digest: None,
+        }
+    }
+
+    const C: Component<'static> = Component {
+        repo: REPO,
+        tag: TAG,
+        signer: SIGNER,
+    };
+
+    const RELEASE: ReleaseWorkflow<'static> = ReleaseWorkflow {
+        file: "tool-release.yml",
+        name: "tool-release",
+    };
+
+    #[test]
+    fn an_attestation_held_to_the_release_workflow_refuses_another_workflow_on_the_same_tag() {
+        let ours =
+            format!("https://github.com/{REPO}/.github/workflows/tool-release.yml@refs/tags/{TAG}");
+        let other =
+            format!("https://github.com/{REPO}/.github/workflows/other.yml@refs/tags/{TAG}");
+        assert!(
+            check_component_identity(&ids(&ours, Some("tool-release")), &C, Some(RELEASE)).is_ok()
+        );
+        let refused = check_component_identity(&ids(&other, None), &C, Some(RELEASE)).unwrap_err();
+        assert!(
+            format!("{refused:?}").contains("Build Config URI"),
+            "{refused:?}"
+        );
+        let named =
+            check_component_identity(&ids(&ours, Some("other")), &C, Some(RELEASE)).unwrap_err();
+        assert!(format!("{named:?}").contains("workflow name"), "{named:?}");
+        // Without a release workflow the check holds the signer and the tag only, as before.
+        assert!(check_component_identity(&ids(&other, None), &C, None).is_ok());
     }
 }

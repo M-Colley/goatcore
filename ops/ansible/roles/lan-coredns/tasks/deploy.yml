@@ -13,7 +13,8 @@
 #     on UDP port lan_coredns_port (default 53).
 #   - Corefile + zone file present at lan_coredns_dir.
 #   - Smoke-tested via `dig` against a known record.
-#   - NO forwarder configured — unknown queries return NXDOMAIN (closed-network posture).
+#   - NO forwarder configured — a name not in the zone file answers NXDOMAIN, inside the
+#     zone or outside it (closed-network posture; nothing is forwarded). Smoke-tested by rcode.
 
 - name: Assert required vars are set
   ansible.builtin.assert:
@@ -83,6 +84,15 @@
     mode: "0644"
   notify: Restart lan-coredns
 
+- name: Render the zone's SOA and NS (zone.soa.j2), which the file plugin answers missing names with
+  ansible.builtin.template:
+    src: zone.soa.j2
+    dest: "{{ lan_coredns_soa_path }}"
+    owner: "{{ lan_coredns_owner }}"
+    group: "{{ lan_coredns_group }}"
+    mode: "0644"
+  notify: Restart lan-coredns
+
 - name: Flush handlers (start coredns before smoke test)
   ansible.builtin.meta: flush_handlers
 
@@ -91,6 +101,12 @@
     cmd: docker compose up -d --remove-orphans
     chdir: "{{ lan_coredns_dir }}"
   changed_when: false
+
+- name: The smoke test's dig is installed (Ubuntu's cloud image ships it; Debian's, a phone node's, does not)
+  ansible.builtin.apt:
+    name: "{{ lan_coredns_packages }}"
+    state: present
+  become: true
 
 - name: Smoke-test — CoreDNS responds on bind IP for a known hostname
   ansible.builtin.command:
@@ -101,26 +117,36 @@
   changed_when: false
   failed_when: dns_check.stdout == ""
 
-- name: Smoke-test — CoreDNS returns NXDOMAIN for an unknown hostname (closed-network posture)
+# The rcode, not just an empty answer: SERVFAIL also prints nothing under
+# +short, and SERVFAIL is what CoreDNS's hosts plugin answers without the
+# zone file behind it. That no query leaves is the Corefile's: it has no forward.
+- name: Smoke-test — CoreDNS answers NXDOMAIN for a missing name in the zone
   ansible.builtin.command:
     cmd: >-
       dig @{{ lan_coredns_bind_ip }} -p {{ lan_coredns_port }}
-      this-name-does-not-exist.{{ lan_coredns_zone_name }} +short
+      this-name-does-not-exist.{{ lan_coredns_zone_name }} +noall +comments
   register: dns_nxdomain_check
   changed_when: false
-  # Expect empty stdout — hosts plugin doesn't match, no forwarder configured,
-  # CoreDNS returns NXDOMAIN. If a forwarder is accidentally configured this
-  # would return a public-DNS NXDOMAIN response containing nothing in +short
-  # output but would still leak the query externally. The structural defense
-  # is the Corefile template having no forward directive.
-  failed_when: dns_nxdomain_check.stdout != ""
+  failed_when: "'status: NXDOMAIN' not in dns_nxdomain_check.stdout"
+
+- name: Smoke-test — CoreDNS answers NXDOMAIN for a name outside the zone (closed-network posture)
+  ansible.builtin.command:
+    cmd: >-
+      dig @{{ lan_coredns_bind_ip }} -p {{ lan_coredns_port }}
+      this-name-does-not-exist.invalid +noall +comments
+  register: dns_outside_check
+  changed_when: false
+  failed_when: "'status: NXDOMAIN' not in dns_outside_check.stdout"
 
 - name: Show smoke-test result
   ansible.builtin.debug:
     msg: >-
       lan-dns @ {{ lan_coredns_bind_ip }}:{{ lan_coredns_port }} responds:
       {{ lan_coredns_smoke_test_name }} → {{ dns_check.stdout_lines | join(' / ') }}
-      | NXDOMAIN OK for unknown
+      | NXDOMAIN inside and outside the zone (OK)
+
+- name: lan-coredns | the host's own route to its zone
+  ansible.builtin.import_tasks: host-zone-route.yml
 
 # F-530 fix 2: this role runs `meta: flush_handlers` before its own health/smoke,
 # so it is rollback_promote_mode: explicit (meta/main.yml) — the pending ledger row

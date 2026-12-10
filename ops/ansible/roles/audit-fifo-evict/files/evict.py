@@ -57,10 +57,17 @@ class MC:
         config_dir = []
         if ca_path:
             # HTTPS storage (GHSA-9qmp): mc verifies the server against the site CA
-            # it finds under <config-dir>/certs/CAs, plus the system roots. Never --insecure.
-            # mc writes its own config into --config-dir, and the image runs as a
-            # non-root user, so the directory is a private in-memory one.
-            argv += ["--tmpfs", "/mc-config:rw,mode=1777",
+            # alone. Never --insecure. mc reads <config-dir>/certs/CAs, and Go also
+            # reads SSL_CERT_FILE and SSL_CERT_DIR, falling back to the system roots
+            # when they are unset or empty, so SSL_CERT_FILE names the site CA and
+            # SSL_CERT_DIR an empty directory. mc writes its own config into
+            # --config-dir, and the image runs as a non-root user, so both
+            # directories are private in-memory ones, fresh per run.
+            argv += ["-e", "MC_CONFIG_DIR=/mc-config",
+                     "-e", "SSL_CERT_FILE=/mc-config/certs/CAs/storage-ca.crt",
+                     "-e", "SSL_CERT_DIR=/mc-no-system-certs",
+                     "--tmpfs", "/mc-config:rw,mode=1777",
+                     "--tmpfs", "/mc-no-system-certs:mode=0555",
                      "-v", ca_path + ":/mc-config/certs/CAs/storage-ca.crt:ro"]
             config_dir = ["--config-dir", "/mc-config"]
         argv += ["--entrypoint", "mc", self.config["mc_image"], *config_dir, "--json", *args]
@@ -255,13 +262,15 @@ def run(config, backend, evict=False):
                 # Never leap over an oversized oldest hour to delete newer data.
                 break
             before = used
-            for version in group["versions"]:
-                attempt = {**version, "confirmed": False}
-                journal["attempts"].append(attempt)
-                atomic_json(pending, journal)
-                backend.remove(target + "/" + version["key"], version["version"])
-                charged += version["size"]
-                attempt["confirmed"] = True
+            group_attempts = [{**version, "confirmed": False} for version in group["versions"]]
+            journal["attempts"].extend(group_attempts)
+            atomic_json(pending, journal)
+            try:
+                for attempt in group_attempts:
+                    backend.remove(target + "/" + attempt["key"], attempt["version"])
+                    charged += attempt["size"]
+                    attempt["confirmed"] = True
+            finally:
                 atomic_json(pending, journal)
             prefixes += 1
             total += 1
@@ -269,7 +278,10 @@ def run(config, backend, evict=False):
             used = backend.used(target)
             freed += max(0, before - used)
             if group["size"] and used >= before:
-                raise Failure("version removals produced no measured quota relief")
+                remaining = {(row.get("key"), row.get("versionId"))
+                             for row in backend.versions(target)}
+                if any((v["key"], v["version"]) in remaining for v in group["versions"]):
+                    raise Failure("version removals produced no measured quota relief")
         result = 0 if used <= quota * config["low_pct"] // 100 else 2
     except Failure as error:
         if result == 1:

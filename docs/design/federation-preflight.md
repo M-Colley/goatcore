@@ -34,7 +34,8 @@ first driven runs hit late is checked here first, and each check names its fix:
 | `slot-anchors` | the committed slot list equals the registry (`sync-slot-anchors.py --check`) | GB-134, GB-135 |
 | `core-router` | the core router container is found, by the selection phase 3 uses | GB-138, GB-139 |
 | `ingress-stores` | once the core admits the peering, it has a receive store equal to each scope the edge admits (only when we accept data; before admission, NOT APPLICABLE) | GB-136, GB-137 |
-| `signing-ca` | our CA certificate is a CA, and its signing key resolves and matches it | GB-140, GB-141 |
+| `signing-ca` | our CA certificate is a CA, and the signing key phase 8 would use resolves and matches it. Which key is phase 8's own rule, `ops/federation/standup/ca_key_source.py`: a key file wins; the age-encrypted key counts only with the opt-in (`FED_CA_KEY_FROM_AGE=1`), and without it the check is BLOCKED and names the opt-in, without opening the key | GB-130, GB-140, GB-141 |
+| `spire-bundle` | when phase 13 federates SPIRE (`peering_spire_enabled`), our SPIRE server's host (`peering_spire_server_host`) publishes the server's bundle endpoint from the `spire-server` container at the address and port phase 13's inbound forward dials (`peering_spire_server_addr`, `peering_spire_server_bundle_port`). A goatlite's server is deployed without it (`spire_federation_enabled: false`); the fix names the four lines of `group_vars/<site>_hosts/spire.yml` and `goatbuilder standup <env> --site <env> --from 9 --to 9` | GB-638, GB-130, GB-133 |
 
 The checks that were already there keep running and now carry codes: the
 declaration and profile (GB-144), the signing key (GB-142), the peering
@@ -84,7 +85,7 @@ character is not exported either, because the phase commands run through
 | `FED_DIRECTORY_URL`, `FED_NO_DIRECTORY`, `FED_PACKAGE_URL` | preflight, phase 5 | `goat_federation_directory_url`, `goat_federation_no_directory`, `goat_federation_package_url` |
 | `FED_CA_CERT` | preflight, phase 5, phase 8 | `goat_federation_ca_cert`, else `ops/ansible/enrollment/ca/<site>/root-cert.pem` (the portal role's `portal_ca_root_src`) |
 | `FED_CA_KEY` | phase 8 | `goat_federation_ca_key` (a plaintext PEM path) |
-| `FED_CA_KEY_FROM_AGE` | phase 8 | `goat_federation_ca_key_from_age: true` gives `1`; unset otherwise (phase 8 then opens no age-encrypted key) |
+| `FED_CA_KEY_FROM_AGE` | preflight, phase 8 | `goat_federation_ca_key_from_age: true` gives `1`; unset otherwise (phase 8 then opens no age-encrypted key, and preflight's `inputs` and `signing-ca` name the opt-in) |
 | `FED_CA_KEY_AGE`, `FED_AGE_IDENTITY` | preflight, phase 8 | `goat_federation_ca_key_age`, else `<deploy.state_dir>/<site>-ca/ca.key.age` (`portal_ca_key_src`); `goat_federation_age_identity`, else `~/.config/age/keys.txt` |
 | `FED_CORE_SAN` | preflight, phase 8 | the names the core certificate carries, in this order without duplicates: the addresses the edge dials (`goat_zenoh_edge_core_endpoints` in any file of `group_vars/<edge>/`, the hand-written `deployment.yml` or the rendered `peering-deployment.yml`), the address the core's republisher dials (`goat_fed_republisher_core_endpoint` in `group_vars/<core>/` or `group_vars/all/`), and the core's address from `site_values::core_address` (the peering's `hosts: core`, else the `ansible_host` of the one host of `[<core group>]` in the peering inventory), the same function the rendered halves use. Phase 8 mints no core certificate without it, so preflight refuses (GB-130) when none of these declares one, naming each place it looked. Status: measured (run `8cd5b71721aa-20261114T043329-1599826`, the federation test environment's full matrix on `main` at 8cd5b717: `nothing-hand-written` passed phase 8 with `FED_CORE_SAN` withheld) — gate: scenario nothing-hand-written mints the core certificate with FED_CORE_SAN unset |
 | `FED_CORE_CN` | phase 8 | the CN the edge pins for its core: `goat_zenoh_edge_core_cn` in `group_vars/<edge>/` (the rendered `peering-deployment.yml` included), else the core's site-inventory name (`site_values::phase8_core_cn`) |
@@ -223,16 +224,11 @@ Nothing on a host is changed.
 ## The restart recheck
 
 Slots minted between fixing the list and restarting the core router drift it
-again. The step that restarts the core router calls the slot check once more,
-immediately before the restart:
-
-- Rust: `federate::preflight::recheck_slot_anchors(repo, peering, work)` returns a
-  `SlotRecheck`; `allows_restart()` is true only for PASS and NOT APPLICABLE.
-  It writes its own result file, `<work>/preflight/slot-recheck.json`, removed
-  before each run, and refuses when the exit status and the result disagree, so a
-  stale answer or the full phase-1 result never stands in for the recheck.
-- Shell: `python3 ops/federation/standup/preflight.py <peering> --work <dir> --only slot-anchors --result <file>`
-  (exit 0 or 1).
+again. Built: core admission checks the committed slot list against the registry
+once more, immediately before the restart (`ops/scripts/sync-slot-anchors.py --check`,
+step 3 in `crates/goatbuilder/src/federate/admit.rs`). The same check alone, from a
+shell: `python3 ops/federation/standup/preflight.py <peering> --work <dir> --only slot-anchors --result <file>`
+(exit 0 or 1).
 
 ## By side
 
@@ -247,12 +243,14 @@ where no one machine reaches both hosts. Each live check has a side in `prefligh
 | Side | Live checks | Static checks |
 |---|---|---|
 | edge | `edge-ports` | the edge inventory (phases 2 and 11 to 13 run the edge's plays there) |
-| core | `core-ports`, `slot-anchors`, `core-router`, `ingress-stores`, `signing-ca` | the profile certificate and CA roots, the signing key, the peering directory, the republisher inventory, the core certificate's names (`FED_CORE_SAN`) |
-| both | `inputs`, `clock` (each side reads the clocks of its own group's hosts) | the declaration, the working directory, one inventory name per peering, declared first, the local `docker compose` |
+| core | `core-ports`, `slot-anchors`, `core-router`, `ingress-stores`, `signing-ca`, `spire-bundle` | the declaration, the profile certificate and CA roots, the signing key, the peering directory, the republisher inventory, the core certificate's names (`FED_CORE_SAN`) |
+| both | `inputs`, `clock` (each side reads the clocks of its own group's hosts) | the working directory, one inventory name per peering, declared first, the local `docker compose` |
 
 Each side asks only for the inputs its own checks need: the edge side never asks for the CA,
-the signing key or the core certificate's names, and the core side never asks for the edge's
-interface and ports. The port probe is limited to that side's group, and the core's container
+the signing key, the core certificate's names or the declaration (`federation.toml`, which only
+core checks read: the declaration check itself, the republisher inventory, `core-ports` and
+`ingress-stores`; phase 1's hand-off carries nothing to the edge driver), and the core side never
+asks for the edge's interface and ports. The port probe is limited to that side's group, and the core's container
 runtime is reached only by a core check. `--only` with a check of the other side is refused
 (exit 2), naming the side that runs it. The result file records `side` (`edge`, `core`, or
 `both` when `--side` is not given). Without `--side`, every check runs as before.

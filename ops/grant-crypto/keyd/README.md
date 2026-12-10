@@ -57,6 +57,53 @@ Design: `grant-keyed-encryption.md`
   for the member whose identity it carries. Supersedes `CertDirRecipientKeys`, which
   remains the explicit break-glass/offline path. Grounded in the live ZAGROS SPIRE
   (trust domain `spiffe://zagros.zagros.example`).
+- **`hybrid::MemberHybridKeys` / `WithHybridKeys`** — member suite `v2` (X-Wing)
+  public keys. With `member_hybrid_keys: true` (needs `trust_bundle` +
+  `trust_domain`, or `portal_ca_bundle` + `portal_uri_prefix`, or both), every
+  member must have `<cert_dir>/<member-id>.xwing.json`, a hybrid key package signed
+  by the certificate the member is identified by (format in
+  [WIRE-FORMAT.md](../WIRE-FORMAT.md#member-hybrid-key-package--a-members-suite-v2-public-key)),
+  on the plane its recipient key resolves on, portal first:
+  - a **portal-CA member** (its `<member-id>.pem` is a valid portal leaf for it):
+    the package names `<portal_uri_prefix><member-id>` and carries a portal leaf,
+    validated against the portal offline-CA root with the member-id = CN = URI-SAN
+    binding;
+  - otherwise a **SPIRE member**: the package names the member's SPIFFE ID and
+    carries its SVID, validated against the SPIRE root for exactly that member.
+
+  A package signed on the other plane is refused. The certificate is validated at
+  the package's issue time, and at receipt for a package grant-keyd has not accepted
+  before; the package must be unexpired and live no longer than
+  `member_hybrid_key_max_lifetime_secs` (30 days unless set). grant-keyd records the
+  last accepted package per member (`issued_at` and key, under the member's full
+  identity) in `member_hybrid_key_state` (required, outside `cert_dir`, e.g.
+  `/var/lib/grant-keyd/hybrid-accepted.json`, mode 0600) and refuses any other
+  package whose `issued_at` is not higher, so an older package put back cannot undo
+  a rotation. A missing or invalid package, or a malformed state file, fails the
+  audience. The audience fingerprint covers the hybrid key, so a
+  new package rotates the release-set.
+- **Write suite (`grant_crypto_suite`)** — the one setting for the suite new
+  generations are wrapped with. `"v2-x25519-mlkem768"`: an X-Wing slot for every
+  member and the bundle labeled v2; a member without a valid hybrid key package fails
+  that rotation (nothing is minted) rather than receiving a v1 slot, because every
+  slot carries the same DEK. `"v1-ecdh-p256"`: P-256 slots, the rollback value.
+  Unset: v2 when `member_hybrid_keys` is on, else v1 with a startup warning; an
+  explicit v2 without `member_hybrid_keys` is refused at startup, as is an unknown
+  value. Readers open both suites, so a change either way strands no published
+  generation, and a re-sign never re-wraps. A producer's stream key labels its
+  envelopes with its generation's suite. `grant_keyd_write_suite{suite}` reports
+  the suite in use.
+- **`grant-keyd keypackage`** — generates a member's hybrid key and its package:
+  `grant-keyd keypackage --member spiffe://<trust-domain>/<id> --svid <leaf.pem>
+  --svid-key <key.pem> --out <id>.xwing.json --seed-out <seed> [--lifetime-days 7]`
+  for a SPIRE member; for a portal-CA member, `--member
+  <portal_uri_prefix><member-id> --portal-leaf <leaf.pem> --portal-key <key.pem>`
+  in place of `--svid` and `--svid-key` (the leaf PEM with any intermediates after
+  it). The seed (32 bytes, mode 0600, never written over an existing file) is the
+  member's secret; the package goes into `cert_dir`. **Rotation:** run it again with
+  a new seed file and replace the package while the certificate that signed it is
+  still valid (grant-keyd reads it on its next sweep); keep the old seed while any
+  generation wrapped to it is still needed.
 - **`metrics`** — the daemon's observability surface (see [Metrics](#metrics) below):
   a dependency-free `/metrics` + `/healthz` HTTP listener on `std::net::TcpListener`,
   started before anything that can block. No new crates — this tree's aws-lc/rustls
@@ -71,12 +118,31 @@ Design: `grant-keyed-encryption.md`
 
 ```bash
 grant-keyd <config.json> [--once]
+grant-keyd --fips-status   # exit 0 only when the validated module is active
 ```
+
+**FIPS build.** The image is built with `--features fips` (forwarding to
+grant-crypto's `fips` feature): grant-crypto's cryptography runs in the AWS-LC FIPS
+140-3 validated module, AWS-LC FIPS 3.1.0 (`aws-lc-fips-sys` =0.13.11, linked
+statically: CMVP certificate 5314). A fips build refuses to start, and
+`keypackage` refuses to sign, unless the module reports FIPS mode and the version
+string `AWS-LC FIPS 3.1.0`; at start it logs
+`grant-keyd: cryptography runs in AWS-LC FIPS 3.1.0, FIPS mode active`. What runs in
+the module per suite is in `docs/design/grant-crypto-sdk.md`; SVID and portal-leaf
+chain validation (`rustls-webpki` with `ring`) runs outside it. Building needs cmake,
+Perl, clang and Go (see the Dockerfile); `cargo test --features fips` runs the suite
+with `tests/fips.rs`. A build without the feature runs on RustCrypto and has no gate.
 
 Config schema: [`example-config.json`](example-config.json) — `signer_id`, the
 key-service `signing_key_pem` (PKCS#8 P-256), the `cert_dir` of per-member recipient
 PEMs, `release_sets` (the operator-declared audience: release-set → member ids),
-`poll_interval_secs`, and optional `zenoh_connect` endpoints. For a `tls/` router
+`poll_interval_secs`, and optional `zenoh_connect` endpoints. `standby: true` runs the
+daemon (its SVID, its router connection, its health and metrics) and publishes nothing:
+it sweeps, re-signs and adopts nothing, needs no audience source, and logs `STANDBY` at
+start, and exports `grant_keyd_standby 1`. A joining site's key service runs so while
+another site's answers for the goatnet's release-sets: grant-keyd is single-homed, one
+writer of `keys/**` per goatnet ([ADR 1287](../../../docs/adr/1287-grant-keyd-is-single-homed-at-the-founder-one-writer-of-keys.md); `single_homed_role` in `ops/pins/fleet-pins.yaml`).
+A standby taking over as the writer is designed, not built. For a `tls/` router
 that requires mTLS (the ZAGROS case), set `zenoh_tls_root_ca` (the router's CA) +
 `zenoh_tls_cert` + `zenoh_tls_key` (this daemon's SVID cert + key, presented to the
 router — its CN admits it through the router ACL); all three together. Setting `trust_bundle`
@@ -123,6 +189,7 @@ a host directly. Under `--once` no listener starts (the container exits).
 | --- | --- | --- |
 | `grant_keyd_up` | gauge | Always 1 when scraped — alert on `absent()`, not the value. |
 | `grant_keyd_build_info{version,signer_id,key_source,audience_source}` | gauge | Posture labels, value 1. |
+| `grant_keyd_write_suite{suite}` | gauge | The suite new generations are wrapped with (`grant_crypto_suite`), value 1. |
 | `grant_keyd_start_time_seconds` | gauge | Process start (restart detection). |
 | `grant_keyd_poll_interval_seconds` | gauge | Expected period of the sweep clock — derive the staleness bound from it rather than hardcoding. |
 | `grant_keyd_key_source_validated` | gauge | 1 = portal-CA and/or SVID validated; **0 = the UNVALIDATED break-glass cert-dir source is live**. Alert on 0 in production. |
@@ -217,7 +284,15 @@ Self-contained: the test creates both peer sessions in-process, so no external
   identity, the `keys/**` write-ACL carve to it, the member-key source (cert dir at
   launch → the member-key directory durably, [F-267]), and daemon placement on the
   Thor host.
-- **The member-key directory** (v1 EC + v2 hybrid KeyPackage, F-267) + E2 rotation
-  hygiene.
+- **Suite `v2` on each goatnet** — the writer is built (`grant_crypto_suite` above);
+  a goatnet writes v2 once its members' hybrid key packages are published and its
+  pinned image carries this writer. The `grant-keyd` role passes both options
+  (`grant_keyd_member_hybrid_keys`, `grant_keyd_crypto_suite`; built), each only
+  when `ops/goatbuilder/image-features.yaml` lists the pinned image for it (GB-626).
+  The image's digest is listed there in the change that brings it into the release
+  ladder; both lists name `ghcr.io/usareur-af/grant-keyd:sha-cb00c71`, built from
+  the writer's merge, and `ghcr.io/usareur-af/grant-keyd:sha-ddd3532`, built from
+  the merge of portal-CA packages, the first that takes `member_hybrid_keys`
+  with the portal pair alone.
 
 [F-267]: ../../../docs/findings/F-267-e1-no-member-recipient-key-source.md

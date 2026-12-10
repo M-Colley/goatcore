@@ -1,0 +1,48 @@
+---
+# spock-mesh-peering / replicator-connect.yml: the login every peer's
+# subscriptions dial in as (spock_mesh_replicator_user) may connect to the
+# database being wired, at smrc_host's Postgres (container smrc_container).
+#
+# A database open to PUBLIC lets it connect already, and nothing changes. A
+# database closed to PUBLIC refuses it: goat_admin is, from its creation
+# (ops/postgres/spock/init/01-databases.sql, ADR 1296), so a peer's
+# spock.sub_create against it stops with "permission denied for database
+# goat_admin, User does not have CONNECT privilege". CONNECT is all this grants:
+# the spock-schema grants are per-database.yml's own, and the replicator reads
+# no store table. A login that does not exist yet is left alone (main.yml makes
+# it before the per-database pass).
+- name: "spock-mesh | [{{ spock_db.name }}] the replicator may connect to {{ spock_db.name }} on {{ smrc_host }}"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ smrc_container }}"
+      - psql
+      - -X
+      - -U
+      - postgres
+      - -d
+      - postgres
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tA
+      - -c
+      - >-
+        DO $smrc$
+        DECLARE
+          who text := '{{ spock_mesh_replicator_user | replace("'", "''") }}';
+          db text := '{{ spock_db.name | replace("'", "''") }}';
+        BEGIN
+          IF EXISTS (SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = who)
+             AND NOT pg_catalog.has_database_privilege(who, db, 'CONNECT') THEN
+            EXECUTE pg_catalog.format('GRANT CONNECT ON DATABASE %I TO %I', db, who);
+            RAISE NOTICE 'spock-mesh: granted CONNECT on database % to %', db, who;
+          END IF;
+        END $smrc$;
+  register: smrc_grant
+  changed_when: "'granted CONNECT' in smrc_grant.stderr"
+  delegate_to: "{{ smrc_host }}"

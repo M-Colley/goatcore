@@ -52,6 +52,14 @@
       {{ out }}
 
   tasks:
+    # Class 5 (island-mode-write-inventory.md K15): this OAuth2 client is written
+    # only at the hub, as the site's own record says (roles/ory/tasks/hub-only.yml),
+    # before any write to Hydra.
+    - name: "trust-sandbox | only at the hub (GB-562, GB-563, GB-564)"
+      ansible.builtin.include_tasks: roles/ory/tasks/hub-only.yml
+      vars:
+        ory_hub_only_tool: trust-sandbox-oidc-client
+
     - name: Hydra admin is reachable on loopback
       ansible.builtin.uri:
         url: "{{ hydra_admin }}/health/ready"

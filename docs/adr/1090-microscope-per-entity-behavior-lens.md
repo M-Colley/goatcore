@@ -1,6 +1,6 @@
 # ADR 1090 — microscope: an admin-gated per-entity behavior lens (RCA + watch)
 
-**Status:** Proposed 2026-07-17 — Phase A (design + plan); no code yet.
+**Status:** Accepted (2026-07-17) — built: the microscope service (goatstuff `crates/microscope/`, roles `ops/ansible/roles/microscope/` and `microscope-oidc-client/`) and `goat microscope` (`crates/goat-cli/src/cmd/microscope.rs`).
 **Repo scope:** goat core (new service `ops/microscope/` in later phases; `goat-cli` lens; Ansible role; this phase is docs-only)
 **Related:** [ADR 1047](1047-goat-who-identity-cop.md) (the roster COP microscope drills down from) · [ADR 1065](1065-graph-engine-property-graph-read-model.md) (read-only projection doctrine) · [ADR 1073](1073-rbac-adherence-principle.md) (matrix-enforced gating) · [ADR 1022](1022-zenoh-denial-observability.md) (denial observability gate) · [ADR 1089](1089-probation-isolation-lifecycle.md) + [ADR 1068](1068-anomaly-probation-lifecycle.md) + [ADR 1031](1031-credential-revocation-mesh-first-offboarding.md) (the watch-instead-of-expel levers microscope observes for; ADR 1088's transfer engine moves entities into/out of them) · [ADR 1019](1019-goat-cli-unified-operator-binary.md) (CLI delegation guardrail) · `microscope.md` (the design)
 

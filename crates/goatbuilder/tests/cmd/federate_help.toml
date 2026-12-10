@@ -43,9 +43,10 @@ Commands:
              is there, not uploaded by the party, or a route the directory's release does not serve.
              URL from --url or $FED_DIRECTORY_URL
   rotate     Replace one key of a running peering and run the command again from the first phase it
-             changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` (phases
-             2 to 14), or on an ipsec-fips peering `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11
-             to 14). The other keys are refused, each saying why
+             changes: `rotate <partner> leaves` (phases 8 to 14), `rotate <partner> carrier` or
+             `transport` (phases 2 to 14), `rotate <partner> signing --new-seed <file>` (phases 3 to
+             5, stopping at confirmation 1 with our new key to read aloud), or on an ipsec-fips
+             peering `rotate <partner> ipsec-leaf|ipsec-ca` (phases 11 to 14). `ca` runs in stages
              (docs/design/federation-key-rotation.md)
   import     A two-driver peering's import of an edge result, as a hand-off object names it: checked
              against the edge driver's confirm code, placed under the working directory and
@@ -99,10 +100,30 @@ Options:
           [default: auto]
           [possible values: auto, always, never]
 
-  -v, --verbose
-          Log what a run does — the external commands it shells out to, and the network phase of
-          `update` — to stderr, so `-o json|yaml` stays a clean document. Or set
-          RUST_LOG=goatbuilder=debug
+  -v, --verbose...
+          Show more while a command runs, on stderr: -v adds the full output of the tools underneath
+          (ansible, the scripts), -vv also every command run and the name and source of each setting
+          and input it reads, never a value. The default shows one line per step. The whole output
+          always goes to the run's log, output.log, whose path prints at the start of a run with
+          steps and on any failure. -o json|yaml stays a clean document at every level. RUST_LOG
+          still sets the trace filter
+
+  -q, --quiet
+          Show only failures on stderr, and only the verdict and the problems in the table. Each
+          failure prints in full, as at every level
+
+      --progress <PROGRESS>
+          How progress reaches stderr: text for a person, or json, one event per line
+          (goatbuilder.progress/v1: run-start, graph, step-start, step-running, step-finish,
+          run-finish) for a program, with the tools' output in the run's log only. Results stay on
+          stdout either way
+          
+          [default: text]
+          [possible values: text, json]
+
+      --context-dir <DIR>
+          The six verbs: the directory holding federation.toml, mtls.cert.pem and ca-roots.pem
+          (default: $GOAT_CONTEXT_DIR, else the goat context directory, found the way goat finds it)
 
       --timeout <SECS>
           Seconds to bound the connect/reach phase before failing fast — the one phase that can
@@ -110,10 +131,6 @@ Options:
           play's own run or the binary download (stall-bounded). Also reads GOATBUILDER_TIMEOUT
           
           [env: GOATBUILDER_TIMEOUT=]
-
-      --context-dir <DIR>
-          The six verbs: the directory holding federation.toml, mtls.cert.pem and ca-roots.pem
-          (default: $GOAT_CONTEXT_DIR, else the goat context directory, found the way goat finds it)
 
       --cert <FILE>
           The six verbs: our mTLS certificate (default: mtls.cert.pem in the context directory)
@@ -182,6 +199,11 @@ Options:
           checkout, and the sha256 the hand-off names. The run refuses a file that is not there or
           has another digest (GB-278)
 
+      --stop <STOP>
+          With --side edge at phase 11 or 13: the stop's own value, as the hand-off's command names
+          it. The edge's result carries it, and the controller imports only a result for the stop
+          that waits
+
       --plan <FILE>
           deploy: the plan to execute (default <work>/plan.json)
 
@@ -202,7 +224,9 @@ Options:
           Phase 5: the partner's verifying key, as read aloud on the call
 
       --partner-ca-fingerprint <SHA256>
-          Phase 5: the partner's CA fingerprint, as read aloud on the call
+          Phase 5: the partner's CA fingerprint, as read aloud on the call. Give it once per CA
+          their package names: its current CA and, on package v2 during a planned rotation, the next
+          CA it announces (ADR 1242)
 
       --agreement-digest <SHA256>
           Phase 6: the agreement digest, as compared with the partner
@@ -211,6 +235,11 @@ Options:
           Phase 5: place the package the partner's single pointer named and the directory held back,
           after confirming on the call that it is the package for this peering (its digest, as the
           stop shows it)
+
+      --accept-partner-package <SHA256>
+          Phase 5: use the partner's new package, signed by the key already bound (after it rotated
+          its WireGuard key, for example), after comparing its digest on the call (as the stop shows
+          it). --yes never confirms it
 
       --approve-admission <SHA256>
           Phase 10: approve exactly this admission digest, after reading what our core will admit.

@@ -12,6 +12,7 @@ entry's key) and the static hosts the packages are served from, so the step runs
 without a network.
 """
 import base64
+from datetime import datetime, timedelta, timezone
 import contextlib
 import hashlib
 import http.server
@@ -23,6 +24,7 @@ import shutil
 import ssl
 import subprocess
 import threading
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -168,9 +170,15 @@ def server(tls_cert, monkeypatch):
     ctx.load_cert_chain(str(crt), str(key))
     srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
     monkeypatch.setenv("SSL_CERT_FILE", str(crt))
+    # urllib builds its process-wide opener, and with it the TLS trust store, on the
+    # first urlopen in the process. Under pytest-xdist an earlier test in the same
+    # worker may have built it before SSL_CERT_FILE named this certificate; drop it
+    # so the directory's requests trust the test server, and drop ours afterwards.
+    urllib.request.install_opener(None)
     threading.Thread(target=srv.serve_forever, daemon=True).start()
     yield f"https://127.0.0.1:{srv.server_address[1]}"
     srv.shutdown()
+    urllib.request.install_opener(None)
 
 
 def refused(path):
@@ -1494,3 +1502,601 @@ def test_a_hand_over_never_takes_another_peerings_pointer(server, tmp_path):
     assert rc == 0, out
     assert Server.entries == before, "the first peering's pointer and the old key are kept"
     assert "GB-285" in out and "another peering's package" in out, out
+
+
+@needs_ed25519
+def test_a_new_package_under_the_bound_key_is_saved_as_incoming_and_not_placed(server, tmp_path):
+    """ADR 1229: a package from the partner that verifies under the key bound for them and
+    differs from the one on disk (they rotated their WireGuard key) is saved at
+    <work>/theirs.incoming.json for phase 5 to ask about; the file on disk is not replaced."""
+    work = tmp_path / "w"
+    work.mkdir()
+    first = peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51821", "169.254.10.0/31").read_bytes()
+    publish = tmp_path / "xaa-ours.json"
+    publish.write_bytes(first)
+    run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty")
+    theirs = work / "theirs.canonical.json"
+    theirs.write_bytes(first)
+    args = ("--url", server, "--ours", XAB, "--their-id", "xaa", "--theirs", theirs,
+            "--keyring", keyring_for(tmp_path, "xaa"), "--work", work, "--per-counterparty")
+    # The same package as on disk: nothing is offered.
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert not (work / "theirs.incoming.json").exists(), out
+    # They publish a new package: another transport offer, signed by the same key.
+    new = peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51831", "169.254.10.0/31").read_bytes()
+    publish.write_bytes(new)
+    run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty")
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert theirs.read_bytes() == first, "the file on disk is not replaced by the directory"
+    assert (work / "theirs.incoming.json").read_bytes() == new
+    assert not (work / "theirs.incoming.json.pointer").exists(), "from their slot for us, not their pointer"
+    assert d.sha256_of(new) in out and "--accept-partner-package" in out, out
+    assert "transport_offer.endpoint" in out, out
+    # Offered again once it is the package on disk: the saved copy goes.
+    theirs.write_bytes(new)
+    rc, out = run(*args)
+    assert rc == 0 and not (work / "theirs.incoming.json").exists(), out
+
+
+@needs_ed25519
+def test_before_their_key_is_recorded_a_different_package_is_not_offered_as_new(server, tmp_path):
+    work = tmp_path / "w"
+    work.mkdir()
+    first = peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51821", "169.254.10.0/31").read_bytes()
+    publish = tmp_path / "xaa-ours.json"
+    publish.write_bytes(peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51831", "169.254.10.0/31").read_bytes())
+    run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty")
+    theirs = work / "theirs.canonical.json"
+    theirs.write_bytes(first)
+    empty = tmp_path / "empty-keys.txt"
+    empty.write_text("")
+    rc, out = run("--url", server, "--ours", XAB, "--their-id", "xaa", "--theirs", theirs,
+                  "--keyring", empty, "--work", work, "--per-counterparty")
+    assert rc == 0, out
+    assert theirs.read_bytes() == first and not (work / "theirs.incoming.json").exists(), out
+
+
+@needs_ed25519
+def test_a_partner_with_only_a_pointer_also_delivers_a_new_package_for_confirmation(server, tmp_path, monkeypatch):
+    """A partner that hosts no package for us (one peering, or a prior release) is read through
+    its pointer, whose package is held. With their package already on disk and their key
+    recorded, a new one through the pointer is offered at theirs.incoming.json all the same."""
+    monkeypatch.delenv("FED_DIRECTORY_PLACE_POINTER_PACKAGE", raising=False)
+    work = tmp_path / "w"
+    work.mkdir()
+    first = peering_package(tmp_path, "xab", "xaa", "198.51.100.20:51821", "169.254.20.0/31").read_bytes()
+    new = peering_package(tmp_path, "xab", "xaa", "198.51.100.20:51831", "169.254.20.0/31").read_bytes()
+    published = tmp_path / "xab-published.json"
+    published.write_bytes(new)
+    Server.files["/packages/xab.json"] = new
+    run("--url", server, "--ours", published, "--package-url", f"{server}/packages/xab.json", "--key", KEY["xab"])
+    theirs = work / "theirs.canonical.json"
+    theirs.write_bytes(first)
+    rc, out = run("--url", server, "--ours", XAA, "--their-id", "xab", "--theirs", theirs,
+                  "--keyring", keyring_for(tmp_path, "xab"), "--work", work, "--per-counterparty")
+    assert rc == 0, out
+    assert theirs.read_bytes() == first
+    assert (work / "theirs.incoming.json").read_bytes() == new, out
+    assert d.sha256_of(new) in out, out
+    # It came through their pointer, not a slot for this peering: phase 5 is told so.
+    assert (work / "theirs.incoming.json.pointer").exists(), out
+
+
+@needs_ed25519
+def test_a_package_older_than_the_one_on_disk_is_not_offered(server, tmp_path):
+    """A package issued before the one on disk is a replay or a rollback: the directory step
+    does not save it for phase 5 to ask about, and says so (phase 5 refuses one regardless)."""
+    work = tmp_path / "w"
+    work.mkdir()
+    base = {k: v for k, v in json.loads(XAA.read_bytes()).items() if k != "signature"}
+    seed = d.load_seed(str(KEY["xaa"]))
+
+    def signed(pkg):
+        return d.canonical(dict(pkg, signature=d.b64(d.sign(seed, d.canonical(pkg)))))
+
+    held = signed(dict(base, issued="2026-09-20"))
+    older = signed(dict(base, issued="2026-09-01",
+                        transport_offer=dict(base["transport_offer"], endpoint="192.0.2.10:51831")))
+    publish = tmp_path / "xaa-ours.json"
+    publish.write_bytes(older)
+    run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty")
+    theirs = work / "theirs.canonical.json"
+    theirs.write_bytes(held)
+    rc, out = run("--url", server, "--ours", XAB, "--their-id", "xaa", "--theirs", theirs,
+                  "--keyring", keyring_for(tmp_path, "xaa"), "--work", work, "--per-counterparty")
+    assert rc == 0, out
+    assert theirs.read_bytes() == held
+    assert not (work / "theirs.incoming.json").exists(), out
+    assert "issued 2026-09-01, before the one on disk (2026-09-20)" in out, out
+
+
+@needs_ed25519
+def test_a_package_without_a_readable_issued_date_is_not_offered_when_the_held_date_is_known(server, tmp_path):
+    """ADR 1229, item 4: a package whose issued date is missing or not a date, while the one on
+    disk has one, cannot be ordered against it: it is not saved for phase 5, which refuses it
+    too (GB-308). With the held date unknown, it is offered, and phase 5 says the order is unknown."""
+    base = {k: v for k, v in json.loads(XAA.read_bytes()).items() if k != "signature"}
+    seed = d.load_seed(str(KEY["xaa"]))
+
+    def signed(pkg):
+        return d.canonical(dict(pkg, signature=d.b64(d.sign(seed, d.canonical(pkg)))))
+
+    moved = dict(base["transport_offer"], endpoint="192.0.2.10:51831")
+    for held_issued, offered_issued, offered in (("2026-09-20", "yesterday", False),
+                                                 ("2026-09-20", "2026-13-45", False),
+                                                 ("not a date", "2026-09-21", True)):
+        work = tmp_path / f"w-{offered_issued}"
+        work.mkdir()
+        publish = tmp_path / f"xaa-{offered_issued}.json"
+        publish.write_bytes(signed(dict(base, issued=offered_issued, transport_offer=moved)))
+        run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty")
+        theirs = work / "theirs.canonical.json"
+        held = signed(dict(base, issued=held_issued))
+        theirs.write_bytes(held)
+        rc, out = run("--url", server, "--ours", XAB, "--their-id", "xaa", "--theirs", theirs,
+                      "--keyring", keyring_for(tmp_path, "xaa"), "--work", work, "--per-counterparty")
+        assert rc == 0, out
+        assert theirs.read_bytes() == held
+        assert (work / "theirs.incoming.json").exists() is offered, (held_issued, offered_issued, out)
+        if not offered:
+            assert "no readable issued date" in out, out
+
+
+def _xab_package(issued, seed_path=None):
+    """The partner xab's package with its `issued` set, signed by xab's test key."""
+    seed = bytes.fromhex((seed_path or KEY["xab"]).read_text().strip())
+    v = json.loads(XAB.read_bytes())
+    v.pop("signature", None)
+    v["issued"] = issued
+    v["signature"] = base64.b64encode(d.sign(seed, d.canonical(v))).decode()
+    return d.canonical(v)
+
+
+@needs_ed25519
+def test_a_package_issued_far_in_the_future_is_not_offered(tmp_path):
+    """The same rule as phase 5 (confirm.rs ISSUED_AHEAD_DAYS): a package issued more than
+    seven days after today's UTC date is not saved for phase 5, so it is not offered again on
+    every run; one within the seven days is."""
+    on_disk = _xab_package("2026-09-01")
+    theirs = tmp_path / "theirs.json"
+    theirs.write_bytes(on_disk)
+    a = type("A", (), {"work": str(tmp_path), "theirs": str(theirs), "per_counterparty": True, "their_id": "xab"})()
+    far = _xab_package("2099-01-01")
+    warnings = []
+    d.offer_new_package(a, "xab", PUB["xab"], far, json.loads(far), json.loads(on_disk), warnings)
+    assert not (tmp_path / d.INCOMING).exists(), warnings
+    assert any("2099-01-01" in w and "7 days" in w for w in warnings), warnings
+    soon = (datetime.now(timezone.utc).date() + timedelta(days=3)).isoformat()
+    near = _xab_package(soon)
+    warnings = []
+    d.offer_new_package(a, "xab", PUB["xab"], near, json.loads(near), json.loads(on_disk), warnings)
+    assert (tmp_path / d.INCOMING).read_bytes() == near, warnings
+
+
+def _another_partys_package(issued):
+    """A package of another party, `xac`, signed by `xac`'s own key, and that key (base64)."""
+    seed = bytes([7] * 32)
+    v = json.loads(XAB.read_bytes())
+    v.pop("signature", None)
+    v["sovereign_id"], v["issued"] = "xac", issued
+    v["signature"] = base64.b64encode(d.sign(seed, d.canonical(v))).decode()
+    return d.canonical(v), base64.b64encode(d.public_key(seed)).decode()
+
+
+@needs_ed25519
+def test_a_package_naming_another_party_is_not_offered(tmp_path):
+    """The directory path offers a new package only when it names the peering's partner
+    (--their-id), whatever the caller derived the id from: a package of another party, signed
+    by that party's key and on disk under it, is not saved for phase 5."""
+    on_disk, key = _another_partys_package("2026-09-01")
+    body, _ = _another_partys_package("2026-09-20")
+    theirs = tmp_path / "theirs.json"
+    theirs.write_bytes(on_disk)
+    a = type("A", (), {"work": str(tmp_path), "theirs": str(theirs), "per_counterparty": True, "their_id": "xab"})()
+    warnings = []
+    d.offer_new_package(a, "xac", key, body, json.loads(body), json.loads(on_disk), warnings)
+    assert not (tmp_path / d.INCOMING).exists(), warnings
+    assert theirs.read_bytes() == on_disk
+    assert any("GB-191" in w and "`xac`" in w and "`xab`" in w for w in warnings), warnings
+
+
+# ---- ADR 1242 decision 4: a partner's CA set, placed as phase 5 confirmed it ----------
+
+def package_v2_with_next(tmp_path, sid, fingerprint, next_fp, name=None):
+    """sid's conformance package as package v2 announcing next_fp as its next CA, re-signed."""
+    src = XAA if sid == "xaa" else XAB
+    pkg = {k: v for k, v in json.loads(src.read_bytes()).items() if k != "signature"}
+    pkg["spec"] = "federation-package/v2"
+    pkg["identity"] = dict(pkg["identity"], ca_fingerprint=fingerprint, ca_fingerprint_next=next_fp)
+    seed = d.load_seed(str(KEY[sid]))
+    raw = d.canonical(dict(pkg, signature=d.b64(d.sign(seed, d.canonical(pkg)))))
+    p = tmp_path / (name or f"{sid}.v2.canonical.json")
+    p.write_bytes(raw)
+    return p
+
+
+def serve_v2_partner(server, tmp_path, hosted):
+    """xab publishes a v2 package announcing a next CA; the directory then serves `hosted`
+    (names of the CAs minted here: cur, next, other) as their CA. Returns the work
+    directory, the fingerprints by name and the certificates by name."""
+    pems, fps = {}, {}
+    for n in ("cur", "next", "other"):
+        pems[n], fps[n] = mint_ca(tmp_path, f"xab-{n}")
+    (tmp_path / "xab-cur.pem").write_bytes(pems["cur"])
+    pkg = package_v2_with_next(tmp_path, "xab", fps["cur"], fps["next"])
+    run("--url", server, "--ours", pkg, "--key", KEY["xab"], "--ca", tmp_path / "xab-cur.pem")
+    Server.hosted["xab/ca"] = b"".join(pems[n] for n in hosted)
+    work = tmp_path / "work"
+    work.mkdir()
+    return work, fps, pems
+
+
+def lookup_xab(server, work, *extra):
+    return run("--url", server, "--ours", XAA, "--their-id", "xab", "--theirs", work / "theirs.canonical.json",
+               "--work", work, *extra)
+
+
+def placed(work):
+    return [d.sha256_of(c) for c in d.pem_certificates((work / "theirs-ca.pem").read_bytes())]
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_v2_partners_ca_set_is_placed_one_certificate_per_fingerprint_and_read_back(server, tmp_path):
+    work, fps, _ = serve_v2_partner(server, tmp_path, ["next", "other", "cur"])
+    rc, out = lookup_xab(server, work)
+    assert rc == 0, out
+    # Exactly the set the package names, the current CA first; never the rest of what is served.
+    assert placed(work) == [fps["cur"], fps["next"]], out
+    assert f"their CA fingerprint:  {d.fingerprint_groups(fps['cur'])}" in out
+    assert f"their next CA:         {d.fingerprint_groups(fps['next'])}" in out
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_ca_set_whose_next_ca_is_not_served_is_not_placed(server, tmp_path):
+    work, fps, _ = serve_v2_partner(server, tmp_path, ["cur"])
+    rc, out = lookup_xab(server, work)
+    assert rc == 0 and "FAIL    CA fingerprint" in out and fps["next"] in out, out
+    assert not (work / "theirs-ca.pem").exists()
+
+
+@needs_ed25519
+@needs_openssl
+def test_the_ca_set_phase_5_confirmed_is_placed(server, tmp_path):
+    work, fps, _ = serve_v2_partner(server, tmp_path, ["cur", "next"])
+    rc, out = lookup_xab(server, work, "--confirmed-ca", fps["next"], "--confirmed-ca", fps["cur"])
+    assert rc == 0, out
+    assert placed(work) == [fps["cur"], fps["next"]], out
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_next_ca_changed_after_phase_5_is_a_new_question_and_nothing_is_placed(server, tmp_path):
+    work, fps, _ = serve_v2_partner(server, tmp_path, ["cur", "next", "other"])
+    # Phase 5 confirmed {cur, other}; the package now names {cur, next}.
+    rc, out = lookup_xab(server, work, "--confirmed-ca", fps["cur"], "--confirmed-ca", fps["other"])
+    assert rc == 0, out
+    assert "FAIL    CA set" in out and "GB-327:" in out, out
+    assert fps["next"] in out and fps["other"] in out, "names the next CA served and the one confirmed"
+    assert not (work / "theirs-ca.pem").exists() and not (work / "theirs-ca.pem.unconfirmed").exists()
+    assert "their CA fingerprint:  " not in out, "nothing is read back from a set no one confirmed"
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_next_ca_dropped_or_added_after_phase_5_is_a_new_question(server, tmp_path):
+    work, fps, _ = serve_v2_partner(server, tmp_path, ["cur", "next"])
+    # Phase 5 confirmed the current CA alone; the package now announces a next CA.
+    rc, out = lookup_xab(server, work, "--confirmed-ca", fps["cur"])
+    assert rc == 0 and "GB-327:" in out and fps["next"] in out, out
+    assert not (work / "theirs-ca.pem").exists()
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_v1_package_names_one_ca_whatever_else_it_carries(server, tmp_path):
+    pems, fps = {}, {}
+    for n in ("cur", "next"):
+        pems[n], fps[n] = mint_ca(tmp_path, f"xab-{n}")
+    (tmp_path / "xab-cur.pem").write_bytes(pems["cur"])
+    src = {k: v for k, v in json.loads(XAB.read_bytes()).items() if k != "signature"}
+    src["identity"] = dict(src["identity"], ca_fingerprint=fps["cur"], ca_fingerprint_next=fps["next"])
+    seed = d.load_seed(str(KEY["xab"]))
+    pkg = tmp_path / "xab.v1.canonical.json"
+    pkg.write_bytes(d.canonical(dict(src, signature=d.b64(d.sign(seed, d.canonical(src))))))
+    run("--url", server, "--ours", pkg, "--key", KEY["xab"], "--ca", tmp_path / "xab-cur.pem")
+    Server.hosted["xab/ca"] = pems["cur"] + pems["next"]
+    work = tmp_path / "work"
+    work.mkdir()
+    rc, out = lookup_xab(server, work)
+    assert rc == 0, out
+    assert placed(work) == [fps["cur"]], out
+    assert "their next CA" not in out
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_ca_set_on_disk_is_never_replaced(server, tmp_path):
+    work, fps, pems = serve_v2_partner(server, tmp_path, ["cur", "next"])
+    (work / "theirs-ca.pem").write_bytes(pems["cur"])
+    rc, out = lookup_xab(server, work)
+    assert rc == 0 and "WARN    theirs-ca.pem" in out, out
+    assert placed(work) == [fps["cur"]], "left as it is"
+    (work / "theirs-ca.pem").write_bytes(pems["next"] + pems["cur"])
+    rc, out = lookup_xab(server, work)
+    assert rc == 0 and "WARN    theirs-ca.pem" not in out, out
+
+
+# ---- ADR 1242 decision 5, announce: our side uploads its next CA beside the current one
+
+@needs_ed25519
+@needs_openssl
+def test_our_announced_next_ca_is_uploaded_beside_the_current_one(server, tmp_path):
+    cur, fp = mint_ca(tmp_path, "xaa-cur")
+    nxt, nfp = mint_ca(tmp_path, "xaa-next")
+    other, _ = mint_ca(tmp_path, "xaa-other")
+    (tmp_path / "cur.pem").write_bytes(other + cur)
+    (tmp_path / "next.pem").write_bytes(nxt)
+    ours = package_v2_with_next(tmp_path, "xaa", fp, nfp)
+    rc, out = run("--url", server, "--ours", ours, "--key", KEY["xaa"], "--ca", tmp_path / "cur.pem",
+                  "--next-ca", tmp_path / "next.pem")
+    assert rc == 0, out
+    # The set the package names, current first; never the rest of the bundle.
+    assert d.pem_certificates(Server.hosted["xaa/ca"]) == d.pem_certificates(cur) + d.pem_certificates(nxt), out
+    assert f"our CA fingerprint, to read aloud: {d.fingerprint_groups(fp)}" in out
+    assert f"our next CA, to read aloud:       {d.fingerprint_groups(nfp)}" in out
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_bundle_holding_both_cas_is_enough_without_next_ca(server, tmp_path):
+    cur, fp = mint_ca(tmp_path, "xaa-cur")
+    nxt, nfp = mint_ca(tmp_path, "xaa-next")
+    (tmp_path / "both.pem").write_bytes(nxt + cur)
+    ours = package_v2_with_next(tmp_path, "xaa", fp, nfp)
+    rc, out = run("--url", server, "--ours", ours, "--key", KEY["xaa"], "--ca", tmp_path / "both.pem")
+    assert rc == 0, out
+    assert d.pem_certificates(Server.hosted["xaa/ca"]) == d.pem_certificates(cur) + d.pem_certificates(nxt), out
+
+
+@needs_ed25519
+@needs_openssl
+def test_our_next_ca_missing_uploads_nothing_and_names_it(server, tmp_path):
+    cur, fp = mint_ca(tmp_path, "xaa-cur")
+    _, nfp = mint_ca(tmp_path, "xaa-next")
+    (tmp_path / "cur.pem").write_bytes(cur)
+    ours = package_v2_with_next(tmp_path, "xaa", fp, nfp)
+    rc, out = run("--url", server, "--ours", ours, "--key", KEY["xaa"], "--ca", tmp_path / "cur.pem")
+    assert rc == 0 and "xaa/ca" not in Server.hosted, out
+    assert nfp in out and "next CA" in out, out
+    # The package is still published: the CA upload is the only thing held back.
+    assert Server.hosted["xaa/package"] == ours.read_bytes()
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_v1_package_uploads_its_one_ca_even_with_next_ca_given(server, tmp_path):
+    cur, fp = mint_ca(tmp_path, "xaa-cur")
+    nxt, _ = mint_ca(tmp_path, "xaa-next")
+    (tmp_path / "cur.pem").write_bytes(cur)
+    (tmp_path / "next.pem").write_bytes(nxt)
+    rc, out = run("--url", server, "--ours", package_with_ca(tmp_path, "xaa", fp), "--key", KEY["xaa"],
+                  "--ca", tmp_path / "cur.pem", "--next-ca", tmp_path / "next.pem")
+    assert rc == 0, out
+    assert d.pem_certificates(Server.hosted["xaa/ca"]) == d.pem_certificates(cur), out
+
+
+# --- a partner's CA set that changed: held for phase 5 to place (ADR 1242 decision 5) ---------------------
+# The file on disk is never replaced by the directory step. When it holds another set than the
+# package names and phase 5's values of this run confirm the package's set, the fetched set is held
+# beside it as theirs-ca.pem.replacement (0600) for phase 5 to place; without those values nothing
+# is held.
+
+def replacement(work):
+    p = work / "theirs-ca.pem.replacement"
+    return [d.sha256_of(c) for c in d.pem_certificates(p.read_bytes())] if p.exists() else None
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_grown_ca_set_confirmed_this_run_is_held_for_phase_5_never_placed(server, tmp_path):
+    work, fps, pems = serve_v2_partner(server, tmp_path, ["cur", "next"])
+    (work / "theirs-ca.pem").write_bytes(pems["cur"])
+    before = (work / "theirs-ca.pem").read_bytes()
+    rc, out = lookup_xab(server, work, "--confirmed-ca", fps["cur"], "--confirmed-ca", fps["next"])
+    assert rc == 0, out
+    assert (work / "theirs-ca.pem").read_bytes() == before, "the file on disk is never replaced here"
+    assert replacement(work) == [fps["cur"], fps["next"]], out
+    assert os.stat(work / "theirs-ca.pem.replacement").st_mode & 0o777 == 0o600
+    assert "held at" in out and "phase 5" in out, out
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_changed_ca_set_without_this_runs_values_is_not_held(server, tmp_path):
+    work, fps, pems = serve_v2_partner(server, tmp_path, ["cur", "next"])
+    (work / "theirs-ca.pem").write_bytes(pems["cur"])
+    rc, out = lookup_xab(server, work)
+    assert rc == 0 and "left as it is" in out, out
+    assert replacement(work) is None
+
+
+@needs_ed25519
+@needs_openssl
+def test_a_shrunk_ca_set_confirmed_this_run_is_held_for_phase_5(server, tmp_path):
+    pems, fps = {}, {}
+    for n in ("cur", "next"):
+        pems[n], fps[n] = mint_ca(tmp_path, f"xab-{n}")
+    # The partner retired its old CA: its package now names the next CA alone.
+    (tmp_path / "xab-next.pem").write_bytes(pems["next"])
+    run("--url", server, "--ours", package_with_ca(tmp_path, "xab", fps["next"]), "--key", KEY["xab"],
+        "--ca", tmp_path / "xab-next.pem")
+    work = tmp_path / "work"
+    work.mkdir()
+    (work / "theirs-ca.pem").write_bytes(pems["cur"] + pems["next"])
+    rc, out = lookup_xab(server, work, "--confirmed-ca", fps["next"])
+    assert rc == 0, out
+    assert placed(work) == [fps["cur"], fps["next"]], "left as it is"
+    assert replacement(work) == [fps["next"]], out
+
+
+# ---------------------------------------------------------------------------
+# ADR 1289: a package from the partner signed by their new key travels the incoming path.
+# ---------------------------------------------------------------------------
+
+def package_signed_by(tmp_path, seed_path, endpoint, name="xaa-rekeyed.json"):
+    """xaa's package for xab, re-signed by the seed in seed_path."""
+    pkg = {k: v for k, v in json.loads(XAA.read_bytes()).items() if k != "signature"}
+    pkg["transport_offer"] = dict(pkg["transport_offer"], endpoint=endpoint, proposed_link_subnet="169.254.10.0/31")
+    seed = d.load_seed(str(seed_path))
+    p = tmp_path / name
+    p.write_bytes(d.canonical(dict(pkg, signature=d.b64(d.sign(seed, d.canonical(pkg))))))
+    return p
+
+
+def rebound_partner(server, tmp_path):
+    """xaa publishes a package for xab under its old key, xab holds it, then xaa rotates its
+    signing key through the directory (the old key signs the hand-over) and publishes a new
+    package for xab under the new key. Returns (args for xab's run, work, held, new, new_pub, seed)."""
+    work = tmp_path / "w"
+    work.mkdir()
+    first = peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51821", "169.254.10.0/31").read_bytes()
+    publish = tmp_path / "xaa-ours.json"
+    publish.write_bytes(first)
+    xaa_work = tmp_path / "xaa-work"
+    xaa_work.mkdir()
+    rc, out = run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty",
+                  "--work", xaa_work)
+    assert rc == 0 and Server.entries["xaa"][1] == PUB["xaa"], out
+    theirs = work / "theirs.canonical.json"
+    theirs.write_bytes(first)
+    seed = new_seed(tmp_path)
+    new_pub = d.b64(d.public_key(d.load_seed(str(seed))))
+    new = package_signed_by(tmp_path, seed, "192.0.2.10:51841").read_bytes()
+    publish.write_bytes(new)
+    rc, out = run("--url", server, "--ours", publish, "--key", seed, "--previous-key", KEY["xaa"],
+                  "--their-id", "xab", "--per-counterparty", "--work", xaa_work)
+    assert rc == 0 and Server.entries["xaa"][1] == new_pub, out
+    assert Server.signed["xaa/packages/xab"][0] == new_pub, out
+    args = ["--url", server, "--ours", XAB, "--their-id", "xaa", "--theirs", theirs,
+            "--keyring", keyring_for(tmp_path, "xaa"), "--work", work, "--per-counterparty"]
+    return args, work, first, new, new_pub, seed
+
+
+@needs_ed25519
+def test_a_package_signed_by_the_partners_newly_bound_key_is_saved_as_incoming_with_the_new_key_and_not_placed(server, tmp_path):
+    args, work, first, new, new_pub, _ = rebound_partner(server, tmp_path)
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert (work / "theirs.canonical.json").read_bytes() == first, "the package on disk is not replaced"
+    assert (work / "theirs.rekey.json").read_bytes() == new, out
+    assert (work / "theirs.rekey.json.key").read_text().strip() == new_pub, out
+    assert not (work / "theirs.incoming.json").exists(), "phase 5 reads incoming under the keyring key alone"
+    assert (tmp_path / "keys.txt").read_text() == f"xaa={PUB['xaa']}\n", "the keyring is not touched"
+    assert d.key_groups(new_pub) in out and d.sha256_of(new) in out, out
+    assert "--partner-key" in out and "--accept-partner-package" in out, out
+    assert "ADR 1289" in out or "new signing key" in out, out
+
+
+@needs_ed25519
+def test_once_the_new_key_is_bound_and_the_package_placed_the_saved_rekey_copy_goes(server, tmp_path):
+    args, work, first, new, new_pub, _ = rebound_partner(server, tmp_path)
+    rc, out = run(*args)
+    assert (work / "theirs.rekey.json.key").exists(), out
+    (work / "theirs.canonical.json").write_bytes(new)
+    (tmp_path / "keys.txt").write_text(f"xaa={new_pub}\n")
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert not (work / "theirs.rekey.json").exists(), out
+    assert not (work / "theirs.rekey.json.key").exists(), out
+
+
+@needs_ed25519
+def test_a_package_under_the_bound_key_ends_a_saved_rebinding(server, tmp_path):
+    """A re-binding saved earlier is over once the partner serves a new package under the key we hold."""
+    work = tmp_path / "w"
+    work.mkdir()
+    first = peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51821", "169.254.10.0/31").read_bytes()
+    publish = tmp_path / "xaa-ours.json"
+    publish.write_bytes(first)
+    run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty")
+    theirs = work / "theirs.canonical.json"
+    theirs.write_bytes(first)
+    (work / "theirs.rekey.json").write_bytes(first)
+    (work / "theirs.rekey.json.key").write_text(PUB["xab"] + "\n")
+    new = peering_package(tmp_path, "xaa", "xab", "192.0.2.10:51831", "169.254.10.0/31").read_bytes()
+    publish.write_bytes(new)
+    run("--url", server, "--ours", publish, "--key", KEY["xaa"], "--their-id", "xab", "--per-counterparty")
+    rc, out = run("--url", server, "--ours", XAB, "--their-id", "xaa", "--theirs", theirs,
+                  "--keyring", keyring_for(tmp_path, "xaa"), "--work", work, "--per-counterparty")
+    assert rc == 0, out
+    assert (work / "theirs.incoming.json").read_bytes() == new, out
+    assert not (work / "theirs.rekey.json").exists(), out
+    assert not (work / "theirs.rekey.json.key").exists(), out
+
+
+@needs_ed25519
+def test_a_package_under_a_key_the_directory_does_not_bind_is_not_saved(server, tmp_path):
+    args, work, first, new, new_pub, _ = rebound_partner(server, tmp_path)
+    # A directory that serves a bound key other than the one that uploaded the slot.
+    Server.bound_override["xaa"] = PUB["xab"]
+    try:
+        rc, out = run(*args)
+    finally:
+        Server.bound_override.pop("xaa", None)
+    assert rc == 0, out
+    assert not (work / "theirs.rekey.json").exists(), out
+    assert not (work / "theirs.rekey.json.key").exists(), out
+    assert (work / "theirs.canonical.json").read_bytes() == first
+    assert "FAIL" in out and "slot signature" in out, out
+
+
+@needs_ed25519
+def test_an_upload_under_the_new_key_of_a_package_signed_by_another_key_is_not_saved(server, tmp_path):
+    args, work, first, new, new_pub, seed = rebound_partner(server, tmp_path)
+    other = new_seed(tmp_path, "other")
+    forged = package_signed_by(tmp_path, other, "192.0.2.10:51851", "forged.json").read_bytes()
+    resource = "xaa/packages/xab"
+    s_ = d.load_seed(str(seed))
+    Server.hosted[resource] = forged
+    Server.signed[resource] = (new_pub, d.b64(d.sign(s_, d.request_statement("PUT", resource, forged, new_pub))))
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert not (work / "theirs.rekey.json").exists(), out
+    assert not (work / "theirs.rekey.json.key").exists(), out
+
+
+@needs_ed25519
+def test_a_rebound_package_for_another_party_or_issued_before_the_held_one_is_not_saved(server, tmp_path):
+    args, work, first, new, new_pub, seed = rebound_partner(server, tmp_path)
+    held = json.loads(first)
+    older = {k: v for k, v in json.loads(new).items() if k != "signature"}
+    if held.get("issued"):
+        older["issued"] = "2000-01-01"
+        s_ = d.load_seed(str(seed))
+        body = d.canonical(dict(older, signature=d.b64(d.sign(s_, d.canonical(older)))))
+        resource = "xaa/packages/xab"
+        Server.hosted[resource] = body
+        Server.signed[resource] = (new_pub, d.b64(d.sign(s_, d.request_statement("PUT", resource, body, new_pub))))
+        rc, out = run(*args)
+        assert rc == 0, out
+        assert not (work / "theirs.rekey.json").exists(), out
+    # Their id on the command line is xaa; a run declaring another partner saves nothing.
+    other_args = list(args)
+    other_args[other_args.index("--their-id") + 1] = "xac"
+    rc, out = run(*other_args)
+    assert not (work / "theirs.rekey.json.key").exists(), out
+
+
+@needs_ed25519
+def test_a_rebinding_leaves_a_package_waiting_under_the_bound_key_as_it_is(server, tmp_path):
+    args, work, first, new, new_pub, _ = rebound_partner(server, tmp_path)
+    waiting = b'{"waiting": true}'
+    (work / "theirs.incoming.json").write_bytes(waiting)
+    rc, out = run(*args)
+    assert rc == 0, out
+    assert (work / "theirs.incoming.json").read_bytes() == waiting, out
+    assert (work / "theirs.rekey.json").read_bytes() == new, out

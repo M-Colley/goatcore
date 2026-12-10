@@ -135,7 +135,10 @@ fn non_test_lines(text: &str) -> Vec<&str> {
             }
             let close = format!("{indent}}}");
             let mut k = j;
-            while k < lines.len() && lines[k].trim_end() != close && lines[k].trim_end() != format!("{close};") {
+            while k < lines.len()
+                && lines[k].trim_end() != close
+                && lines[k].trim_end() != format!("{close};")
+            {
                 k += 1;
             }
             i = k + 1;
@@ -150,7 +153,10 @@ fn non_test_lines(text: &str) -> Vec<&str> {
 /// A message on one line: a string continued with `\` at the end of a line,
 /// and every run of whitespace, read as one space.
 fn one_line(s: &str) -> String {
-    s.replace("\\\n", " ").split_whitespace().collect::<Vec<_>>().join(" ")
+    s.replace("\\\n", " ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 /// Every uncoded place in one file's text.
@@ -171,7 +177,8 @@ fn uncoded_in(file: &str, text: &str) -> Vec<Site> {
             // inside `anyhow::ensure!(`: take the longer.
             let start = pos;
             at = pos + opener.len();
-            if (opener == "anyhow!(" || opener == "ensure!(") && line[..start].ends_with("anyhow::") {
+            if (opener == "anyhow!(" || opener == "ensure!(") && line[..start].ends_with("anyhow::")
+            {
                 continue;
             }
             // The expression: from the opener to the line where its parenthesis closes.
@@ -210,11 +217,18 @@ fn uncoded_in(file: &str, text: &str) -> Vec<Site> {
             let message = match first_literal(&expr).map(|l| one_line(&l)) {
                 Some(l) => l,
                 None => {
-                    let inner = expr[opener.len()..].split_whitespace().collect::<Vec<_>>().join(" ");
+                    let inner = expr[opener.len()..]
+                        .split_whitespace()
+                        .collect::<Vec<_>>()
+                        .join(" ");
                     format!("<{}>", inner.chars().take(60).collect::<String>())
                 }
             };
-            out.push(Site { file: file.to_string(), kind, message });
+            out.push(Site {
+                file: file.to_string(),
+                kind,
+                message,
+            });
         }
         // A bare `?` on a standard library or serde call passes the foreign error
         // up with no code. In a function that returns io::Result or Option the `?`
@@ -226,21 +240,53 @@ fn uncoded_in(file: &str, text: &str) -> Vec<Site> {
             let call = m.as_str().trim_end_matches('?').trim_end();
             let call = call.split_whitespace().collect::<Vec<_>>().join(" ");
             let message = format!("<{}>", call.chars().take(60).collect::<String>());
-            out.push(Site { file: file.to_string(), kind: "question", message });
+            out.push(Site {
+                file: file.to_string(),
+                kind: "question",
+                message,
+            });
+        }
+        // A directory listing's entry is a `Result` of its own: `let e = e?;` in a
+        // loop over `read_dir(…)` passes the system's error up with no code.
+        if let Some(var) = read_dir_loop_var(line) {
+            if returns_anyhow(&lines, n) {
+                let bare = format!("let {var} = {var}?;");
+                if lines
+                    .iter()
+                    .skip(n + 1)
+                    .take(3)
+                    .any(|l| l.split_whitespace().collect::<String>() == bare.replace(' ', ""))
+                {
+                    out.push(Site {
+                        file: file.to_string(),
+                        kind: "question",
+                        message: format!("<read_dir entry {var}>"),
+                    });
+                }
+            }
         }
     }
     out
 }
 
+/// The loop variable of a `for <var> in …read_dir(…)` line, if it is one.
+fn read_dir_loop_var(line: &str) -> Option<&str> {
+    let t = line.trim_start().strip_prefix("for ")?;
+    let (var, rest) = t.split_once(" in ")?;
+    (rest.contains("read_dir(") && var.chars().all(|c| c.is_alphanumeric() || c == '_'))
+        .then_some(var)
+}
+
 /// A standard library or serde call whose error a bare `?` passes up: a file
-/// read or written, a program started, a JSON or YAML read or written.
+/// read, written, cloned or asked its type, a program started or waited for, a
+/// JSON or YAML read or written.
 fn bare_question() -> &'static regex::Regex {
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     RE.get_or_init(|| {
         regex::Regex::new(concat!(
             r"(?:\b(?:std::fs::\w+|fs::\w+|File::(?:open|create)|serde_json::\w+|serde_yaml::\w+)",
             r"\s*\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)",
-            r"|\.(?:output|status|spawn|read_line|write_all)\((?:[^()]|\([^()]*\))*\))\s*\?",
+            r"|\.(?:output|status|spawn|wait|try_clone|file_type|read_line|write_all)\((?:[^()]|\([^()]*\))*\))\s*\?",
         ))
         .unwrap()
     })
@@ -252,7 +298,11 @@ fn bare_question() -> &'static regex::Regex {
 fn returns_anyhow(lines: &[&str], n: usize) -> bool {
     let Some(start) = (0..=n).rev().find(|&i| {
         let t = lines[i].trim_start();
-        (t.starts_with("fn ") || t.starts_with("pub fn ") || t.starts_with("pub(crate) fn ") || t.contains(" fn ")) && t.contains('(')
+        (t.starts_with("fn ")
+            || t.starts_with("pub fn ")
+            || t.starts_with("pub(crate) fn ")
+            || t.contains(" fn "))
+            && t.contains('(')
     }) else {
         return false;
     };
@@ -265,15 +315,22 @@ fn returns_anyhow(lines: &[&str], n: usize) -> bool {
             break;
         }
     }
-    let Some((_, ret)) = sig.split_once("->") else { return false };
+    let Some((_, ret)) = sig.split_once("->") else {
+        return false;
+    };
     let ret = ret.trim();
     (ret.starts_with("Result<") || ret.starts_with("anyhow::Result<"))
         && !ret.contains("io::Result")
-        && !ret.split_once('<').map(|(_, a)| a.contains(',')).unwrap_or(false)
+        && !ret
+            .split_once('<')
+            .map(|(_, a)| a.contains(','))
+            .unwrap_or(false)
 }
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let Ok(rd) = std::fs::read_dir(dir) else {
+        return;
+    };
     let mut entries: Vec<PathBuf> = rd.flatten().map(|e| e.path()).collect();
     entries.sort();
     for p in entries {
@@ -292,7 +349,11 @@ fn uncoded() -> Vec<Site> {
     rs_files(&root.join("src"), &mut files);
     let mut out = Vec::new();
     for f in files {
-        let rel = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+        let rel = f
+            .strip_prefix(&root)
+            .unwrap()
+            .to_string_lossy()
+            .replace('\\', "/");
         // Test support compiled only into tests.
         if rel == "src/test_support.rs" {
             continue;
@@ -366,7 +427,9 @@ fn every_error_the_source_makes_is_coded_or_listed() {
 /// The scanner itself: an uncoded `anyhow!`, `ensure!` and `.context` are found, with
 /// their messages; a coded one, and one in a test module, are not; one the
 /// catalog would only match by its words is, and so is one whose message only
-/// names a code: the error is not `Coded`, so it takes the uncoded exit.
+/// names a code: the error is not `Coded`, so it takes the uncoded exit. A bare
+/// `?` on a log file's clone, a child's wait, a directory entry or its type is
+/// found; the same call coded is not.
 #[test]
 fn the_scanner_finds_uncoded_errors_and_only_those() {
     let src = r#"
@@ -409,6 +472,21 @@ fn h(p: &Path) -> std::io::Result<String> {
     std::fs::read_to_string(p)?
 }
 
+fn i(log: &str, dir: &Path) -> Result<()> {
+    let f = std::fs::File::create(log).map_err(|e| goat_errors::coded("GB-254", e.to_string()))?;
+    let mut child = cmd.stdout(Stdio::from(f.try_clone()?)).spawn().map_err(|e| goat_errors::coded("GB-320", e.to_string()))?;
+    let status = child.wait()?;
+    let done = other.wait().map_err(|e| goat_errors::coded("GB-322", e.to_string()))?;
+    for e in std::fs::read_dir(dir).map_err(|e| goat_errors::coded("GB-254", e.to_string()))? {
+        let e = e?;
+        if e.file_type()?.is_dir() {}
+    }
+    for e in std::fs::read_dir(dir).map_err(|e| goat_errors::coded("GB-254", e.to_string()))? {
+        let e = e.map_err(|e| goat_errors::coded("GB-254", e.to_string()))?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     fn c() { let _ = anyhow!("a test's own error"); }
@@ -421,10 +499,15 @@ mod tests {
             "src/x.rs :: context :: the plan file".to_string(),
             "src/x.rs :: anyhow :: an empty plan: {}".to_string(),
             "src/x.rs :: anyhow :: a refusal with its code, GB-149, inside the message".to_string(),
-            "src/x.rs :: anyhow :: federate is a mutation: pass --yes without a terminal (C10)".to_string(),
+            "src/x.rs :: anyhow :: federate is a mutation: pass --yes without a terminal (C10)"
+                .to_string(),
             "src/x.rs :: ensure :: phase 1 wrote no results to {}".to_string(),
             "src/x.rs :: context :: goatbuilder federate {} (GB-242)".to_string(),
             "src/x.rs :: question :: <std::fs::read_to_string(p)>".to_string(),
+            "src/x.rs :: question :: <.try_clone()>".to_string(),
+            "src/x.rs :: question :: <.wait()>".to_string(),
+            "src/x.rs :: question :: <read_dir entry e>".to_string(),
+            "src/x.rs :: question :: <.file_type()>".to_string(),
         ]
     );
 }

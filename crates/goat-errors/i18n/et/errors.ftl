@@ -354,7 +354,7 @@ x-secrets-003-title = keeldun kirjutamast saladuste väärtusi faili, mille git 
 x-secrets-003-what = `secrets init` kirjutab väärtused lahtise tekstina, seega keeldub see teest, mis ei ole gitignore'itud.
 x-secrets-003-cause-1 = --file nimetab tee repositooriumi sees, mida .gitignore ei kata
 x-secrets-004-title = bao:// viited vajavad OpenBao injectorit
-x-secrets-004-what = keskkonnas on bao:// viiteid ja ops/secrets/openbao/run (OpenBao hoidla injector, ADR 1203) puudub sellest checkout'ist.
+x-secrets-004-what = keskkonnas on bao:// viiteid ja ops/secrets/openbao/run (OpenBao hoidla injector, ADR 1212) puudub sellest checkout'ist.
 x-secrets-004-cause-1 = .refs fail sisaldab bao:// ridu checkout'is, mis on OpenBao hoidlast vanem
 x-secrets-005-title = git-crypt fail on endiselt krüptitud
 x-secrets-005-what = deklareeritud hoidla on git-crypt ja selle fail pole sellel sülearvutil lahti lukustatud, seega selle väärtusi ei saa lugeda.
@@ -516,7 +516,7 @@ gb-075-cause-2 = ketas on täis
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 gb-074-title = allalaaditud goatbuilderit ei taga selle väljalase
-gb-074-what = Enne mis tahes muudatusi kontrollib update, et pinna pakutav <asset>.sha256 klapib väljalaske SHA256SUMS-iga, et SHA256SUMS-i allkiri kehtib väljalasketöövoo identiteedi vastu (kui cosign on PATH-is) ning et allalaaditud binaari räsi võrdub selle kontrollsummaga. Üks kontrollidest ebaõnnestus, seega paigaldamisest keelduti; paigaldatud binaar on muutmata.
+gb-074-what = Enne mis tahes muudatusi kontrollib update, et pinna pakutav <asset>.sha256 klapib väljalaske SHA256SUMS-iga ning et allalaaditud binaari räsi võrdub selle kontrollsummaga. Üks kontrollidest ebaõnnestus, seega paigaldamisest keelduti; paigaldatud binaar on muutmata. SHA256SUMS-i allkirja kontrollib binaar ise; allkiri, mis ei kehti, on GB-261, ja vanem goatbuilder teatab sellest kui GB-074.
 gb-074-cause-1 = pind on keset juurutust ning binaar, selle kontrollsumma ja SHA256SUMS pärinevad eri väljalasetest
 gb-074-cause-2 = allalaadimist on teel muudetud või see on katkenud
 gb-074-cause-3 = SHA256SUMS-i allkiri ei ole pärit selle repositooriumi väljalasketöövoost, mille goatbuilder.yaml nimetab

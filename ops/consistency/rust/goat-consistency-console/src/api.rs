@@ -210,8 +210,13 @@ pub fn cross_env_doc(envs: &[ApiEnv], now_ms: i64) -> Value {
         });
     }
     let grammar = envs[0].view.grammar;
-    let inputs: Vec<EnvIntent> =
-        verified.iter().map(|(name, doc)| EnvIntent { env: name, intent: doc }).collect();
+    let inputs: Vec<EnvIntent> = verified
+        .iter()
+        .map(|(name, doc)| EnvIntent {
+            env: name,
+            intent: doc,
+        })
+        .collect();
     let today = goat_consistency::utc_date(now_ms);
     let report = match diff_intents(&inputs, grammar, Some(&today)) {
         Ok(r) => r,
@@ -228,7 +233,9 @@ pub fn cross_env_doc(envs: &[ApiEnv], now_ms: i64) -> Value {
         .rows
         .iter()
         .map(|row| {
-            let color = grammar.color(&row.grade, false).unwrap_or_else(|_| "idle".into());
+            let color = grammar
+                .color(&row.grade, false)
+                .unwrap_or_else(|_| "idle".into());
             let (kind, ptr, refuses) = row
                 .remediation
                 .as_ref()

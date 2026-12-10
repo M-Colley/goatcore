@@ -130,6 +130,9 @@ func (s *Server) handlePutBudgetGrant(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := s.reg.UpsertTopicBudget(r.Context(), owner, body.Granted, body.Prefixes, body.Note, actorOf(r)); err != nil {
+		if writeNotOwnerSite(w, err) {
+			return
+		}
 		writeError(w, http.StatusBadRequest, "validate", err.Error())
 		return
 	}
@@ -145,6 +148,9 @@ func (s *Server) handleDeleteBudgetGrant(w http.ResponseWriter, r *http.Request)
 	if err := s.reg.DeleteTopicBudget(r.Context(), owner); err != nil {
 		if errors.Is(err, registry.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "notfound", "no grant on record for "+owner)
+			return
+		}
+		if writeNotOwnerSite(w, err) {
 			return
 		}
 		writeError(w, http.StatusInternalServerError, "db", err.Error())
@@ -170,6 +176,10 @@ func (s *Server) handlePutSlotLifecycle(w http.ResponseWriter, r *http.Request) 
 	if err := s.reg.SetSlotLifecycleClass(r.Context(), anchor, body.Class); err != nil {
 		if errors.Is(err, registry.ErrNotFound) {
 			writeError(w, http.StatusNotFound, "notfound", "no such slot")
+			return
+		}
+		if errors.Is(err, registry.ErrNotOwnerSite) {
+			writeError(w, http.StatusConflict, "not_owner_site", err.Error())
 			return
 		}
 		writeError(w, http.StatusBadRequest, "validate", err.Error())
@@ -206,6 +216,10 @@ func (s *Server) handlePutSlotIdentity(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	rl, err := s.reg.RelinkSlotIdentity(r.Context(), anchor, id)
+	if errors.Is(err, registry.ErrNotOwnerSite) {
+		writeError(w, http.StatusConflict, "not_owner_site", err.Error())
+		return
+	}
 	if err != nil {
 		writeError(w, http.StatusNotFound, "notfound", err.Error())
 		return

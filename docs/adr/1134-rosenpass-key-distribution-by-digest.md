@@ -1,6 +1,6 @@
 # ADR 1134 — Rosenpass key distribution: send the digest, resolve the key once
 
-- **Status:** Proposed
+- **Status:** Deprecated by [ADR 1303](1303-the-mesh-takes-netbirds-hybrid-ml-kem-key-after-an-upgrade-and-a-50-peer-load-test.md) on 2026-12-10 (its decision 9): never adopted; its D5 and D7 stand, carried into ADR 1303
 - **Date:** 2026-08-15
 - **Deciders:** platform
 - **Related:** F-338
@@ -8,7 +8,7 @@
   layers miss this), F-105
   (the silent-drop contract that blinds the breaker), ADR 0709 (Rust relay),
   ADR 1085 (relay ingress dispatch — why these bytes are metered),
-  rosenpass-intra-mesh-pqc.md
+  [ADR 0602](0602-rosenpass-hybrid-rekey.md) (Rosenpass)
 
 ## Context
 

@@ -20,6 +20,56 @@ running: `goat --version`. To get the latest, see [Install & verify](install.md)
   stderr naming the goatbuilder command. Status: WIP until each default switch
   lands; see `docs/operations/sovereign-federation-runbook.md` in goatcore.
 
+## v0.5.21
+
+- **`goat status` reads the portal row of a site that runs no portal as N/A.**
+  When the goat context records that its site runs no portal (`portal_absent`,
+  which `ops/scripts/create-founder-identity.sh` writes from the site's
+  declarations: a joining site runs none until the goatnet opens a write
+  class), the portal row is a `[–]` line giving that reason, not a failed
+  probe of `/api/health`. A site that runs a portal is probed as before, and an
+  unhealthy portal still fails. (#2682)
+- **The admin commands trust the goatnet's own certificate authority.** `goat
+  admin onboard`, revoke, key reissue and `goat admin platform-admin`, and the
+  NetBird API client `goat warrant` uses, trust the CA the goat context names
+  beside the public roots. (#1693, #1686)
+- **`goat admin offboard`** runs the checkout's offboarding driver. (#1542)
+- **An offboard's Kratos revoke can go through the revocation ledger.** With
+  `GOAT_KRATOS_REVOKER_DSN` set, `goat admin onboard <handle> --revoke
+  --native` deactivates the identity by calling `goat_revoke_identity` as
+  `goat_identity_revoker`, with `GOAT_OPERATOR_HANDLE` as the actor; a failed
+  call is a failed revoke. Without it, the deactivation is Kratos's own call, as
+  before. (#2145)
+- **`goat admin onboard` mints no recovery link for an existing identity that
+  records an owner site**, and names the owner's id console (ADR 1286). (#1959)
+- **`goat admin platform-admin revoke --full`** runs every Ory step and reports
+  each one. (#1818)
+- **`goat admin platform-admin` and `goat members` read back what they
+  wrote.** Where a recorded revocation (rule X6) holds a NetBird role down or
+  keeps a Kratos login group off, the step fails and names the reinstatement,
+  instead of reporting a write the database refused. (#1819, #1820)
+- **A key reissue takes the role's default lifetime** when the manifest gives
+  no reason for a longer one. (#1673)
+- **`goat pub --sign` and `goat sub --provenance`**, and the new `goat pod` and
+  `goat carriage` commands: every source keeps its identity through a pod
+  (ADR 1251). (#1518, #1118)
+- **`goat top` scrolls its table** and keeps Zenoh's warnings off the screen
+  while it runs; **`goat who`'s `a` key** fetches the access details of every
+  row again. (#1154)
+- **Context completion offers the same contexts as `goat context list`.**
+  (#444)
+- **Name claims:** a claim's timestamps are bounded. (#1262)
+- **A federation verb's refusal prints its code.** `goat federate` printed a
+  refusal of the federation library (a file it cannot read or write, a
+  `--now` that is not a date, a `--key` of the wrong shape, a signing key
+  that is not an Ed25519 seed, `apply --confirm` without `--out`, no party to
+  apply for) as `error: <text>` alone. It now prints a `code:` line under the
+  same text, X-FED-001 to X-FED-007, which `goat explain` and `goatbuilder
+  explain` look up; `goatbuilder federate` prints the same codes. It still
+  exits 1. (#942)
+- **Zenoh 1.10.2.** (#1254)
+- **Security fixes** for the advisories published on 19 November 2026. (#1027)
+
 ## v0.5.10
 
 - **A goatnet's membership declaration is now a directory, not one file.**

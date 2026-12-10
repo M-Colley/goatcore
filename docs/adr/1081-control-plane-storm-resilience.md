@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Accepted (build order committed; each layer gated on its own measured verification, not on merge) |
+| Status | Accepted (build order committed; each layer gated on its own measured verification, not on merge) — built: L1 client backoff with jitter and the offer circuit breaker (`ops/netbird/patches/`), L2 signal-server token bucket and negative cache, default off (`signal-server/internal/server/exchange.go`), L3 host egress shaping, default off (`ops/ansible/roles/egress-shaping/`), L4 `goat admin storm brake` (`crates/goat-cli/src/cmd/storm.rs`). L5, the lazy-connection evaluation, is not built. |
 | Date | 2026-07-15 |
 | Repo scope | goat core + NetBird fork (`ops/netbird/patches/`) |
 | Related | [`../design/control-plane-storm-resilience.md`](../design/control-plane-storm-resilience.md) (canonical detail) · M-085 · `../design/relay-health-dashboard.md` §"Site network hosts" (the trigger-signal source) · [ADR 1033](1033-zenoh-qos-prioritization-reserved-mission-slice.md) (fabric-QoS boundary) · [ADR 1058](1058-relay-metrics-self-publish-ingest.md) |

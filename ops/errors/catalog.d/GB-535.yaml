@@ -1,0 +1,14 @@
+code: GB-535
+tool: goatbuilder
+title: the first-login password's variable is empty
+what: 'Phase 2 of join-node seeds the SSH key with the node''s first-login password when key login and NOPASSWD sudo do not already work. The variable that holds the password (--pass-var names it) is empty or unset, so there is nothing to seed with. Nothing was sent to the node. The message names the variable, never a value.'
+causes:
+- the variable was never set in .envrc.local, or direnv was not allowed after it was
+- 'the node was expected to have key login and NOPASSWD sudo already, and it does not: phase 2 fell back to the password'
+fixes:
+- 'set the variable the message names (in .envrc.local, then direnv allow), then resume: goatbuilder join-node <environment> --site <site> --node <node> --class <class> --address <address> --from 2'
+- or give the machine key login and NOPASSWD sudo for the deploy user first; phase 2 then skips the seed
+read: docs/design/goatbuilder.md
+exit: 65
+matches:
+- 'GB-535: '

@@ -22,8 +22,14 @@
   roles:
     # The OAuth2 client MUST be registered before the fence that presents it
     # (#2126: zagros-dev ran the fence against a client nothing registered).
+    # A joining site's client is written at the goatnet's hub
+    # (site-oidc-client-at-hub.yml; write inventory K15): `goatbuilder
+    # join-node` runs this play with consistency_console_oidc_client_at_hub=true
+    # and consistency_console_oauth2_proxy_client_id=consistency-console-<site_id>,
+    # and the play writes no client. Unset, it writes it here as before.
     - role: consistency-console-oidc-client
       when:
         - consistency_console_enabled | default(false) | bool
         - consistency_console_oauth2_proxy_enabled | default(true) | bool
+        - not (consistency_console_oidc_client_at_hub | default(false) | bool)
     - consistency-console

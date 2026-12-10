@@ -91,13 +91,17 @@ func TestReissue_endsAllowancesInheritedBeforeTheAssignment(t *testing.T) {
 	// B assigned at generation 0 a minute later.
 	t0 := time.Now().Add(-time.Hour).Unix()
 	tB := t0 + 60
-	exec(`UPDATE grants SET created_at = $1 WHERE id = $2`, t0, old.ID)
+	fixtureUpdateGrants(t, db, `UPDATE grants SET created_at = $1 WHERE id = $2`, t0, old.ID)
 	exec(`UPDATE machine_grants SET granted_at = $1, updated_at = $1 WHERE custodian = $2`, t0, p.SlotID)
 	exec(`UPDATE slots SET enrolled_at = $1 WHERE slot_id = $2`, t0, m)
 	exec(`INSERT INTO audit_events (occurred_at, actor, action, target, details) VALUES ($1,'op','slot-onboard','person-a',$2)`,
 		t0, fmt.Sprintf(`{"anchor":%q}`, p.SlotID))
 	exec(`UPDATE slots SET generation = 0 WHERE slot_id IN ($1, $2)`, p.SlotID, m)
+	// A leaf row is never deleted (version 19's guard); the fixture stands
+	// in for a registry from before leaves were recorded.
+	exec(`ALTER TABLE slot_leaves DISABLE TRIGGER slot_leaves_guard`)
 	exec(`DELETE FROM slot_leaves WHERE slot_id = $1`, p.SlotID)
+	exec(`ALTER TABLE slot_leaves ENABLE ALWAYS TRIGGER slot_leaves_guard`)
 	exec(`UPDATE slots SET assigned_to = 'person-b', assigned_at = $1, identity_id = $2, revoked_at = NULL WHERE slot_id = $3`, tB, idB, p.SlotID)
 	// B's own grant, made after B's assignment, must survive.
 	mine := &registry.Grant{GranteeKind: "org", GranteeID: "b-reader", Producer: p.SlotID, GrantedBy: "b", Justification: "t"}
@@ -211,18 +215,14 @@ func TestSlotBindings_copubIsPerTopic(t *testing.T) {
 	// Expiry: a grant past effective_to closes with status still active.
 	saved := registry.SlotLeafClock
 	registry.SlotLeafClock = func() time.Time { return time.Now().Add(48 * time.Hour) }
-	if _, err := r.DB().ExecContext(ctx, `UPDATE grants SET effective_to = $1 WHERE id = $2`, time.Now().Add(24*time.Hour).Unix(), g1.ID); err != nil {
-		t.Fatal(err)
-	}
+	fixtureUpdateGrants(t, r.DB(), `UPDATE grants SET effective_to = $1 WHERE id = $2`, time.Now().Add(24*time.Hour).Unix(), g1.ID)
 	if l := live(); l[t1] {
 		t.Fatalf("an expired T1 grant keeps its subject live: %v", l)
 	}
 	registry.SlotLeafClock = saved
 	// The reviewer's T1/T2 scenario: A held T1; a hand-over to B ends it;
 	// B is then granted T2 only. T1 stays declared and closed.
-	if _, err := r.DB().ExecContext(ctx, `UPDATE grants SET effective_to = NULL WHERE id = $1`, g1.ID); err != nil {
-		t.Fatal(err)
-	}
+	fixtureUpdateGrants(t, r.DB(), `UPDATE grants SET effective_to = NULL WHERE id = $1`, g1.ID)
 	if rl, err := r.RelinkSlotIdentity(ctx, p.SlotID, idB); err != nil || !rl.HandedOver {
 		t.Fatalf("relink: %+v %v", rl, err)
 	}

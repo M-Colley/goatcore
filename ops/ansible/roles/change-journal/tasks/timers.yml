@@ -1,0 +1,85 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# The settle and prune timers: installed with the journal, removed with it.
+
+- name: change-journal | install the settle script
+  ansible.builtin.copy:
+    src: change-journal-settle.sh
+    dest: /usr/local/sbin/change-journal-settle
+    owner: root
+    group: root
+    mode: "0755"
+  when: change_journal_state == 'present' and change_journal_timers | bool
+
+- name: change-journal | write its settings
+  ansible.builtin.template:
+    src: change-journal.env.j2
+    dest: /etc/default/change-journal
+    owner: root
+    group: root
+    mode: "0644"
+  # No secret in it; diff: false because the check treats every env file alike.
+  diff: false
+  when: change_journal_state == 'present' and change_journal_timers | bool
+
+- name: change-journal | install the units
+  ansible.builtin.template:
+    src: "{{ item }}.j2"
+    dest: "/etc/systemd/system/{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop:
+    - change-journal-settle.service
+    - change-journal-settle.timer
+    - change-journal-prune.service
+    - change-journal-prune.timer
+  register: change_journal_units
+  when: change_journal_state == 'present' and change_journal_timers | bool
+
+- name: change-journal | settle once now, so the journal serves from the first minute
+  ansible.builtin.command: /usr/local/sbin/change-journal-settle settle
+  register: change_journal_first_settle
+  changed_when: false
+  when: change_journal_state == 'present' and change_journal_timers | bool
+
+- name: change-journal | enable and start the timers
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: true
+    state: started
+    daemon_reload: "{{ change_journal_units is changed }}"
+  loop:
+    - change-journal-settle.timer
+    - change-journal-prune.timer
+  when: change_journal_state == 'present' and change_journal_timers | bool
+
+- name: change-journal | stop and disable the timers (journal removed)
+  ansible.builtin.systemd_service:
+    name: "{{ item }}"
+    enabled: false
+    state: stopped
+  loop:
+    - change-journal-settle.timer
+    - change-journal-prune.timer
+  failed_when: false
+  when: change_journal_state == 'absent' and change_journal_timers | bool
+
+- name: change-journal | remove the script, settings and units (journal removed)
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: absent
+  loop:
+    - /etc/systemd/system/change-journal-settle.service
+    - /etc/systemd/system/change-journal-settle.timer
+    - /etc/systemd/system/change-journal-prune.service
+    - /etc/systemd/system/change-journal-prune.timer
+    - /etc/default/change-journal
+    - /usr/local/sbin/change-journal-settle
+  register: change_journal_removed
+  when: change_journal_state == 'absent' and change_journal_timers | bool
+
+- name: change-journal | reload systemd (journal removed)
+  ansible.builtin.systemd_service:
+    daemon_reload: true
+  when: change_journal_state == 'absent' and change_journal_timers | bool and change_journal_removed is changed

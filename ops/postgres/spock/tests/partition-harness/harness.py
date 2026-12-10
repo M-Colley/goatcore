@@ -4,14 +4,19 @@
 Every input is read from the file that owns it, never copied:
   - repset table lists: ops/ansible/roles/spock-mesh-peering/defaults/main.yml
     (spock_mesh_netbird_mgmt_tables) and ops/ansible/roles/ory-narrow-repset/
-    defaults/main.yml (ory_spock_inclusion_tables)
+    defaults/main.yml (ory_spock_inclusion_tables); for the admin stores no
+    role replicates yet, the tables each store declares in Go (STORE_TABLES)
   - image pins: ops/pins/fleet-pins.yaml (netbird-mgmt) and the Ory role
     default version, digest from the goatnet that digest-pins it
   - scenario names: docs/design/island-mode-write-inventory.md §10
 
 Subcommands:
   pins                       shell assignments NB_IMAGE, KRATOS_IMAGE, HYDRA_IMAGE
-  tables <db>                replicated tables of netbird | kratos | hydra
+  tables <db>                replicated tables of netbird | kratos | hydra |
+                             portal_registry | id_console_onboard | id_console_orgs
+  reset-tables <db>          the tables reset after each scenario: the replicated
+                             ones and the store's tables kept at each site
+  repset <db>                the replication set that database's tables are in
   drift-env <out> <portA> <portB> <pwvar>
                              env file for ops/ansible/roles/spock-drift-watch
   account <expect> <dump>    match spock.exception_log / spock.resolutions rows
@@ -34,16 +39,56 @@ INVENTORY = REPO / "docs/design/island-mode-write-inventory.md"
 SCENARIOS = HERE / "scenarios"
 
 # Mirrors the spock-drift-watch defaults: compare all replicated tables of
-# these three databases.
-DATABASES = ("netbird", "kratos", "hydra")
-REPSET = {"netbird": "netbird_mgmt", "kratos": "ory_narrow", "hydra": "ory_narrow"}
+# these three databases, and of the admin stores the harness replicates.
+DATABASES = ("netbird", "kratos", "hydra", "portal_registry", "id_console_onboard", "id_console_orgs")
+REPSET = {"netbird": "netbird_mgmt", "kratos": "ory_narrow", "hydra": "ory_narrow",
+          "portal_registry": "portal_registry",
+          "id_console_onboard": "id_console", "id_console_orgs": "id_console"}
+
+# The admin stores (design island-mode-multi-writer.md §2.1). No role puts
+# them in a replication set yet (program step 6), so the harness replicates
+# what each store declares as its tables: database -> [(Go file, variable)].
+# The portal's are the tables its multi-writer schema (version 5) classes as
+# replicated; its local tables (the site's name, learnt key digests, the audit
+# log) are not replicated.
+STORE_TABLES = {
+    "portal_registry": [("ops/goat-zenoh-portal/internal/registry/registry.go", "ReplicatedTables")],
+    "id_console_onboard": [("ops/goat-id-console/internal/onboardstore/store.go", "Tables"),
+                           ("ops/goat-id-console/internal/onboardstore/store.go", "ReplicatedTables")],
+    "id_console_orgs": [("ops/goat-id-console/internal/orgstore/store.go", "Tables")],
+}
+
+
+def go_string_list(path, var):
+    """The string literals of `var <var> = []string{...}` in a Go file."""
+    m = re.search(r"^var " + re.escape(var) + r" = \[\]string\{(.*?)\}", (REPO / path).read_text(), re.M | re.S)
+    if not m:
+        raise SystemExit(f"no `var {var} = []string{{...}}` in {path}")
+    names = re.findall(r'"([a-z_]+)"', m.group(1))
+    if not names:
+        raise SystemExit(f"`var {var}` in {path} lists no tables")
+    return names
 
 
 def load(path):
     return yaml.safe_load(path.read_text())
 
 
+# Tables a store keeps at each site and the harness does not replicate. They
+# are reset to their baseline after each scenario with the replicated ones, so
+# a site name one scenario records does not carry into the next.
+SITE_TABLES = {
+    "portal_registry": [("ops/goat-zenoh-portal/internal/registry/registry.go", "LocalTables")],
+}
+
+
+def reset_tables(db):
+    return tables(db) + [t for path, var in SITE_TABLES.get(db, []) for t in go_string_list(path, var)]
+
+
 def tables(db):
+    if db in STORE_TABLES:
+        return [t for path, var in STORE_TABLES[db] for t in go_string_list(path, var)]
     if db == "netbird":
         return list(load(ROLES / "spock-mesh-peering/defaults/main.yml")["spock_mesh_netbird_mgmt_tables"])
     inc = load(ROLES / "ory-narrow-repset/defaults/main.yml")["ory_spock_inclusion_tables"][db]
@@ -228,6 +273,10 @@ def main(argv):
         pins()
     elif cmd == "tables":
         print("\n".join(tables(args[0])))
+    elif cmd == "reset-tables":
+        print("\n".join(reset_tables(args[0])))
+    elif cmd == "repset":
+        print(REPSET[args[0]])
     elif cmd == "drift-env":
         drift_env(*args)
     elif cmd == "account":

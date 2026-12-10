@@ -1,6 +1,6 @@
 # Zenoh capability adoption — closing the gaps a capability review found
 
-**Status:** Design (authored 2026-06-11). Capture + adoption plan; build increments designed-not-built unless marked.
+**Status:** Built (authored 2026-06-11): increments 0–5 are built in code ("Build + rollout order, and status": `crates/panoscope-core/src/presence.rs`, `crates/panoscope-core/src/advanced_sub.rs`, `--encoding` in `crates/goat-cli/src/cmd/pubsub.rs`, router `timestamping` in both `config.json5.j2`); per-increment live-fire is operator-run. Capture + adoption plan.
 **Decision:** [ADR 1040](../adr/1040-zenoh-advanced-pubsub-liveliness-adoption.md).
 **Companion finding:** F-193.
 **Related:** [`zenoh-brokerless-consequences.md`](zenoh-brokerless-consequences.md) · `zenoh-data-fabric.md` · [`environment-health-surface.md`](environment-health-surface.md) · [`fabric-health-surface.md`](fabric-health-surface.md) · [ADR 0858](../adr/0858-zenoh-image-upstream-pivot.md) (the router-image boundary this sharpens) · [ADR 1025](../adr/1025-zenoh-dynamic-tenant-authz-slot-pool.md) · F-178 · F-177.

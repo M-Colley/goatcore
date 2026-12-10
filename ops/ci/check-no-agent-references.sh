@@ -98,9 +98,16 @@ allowed() {
   esac
 }
 
-MODE="tree"; CENSUS=0; PATHS=()
+# Every argument after `--` is a path, whatever it looks like: CI passes the
+# changed paths there, and a file may be named like an option.
+MODE="tree"; CENSUS=0; PATHS=(); only_paths=0
 for a in "$@"; do
+  if [ "$only_paths" = 1 ]; then
+    PATHS+=("$a"); MODE="paths"
+    continue
+  fi
   case "$a" in
+    --)        only_paths=1 ;;
     --staged)  MODE="staged" ;;
     --census)  CENSUS=1 ;;
     *)         PATHS+=("$a"); MODE="paths" ;;

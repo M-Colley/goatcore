@@ -15,6 +15,25 @@
                                      replaced; refuses a token inside an element
     handoff.py text-holds TEXT ARGV_JSON
                                      the person's text holds the argv, quoted for a POSIX shell
+    handoff.py stop-text REPORT      the report's own "handoff" row names each argv of its hand-off
+                                     object (command, import, then), each as a whole line, quoted
+                                     as goatbuilder quotes it
+    handoff.py journal STATUS --edge N,N,...
+                                     `federate status -o json` of one peering: every phase 1 to 14
+                                     passed at its latest line, and each phase N has an imported
+                                     edge result with its sha256 that the file still holds
+    handoff.py run-line ARGV_JSON    a goatbuilder argv from a hand-off object as one line for the
+                                     shell, with the operator's --yes after goatbuilder (run with
+                                     no terminal, a mutation refuses without it: GB-008)
+    handoff.py at14 STATUS           the same status shows the peering at phase 14 with its
+                                     evidence: phase 14 passed, no hand-off waiting, and an
+                                     acceptance that passed with nothing failed, blocked or
+                                     skipped, on the agreement in the working folder
+    handoff.py stopped STATUS N      the same status shows the peering stopped for a person at
+                                     phase N (5: the packages exchanged by hand; 10: review and
+                                     admission): phase N stopped, every phase before it passed
+                                     (an earlier by-hand stop may read 'stopped'), and no
+                                     hand-off waiting
 
 The confirm code is read from the edge run's own report and nothing else: never from the
 result file, the controller, or anything carried with the file.
@@ -25,6 +44,9 @@ import shlex
 import sys
 
 TOKENS = ("{result}", "{code}")
+# The phases that stop for a person and hand nothing off: 5 (the packages exchanged by hand)
+# and 10 (review and admission).
+BY_HAND = (5, 10)
 
 
 def die(msg):
@@ -66,7 +88,8 @@ def argv(v, what, allow_null=False):
 
 
 def code_of(sha256):
-    h = sha256.lower()
+    # goatbuilder writes sha256:<hex>, as in its journal and carry entries; bare hex is read too.
+    h = sha256.lower().removeprefix("sha256:")
     if not re.fullmatch(r"[0-9a-f]{64}", h):
         die(f"result_sha256 is not a sha256: {sha256!r}")
     d = h[:32]
@@ -116,7 +139,7 @@ def cmd_wayback(path):
         die("the way-back object names no result_path")
     if not isinstance(code, str) or norm_code(code) != norm_code(code_of(str(sha))):
         die(f"confirm_code {code!r} is not the first 32 hex digits of result_sha256 {sha!r}")
-    print(json.dumps({"result_path": rp, "result_sha256": sha.lower(), "confirm_code": code,
+    print(json.dumps({"result_path": rp, "result_sha256": sha.lower().removeprefix("sha256:"), "confirm_code": code,
                       "import": argv(h.get("import"), "import"), "then": argv(h.get("then"), "then")}))
 
 
@@ -147,6 +170,115 @@ def cmd_text_holds(text_path, a):
     print(line)
 
 
+SAFE = re.compile(r"[A-Za-z0-9\-_./=:@%+,]+")
+
+
+def shell_line(a):
+    """An argv as one line for a POSIX shell, as goatbuilder writes it (handoff::shell_line):
+    a word of only safe characters as it is, any other in single quotes."""
+    return " ".join(x if x and SAFE.fullmatch(x) else "'" + x.replace("'", "'\\''") + "'" for x in a)
+
+
+def cmd_stop_text(path):
+    doc = load(path)
+    h = find_handoff(doc)
+    if not h:
+        die(f"{path}: no hand-off object")
+    rows = [c.get("detail") or "" for c in (doc.get("checks") or []) if isinstance(c, dict) and c.get("name") == "handoff"]
+    if not rows:
+        die(f"{path}: no handoff row: the person reads no text for this stop")
+    have = {l.strip() for t in rows for l in t.splitlines()}
+    named = []
+    for member in ("command", "import", "then"):
+        a = argv(h.get(member), member, allow_null=True)
+        if a is None:
+            continue
+        line = shell_line(a)
+        if line not in have:
+            die(f"{member}: the stop's text has no line `{line}`")
+        named.append(member)
+    print("the stop's text names " + ", ".join(named))
+
+
+def one_peering(path):
+    d = load(path)
+    ps = d.get("peerings") if isinstance(d, dict) else None
+    if not isinstance(ps, list) or len(ps) != 1 or not isinstance(ps[0], dict):
+        die(f"{path}: not the status of exactly one peering")
+    return ps[0]
+
+
+def latest(p):
+    last = {}
+    for x in p.get("phases") or []:
+        if isinstance(x, dict) and isinstance(x.get("phase"), int):
+            last[x["phase"]] = x
+    return last
+
+
+def cmd_journal(path, edge):
+    p = one_peering(path)
+    last = latest(p)
+    bad = [n for n in range(1, 15) if (last.get(n) or {}).get("outcome") != "passed"]
+    if bad:
+        die("phases not passed at their latest line: " + ", ".join(f"{n} ({(last.get(n) or {}).get('outcome', 'none')})" for n in bad))
+    imp = {}
+    for i in p.get("imported") or []:
+        if isinstance(i, dict) and isinstance(i.get("phase"), int):
+            imp[i["phase"]] = i
+    for n in edge:
+        i = imp.get(n)
+        if not i:
+            die(f"phase {n}: no edge result imported")
+        if not re.fullmatch(r"sha256:[0-9a-f]{64}", str(i.get("sha256", ""))):
+            die(f"phase {n}: the import names no sha256: {i.get('sha256')!r}")
+        if i.get("file_now") != "as imported":
+            die(f"phase {n}: {i.get('file')} is not as imported: {i.get('file_now')!r}")
+    print("phases 1 to 14 passed; imported: " + ", ".join(f"{n} {imp[n]['sha256']}" for n in edge))
+
+
+def cmd_at14(path):
+    p = one_peering(path)
+    x = latest(p).get(14)
+    if not x or x.get("outcome") != "passed":
+        die(f"phase 14 is not passed: {x!r}")
+    if p.get("handoff"):
+        die(f"a hand-off is still waiting: {json.dumps(p['handoff'])[:300]}")
+    a = p.get("acceptance")
+    if not isinstance(a, dict):
+        die("the status shows no acceptance")
+    c = a.get("counts") or {}
+    if a.get("verdict") != "PASS" or any(c.get(k, 0) for k in ("FAIL", "BLOCKED", "SKIP")) or not c.get("PASS"):
+        die(f"the acceptance did not pass whole: verdict {a.get('verdict')!r}, counts {c}")
+    if a.get("agreement") != "current":
+        die(f"the acceptance is on another agreement: {a.get('agreement')!r}")
+    print(f"phase 14 passed at {x.get('at')}; acceptance PASS {c} at {a.get('path')}")
+
+
+def cmd_stopped(path, n):
+    p = one_peering(path)
+    last = latest(p)
+    x = last.get(n)
+    if not x or x.get("outcome") != "stopped":
+        die(f"phase {n} is not stopped for a person: {x!r}")
+    # An earlier by-hand stop (5 or 10) stays 'stopped' at its latest line once the run carries
+    # on past it: goatbuilder records no pass for the operator's step.
+    bad = [k for k in range(1, n) if (last.get(k) or {}).get("outcome") != "passed"
+           and not (k in BY_HAND and (last.get(k) or {}).get("outcome") == "stopped")]
+    if bad:
+        die(f"phase {n} stopped, but phases before it did not pass: " + ", ".join(f"{k} ({(last.get(k) or {}).get('outcome', 'none')})" for k in bad))
+    if p.get("handoff"):
+        die(f"a hand-off is waiting at the phase-{n} stop: {json.dumps(p['handoff'])[:300]}")
+    print(f"stopped for a person at phase {n}; phases 1 to {n - 1} passed")
+
+
+def cmd_run_line(a):
+    a = argv(json.loads(a), "argv")
+    if a[0] != "goatbuilder":
+        die(f"not a goatbuilder argv: {a[0]!r}")
+    print(shlex.join([a[0]] + ([] if "--yes" in a[1:] else ["--yes"]) + a[1:]))
+
+
 def main(av):
     if len(av) >= 2 and av[0] == "next":
         cmd_next(av[1])
@@ -160,6 +292,25 @@ def main(av):
         return
     if len(av) == 3 and av[0] == "text-holds":
         cmd_text_holds(av[1], av[2])
+        return
+    if len(av) == 2 and av[0] == "stop-text":
+        cmd_stop_text(av[1])
+        return
+    if len(av) == 4 and av[0] == "journal" and av[2] == "--edge":
+        try:
+            edge = [int(n) for n in av[3].split(",")]
+        except ValueError:
+            die(f"--edge is not a list of phases: {av[3]!r}")
+        cmd_journal(av[1], edge)
+        return
+    if len(av) == 2 and av[0] == "run-line":
+        cmd_run_line(av[1])
+        return
+    if len(av) == 3 and av[0] == "stopped" and av[2].isdigit():
+        cmd_stopped(av[1], int(av[2]))
+        return
+    if len(av) == 2 and av[0] == "at14":
+        cmd_at14(av[1])
         return
     die(__doc__.strip().splitlines()[0] + "; see the module text for the forms")
 

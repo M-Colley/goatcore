@@ -1,6 +1,6 @@
 # ADR 1024 — goat-cli internationalization: English-arbiter catalogs, locale-invariant machine surface
 
-**Status:** Proposed
+**Status:** Accepted — built: Fluent catalogs for English and 30 other languages (`crates/goat-cli/i18n/`), `--lang` / `GOAT_LANG` selection with English fallback (`crates/goat-cli/src/i18n.rs`, `main.rs`), and bilingual error prose with the English binding (`goat-errors`). The global `--bilingual` / `GOAT_BILINGUAL` opt-in of §7 is not built.
 **Date:** 2026-06-04
 **Repo scope:** goat core (`crates/goat-cli`)
 **Related:** [ADR 1019](1019-goat-cli-unified-operator-binary.md) (goat-cli as the operator surface) · [ADR 0112](0112-tech-strategy-workload-shape-language-boundary.md) (language-boundary discipline) · design `goat-cli.md` §Conventions item 10 (operator-facing help text) · `edge-attachment-growth-strategy.md` item D (i18n of partner-facing surfaces)

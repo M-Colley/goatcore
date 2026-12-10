@@ -27,7 +27,8 @@
 #                         the bundle port on the tunnel address, the outbound forward on
 #                         the edge's internal address
 #   drill additions       what only this harness runs: the core's REST port 8000 and the
-#                         SPIRE server as the engine runs it (8443) on the internal network,
+#                         SPIRE server's bundle endpoint as the engine publishes it (8444,
+#                         roles/spire's spire_federation_bundle_host_port) on the internal network,
 #                         and the probe sessions' REST ports on the edge's internal side
 # Under the ref's rule set those two lists are empty: the rule set is the whole
 # declaration, and the drill's own surfaces are in it only as the deployment's named,
@@ -145,7 +146,7 @@ ns_drill() {
         l="$l${l:+, }$(probe_port "$3" "$t" 8101), $(probe_port "$3" "$t" 8102), $(probe_port "$3" "$t" 8103)"
       done
       echo "{\"tcp\": [$l], \"udp\": []}" ;;
-    core:mgmt) echo '{"tcp": [8000, 8443], "udp": []}' ;;
+    core:mgmt) echo '{"tcp": [8000, 8444], "udp": []}' ;;
     *) echo '{"tcp": [], "udp": []}' ;;
   esac
 }

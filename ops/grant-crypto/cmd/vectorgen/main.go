@@ -77,11 +77,11 @@ func main() {
 	baseBundle := mustJSON(bundle)
 
 	artifacts := map[string]conformance.Artifact{
-		"base":            {Envelope: baseEnv, Bundle: baseBundle, Keyexpr: keyexpr},
-		"env-wrong-gen":   {Envelope: mutateJSON(baseEnv, func(m map[string]any) { m["gen"] = generation + 1 }), Bundle: baseBundle, Keyexpr: keyexpr},
-		"env-tampered-ct": {Envelope: mutateJSON(baseEnv, func(m map[string]any) { m["ct"] = flipB64(m["ct"].(string)) }), Bundle: baseBundle, Keyexpr: keyexpr},
-		"env-v2-suite":    {Envelope: mutateJSON(baseEnv, func(m map[string]any) { m["suite"] = string(envelope.SuiteV2X25519MLKEM768) }), Bundle: baseBundle, Keyexpr: keyexpr},
-		"bundle-tampered": {Envelope: baseEnv, Bundle: mutateBundleMemberCT(baseBundle, "member"), Keyexpr: keyexpr},
+		"base":              {Envelope: baseEnv, Bundle: baseBundle, Keyexpr: keyexpr},
+		"env-wrong-gen":     {Envelope: mutateJSON(baseEnv, func(m map[string]any) { m["gen"] = generation + 1 }), Bundle: baseBundle, Keyexpr: keyexpr},
+		"env-tampered-ct":   {Envelope: mutateJSON(baseEnv, func(m map[string]any) { m["ct"] = flipB64(m["ct"].(string)) }), Bundle: baseBundle, Keyexpr: keyexpr},
+		"env-unknown-suite": {Envelope: mutateJSON(baseEnv, func(m map[string]any) { m["suite"] = "v0-unknown" }), Bundle: baseBundle, Keyexpr: keyexpr},
+		"bundle-tampered":   {Envelope: baseEnv, Bundle: mutateBundleMemberCT(baseBundle, "member"), Keyexpr: keyexpr},
 	}
 
 	ptB64 := base64.StdEncoding.EncodeToString(plaintext)
@@ -100,7 +100,7 @@ func main() {
 			Expect: conformance.Expect{Result: "reject", Reason: "open-failed"}},
 		{Name: "tampered ciphertext", Artifact: "env-tampered-ct", Member: "member", Verify: "keyservice",
 			Expect: conformance.Expect{Result: "reject", Reason: "open-failed"}},
-		{Name: "unsupported suite on the envelope", Artifact: "env-v2-suite", Member: "member", Verify: "keyservice",
+		{Name: "unsupported suite on the envelope", Artifact: "env-unknown-suite", Member: "member", Verify: "keyservice",
 			Expect: conformance.Expect{Result: "reject", Reason: "unsupported-suite"}},
 		{Name: "tampered bundle (a member's wrapped key altered after signing)", Artifact: "bundle-tampered", Member: "member", Verify: "keyservice",
 			Expect: conformance.Expect{Result: "reject", Reason: "bad-signature"}},

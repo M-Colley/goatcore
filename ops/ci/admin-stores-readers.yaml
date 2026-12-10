@@ -1,0 +1,211 @@
+# Every file outside the migration tool that names an old admin database
+# (portal_registry, id_console_onboard, id_console_orgs) as a word, and how it
+# behaves when admin_stores_shared_database is true (ADR 1296). Read by
+# ops/ci/check-admin-stores-readers.py, which explains the classes:
+#
+#   pending       still opens the old database whatever the flag says
+#   follows-flag  opens it only while the flag is false; names the flag
+#   old-layout    describes or tests the old layout on purpose; opens nothing
+#   schema        names only the schema in goat_admin
+#
+# While any entry is pending, nothing outside a tests/ directory may set the
+# flag true: a goatnet whose flag is on would still have these readers on the
+# old databases.
+files:
+  # The store roles: database, owner, grants, DSNs, hub record.
+  - path: ops/ansible/roles/goat-zenoh-portal-store/defaults/main.yml
+    class: follows-flag
+    why: portal_db_database is portal_db_name only while the flag is false, goat_admin (schema portal_db_schema) otherwise; the DSN follows it
+  - path: ops/ansible/roles/goat-zenoh-portal-store/tests/render-test.yml
+    class: follows-flag
+    why: renders the DSN with the flag false (the old database, byte for byte) and true (goat_admin)
+  - path: ops/ansible/roles/goat-zenoh-portal-store/tests/shared-database/run.sh
+    class: follows-flag
+    why: the role with the flag true, on a new site, a refused one and one merge.sh moved; one run with it false
+  - glob: ops/ansible/roles/goat-zenoh-portal-store/tests/schema/**
+    class: old-layout
+    why: tests the registry in its own database, the layout while the flag is false; a throwaway container
+  - glob: ops/ansible/roles/goat-zenoh-portal-store/tests/hub-record/**
+    class: old-layout
+    why: tests the hub record in the registry's own database, the layout while the flag is false; a throwaway container
+  - path: ops/ansible/roles/id-admin-console-store/defaults/main.yml
+    class: follows-flag
+    why: each store's database is its old one only while the flag is false, goat_admin (its schema) otherwise; the DSNs follow it
+  - path: ops/ansible/roles/id-admin-console-store/tests/render-test.yml
+    class: follows-flag
+    why: renders the DSNs with the flag false (the old databases, byte for byte) and true (goat_admin)
+  - path: ops/ansible/roles/id-admin-console-store/tests/shared-database/run.sh
+    class: follows-flag
+    why: the role with the flag true, on a new host, a refused site and one merge.sh moved; one run with it false
+  - path: ops/ansible/roles/id-admin-console-store/tests/spock-access/run.sh
+    class: schema
+    why: names the console's two schemas in goat_admin, where Spock replicates it, in the console's DSNs and its replication set; opens no old database
+  - path: ops/goat-zenoh-portal/installer/hub.sql
+    class: follows-flag
+    why: installed into the registry's database, goat_admin when the flag is true; finds the re-seed table in schema portal_registry there, in public otherwise
+  - path: ops/ansible/roles/goat-zenoh-portal/templates/portal.env.j2
+    class: follows-flag
+    why: the env file's comment names the old database only while the flag is false, the registry's schema of goat_admin otherwise
+  - path: ops/postgres/spock/tests/init-admin-stores/run.sh
+    class: follows-flag
+    why: boots the init scripts with the flag unset, false and true; a throwaway container
+  - path: ops/ansible/roles/goat-zenoh-portal-store/tests/born-shared.yml
+    class: follows-flag
+    why: the example new goatnet's DSNs and postgres-a .env with the flag true, and with it false
+  - path: ops/postgres/spock/init/01b-admin-store-databases.sh
+    class: follows-flag
+    why: a new host's first boot creates the three old databases only when it is born with the flag false (GOAT_ADMIN_STORES_SHARED unset or false)
+  - path: ops/postgres/spock/conf/pg_hba.conf
+    class: follows-flag
+    why: admits each login to its old database and to goat_admin; opens nothing itself
+
+  # Readers outside the store roles.
+  - path: ops/ansible/roles/budget-notify/defaults/main.yml
+    class: follows-flag
+    why: budget-notify reads the registry's database and schema from goat-zenoh-portal-store's defaults; a comment names the old database
+  - glob: ops/ansible/roles/budget-notify/tests/**
+    class: follows-flag
+    why: renders the notifier's unit under both values of the flag
+  - path: ops/ansible/roles/goat-zenoh/defaults/main.yml
+    class: follows-flag
+    why: the lazy-storage pre-flight reads the registry's database and schema from goat-zenoh-portal-store's defaults; a comment names the old database
+  - path: ops/ansible/roles/goat-zenoh/tests/lazy-registry-location.sh
+    class: follows-flag
+    why: runs the pre-flight's read under both values of the flag, against a stand-in docker
+  - path: ops/ansible/roles/spock-hub-directives/defaults/main.yml
+    class: follows-flag
+    why: the owner's re-assert reads the registry's database and schema from goat-zenoh-portal-store's defaults; a comment names the old database
+  - path: ops/ansible/roles/spock-hub-directives/README.md
+    class: follows-flag
+    why: says which database and schema the re-assert writes under each value of the flag
+  - path: ops/ansible/roles/spock-hub-directives/files/spock-hub-directives.sh
+    class: follows-flag
+    why: re-asserts in the database and schema the role names (HUB_DIRECTIVES_PORTAL_DB, HUB_DIRECTIVES_PORTAL_SCHEMA); a comment names the old database
+  - glob: ops/ansible/roles/spock-hub-directives/tests/**
+    class: follows-flag
+    why: tests the re-assert and the env file under both values of the flag
+  - path: ops/ansible/roles/spock-drift-watch/files/spock-drift-watch.sh
+    class: follows-flag
+    why: reads the portal registry's apply log in the database and schema the role names (SPOCK_DRIFT_APPLY_DB, SPOCK_DRIFT_APPLY_SCHEMA); portal_registry is the default when none is named
+  - path: ops/ansible/roles/spock-drift-watch/defaults/main.yml
+    class: follows-flag
+    why: names the registry's database and schema from goat-zenoh-portal-store's defaults; a comment names the old database
+  - path: ops/ansible/roles/spock-drift-watch/README.md
+    class: follows-flag
+    why: says which database and schema drift-watch reads under each value of the flag
+  - glob: ops/ansible/roles/spock-drift-watch/tests/**
+    class: follows-flag
+    why: tests drift-watch on both layouts, in throwaway containers
+  - path: ops/ansible/roles/spock-mesh-peering/defaults/main.yml
+    class: follows-flag
+    why: the schema floor is keyed by store and read where the store role puts it; the replication-set example is the old layout, which no goatnet replicates (rollout step 5 names goat_admin)
+  - glob: ops/ansible/roles/spock-mesh-peering/tests/schema-floor/**
+    class: follows-flag
+    why: the schema-floor test reads the floor under both values of the flag
+  - glob: ops/ansible/roles/spock-mesh-peering/tests/group_vars/**
+    class: schema
+    why: the 2-node test's goat_admin entry names each store's schema in goat_admin (portal_registry.vendors and the console's two)
+  - path: ops/ansible/roles/spock-mesh-peering/tests/run-test.sh
+    class: schema
+    why: makes goat_admin with the three store schemas in a throwaway container and checks a row of each replicates
+  - path: ops/scripts/portal_registry_pg.py
+    class: follows-flag
+    why: reads the registry where the goatnet's group_vars and the store role's defaults put it; portal_registry is the default when the caller names no goatnet
+  - path: ops/scripts/test_portal_registry_pg.py
+    class: follows-flag
+    why: tests the helper's database and schema under both values of the flag
+  - path: ops/federation/standup/test_preflight_live.py
+    class: follows-flag
+    why: tests that the slot check passes a registry's schema in goat_admin to sync-slot-anchors
+  - path: tests/test_portal_install_sql_refusal.py
+    class: old-layout
+    why: renders the store role's image check with the flag unset, the old layout; runs a stand-in docker, opens no database
+  - glob: ops/compose/mgmt-host/monitoring/tests/**
+    class: follows-flag
+    why: the Spock alert tests take a series of the old database and one of goat_admin with its schema label
+  - path: ops/ci/check-portal-install-sql-pin.py
+    class: schema
+    why: names portal_registry as the schema of goat_admin a pinned portal image must install into (install-sql --schema); reads two files and opens no database
+  - path: ops/ci/check-admin-repset-tables.py
+    class: schema
+    why: keys each store by its name, its schema in goat_admin; reads source files and opens no database
+  - path: ops/e2e/vm/README.md
+    class: schema
+    why: describes the harness's goat_admin entry, where portal_registry is the name of the registry schema's replication set; opens nothing
+  - path: ops/e2e/vm/founder.sh
+    class: schema
+    why: with --write-classes the lab goatnet is born on goat_admin; portal_registry is the name of the replication set that carries the registry's schema there (spock-mesh-peering's spock_mesh_goat_admin_database); it opens no database by that name
+  - path: ops/goatbuilder/endstate/catalog.yaml
+    class: follows-flag
+    why: a joining site's portal gap waits on the old database replicating only while the flag is false, on goat_admin (shared_database) otherwise
+  - path: docs/design/island-mode-multi-writer.md
+    class: follows-flag
+    why: names the three databases as the layout while the flag is false, and goat_admin's schemas while it is true
+  - path: docs/operations/portal-postgres-cutover.md
+    class: follows-flag
+    why: the cutover fills the registry's own database; with the flag true its plays refuse, and a site moves to goat_admin with drive.sh
+  - path: docs/operations/id-console-postgres-cutover.md
+    class: follows-flag
+    why: the cutover fills the stores' own databases; with the flag true its plays refuse, and a site moves to goat_admin with drive.sh
+
+  # The old layout on purpose.
+  - path: ops/errors/catalog.d/GB-593.yaml
+    class: old-layout
+    why: the refusal names the old databases a site's data may still be in; opens nothing
+  - path: docs/reference/errors/GB-593.md
+    class: old-layout
+    why: the page generated from GB-593.yaml
+  - path: ops/errors/catalog.d/GB-622.yaml
+    class: old-layout
+    why: the refusal names the old databases a site on the old layout keeps the stores in; opens nothing
+  - path: docs/reference/errors/GB-622.md
+    class: old-layout
+    why: the page generated from GB-622.yaml
+  - path: ops/goat-zenoh-portal/internal/registry/shared_database_test.go
+    class: schema
+    why: installs the registry into schema portal_registry of a test database
+  - path: ops/goat-zenoh-portal/internal/registrytest/registrytest.go
+    class: schema
+    why: REGISTRYTEST_SCHEMA=portal_registry installs every test registry in that schema
+  - path: ops/ansible/tests/psql-search-path/test_login_owned_database.py
+    class: old-layout
+    why: tests the guards against a database a store's login owns, which only the old layout has (goat_admin belongs to the bootstrap role); throwaway containers
+  - glob: ops/postgres/spock/tests/partition-harness/**
+    class: old-layout
+    why: tests island mode as ADR 1165 configures it, three replicated databases, in throwaway containers; it moves to goat_admin with ADR 1296 rollout step 5, which no goatnet runs
+  - path: ops/ansible/roles/change-journal/vars/main.yml
+    class: old-layout
+    why: the change journal refuses the admin stores' databases by name, old and new; it opens none of them
+  - path: ops/ansible/roles/change-journal/README.md
+    class: old-layout
+    why: lists the databases the change journal refuses; opens nothing
+  - path: ops/ci/check-postgres-psql-search-path.py
+    class: old-layout
+    why: its self-test fixtures name a database in psql command lines; no database is opened
+  - path: ops/goat-zenoh-portal/internal/config/operator_keys_test.go
+    class: old-layout
+    why: a DSN string in a configuration parser test; no database is opened
+  - path: docs/adr/1295-the-portal-registry-applies-a-replicated-record-only-from-a-site-that-may-write-it.md
+    class: old-layout
+    why: a decision record states the layout as it was decided
+  - path: tests/test_vm_harness_goat_admin.py
+    class: schema
+    why: checks the harness's goat_admin entry, where portal_registry is the name of the registry schema's replication set; reads source files and opens no database
+  - path: tests/test_endstate_absent_reason.py
+    class: old-layout
+    why: tests the catalog's gap rule with spock_mesh_databases values in the old layout; no database is opened
+  - path: crates/goatbuilder/tests/join_node_third_site.rs
+    class: old-layout
+    why: a test goatnet's group_vars declare the old database's replication so join-node plans the portal; no database is opened
+  - path: docs/design/goatbuilder.md
+    class: old-layout
+    why: states that a joining site's portal waits on the old database joining replication (ADR 1165 step 6); opens nothing
+  - path: docs/design/goatbuilder-v1-gate.md
+    class: old-layout
+    why: row I1 records the stores' schema versions read in their own databases on a founder run; opens nothing
+  - path: ops/ansible/site-extract.yml
+    class: follows-flag
+    why: goatbuilder extract's read-only play; reads the portal registry and the id console onboard store in their old databases only while admin_stores_shared_database is false, in goat_admin (their schemas) otherwise
+  - path: tests/test_site_extract_reads.py
+    class: old-layout
+    why: runs the extract's reads against stand-in databases named as in the old layout, in a throwaway postgres container; opens nothing on a goatnet

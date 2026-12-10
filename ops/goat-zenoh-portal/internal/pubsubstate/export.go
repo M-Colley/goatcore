@@ -63,15 +63,12 @@ func Snapshot(ctx context.Context, reg *registry.Registry, schemas SchemaBodyRea
 				return nil, fmt.Errorf("list schemas for topic %d: %w", t.ID, err)
 			}
 			for _, s := range schemaRows {
-				if schemas == nil {
-					return nil, fmt.Errorf("schema body reader is nil but topic %d has %d schema rows", t.ID, len(schemaRows))
+				// A row from before schema version 21 has its bytes only in
+				// its file, which needs the reader.
+				if s.Content == nil && schemas == nil {
+					return nil, fmt.Errorf("schema body reader is nil but topic %d schema %s is in a file", t.ID, s.Version)
 				}
-				rc, err := schemas.Open(s.FilePath)
-				if err != nil {
-					return nil, fmt.Errorf("open schema body %s: %w", s.FilePath, err)
-				}
-				body, err := io.ReadAll(rc)
-				_ = rc.Close()
+				body, err := s.Body(func(rel string) (io.ReadCloser, error) { return schemas.Open(rel) })
 				if err != nil {
 					return nil, fmt.Errorf("read schema body %s: %w", s.FilePath, err)
 				}

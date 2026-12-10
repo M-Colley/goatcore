@@ -1,6 +1,6 @@
 # ADR 1055 — goat-relay observability: structured logging + self-stats endpoint + anomaly-classifying processor
 
-**Status:** Proposed — drop counters built; structured logging, stats endpoint, and the anomaly processor are designed-not-built (plan C12). Design: `../design/relay-observability.md`.
+**Status:** Proposed — built in part: drop counters, per-peer forwarded byte and frame counters, and the default-off stats endpoint (`goat-relay/src/stats.rs`, `--stats-addr`). Structured `tracing` logging, the anomaly processor and its alert rules are not built (plan C12). Design: `../design/relay-observability.md`.
 **Repo scope:** goat core — `goat-relay/` (logging + stats), `ops/relay/health/` (the existing external prober + diagnostics page), the relay ansible role.
 **Related:** F-228 · F-220 · `relay-health-dashboard.md` (the black-box external probe this complements) · [ADR 1036](1036-environment-health-surface.md) (the honesty-graded reveal discipline reused here).
 
@@ -19,7 +19,7 @@ Build, in order: `tracing`+JSON with a per-connection span; the stats counters �
 
 ## Alternatives considered
 
-- **Raw metrics dashboard only (no processor).** Rejected per operator direction — leaving a human to spot race/wedge/flap patterns in raw graphs is what made this RCA slow; the page must classify.
+- **Raw metrics dashboard only (no processor).** Rejected — leaving a human to spot race/wedge/flap patterns in raw graphs is what made this RCA slow; the page must classify.
 - **Push metrics to the central observability stack instead of a relay endpoint.** Relays are not fabric peers and the external probe path must work when the mesh is down; pull from a relay-side endpoint keeps the black-box and white-box paths aligned. (OTLP/central audit can still consume it later.)
 - **Verbose `eprintln` logging.** Rejected — unstructured, uncorrelated, and on the hot path it is a log-flood DoS.
 

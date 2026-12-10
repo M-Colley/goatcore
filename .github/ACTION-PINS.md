@@ -1,6 +1,6 @@
 # Workflow action references and permissions
 
-Built: external actions in the current workflows use full upstream commit SHAs. Four workflows, `_release-binary.yml`, `ansible-syntax-check.yml`, `ci.yml` and `ory-consent-image.yml`, are changed separately and still reference tags. Version comments record the previously selected tag or branch. This change keeps the existing action major versions and build commands.
+Built: every external action in the workflows and the local actions uses a full upstream commit SHA. Version comments record the previously selected tag or branch. This change keeps the existing action major versions and build commands.
 
 Built: workflows without explicit token defaults now start with `contents: read`. Existing job-level publishing permissions remain unchanged. Review token permissions when adding steps, especially reusable workflow callers.
 

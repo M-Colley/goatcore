@@ -150,7 +150,10 @@ pub async fn run(ctx: &super::Ctx, args: TutorArgs) -> anyhow::Result<()> {
                 println!("tutor progress reset. (was already at the start)")
             }
             Err(e) => {
-                anyhow::bail!("could not reset tutor progress at {}: {e}", progress_path.display());
+                anyhow::bail!(
+                    "could not reset tutor progress at {}: {e}",
+                    progress_path.display()
+                );
             }
         }
         if args.list {
@@ -171,7 +174,10 @@ pub async fn run(ctx: &super::Ctx, args: TutorArgs) -> anyhow::Result<()> {
     let interactive = std::io::stdin().is_terminal() && std::io::stdout().is_terminal();
     if !interactive {
         // Never block on a non-TTY — show the outline and how to start.
-        println!("goat tutor — a hands-on tour of the fabric ({} lessons).", LESSONS.len());
+        println!(
+            "goat tutor — a hands-on tour of the fabric ({} lessons).",
+            LESSONS.len()
+        );
         println!("Run it on a terminal to step through interactively:");
         for (i, l) in LESSONS.iter().enumerate() {
             println!("  {:>2}. {}", i + 1, l.title);
@@ -183,11 +189,16 @@ pub async fn run(ctx: &super::Ctx, args: TutorArgs) -> anyhow::Result<()> {
 
     let mut idx = load_progress(&progress_path);
     if idx >= LESSONS.len() {
-        println!("You've finished the tutor. Starting over — `goat tutor --reset` to clear progress.");
+        println!(
+            "You've finished the tutor. Starting over — `goat tutor --reset` to clear progress."
+        );
         idx = 0;
     }
 
-    println!("goat tutor — {} lessons. [Enter] advances · [q] quits (progress is saved).", LESSONS.len());
+    println!(
+        "goat tutor — {} lessons. [Enter] advances · [q] quits (progress is saved).",
+        LESSONS.len()
+    );
     while idx < LESSONS.len() {
         let l = &LESSONS[idx];
         println!();
@@ -200,8 +211,14 @@ pub async fn run(ctx: &super::Ctx, args: TutorArgs) -> anyhow::Result<()> {
             println!();
             println!("  (running it now in the sandbox)");
             println!();
-            crate::cmd::hello::run(ctx, crate::cmd::hello::HelloArgs { sandbox: true, json: false })
-                .await?;
+            crate::cmd::hello::run(
+                ctx,
+                crate::cmd::hello::HelloArgs {
+                    sandbox: true,
+                    json: false,
+                },
+            )
+            .await?;
         }
 
         // Save progress as "next lesson" before waiting, so a quit resumes
@@ -209,7 +226,10 @@ pub async fn run(ctx: &super::Ctx, args: TutorArgs) -> anyhow::Result<()> {
         save_progress(&progress_path, idx + 1);
 
         if !wait_enter_or_quit() {
-            println!("Paused at lesson {}. Resume any time with `goat tutor`.", idx + 2);
+            println!(
+                "Paused at lesson {}. Resume any time with `goat tutor`.",
+                idx + 2
+            );
             return Ok(());
         }
         idx += 1;
@@ -253,7 +273,10 @@ fn save_progress(path: &std::path::Path, next: usize) {
     // promise false — visible now, still non-fatal (the tour itself
     // shouldn't die over a progress-file write).
     if let Err(e) = std::fs::write(path, serde_json::to_string(&body).unwrap_or_default()) {
-        eprintln!("⚠ could not save tutor progress to {}: {e} — resuming later may restart the tour", path.display());
+        eprintln!(
+            "⚠ could not save tutor progress to {}: {e} — resuming later may restart the tour",
+            path.display()
+        );
     }
 }
 

@@ -36,6 +36,7 @@ import (
 )
 
 func main() {
+	requireFIPS()
 	if err := run(); err != nil {
 		fmt.Fprintf(os.Stderr, "name-snapshot-sign: %v\n", err)
 		os.Exit(1)

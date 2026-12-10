@@ -100,6 +100,80 @@ components:
   member that does not run a component declares `absent: true` with a reason
   instead of receiving an inert pin, because an inert pin implies a service that
   is not there and trips guards that read the key as "this env deploys it".
+- **An opt-in component runs only where a goatnet asks for it** (built). A
+  component that declares `opt_in: true` resolves only for a goatnet whose own
+  row lists it, `opt_in: [<component>, ...]`; for every other goatnet it is
+  absent, with no deviation to write. Such a goatnet does not write it into any
+  member's `pins.yml`, leaves it out of its intent's `components`, and
+  `goatbuilder deploy`, `deploy-component.sh` and `verify` refuse it for that
+  goatnet (GB-003). Its var is governed only for the members of a goatnet that
+  opted in, so a member elsewhere that sets it by hand (to run the play by
+  hand) is checked against `ops/pins/unmigrated-pins.txt` as before, not refused
+  as a hand pin shadowing a generated one. So a new opt-in row changes no
+  existing goatnet's resolved components, nor what `--check` says of it. It still changes the table's bytes, so each committed intent's
+  `sources` hash moves and the intent is signed again, as for an image bump.
+  Inside a goatnet that opts in, deviations work as for any component (a
+  member may be `absent: true`). A deviation with a `value:` for a goatnet
+  that did not opt in, or for one of its members, is refused, and so is an
+  `opt_in:` list that names a component which is not opt-in. A goatlite lists
+  none, so `goatlite-render.py` writes no deviation for one. Both avenues
+  resolve it the same way (`ops/goatbuilder/parity-pins-opt-in.sh`). The
+  release ladder's rungs must opt in before `rc.sh` can put a candidate on
+  them. A rung that has not opted in refuses the candidate's value deviation.
+- **A member group of a target type carries the type's components** (built;
+  ADR 1257 decision 2). When a member group is the group of a target type that
+  declares components (its `services:`, its `may_run:`, its `carries:` and its
+  phases' `component:`, in
+  `ops/goatbuilder/targets/` or the overlay's), its `pins.yml` names exactly
+  those components and no other: a goat-processors machine's group carries
+  `goat_processors_runner_release` and none of the core set. An opt-in
+  component that some type declares lands only in the groups of a type that
+  lists it, so a goatnet that opts in to it does not put it on its core groups.
+  An opt-in component no type declares keeps the goatnet-wide placement above.
+  A group name can fit several types' group templates (core's
+  `{site_us}_hosts` also fits `beta_goat_processors_hosts`); the template with
+  the most literal text decides, and types that share it (core and phone) share
+  the group and its components. A type's `may_run:` names components a machine
+  of it may also run, put there by `goatbuilder deploy` and never by
+  `join-node`: the network tap lists first-bite, so a tap's group carries
+  `first_bite_release` beside `goatrope_release`
+  (`crates/goatbuilder/tests/tap_may_run_first_bite.rs`). A type's `carries:`
+  names components whose pins its own phases read: network-jump's group carries
+  the two SPIRE images and herd-connector's and no other
+  (`crates/goatbuilder/tests/network_jump_carries_its_images.rs`).
+  `goatbuilder diff`, `verify`, `status` and `deploy` read which groups carry a
+  component from these files, so each expects the type's components on its
+  machines and nothing else. Both avenues render the same bytes
+  (`crates/goatbuilder/tests/member_group_components.rs`).
+- **A member deviation names what it overrides** (built, ADR 1256). Precedence
+  is member deviation, then goatnet deviation, then fleet, so a member
+  deviation written before a goatnet-level change (a hotfix deviation, a
+  graduation, a fleet bump) would keep winning and the member would silently
+  miss the change. A member deviation with a `value:` therefore carries
+  `over:`, the value its goatnet resolves the component to without it: a ref,
+  `absent`, or `none` (fleet null and no goatnet deviation).
+  `generate-pins.py`, `report.py` and `goatbuilder pins` refuse a member
+  deviation whose `over:` no longer matches (GB-357), and one with no `over:`
+  (GB-358); both messages print the `over:` line to paste. An `absent: true`
+  member shadows nothing and needs none; a goatnet deviation overrides fleet
+  and may not carry one. A member deviation that pins what its goatnet already
+  resolves to is a warning. `graduate.py hotfix` names the members whose own
+  deviation would keep them off the hotfix, and `graduate.py status` lists
+  every member deviation off its rung's value.
+
+  ```yaml
+  components:
+    signal-server:
+      fleet: "ghcr.io/example/signal-server@sha256:<a>"
+      deviations:
+        zagros:                       # a hotfix moved the goatnet
+          value: "ghcr.io/example/signal-server@sha256:<b>"
+          reason: "HOTFIX (…): … — record …"
+        zagros_b_hosts:               # kept deliberately, re-decided after it
+          value: "ghcr.io/example/signal-server@sha256:<c>"
+          over: "ghcr.io/example/signal-server@sha256:<b>"
+          reason: "held back for a test"
+  ```
 - **Precedence is unchanged.** The generated file sits at the same `group_vars`
   level hand pins occupy; migrating a pin removes the superseded key from
   `vars.yml`, since a leftover hand pin in the same directory would shadow the
@@ -119,6 +193,17 @@ components:
 - **Rollout facts live on the same row.** `owns_state`, `rollback`,
   `restore_from` and `coupled_with` are declared per component here, and the
   rollout preflight reads them.
+- **Pins carry what their roles read.** A first-party row (one with an
+  `image_workflow`) names the commit its pinned image was built from,
+  `source_commit`, and a row whose pin moves must name it. A role that reads a
+  change in an image declares the first commit with that change in
+  `ops/ansible/roles/<role>/meta/image-needs.yml`, beside the task that reads
+  it. `ops/ci/check-pin-source-commits.py` refuses a pin whose source commit
+  does not contain every commit its roles need, naming the role, the task and
+  both commits. A deployment's own pin is outside this tree, so a role whose
+  need would otherwise fail with the image's usage text also checks at deploy
+  time: the portal store asks the image for `install-sql --schema-version` and
+  stops with GB-586 when it prints none.
 
 What this buys: a fleet-wide bump is a one-line reviewable diff that cannot miss
 an environment; split and floating pins become schema errors or declared
@@ -131,7 +216,7 @@ lists its own goatnets and carries the generated `pins.yml` files.
 
 | Guard | What it asserts | How it covers a new environment |
 |---|---|---|
-| `ops/ci/check-site-config-bleed.sh` | No site's literals (zones, mesh addresses) appear in shared templates | The literal set is derived from every environment's own `group_vars` (`--list` prints it) |
+| `ops/ci/check-site-config-bleed.sh` | No site's literals (zones, mesh addresses) appear in shared templates | The literal set is derived from every environment's own `group_vars` (`--list` prints it). An environment repository runs it from its own CI through the reusable workflow `.github/workflows/_site-config-bleed.yml`, giving the goatcore commit it deploys and its group_vars path; `tests/check-site-config-bleed.bats` is the check's own suite here |
 | `ops/ci/check-env-coverage.sh` | Every `provider "aws"` block in every terraform tree sets `allowed_account_ids`; every guard claiming full-tree coverage declares an `# env-discovery:` glob that expands to every `group_vars/<env>/` dir, and is wired into a workflow | Trees and env dirs are discovered, never listed |
 | `ops/ci/check-service-config-parity.py` | For every role deployed on two or more goatnets, a key one declares is declared by the others **where omitting it lands on a fail-open default** (`""`, `false`, `off`, or another environment's name) | Goatnets and roles are discovered from the tree |
 | `ops/ci/check-group-vars-parity.sh` | Pairs of keys duplicated because two roles deploy one mechanism hold the same value | Reads every env dir |
@@ -293,12 +378,20 @@ day.
   through the guarded data-only seed (`ops/ansible/site-seed-from-peer.yml`)
   and replication, never a copy of the founder's database.
 - **Built, not yet measured on a live joiner:** the generic seed play saves
-  trigger modes, disables triggers on exactly the seed tables, optionally
-  deletes their rows for `force_reseed`, loads the data-only dump, and restores
+  trigger modes, disables triggers on exactly the seed tables, deletes their
+  rows (hydra_jwk on every seed, since the joiner's own Hydra wrote its signing
+  keys there when it started; every seed table only for `force_reseed`), loads
+  the data-only dump, and restores
   the original trigger modes in one transaction per database. ALWAYS ledger
   protections are preserved. A failed load rolls back that database's data and
   trigger changes; this is not a transaction across all three databases.
-  Forced reseeding refuses an already registered Spock node. It is a retry
+  Every seed refuses an already registered Spock node before it changes anything.
+  A seed on a node already seeded whose seed tables all still equal the
+  founder's (the comparison of `spock-seed-current-check.yml`) loads nothing, so
+  a resumed join-node passes it; one that differs is refused, as before,
+  unless it differs only by rows a third site's subscription wrote at the
+  founder (their commit origin is a Spock node other than the joiner's), which
+  never reach the joiner: those pass with a warning naming the node. It is a retry
   before federation, not a detach-and-rejoin procedure. Regression coverage:
   `ops/postgres/spock/tests/seed-retry/test_seed_retry.py`.
 - A new terraform tree has `allowed_account_ids` on every provider block before
@@ -369,7 +462,8 @@ day.
 | Mechanism | Where | Status |
 |---|---|---|
 | Fleet pin table, generator, `--check` | `ops/pins/fleet-pins.yaml`, `ops/pins/generate-pins.py` | Built |
-| Self-extending guards | `ops/ci/check-env-coverage.sh`, `ops/ci/check-site-config-bleed.sh` | Built |
+| Pinned images carry the commits their roles need | `source_commit` in `ops/pins/fleet-pins.yaml`, `roles/<role>/meta/image-needs.yml`, `ops/ci/check-pin-source-commits.py` | Built. `source_commit` is on the rows a need names and on rows whose pin has moved since; the other first-party rows are not built |
+| Self-extending guards | `ops/ci/check-env-coverage.sh`, `ops/ci/check-site-config-bleed.sh` | Built. The bleed check's reusable workflow for an environment repository's CI (`.github/workflows/_site-config-bleed.yml`) is built; an environment repository calling it is not built |
 | Service-config parity gate | `ops/ci/check-service-config-parity.py` + waivers ratchet | Built |
 | Stage 1 intent report | `ops/pins/report.py`, `ops/scripts/parity-report.sh`, `ops/pins/parity-capabilities.yaml` | Built |
 | Typed intent artifact | `ops/consistency/intent/<goatnet>/intent.json` (per overlay) | Built |

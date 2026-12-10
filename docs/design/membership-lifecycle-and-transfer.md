@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Design (ratified with the operator 2026-07-17). Build teed up — membership-lifecycle-plan.md. **On a goatnet governed by [ADR 1189](../adr/1189-netbird-read-only-dashboard-and-warrant-owned-membership.md) membership is declared in `ops/warrant/membership/<scope>/` and applied by `goat warrant apply`; the transfer engine is the converger's mechanism, and holds are entries, not hold records — see [`mesh-change-control.md`](mesh-change-control.md).** |
+| Status | Design (ratified 2026-07-17). Build teed up — membership-lifecycle-plan.md. **On a goatnet governed by [ADR 1189](../adr/1189-netbird-read-only-dashboard-and-warrant-owned-membership.md) membership is declared in `ops/warrant/membership/<scope>/` and applied by `goat warrant apply`; the transfer engine is the converger's mechanism, and holds are entries, not hold records — see [`mesh-change-control.md`](mesh-change-control.md).** |
 | Scope | The mechanistic process for moving identities/peers between the canonical role groups and *satellite* groups (event/exercise sets, the probation isolation lane, and the quarantine security hold), in bulk / on individuals / on selected sets, both directions, audited and coverage-gated. |
 | SoTs | Mesh groups: [`ops/ansible/netbird_acl_taxonomy.yml`](../../ops/ansible/netbird_acl_taxonomy.yml). Roles reference: mesh-and-ory-roles.md. |
 | ADRs | [1088](../adr/1088-membership-transfer-engine.md) (transfer engine) · [1089](../adr/1089-probation-isolation-lifecycle.md) (probation) · [1091](../adr/1091-quarantine-isolation-lane.md) (quarantine) · consumes [1087](../adr/1087-advanced-grant-catalog.md) audit shape · composes with exercise-group-sets |
@@ -20,9 +20,8 @@ Three needs share one mechanism:
 3. **Manual admin moves** — reorganizations we can't foresee.
 
 Doing any of these by hand is error-prone and does not scale. The stated
-operator intent (2026-07-17): *"the absorption and expelling of entities from
-the canonical groups will be something we eventually need to do, and it will
-be much better to do it through a mechanistic process than manually."* A
+requirement (2026-07-17): moving entities into and out of the canonical groups
+is needed, and is done by a mechanistic process rather than by hand. A
 second, concrete benefit: shedding inactive/low-need peers out of the
 participant groups **reduces NetBird's signalling load** — the control plane
 stops advertising peer-to-peer addressing between entities that don't need it.

@@ -24,7 +24,7 @@ set -euo pipefail
 # =============================================================
 
 RED='\033[0;31m'; GREEN='\033[0;32m'; YELLOW='\033[0;33m'
-BLUE='\033[0;34m'; CYAN='\033[0;36m'; WHITE='\033[1;37m'
+BLUE='\033[0;34m'; CYAN='\033[0;36m'
 BOLD='\033[1m'; NC='\033[0m'
 
 info()  { printf "${CYAN}>${NC} %s\n" "$*"; }
@@ -35,9 +35,7 @@ error() { printf "${RED}[error]${NC} %s\n" "$*" >&2; }
 
 banner() {
     echo ""
-    printf "${BLUE}${BOLD}  ┌──────────────────────────────────┐${NC}\n"
-    printf "${BLUE}${BOLD}  │  ${WHITE}ODT ${NC}${BLUE}${BOLD}│${NC} ${GREEN}%-24s${BLUE}${BOLD}  │${NC}\n" "$1"
-    printf "${BLUE}${BOLD}  └──────────────────────────────────┘${NC}\n\n"
+    printf "${BOLD}%s${NC}\n\n" "$1"
 }
 
 if [ "$(id -u)" -ne 0 ]; then
@@ -100,7 +98,9 @@ fi
 ok "Root device: ${ROOT_DEVICE} (${ROOT_PART})"
 
 info "Updating /etc/fstab..."
-if grep -q 'LABEL=writable' /etc/fstab; then
+if grep -qE '^/dev/mapper/rootfs[[:space:]]+/[[:space:]]' /etc/fstab; then
+    ok "fstab already mounts / from /dev/mapper/rootfs (a run before this one)"
+elif grep -q 'LABEL=writable' /etc/fstab; then
     sed -i 's|LABEL=writable.*|/dev/mapper/rootfs / ext4 defaults 0 1|' /etc/fstab
 elif grep -qP 'UUID=\S+\s+/\s' /etc/fstab; then
     sed -i 's|UUID=\S\+\s\+/.*|/dev/mapper/rootfs / ext4 defaults 0 1|' /etc/fstab

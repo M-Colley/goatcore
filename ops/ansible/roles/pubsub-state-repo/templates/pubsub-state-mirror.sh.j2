@@ -27,6 +27,9 @@ GIT_AUTHOR_EMAIL='{{ pubsub_state_git_author_email }}'
 PORTAL_CONTAINER='{{ pubsub_state_portal_container }}'
 PORTAL_PORT='{{ pubsub_state_portal_port }}'
 
+# mc trusts the site storage CA alone (roles/pubsub-state-repo defaults).
+mc_site() { MC_CONFIG_DIR={{ pubsub_state_mc_config_dir }} SSL_CERT_FILE={{ pubsub_state_mc_config_dir }}/certs/CAs/site-root.crt SSL_CERT_DIR={{ pubsub_state_mc_no_system_certs_dir }} mc "$@"; }
+
 cd "$WORKDIR"
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 
@@ -54,13 +57,20 @@ if [ "$HTTP_CODE" != "200" ]; then
   rm -f "$TARBALL"
   exit 1
 fi
+# The snapshot is live state, so no digest can be declared for it: the archive
+# must list whole before it is mirrored or extracted.
+if ! tar tzf "$TARBALL" >/dev/null; then
+  echo "ERROR: portal snapshot is not a whole gzip tar archive" >&2
+  rm -f "$TARBALL" "$WORKDIR/headers-$TS.txt"
+  exit 1
+fi
 CONTENT_HASH=$(grep -i '^X-Pubsub-Content-Sha256:' "$WORKDIR/headers-$TS.txt" | awk '{print $2}' | tr -d '\r\n')
 rm -f "$WORKDIR/headers-$TS.txt"
 
 # 2. MinIO shadow write (best-effort; do not fail the mirror on MinIO error).
 if [ -n "$MINIO_ALIAS" ] && [ -n "$MINIO_BUCKET" ] && command -v mc >/dev/null 2>&1; then
-  if mc cp "$TARBALL" "$MINIO_ALIAS/$MINIO_BUCKET/snapshot-$TS.tar.gz" 2>/dev/null; then
-    mc cp "$TARBALL" "$MINIO_ALIAS/$MINIO_BUCKET/latest.tar.gz" 2>/dev/null || true
+  if mc_site cp "$TARBALL" "$MINIO_ALIAS/$MINIO_BUCKET/snapshot-$TS.tar.gz" 2>/dev/null; then
+    mc_site cp "$TARBALL" "$MINIO_ALIAS/$MINIO_BUCKET/latest.tar.gz" 2>/dev/null || true
   else
     echo "WARN: MinIO push failed (alias=$MINIO_ALIAS bucket=$MINIO_BUCKET); continuing" >&2
   fi

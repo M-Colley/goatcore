@@ -10,7 +10,9 @@
 //!      byte for byte, and runs.
 //!   2. Back: the surface serves 0.5.1. The updated copy runs `update`; an
 //!      older served version is refused as "nothing to do" and the file is
-//!      untouched, then `update --force` installs 0.5.1 byte for byte.
+//!      untouched; `update --force` is refused with GB-386, since it reinstalls
+//!      only the same version; then `update --allow-downgrade` installs 0.5.1
+//!      byte for byte.
 //!
 //! When the build under test is not newer than 0.5.1 by semver precedence
 //! (main reports the released version until it is bumped), step 1 checks that
@@ -77,12 +79,18 @@ fn surface_published_0_5_1(bin: Vec<u8>) -> String {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/signature/v0.5.1");
     let sums = std::fs::read(dir.join("SHA256SUMS")).unwrap();
     let bundle = std::fs::read(dir.join("SHA256SUMS.cosign-bundle")).unwrap();
+    surface_published("0.5.1", bin, sums, bundle)
+}
+
+/// A published release as it serves itself: the binary, its line of the
+/// release's own SHA256SUMS, and its SHA256SUMS.cosign-bundle.
+fn surface_published(version: &str, bin: Vec<u8>, sums: Vec<u8>, bundle: Vec<u8>) -> String {
     let sum = sha256(&bin);
     assert!(
         String::from_utf8_lossy(&sums).contains(&format!("{sum}  {}", released::asset())),
-        "the published SHA256SUMS does not list this binary"
+        "the published {version} SHA256SUMS does not list this binary"
     );
-    serve("0.5.1", bin, &sum, sums, bundle)
+    serve(version, bin, &sum, sums, bundle)
 }
 
 fn serve(version: &str, bin: Vec<u8>, sum: &str, sums: Vec<u8>, bundle: Vec<u8>) -> String {
@@ -221,22 +229,81 @@ fn e3_update_moves_a_0_5_1_install_to_this_build_and_back() {
     let Some(old_bin) = released::binary("v0.5.1") else {
         return;
     };
-    let old = std::fs::read(&old_bin).unwrap();
-    let new = std::fs::read(env!("CARGO_BIN_EXE_goatbuilder")).unwrap();
+    there_and_back("0.5.1", &old_bin, surface_published_0_5_1);
+}
+
+/// Gate row E3 says "a 0.x install": the newest 0.x release pinned (older than
+/// the build under test), with the
+/// SHA256SUMS and cosign bundle its own release published (pinned in
+/// tests/upgrade/signatures.sha256, fetched by fetch.sh), so the way back
+/// verifies that release's real signature.
+#[test]
+fn e3_update_moves_the_newest_pinned_0x_install_to_this_build_and_back() {
+    // The newest pinned release older than the build under test: the newest
+    // pinned with cargo's build, the last 0.x with a 1.0 candidate.
+    let tag = released::pinned_0x_before_under_test((0, 0, 0))
+        .pop()
+        .expect("a pinned 0.x release older than the build under test");
+    let Some(old_bin) = released::binary(&tag) else {
+        return;
+    };
+    let Some((sums, bundle)) = released::published_signature(&tag) else {
+        return;
+    };
+    let version = tag.trim_start_matches('v').to_string();
+    let v = version.clone();
+    there_and_back(&version, &old_bin, move |bin| {
+        surface_published(&v, bin, sums.clone(), bundle.clone())
+    });
+}
+
+/// The newest pinned 0.x release has its published signature pinned, so E3's
+/// second source cannot fall behind the releases E1 and E2 test.
+#[test]
+fn the_newest_pinned_0x_has_its_published_signature_pinned() {
+    let tag = released::newest_pinned_0x();
+    for file in ["SHA256SUMS", "SHA256SUMS.cosign-bundle"] {
+        let p = released::signature_pin(&tag, file)
+            .unwrap_or_else(|| panic!("tests/upgrade/signatures.sha256 pins no {tag}/{file}"));
+        assert!(
+            p.len() == 64
+                && p.bytes()
+                    .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+            "{tag}/{file}: {p}"
+        );
+    }
+    assert!(include_str!("upgrade/fetch.sh").contains("signatures.sha256"));
+}
+
+/// `update` moves an install of the released `old_v` to the build under test,
+/// then back to `old_v` served by `published` (the release's own signed
+/// SHA256SUMS), byte for byte.
+fn there_and_back(old_v_want: &str, old_bin: &Path, published: impl Fn(Vec<u8>) -> String) {
+    let old = std::fs::read(old_bin).unwrap();
+    let under = released::under_test();
+    let new = std::fs::read(&under.bin).unwrap();
     assert_ne!(old, new, "the build under test is the released binary");
-    let i = install_of(&old_bin);
+    let i = install_of(old_bin);
     let (old_v, new_v) = (version_of(&i), {
-        let probe = install_of(Path::new(env!("CARGO_BIN_EXE_goatbuilder")));
+        let probe = install_of(&under.bin);
         version_of(&probe)
     });
-    assert_eq!(old_v, "0.5.1", "the released copy reports {old_v}");
+    assert_eq!(old_v, old_v_want, "the released copy reports {old_v}");
+    assert_eq!(new_v, under.version);
 
-    // 1. There.
-    let there = surface(&new_v, new.clone());
+    // 1. There. A published candidate is served with its own SHA256SUMS and
+    //    bundle, which the real Sigstore signed; cargo's build with the
+    //    stand-in Sigstore's signature as the signer's release.
+    let there = match &under.published {
+        Some((sums, bundle)) => {
+            surface_published(&new_v, new.clone(), sums.clone(), bundle.clone())
+        }
+        None => surface(&new_v, new.clone()),
+    };
     if !goat_selfupdate::is_outdated(&old_v, &new_v) {
         let o = run(&i, &there, &["update"]);
         step(
-            "there: 0.5.1 runs `update`, served a build that is not newer",
+            &format!("there: {old_v} runs `update`, served a build that is not newer"),
             &o,
         );
         assert_eq!(o.status.code(), Some(0), "{}", says(&o));
@@ -246,7 +313,7 @@ fn e3_update_moves_a_0_5_1_install_to_this_build_and_back() {
             "a plain update to a version that is not newer installed it"
         );
         let o = run(&i, &there, &["update", "--force"]);
-        step("there: 0.5.1 runs `update --force`", &o);
+        step(&format!("there: {old_v} runs `update --force`"), &o);
         assert_eq!(
             o.status.code(),
             Some(0),
@@ -256,7 +323,7 @@ fn e3_update_moves_a_0_5_1_install_to_this_build_and_back() {
     } else {
         let o = run(&i, &there, &["update"]);
         step(
-            "there: 0.5.1 runs a plain `update`, served the newer build under test",
+            &format!("there: {old_v} runs a plain `update`, served the newer build under test"),
             &o,
         );
         assert_eq!(
@@ -265,6 +332,18 @@ fn e3_update_moves_a_0_5_1_install_to_this_build_and_back() {
             "update to the build under test: {}",
             says(&o)
         );
+        // A published candidate's real signature, checked by the install on
+        // the way there. From 0.7.3 on a release verifies it in process; 0.5.1
+        // checks a signature only with cosign on PATH, and PATH has none here.
+        let in_process = goat_selfupdate::parse_semver(&old_v).is_some_and(|v| v >= (0, 7, 3));
+        if under.published.is_some() && in_process {
+            let signer = format!("SHA256SUMS signed by https://github.com/USAREUR-AF/goatcore/.github/workflows/goatbuilder-release.yml@refs/tags/goatbuilder/v{new_v}");
+            assert!(
+                says(&o).contains(&signer),
+                "{old_v} did not verify the candidate's published signature: {}",
+                says(&o)
+            );
+        }
     }
     assert!(
         installed(&i) == new,
@@ -272,53 +351,72 @@ fn e3_update_moves_a_0_5_1_install_to_this_build_and_back() {
     );
     assert_eq!(version_of(&i), new_v);
 
-    // 2. Back: an older served version needs --force.
-    // Back: the published 0.5.1, signed by the real Sigstore.
-    let back = surface_published_0_5_1(old.clone());
-    if old_v != new_v {
+    // 2. Back: the published release, signed by the real Sigstore. An older
+    //    served version needs --allow-downgrade; --force alone is refused.
+    let back = published(old.clone());
+    let way_back = if old_v != new_v {
         let o = run(&i, &back, &["update"]);
         step(
-            "back: the build under test runs a plain `update`, served the older 0.5.1",
+            &format!("back: the build under test runs a plain `update`, served the older {old_v}"),
             &o,
         );
         assert_eq!(o.status.code(), Some(0), "{}", says(&o));
         assert!(
-            String::from_utf8_lossy(&o.stdout).contains("--force")
-                || String::from_utf8_lossy(&o.stderr).contains("--force"),
-            "an older served version is not named as needing --force: {}",
+            says(&o).contains("--allow-downgrade"),
+            "an older served version is not named as needing --allow-downgrade: {}",
             says(&o)
         );
         assert!(
             installed(&i) == new,
             "a plain update installed an older version"
         );
-    }
-    let o = run(&i, &back, &["update", "--force"]);
+        let o = run(&i, &back, &["update", "--force"]);
+        step(
+            &format!("back: the build under test runs `update --force`, served the older {old_v}"),
+            &o,
+        );
+        assert_ne!(
+            o.status.code(),
+            Some(0),
+            "update --force went back: {}",
+            says(&o)
+        );
+        assert!(says(&o).contains("GB-386"), "{}", says(&o));
+        assert!(
+            installed(&i) == new,
+            "update --force installed an older version"
+        );
+        "--allow-downgrade"
+    } else {
+        "--force"
+    };
+    let o = run(&i, &back, &["update", way_back]);
     step(
-        "back: the build under test runs `update --force`, served 0.5.1",
+        &format!("back: the build under test runs `update {way_back}`, served {old_v}"),
         &o,
     );
     assert_eq!(
         o.status.code(),
         Some(0),
-        "update --force back to 0.5.1: {}",
+        "update {way_back} back to {old_v}: {}",
         says(&o)
     );
     // The way back checked the published release's own signature, offline.
+    let signer = format!("SHA256SUMS signed by https://github.com/USAREUR-AF/goatcore/.github/workflows/goatbuilder-release.yml@refs/tags/goatbuilder/v{old_v}");
     assert!(
-        says(&o).contains("SHA256SUMS signed by https://github.com/USAREUR-AF/goatcore/.github/workflows/goatbuilder-release.yml@refs/tags/goatbuilder/v0.5.1"),
-        "the published 0.5.1 signature was not verified: {}",
+        says(&o).contains(&signer),
+        "the published {old_v} signature was not verified: {}",
         says(&o)
     );
     assert!(
         installed(&i) == old,
-        "the install is not 0.5.1 after going back"
+        "the install is not {old_v} after going back"
     );
     assert_eq!(
         sha256(&installed(&i)),
-        released::pin("v0.5.1", &released::asset()).unwrap()
+        released::pin(&format!("v{old_v}"), &released::asset()).unwrap()
     );
-    assert_eq!(version_of(&i), "0.5.1");
+    assert_eq!(version_of(&i), old_v);
 }
 
 /// After going back, a run journal that a later build wrote can name a phase
@@ -333,7 +431,7 @@ fn e3_back_on_0_5_1_a_journal_from_a_later_build_is_refused_and_kept() {
     let Some(old) = released::binary("v0.5.1") else {
         return;
     };
-    let new = Path::new(federate_world::bin());
+    let new = released::under_test().bin.as_path();
     let run_as = |bin: &Path, w: &federate_world::World, extra: &[&str]| -> Output {
         let c = w.command(extra);
         let mut o = Command::new(bin);
@@ -399,7 +497,7 @@ fn e3_a_binary_that_does_not_match_its_checksum_is_refused_and_the_install_kept(
         return;
     };
     let old = std::fs::read(&old_bin).unwrap();
-    let new = std::fs::read(env!("CARGO_BIN_EXE_goatbuilder")).unwrap();
+    let new = std::fs::read(&released::under_test().bin).unwrap();
     let i = install_of(&old_bin);
     // The served bytes are the build under test; the checksums name 0.5.1's.
     let tampered = surface_claiming("99.0.0", new, &sha256(&old));

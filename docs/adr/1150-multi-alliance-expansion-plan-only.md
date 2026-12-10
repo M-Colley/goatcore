@@ -1,6 +1,6 @@
 # ADR 1150 — Serving more than one alliance or coalition from one goatnet: the expansion path, design only
 
-- **Status:** Accepted — **plans only, deliberately not built.** Operator direction 2026-09-01: *"check that we can handle that problem if and when it comes up, but not preemptively optimize and over engineer against a problem that is not at hand."* This ADR exists to record that we are **not foreclosed** and what the path is, so the next person does not rediscover it or, worse, assume the constraint is structural.
+- **Status:** Accepted — **plans only, deliberately not built.** Decided 2026-09-01: confirm that the problem can be handled if and when it comes up, without optimizing or engineering ahead of a problem that is not at hand. This ADR exists to record that we are **not foreclosed** and what the path is, so the next person does not rediscover it or, worse, assume the constraint is structural.
 - **Date:** 2026-09-01
 - **Deciders:** operator
 - **Related:** [ADR 1077](1077-affiliation-coalition-standing.md) (standing) · [ADR 1148](1148-one-name-per-audience-the-circulated-model-is-canonical.md) (alliance and coalition defined) · ADR 1043 (identity grammar) · `identity-grammar.md`

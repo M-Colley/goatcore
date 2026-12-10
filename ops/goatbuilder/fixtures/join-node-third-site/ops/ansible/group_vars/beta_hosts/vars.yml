@@ -24,3 +24,5 @@ signal_federation_token: "{{ lookup('env', 'ZAGROS_SIGNAL_FEDERATION_TOKEN') }}"
 signal_federation_ingress_fqdn: signal-beta.zagros.example.org
 federation_peer_mesh_addr: "100.127.0.1:10000"
 federation_peer_public_sni: signal-alpha.zagros.example.org
+# Its key service is a standby (GB-487): the founder's writes keys/**.
+grant_keyd_standby: true

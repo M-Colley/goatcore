@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built (repo-side) — ladder + tool + CI invariants live in the tree; first graduation not yet exercised.** The dev rung is `planned` (no dev goatnet exists 2026-08-09); the live ladder is preprod (zagros) → prod (zagros_prod). Live convergence verification through env-doors/CF-7 is designed-not-built (§7). |
+| Status | **Built (repo-side) — the tool (`ops/release/graduate.py`, with `check` for the §6 invariants) and its gate tests (`ops/release/tests/`, run in `.github/workflows/goatbuilder-pr.yml`) are in the tree; `ops/release/ladder.yaml` is an empty template here, and the ladder and its `check` run live in the repository that declares the rungs. First graduation not yet exercised.** The dev rung is `planned` (no dev goatnet exists 2026-08-09); the live ladder is preprod (zagros) → prod (zagros_prod). Live convergence verification through env-doors/CF-7 is designed-not-built (§7). |
 | Anchor ADR | [ADR 1120](../adr/1120-release-graduation-ladder.md) |
 | Composes with | `consistency-foundation.md` ([ADR 1110](../adr/1110-typed-consistency-foundation-and-console.md)) — answers "is each env running what it's supposed to?"; **this doc defines how "what it's supposed to" changes.** `environment-parity.md` §5 (the two-fact model this stays inside) · [`universal-deploy-rollback.md`](universal-deploy-rollback.md) ([ADR 1060](../adr/1060-universal-deploy-rollback-ledger.md)) · [`env-doors.md`](env-doors.md) ([ADR 1117](../adr/1117-per-env-doors-cross-env-management.md)) · [ADR 1115](../adr/1115-goatnet-e2e-acceptance-suite.md) (the validation gate's eventual mechanism) · [`goatnet-deployment-doctrine.md`](goatnet-deployment-doctrine.md) |
 | Tracking | `release-graduation` in `in-flight.md` |
@@ -16,7 +16,7 @@
 > digest — never rebuild per env. Every promotion writes a record under
 > `ops/release/records/` naming its reason, evidence and approver;
 > `ops/release/graduate.py` guides the steps and grades the cross-rung state;
-> CI (`graduate.py check`, in the fleet-pins job) refuses undeclared skew. The
+> CI (`graduate.py check`, in the declaring repository's CI) refuses undeclared skew. The
 > observation half is a **projection** of the facts the consistency foundation
 > already maintains — no new collector, no new fact kind, per
 > environment-parity §5's projection rule.
@@ -38,7 +38,9 @@ that's a release in flight or drift.
 
 **Rungs are goatnets; the ladder is data.** `ops/release/ladder.yaml` names the
 rungs in graduation order, each rung's goatnet (matching `fleet-pins.yaml`
-`goatnets:` keys), and the gates per hop. The dev rung is declared now with
+`goatnets:` keys), and the gates per hop. A hop here is one promotion from a
+rung to the next (an entry of `hops:`), never a network connection as in the
+encryption documents. The dev rung is declared now with
 `status: planned` so the model survives its standup unchanged; until then
 preprod absorbs the dev role, stated in the ladder as a declared temporary
 widening, not an accident.
@@ -165,10 +167,10 @@ only — soak and ack weight belongs at the prod boundary.
 
 | Command | Does |
 |---|---|
-| `status` | cross-rung matrix per component, graded: `aligned` / `candidate` / `hotfix-backfill-owed` / `env-local` / `legacy-declared` / `UNDECLARED-SKEW`; every adjacent hop (dev→preprod, preprod→prod) is graded and the component carries its worst hop, so a deviation on the middle rung alone is seen; lists open records |
+| `status` | cross-rung matrix per component, graded: `aligned` / `candidate` / `hotfix-backfill-owed` / `env-local` / `legacy-declared` / `UNDECLARED-SKEW`; every adjacent hop (dev→preprod, preprod→prod) is graded and the component carries its worst hop, so a deviation on the middle rung alone is seen; lists open records, and every member deviation off its rung's value (ADR 1256) |
 | `open <c> --ref --reason` | writes the candidate record; **prints** the exact preprod deviation edit |
 | `graduate <c> --ack` | verifies every hop gate, marks the record graduated, **prints** the fold-to-fleet edit; with no ladder candidate open it closes the component's open hotfix record instead — a fastlane's backfill. `--override-runtime-health REASON` writes the override (§3) and graduates past a failing runtime-health gate |
-| `hotfix <c> --ref --reason --ack` | writes the hotfix record; prints the prod deviation edit |
+| `hotfix <c> --ref --reason --ack` | writes the hotfix record; prints the prod deviation edit, and names every prod member whose own deviation would keep it off the hotfix, with its two ways out: delete the deviation, or keep it with `over:` set to the hotfix ref (ADR 1256; `generate-pins.py --check` refuses until each is decided) |
 | `check` | CI invariants C1–C10 (§6); C9 fails an open hotfix record older than three days with no validation evidence |
 
 `ops/release/rung-health.py <component> --goatnet <goatnet> [--write-record
@@ -191,7 +193,81 @@ the record. The pair `printed edit + check` is self-closing: a record without
 its pin edit (or vice versa) fails C3–C6. First run against the real tree:
 11 components, all `aligned`, zero grandfathering needed.
 
-## 6. CI invariants (fleet-pins job, unfiltered)
+### 5a. The ladder gate on every deploy (GB-373)
+
+A deploy cannot put a ref on a rung before the rung below runs it. The check runs
+in the deploy paths, before any host is touched, so it holds whether or not a
+record was opened:
+
+| Path | What it refuses |
+|---|---|
+| `ops/scripts/deploy-component.sh <c> --goatnet <g>` | for each member group, the digest it would deploy unless the next rung down that pins the component pins the same digest, **and** that rung's hosts converged on it (read live with `deploy-component.sh <c> --goatnet <lower> --verify-only`) |
+| `ops/scripts/ansible-preflight.sh <play> …` (every direct play, both avenues) | the same pin check for each fleet component the play deploys to a member group named in its arguments; an `-e <image var>=<ref>` override is the digest judged |
+
+`ops/release/ladder_gate.py` holds the decision for both. A rung that does not
+pin the component is passed over and the next one down decides; when no lower
+rung pins it at all, the deploy is refused (it has not run anywhere first). The
+lowest rung, and a goatnet that is not a live rung of `ladder.yaml`, are not
+gated. A verify-only run and a listing or check-only play deploy nothing and are
+not gated.
+
+There are two ways past it, both recorded:
+
+- **an open hotfix record** for that component and digest (`graduate.py hotfix`,
+  or `ops/scripts/fastlane.sh`, ADR 1127): every rung moves at once on purpose
+  and the backfill is owed (C9);
+- **`--skip-rung --reason "<why>" --ack "<operator>"`** on deploy-component.sh,
+  or `GOAT_LADDER_SKIP_REASON` and `GOAT_LADDER_SKIP_ACK` for a direct play.
+  Both values are required, and the deploy ledger row carries them as
+  `ladder_skip`, so the ledger shows every deploy that skipped a rung and why.
+
+`GOAT_SKIP_ANSIBLE_PREFLIGHT` does not skip the gate: that bypass is for a stale
+tree, not for the ladder. An `--offline` run cannot read the lower rung's
+ledgers, so it needs `--skip-rung`.
+
+### 5b. The rehearsal record on every deploy (GB-397)
+
+Built. A deployment that rehearses a change in a lab before a goatnet takes it
+turns the gate on in its ladder (`rehearsals: required` in
+`ops/release/ladder.yaml`) and writes what each rehearsal ran into its overlay,
+one file per rehearsal, in `ops/release/rehearsals/<name>.yaml`: the rehearsal's
+name, `result` (`pass`, `fail` or `retired`), the ISO date `recorded`, the
+`goatnets` it governs, and per component the `digest` it deployed and probed,
+the `rollback` digests a rollback may put back, and the `evidence` a person
+reads. goatcore carries no records and no `rehearsals:` key, so on goatcore
+alone the gate passes.
+
+The rule is about the goatnet, not the play. `ansible-preflight.sh` runs
+`ops/release/rehearsal_gate.py` for every run, right after the ladder gate, so
+`deploy-component.sh`, `goatbuilder deploy` and a direct play all pass through
+it. The gate does not interpret the run's arguments: it passes the run's own
+`-i`, `-l` and `-e` arguments verbatim to `ansible-inventory --list` (no `-i`:
+the `ansible.cfg` inventory), with the run's directory as playbook directory, so
+the hosts it targets and each host's variables come from Ansible, with
+`group_vars/all`, group and host vars and `-e` precedence applied. The limit is
+only ever the run's own `-l`: a run with none is judged on every host its
+inventory resolves. `deploy-component.sh` and `goatbuilder` (deploy, rollback
+and the release-file path) pass `-l <group>` beside the `-e <var>=<group>` that
+targets a play, the same hosts the play runs on, so an out-of-line pin on one
+goatnet does not refuse deploys to another. For every
+targeted host in a member group of a goatnet a passing record governs, each
+component the newest governing record names must have its image variable
+defined and set to the record's digest or one of its rollback digests, whatever
+play runs. Anything else is refused before any host is touched, each mismatch
+named with the host, its group, the pinned and the rehearsed digest.
+
+It fails closed on `rehearsals: required` with the records directory missing or
+empty; on a record that is not YAML, lacks a field, has another `result`, or
+names a goatnet or component `fleet-pins.yaml` does not declare; on
+`ansible-inventory` failing; and on a gated image variable the inventory does
+not define for a targeted host of a governed goatnet, since the play would take
+a role default the gate cannot see. A run that targets no host of a governed
+goatnet passes. Neither `GOAT_SKIP_ANSIBLE_PREFLIGHT` nor deploy-component's
+`GOAT_LADDER_CHECKED` skips it; a listing or check-only run is not judged. A
+record stops governing when a reviewed pull request sets its result to
+`retired`. Tests: `tests/ansible-preflight-rehearsal-gate.bats`.
+
+## 6. CI invariants (`graduate.py check`, in the CI of the repository that declares the rungs, unfiltered)
 
 C1 ladder well-formed, rungs name real goatnets, gates/classes known, every
 override and allowlist row carries a reason · C2 records parse, name real
@@ -313,7 +389,9 @@ soaked longer than it ran; and a record whose `opened` is unusable renders
 
 An emergency prod change that cannot wait for any record is the deployment
 doctrine's territory, not this doc's — but the morning after, the change is
-retroactively recorded as a hotfix (backfill owed) or rolled back; `check`
+retroactively recorded as a hotfix (backfill owed) or rolled back; the deploy
+itself goes past the ladder gate (§5a) only with a hotfix record or a
+`--skip-rung` reason and ack in its ledger row; `check`
 turning red on undeclared prod skew is the reminder mechanism, not a
 punishment. Rollback itself is ADR 1060's job and needs no record: reverting
 to the prior `fleet:` value is returning *to* the value of record.
@@ -359,6 +437,16 @@ the script's name.
 `origin/main` (a stale tree reviews yesterday's ladder), then prints the
 review, the developer's tracks (`ops/work/work list`) and open PRs. `--json`
 gives a session the same document.
+
+Last it lists the pull requests held on a person (built:
+`ops/scripts/held-prs.py`, `--json` for a session). A pull request is held
+when its body has a line `Held on: <what>` (for example `Held on: ADR 1278
+accepted` or `Held on: environment approval for release`) or the sentence
+`Merge after ADR <n> is accepted`, or when a job on its head waits for an
+environment approval. Each hold shows its age, from the pull request's opening
+or the job's start. Past 24 hours it is an ASK, printed first with what to ask
+for. A hold that names an ADR clears itself once that ADR's Status on
+`origin/main` (the script fetches it first) is Accepted; the review then tells the author to remove the line.
 
 **The ceremony.** Every developer, every working day:
 

@@ -9,12 +9,21 @@
 compose_dir: /opt/mgmt-host
 
 # pgBackRest binary / config / log paths on the host (bind-mounted into
-# containers by docker-compose.pgbackrest.yml).
+# the database container by the base compose).
 pgbackrest_conf_dir: /etc/pgbackrest
 pgbackrest_conf_path: /etc/pgbackrest/pgbackrest.conf
 pgbackrest_repo1_dir: /opt/docker-data/pgbackrest
 pgbackrest_log_dir: /var/log/pgbackrest
 pgbackrest_spool_dir: /var/spool/pgbackrest
+
+# The uid pgbackrest runs as inside the database container (the image's
+# postgres user). The directories above are owned by it, and
+# tasks/repo-ownership.yml refuses a repository holding files it does not own.
+pgbackrest_repo_owner_uid: "26"
+
+# The retired sidecar container tasks/retire-runner.yml removes from a host
+# that still runs it. Only the test sets another name.
+pgbackrest_retired_runner_container: pgbackrest-runner
 
 # PGDATA path INSIDE the postgres container — matches Red Hat / pgedge
 # layout (NOT the Debian /var/lib/postgresql/data path). See
@@ -43,13 +52,20 @@ postgres_container_name: "postgres-a"
 # archive_mode. See design §4.1.
 pgbackrest_archive_mode: "on"
 
-# Container image pin for any future sidecar use. The pgBackRest project
-# itself does NOT publish a runtime docker image (only test/build images
-# under pgbackrest/test:*). woblerr/pgbackrest is the active community
-# runtime image; matches pgbackrest upstream version tags. Pinned by digest
-# per ADR 0703; bump tag + digest together. Index digest captured ;
-# matches the default in ops/compose/mgmt-host/docker-compose.pgbackrest.yml.
-pgbackrest_image: "woblerr/pgbackrest:2.53.1@sha256:6e79a47273146cdb4a4a60c7736664697c473aad25689c815071248a633ba622"
+# archive_timeout closes a part-filled WAL segment so it can be archived; each
+# close advances the WAL position to the next 16 MB boundary, and
+# max_slot_wal_keep_size counts WAL position. While every Spock subscriber keeps
+# up, the short value keeps backups fresh at no cost. Once a subscriber falls
+# wal_retention_governor_degrade_segments behind, the governor switches to the
+# long value so the cap lasts for the absent peer, and back once every
+# subscriber is within wal_retention_governor_recover_segments. Replication to
+# connected peers streams per commit and does not depend on either value.
+postgres_archive_timeout_connected: "1min"
+postgres_archive_timeout_degraded: "15min"
+wal_retention_governor_enabled: true
+wal_retention_governor_interval: "1min"
+wal_retention_governor_degrade_segments: 15   # 15 one-minute segments unsynced
+wal_retention_governor_recover_segments: 2
 
 # RPM spec for the in-container install. pgedge base is RHEL/UBI; pgbackrest
 # comes from the PGDG repo. Version wildcard pulls whatever's current —
@@ -83,3 +99,8 @@ pgbackrest_cron_diff_weekday: "1-6" # Mon-Sat (Sunday = full)
 pgbackrest_cron_incr_minute: "0"
 pgbackrest_cron_incr_hour: "8,14,20"  # Three extra wake-ups per day
 pgbackrest_cron_incr_weekday: "*"
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+pgbackrest_packages:
+  - cron

@@ -1,0 +1,51 @@
+---
+# SPDX-License-Identifier: Apache-2.0
+# wal-retention-governor: archive_timeout follows Spock subscriber lag
+# (files/wal-retention-governor.sh). Imported by main.yml; played alone by
+# ops/ansible/wal-retention-governor-deploy.yml.
+
+- name: Install wal-retention-governor
+  ansible.builtin.copy:
+    src: wal-retention-governor.sh
+    dest: /usr/local/sbin/wal-retention-governor
+    owner: root
+    group: root
+    mode: "0755"
+  when: wal_retention_governor_enabled | bool
+
+- name: Write wal-retention-governor settings
+  ansible.builtin.template:
+    src: wal-retention-governor.env.j2
+    dest: /etc/default/wal-retention-governor
+    owner: root
+    group: root
+    mode: "0644"
+  diff: false
+  when: wal_retention_governor_enabled | bool
+
+- name: Install wal-retention-governor systemd units
+  ansible.builtin.template:
+    src: "wal-retention-governor.{{ item }}.j2"
+    dest: "/etc/systemd/system/wal-retention-governor.{{ item }}"
+    owner: root
+    group: root
+    mode: "0644"
+  loop: [service, timer]
+  register: _wal_governor_units
+  when: wal_retention_governor_enabled | bool
+
+- name: Enable and start wal-retention-governor.timer
+  ansible.builtin.systemd:
+    name: wal-retention-governor.timer
+    enabled: true
+    state: started
+    daemon_reload: "{{ _wal_governor_units is changed }}"
+  when: wal_retention_governor_enabled | bool
+
+- name: Stop and disable wal-retention-governor.timer (governor switched off)
+  ansible.builtin.systemd:
+    name: wal-retention-governor.timer
+    enabled: false
+    state: stopped
+  failed_when: false
+  when: not (wal_retention_governor_enabled | bool)

@@ -1,6 +1,6 @@
-# Tutorial 3 — A boundary node for ally and partner sharing
+# Tutorial 3 — A federation boundary node for ally and partner sharing
 
-You will stand up a **boundary node**: a dedicated router that lets your goatnet
+You will stand up a **federation boundary node**: a dedicated router that lets your goatnet
 release chosen data to an ally or partner who runs their own goatnet, under
 their own authority, without either side joining the other's network. You
 declare the peering, exchange packages with the counterparty through the
@@ -18,7 +18,7 @@ alone.
 | Prior | [Tutorial 2 — the first federated node](02-first-federated-node.md) |
 
 A joiner (tutorial 2) is a second site of **your own** goatnet: it receives your
-account by replication and you vouch for its identities. A boundary node is the
+account by replication and you vouch for its identities. A federation boundary node is the
 opposite act. The party on the far side owns their goatnet, their certificate
 authority and their identities; you recognise them, you do not vouch for them,
 and no account replicates across. The two goatnets stay separate and exchange
@@ -56,7 +56,7 @@ tooling and the onboarding guide, never with a one-off script
 - **sovereign** — a party that runs its own goatnet under its own authority: its
   own certificate authority, management plane and identity domain. You are one
   sovereign; the counterparty is another.
-- **boundary node** — one dedicated router process per partner, run on an edge
+- **federation boundary node** — one dedicated router process per partner, run on an edge
   host, that terminates the peering. It is deny-by-default and trusts only that
   partner's trust bundle. It is never your core router with the partner's trust
   added: a second certificate authority in the core router would let it mint any
@@ -114,19 +114,25 @@ phase runs — the "declare it first" check.
 The agreement that phase 6 composes decides the transport, and phase 11 reads
 that choice. So the dry run can show the transport phase the way a real plan
 does, place a one-line stand-in for the agreement first — a real run writes this
-file itself in phase 6.
+file itself in phase 6. The plan also names the inputs it finds on the laptop,
+such as an age identity under your home directory; the last command points
+`HOME` at an empty folder for this one run, so your plan is the recorded one.
+The work folder has a fixed name for the same reason: the plan wraps long
+lines, and a path of another length wraps them elsewhere.
 
 ```bash
 WORK=/tmp/goat-peering-rehearsal
 rm -rf "$WORK"; mkdir -p "$WORK"
 printf '{"transport":{"kind":"ipsec-fips"}}' > "$WORK/agreement.json"
-GOAT_BIN=goat goatbuilder -C . --mock ops/goatbuilder/fixtures/goatnet-from-scratch/03-boundary-node \
+HOME="$(mktemp -d)" GOAT_BIN=goat goatbuilder -C . --mock ops/goatbuilder/fixtures/goatnet-from-scratch/03-boundary-node \
   federate hello-ally --as zagros --work "$WORK" --dry-run
 ```
 
 **Checkpoint 1.** Your output matches
 `ops/goatbuilder/fixtures/goatnet-from-scratch/checkpoints/03-boundary-node.txt` line for
-line. Read it before moving on:
+line. The checkpoint is recorded with `goatbuilder` built from the same commit as this
+page (`ops/tutorials/check.sh`, on every pull request that changes `goatbuilder`
+or the tutorials), so use a checkout at your release's tag. Read it before moving on:
 
 - The fourteen phases run in the staged-delivery order: a fail-closed preflight
   (1), the federation interface and the bundle prepared so they can be measured
@@ -168,13 +174,19 @@ is the sovereign-federation runbook
    a laptop.
 2. **An edge host**, a peer of your own goatnet's mesh in node class `PEERING-EDGE` (it reaches
    only your core router's fabric port and mesh DNS; ADR 1219). The boundary
-   router runs here, not on a core host. Your site inventory already names it
-   with the core, and `goatbuilder federate allocate` takes both from there when
-   the peering declares no `hosts:`. It then renders the peering's own inventory,
-   `ops/ansible/inventory/peering-<peering>_edge.ini`, with one group per
-   peering (`--edge-group`, default `<peering>_edge`). A peering may instead name
-   its machines with `hosts: {edge: <address>, core: <address>, user: <user>}`,
-   or keep a hand-written `ops/ansible/inventory/peering-edges.ini`.
+   router runs here, not on a core host. Each peering has its own edge group
+   (`--edge-group`, default `<peering>_edge`). A peering names its machines with
+   `hosts: {edge: <address>, core: <address>, user: <user>}`; without `hosts:`,
+   `goatbuilder federate allocate` takes them from your site inventory, which
+   already names the edge with the core. `allocate` then writes the inventory
+   that `plan` reads:
+   - when every peering declares `hosts:`, one file for all of them,
+     `ops/ansible/inventory/peering-edges.ini`;
+   - otherwise one file for each peering with machines, from `hosts:` or the
+     site inventory, `ops/ansible/inventory/peering-<edge group>.ini` (for
+     example `peering-<peering>_edge.ini`), beside a hand-written
+     `peering-edges.ini` if you keep one.
+
    goatcore ships none of these files, because the hosts are yours.
 3. **The peering declared**: a row under `peerings:` in `goatbuilder.yaml` for
    this counterparty on this environment. The one you name must be declared, so
@@ -214,8 +226,31 @@ is the sovereign-federation runbook
    by the tunnel (cross-sovereign-federation.md §5.1).
    A partner who does not run one gives a one-sided claim, which is a decision to
    record.
+6. **What phase 1 runs on your laptop.** Phase 1
+   (`ops/federation/standup/preflight.py`) changes nothing on any machine, but
+   it runs three things from the laptop that drives the run:
+   - `docker compose version`, with the laptop's own `docker` client, because
+     phase 12 deploys the edge router with `docker compose`.
+     `FED_SKIP_LOCAL_DOCKER_CHECK=1` turns this check off.
+   - the laptop's `docker` client (`docker ps`, `docker inspect` and
+     `docker exec … cat`) against the core's daemon at `FED_ROUTER_DOCKER_HOST`,
+     which goatbuilder derives from the declaration, else at `DOCKER_HOST`; with
+     neither set, the local runtime (Docker or Podman). These read the core
+     router and its receive stores.
+   - a read-only Ansible play, `peering-preflight.yml`, on the edge and core
+     hosts, through `ops/scripts/with-aws`, which uses `aws-vault` when it is
+     installed. `GOAT_AWS_MODE=profile` uses `AWS_PROFILE` instead, and
+     `GOAT_AWS_MODE=none` runs the play with no AWS credentials at all.
+
+   `FED_PREFLIGHT_NO_LIVE=1` skips the last two, the live reads; each is
+   reported SKIP, not passed (`goatbuilder federate plan --no-live` sets it).
+   With `FED_PREFLIGHT_STRICT=1` a SKIP refuses the run.
 
 ## Run it on your hardware
+
+Your hardware is any machine you reach over the network: a physical board or a cloud host.
+
+For a physical machine you also need a label printer with durable (laminated) tape: every network technician or administrator and every platform engineer or administrator carries one for site work. Name each machine in the inventory before power-on and label it at unboxing ([`bare-metal-install.md` section 5](../operations/bare-metal-install.md#5-standards-for-every-node-it-will-move), [ADR 1282](../adr/1282-machine-names-and-labels.md)), never later.
 
 The same command, against your peering. `<peering>` is the counterparty's name;
 `<ours>` is your sovereign code.
@@ -259,13 +294,15 @@ Without a terminal, run the stages yourself:
 
 ```text
 goatbuilder federate plan <peering> --env <env>
-goatbuilder federate deploy <peering> --env <env> --approve-plan <hash> --review-in-pr
-goatbuilder federate deploy <peering> --env <env> --approve-plan <hash> --approve-admission <digest>
-goatbuilder federate test <peering> --env <env>
+goatbuilder federate deploy <peering> --env <env> --yes --approve-plan <hash> --review-in-pr
+goatbuilder federate deploy <peering> --env <env> --yes --approve-plan <hash> --approve-admission <digest>
+goatbuilder federate test <peering> --env <env> --yes
 ```
 
 `--review-in-pr` writes what your core will admit to a file for a pull request
 and stops; after the review, `--approve-admission` takes the digest it names.
+Without either flag, `deploy` prints the same summary, writes it to the same
+file and refuses (GB-630), naming the digest and the command that carries on.
 `--no-confirm` keeps both confirmations by hand, as before: the run stops at 5
 and 10 and resumes with `--from 6` and `--from 11`.
 
@@ -295,12 +332,18 @@ uses — **carries, refuses, and round-trips**:
   one silently half-works — a peering can be established, mutually authenticated,
   and carrying nothing, with nothing logged at either end.
 
-With a counterparty that runs its own side, phase 14 does not reach PASS yet.
-The refusal rows need probe sessions that hold the partner's identity, and
-`spire/svid-chains` needs the partner's SPIRE server. Neither is on your side,
-so those rows stay open and the verdict is INCOMPLETE (exit 3). Moving each row
-to the side that owns its surface is designed, not built
-([federation-acceptance.md](../design/federation-acceptance.md) §6.4).
+With a counterparty that runs its own side, run phase 14 as a bilateral
+session: both sides run `goatbuilder federate test <partner> --bilateral <attempt>`
+with the same attempt number, within `FED_SESSION_WAIT` of each other. Each side
+then proves the rows whose surface it owns, and the partner's half arrives
+signed in its result
+([federation-acceptance.md](../design/federation-acceptance.md) §6.4). The
+refusal rows need one more setting at each side: your own probe launcher, as
+`FED_PROBE_LAUNCHER_OURS` (below). Without it, the partner's refusal rows stay
+BLOCKED, name you, and the verdict is INCOMPLETE (exit 3). Your edge's log and
+your SPIRE server are read from your declarations. This is built and tested in
+the federation test environment; it has not yet run between two goatnets on
+real machines.
 
 When you run both sides yourself, each side can be given the other's surfaces,
 and phase 14 can pass. The command derives only your own side. Give it the
@@ -315,16 +358,15 @@ partner's in the environment of the run, at each side:
   [federation-acceptance.md](../design/federation-acceptance.md#24-run-owned-time-limited-probes)
   §2.4.
 
-No probe launcher ships for a deployment. The one in the federation test
-environment (`ops/federation-e2e/lib/probe-launcher.sh`) drives that
-environment's lab hosts only. A one-party phase 14 PASS on your hardware needs a
-launcher written to that contract. Tutorial 4's runs pass because their harness
-supplies these surfaces and the probe sessions. Without
-them, the rows that need them are BLOCKED and phase 14 ends INCOMPLETE (exit 3),
-as it does with a partner that runs its own side. Once §6.4 is built, each side
-proves its own rows and needs none of the partner's surfaces. It still needs a
-launcher of its own, which starts probe sessions holding its own identities
-against the partner's edge (`FED_PROBE_LAUNCHER_OURS`, not yet on `main`).
+goatcore ships a launcher for a deployment's edge hosts,
+`ops/federation/standup/probe-launcher.sh`; its header lists its settings
+(`FED_PL_SSH` or `FED_PL_LOCAL`, `FED_PL_DIR` for the identities it installs,
+`FED_PL_PINS` for its image). Given as `FED_PROBE_LAUNCHER` with the partner's
+identities, it runs on the partner's edge host, which only a party running both
+goatnets can do. Given as `FED_PROBE_LAUNCHER_OURS` with your own identities, it
+runs on your edge host and dials the partner's, which is what each side of a
+bilateral session gives. The two are refused together. Without a launcher, the
+rows that need one are BLOCKED and phase 14 ends INCOMPLETE (exit 3).
 
 The access decision itself is a reviewable record: one file per partner under
 `ops/federation/partners/` in your goatnet's own repository, changed by pull

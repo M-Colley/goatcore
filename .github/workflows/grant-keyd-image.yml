@@ -22,12 +22,18 @@ on:
     paths:
       - 'ops/grant-crypto/keyd/**'
       - 'ops/grant-crypto/sdk/core/**'
+      - 'vendor/zenoh-link-tls/**'
+      - 'vendor/rustls/**'
+      - 'vendor/rustls-webpki/**'
       - '.github/workflows/grant-keyd-image.yml'
     tags: ['grant-keyd/v*']
   pull_request:
     paths:
       - 'ops/grant-crypto/keyd/**'
       - 'ops/grant-crypto/sdk/core/**'
+      - 'vendor/zenoh-link-tls/**'
+      - 'vendor/rustls/**'
+      - 'vendor/rustls-webpki/**'
       - '.github/workflows/grant-keyd-image.yml'
   workflow_dispatch:
 
@@ -44,10 +50,15 @@ jobs:
     permissions:
       contents: read
       packages: write
+      # _image-build.yml's attest job signs the image's provenance and SBOMs (ADR 1318).
+      id-token: write
+      attestations: write
     secrets: inherit
     with:
       image_name: grant-keyd
       tag_prefix: grant-keyd
       context: ops/grant-crypto
+      # The patched zenoh-link-tls (finding F-614): the repository's one copy.
+      build_contexts: vendor=vendor
       file: ops/grant-crypto/keyd/Dockerfile
       description: "grant-keyd — grant-keyed encryption key-distribution daemon"

@@ -1,0 +1,116 @@
+# promtool unit test for NetBirdAccountOwnerCount and NetBirdRoleHeldAboveCap
+# (rules/spock.yml).
+#
+# Run by .github/workflows/goat-obs-checks.yml; locally with
+#   promtool test rules ops/compose/mgmt-host/monitoring/tests/netbird-role-report.test.yml
+#
+# Both series are drift-watch's counts of one peer's goat_netbird_role_report()
+# (rule X6): accounts without exactly one owner, and users held above a
+# standing role cap. drift-watch writes them hourly to a textfile that is
+# scraped every minute, so the series has a sample every minute.
+rule_files:
+  - ../rules/spock.yml
+
+evaluation_interval: 1m
+
+tests:
+  - interval: 1m
+    input_series:
+      - series: 'spock_netbird_accounts_owner_count_wrong{site="zagros-a",peer="site_a",db="netbird"}'
+        values: '0x59 1x45 0x60'
+      - series: 'spock_netbird_accounts_owner_count_wrong{site="zagros-a",peer="site_b",db="netbird"}'
+        values: '0x200'
+      - series: 'spock_netbird_role_held_above_cap{site="zagros-a",peer="site_a",db="netbird"}'
+        values: '0x29 1x200'
+      - series: 'spock_netbird_role_report_readable{site="zagros-a",peer="site_a",db="netbird"}'
+        values: '1x300'
+      - series: 'spock_netbird_role_report_readable{site="zagros-a",peer="site_b",db="netbird"}'
+        values: '1x59 0x200'
+      - series: 'spock_netbird_role_held_above_cap{site="zagros-a",peer="site_b",db="netbird"}'
+        values: '0x14 1x30 0x200'
+    alert_rule_test:
+      # Every account has one owner: silent.
+      - eval_time: 45m
+        alertname: NetBirdAccountOwnerCount
+        exp_alerts: []
+      # An account without an owner at site_a: fires for that peer only.
+      - eval_time: 75m
+        alertname: NetBirdAccountOwnerCount
+        exp_alerts:
+          - exp_labels:
+              severity: critical
+              component: spock
+              site: zagros-a
+              peer: site_a
+              db: netbird
+            exp_annotations:
+              summary: "Peer site_a has 1 NetBird account(s) without exactly one owner"
+              description: "At peer site_a, SELECT * FROM goat_netbird_role_report() in the netbird database lists each account and its owner count. No owner: a transfer of ownership crossed the new owner's demotion at another site, and the demotion holds. NetBird refuses a transfer without an owner, so a person decides who owns the account and runs, as root on one NetBird site host, goat-reinstate-netbird-role --user <id> --actor <name> --reason <text> --set-owner. It lifts that user's role caps and refuses a service or blocked user. Then restart NetBird management at that site, as goat-netbird-owner-promote.yml does. More than one owner: two sites each repaired the account; one owner transfers ownership to the other in the NetBird dashboard, which leaves one."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+      # Repaired: silent again.
+      - eval_time: 150m
+        alertname: NetBirdAccountOwnerCount
+        exp_alerts: []
+      # A held user for under 2h (site_b, 15m to 45m) never fires; site_a's,
+      # standing from 30m, fires once it has stood 2h.
+      - eval_time: 120m
+        alertname: NetBirdRoleHeldAboveCap
+        exp_alerts: []
+      - eval_time: 160m
+        alertname: NetBirdRoleHeldAboveCap
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: spock
+              site: zagros-a
+              peer: site_a
+              db: netbird
+            exp_annotations:
+              summary: "Peer site_a holds 1 NetBird user(s) above a role cap"
+              description: "At peer site_a, SELECT * FROM goat_netbird_role_report() in the netbird database lists each user. Check the guard's triggers there (goat_guard_role, goat_capture_role) and run SELECT goat_revocation_sweep(); to re-apply every standing revocation."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+      # site_b's report unreadable from 60m: silent before 2h, fires after.
+      - eval_time: 170m
+        alertname: NetBirdRoleReportUnreadable
+        exp_alerts: []
+      - eval_time: 185m
+        alertname: NetBirdRoleReportUnreadable
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: spock
+              site: zagros-a
+              peer: site_b
+              db: netbird
+            exp_annotations:
+              summary: "drift-watch cannot read peer site_b's NetBird role report"
+              description: "At peer site_b, the user spock-drift-watch connects as needs EXECUTE on goat_netbird_role_report() and the functions it calls, and SELECT on users and goat_revocations, in the netbird database. Until then NetBirdAccountOwnerCount and NetBirdRoleHeldAboveCap cannot fire for that peer."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-drift-watch/README.md"
+
+  # One peer without the role caps while another has them: the staged role
+  # kinds cannot go live, and that peer records no demotion.
+  - interval: 1m
+    input_series:
+      - series: 'spock_netbird_role_caps_installed{site="zagros-a",peer="site_a",db="netbird"}'
+        values: '1x300'
+      - series: 'spock_netbird_role_caps_installed{site="zagros-a",peer="site_b",db="netbird"}'
+        values: '1x59 0x200'
+      - series: 'spock_netbird_role_caps_installed{site="zagros-c",peer="site_c",db="netbird"}'
+        values: '0x300'
+    alert_rule_test:
+      - eval_time: 170m
+        alertname: NetBirdRoleCapsMissing
+        exp_alerts: []
+      - eval_time: 185m
+        alertname: NetBirdRoleCapsMissing
+        exp_alerts:
+          - exp_labels:
+              severity: warning
+              component: spock
+              site: zagros-a
+              peer: site_b
+              db: netbird
+            exp_annotations:
+              summary: "Peer site_b has no NetBird role caps while another peer has them"
+              description: "At peer site_b the netbird database has no goat_netbird_role_report(): its guard is older or its role caps were removed (netbird-role-caps-remove.sql). While any peer lacks them, no site records a role demotion (the staged kinds are not live). Run spock-mesh-peering for that peer, or finish the rollback at every peer."
+              runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-drift-watch/README.md"

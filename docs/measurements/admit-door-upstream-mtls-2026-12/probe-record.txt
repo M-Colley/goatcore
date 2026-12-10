@@ -1,0 +1,52 @@
+# The admit door's sign-in to door-admit over mutual TLS: probe record
+
+Probe: ops/ansible/roles/oauth2-proxy-surface/tests/upstream-mtls-e2e-probe.sh (render helper upstream-mtls-e2e/render.py, relay upstream-mtls-e2e/hoptap)
+goatcore commit: 3d18416f33e679adc0114f958cf8f4d7dbe4faa5
+Target: design row 7, the hop from the admit door's sign-in (oauth2-proxy-ext-wiki, roles/oauth2-proxy-surface env file) to door-admit (roles/door-admit command), both rendered by Ansible with door_admit_mtls on; lab host cloud-horse slot 3 (amd64, Docker), job hop-traefik-web-e2e-probe-1
+oauth2-proxy, validated build (row 8): ghcr.io/usareur-af/goat-oauth2-proxy-fips@sha256:7ae3348c79e20d8e37ff3cef66ad6c8aa6b91a4730e8858db5e8d4c064ff9b1d (oauth2-proxy v7.6.0, GODEBUG=fips140=only)
+door-admit: ghcr.io/usareur-af/door-admit:sha-fe585c7@sha256:3b8b4fef73c7a64db9935240d7f8457fdd7a61a86d7fccf56e5a5ae841feecdb (GODEBUG=fips140=only)
+SPIRE: ghcr.io/usareur-af/goat-spire-server-fips@sha256:ff25e524ca699d108edd14b06610defbc7110a93730425142ce916f89c334331, ghcr.io/usareur-af/goat-spire-agent-fips@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148 (trust domain zagros-b.zagros.example.org, ec-p256)
+OIDC issuer and relay: built in golang:1.26.11-bookworm with GOFIPS140=v1.0.0-c2097c7c; the issuer runs with GODEBUG=fips140=only
+Module: Go Cryptographic Module v1.0.0-c2097c7c, CMVP certificate 5247
+Client for e2e-8..e2e-13: OpenSSL 3.0.13 on the lab host
+Date: 2026-12-08 (UTC)
+
+e2e-7 reads the handshake the sign-in itself made, through the relay: the sign-in chose TLS_AES_128_GCM_SHA256. e2e-8 forces TLS_AES_256_GCM_SHA384 over P-256 from OpenSSL.
+
+## A: door_admit_mtls on (exit 0)
+PASS  module: e2e-1 the door's oauth2-proxy binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: e2e-2 the door's oauth2-proxy runs with GODEBUG=fips140=only
+PASS  module: e2e-3 door-admit runs the Go Cryptographic Module enabled and enforced
+PASS  module: e2e-4 door-admit is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  approved: e2e-5 a signed-in request through the door reaches the service behind door-admit (HTTP 200)
+PASS  approved: e2e-6 door-admit admitted probe@example.org over TLS (its record: admitted true, tls true)
+PASS  approved: e2e-7 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: e2e-8 door-admit's listener: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with the door's SVID, door-admit's SVID verified against the SPIRE bundle (ok TLS_AES_256_GCM_SHA384 )
+PASS  refused: e2e-9 door-admit's listener: no client certificate (alert certificate required alert number 116)
+PASS  refused: e2e-10 door-admit's listener: a valid SVID that is not the door's (spiffe://zagros-b.zagros.example.org/door-admit-other) (alert bad certificate alert number 42)
+PASS  refused: e2e-11 door-admit's listener: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: e2e-12 door-admit's listener: TLS 1.2 ChaCha20-Poly1305 only (alert number 70 alert protocol version)
+PASS  refused: e2e-13 door-admit's listener: X25519 only (alert handshake failure alert number 40)
+PASS  refused: e2e-14 the door refuses an upstream presenting spiffe://zagros-b.zagros.example.org/door-admit-other (HTTP 502)
+PASS  group: e2e-15 the door offered SecP256r1MLKEM768 first and no X25519 group (SecP256r1MLKEM768,CurveP256,CurveP384)
+PASS  group: e2e-16 the hop ended on SecP256r1MLKEM768 without a HelloRetryRequest
+upstream-mtls-e2e-probe (mtls): every part passed
+
+## B: negative control, --plain (door_admit_mtls off): expected e2e-1..e2e-5 to pass and the other 11 to fail (exit 1)
+PASS  module: e2e-1 the door's oauth2-proxy binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: e2e-2 the door's oauth2-proxy runs with GODEBUG=fips140=only
+PASS  module: e2e-3 door-admit runs the Go Cryptographic Module enabled and enforced
+PASS  module: e2e-4 door-admit is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  approved: e2e-5 a signed-in request through the door reaches the service behind door-admit (HTTP 200)
+FAIL  approved: e2e-6 door-admit did not admit the person over TLS ("admitted":true "who":"probe@example.org" "tls":false )
+FAIL  approved: e2e-7 the hop carried no TLS 1.3 AES-GCM handshake (no TLS connection)
+FAIL  approved: e2e-8 door-admit's listener did not complete TLS 1.3 AES-256-GCM over P-256 with the door's SVID (noalert write:errno=104)
+FAIL  refused: e2e-9 door-admit's listener: no client certificate was not refused with an alert (noalert write:errno=104)
+FAIL  refused: e2e-10 door-admit's listener: a valid SVID that is not the door's (spiffe://zagros-b.zagros.example.org/door-admit-other) was not refused with an alert (noalert 4057E374A9710000:error:0A000126:SSL routines:ssl3_read_n:unexpected eof while reading:../ssl/record/rec_layer_s3.c:316:)
+FAIL  refused: e2e-11 door-admit's listener: TLS 1.3 ChaCha20-Poly1305 only was not refused with an alert (noalert write:errno=104)
+FAIL  refused: e2e-12 door-admit's listener: TLS 1.2 ChaCha20-Poly1305 only was not refused with an alert (noalert 40A718F6E4770000:error:0A000126:SSL routines:ssl3_read_n:unexpected eof while reading:../ssl/record/rec_layer_s3.c:316:)
+FAIL  refused: e2e-13 door-admit's listener: X25519 only was not refused with an alert (noalert write:errno=104)
+FAIL  refused: e2e-14 the door accepted an upstream presenting spiffe://zagros-b.zagros.example.org/door-admit-other (200 probe-upstream /other)
+FAIL  group: e2e-15 the door did not offer SecP256r1MLKEM768 first (no TLS ClientHello)
+FAIL  group: e2e-16 the hop ended on '' (hrr ?)
+upstream-mtls-e2e-probe (plain): 11 part(s) failed

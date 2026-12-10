@@ -354,7 +354,7 @@ x-secrets-003-title = titkos értékeket nem írok olyan fájlba, amelyet a git 
 x-secrets-003-what = a `secrets init` nyílt szöveges értékeket ír, ezért minden olyan útvonalat elutasít, amely nincs gitignore-olva.
 x-secrets-003-cause-1 = a --file a repón belüli olyan útvonalat nevez meg, amelyet a .gitignore nem fed le
 x-secrets-004-title = a bao:// hivatkozásokhoz az OpenBao injector kell
-x-secrets-004-what = a környezet bao:// hivatkozásokat tartalmaz, az ops/secrets/openbao/run (az OpenBao tároló injectora, ADR 1203) viszont nincs ezen a checkouton.
+x-secrets-004-what = a környezet bao:// hivatkozásokat tartalmaz, az ops/secrets/openbao/run (az OpenBao tároló injectora, ADR 1212) viszont nincs ezen a checkouton.
 x-secrets-004-cause-1 = egy .refs fájl bao:// sorokat tartalmaz olyan checkouton, amely régebbi az OpenBao tárolónál
 x-secrets-005-title = egy git-crypt fájl még titkosított
 x-secrets-005-what = a deklarált tároló git-crypt, a fájlja pedig nincs feloldva ezen a laptopon, ezért az értékei nem olvashatók.
@@ -516,7 +516,7 @@ gb-075-cause-2 = megtelt a lemez
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 gb-074-title = a letöltött goatbuilder hitelességét a kiadás nem igazolja
-gb-074-what = Mielőtt bármihez hozzányúlna, az update ellenőrzi, hogy a felület által kiszolgált <asset>.sha256 egyezik-e a kiadás SHA256SUMS fájljával, hogy a SHA256SUMS aláírása érvényes-e a kiadási workflow identitására (ha a cosign elérhető a PATH-on), és hogy a letöltött bináris kivonata megegyezik-e ezzel az értékkel. Az egyik ellenőrzés elbukott, ezért a telepítést megtagadta; a telepített bináris változatlan.
+gb-074-what = Mielőtt bármihez hozzányúlna, az update ellenőrzi, hogy a felület által kiszolgált <asset>.sha256 egyezik-e a kiadás SHA256SUMS fájljával, és hogy a letöltött bináris kivonata megegyezik-e ezzel az értékkel. Az egyik ellenőrzés elbukott, ezért a telepítést megtagadta; a telepített bináris változatlan. A SHA256SUMS aláírását maga a bináris ellenőrzi; az érvénytelen aláírás GB-261, egy régebbi goatbuilder pedig GB-074-ként jelzi.
 gb-074-cause-1 = a felületen épp telepítés zajlik, és a bináris, a checksumja és a SHA256SUMS különböző kiadásokból származik
 gb-074-cause-2 = a letöltést útközben módosították vagy megcsonkult
 gb-074-cause-3 = a SHA256SUMS aláírása nem annak a repónak a kiadási workflow-jától származik, amelyet a goatbuilder.yaml megnevez

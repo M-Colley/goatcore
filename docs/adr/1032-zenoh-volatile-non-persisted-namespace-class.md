@@ -1,6 +1,6 @@
 # ADR 1032 — Zenoh `volatile/` class: a non-persisted namespace for high-throughput telemetry and bounded large-file transfer
 
-**Status:** Proposed (2026-06-07)
+**Status:** Accepted (2026-06-07) — built: the non-persisted `volatile/**` reservation in the router config (`ops/ansible/roles/goat-zenoh/templates/config.json5.j2`), the audit-subscriber `--exclude-keys` filter (goatstuff `ops/zenoh-trial-peers/audit-subscriber/`), and `goat blob send|get` and `goat pub --volatile-stream` (`crates/goat-cli/src/cmd/blob.rs`, `pubsub.rs`).
 **Repo scope:** goat core (Zenoh namespace + router config, audit-subscriber, onboarding ACL flow)
 **Related:** [`zenoh-volatile-class.md`](../design/zenoh-volatile-class.md) (the design) · [ADR 0844](0844-zenoh-deployment-topology-and-acl-v1.md) (namespace + ACL this extends) · [ADR 0811](0811-audit-log-integrity.md) (audit Object-Lock tiers this opts out of) · [ADR 0858](0858-zenoh-image-upstream-pivot.md) (external audit-subscriber that gains the exclude) · [ADR 1012](1012-load-testing-discipline.md) (decouple-and-drop live plane; `loadtest/**` ephemeral-sink precedent) · [`pubsub-best-practices.md`](../design/pubsub-best-practices.md) §5 (large-payload chunking)
 
@@ -148,4 +148,4 @@ producer go silent" without per-message confirmation).
 
 ## Status
 
-**Proposed** pending ratification.
+**Accepted.** See the Status field above for what is built.

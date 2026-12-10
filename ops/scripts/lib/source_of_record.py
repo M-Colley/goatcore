@@ -103,12 +103,47 @@ import tempfile
 
 MARKER = ".goat-assembled"
 # What the overlay's assemble step does not copy (it is not part of the tree).
-NOT_COPIED = {"assemble.sh", "README.md"}
+# .github/dependabot.yml configures the overlay repository's own Dependabot;
+# the tree keeps goatcore's.
+NOT_COPIED = {"assemble.sh", "README.md", ".github/dependabot.yml"}
 # Overlay paths that change no deploy: an overlay commit touching only these does
 # not make an assembled tree stale.
-NOT_DEPLOYED = [":(exclude)docs", ":(exclude)README.md", ":(exclude)assemble.sh"]
+NOT_DEPLOYED = [":(exclude)docs", ":(exclude)README.md", ":(exclude)assemble.sh",
+                ":(exclude).github/dependabot.yml"]
 # Where a goatcore file edited inside the assembled tree changes a deploy.
 CORE_DEPLOYED = ["ops", "goatcore.ref"]
+# Files a stand-up phase writes into the tree it runs from. A resume after that
+# phase reads them back, so they are not hand edits: standup phase 4 generates and
+# signs a site's name-fallback snapshot (ops/dns/generate-mesh-hosts.py, then
+# name-snapshot-sign) next to its mesh-hosts file. They are named, not refused,
+# and are committed to the overlay with the site.
+STANDUP_OUTPUTS = [re.compile(r"ops/dns/[^/]+/name-snapshot\.json(\.sig)?")]
+
+
+def standup_outputs(paths, repo=None):
+    """Split paths into (written by a stand-up phase, everything else). A file is
+    the stand-up's own when it is the name snapshot, or when its bytes are the
+    bytes a stand-up step recorded writing (standup_written.py: phase 8's mesh
+    addresses, the regenerated mesh zone). A hand edit after that changes the
+    hash, so it is still refused."""
+    own = [p for p in paths if any(r.fullmatch(p) for r in STANDUP_OUTPUTS)]
+    if repo is not None:
+        try:
+            sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+            sys.dont_write_bytecode = True  # a __pycache__ beside this file would itself be a changed tree
+            import standup_written
+            own += [p for p in paths if p not in own and standup_written.is_recorded(repo, p)]
+        except ImportError:
+            # No standup_written module beside this file: only the fixed patterns apply.
+            pass
+    return own, [p for p in paths if p not in own]
+
+
+def name_standup_outputs(own):
+    if own:
+        say("WARN — " + str(len(own)) + " file(s) in this tree were written by the stand-up itself "
+            "(the name snapshot, or a file a stand-up step recorded writing), not by hand; commit them to the overlay with the site:\n    "
+            + "\n    ".join(own))
 SHA = re.compile(r"^[0-9a-f]{40}$")
 # A pre-disclosure patch in the overlay: embargo/<id>/core.patch or embargo/<id>/stuff.patch.
 PATCH = re.compile(r"^embargo/([A-Za-z0-9][A-Za-z0-9._-]*)/(core|stuff)\.patch$")
@@ -505,9 +540,11 @@ def check(repo, offline, quiet):
     diff, err = tree_matches_overlay(repo, od, ocsha)
     if diff is None:
         refuse("GB-065", f"could not read overlay commit {oc[:12]} ({err})", [reassemble])
+    own, diff = standup_outputs(diff, repo)
+    name_standup_outputs(own)
     if diff:
         shown = "\n    ".join(diff[:10]) + (f"\n    … and {len(diff) - 10} more" if len(diff) > 10 else "")
-        refuse("GB-064", f"{len(diff)} file(s) this tree deploys from differ from overlay commit {oc[:12]} (edited after assembly)",
+        refuse("GB-607", f"{len(diff)} file(s) this tree deploys from differ from overlay commit {oc[:12]} (edited after assembly)",
                ["changed or missing:\n    " + shown,
                 "Edit the overlay, commit, re-assemble; a deploy renders only what a commit records.", reassemble])
     supplied = overlay_tree(od, ocsha)
@@ -542,6 +579,8 @@ def check(repo, offline, quiet):
     stray, err = stray_core_edits(repo, supplied | embargoed)
     if stray is None:
         refuse("GB-065", f"could not read this tree's git status ({err})", [reassemble])
+    own, stray = standup_outputs(stray, repo)
+    name_standup_outputs(own)
     if stray:
         shown = "\n    ".join(stray[:10]) + (f"\n    … and {len(stray) - 10} more" if len(stray) > 10 else "")
         refuse("GB-064", f"{len(stray)} goatcore file(s) this tree deploys from were changed in the tree and come from neither goatcore {ref[:12]}" + ("".join(f" nor {n}" for n, _, _ in public)) + " nor the overlay",

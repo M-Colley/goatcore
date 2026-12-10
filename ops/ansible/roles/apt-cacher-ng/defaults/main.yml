@@ -59,3 +59,10 @@ apt_cacher_ng_remap:
 # that node_exporter scrapes, populated by the cleanup cron.
 # True = render the metric collector script + cron.
 apt_cacher_ng_emit_node_exporter_metrics: true
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+apt_cacher_ng_packages:
+  - apt-cacher-ng
+apt_cacher_ng_packages_cron:
+  - cron

@@ -1,0 +1,87 @@
+---
+# Validated cryptography on the boundary host (docs/design/validated-encryption-every-hop.md, row 2).
+# Runs before the tunnel and the monitors start, so each of them starts on the FIPS provider.
+# The runtime checks that charon has the module loaded are in ipsec.yml, after charon starts.
+
+- name: simple-bn | fips - the module's CMVP certificate is recorded
+  ansible.builtin.assert:
+    that:
+      - simple_bn_fips_cmvp_certificate | string is match('^[0-9]+$')
+    fail_msg: >-
+      simple_bn_fips: true needs simple_bn_fips_cmvp_certificate, the CMVP certificate number of the OpenSSL
+      FIPS provider installed on this host. A kernel reporting fips_enabled is not a certificate.
+    quiet: true
+
+- name: simple-bn | fips - the FIPS provider's module configuration is on the host
+  ansible.builtin.stat:
+    path: "{{ simple_bn_fips_module_cnf }}"
+  register: _sbn_fips_module_cnf
+
+- name: simple-bn | fips - refuse without the FIPS provider's module configuration
+  ansible.builtin.assert:
+    that: [_sbn_fips_module_cnf.stat.exists]
+    fail_msg: >-
+      {{ simple_bn_fips_module_cnf }} is missing: install the OpenSSL FIPS provider on this host first
+      (Ubuntu Pro FIPS, or OpenSSL's validated release built with enable-fips and make install_fips).
+    quiet: true
+
+- name: simple-bn | fips - OpenSSL configuration (FIPS and base providers, fips=yes by default)
+  ansible.builtin.template:
+    src: openssl-fips.cnf.j2
+    dest: "{{ simple_bn_fips_openssl_conf }}"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  register: _sbn_fips_cnf
+
+- name: simple-bn | fips - the FIPS provider is active under that configuration, the default provider is not
+  ansible.builtin.command: openssl list -providers
+  environment:
+    OPENSSL_CONF: "{{ simple_bn_fips_openssl_conf }}"
+  register: _sbn_fips_providers
+  changed_when: false
+  failed_when: >-
+    _sbn_fips_providers.rc != 0
+    or _sbn_fips_providers.stdout is not search('name: OpenSSL FIPS Provider\s+version: \S+\s+status: active')
+    or _sbn_fips_providers.stdout is search('(?m)^\s+default$')
+
+# strongSwan: the openssl plugin in FIPS mode, and every plugin that would register a cipher, hasher,
+# PRF, XOF, DRBG or RNG outside the module (aesni, aes, rc2, sha1, sha2, md5, random, xcbc, fips-prf,
+# mgf1, drbg) not loaded. One file of goat's own, read after the packaged charon/*.conf, so it
+# overrides them without touching a package's configuration file (it is written before the package
+# is installed). charon reads OPENSSL_CONF from its unit's drop-in.
+- name: simple-bn | fips - strongSwan takes every algorithm from the openssl plugin in FIPS mode
+  ansible.builtin.copy:
+    dest: /etc/strongswan.d/goat-fips.conf
+    src: goat-fips.strongswan.conf
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  register: _sbn_fips_charon_plugins
+  when: _sbn_ipsec.wanted | bool
+
+- name: simple-bn | fips - charon's unit points OpenSSL at the FIPS configuration
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/strongswan.service.d/goat-fips.conf
+    content: "[Service]\nEnvironment=OPENSSL_CONF={{ simple_bn_fips_openssl_conf }}\n"
+    owner: root
+    group: root
+    mode: "0644"
+  become: true
+  register: _sbn_fips_charon_unit
+  when: _sbn_ipsec.wanted | bool
+
+- name: simple-bn | fips - every IKE and ESP proposal is on the FIPS Approved list
+  ansible.builtin.assert:
+    that:
+      - _sbn_fips_bad_tokens | length == 0
+    fail_msg: "simple_bn_fips: proposal tokens not on the FIPS Approved list: {{ _sbn_fips_bad_tokens | join(', ') }}"
+    quiet: true
+  vars:
+    _sbn_fips_tokens: >-
+      {{ ((_sbn_ipsec.conf.ike_proposals ~ ',' ~ _sbn_ipsec.conf.esp_proposals) | replace(' ', '')).split(',')
+         | map('split', '-') | flatten | reject('equalto', '') | list }}
+    _sbn_fips_bad_tokens: "{{ _sbn_fips_tokens | reject('match', simple_bn_fips_proposal_token) | unique | list }}"
+  when: _sbn_ipsec.wanted | bool

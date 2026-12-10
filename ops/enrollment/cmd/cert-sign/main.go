@@ -57,6 +57,7 @@ func (s *stringList) String() string     { return strings.Join(*s, ",") }
 func (s *stringList) Set(v string) error { *s = append(*s, v); return nil }
 
 func main() {
+	requireFIPS()
 	var (
 		rootCertPath = flag.String("root-cert", "", "Path to PEM-encoded CA root cert (produced by `ca-init --gen-root-cert`)")
 		rootKeyPath  = flag.String("root-key", "", "Path to age-encrypted CA private key file")

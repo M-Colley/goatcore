@@ -1,0 +1,16 @@
+code: GB-472
+tool: goatbuilder
+title: a credential a joining site's Grafana needs is unset, unresolved or too short
+what: "join-node runs Grafana on a single-host joining site's core node (obs.yml) once the goatnet names its hub, whose Hydra holds the site's Grafana OAuth2 client (gate row I3). Phase 3 requires Grafana's two credentials, <SITE>_GRAFANA_ADMIN_PASS and <SITE>_GRAFANA_OIDC_CLIENT_SECRET (the site's site_id upper-cased, '-' as '_'), through the declared secrets posture, before anything on the node changes: the admin password at least 16 characters and the client secret at least 32, the lengths obs.yml and the hub's play require. After the injector ran, this one was empty, still held a secret store's reference, or was shorter than that, so the run stopped. The message names the variable and its length, never its value."
+causes:
+  - "the variable is not stored under the declared secrets posture"
+  - "the store's tool is not signed in, so with-secrets could not resolve the reference"
+  - "the stored value is shorter than the length the plays require"
+fixes:
+  - "python3 ops/secrets/posture.py hint <VARIABLE> says where to store it; store it, then resume with --from 3"
+  - "ops/scripts/newsite-secrets.sh <site> mints the site's Grafana credentials when they are missing; openssl rand -hex 32 mints a client secret long enough"
+  - "set grafana_enabled: false in the site's group_vars to run the site without Grafana"
+read: docs/design/goatbuilder.md
+exit: 1
+matches:
+  - "^GB-472: "

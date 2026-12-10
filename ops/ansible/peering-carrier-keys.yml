@@ -61,6 +61,7 @@
       when: _pck_edge_key.stat.exists
 
     - name: Copy it to the machine running the driver
+      diff: false
       ansible.builtin.copy:
         dest: "{{ peering_carrier_edge_key_out }}"
         content: "{{ _pck_edge_pub.stdout }}\n"

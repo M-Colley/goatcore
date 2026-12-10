@@ -6,6 +6,10 @@ rust-version = "1.88"
 license = "Apache-2.0"
 description = "The consistency grading grammar, executed in Rust. The SECOND of the two implementations ADR 1110 D2 requires; the grammar itself is data (ops/consistency/grammar.yaml) and neither implementation may define a grade."
 
+[features]
+# The router-link TLS provider (src/tls.rs), for the console and the meter.
+router-tls = ["dep:rustls"]
+
 [dependencies]
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -17,6 +21,11 @@ hex = "0.4"
 # name snapshots and enrollment bundles with (crates/goat-cli).
 p256 = { version = "0.14", features = ["ecdsa", "pkcs8"] }
 base64 = "0.22"
+# The provider the console's and the meter's router links use (src/tls.rs):
+# aws-lc-rs, SecP256r1MLKEM768 first (ADR 1305 decision 5 step 2). The
+# zenoh-resolved rustls 0.23.x. Optional, behind `router-tls`: goatbuilder links
+# this crate for its grammar and takes no TLS stack from it.
+rustls = { version = "0.23", default-features = false, features = ["std", "aws-lc-rs", "tls12", "logging"], optional = true }
 
 [dev-dependencies]
 # The shared golden corpus runner. Cases are YAML, generations are JSON — both

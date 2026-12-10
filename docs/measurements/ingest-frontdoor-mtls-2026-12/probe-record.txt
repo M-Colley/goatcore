@@ -1,0 +1,66 @@
+# Front door to relay-metrics-ingest over mutual TLS with SPIFFE certificates: probe record
+
+Probe: ops/ansible/roles/relay-health/tests/ingest-frontdoor-probe.sh
+goatcore commit: 5b0659ba48471d95a1d03d40c58c27ee0f07f2d0 (the files the probe runs are the same at the pull request's head)
+Target: design row 7, relay-metrics-ingest; Traefik -> the ingest's front-door listener (:8443), lab host cloud-horse (amd64, Docker), job hop-traefik-web-ingest-frontdoor-probe-2
+Ingest image: python:3.12-alpine@sha256:6d43704baacd1bfbe7c295d7f13079d5d8104ed33568873133f8fc69980419df (the overlay's default pin), OpenSSL 3.5.7, OPENSSL_CONF=relay-metrics-ingest-openssl.cnf
+Traefik, upstream: traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65
+Traefik, validated build (row 8): ghcr.io/usareur-af/goat-traefik-fips:sha-543cec7@sha256:b1591c4c7b6e729ebf9f47edca77029503b4a7f6ca5f7c96b5c97d374b58f4f5
+SPIRE: ghcr.io/usareur-af/goat-spire-server-fips@sha256:ff25e524ca699d108edd14b06610defbc7110a93730425142ce916f89c334331, ghcr.io/usareur-af/goat-spire-agent-fips@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148
+Module: the ingest's end runs the image's OpenSSL, not a validated module; its validated module is designed (row 8). Traefik's validated build: Go Cryptographic Module v1.0.0-c2097c7c (GOFIPS140), CMVP certificate 5247
+Publishers: ops/relay/metrics-publish.sh, ops/relay/health/host-net-publish.sh and ops/relay/health/zenoh-health-probe.sh, each in Traefik's network namespace in golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0; zenoh-health-probe.sh with a docker stand-in that answers for an absent router container
+Clients: OpenSSL 3.5 on the lab host (handshake parts); a Go client built with GOFIPS140 and run with fips140=only (the X25519MLKEM768 refusal and the first group part)
+Date: 2026-12-09 (UTC)
+
+The ingest checks the client's SPIFFE ID after the handshake and closes the connection without an alert, so the refusal of an SVID that is not Traefik's shows no alert; the ingest logs it as "front door: refused client ID spiffe://zagros.example/oauth2-proxy-ext-probe".
+Traefik's SPIFFE transport takes no group list and offers X25519MLKEM768 first; the ingest accepts SecP256r1MLKEM768, P-256 and P-384, so each of Traefik's handshakes takes one HelloRetryRequest and ends on SecP256r1MLKEM768.
+
+## A: upstream Traefik (exit 0)
+N/A   module: the ingest's TLS runs on the image's OpenSSL 3.5.7 9 Jun 2026 under Python; the validated module for it is designed (row 8)
+PASS  approved: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID (ok TLS_AES_256_GCM_SHA384 ECDH, prime256v1, 256 bits)
+PASS  approved: metrics-publish.sh (a relay) posts through Traefik's SPIFFE transport and the ingest stores it (HTTP 204, relay-a.json)
+PASS  approved: host-net-publish.sh (a site host) posts through Traefik's SPIFFE transport and the ingest stores it (HTTP 204, host-host-a.json)
+PASS  approved: zenoh-health-probe.sh (the site's router, its container absent) posts through Traefik's SPIFFE transport and the ingest stores it (HTTP 204, zenoh-router-a.json)
+PASS  refused: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: TLS 1.2 ChaCha20-Poly1305 only (alert protocol version alert number 70)
+PASS  refused: X25519 only (alert handshake failure alert number 40)
+PASS  refused: X25519MLKEM768 only, from the FIPS Go client (remote error: tls: handshake failure)
+PASS  refused: no client certificate (alert certificate required alert number 116)
+PASS  refused: a valid SVID that is not Traefik's (spiffe://zagros.example/oauth2-proxy-ext-probe) ()
+PASS  group: a FIPS Go client offering SecP256r1MLKEM768 first ends on it
+PASS  group: Traefik's handshakes with the ingest end on SecP256r1MLKEM768 after one HelloRetryRequest each (1 hello cipher=TLS_AES_256_GCM_SHA384 group=SecP256r1MLKEM768 hrr=False; 1 HelloRetryRequest)
+ingest-frontdoor-probe: every part passed
+
+## B: goat-traefik-fips (exit 0)
+N/A   module: the ingest's TLS runs on the image's OpenSSL 3.5.7 9 Jun 2026 under Python; the validated module for it is designed (row 8)
+PASS  approved: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID (ok TLS_AES_256_GCM_SHA384 ECDH, prime256v1, 256 bits)
+PASS  approved: metrics-publish.sh (a relay) posts through Traefik's SPIFFE transport and the ingest stores it (HTTP 204, relay-a.json)
+PASS  approved: host-net-publish.sh (a site host) posts through Traefik's SPIFFE transport and the ingest stores it (HTTP 204, host-host-a.json)
+PASS  approved: zenoh-health-probe.sh (the site's router, its container absent) posts through Traefik's SPIFFE transport and the ingest stores it (HTTP 204, zenoh-router-a.json)
+PASS  refused: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: TLS 1.2 ChaCha20-Poly1305 only (alert protocol version alert number 70)
+PASS  refused: X25519 only (alert handshake failure alert number 40)
+PASS  refused: X25519MLKEM768 only, from the FIPS Go client (remote error: tls: handshake failure)
+PASS  refused: no client certificate (alert certificate required alert number 116)
+PASS  refused: a valid SVID that is not Traefik's (spiffe://zagros.example/oauth2-proxy-ext-probe) ()
+PASS  group: a FIPS Go client offering SecP256r1MLKEM768 first ends on it
+PASS  group: Traefik's handshakes with the ingest end on SecP256r1MLKEM768 after one HelloRetryRequest each (1 hello cipher=TLS_AES_256_GCM_SHA384 group=SecP256r1MLKEM768 hrr=False; 1 HelloRetryRequest)
+ingest-frontdoor-probe: every part passed
+
+## Negative control: --control, upstream Traefik (exit 1; expected)
+The ingest also admits spiffe://zagros.example/oauth2-proxy-ext-probe and accepts X25519MLKEM768 and X25519 (the earlier group list plus X25519). Expected to fail exactly the X25519 only, X25519MLKEM768 only and other-SVID refusals and the group of Traefik's handshakes, and nothing else. The containers' log tails the probe prints after a failure are left out.
+
+N/A   module: the ingest's TLS runs on the image's OpenSSL 3.5.7 9 Jun 2026 under Python; the validated module for it is designed (row 8)
+PASS  approved: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID (ok TLS_AES_256_GCM_SHA384 ECDH, prime256v1, 256 bits)
+PASS  approved: metrics-publish.sh (a relay) posts through Traefik's SPIFFE transport and the ingest stores it (HTTP 204, relay-a.json)
+PASS  approved: host-net-publish.sh (a site host) posts through Traefik's SPIFFE transport and the ingest stores it (HTTP 204, host-host-a.json)
+PASS  approved: zenoh-health-probe.sh (the site's router, its container absent) posts through Traefik's SPIFFE transport and the ingest stores it (HTTP 204, zenoh-router-a.json)
+PASS  refused: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: TLS 1.2 ChaCha20-Poly1305 only (alert protocol version alert number 70)
+FAIL  refused: X25519 only was accepted (ok TLS_AES_256_GCM_SHA384 X25519, 253 bits)
+FAIL  refused: X25519MLKEM768 only was accepted (X25519MLKEM768)
+PASS  refused: no client certificate (alert certificate required alert number 116)
+FAIL  refused: a valid SVID that is not Traefik's (spiffe://zagros.example/oauth2-proxy-ext-probe) was accepted (ok TLS_AES_256_GCM_SHA384 ECDH, prime256v1, 256 bits)
+PASS  group: a FIPS Go client offering SecP256r1MLKEM768 first ends on it
+FAIL  group: a handshake of Traefik's with the ingest ended on a group other than SecP256r1MLKEM768 (1 hello cipher=TLS_AES_256_GCM_SHA384 group=X25519MLKEM768 hrr=False; 0 HelloRetryRequest)
+ingest-frontdoor-probe: 4 part(s) failed

@@ -158,6 +158,13 @@
     # message.
     ory_site_kratos_admin_host_map: "{{ goatnet_ory_site_kratos_admin_host_map | default({}) }}"
 
+    # The goatnet's hub (its Spock node name, ADR 1205 D8). With a hub named,
+    # each site's entry above also carries `site`, that site's own Spock node
+    # name (its goatnet_site): a recovery link for an identity that already
+    # exists is minted only at the site that owns it (ADR 1205 D6). Unset is
+    # a single-site goatnet.
+    onboard_hub_site: "{{ goatnet_hub_site | default('') }}"
+
     # ADR 1117 env doors — onboard into a goatnet WITHOUT flipping the laptop's
     # netbird profile. The map above hardcodes each host's mesh IP on port
     # 22, which would require the laptop to be on that mesh. The netbird
@@ -1110,6 +1117,7 @@
             ory_site_decisions | default({}) | combine({
               item.item: {
                 'existing_id': (item.json | default([]) | first | default({})).id | default(none),
+                'existing': item.json | default([]) | first | default({}),
                 'needs_create': (item.json | default([]) | length) == 0,
                 'credentials_requested': manifest.ory_site.credentials | default(ory_site_credentials_default),
               }
@@ -1293,6 +1301,21 @@
         - ory_site_decisions[item].needs_create
         - not ansible_check_mode
       no_log: true   # body contains bcrypt-hashed password
+
+    - name: "Ory site: a recovery link only at the identity's owner site (ADR 1205 D6)"
+      ansible.builtin.fail:
+        msg: >-
+          Site '{{ item }}': {{ ory_site_decisions[item].existing
+          | kratos_owner_refusal(ory_site_kratos_admin_host_map[item].site | default(''), onboard_hub_site) }}
+      loop: "{{ manifest.ory_site.sites }}"
+      loop_control:
+        label: "{{ item }}"
+      when:
+        - manifest.ory_site.enabled
+        - onboard_action == 'enroll'
+        - ory_site_decisions[item].credentials_requested.passkey | default(false)
+        - (ory_site_decisions[item].existing
+           | kratos_owner_refusal(ory_site_kratos_admin_host_map[item].site | default(''), onboard_hub_site)) != ''
 
     - name: "Ory site: mint passkey-enrollment recovery link (when requested)"
       ansible.builtin.uri:

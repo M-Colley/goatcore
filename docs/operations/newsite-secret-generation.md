@@ -43,7 +43,7 @@ not regenerated. Do not run concurrent generators against the same store item
 from different clones or destinations. After an interrupted process, verify
 that no writer remains before removing its `<file.refs>.lock` directory.
 
-For the team's OpenBao store (secret-store-openbao.md), set
+For the team's OpenBao store ([secret-store-openbao-injector.md](../design/secret-store-openbao-injector.md)), set
 `GOAT_SECRET_STORE=openbao`: the generator writes the values to
 `goat/goat-site-services/goat-site-<site-id>-services` and the `bao://` references to
 `.envrc.local.d/openbao/30-site-services.refs`. It needs a token with write on that partition (a

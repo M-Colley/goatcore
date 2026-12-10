@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Proposed — built in part: secret scanning on every pull request (`.github/workflows/leak-gate.yml`, `ops/ci/check-no-live-secret.sh`; §3.4 rule 5) and the per-PR retrofit `ops/ci/check-hydra-client-invariants.py` (§3.4a). Not built: the INDEX Enforcement column (§3.1) and §3.4 rules 1–4 (ORM ban, `http.Server` timeout check, `goleak` lint, schema dry-run). |
 | Date | 2026-05-04 |
 | Repo scope | goat core + every consumer-repo where the same ADR series applies |
 | Supersedes | — |

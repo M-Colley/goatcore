@@ -1,0 +1,15 @@
+---
+# Runs tasks/distrusted-check.yml on localhost: the mount-mode check that the
+# partner CA file the edge trusts holds no CA this peering distrusted.
+# test-certificates.sh passes the file and the distrusted CAs as extra vars.
+- name: goat-zenoh-edge distrusted partner CAs, mount mode, against local test material
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars_files:
+    - ../defaults/main.yml
+  vars:
+    role_path: "{{ playbook_dir }}/.."
+  tasks:
+    - name: Check the mounted partner CA file
+      ansible.builtin.include_tasks: ../tasks/distrusted-check.yml

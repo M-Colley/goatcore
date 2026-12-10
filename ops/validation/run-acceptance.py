@@ -97,6 +97,68 @@ def load_values(env, values_file, overrides):
     return values
 
 
+def _reaches(addr, port=443, timeout=3):
+    import socket
+    try:
+        with socket.create_connection((addr, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+def choose_vantage(asked, values, reaches=_reaches):
+    """The machine the network probes ask from, or "" for this one.
+
+    'here' is this machine and user@host is that machine. 'auto' is this
+    machine when it reaches the goatnet's mesh (the first management machine's
+    mesh address answers on 443), and otherwise that first management machine:
+    it is on the mesh by construction, and the host rows already reach it. A
+    run that set GOAT_ROWS_VANTAGE keeps it."""
+    preset = os.environ.get("GOAT_ROWS_VANTAGE", "").strip()
+    if asked == "here":
+        os.environ.pop("GOAT_ROWS_VANTAGE", None)
+        return ""
+    if asked and asked != "auto":
+        return asked
+    if preset:
+        return preset
+    mesh, first = str(values.get("mesh_ip_a") or ""), str(values.get("orin_a") or "")
+    if not mesh or not first or "<" in mesh or "{" in mesh or mesh.startswith("TBD"):
+        return ""
+    if first.rpartition("@")[2] in ("localhost", "127.0.0.1", "local"):
+        return ""
+    if reaches(mesh):
+        return ""
+    use_deploy_transport(values)
+    return str(values.get("orin_a"))
+
+
+def use_deploy_transport(values):
+    """Off the mesh and with no door open, the host rows reach the core machines
+    the way the deploy did: the base inventory's address and its ssh words
+    (generate-values.py: orin_a_deploy, orin_b_deploy, deploy_ssh_args). Every
+    value that named a machine by its mesh address is moved with it. Returns
+    the moves made."""
+    if os.environ.get("GOAT_ROWS_SSH_JUMP", "").strip():
+        return []
+    moves = []
+    for role in ("a", "b"):
+        old, new = values.get(f"orin_{role}"), values.get(f"orin_{role}_deploy")
+        if not old or not new or old == new:
+            continue
+        for k, v in list(values.items()):
+            if k.endswith("_deploy"):
+                continue
+            if v == old:
+                values[k] = new
+            elif isinstance(v, list) and old in v:
+                values[k] = [new if x == old else x for x in v]
+        moves.append((old, new))
+    if moves and values.get("deploy_ssh_args") and not os.environ.get("GOAT_ROWS_SSH_OPTS"):
+        os.environ["GOAT_ROWS_SSH_OPTS"] = str(values["deploy_ssh_args"])
+    return moves
+
+
 def _truthy(v):
     if isinstance(v, bool):
         return v
@@ -141,12 +203,17 @@ def run(argv=None):
     ap.add_argument("--endstate", help="the site's derived end state (ops/goatbuilder/endstate/endstate.py "
                     "model <site>): a row whose `requires` names a service the site declares "
                     "absent reads N/A (ADR 1206), naming the present services it did not check; "
-                    "a present service that no row could check for that reason reads UNKNOWN")
+                    "a present service that no row could check for that reason reads UNKNOWN "
+                    "and fails the run (exit 1)")
     ap.add_argument("--only", help="run only these row ids (comma-separated)")
     ap.add_argument("--all-eligible", action="store_true",
                     help="run every applicable row (the default when no --only "
                     "is given); explicit for the goat-standup phase-13 gate")
     ap.add_argument("--var", action="append", default=[])
+    ap.add_argument("--vantage", default="auto",
+                    help="where the HTTP, DNS and TLS probes look from: 'auto' (default: here when this "
+                         "machine reaches the goatnet's mesh, else the goatnet's first management machine "
+                         "over ssh), 'here', or user@host")
     ap.add_argument("--json", dest="json_out")
     ap.add_argument("--by-layer", action="store_true",
                     help="after the rows, a table of verdicts per layer (the first "
@@ -171,6 +238,12 @@ def run(argv=None):
     manifest = yaml.safe_load(Path(args.manifest).read_text())
     tests = manifest.get("tests", [])
     values = load_values(args.env, args.values, args.var)
+    if not args.plan:
+        where = choose_vantage(args.vantage, values)
+        if where:
+            os.environ["GOAT_ROWS_VANTAGE"] = where
+            print(f"vantage: the HTTP, DNS and TLS probes ask from {where.rpartition('@')[2]} over ssh "
+                  f"(--vantage here asks from this machine)")
 
     deployed = set()
     if args.deployed:
@@ -186,6 +259,7 @@ def run(argv=None):
     absent = declared_absent(args.endstate)
     gaps = declared_gaps(args.endstate)
     present = present_services(args.endstate)
+    clients = model_clients(args.endstate)
 
     if args.plan:
         return plan(args, tests, values, absent, gaps, present)
@@ -251,6 +325,16 @@ def run(argv=None):
         if not truthy_applies(t.get("applies_when"), values):
             results.append((vid, probes.Verdict(probes.NA, "applies_when false", probe_type), t))
             continue
+        # declared_off_by: <key>: the site wrote down why this does not run here
+        # (a reason, not a boolean). The row reads SKIP with that reason verbatim;
+        # with no reason it runs, so leaving the key out is never a pass.
+        # declared_on_by: <key>: the key that turns the thing on wins over the
+        # reason, so a site that turned it on and kept an old reason is checked.
+        off, on = t.get("declared_off_by"), t.get("declared_on_by")
+        if off and str(values.get(off) or "").strip() and not (on and str(values.get(on) or "").strip()):
+            results.append((vid, probes.Verdict(
+                probes.SKIPPED, f"declared off ({off}): {str(values[off]).strip()}", probe_type), t))
+            continue
         # eligibility (deploy-ledger gated); if no deployed set given, attempt anyway
         req = set(t.get("requires", []))
         if deployed and not req.issubset(deployed):
@@ -262,6 +346,11 @@ def run(argv=None):
             results.append((vid, probes.Verdict(probes.UNKNOWN, f"no probe type '{probe_type}'", probe_type), t))
             continue
         params = resolve(t.get("params", {}), values)
+        # A row that reads the clients from the running containers is told the
+        # clients the site's end state expects, so finding none is N/A only where
+        # the model expects none (and SKIPPED where its only ones are in a gap).
+        if params.get("clients_from_containers") and clients is not None:
+            params["expected_clients"], params["gap_clients"] = clients
         # inject a token from env if the row names auth: <ENVVAR>
         if "auth" in params:
             tok = os.environ.get(str(params["auth"]))
@@ -298,7 +387,7 @@ def run(argv=None):
         results.append((f"coverage:{svc}", probes.Verdict(probes.UNKNOWN, coverage_detail(svc, blocking), "coverage"),
                         {"id": f"coverage:{svc}", "aspect": "coverage", "requires": sorted(present[svc])}))
 
-    return report(args, results)
+    return report(args, warn_rows(results))
 
 
 def present_services(path):
@@ -358,6 +447,27 @@ def declared_absent(path):
     return gone - kept
 
 
+def model_clients(path):
+    """The OIDC clients the site's end state expects of it: (the clients of the
+    services present and built here, {client: gap text} for the services
+    declared here and not yet built). None with no model."""
+    if not path:
+        return None
+    m = json.loads(Path(path).read_text())
+    built, gapped = set(), {}
+    for s in (m.get("services") or {}).values():
+        if s.get("present") is not True:
+            continue
+        g = s.get("gap")
+        for c in s.get("oidc_clients") or []:
+            if g:
+                closes = f"gate row {g['row']}" if g.get("row") else g.get("decision", "")
+                gapped[c] = f"declared, not yet built at this site: {g['why']} ({closes})"
+            else:
+                built.add(c)
+    return sorted(built), {c: w for c, w in sorted(gapped.items()) if c not in built}
+
+
 def declared_gaps(path):
     """The acceptance tokens owned only by services the site's end state declares
     here but that this site does not run yet, each with its gap: "declared, not
@@ -385,7 +495,7 @@ def layer_of(t):
 
 
 def print_by_layer(results):
-    order = ["PASS", "FAIL", "UNKNOWN", "SKIPPED", "N/A"]
+    order = ["PASS", "FAIL", "WARN", "UNKNOWN", "SKIPPED", "N/A"]
     table = {}
     for _, v, t in results:
         row = table.setdefault(layer_of(t), dict.fromkeys(order, 0))
@@ -502,6 +612,15 @@ def _flatten(obj):
         yield obj
 
 
+def warn_rows(results):
+    """A row with `severity: warn` that fails is recorded as WARN, which does not fail
+    the gate; any other failing row stays FAIL (goatnet-acceptance-suite.md, "severity:
+    gate | warn")."""
+    return [(vid, probes.Verdict(probes.WARN, v.evidence, v.probe), t)
+            if v.status == probes.FAIL and t.get("severity") == "warn" else (vid, v, t)
+            for vid, v, t in results]
+
+
 def report(args, results):
     counts = {}
     for _, v, _ in results:
@@ -509,9 +628,13 @@ def report(args, results):
     print(f"acceptance: env={args.env}  " + "  ".join(f"{k}={counts[k]}" for k in sorted(counts)))
     for vid, v, t in results:
         mark = {"PASS": "PASS ", "FAIL": "FAIL ", "UNKNOWN": "UNK  ",
-                "SKIPPED": "SKIP ", "N/A": "N/A  "}.get(v.status, v.status)
-        line = f"  {mark} {vid:38s} {v.evidence[:90]}"
-        if v.status == "FAIL" and t.get("caught_would_have"):
+                "SKIPPED": "SKIP ", "N/A": "N/A  ", "WARN": "WARN "}.get(v.status, v.status)
+        # A declared reason is the site's own words, and a failing row's text says
+        # what to do: both printed whole, never cut.
+        whole = (t.get("declared_off_by") and v.status == "SKIPPED") or v.status in ("FAIL", "WARN")
+        shown = v.evidence if whole else v.evidence[:90]
+        line = f"  {mark} {vid:38s} {shown}"
+        if v.status in ("FAIL", "WARN") and t.get("caught_would_have"):
             line += f"\n         ↳ would have caught: {t['caught_would_have']}"
         print(line)
     if args.json_out:
@@ -528,6 +651,16 @@ def report(args, results):
     # gate spuriously — the operator's live run treats UNKNOWN as must-resolve.
     fails = counts.get("FAIL", 0)
     passes = counts.get("PASS", 0)
+    # A present service that no row could check (the coverage rows run() adds
+    # under --endstate) fails the gate: a declared-absent service must not leave
+    # a present one unchecked and the run green. Every other UNKNOWN, and a run
+    # in which nothing passed, keeps the rules below.
+    unchecked = sorted(vid[len("coverage:"):] for vid, v, _ in results
+                       if vid.startswith("coverage:") and v.status == probes.UNKNOWN)
+    if unchecked:
+        print(f"\nGATE: FAIL — {len(unchecked)} present service(s) no row could check: {', '.join(unchecked)}"
+              + (f"; {fails} failing row(s)" if fails else ""))
+        return 1
     if fails == 0 and passes == 0:
         # Nothing ran, or nothing that ran could answer: not a pass. The gate
         # counts only PASS (ADR 1115 decision 3).
@@ -546,6 +679,7 @@ def report(args, results):
               + (f" ({counts['SKIPPED']} SKIPPED)" if counts.get("SKIPPED") else ""))
         return 2
     print(f"\nGATE: {'PASS — no failures' if fails == 0 else f'FAIL — {fails} failing row(s)'}"
+          + (f"; {counts['WARN']} WARN (severity: warn rows that failed; they do not fail the gate)" if counts.get("WARN") else "")
           + (f"; {counts['UNKNOWN']} UNKNOWN to resolve on a live mesh run" if counts.get("UNKNOWN") else ""))
     return 1 if fails else 0
 
@@ -614,6 +748,37 @@ def self_test():
         v2 = load_values("x", vf.name, ["goat_context=mine", "goat_via=me@there"])
         check("--var goat_* wins over the probe", (v2["probe_context"], v2["probe_via"]), ("mine", "me@there"))
         os.unlink(vf.name)
+        # vantage: here when the mesh answers, the first management machine
+        # when it does not, and an explicit choice wins over both.
+        _saved_v = os.environ.pop("GOAT_ROWS_VANTAGE", None)
+        vv = {"mesh_ip_a": "100.127.0.9", "orin_a": "goat@100.127.0.9"}
+        check("vantage: mesh reached -> here", choose_vantage("auto", vv, lambda a: True), "")
+        check("vantage: mesh not reached -> first machine", choose_vantage("auto", vv, lambda a: False), "goat@100.127.0.9")
+        check("vantage: here wins", choose_vantage("here", vv, lambda a: False), "")
+        check("vantage: named machine wins", choose_vantage("u@h", vv, lambda a: True), "u@h")
+        check("vantage: no mesh address yet -> here", choose_vantage("auto", {"mesh_ip_a": "TBD", "orin_a": "u@h"}, lambda a: False), "")
+        check("vantage: a local first machine -> here", choose_vantage("auto", {"mesh_ip_a": "100.127.0.9", "orin_a": "localhost"}, lambda a: False), "")
+        _saved_o = os.environ.pop("GOAT_ROWS_SSH_OPTS", None)
+        dv = {"mesh_ip_a": "100.127.0.9", "orin_a": "goat@100.127.0.9", "probe_via": "goat@100.127.0.9",
+              "all_orins": ["goat@100.127.0.9", "goat@10.0.0.7"], "orin_a_deploy": "goat@10.0.0.5",
+              "deploy_ssh_args": "-o ProxyJump=bastion"}
+        check("vantage: off the mesh the first machine is reached by the deploy transport",
+              (choose_vantage("auto", dv, lambda a: False), dv["probe_via"], dv["all_orins"][0], os.environ.get("GOAT_ROWS_SSH_OPTS")),
+              ("goat@10.0.0.5", "goat@10.0.0.5", "goat@10.0.0.5", "-o ProxyJump=bastion"))
+        check("vantage: the deploy ssh words reach the ssh rows", "-o ProxyJump=bastion " in probes._ssh_jump(), True)
+        os.environ.pop("GOAT_ROWS_SSH_OPTS", None)
+        os.environ["GOAT_ROWS_SSH_JUMP"] = "goat@127.0.0.1:12201"
+        dv2 = {"mesh_ip_a": "100.127.0.9", "orin_a": "goat@100.127.0.9", "orin_a_deploy": "goat@10.0.0.5"}
+        check("vantage: through a door the mesh address stays", choose_vantage("auto", dv2, lambda a: False), "goat@100.127.0.9")
+        os.environ.pop("GOAT_ROWS_SSH_JUMP")
+        if _saved_o is not None:
+            os.environ["GOAT_ROWS_SSH_OPTS"] = _saved_o
+        os.environ["GOAT_ROWS_VANTAGE"] = "localhost"
+        check("vantage: http-ok asks from the vantage", probes.http_ok({"url": "http://127.0.0.1:1/", "timeout": 2}).status, probes.UNKNOWN)
+        check("vantage: dns asks from the vantage", "asked from localhost" in probes.dns_resolve({"name": "localhost"}).evidence, True)
+        os.environ.pop("GOAT_ROWS_VANTAGE")
+        if _saved_v is not None:
+            os.environ["GOAT_ROWS_VANTAGE"] = _saved_v
         # unresolved-var guard: a row with an unresolved {{ }} must be UNKNOWN
         r = resolve({"url": "https://{{ missing_var }}/x"}, {"site_id": "zagros-prod"})
         check("unresolved->sentinel", "<UNRESOLVED:missing_var>" in r["url"], True)
@@ -718,6 +883,10 @@ def absent_coverage_self_test():
          {"door-cap": ("N/A", "declared absent on this site: door"),
           "db-own": ("PASS", None)}),
     )
+    # run()'s exit: 1 only where a present service went unchecked (a coverage
+    # row); otherwise the rule it had (0 when something passed, 2 when nothing did)
+    want_rc = {"one absent one present": 1, "present service covered by its own row": 0, "all absent": 2,
+               "undeclared service not counted as present": 2, "unowned token ignored": 0}
     with tempfile.TemporaryDirectory() as d:
         mp = Path(d) / "model.json"
         mp.write_text(json.dumps(model))
@@ -725,7 +894,8 @@ def absent_coverage_self_test():
             man, js = Path(d) / "manifest.yaml", Path(d) / "out.jsonl"
             man.write_text(yaml.safe_dump({"tests": rows}))
             with contextlib.redirect_stdout(io.StringIO()):
-                run(["--env", "selftest", "--manifest", str(man), "--endstate", str(mp), "--json", str(js)])
+                rc = run(["--env", "selftest", "--manifest", str(man), "--endstate", str(mp), "--json", str(js)])
+            out.append((f"endstate coverage exit: {name}", rc, want_rc[name]))
             got = {r["id"]: (r["status"], r["evidence"]) for r in map(json.loads, js.read_text().splitlines())}
             got = {k: (st, ev if want.get(k, (None, None))[1] is not None else None) for k, (st, ev) in got.items()}
             out.append((f"endstate coverage: {name}", got, want))

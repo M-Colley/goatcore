@@ -14,10 +14,18 @@ Schema files under `<schema dir>/<topic_id>/`, vendor and slot bundles, recipien
 operator-key directory stay files where they are. Every row keeps its id, so each file is found
 under the same path before and after.
 
+**Which database.** This cutover fills the registry's own database, `portal_registry`, the
+layout while `admin_stores_shared_database` is false. With the flag true the registry is schema
+`portal_registry` of the database `goat_admin`, shared with the id console's stores
+([ADR 1296](../adr/1296-admin-stores-share-one-database-one-schema-each.md)), and the cutover
+and rollback plays refuse at their first gate. A goatnet still on SQLite cuts over with the flag
+false, then moves each site to `goat_admin` with `ops/postgres/admin-stores-merge/drive.sh`
+(`RUNBOOK.md` there). A new goatnet is born on Postgres and never runs this cutover.
+
 Design: [`island-mode-multi-writer.md`](../design/island-mode-multi-writer.md) §5.
 Decision: [ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md).
 Program step: `island-mode-program.md` step 3.
-The id console's stores follow the same path: `docs/operations/id-console-postgres-cutover.md` (PR #2076).
+The id console's stores follow the same path: `docs/operations/id-console-postgres-cutover.md` (ADR 1165 step A).
 
 ## Order and soak
 
@@ -39,7 +47,7 @@ sits between the pin landing and `rc.sh` being resumed.
 | Image label `org.usareur-af.goat-zenoh-portal.store=postgres` on every image built from the Postgres server; an image without it is SQLite-era | `ops/goat-zenoh-portal/Dockerfile` |
 | Declared store `portal_store: sqlite \| postgres` (default `sqlite`), set in the goatnet's group_vars | `ops/ansible/roles/goat-zenoh-portal-store/defaults/main.yml` |
 | Store gate: image label, declared store and host marker `/var/lib/goat-zenoh-portal/STORE` must agree, or the portal role refuses before rendering anything | `ops/ansible/roles/goat-zenoh-portal-store/tasks/gate.yml` |
-| Database `portal_registry`, login role `portal` owning it, pg_hba line for that role and database only | `ops/ansible/roles/goat-zenoh-portal-store/tasks/postgres-db.yml`, `ops/postgres/spock/init/01-databases.sql`, `ops/postgres/spock/conf/pg_hba.conf` |
+| Database `portal_registry` (flag false; with it true, schema `portal_registry` of `goat_admin`), login role `portal` owning it, pg_hba line for that role and database only | `ops/ansible/roles/goat-zenoh-portal-store/tasks/postgres-db.yml`, `ops/postgres/spock/init/01-databases.sql`, `ops/postgres/spock/conf/pg_hba.conf` |
 | Server input: `PORTAL_DB_DSN` in `.env` and no `--db` when the store is postgres; `--db=<portal_db_path>` otherwise (sqlite render byte-identical to before) | `ops/ansible/roles/goat-zenoh-portal/templates/{portal.env.j2,docker-compose.yml.j2}` |
 | Registry WAL gauges (`registry-wal-signals` timer) and `rules/registry-wal.yml`: kept on a sqlite goatnet, removed on a postgres one | `ops/ansible/roles/relay-health/tasks/main.yml`, `ops/ansible/obs.yml` |
 | Host-side readers of the registry follow `portal_store`: budget-notify, the lazy-storage pre-flight in the `goat-zenoh` role, `sync-slot-anchors.py`, `reap-orphans.py`, `slot-identity-backfill.py` | each script and role; read Postgres through `docker exec postgres-a psql`, read-only |
@@ -118,12 +126,12 @@ for zagros-dev; substitute the group, key and site prefix from the table above.
 | Phase | Kind | Does | Done when |
 |---|---|---|---|
 | 0 | GATE | Reads only. Runs on the `router_role` A host. Refuses unless: group_vars declare `postgres`; the pin carries the `postgres` label; every env var the portal deploy templates resolves (`ops/scripts/deploy-secrets-needed.py`); the newest pgBackRest backup finished within 26 h; free space for archive, export and import; `postgres-a` up; the SQLite file named by the running compose file's `--db=` is present; the running image is SQLite-era; the target database holds no rows | It prints the running image, the SQLite path and the target image |
-| 1 | A, GATE | Role `portal`, database owned by it, pg_hba line, reload; `postgres-a` on the portal's network | Database exists, owned by `portal`, every table empty |
+| 1 | A, GATE | Role `portal` (the login), the role `portal_db_owner` that owns the schema and cannot log in, the database owned by that role, pg_hba line, reload; `postgres-a` on the portal's network; schema version 1 installed by `goat-zenoh-portal-store` (`tasks/schema.yml`, ADR 1288) for the import | Database exists, owned by `portal_db_owner`, at schema version 1, every table empty |
 | 2 | A | Stop `registry-wal-signals.timer` and `budget-notify.timer` (absent is fine), then `docker stop goat-zenoh-portal` | Container not running |
 | 3 | A | `store-migrate checkpoint`; copy to `/var/lib/goat-zenoh-portal/sqlite-archive/<UTC stamp>/registry.db` (`0444`, directory `0555`); `MANIFEST.yml` with sha256, original path, the image that was running and `retain_until`; original made `root:root 0444` in place; `sqlite-archive/CURRENT` points at the stamp | Copy byte-identical to the original; no `-wal`/`-shm`/`-journal` |
-| 4 | A | `store-migrate import` from the archive copy. On any difference nothing is committed, the portal stays stopped and the play prints the rollback command | `import-report.txt` beside the archive; marker says `postgres` |
+| 4 | A | `store-migrate import` from the archive copy, as the portal's login. On any difference nothing is committed, the portal stays stopped and the play prints the rollback command | `import-report.txt` beside the archive; marker says `postgres` |
 | 5 | GATE | Declared store and host marker both `postgres` | — |
-| 6 | A | The `goat-zenoh-portal` role deploys the pin (`PORTAL_DB_DSN`, no `--db`, ledger row) | Container recreated on the pin |
+| 6 | A | The `goat-zenoh-portal` role deploys the pin (`PORTAL_DB_DSN`, no `--db`, ledger row); its store role first installs the pin's later schema versions over the imported rows | Container recreated on the pin |
 | 7 | GATE | `goat-zenoh-portal healthcheck` against `/api/health` (which reads the registry) passes; running image = pin; `.env` has `PORTAL_DB_DSN` and the compose file no `--db`; `vendors`, `topics` and `slots` row counts in Postgres equal the import report | Prints `CUT OVER` |
 
 ### Done looks like
@@ -136,6 +144,17 @@ for zagros-dev; substitute the group, key and site prefix from the table above.
 - `goat topic ls` and the portal catalog list the same orgs and topics as before; a topic with
   an uploaded schema still renders it.
 - `systemctl status budget-notify.timer` is active again after step 5.
+
+## A registry already on Postgres: the move to the schema's owner role
+
+A goatnet cut over before [ADR 1288](../adr/1288-the-installer-not-the-portal-moves-the-portal-registry-schema.md) has a registry database that the portal's login (`portal`) owns. The next routine portal deploy moves it; nothing is run by hand. `goat-zenoh-portal-store` (`tasks/schema.yml`, `files/registry-schema.sh`):
+
+| Step | Does | Stops the deploy when |
+|---|---|---|
+| Check | Creates `portal_registry_next` owned by `portal_db_owner` (connections off until the move), installs the build's schema there (up to `portal_registry`'s own schema version when that is older than the build's), and compares the catalog of `portal_registry` with it. The portal keeps running | `portal_registry` carries a database or role setting (`ALTER DATABASE portal_registry RESET ALL` removes it), or holds a table, view, index or constraint the build's schema does not have, or a column whose position, type or collation differs |
+| Copy | Stops the portal, closes `portal_registry` to the login, checks its schema versions against the ones `portal_registry_next` was installed with, copies the rows with `pg_dump --data-only` in one transaction, compares row counts table by table, and in one transaction renames `portal_registry` to `portal_registry_before_installer_<UTC yyyymmddhhmm>` (connections off) and `portal_registry_next` to `portal_registry`, which then takes connections. A registry moved at an older version is brought to the build's version by the install step of the same deploy | Its schema versions are not a set the build installs, or are newer than the build's (deploy a portal build at that version or later), or any step fails: `portal_registry` is given back to the owner and connection limit it had, `portal_registry_next` is removed and the portal is started again. The message says where the registry is |
+
+The task prints the kept database's name, and every later deploy says it is there. Remove it, once the portal has run on the new database, by setting `portal_registry_remove_kept: portal_registry_before_installer_<UTC yyyymmddhhmm>` (the exact name) in the goatnet's group_vars for one deploy. The role refuses any other name; a name already removed is reported and changes nothing.
 
 ## Rollback
 

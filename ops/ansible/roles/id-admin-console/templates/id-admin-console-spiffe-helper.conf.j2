@@ -5,7 +5,7 @@
 # onboarding listener presents this SVID and verifies the onboard-runner's SVID
 # SPIFFE ID against the bundle (docs/design/runner-console-mtls.md).
 #
-# The console authenticates AS spiffe://{{ spire_trust_domain | default('zagros.zagros.example') }}/goat-id-console
+# The console authenticates AS spiffe://{{ spire_trust_domain | default((site_id | default('<site>')) ~ '.' ~ (site_dns_zone | default('<zone>'))) }}/goat-id-console
 # (set by the SPIRE registration entry whose selector matches this sidecar's
 # compose label).
 

@@ -10,7 +10,9 @@
 #      gitignored operator state) to {{ traefik_tls_root }}/mgmt-identity/.
 #   2. Renders templates/lan-traefik/lan-mgmt-dynamic.yml.j2 →
 #      /etc/traefik/dynamic/lan-mgmt-<site_id>.yml (routers for the apex,
-#      signal gRPC mux, Ory, dashboard — TLS from the file cert).
+#      signal gRPC mux, Ory, dashboard, and the identity console at
+#      admin.auth.<site_id>.<zone> when id_admin_console_enabled — TLS from
+#      the file cert).
 #   3. Renders the docker-compose.lan-tls.yml override (mounts the cert tree
 #      into traefik; volumes merge additively) and re-ups traefik with it.
 #   4. Verifies: on-host TLS handshake against the apex SNI shows the
@@ -28,7 +30,104 @@
     lan_cert_src: "{{ 'mgmt-identity-cert.pem' | goat_leaf(site_id) }}"   # state dir first, checkout fallback (#2165)
     lan_key_src: "{{ 'mgmt-identity-key.pem' | goat_leaf(site_id) }}"
     tls_root: "{{ traefik_tls_root | default((goat_host_etc_dir | default('/etc/goat')) ~ '/tls') }}"
+    # Whether this run asks the site's LAN DNS for the identity console's name.
+    # A play var outranks group_vars and host_vars, so a site file cannot turn
+    # the check off; only a caller's -e does (join-node's front door, when the
+    # same run also plans the console's own Traefik run, which passes true).
+    lan_routes_check_console_dns: true
+    # The base compose file's Traefik command. With traefik_backend_mtls on and
+    # no ACME overlay, docker-compose.lan-tls.yml repeats it with
+    # --spiffe.workloadAPIAddr, since compose replaces a command list.
+    lan_traefik_base_command: "{{ (lookup('ansible.builtin.file', '../compose/mgmt-host/docker-compose.yml') | from_yaml).services.traefik.command }}"
   tasks:
+    # Kratos's and Hydra's public listeners require a client certificate when
+    # ory_backend_mtls is on; this Traefik dials them over mutual TLS only with
+    # traefik_backend_mtls (lan-kratos-api and lan-hydra in lan-mgmt-dynamic.yml.j2).
+    - name: lan-routes | ory_backend_mtls needs traefik_backend_mtls
+      ansible.builtin.assert:
+        that:
+          - traefik_backend_mtls | default(false) | bool
+        fail_msg: >-
+          REFUSING ory_backend_mtls without traefik_backend_mtls: Kratos and
+          Hydra would require a client certificate that this Traefik does not
+          present, and sign-in would fail. Set traefik_backend_mtls: true.
+        quiet: true
+      when: ory_backend_mtls | default(false) | bool
+
+    # The LAN serves enrollment only, and the dashboard, the rest of sign-in and
+    # the admin APIs only the mesh (docs/design/lan-front-door.md). Enrolled
+    # machines reach those at the host's mesh address, so without
+    # lan_front_door_full_surface mesh_ip_a must be one; otherwise the play
+    # stops before it changes anything.
+    - name: lan-routes | an enrollment-only front door needs the site's services at the host's mesh address
+      ansible.builtin.assert:
+        that:
+          - mesh_ip_a | default('') | string is match('^100\.(6[4-9]|[7-9][0-9]|1[01][0-9]|12[0-7])\.[0-9]+\.[0-9]+$')
+        fail_msg: >-
+          GB-679 {{ inventory_hostname }}'s mesh_ip_a ({{ mesh_ip_a | default('unset') }}) is not a
+          NetBird mesh address (100.64.0.0/10). This play serves the LAN only what a
+          device needs to enroll, and the dashboard, sign-in and admin APIs at the
+          host's mesh address. Either set
+          lan_front_door_full_surface: true in group_vars/{{ target }} (the LAN keeps
+          the whole surface, as a goatlite does), or set mesh_ip_a to the host's mesh
+          address and point the site's non-enrollment names at it, then re-run.
+          Nothing on the host was changed.
+        quiet: true
+      when: not (lan_front_door_full_surface | default(false) | bool)
+
+    # A site file that sets the switch is refused rather than ignored: it would
+    # read as if it turned the check off. ansible-inventory --host prints the
+    # inventory's own values (group_vars and host_vars, beside the inventory and
+    # the playbook) and never a caller's -e.
+    - name: lan-routes | read whether the inventory sets lan_routes_check_console_dns
+      tags: [console-dns]
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+      delegate_to: localhost
+      become: false
+      vars:
+        # The controller's own ansible-inventory: beside the Python running this
+        # play (a venv, Homebrew, pipx), else the first on PATH (a pip --user
+        # install puts it in ~/.local/bin while the Python stays the system's).
+        lan_routes_inventory_beside: "{{ (ansible_playbook_python | dirname) ~ '/ansible-inventory' }}"
+      ansible.builtin.command:
+        argv: "{{ [lan_routes_inventory_beside if lan_routes_inventory_beside is exists else 'ansible-inventory'] + (ansible_inventory_sources | map('regex_replace', '^', '--inventory=') | list) + ['--playbook-dir', playbook_dir, '--host', inventory_hostname] }}"
+        chdir: "{{ playbook_dir }}"
+      register: lan_routes_inventory_vars
+      changed_when: false
+      failed_when: false
+
+    - name: lan-routes | refuse when the inventory's own values cannot be read
+      tags: [console-dns]
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+        - lan_routes_inventory_vars.rc | default(1) != 0
+      ansible.builtin.fail:
+        msg: >-
+          GB-643 the play could not read {{ inventory_hostname }}'s inventory values
+          with ansible-inventory ({{ (lan_routes_inventory_vars.msg | default(lan_routes_inventory_vars.stderr | default(''))) | trim | truncate(300) }}).
+          It looks beside the Python running this play
+          ({{ (ansible_playbook_python | dirname) ~ '/ansible-inventory' }}), then on PATH.
+          Install Ansible so ansible-inventory is in one of them (a venv, as
+          docs/tutorials/00-goatlite.md does, puts both together), then re-run.
+
+    - name: lan-routes | refuse lan_routes_check_console_dns from the inventory
+      tags: [console-dns]
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+        - "'lan_routes_check_console_dns' in (lan_routes_inventory_vars.stdout | from_json)"
+      ansible.builtin.fail:
+        msg: >-
+          GB-642 {{ inventory_hostname }}'s inventory sets lan_routes_check_console_dns
+          (in its group_vars or host_vars). The switch is for a caller's -e only:
+          join-node passes it to a front door whose run also plans the identity
+          console's own Traefik run, which checks the name. Remove the key from the
+          site's files; the play asks the site's LAN DNS for
+          admin.auth.{{ site_id }}.{{ site_dns_zone }} unless a caller says otherwise.
+
     - name: lan-routes | assert controller-side cert material exists
       delegate_to: localhost
       become: false
@@ -61,6 +160,7 @@
       register: lan_cert_copied
 
     - name: lan-routes | deliver leaf key
+      diff: false
       ansible.builtin.copy:
         src: "{{ lan_key_src }}"
         dest: "{{ tls_root }}/mgmt-identity/key.pem"
@@ -111,6 +211,46 @@
         mode: "0644"
       register: lan_dynamic_rendered
 
+    # traefik depends on management-a (ops/compose/mgmt-host/docker-compose.yml),
+    # so any `up -d traefik` recreates management-a from the files it names. A bare
+    # `docker compose` in /opt/mgmt-host reads COMPOSE_FILE from .env, and
+    # mgmt-host.yml merges .env and keeps this key, so the overlay stays named.
+    # The override below reads it too: with the ACME overlay on the host it sets
+    # no Traefik command, so the ACME command stays.
+    - name: lan-routes | stat the ACME overlay for the COMPOSE_FILE pin
+      ansible.builtin.stat:
+        path: /opt/mgmt-host/docker-compose.acme.yml
+      register: lan_acme_overlay
+
+    # With the ACME overlay on the host, the override below sets no Traefik
+    # command and relies on the overlay's. That command carries
+    # --spiffe.workloadAPIAddr only when traefik-acme.yml rendered it with
+    # traefik_backend_mtls on, so read it rather than assume it.
+    - name: lan-routes | read the ACME overlay's command
+      ansible.builtin.slurp:
+        src: /opt/mgmt-host/docker-compose.acme.yml
+      register: lan_acme_overlay_text
+      when:
+        - traefik_backend_mtls | default(false) | bool
+        - lan_acme_overlay.stat.exists
+
+    - name: lan-routes | the ACME overlay gives Traefik its Workload API
+      ansible.builtin.assert:
+        that:
+          - "'--spiffe.workloadAPIAddr' in (lan_acme_overlay_text.content | b64decode)"
+        fail_msg: >-
+          REFUSING traefik_backend_mtls: /opt/mgmt-host/docker-compose.acme.yml
+          sets Traefik's command without --spiffe.workloadAPIAddr (traefik-acme.yml
+          last rendered it with traefik_backend_mtls off). This override then
+          sets no command, so Traefik would have no SVID for the spiffe-*
+          transports in lan-mgmt-dynamic.yml. Run traefik-acme.yml with
+          traefik_backend_mtls on first, then this play. Nothing on the host
+          was changed by this task.
+        quiet: true
+      when:
+        - traefik_backend_mtls | default(false) | bool
+        - lan_acme_overlay.stat.exists
+
     - name: lan-routes | render docker-compose.lan-tls.yml override
       ansible.builtin.template:
         src: templates/lan-traefik/docker-compose.lan-tls.yml.j2
@@ -118,12 +258,36 @@
         mode: "0644"
       register: lan_override_rendered
 
+    - name: lan-routes | pin COMPOSE_FILE in .env so a bare compose call keeps the overlay
+      diff: false   # .env holds secrets; a lineinfile diff prints the whole file
+      ansible.builtin.lineinfile:
+        path: /opt/mgmt-host/.env
+        regexp: '^COMPOSE_FILE='
+        line: "COMPOSE_FILE=docker-compose.yml{{ ':docker-compose.acme.yml' if lan_acme_overlay.stat.exists else '' }}:docker-compose.lan-tls.yml"
+        create: true
+        mode: "0600"
+
+    # The files can be unchanged while the running management-a was recreated
+    # without the overlay by a call that did not name it. Read the container,
+    # not the files: without SSL_CERT_FILE its JWKS fetch distrusts the goatnet's
+    # root and every dashboard call answers 401.
+    - name: lan-routes | read management-a's trust (SSL_CERT_FILE in its environment)
+      ansible.builtin.command:
+        cmd: docker inspect -f '{{ '{{' }}range .Config.Env{{ '}}' }}{{ '{{' }}println .{{ '}}' }}{{ '{{' }}end{{ '}}' }}' management-a
+      register: lan_mgmt_env
+      changed_when: false
+      failed_when: false
+
     - name: lan-routes | re-up traefik + management-a with the lan-tls override
       ansible.builtin.command:
-        cmd: docker compose -f docker-compose.yml -f docker-compose.lan-tls.yml up -d traefik management-a
+        cmd: >-
+          docker compose -f docker-compose.yml
+          {{ '-f docker-compose.acme.yml' if lan_acme_overlay.stat.exists else '' }}
+          -f docker-compose.lan-tls.yml up -d traefik management-a
         chdir: /opt/mgmt-host
       when: lan_cert_copied is changed or lan_key_copied is changed or
-            lan_override_rendered is changed or lan_trust_bundle is changed
+            lan_override_rendered is changed or lan_trust_bundle is changed or
+            'SSL_CERT_FILE=/etc/netbird/lan-trust-bundle.pem' not in lan_mgmt_env.stdout_lines
       register: lan_traefik_up
       changed_when: true
 
@@ -160,3 +324,118 @@
     - name: lan-routes | verification result
       ansible.builtin.debug:
         msg: "{{ lan_tls_verify.stdout_lines }}"
+
+    # The identity console's name is served from the same leaf, so the leaf must
+    # name it: a leaf minted before its manifest did is kept by
+    # mint-site-certs.sh, and Traefik would answer with a certificate the
+    # browser refuses while this play went green. The apex check above has
+    # already waited out the reload.
+    - name: lan-routes | verify the identity console's name is on the leaf Traefik serves for it
+      when: id_admin_console_enabled | default(false) | bool
+      vars:
+        lan_console_name: "admin.auth.{{ site_id }}.{{ site_dns_zone }}"
+      ansible.builtin.shell: >-
+        set -o pipefail;
+        echo QUIT | openssl s_client -connect 127.0.0.1:443
+        -servername {{ lan_console_name }} 2>/dev/null
+        | openssl x509 -noout -checkhost {{ lan_console_name }}
+      args:
+        executable: /bin/bash
+      register: lan_console_tls
+      changed_when: false
+      failed_when: false
+      retries: 3
+      delay: 5
+      until: "'does match certificate' in lan_console_tls.stdout"
+
+    - name: lan-routes | refuse when the leaf does not name the identity console
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - "'does match certificate' not in lan_console_tls.stdout"
+      ansible.builtin.fail:
+        msg: >-
+          GB-641 admin.auth.{{ site_id }}.{{ site_dns_zone }} is served on a
+          certificate that does not name it ({{ lan_console_tls.stdout | default('no answer', true) | trim }}).
+          The mgmt-identity leaf predates the console's name in its manifest, and
+          mint-site-certs.sh keeps a leaf that exists. Add
+          admin.auth.{{ site_id }}.{{ site_dns_zone }} to the mgmt-identity sans in
+          ops/enrollment/manifests/{{ site_id }}-certs.yaml, move the old
+          mgmt-identity-cert.pem and mgmt-identity-key.pem aside, run
+          ops/scripts/mint-site-certs.sh {{ site_id }} --only mgmt-identity, and
+          re-run this play (docs/operations/host-site-node-credentialing.md).
+
+    # The check above dials 127.0.0.1 with the name as SNI, so it passes without
+    # DNS. A person reaches the console by its name: ask the site's LAN DNS
+    # (lan-coredns, on lan_bind_ip) for it, as the role's own smoke test asks for
+    # the mgmt host. A zone file rendered before the console was named lacks it,
+    # and nothing rewrites an existing zone.
+    #
+    # lan_routes_check_console_dns=false (join-node's front door, only when the
+    # same run plans the console's own Traefik run) leaves this query and its
+    # refusal out of one run: that run comes before the site's lan-coredns is
+    # deployed, and the run after the console's play asks.
+    - name: lan-routes | the site's LAN DNS answers the identity console's name
+      tags: [console-dns]
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+        - lan_routes_check_console_dns | bool
+      vars:
+        lan_console_name: "admin.auth.{{ site_id }}.{{ site_dns_zone }}"
+        lan_dns_server: "{{ lan_bind_ip | default(ansible_host | default(inventory_hostname)) }}"
+      ansible.builtin.command:
+        cmd: >-
+          dig @{{ lan_dns_server }} -p {{ lan_coredns_port | default(53) }}
+          {{ lan_console_name }} A +short +time=2 +tries=2
+      register: lan_console_dns
+      changed_when: false
+      failed_when: false
+
+    # A site that does not run lan-coredns serves its names from DNS this play
+    # cannot read: say so, rather than skip in silence.
+    - name: lan-routes | the identity console's name was not checked in DNS (no lan-coredns at this site)
+      tags: [console-dns]
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - not (lan_coredns_enabled | default(false) | bool)
+      ansible.builtin.debug:
+        msg: >-
+          goatbuilder-owed: NOT CHECKED: admin.auth.{{ site_id }}.{{ site_dns_zone }} in DNS. This site
+          does not run lan-coredns (lan_coredns_enabled is not true), so this play
+          has no DNS of the site's to ask. The site's own DNS must answer that name
+          with the host's LAN address, or a person cannot reach the console by name
+          (docs/operations/host-site-node-credentialing.md).
+
+    - name: lan-routes | the identity console's name is checked in DNS by a later run (its LAN DNS is not deployed yet)
+      tags: [console-dns]
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+        - not (lan_routes_check_console_dns | bool)
+      ansible.builtin.debug:
+        msg: >-
+          goatbuilder-warning: NOT CHECKED in this run: admin.auth.{{ site_id }}.{{ site_dns_zone }} in DNS.
+          lan_routes_check_console_dns is false: this run comes before the site's
+          lan-coredns is deployed, so nothing answers on
+          {{ lan_bind_ip | default(ansible_host | default(inventory_hostname)) }}:{{ lan_coredns_port | default(53) }} yet.
+          The run of this play after the identity console's play asks lan-coredns
+          for the name and refuses with GB-641 when it has no answer.
+
+    - name: lan-routes | refuse when the site's LAN DNS does not answer the identity console's name
+      tags: [console-dns]
+      when:
+        - id_admin_console_enabled | default(false) | bool
+        - lan_coredns_enabled | default(false) | bool
+        - lan_routes_check_console_dns | bool
+        - lan_console_dns.rc != 0 or (lan_console_dns.stdout | trim) == ''
+      ansible.builtin.fail:
+        msg: >-
+          GB-641 admin.auth.{{ site_id }}.{{ site_dns_zone }} has no answer from the
+          site's LAN DNS ({{ lan_bind_ip | default(ansible_host | default(inventory_hostname)) }}:{{ lan_coredns_port | default(53) }}:
+          {{ (lan_console_dns.stdout ~ ' ' ~ lan_console_dns.stderr) | trim | default('empty answer', true) }}).
+          The zone file predates the console's name. Add the line
+          "<the host's LAN address> admin.auth.{{ site_id }}.{{ site_dns_zone }}" to
+          ops/dns/{{ site_id }}/{{ lan_dns_zone | default(site_id ~ '.lan') }}.hosts (the address
+          of its auth.{{ site_id }}.{{ site_dns_zone }} line), re-run
+          lan-coredns-deploy.yml -e target={{ target }}, then this play
+          (docs/operations/host-site-node-credentialing.md).

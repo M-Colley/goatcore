@@ -1,0 +1,14 @@
+code: GB-466
+tool: goatbuilder
+title: a site's SPIRE datastore password is unset or unresolved
+what: "join-node phase 13 deploys a joining site's own SPIRE server, and then its founder's again for their federation. Each keeps its registration entries and CA journal in a spire database on its site's Postgres under a role password, <SITE>_SPIRE_DB_PASS. The gate before the step found that variable unset, empty, or still a secret store's reference after the injector ran. Nothing was deployed. The message names the variable, never a value."
+causes:
+  - "the site's secrets were not made: join-node phase 3 (join-site-secrets.py) did not run, or ran before the store held the site"
+  - "the store holds a reference for it that does not resolve on this machine"
+fixes:
+  - "make the site's secrets (goatbuilder join-node from phase 3, or ops/scripts/join-site-secrets.py <site> --founder <founder>), then resume join-node with --from 13"
+  - "check the reference resolves: goatbuilder secrets hint <SITE>_SPIRE_DB_PASS"
+read: docs/adr/1164-per-site-spire-trust-domains.md
+exit: 1
+matches:
+  - "GB-466: "

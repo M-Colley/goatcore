@@ -7,7 +7,9 @@
 # replication set the subscriptions pull; each node writes one row of
 # non-ASCII text; every node must then hold its own row plus one from each
 # node it subscribes to, byte for byte. The table leaves the repset and is
-# dropped again on every node.
+# dropped again on every node. The table is created, written, read and dropped
+# over the database owner's own connection, so it belongs to the owner; postgres
+# only adds it to and removes it from the replication set.
 
 - name: "finish | probe databases on this node"
   ansible.builtin.set_fact:
@@ -26,26 +28,52 @@
     - not (_pem_standby | bool)
     - _pem_probe_dbs | length > 0
   block:
+    - name: "finish | the owner of each probe database"
+      ansible.builtin.command:
+        argv: "{{ _pem_psql + ['-d', 'postgres', '-tA', '-v', 'd=' ~ item.db] }}"
+        stdin: "SELECT pg_get_userbyid(datdba) FROM pg_database WHERE datname = :'d';"
+      loop: "{{ _pem_probe_dbs }}"
+      register: _pem_probe_owner
+      changed_when: false
+      failed_when: _pem_probe_owner.rc != 0 or (_pem_probe_owner.stdout | trim) == ''
+
+    - name: "finish | probe databases with their owners"
+      ansible.builtin.set_fact:
+        _pem_probe_dbs: >-
+          {%- set out = [] -%}
+          {%- for r in _pem_probe_owner.results -%}
+            {%- set _ = out.append(r.item | combine({'owner': r.stdout | trim})) -%}
+          {%- endfor -%}
+          {{ out }}
+
+    - name: "finish | create the probe table"
+      ansible.builtin.command:
+        argv: "{{ (_pem_psql if item.owner == 'postgres' else _pem_psql_login + ['-U', item.owner]) + ['-d', item.db, '-c', _sql] }}"
+      vars:
+        _sql: >-
+          DROP TABLE IF EXISTS public.goat_utf8_probe;
+          CREATE TABLE public.goat_utf8_probe (node text PRIMARY KEY, v text NOT NULL);
+      loop: "{{ _pem_probe_dbs }}"
+      changed_when: true
+
     - name: "finish | probe table in the replication set"
       ansible.builtin.command:
         argv: "{{ _pem_psql + ['-d', item.db, '-c', _sql] }}"
       vars:
         _sql: >-
-          DROP TABLE IF EXISTS public.goat_utf8_probe;
-          CREATE TABLE public.goat_utf8_probe (node text PRIMARY KEY, v text NOT NULL);
           SELECT spock.repset_add_table('{{ item.set }}', 'public.goat_utf8_probe', false);
       loop: "{{ _pem_probe_dbs }}"
       changed_when: true
 
     - name: "finish | write this node's row"
       ansible.builtin.command:
-        argv: "{{ _pem_psql + ['-d', item.db, '-c', \"INSERT INTO public.goat_utf8_probe VALUES ('\" ~ inventory_hostname ~ \"', '\" ~ _pem_probe_text ~ \"')\"] }}"
+        argv: "{{ (_pem_psql if item.owner == 'postgres' else _pem_psql_login + ['-U', item.owner]) + ['-d', item.db, '-c', \"INSERT INTO public.goat_utf8_probe VALUES ('\" ~ inventory_hostname ~ \"', '\" ~ _pem_probe_text ~ \"')\"] }}"
       loop: "{{ _pem_probe_dbs }}"
       changed_when: true
 
     - name: "finish | every peer's row arrives intact"
       ansible.builtin.command:
-        argv: "{{ _pem_psql + ['-d', item.db, '-tAc', _sql] }}"
+        argv: "{{ (_pem_psql if item.owner == 'postgres' else _pem_psql_login + ['-U', item.owner]) + ['-d', item.db, '-tAc', _sql] }}"
       vars:
         _sql: >-
           SELECT count(*) FILTER (WHERE v = '{{ _pem_probe_text }}') || ' ' || count(*) FROM public.goat_utf8_probe
@@ -83,7 +111,7 @@
 
     - name: "finish | drop the probe table"
       ansible.builtin.command:
-        argv: "{{ _pem_psql + ['-d', item.db, '-c', 'DROP TABLE IF EXISTS public.goat_utf8_probe'] }}"
+        argv: "{{ (_pem_psql if item.owner == 'postgres' else _pem_psql_login + ['-U', item.owner]) + ['-d', item.db, '-c', 'DROP TABLE IF EXISTS public.goat_utf8_probe'] }}"
       loop: "{{ _pem_probe_dbs }}"
       changed_when: true
 

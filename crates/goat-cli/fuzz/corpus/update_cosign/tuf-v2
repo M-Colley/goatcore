@@ -1,0 +1,1 @@
+Error: getting trusted root: updating local metadata and targets: error updating to TUF remote mirror: dial tcp: lookup tuf-repo-cdn.sigstore.dev: no such host

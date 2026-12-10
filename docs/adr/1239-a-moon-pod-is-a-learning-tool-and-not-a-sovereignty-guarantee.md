@@ -35,13 +35,11 @@ promises sovereignty, and no document says who controls a pod or on what conditi
 used for real. ADR 1092's `POD` class already says the factual part: a pod is a node inside the
 environment's own mesh and identity planes.
 
-The operator, 2026-11-14:
-
-> "originally it was intended as a soveigen managed pod but within a [another party's] managed env and it
-> was prsented as somethign useful in real operations, but it's only used a s a learnign tool and
-> I'm not sure that the documentation has been updated everywhere. it could some day be used as a
-> realcapability but it would require that the operator of the moon pod treate the envrinoment
-> owner as trusted and as authoratative to their own ability to move data outside of that pod."
+Stated 2026-11-14: the moon pod was intended as a sovereign-managed pod inside another
+party's managed environment, and was presented as useful in real operations. It is used only
+as a learning tool, and the documentation may not say so everywhere. It could become a real
+capability, but only if the pod's operator treats the environment's owner as trusted and as
+the authority over their own ability to move data out of the pod.
 
 ## Decision
 

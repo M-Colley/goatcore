@@ -1,0 +1,25 @@
+---
+# network-tap-machine.yml: what a network tap needs on the machine before goatrope
+# installs the tap (docs/design/goatbuilder-build-targets.md section 3.8). goatrope's
+# play installs no package, and goatrope refuses without tcpdump and ethtool; its
+# `check` fails without a hardware watchdog device. join-node runs this play in phase
+# 13, before goatrope's.
+#
+# - tcpdump and ethtool, from the machine's package sources.
+# - The watchdog device. A machine whose watchdog driver is a module the kernel does not
+#   load by itself declares it in its host_vars, `tap_watchdog_module: <module>` (a QEMU
+#   VM's is i6300esb). The play loads it now and at every boot, and on Ubuntu installs
+#   the kernel's extra modules when the module is not on the machine, for later
+#   kernels too. Where the pins have goatrope for the machine (goatrope_release), it
+#   must then have /dev/watchdog0, or the play fails and says what to declare.
+#
+# Idempotent: a second run changes nothing.
+#
+# Usage (join-node adds -l <machine>):
+#   ansible-playbook network-tap-machine.yml -e target=<the taps' group>
+- name: network tap | the machine goatrope needs
+  hosts: "{{ target | mandatory }}"
+  become: true
+  gather_facts: true
+  roles:
+    - network-tap-machine

@@ -87,3 +87,21 @@ export function freshP256Scalar(): Uint8Array {
   out.set(raw, 32 - raw.length);
   return out;
 }
+
+/** The suite v2 fixture the Go reference writes: one bundle with a v1 slot ("classic")
+ * and a v2 slot ("hybrid"), and an envelope of each suite label. */
+export interface V2Fixture {
+  hybrid_seed: string;
+  classic_p256_scalar: string;
+  keyexpr: string;
+  plaintext: string;
+  bundle: unknown;
+  envelope_v1: unknown;
+  envelope_v2: unknown;
+}
+
+export function loadV2Fixture(): V2Fixture {
+  // vectors/ sits beside v2-fixture.json in envelope/testdata/.
+  const file = path.join(findVectorsDir(), "..", "v2-fixture.json");
+  return JSON.parse(fs.readFileSync(file, "utf8")) as V2Fixture;
+}

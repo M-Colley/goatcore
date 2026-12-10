@@ -1,6 +1,6 @@
 # ADR 1026 — Establish a Data-Access Common Operating Picture
 
-**Status:** Proposed (2026-06-05)
+**Status:** Accepted (2026-06-05) — built: the access graph and `GET /api/access/who|topic|why` (`ops/goat-zenoh-portal/internal/access/`, `internal/api/access.go`), `goat access who|topic|why` (`crates/goat-cli/src/cmd/access.rs`), and the web view (goatstuff `ops/panoscope/frontend/web/access.html`). Phase 3 actions are CLI verbs; the web view makes no changes.
 **Repo scope:** goat core (new visualization surface; `goat-cli`; reads from Netbird, Ory, Zenoh, and the partner-release registry)
 **Related:** design [`data-access-cop.md`](../design/data-access-cop.md) (the full plan) · [ADR 1025](1025-zenoh-dynamic-tenant-authz-slot-pool.md) (the four-layer access model this surface observes) · [ADR 1027](1027-partner-release-set-governance.md) (partner data exchange) · `goat-cli.md` · `panoscope.md` · `id-admin-console.md`
 
@@ -51,4 +51,4 @@ Carried in [`data-access-cop.md`](../design/data-access-cop.md): data-freshness 
 
 ## Status
 
-**Proposed** pending ratification.
+**Accepted.** See the Status field above for what is built.

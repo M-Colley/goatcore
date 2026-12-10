@@ -1,6 +1,6 @@
 # ADR 1041 — Pin router ZID per-host + attach native source provenance on owned publishers
 
-**Status:** Proposed (2026-06-11)
+**Status:** Accepted (2026-06-11) — built: the per-host derived router ZID in the `goat-zenoh` role (`goat_zenoh_router_zid` in `ops/ansible/roles/goat-zenoh/defaults/main.yml`), and `SourceInfo` on owned publishers (goatstuff `ops/zenoh-trial-peers/synth-vendor/` through the AdvancedPublisher, `audit-subscriber/`). `goat pub` stays a plain publisher.
 **Repo scope:** goat core (the three long-lived router roles `zenoh` / `nova-zenoh` / `nova-lan-zenoh`; owned plain publishers, synth-vendor first)
 **Related:** [`zenoh-capability-adoption.md`](../design/zenoh-capability-adoption.md) (the review-closure design + rollout this extends) · [ADR 1040](1040-zenoh-advanced-pubsub-liveliness-adoption.md) (sibling client-capability adoption; its AdvancedPublisher auto-attaches the same `SourceInfo`) · [ADR 0844](0844-zenoh-deployment-topology-and-acl-v1.md) (cert = trust anchor; ZID is not authz) · [ADR 0858](0858-zenoh-image-upstream-pivot.md) (stock router image — **unchanged**) · [`zenoh-version-pinning.md`](../design/zenoh-version-pinning.md) (`=1.9.0` ACL/admin-shape pin) · [`deliberate-deltas.md`](https://github.com/usareur-af/goatdocs/blob/main/docs/design/deliberate-deltas.md) (the federation-ZID delta recorded here) · [`zenoh-audit-external-subscriber.md`](../design/zenoh-audit-external-subscriber.md) (`src_zid` audit dedup) · `panoscope.md` (topology keyed on `src_zid`).
 

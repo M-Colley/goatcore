@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use grant_crypto::service::ServiceError;
+use grant_crypto::service::{ServiceError, WriteSuite};
 
 fn default_poll() -> u64 {
     30
@@ -74,12 +74,48 @@ pub struct Config {
     /// `urn:goat:<site>:org=`). Set together with `portal_ca_bundle`.
     #[serde(default)]
     pub portal_uri_prefix: Option<String>,
+    /// Require every member to have a suite `v2` hybrid key package
+    /// (`<cert_dir>/<member-id>.xwing.json`, signed by the member's certificate; see
+    /// `src/hybrid.rs`). Needs `trust_bundle` + `trust_domain` (SPIRE members, whose
+    /// SVID signs the package), or `portal_ca_bundle` + `portal_uri_prefix`
+    /// (portal-CA members, whose portal leaf signs it), or both. A member without a
+    /// valid package fails its audience, as a missing recipient key does. Off by
+    /// default. With it on, bundles wrap with suite `v2` unless `grant_crypto_suite`
+    /// says `v1-ecdh-p256`.
+    #[serde(default)]
+    pub member_hybrid_keys: bool,
+    /// The suite new generations are wrapped with: `"v2-x25519-mlkem768"` (an X-Wing
+    /// slot for every member, the bundle labeled v2) or `"v1-ecdh-p256"` (the rollback
+    /// value). Readers open both, so a change never strands a published generation.
+    /// Unset: `v2-x25519-mlkem768` when `member_hybrid_keys` is on, else `v1-ecdh-p256`
+    /// with a startup warning (members without hybrid keys cannot receive a v2 slot).
+    /// `v2-x25519-mlkem768` set explicitly needs `member_hybrid_keys`.
+    #[serde(default)]
+    pub grant_crypto_suite: Option<String>,
+    /// The longest hybrid key package lifetime accepted (seconds). Unset = 30 days.
+    #[serde(default)]
+    pub member_hybrid_key_max_lifetime_secs: Option<u64>,
+    /// File where grant-keyd records, per member, the hybrid key package it last
+    /// accepted, so an older package put back in `cert_dir` is refused across
+    /// restarts. Required with `member_hybrid_keys`; must lie outside `cert_dir`
+    /// (e.g. `/var/lib/grant-keyd/hybrid-accepted.json`).
+    #[serde(default)]
+    pub member_hybrid_key_state: Option<PathBuf>,
     /// Release-set → its member ids (the operator-declared audience). Each id must
     /// resolve to a key under `cert_dir`.
     pub release_sets: BTreeMap<String, Vec<String>>,
     /// Seconds between rotation sweeps.
     #[serde(default = "default_poll")]
     pub poll_interval_secs: u64,
+    /// Standby: the daemon runs (its SVID, its connection to the router, its
+    /// health and metrics) and publishes nothing, so a second site's key service
+    /// stands ready while another site's answers for the goatnet's release-sets
+    /// (ADR 1164). grant-keyd is single-homed, one writer of `keys/**` per
+    /// goatnet (ADR 1287; `single_homed_role` in `ops/pins/fleet-pins.yaml`); a standby
+    /// taking over as the writer is designed, not built. No audience source is
+    /// needed while it is on.
+    #[serde(default)]
+    pub standby: bool,
     /// Zenoh connect endpoints (e.g. `["tls/host:7447"]`). Empty = the default
     /// Zenoh config (peer scouting).
     #[serde(default)]
@@ -135,11 +171,63 @@ impl Config {
         Ok(cfg)
     }
 
+    /// The suite new generations are wrapped with (see `grant_crypto_suite`); an
+    /// unknown value is an error, never a fallback.
+    pub fn write_suite(&self) -> Result<WriteSuite, ServiceError> {
+        match self.grant_crypto_suite.as_deref() {
+            Some(s) => s.parse().map_err(|e: ServiceError| {
+                ServiceError::Resolve(format!("config: grant_crypto_suite: {e}"))
+            }),
+            None if self.member_hybrid_keys => Ok(WriteSuite::V2),
+            None => Ok(WriteSuite::V1),
+        }
+    }
+
     /// Reject a config that could not run correctly — fail-closed at startup rather
     /// than mid-rotation.
     pub fn validate(&self) -> Result<(), ServiceError> {
         if self.signer_id.trim().is_empty() {
             return Err(ServiceError::Resolve("config: signer_id is empty".into()));
+        }
+        let spire_pair = self.trust_bundle.is_some() && self.trust_domain.is_some();
+        let portal_pair = self.portal_ca_bundle.is_some() && self.portal_uri_prefix.is_some();
+        if self.member_hybrid_keys && !spire_pair && !portal_pair {
+            return Err(ServiceError::Resolve(
+                "config: member_hybrid_keys needs trust_bundle and trust_domain, or \
+                 portal_ca_bundle and portal_uri_prefix (packages are verified against the \
+                 SPIRE trust root or the portal offline-CA root)"
+                    .into(),
+            ));
+        }
+        if self.member_hybrid_keys {
+            match &self.member_hybrid_key_state {
+                None => {
+                    return Err(ServiceError::Resolve(
+                        "config: member_hybrid_keys needs member_hybrid_key_state (the last \
+                         accepted package per member, kept outside cert_dir)"
+                            .into(),
+                    ))
+                }
+                Some(p) if p.starts_with(&self.cert_dir) => {
+                    return Err(ServiceError::Resolve(
+                        "config: member_hybrid_key_state must lie outside cert_dir".into(),
+                    ))
+                }
+                Some(_) => {}
+            }
+        }
+        if self.write_suite()? == WriteSuite::V2 && !self.member_hybrid_keys {
+            return Err(ServiceError::Resolve(format!(
+                "config: grant_crypto_suite {:?} needs member_hybrid_keys (every member's \
+                 hybrid key package), or set it to {:?}",
+                grant_crypto::SUITE_V2,
+                grant_crypto::SUITE_V1,
+            )));
+        }
+        if self.member_hybrid_key_max_lifetime_secs == Some(0) {
+            return Err(ServiceError::Resolve(
+                "config: member_hybrid_key_max_lifetime_secs must be above 0".into(),
+            ));
         }
         // In grant-row mode (portal_url set) the sweep list + audiences are
         // derived from the portal, so operator-declared release_sets are
@@ -149,7 +237,7 @@ impl Config {
         // is fine. In operator-declared mode the release_sets ARE the source of
         // truth, so they must be present and non-empty (fail-closed).
         let grant_row_mode = self.portal_url.is_some();
-        if !grant_row_mode {
+        if !grant_row_mode && !self.standby {
             if self.release_sets.is_empty() {
                 return Err(ServiceError::Resolve(
                     "config: no release_sets declared (operator-declared mode)".into(),
@@ -242,6 +330,102 @@ mod tests {
         assert_eq!(cfg.poll_interval_secs, 30); // default
         assert_eq!(cfg.release_sets["coalition-air"], vec!["a", "b"]);
         assert!(cfg.zenoh_connect.is_empty());
+    }
+
+    #[test]
+    fn a_standby_daemon_needs_no_audience() {
+        let p = write(
+            r#"{"signer_id":"s","signing_key_pem":"k","cert_dir":"d","release_sets":{},"standby":true}"#,
+        );
+        let cfg = Config::load(&p).unwrap();
+        assert!(cfg.standby);
+        let p =
+            write(r#"{"signer_id":"s","signing_key_pem":"k","cert_dir":"d","release_sets":{}}"#);
+        assert!(
+            Config::load(&p).is_err(),
+            "without standby an empty audience is still refused"
+        );
+    }
+
+    #[test]
+    fn member_hybrid_keys_needs_the_spire_pair_or_the_portal_pair() {
+        let without = write(
+            r#"{"signer_id":"h1","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true}"#,
+        );
+        assert!(Config::load(&without).is_err());
+        // The portal pair alone: packages from portal-CA members.
+        let portal = write(
+            r#"{"signer_id":"h6","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"portal_ca_bundle":"/portal-root.pem","portal_uri_prefix":"urn:goat:zagros:org=","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json"}"#,
+        );
+        assert!(Config::load(&portal).unwrap().member_hybrid_keys);
+        // Half a portal pair is not enough.
+        let half = write(
+            r#"{"signer_id":"h7","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"portal_ca_bundle":"/portal-root.pem","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json"}"#,
+        );
+        assert!(Config::load(&half).is_err());
+        let with = write(
+            r#"{"signer_id":"h2","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json"}"#,
+        );
+        let cfg = Config::load(&with).unwrap();
+        assert!(cfg.member_hybrid_keys);
+        assert_eq!(cfg.member_hybrid_key_max_lifetime_secs, None);
+        let zero = write(
+            r#"{"signer_id":"h3","signing_key_pem":"k","cert_dir":"d","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json","member_hybrid_key_max_lifetime_secs":0}"#,
+        );
+        assert!(Config::load(&zero).is_err());
+        // The accepted-package state is required, and not under cert_dir.
+        let p = write(
+            r#"{"signer_id":"h4","signing_key_pem":"k","cert_dir":"/etc/keyd/members","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example"}"#,
+        );
+        assert!(Config::load(&p).is_err());
+        let p = write(
+            r#"{"signer_id":"h5","signing_key_pem":"k","cert_dir":"/etc/keyd/members","release_sets":{"rs":["a"]},"member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/etc/keyd/members/state.json"}"#,
+        );
+        assert!(Config::load(&p).is_err());
+    }
+
+    #[test]
+    fn grant_crypto_suite_defaults_by_hybrid_keys_and_v2_needs_them() {
+        use grant_crypto::service::WriteSuite;
+        const HYB: &str = r#""member_hybrid_keys":true,"trust_bundle":"/spire-ca.pem","trust_domain":"zagros.zagros.example","member_hybrid_key_state":"/var/lib/grant-keyd/hybrid-accepted.json""#;
+        // Own paths, one per case: `write` names files by content length.
+        let n = std::cell::Cell::new(0u32);
+        let cfg = |extra: &str| {
+            n.set(n.get() + 1);
+            let dir = std::env::temp_dir().join(format!(
+                "keyd-cfg-suite-{}-{}",
+                std::process::id(),
+                n.get()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            let p = dir.join("config.json");
+            std::fs::write(
+                &p,
+                format!(r#"{{"signer_id":"gs","signing_key_pem":"k","cert_dir":"d","release_sets":{{"rs":["a"]}}{extra}}}"#),
+            )
+            .unwrap();
+            p
+        };
+        // Unset: v2 with member hybrid keys on, v1 without them.
+        let c = Config::load(&cfg(&format!(",{HYB}"))).unwrap();
+        assert_eq!(c.write_suite().unwrap(), WriteSuite::V2);
+        let c = Config::load(&cfg("")).unwrap();
+        assert_eq!(c.write_suite().unwrap(), WriteSuite::V1);
+        // Explicit v2 needs member hybrid keys.
+        assert!(Config::load(&cfg(r#","grant_crypto_suite":"v2-x25519-mlkem768""#)).is_err());
+        let c = Config::load(&cfg(&format!(
+            r#","grant_crypto_suite":"v2-x25519-mlkem768",{HYB}"#
+        )))
+        .unwrap();
+        assert_eq!(c.write_suite().unwrap(), WriteSuite::V2);
+        // The rollback value, with hybrid keys still on.
+        let c = Config::load(&cfg(&format!(
+            r#","grant_crypto_suite":"v1-ecdh-p256",{HYB}"#
+        )))
+        .unwrap();
+        assert_eq!(c.write_suite().unwrap(), WriteSuite::V1);
+        // An unknown value is refused, never read as a default.
+        assert!(Config::load(&cfg(r#","grant_crypto_suite":"v2""#)).is_err());
     }
 
     #[test]

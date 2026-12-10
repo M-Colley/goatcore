@@ -190,12 +190,17 @@ stops for the key check, it:
    it confirms our own host serves the package byte for byte and names it;
 2. uploads our CA certificate to `/v1/parties/<us>/ca`: from `FED_CA_CERT` (the CA phase 8 signs
    the peering leaves with), else the profile's
-   `ca-roots.pem`, only the certificate whose SHA-256 is our `identity.ca_fingerprint`;
+   `ca-roots.pem`, only the certificate whose SHA-256 is our `identity.ca_fingerprint`. When our
+   package (v2) announces a next CA (ADR 1242), the certificate whose SHA-256 is its
+   `identity.ca_fingerprint_next` goes with it, current first, from the same file or from
+   `FED_NEXT_CA_CERT` (`--next-ca`); without it no CA is uploaded, and the step names it;
 3. looks up `FED_COUNTERPARTY_ID`, fetches their package, checks digest and signatures, and
    places it where phase 6 reads it when nothing is there yet (a package signature that does
    not verify under the key in the keyring places nothing); fetches their CA, checks it
    against their `identity.ca_fingerprint`, and places it at `$FED_WORK/theirs-ca.pem` when
-   nothing is there yet;
+   nothing is there yet. On package v2 the CA set is placed: one certificate per fingerprint
+   the package names, its current CA and the next CA it announces (ADR 1242); a package
+   naming another set than the one phase 5 confirmed places nothing (GB-327);
 4. prints their verifying key and CA fingerprint in groups of four for the voice call, and a
    compatibility report from the two packages, one row per fact in §6.1, each PASS, WARN, FAIL or
    UNKNOWN with its fix.
@@ -304,9 +309,23 @@ the variable (gate row B6; [goatbuilder.md](goatbuilder.md), stage 11.5). With i
    so a directory can replay any bundle or package the partner ever uploaded, including one
    with a retired SPIFFE CA, which phase 13 would import. An on-disk file that differs is a
    WARN and is left; it goes aside only with a package refused on its own evidence (above),
-   so `theirs-ca.pem` and the package cannot drift apart after a partner rotates. A partner
-   rotation therefore reaches us when the operator, having confirmed it on a call, removes the
-   old files and runs phase 5 again. Without the flag, the single-package flow places both as
+   so `theirs-ca.pem` and the package cannot drift apart after a partner rotates. A new
+   package from the partner that verifies under the recorded key and differs from the one on
+   disk (after they rotated their WireGuard key) is saved at `$FED_WORK/theirs.incoming.json`
+   and never placed: phase 5 of `goatbuilder federate` places it once its digest is compared on
+   the call (`--accept-partner-package`, ADR 1229, accepted;
+   [federation-key-rotation.md](federation-key-rotation.md) §5). A package for us from their
+   slot whose upload and own signature verify under the key the directory now binds for them,
+   not the recorded key (after they rotated their signing key), is saved at
+   `$FED_WORK/theirs.rekey.json`, with `theirs.rekey.json.key` naming that key, never as
+   `theirs.incoming.json` (which phase 5 reads under the recorded key alone), and is never
+   placed; the recorded key is unchanged, and a later package under the recorded key ends it
+   (built). Its slot row stays a FAIL: a directory serving a key of its own looks the
+   same, and only the call tells them apart. Phase 5 binds the new key only when a person gives
+   both the key and the package's digest on the call (ADR 1289; phase 5's half is built:
+   `crates/goatbuilder/src/federate/confirm.rs`, `rebind`). A partner rotation of their
+   CA or bundle still reaches us only when the operator, having confirmed it on a call, removes
+   the old files and runs phase 5 again. Without the flag, the single-package flow places both as
    before (the federation end-to-end test reads them in place before it records the keys);
 4. on a 404 there, reads their pointer as §6.2 does, but does **not** place that package: their
    pointer may name another of their peerings' packages, signed by the same key, and the digest

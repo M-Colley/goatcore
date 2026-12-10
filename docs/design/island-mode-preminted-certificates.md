@@ -12,7 +12,7 @@ A site of a goatnet that is cut off must keep admitting people and enrolling mac
 ([ADR 1165](../adr/1165-island-mode-multi-writer-every-site-admits.md)). Admitting someone to the
 fabric means handing them a certificate the routers accept. Some sites should not hold a key that
 can sign one. A phone is the clearest case: it is easy to lose, and the key that signs fabric
-leaves signs for the whole goatnet. This note designs the alternative the operator chose for such
+leaves signs for the whole goatnet. This note designs the alternative chosen for such
 a site: while connected, the hub mints a fixed batch of certificates for slots the site owns. While
 cut off, the site hands out certificates from that batch and signs nothing.
 
@@ -156,6 +156,6 @@ be made before anyone owns the slot. The pool has been pre-minted before. The ch
 
 It does not need any change to the router's matching, the anchor derivation, the CA or the key type.
 
-This answers the operator's choice for phones. A fixed site's own signing key, subordinate to the
+This is the design chosen for phones. A fixed site's own signing key, subordinate to the
 goatnet CA, is a separate design. The routers keep only the CN, so a site-issued name would have to
 carry the site, and no way exists to withdraw a subordinate CA from routers that have no CRL.

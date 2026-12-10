@@ -17,7 +17,7 @@ A change reaches production only when a named person runs the command, having lo
 
 The ladder (ADR 1120) moves a candidate through dev, preprod and prod with a soak of at least one day on preprod, and fastlane (ADR 1127) skips the soak against a recorded debt. Both leave a record whose next step falls to a person after time has passed. Nothing marked that moment: `graduate.py status` graded a fastlaned component `aligned`, `check` had no rule about an open hotfix record, and the readiness view on the consistency console is regenerated only when the console is deployed. On 2026-09-10 the first run of a review over main found six open records nobody was watching, two of them ladder candidates open since August with empty evidence and no acknowledging operator, three of them fastlane debts from four days earlier.
 
-The obvious remedy, a timer that graduates a candidate when its soak elapses, was considered and refused by the operator: it would put a change on production without a person having looked at it.
+The obvious remedy, a timer that graduates a candidate when its soak elapses, was considered and refused: it would put a change on production without a person having looked at it.
 
 ## Decision
 

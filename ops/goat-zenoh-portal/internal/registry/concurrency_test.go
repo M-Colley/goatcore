@@ -6,8 +6,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 )
 
 // On SQLite the single pooled connection serialized every transaction. On
@@ -18,7 +18,7 @@ import (
 const racers = 12
 
 func TestAllocateSlotRaceGivesEverySystemItsOwnSlot(t *testing.T) {
-	r, err := registry.Open(pgtest.DSN(t))
+	r, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}
@@ -55,7 +55,7 @@ func TestAllocateSlotRaceGivesEverySystemItsOwnSlot(t *testing.T) {
 }
 
 func TestAllocateSlotRaceGivesOneAliasOneSlot(t *testing.T) {
-	r, err := registry.Open(pgtest.DSN(t))
+	r, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("open: %v", err)
 	}

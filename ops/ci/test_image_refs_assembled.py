@@ -55,6 +55,18 @@ class AssembledTree(unittest.TestCase):
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertNotIn("STALE", r.stdout + r.stderr)
 
+    def test_an_image_shaped_value_under_another_name_is_judged(self):
+        root, env = self.tree(assembled=True, overlay_allow=False)
+        main = root / "ops/ansible/roles/demo/defaults/main.yml"
+        main.write_text('demo_dex_ref: "ghcr.io/example/dex:v1.0.0"\n')
+        r = self.run_guard(root, env)
+        self.assertNotEqual(r.returncode, 0, r.stdout + r.stderr)
+        self.assertIn("ghcr.io/example/dex:v1.0.0", r.stdout + r.stderr)
+        main.write_text('demo_dex_ref: "ghcr.io/example/dex:v1.0.0@sha256:' + "0" * 64 + '"\n'
+                        'demo_dir: "/opt/demo"\n')
+        r = self.run_guard(root, env)
+        self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
+
     def test_pending_placeholder_is_not_a_reference(self):
         root, env = self.tree(assembled=True, overlay_allow=False)
         (root / "ops/ansible/roles/demo/defaults/main.yml").write_text('demo_image: "PENDING"\n')

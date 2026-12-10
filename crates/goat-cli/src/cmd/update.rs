@@ -47,8 +47,14 @@
 //     non-zero exit with a specific message and the old binary intact.
 
 use crate::version_check::{current, get_base_url};
+// The readers of what the surface serves, before any verify, live in the
+// library target (src/update_wire.rs), which the fuzz crate links.
 use anyhow::{anyhow, bail, Context, Result};
 use clap::Args;
+use goat_cli::update_wire::{
+    advertised_version, cosign_lacks_bundle_format, listed_digest, pinned_root_refused,
+    release_identity, strict_semver, trust_root_unavailable, valid_repo, TAG_PREFIX,
+};
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -74,11 +80,6 @@ const SIGNER_ENV: &str = "GOAT_UPDATE_SIGNER";
 // The repository whose GitHub workflow built this binary (`GITHUB_REPOSITORY`
 // at build time): its own release provenance. None for a local build.
 const BUILT_BY: Option<&str> = option_env!("GITHUB_REPOSITORY");
-// The workflow that signs a goat release (goat-release.yml calls it) and the
-// release tag's prefix; together with the version they are the one
-// certificate identity a release signature may carry.
-const RELEASE_WORKFLOW: &str = ".github/workflows/_release-binary.yml";
-const TAG_PREFIX: &str = "goat-cli-v";
 // A pinned Sigstore trust root (a TrustedRoot JSON file kept on THIS machine,
 // never one served by the surface). When set, cosign verifies against it with
 // --offline and fetches nothing: the path for a goatnet with no internet.
@@ -150,12 +151,8 @@ pub async fn run(ctx: &super::Ctx, args: UpdateArgs) -> Result<()> {
         .await
         .context("read version.json (are you on this goatnet's mesh?)")?;
     let vjson: serde_json::Value = serde_json::from_str(&vj).context("parse version.json")?;
-    let latest = vjson
-        .get("version")
-        .and_then(|s| s.as_str())
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| anyhow!("version.json has no version field"))?;
+    let latest =
+        advertised_version(&vjson).ok_or_else(|| anyhow!("version.json has no version field"))?;
 
     println!("running: {running}   latest: {latest}   surface: {base}/");
 
@@ -335,15 +332,6 @@ async fn vouch(
     }
     let vouched = signature(client, base, &sums, prov).await?;
     Ok((want, vouched))
-}
-
-/// The digest SHA256SUMS lists for `asset`, lowercased.
-fn listed_digest(sums: &str, asset: &str) -> Option<String> {
-    sums.lines().find_map(|l| {
-        let mut f = l.split_whitespace();
-        let (d, n) = (f.next()?, f.next()?);
-        (n.trim_start_matches('*') == asset).then(|| d.to_lowercase())
-    })
 }
 
 /// The signature over SHA256SUMS, checked with cosign against the release
@@ -542,51 +530,6 @@ fn verdict(
     )
 }
 
-/// cosign does not know the Sigstore bundle format or the pinned-root flag:
-/// an old cosign (`unknown flag`), or cosign's own refusal to combine a
-/// trusted root with a legacy bundle. Both are about cosign, not the release.
-fn cosign_lacks_bundle_format(stderr: &str) -> bool {
-    let low = stderr.to_ascii_lowercase();
-    if CERT_TEXT.iter().any(|m| low.contains(m)) {
-        return false;
-    }
-    low.lines().any(|l| {
-        let l = strip_cosign_prefix(l.trim());
-        l.starts_with("unknown flag: --new-bundle-format")
-            || l.starts_with("unknown flag: --trusted-root")
-            || l.starts_with("--trusted-root only supported with --new-bundle-format")
-    })
-}
-
-/// The text of one cosign stderr line after its "Error: " or
-/// "…error during command execution: " lead-in.
-fn strip_cosign_prefix(l: &str) -> &str {
-    let l = l
-        .rsplit_once("error during command execution: ")
-        .map_or(l, |(_, r)| r);
-    l.strip_prefix("error: ").unwrap_or(l)
-}
-
-/// The one certificate identity a goat release signature may carry: the
-/// release workflow, run for the release tag of `version`. A run from a branch
-/// (`@refs/heads/…`), a pull request (`@refs/pull/…`), another workflow, or
-/// another version's tag is a different identity and does not verify.
-fn release_identity(signer: &str, version: &str) -> String {
-    format!("https://github.com/{signer}/{RELEASE_WORKFLOW}@refs/tags/{TAG_PREFIX}{version}")
-}
-
-/// MAJOR.MINOR.PATCH, digits only (a release tag's semver), or None.
-fn strict_semver(v: &str) -> Option<(u64, u64, u64)> {
-    let mut it = v.split('.');
-    let mut n = || -> Option<u64> {
-        let p = it.next()?;
-        (!p.is_empty() && p.len() <= 9 && p.bytes().all(|b| b.is_ascii_digit()))
-            .then(|| p.parse().ok())?
-    };
-    let t = (n()?, n()?, n()?);
-    it.next().is_none().then_some(t)
-}
-
 /// The pinned trust root named by GOAT_SIGSTORE_TRUSTED_ROOT, checked before
 /// cosign sees it: a readable, non-empty JSON object, or the update refuses
 /// and says which of those it is not.
@@ -614,85 +557,6 @@ fn pinned_root(p: PathBuf) -> Result<PathBuf> {
             p.display()
         ),
     }
-}
-
-/// With a pinned root, cosign's failure was that root (not the signature):
-/// the same veto on certificate text as [`trust_root_unavailable`], then any
-/// line about the trusted root.
-fn pinned_root_refused(stderr: &str) -> bool {
-    let low = stderr.to_ascii_lowercase();
-    if CERT_TEXT.iter().any(|m| low.contains(m)) {
-        return false;
-    }
-    trust_root_unavailable(stderr)
-        || ["trusted root", "trusted-root", "trustedroot"]
-            .iter()
-            .any(|m| low.contains(m))
-}
-
-/// Words that appear in cosign's errors that can quote certificate content.
-const CERT_TEXT: &[&str] = &["identit", "subject", "certificate", "signature", "issuer"];
-
-/// Where cosign reports a failure to load the Sigstore trust root: the start
-/// of its own error text (after "Error: " or "…error during command
-/// execution: "). These come from cosign's TUF client, before any
-/// certificate is read.
-const TRUST_ROOT_PREFIXES: &[&str] = &[
-    "getting trusted root",
-    "fetching trusted root",
-    "loading trusted root",
-    "unable to fetch trusted root",
-    "initializing tuf",
-    "error initializing tuf",
-    "updating local metadata and targets",
-    "error updating to tuf remote mirror",
-];
-
-/// cosign's failure was loading the Sigstore trust root (TUF), not the
-/// signature itself. Decided only on cosign's own TUF error lines, never on
-/// text that can carry certificate content: a certificate subject is chosen by
-/// whoever got it issued (a repository named `evil/tuf`), so any mention of an
-/// identity, certificate or signature means "the signature was refused".
-fn trust_root_unavailable(stderr: &str) -> bool {
-    let low = stderr.to_ascii_lowercase();
-    if CERT_TEXT.iter().any(|m| low.contains(m)) {
-        return false;
-    }
-    low.lines().any(|l| {
-        let l = strip_cosign_prefix(l.trim());
-        TRUST_ROOT_PREFIXES.iter().any(|p| l.starts_with(p)) || tuf_download_failed(l)
-    })
-}
-
-/// cosign v3's TUF client: "failed to download 13.root.json" (and the same for
-/// the other TUF metadata files), at the start of an error line.
-fn tuf_download_failed(l: &str) -> bool {
-    let Some(rest) = l.strip_prefix("failed to download ") else {
-        return false;
-    };
-    let file = rest.split([' ', ',']).next().unwrap_or("");
-    let file = file
-        .trim_end_matches(':')
-        .trim_matches(|c| c == '"' || c == '\'');
-    let name = file.rsplit('/').next().unwrap_or(file);
-    let name = name
-        .trim_start_matches(|c: char| c.is_ascii_digit())
-        .trim_start_matches('.');
-    matches!(
-        name,
-        "root.json" | "timestamp.json" | "snapshot.json" | "targets.json" | "trusted_root.json"
-    )
-}
-
-/// `<owner>/<repo>` in GitHub's own character set: nothing a regex or a
-/// shell would read as more than a name.
-fn valid_repo(s: &str) -> bool {
-    let ok = |p: &str| {
-        !p.is_empty()
-            && p.bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"-_.".contains(&b))
-    };
-    matches!(s.split_once('/'), Some((o, r)) if ok(o) && ok(r) && !r.contains('/'))
 }
 
 fn tempdir_unique() -> Result<PathBuf> {

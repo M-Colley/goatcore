@@ -1,7 +1,7 @@
 ---
 # Defaults for the `ory` role. Per-site overrides via group_vars or -e.
-ory_kratos_image: "oryd/kratos:v1.3.1"
-ory_hydra_image: "oryd/hydra:v2.3.0"
+ory_kratos_image: "ghcr.io/usareur-af/goat-ory-kratos-fips:sha-5e257e9@sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409"
+ory_hydra_image: "ghcr.io/usareur-af/goat-ory-hydra-fips:sha-5e257e9@sha256:d4b34fd57b083cf87c6f46348069e158e6bace27ead961445d7699f1a9b149c9"
 # Patched consent UI per ADR 0857 — overlay-only image that forwards
 # Kratos `metadata_public.groups` (never traits, GHSA-9v3v) into the OIDC
 # JWT (patch 1), falls back to
@@ -29,10 +29,11 @@ ory_brand_name: "goat"
 # under the OLD code don't auto-re-run through the consent UI on
 # subsequent logins — Hydra short-circuits at the
 # "already-consented?" check. Revoking the stored session forces the
-# next login through the new code. Revoke is idempotent on Hydra's
-# side (returns 204 whether the session existed or not), so leaving
-# stale entries here is harmless after the affected users have
-# re-logged-in once.
+# next login through the new code. Hydra returns 204 whether the
+# session existed or not, but an entry left here deletes the user's new
+# consent on every run and, once the revocation guard's kind
+# hydra.consent is live, the user's consents at every other site:
+# remove each entry once it has run.
 #
 # Shape:
 #   ory_consent_revoke_subjects:
@@ -124,6 +125,33 @@ ory_shared_nid: "fcbfb51d-3774-4d02-8b49-4b6d496a703a"
 # courier, operator-minted links remain the only working reset path.
 # Set true per-site in group_vars/<site>_hosts/vars.yml.
 ory_recovery_enabled: false
+
+# Passkeys as the first factor (ADR 1319, decision 11). When true, Kratos's
+# WebAuthn method runs passwordless: a person signs in with a passkey alone,
+# and a person without one is enrolled through a single-use recovery code
+# minted by an administrator (goat-id-console), which signs them in once so
+# they can register a passkey on the settings page. Setting it true therefore
+# also turns on the recovery flow and its `code` method, whatever
+# ory_recovery_enabled says. Off by default: no goatnet changes how people
+# sign in until its own overlay sets this, and the release ladder carries the
+# change from dev upward.
+ory_kratos_passwordless: false
+
+# The password method. Stays on while a goatnet moves to passkeys, so a person
+# who has only a password can still sign in and register a passkey. Set false
+# once every person has one; Kratos then accepts no password at all, and the
+# stored hashes are inert (a rebuild never carries them, ADR 1237 D1). The
+# role refuses false unless ory_kratos_passwordless is true, since nobody
+# could then sign in.
+ory_kratos_password_enabled: true
+
+# Self-service recovery by email: the identity schema gives the email trait a
+# recovery address, so the recovery page sends a code to it when a courier is
+# configured. On by default, as every goatnet has run it. Off, or whenever
+# ory_kratos_passwordless is true, the schema renders no recovery address:
+# the only way back into an account is a recovery code an administrator mints
+# for the identity id (ADR 1319 decision 11).
+ory_self_service_recovery: true
 
 # Lifespan of the recovery flow AND the recovery `code` method (both rendered
 # into kratos.yaml) — i.e. how long an admin-minted set-password/reset link

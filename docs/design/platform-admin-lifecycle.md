@@ -90,7 +90,31 @@ to `admin` within one interval of their first dashboard sign-in when Ory names t
 PLATFORM-ADMIN. It never demotes: an automatic demotion fired by a mistyped group or a Kratos
 outage would strip every admin on the goatnet at once. It now logs every human NetBird admin
 without an entitling, active Kratos identity as `STRAY` and publishes the count as
-`netbird_admin_reconcile_stray_admins`. The fix for a stray is `revoke`.
+`netbird_admin_reconcile_stray_admins`; a count above zero for 10 minutes raises `NetBirdStrayAdmin`
+(`ops/compose/mgmt-host/monitoring/rules/netbird-admin.yml`; ADR 1205 D10). Built. The fix for a stray
+is `revoke`.
+
+**A revoke caps the role at every site.** On a NetBird database under the revocation guard, a
+demotion records a role cap (rule X6, [`island-mode-write-inventory.md`](island-mode-write-inventory.md)),
+and the guard lowers any later write above the cap while NetBird still answers it with success.
+A full revoke also blocks the user (ADR 1193), and a block holds the same way. So both grant
+paths read the row back: `grant` fails its NetBird step when the role or block written is not the
+one asked for, and the timer logs the person as `HELD` instead of `PROMOTED` and publishes
+`netbird_admin_reconcile_held_by_revocation`. Only an explicit reinstatement lifts the cap:
+`goat-reinstate-netbird-role --user <id> --actor <name> --reason <text>`, with `--unblock` after a
+full revoke, run as root on a NetBird site host (installed by `spock-mesh-peering`), after which
+`grant` or the next tick sets the role.
+Built.
+
+**The login group holds the same way.** A revoke takes `PLATFORM-ADMIN` out of the identity's login
+groups (`metadata_public.groups`). On a Kratos database under the revocation guard the removal is
+recorded (rule X6, ledger kind `kratos.identity.group`), and any later write that puts the group
+back, local or replicated, is stored without it while Kratos answers with success. The console
+reads the groups back after its write and answers 409 naming the reinstatement, so `grant` fails
+its Ory step, and `goat members move` fails the same way. Only an explicit reinstatement lifts the
+removal: `goat-reinstate-identity --identity <id> --group PLATFORM-ADMIN --actor <name> --reason
+<text>`, run as root on a Kratos site host (installed by `ory-narrow-repset`), after which `grant`
+sets the group. It writes no group itself. Built.
 
 ## CA operator is not part of this
 

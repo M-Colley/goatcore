@@ -70,7 +70,6 @@ tutor-prereq = Innan du börjar: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Färglägg tabellens ok/FAIL-symbol och utfall (auto|always|never). `auto` färglägger bara i en terminal; NO_COLOR och CLICOLOR_FORCE har företräde. JSON och YAML färglägns aldrig
-help-flag-verbose = Logga vad en körning gör — de externa kommandon den anropar och nätverksfasen i `update` — till stderr, så att `-o json|yaml` förblir ett rent dokument. Eller sätt RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekunder att begränsa anslutnings-/nåbarhetsfasen innan körningen snabbt misslyckas — den enda fasen som kan blockera på en onåbar värd (`update`s hämtning av den serverade versionen). Begränsar INTE en plays egen körning eller nedladdningen av binären (stallbegränsad). Läser även GOATBUILDER_TIMEOUT
 help-cmd-completion = Skriv ut ett skalkompletteringsskript till stdout (`goatbuilder completion zsh >> ~/.zshrc`). För levande kandidater som ett statiskt skript inte kan känna till — de sites, komponenter och goatnets som den här utcheckningen deklarerar — koppla en hook till `goatbuilder _complete` (se det genererade skriptets header)
 help-cmd-docs = Kommandoreferensen: `goatbuilder docs` pekar på den; `--markdown` skriver ut hela referensen, genererad från det levande kommandoträdet så att den aldrig kan avvika från `--help`
@@ -153,12 +152,6 @@ tutor-l9-title = Förklara ett fel
 tutor-l9-s2 = Förklara felet med dess kod
 tutor-l9-s3 = Förklara felet med dess text
 tutor-l10-title = Handledning 1: bygg ett nytt goatnets första site
-tutor-l10-text =
-    Den här lektionen bygger ett helt goatnet i en övningskopia. Exempelgoatnetet är `zagros`. Dess första site, `alpha`, har två kärnmaskiner, en övervakningsmaskin och en räddningsmaskin.
-
-    Kommandot goatbuilder `standup` sätter upp varje maskin i en fast ordning och kontrollerar varje post. Dess sista rad säger att siten är klar. På verkliga maskiner visar den raden också hur lång tid det tog.
-
-    Hela handledningen är `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Bygg den första siten, alpha
 tutor-l10-s2 = Kontrollera resultatet
 tutor-l11-title = Handledning 2: lägg till en andra site

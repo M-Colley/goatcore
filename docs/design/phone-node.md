@@ -3,7 +3,7 @@
 | Field | Value |
 |---|---|
 | Status | **WIP, not for production use.** Measured once, on one phone (a Google Pixel 10a, Android 16), 2026-11-13: the phone joined a standing goatnet as a `core` joiner through `goatbuilder join-node` 0.5.1 and replicates with the founder in both directions. That run needed steps outside the tool; "What the run needed outside the tool" lists them. Gate that lifts the WIP line: group H of [goatbuilder-v1-gate.md](goatbuilder-v1-gate.md) |
-| Proves | Gate rows H1 to H8 |
+| Proves | Gate rows H1 to H6; H7 and H8 moved to the fast follow after 1.0 (2026-11-26) |
 | Design | [goatbuilder.md](goatbuilder.md) · [tutorial 2](../tutorials/02-first-federated-node.md) (the sequence `join-node` runs) · [service-criticality-tiers.md](service-criticality-tiers.md) (the tier ceiling) · [goatbuilder-hardware-measurement.md](goatbuilder-hardware-measurement.md) |
 | Audience | whoever builds the phone class into `goatbuilder`, and whoever decides what a phone node carries |
 
@@ -55,8 +55,14 @@ private address changes between boots.
 | After enrolment | The node's mesh address, like every other node | Measured: the three-pass join and the fabric plays ran over the mesh |
 | On the mesh | Relayed connections, not direct ones | Measured: about 50 ms from the founder |
 
+**The operator machine turns NetBird's SSH client configuration off.** With it on (`/etc/ssh/ssh_config.d/99-netbird.conf`), every ssh from the operator machine to a peer first runs `netbird ssh detect`, a connection to the peer's port 22 that closes before logging in. The node's Debian 13 runs OpenSSH 10, whose per-source penalties then block the operator machine's address, and the join's next login is dropped ("Connection closed" at phase 14). The one command, on the operator machine, leaves the mesh unchanged: `sudo netbird service reconfigure --service-env NB_DISABLE_SSH_CONFIG=true`. `join-node` and `doctor --target` print a warning with that command while the file covers the node; the node keeps its own protection. Built; measured on the Debian stand-in: with it off, no such connection.
+
 A phone node therefore takes no public ingress. It registers no tunnel with the
 relays, has no public name, and serves nothing except on the mesh.
+
+## Its NetBird groups
+
+`join-node` enrols a phone node with the groups the founder's own peer holds, as it enrols a core node: the site's INFRA group, the tier of the site's management hosts. A phone node is one of them: it runs the full core joiner set (the next section: Postgres with Spock, the NetBird management and signal services, Ory, its own Zenoh router), and `ops/goatbuilder/targets/phone.yaml` says `converges_as: core`. That is no change from how a phone joined a live goatnet before. Only `core` and `phone` take those groups; break-glass, network-jump and obs nodes are refused (GB-430, [goatbuilder.md](goatbuilder.md)). **Built**, tested in `only_a_core_node_enrols_with_the_founder_peers_groups` (`crates/goatbuilder/src/joinnode.rs`).
 
 ## What it runs, and what it costs
 
@@ -71,16 +77,19 @@ admission audit, its own Zenoh router and the node-scoped health publishers.
 | Container limits that have a variable were set for a 4 GB host | Built in the site's group_vars | router 1G, Traefik 512M, management 384M, signal 256M |
 | Limits that had no variable exceeded the host | Measured; variables built | Postgres 2G, the fabric crawler 3,968M; Postgres `shared_buffers` 768MB and `max_connections` 300 in the image. Each is now a variable with that value as its default: `mgmt_postgres_memory`, `fabric_crawler_memory_limit`, `mgmt_postgres_shared_buffers`, `mgmt_postgres_max_connections` |
 
-**Open decision: what a phone node replicates.** A full joiner holds a copy of
-the goatnet's control-plane databases, and the founder holds a replication slot
-for it. A phone that is off for days falls behind the founder's WAL limit and
-must be seeded again. The alternative is a phone profile that is a mesh peer
-with its own router and local services and is not a replication member. The
-first phone is a full member, to prove the standard path; which of the two a
-phone node is by default is not decided. How long a full member may be off
-before a site invalidates its slot is measured during gate row H8's week
+**What a phone node replicates: decided.** A full joiner holds a copy of the
+goatnet's control-plane databases, and every replicating site keeps a
+replication slot for it. Decided 2026-11-15 (gate group D, D2): a
+phone stays a full `core` joiner for goatbuilder 1.0. How long it may be off
+before a slot is invalidated, what it sees when it returns, and how it is
+seeded again are measured on lab containers, and the re-seed is built as
+`goatbuilder join-node ... --reseed`, its helper measured on the same containers
 ([goatbuilder-hardware-measurement.md](goatbuilder-hardware-measurement.md),
-"How long a phone may be off").
+"How long a phone may be off"). A goatnet's own WAL rate, which sets the
+budget, is measured during gate row H8's week, in the same section. A lighter kind, a mesh peer with its own
+router and local services that is not a replication member, is its own type,
+`--class phone-peer`: [phone-peer-profile.md](phone-peer-profile.md), built as
+a plan, not measured.
 
 ## Staying up
 
@@ -109,6 +118,8 @@ that removes it. Rows marked "every class" are not about phones.
 | 7 | The site's config repeated, in comments and by absence, that the node has no LAN address, no public ingress, no disk encryption of its own and 4 GB of memory | phone | a machine class `phone` that carries those declarations. Built on the fixture: `ops/ansible/group_vars/class_phone.yml`, checked by the config preflight with `--class phone`. Unmeasured on hardware | H5 |
 | 8 | Docker's apt repository was written for Ubuntu; the minimal Debian image has no `cron` | every Debian host | the repository follows the distribution (merged); every role that writes a crontab entry installs `cron` first (built) | H6 |
 | 9 | Postgres memory and several container limits could not be set for the host | every small host | variables with the present values as defaults (built) | H6 |
+| 10 | Debian's cloud image has no `dig`, which the mesh-coredns and lan-coredns smoke tests run: phase 13 stopped on "No such file or directory: b'dig'" (found by gate row J2's Debian stand-in in CI) | every Debian host | each role installs `bind9-dnsutils` before its smoke test, and `tests/test_roles_install_the_dig_they_run.py` holds every role that runs dig to it (built; measured: with dig on the stand-in, phases 13 to 15 passed) | H6 |
+| 11 | Phase 14 was dropped at once ("Connection closed"): OpenSSH 10 on the node's Debian 13 penalised the operator machine's address for connections that never log in. They came from NetBird's SSH client configuration on the operator machine (`/etc/ssh/ssh_config.d/99-netbird.conf`), which runs `netbird ssh detect`, a bare connection to port 22, before every ssh to a peer: about 420 in phase 13 (found by gate row J2's Debian stand-in) | every operator machine running NetBird | the operator machine turns that configuration off (`netbird service reconfigure --service-env NB_DISABLE_SSH_CONFIG=true`; "How it is reached" above, and the harness's laptop does); `join-node` and `doctor --target` warn while it covers the target; the node keeps its own protection (built; measured with it off: no such connection) | H6 |
 
 The target is one command, with the phone on a USB cable:
 

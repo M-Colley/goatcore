@@ -16,6 +16,7 @@ setup() {
     "$FIXTURE/ops/ansible/group_vars/valid_hosts" \
     "$FIXTURE/ops/ansible/group_vars/absent_hosts" \
     "$FIXTURE/ops/ansible/group_vars/outside_hosts" "$BIN"
+  mkdir -p "$FIXTURE/ops/release" && cp "$REPO_ROOT/ops/release/ladder_gate.py" "$FIXTURE/ops/release/"  # the release-ladder gate (GB-373); no ladder declared here, so it passes
   cp "$SUBJECT" "$FIXTURE/ops/scripts/deploy-component.sh"
   chmod +x "$FIXTURE/ops/scripts/deploy-component.sh"
 
@@ -26,7 +27,7 @@ goatnets:
 components:
   widget:
     var: widget_image
-    fleet: example/widget@sha256:test
+    fleet: example/widget@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57
     deploy_playbook: widget-deploy.yml
     deviations:
       absent_hosts:
@@ -34,7 +35,7 @@ components:
         reason: This component does not run there.
   site_absent:
     var: site_absent_image
-    fleet: example/site-absent@sha256:test
+    fleet: example/site-absent@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57
     deploy_playbook: widget-deploy.yml
     deviations:
       test_site:
@@ -42,21 +43,38 @@ components:
         reason: This component does not run on this goatnet.
   member_override:
     var: member_override_image
-    fleet: example/member-override@sha256:test
+    fleet: example/member-override@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57
     deploy_playbook: widget-deploy.yml
     deviations:
       test_site:
         absent: true
         reason: This component normally does not run on this goatnet.
       valid_hosts:
-        value: example/member-override@sha256:override
+        value: example/member-override@sha256:0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e
         reason: This member is the declared exception.
+  map_opt_in:
+    var: map_opt_in_image
+    opt_in: true
+    fleet: example/map@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57
+    deploy_playbook: widget-deploy.yml
+  release_tool:
+    var: release_tool_file
+    artifact_type: release
+    fleet: example/release-tool@v1.0.0@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd
+    deploy_playbook: widget-deploy.yml
+  play_rolled:
+    var: play_rolled_image
+    rollback_via: play
+    fleet: example/play-rolled@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57
+    deploy_playbook: widget-deploy.yml
 YAML
   printf '%s\n' \
-    'widget_image: "example/widget@sha256:test"' \
-    'member_override_image: "example/member-override@sha256:override"' \
+    'widget_image: "example/widget@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"' \
+    'release_tool_file: "example/release-tool@v1.0.0@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd"' \
+    'member_override_image: "example/member-override@sha256:0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"' \
+    'play_rolled_image: "example/play-rolled@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"' \
     > "$FIXTURE/ops/ansible/group_vars/valid_hosts/pins.yml"
-  printf '%s\n' 'widget_image: "example/widget@sha256:test"' \
+  printf '%s\n' 'widget_image: "example/widget@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"' \
     > "$FIXTURE/ops/ansible/group_vars/outside_hosts/pins.yml"
   printf '%s\n' 'hosts: "{{ target }}"' > "$FIXTURE/ops/ansible/widget-deploy.yml"
 
@@ -78,6 +96,11 @@ printf 'aws-vault %s\n' "$*" >> "$OPERATIONAL_CALLS"
 exit 99
 SH
   chmod +x "$BIN/aws-vault"
+  # A dry run runs the fresh-source check too (it touches no host); here it passes.
+  # The intent check (GB-383) is tested by crates/goatbuilder/tests/deploy_dry_run_refusals.rs.
+  printf 'print("ok: signature valid")\n' > "$FIXTURE/ops/pins/generate-pins.py"
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$FIXTURE/ops/scripts/fresh-source.sh"
+  chmod +x "$FIXTURE/ops/scripts/fresh-source.sh"
 }
 
 run_deploy() {
@@ -90,13 +113,113 @@ assert_no_operational_calls() {
   [ ! -s "$CALLS" ]
 }
 
+@test "deploy-component refuses a release component before operations when nothing here can verify it (GB-381)" {
+  export GOATBUILDER_BIN="$BATS_TEST_TMPDIR/no-goatbuilder"
+  # A current checkout: the release is checked after fresh-source.
+  printf '#!/usr/bin/env bash\necho 1111111111111111111111111111111111111111\n' > "$FIXTURE/ops/scripts/fresh-source.sh"; chmod +x "$FIXTURE/ops/scripts/fresh-source.sh"
+  run_deploy release_tool --goatnet test_site --group valid_hosts
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"GB-381 refused before any host: release_tool's release example/release-tool@v1.0.0@sha256:cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd: $GOATBUILDER_BIN is not here to fetch and verify it"* ]]
+  assert_no_operational_calls
+
+  # An older goatbuilder, with no release-file verb.
+  printf '#!/usr/bin/env bash\necho "error: unrecognized subcommand" >&2\nexit 2\n' > "$GOATBUILDER_BIN"; chmod +x "$GOATBUILDER_BIN"
+  run_deploy release_tool --goatnet test_site --group valid_hosts
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"a newer goatbuilder is needed (check: goatbuilder)"* ]]
+  assert_no_operational_calls
+}
+
+@test "deploy-component --dry-run of a release component that cannot be verified prints the plan and exits 1" {
+  export GOATBUILDER_BIN="$BATS_TEST_TMPDIR/no-goatbuilder"
+  run_deploy release_tool --goatnet test_site --group valid_hosts --dry-run
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"GB-381 refused before any host"* ]]
+  [[ "$output" == *"DRY: would read the file release_tool runs on each host of valid_hosts"* ]]
+  [[ "$output" == *"DRY: a real run would refuse before any host (release); nothing was read"* ]]
+}
+
+@test "deploy-component's release modes are for a release component" {
+  run_deploy widget --goatnet test_site --release-rollback
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"widget is not a release component"* ]]
+  assert_no_operational_calls
+}
+
+@test "deploy-component's play modes are for a component whose rollback is its deploy play" {
+  run_deploy widget --goatnet test_site --play-rollback
+
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"widget does not declare rollback_via: play"* ]]
+  assert_no_operational_calls
+}
+
+@test "deploy-component --play-rollback --dry-run names the play, the ledger and the rollback vars, and reads nothing" {
+  run_deploy play_rolled --goatnet test_site --group valid_hosts --play-rollback --dry-run
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rolling play_rolled on test-site back to each host's previous image, through widget-deploy.yml"* ]]
+  [[ "$output" == *"valid_hosts: DRY: would read /var/lib/goat/play_rolled/deploy-history.jsonl on valid_hosts, take the one prior_ref its hosts name"* ]]
+  [[ "$output" == *'{"play_rolled_image": "<prior_ref>", "rollback_row_action": "rollback"}'* ]]
+  [[ "$output" == *"play_rolled on test_site: DRY: nothing was read or changed"* ]]
+}
+
+@test "rollback.sh hands a play-rolled component to deploy-component.sh's play rollback" {
+  cp "$REPO_ROOT/ops/scripts/rollback.sh" "$FIXTURE/ops/scripts/rollback.sh"
+  cd "$FIXTURE" || return
+  run env PATH="$BIN:$PATH" OPERATIONAL_CALLS="$CALLS" "${BASH_UNDER_TEST:-/bin/bash}" ./ops/scripts/rollback.sh play_rolled --dry-run --site test-site
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"rolling play_rolled on test-site back to each host's previous image, through widget-deploy.yml"* ]]
+  [[ "$output" == *"DRY: nothing was read or changed"* ]]
+}
+
+@test "rollback.sh refuses more than one step of a play-rolled component (GB-554)" {
+  cp "$REPO_ROOT/ops/scripts/rollback.sh" "$FIXTURE/ops/scripts/rollback.sh"
+  cd "$FIXTURE" || return
+  run env PATH="$BIN:$PATH" OPERATIONAL_CALLS="$CALLS" "${BASH_UNDER_TEST:-/bin/bash}" ./ops/scripts/rollback.sh play_rolled 2 --site test-site
+
+  [ "$status" -ne 0 ]
+  [[ "$output" == *"GB-554 play_rolled rolls back through its deploy play to each host's previous image, 1 step, not 2"* ]]
+  assert_no_operational_calls
+}
+
 @test "deploy-component accepts an eligible member selected with --group" {
   run_deploy widget --goatnet test_site --group valid_hosts --dry-run
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"groups [valid_hosts]"* ]]
-  [[ "$output" == *"valid_hosts: deploying example/widget@sha256:test"* ]]
+  [[ "$output" == *"valid_hosts: deploying example/widget@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"* ]]
   [[ "$output" != *"outside_hosts"* ]]
+}
+
+@test "deploy-component asks the data router's play for its first-render check, and no other play" {
+  python3 - "$FIXTURE/ops/pins/fleet-pins.yaml" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p).read()
+s += """  router:
+    var: router_image
+    fleet: example/router@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57
+    deploy_playbook: zenoh-deploy.yml
+"""
+open(p, "w").write(s)
+PY
+  printf '%s\n' 'router_image: "example/router@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"' \
+    >> "$FIXTURE/ops/ansible/group_vars/valid_hosts/pins.yml"
+  printf '%s\n' 'hosts: "{{ target }}"' > "$FIXTURE/ops/ansible/zenoh-deploy.yml"
+
+  run_deploy router --goatnet test_site --group valid_hosts --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"zenoh-deploy.yml -e target=valid_hosts -l valid_hosts -e zenoh_slot_fragment_bootstrap_if_unassigned=true"* ]]
+
+  run_deploy widget --goatnet test_site --group valid_hosts --dry-run
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"widget-deploy.yml -e target=valid_hosts"* ]]
+  [[ "$output" != *"bootstrap_if_unassigned"* ]]
 }
 
 @test "deploy-component rejects a group from another goatnet before operations" {
@@ -136,7 +259,35 @@ assert_no_operational_calls() {
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"groups [valid_hosts]"* ]]
-  [[ "$output" == *"valid_hosts: deploying example/member-override@sha256:override"* ]]
+  [[ "$output" == *"valid_hosts: deploying example/member-override@sha256:0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e"* ]]
+}
+
+@test "deploy-component rejects an opt-in component on a goatnet that did not opt in, before operations" {
+  for g in "--group valid_hosts" ""; do
+    # shellcheck disable=SC2086  # $g is zero or two words on purpose
+    run_deploy map_opt_in --goatnet test_site $g --dry-run
+
+    [ "$status" -eq 1 ]
+    # The line goatbuilder deploy prints for the same refusal (push.rs, GB-003), which
+    # parity-deploy.sh compares.
+    [[ "$output" == *'deploy-component: goatnet "test_site" does not run component "map_opt_in": it is opt-in, and the goatnet does not list it under opt_in:'* ]]
+    assert_no_operational_calls
+  done
+}
+
+@test "deploy-component deploys an opt-in component on a goatnet that lists it" {
+  python3 - "$FIXTURE/ops/pins/fleet-pins.yaml" <<'PY'
+import sys, yaml
+p = sys.argv[1]; t = yaml.safe_load(open(p))
+t["goatnets"]["test_site"]["opt_in"] = ["map_opt_in"]
+yaml.safe_dump(t, open(p, "w"))
+PY
+  printf '%s\n' 'map_opt_in_image: "example/map@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"' \
+    >> "$FIXTURE/ops/ansible/group_vars/valid_hosts/pins.yml"
+  run_deploy map_opt_in --goatnet test_site --group valid_hosts --dry-run
+
+  [ "$status" -eq 0 ]
+  [[ "$output" == *"valid_hosts: deploying example/map@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"* ]]
 }
 
 @test "deploy-component rejects an unknown component before operations" {
@@ -189,7 +340,8 @@ SH
 }
 
 # The secrets preflight: every variable the play templates from the environment
-# is named before any host is touched; a dry run notes it, a real run refuses.
+# is named before any host is touched; a dry run notes it,
+# prints the whole plan and exits 1; a real run refuses.
 secret_fixture() {
   printf '%s\n' 'widget_secret: "{{ lookup('"'"'env'"'"', '"'"'WIDGET_SECRET'"'"') }}"' \
     > "$FIXTURE/ops/ansible/group_vars/valid_hosts/vars.yml"
@@ -206,7 +358,9 @@ secret_fixture() {
   # (ADR 1204): the names are still all reported before any host is touched.
   run_deploy widget --goatnet test_site --group valid_hosts --dry-run
 
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"DRY: a real run would refuse before any host (secrets)"* ]]
+  [[ "$output" == *"DRY: would read /var/lib/goat/widget/deploy-history.jsonl on valid_hosts"* ]]
   [[ "$output" == *"NOT SET: WIDGET_SECRET"* ]]
   [[ "$output" != *"op signin"* ]]
 }
@@ -219,7 +373,9 @@ secret_fixture() {
   run_deploy widget --goatnet test_site --group valid_hosts --dry-run
   unset GOAT_SECRET_STORE
 
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"DRY: a real run would refuse before any host (secrets)"* ]]
+  [[ "$output" == *"DRY: would read /var/lib/goat/widget/deploy-history.jsonl on valid_hosts"* ]]
   [[ "$output" == *"NOT SET: WIDGET_SECRET"* ]]
   [[ "$output" == *"sign in: eval \$(op signin)"* ]]
   [[ "$output" == *"ops/scripts/with-secrets"* ]]
@@ -231,7 +387,9 @@ secret_fixture() {
   run_deploy widget --goatnet test_site --group valid_hosts --dry-run
   unset GOAT_SECRET_STORE
 
-  [ "$status" -eq 0 ]
+  [ "$status" -eq 1 ]
+  [[ "$output" == *"DRY: a real run would refuse before any host (secrets)"* ]]
+  [[ "$output" == *"DRY: would read /var/lib/goat/widget/deploy-history.jsonl on valid_hosts"* ]]
   [[ "$output" == *"NOT SET: WIDGET_SECRET"* ]]
   [[ "$output" == *"goatbuilder secrets init --env"* ]]
 }
@@ -251,7 +409,7 @@ secret_fixture() {
   [[ "$output" == *"refusing before any host is touched: widget needs WIDGET_SECRET"* ]]
   assert_no_operational_calls
 
-  run env PATH="$BIN:$PATH" OPERATIONAL_CALLS="$CALLS" WIDGET_SECRET=x /bin/bash ./ops/scripts/deploy-component.sh widget --goatnet test_site --group valid_hosts --dry-run
+  run env PATH="$BIN:$PATH" OPERATIONAL_CALLS="$CALLS" WIDGET_SECRET=x GOAT_FRESH_SOURCE_TRUNK="$(git -C "$FIXTURE" rev-parse HEAD)" /bin/bash ./ops/scripts/deploy-component.sh widget --goatnet test_site --group valid_hosts --dry-run
   [ "$status" -eq 0 ]
   [[ "$output" != *"NOT SET"* ]]
 }
@@ -264,7 +422,7 @@ secret_fixture() {
 
   [ "$status" -eq 0 ]
   [[ "$output" == *"playbook widget-deploy.yml -l <group>"* ]]
-  [[ "$output" == *"valid_hosts: deploying example/widget@sha256:test"* ]]
+  [[ "$output" == *"valid_hosts: deploying example/widget@sha256:7e577e577e577e577e577e577e577e577e577e577e577e577e577e577e577e57"* ]]
 }
 
 # #1574: the inventory lookup and ledger tail are read-only and need no AWS
@@ -284,7 +442,7 @@ components:
     deploy_playbook: probe-deploy.yml
     single_homed_role: edge
 YAML
-  printf '%s\n' 'probe_image: "example/probe@sha256:abc123"' \
+  printf '%s\n' 'probe_image: "example/probe@sha256:abc1230000000000000000000000000000000000000000000000000000000000"' \
     > "$FIXTURE/ops/ansible/group_vars/edge_hosts/pins.yml"
   printf '%s\n' 'hosts: "{{ target }}"' > "$FIXTURE/ops/ansible/probe-deploy.yml"
   cp "$REPO_ROOT/ops/scripts/served-payloads.py" "$FIXTURE/ops/scripts/"
@@ -313,7 +471,7 @@ SH
 
   cat > "$BIN/ansible" <<'SH'
 #!/usr/bin/env bash
-printf '%s\n' 'edge-1 | CHANGED | rc=0 >> {"ref": "example/probe@sha256:abc123", "action": "deploy", "ts": "2026-01-01T00:00:00Z"}'
+printf '%s\n' 'edge-1 | CHANGED | rc=0 >> {"ref": "example/probe@sha256:abc1230000000000000000000000000000000000000000000000000000000000", "action": "deploy", "ts": "2026-01-01T00:00:00Z"}'
 SH
   chmod +x "$BIN/ansible"
 }

@@ -209,6 +209,49 @@ class TwoPeeringsOneHost(unittest.TestCase):
         # The core files were read, never written.
         self.assertEqual(Path(fx.org).read_text(), fx.vendor + tbc.fragment("xaa", "xab") + tbc.fragment("xaa", "xac"))
 
+    def slot_pool_survey(self, live):
+        """A survey of xac whose core is the goat-zenoh role's in per-uuid-slot-pool mode,
+        with `live` (None: no file) as the configuration the router loads."""
+        bindir = f"{self.tmp}/fake-net"
+        os.makedirs(bindir, exist_ok=True)
+        for name, body in NETWORK_NOT_FOUND.items():
+            with open(f"{bindir}/{name}", "w", encoding="utf-8") as f:
+                f.write("#!/bin/sh\n" + body + "\n")
+            os.chmod(f"{bindir}/{name}", 0o700)
+        cfg = f"{self.tmp}/live/config.json5"
+        if os.path.exists(cfg):
+            os.remove(cfg)
+        if live is not None:
+            dump(cfg, live)
+        work = f"{self.tmp}/work/xac"
+        r = run(["ansible-playbook", "-i", self.inv, "--limit", "xac_core",
+                 str(ANSIBLE / "peering-backout.yml"),
+                 "-e", "peering_backout_id=xac", "-e", f"fed_work={work}", "-e", "fed_edge_group=xac_edge",
+                 "-e", "ansible_become=false", "-e", "peering_backout_core_slot_pool=true",
+                 "-e", f"peering_backout_core_config={cfg}",
+                 "-e", "peering_backout_core_partner_cn=fed.xac.xaa.01"], self.tmp, path_prefix=bindir)
+        self.assertEqual(r.returncode, 0, r.stdout[-6000:] + r.stderr[-2000:])
+        rows = jload(f"{work}/backout/survey/core-xac.json")["rows"]
+        return [x for x in rows if x["component"] == "core admission"]
+
+    def test_a_slot_pool_core_reports_the_partner_while_the_live_configuration_holds_it(self):
+        other = '{ rules: [ { id: "sovereign-xab-w" } ], subjects: [ { id: "sovereign-xab", cert_common_names: ["fed.xab.xaa.01"] } ] }\n'
+        cases = [
+            (other, "absent", "none"),
+            ('{ rules: [ { id: "sovereign-xac-w" } ] }\n', "present", "remove"),
+            ('{ subjects: [ { id: "x", cert_common_names: ["fed.xac.xaa.01"] } ] }\n', "present", "remove"),
+            ('{ "sovereign_from_xac": { key_expr: "from/xac/**" } }\n', "present", "remove"),
+            (None, "unknown", "kept"),
+        ]
+        for live, state, action in cases:
+            rows = self.slot_pool_survey(live)
+            self.assertEqual(len(rows), 1, rows)
+            self.assertTrue(rows[0]["resource"].startswith("live configuration "), rows)
+            self.assertEqual((rows[0]["state"], rows[0]["action"]), (state, action), (live, rows))
+        # Another partner whose id starts with this one's is not this one.
+        rows = self.slot_pool_survey('{ rules: [ { id: "sovereign-xac2-w" } ] }\n')
+        self.assertEqual(rows[0]["state"], "absent", rows)
+
     def survey_with_tools(self, tools):
         """A survey of xac with fake tools on PATH: {name: shell body}; ip, nft and
         systemctl answer with their own not-found answers unless the test gives its own."""
@@ -724,6 +767,49 @@ class RoleDefaults(unittest.TestCase):
         role = yaml.safe_load((ANSIBLE / "roles/goat-peering-forwarder/defaults/main.yml").read_text())
         self.assertEqual(repeated, role["peering_forwarder_peering_defaults"])
 
+
+
+class PathsAreOneArgument(unittest.TestCase):
+    """A path the peering roles hand to a command is one argument: `command:` with
+    a string splits it at whitespace, so a ruleset or key path with a space would
+    become two. Every command task in these roles that templates a path (a
+    variable named *_path or *_dir, or one joined with '/') uses argv."""
+
+    ROLES = ("goat-peering-wg", "goat-peering-forwarder", "goat-host-firewall")
+    PATHLIKE = re.compile(r"\{\{[^}]*(_path\b|_dir\b|~\s*'/)")
+
+    def tasks(self, node):
+        if isinstance(node, list):
+            for item in node:
+                yield from self.tasks(item)
+        elif isinstance(node, dict):
+            yield node
+            for key in ("block", "rescue", "always"):
+                if key in node:
+                    yield from self.tasks(node[key])
+
+    def offenders(self, files):
+        found = []
+        for f in files:
+            for task in self.tasks(yaml.safe_load(f.read_text()) or []):
+                for mod in ("ansible.builtin.command", "command"):
+                    value = task.get(mod)
+                    line = value.get("cmd") if isinstance(value, dict) else value
+                    if isinstance(line, str) and self.PATHLIKE.search(line):
+                        found.append(f"{f.name}: {task.get('name')}: {line}")
+        return found
+
+    def test_no_command_task_splits_a_templated_path(self):
+        files = [f for r in self.ROLES for f in sorted((ANSIBLE / "roles" / r / "tasks").glob("*.yml"))]
+        self.assertGreater(len(files), 10)
+        self.assertEqual(self.offenders(files), [])
+
+    def test_the_check_sees_a_split_path(self):
+        with tempfile.TemporaryDirectory() as d:
+            f = Path(d) / "tasks.yml"
+            f.write_text('- block:\n    - name: load\n      ansible.builtin.command: "nft -f {{ x_nft_path }}"\n'
+                         '- name: argv\n  ansible.builtin.command:\n    argv: [nft, -f, "{{ x_nft_path }}"]\n')
+            self.assertEqual(len(self.offenders([f])), 1)
 
 
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook not on PATH")

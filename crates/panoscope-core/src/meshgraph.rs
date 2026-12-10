@@ -353,7 +353,11 @@ pub fn policy_graph(groups: &[NbGroup], policies: &[NbPolicy], peers: &[NbPeer])
         g.edges.push(Edge {
             from: format!("g:{src}"),
             to: format!("g:{dst}"),
-            state: if live { EdgeState::ReachableNow } else { EdgeState::Permitted },
+            state: if live {
+                EdgeState::ReachableNow
+            } else {
+                EdgeState::Permitted
+            },
             rules: rules.into_iter().collect(),
             via_groups: vec![format!("{src} → {dst}")],
             reciprocal: !all_bidi && pair_keys.contains(&(dst.clone(), src.clone())),
@@ -405,8 +409,12 @@ pub fn peer_graph(subject: &BTreeSet<&str>, peers: &[NbPeer], policies: &[NbPoli
                 continue;
             }
             let dg = group_names(dst);
-            let (mut rules, mut via, mut cons, mut bidi) =
-                (BTreeSet::new(), BTreeSet::new(), BTreeSet::new(), Vec::new());
+            let (mut rules, mut via, mut cons, mut bidi) = (
+                BTreeSet::new(),
+                BTreeSet::new(),
+                BTreeSet::new(),
+                Vec::new(),
+            );
             for a in &sg {
                 for b in &dg {
                     if let Some((r, c, bd)) = permits.get(&(a.clone(), b.clone())) {
@@ -454,23 +462,33 @@ pub fn peer_graph(subject: &BTreeSet<&str>, peers: &[NbPeer], policies: &[NbPoli
         });
     }
     let src_live: BTreeMap<&str, bool> = own.iter().map(|(n, c)| (*n, *c)).collect();
-    let drawn: BTreeSet<(String, String)> =
-        pairs.iter().map(|(f, t, ..)| (f.clone(), t.clone())).collect();
+    let drawn: BTreeSet<(String, String)> = pairs
+        .iter()
+        .map(|(f, t, ..)| (f.clone(), t.clone()))
+        .collect();
     for (from, to, rules, via, cons, all_bidi) in &pairs {
-        let live = *src_live.get(from.as_str()).unwrap_or(&false)
-            && *reachable.get(to).unwrap_or(&false);
+        let live =
+            *src_live.get(from.as_str()).unwrap_or(&false) && *reachable.get(to).unwrap_or(&false);
         let unrestricted = cons.iter().any(|c| c == "all protocols · all ports");
         g.edges.push(Edge {
             from: format!("p:{from}"),
             to: format!("r:{to}"),
-            state: if live { EdgeState::ReachableNow } else { EdgeState::Permitted },
+            state: if live {
+                EdgeState::ReachableNow
+            } else {
+                EdgeState::Permitted
+            },
             rules: rules.iter().cloned().collect(),
             via_groups: via.iter().cloned().collect(),
             reciprocal: !all_bidi && drawn.contains(&(to.clone(), from.clone())),
             shadowed: unrestricted && cons.len() > 1,
             // Peer scope has both endpoints in hand, so there is no "latent"
             // here — an empty group cannot produce a peer pair at all.
-            realization: if live { Realization::Realized } else { Realization::Dormant },
+            realization: if live {
+                Realization::Realized
+            } else {
+                Realization::Dormant
+            },
             constraints: cons.iter().cloned().collect(),
             bidirectional: *all_bidi,
         });
@@ -536,7 +554,7 @@ pub mod netvis {
     use serde::{Deserialize, Serialize};
 
     use super::{Realization, UnrepresentableRule};
-    use crate::netbird::{NbGroup, NbPeer, NbPolicy};
+    use crate::netbird::{NbGroup, NbPeer, NbPolicy, NbPortRange};
 
     /// Bump on any breaking change to the emitted shape.
     pub const SCHEMA: u32 = 1;
@@ -942,6 +960,11 @@ pub mod netvis {
         pub constraint: String,
         pub protocol: String,
         pub ports: Vec<String>,
+        /// Inclusive port ranges, the other half of the port limit. A rule
+        /// limited only by ranges has empty `ports`; without this field it
+        /// would read downstream as every port.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        pub port_ranges: Vec<NbPortRange>,
         pub bidirectional: bool,
         pub enabled: bool,
         pub unrestricted: bool,
@@ -1130,7 +1153,10 @@ pub mod netvis {
 
     impl Families {
         pub fn family(&self, group: &str) -> &str {
-            self.of.get(group).map(|(f, _)| f.as_str()).unwrap_or(UNSCOPED)
+            self.of
+                .get(group)
+                .map(|(f, _)| f.as_str())
+                .unwrap_or(UNSCOPED)
         }
         pub fn suffix<'b>(&'b self, group: &'b str) -> &'b str {
             self.of.get(group).map(|(_, s)| s.as_str()).unwrap_or(group)
@@ -1159,8 +1185,11 @@ pub mod netvis {
                 *freq.entry(segs[..k].join("-")).or_insert(0) += 1;
             }
         }
-        let candidates: Vec<String> =
-            freq.into_iter().filter(|(_, c)| *c >= 2).map(|(p, _)| p).collect();
+        let candidates: Vec<String> = freq
+            .into_iter()
+            .filter(|(_, c)| *c >= 2)
+            .map(|(p, _)| p)
+            .collect();
 
         let covers = |p: &str, g: &str| g == p || g.starts_with(&format!("{p}-"));
         let sufs: BTreeMap<String, BTreeSet<String>> = candidates
@@ -1207,8 +1236,10 @@ pub mod netvis {
                 }
                 let better = match best {
                     None => true,
-                    Some(b) => (scores[p], std::cmp::Reverse(b.len()), std::cmp::Reverse(b))
-                        > (scores[b], std::cmp::Reverse(p.len()), std::cmp::Reverse(p)),
+                    Some(b) => {
+                        (scores[p], std::cmp::Reverse(b.len()), std::cmp::Reverse(b))
+                            > (scores[b], std::cmp::Reverse(p.len()), std::cmp::Reverse(p))
+                    }
                 };
                 if better {
                     best = Some(p);
@@ -1378,7 +1409,9 @@ pub mod netvis {
                 Band::Dorm
             } else if i.is_empty()
                 && !o.is_empty()
-                && t.hub.as_ref().is_some_and(|h| o.len() == 1 && o.contains(h))
+                && t.hub
+                    .as_ref()
+                    .is_some_and(|h| o.len() == 1 && o.contains(h))
             {
                 Band::Feed
             } else if o.len() >= 3 * i.len().max(1) {
@@ -1406,8 +1439,11 @@ pub mod netvis {
             }
         }
         // Rails stack by fan-out: the widest authority on top.
-        let mut rails: Vec<&String> =
-            t.suffixes.iter().filter(|s| t.band[*s] == Band::Rail).collect();
+        let mut rails: Vec<&String> = t
+            .suffixes
+            .iter()
+            .filter(|s| t.band[*s] == Band::Rail)
+            .collect();
         rails.sort_by(|a, b| outs(b).len().cmp(&outs(a).len()).then(a.cmp(b)));
         for (i, s) in rails.iter().enumerate() {
             t.slot.insert((*s).clone(), i as i32);
@@ -1556,7 +1592,11 @@ pub mod netvis {
                 }
                 read.rendered += 1;
                 let idx = rules.len();
-                let name = if pol.name.is_empty() { rule.name.clone() } else { pol.name.clone() };
+                let name = if pol.name.is_empty() {
+                    rule.name.clone()
+                } else {
+                    pol.name.clone()
+                };
                 rules.push(RuleRec {
                     rec: Rule {
                         i: idx,
@@ -1566,6 +1606,7 @@ pub mod netvis {
                         constraint: rule.constraint(),
                         protocol: rule.protocol.clone(),
                         ports: rule.ports.clone(),
+                        port_ranges: rule.port_ranges.clone(),
                         bidirectional: rule.bidirectional,
                         enabled: true,
                         unrestricted: rule.is_unrestricted(),
@@ -1602,7 +1643,10 @@ pub mod netvis {
             }
         }
         if !read.balances() {
-            return Err(BuildError::ReadLedgerImbalance { sum: read.accounted(), ledger: read });
+            return Err(BuildError::ReadLedgerImbalance {
+                sum: read.accounted(),
+                ledger: read,
+            });
         }
 
         // -- 2. group universe ---------------------------------------------
@@ -1659,15 +1703,18 @@ pub mod netvis {
             } else {
                 for g in missing {
                     for (ri, _) in &v.refs {
-                        undeclared_refs.push(UndeclaredRef { rule_index: *ri, group_name: g.clone() });
+                        undeclared_refs.push(UndeclaredRef {
+                            rule_index: *ri,
+                            group_name: g.clone(),
+                        });
                     }
                 }
             }
         }
-        undeclared_refs.sort_by(|a, b| {
-            (a.rule_index, &a.group_name).cmp(&(b.rule_index, &b.group_name))
-        });
-        undeclared_refs.dedup_by(|a, b| a.rule_index == b.rule_index && a.group_name == b.group_name);
+        undeclared_refs
+            .sort_by(|a, b| (a.rule_index, &a.group_name).cmp(&(b.rule_index, &b.group_name)));
+        undeclared_refs
+            .dedup_by(|a, b| a.rule_index == b.rule_index && a.group_name == b.group_name);
 
         let pair_keys: BTreeSet<(String, String)> = drawn.keys().cloned().collect();
         let tmpl = build_template(&fams, &pair_keys, &tier_of_root);
@@ -1713,10 +1760,11 @@ pub mod netvis {
         // -- 5. panels + nodes ---------------------------------------------
         let mut panels: Vec<Panel> = Vec::new();
         for (i, f) in fams.order.iter().enumerate() {
-            let gs: Vec<&String> =
-                names.iter().filter(|g| fams.family(g) == f.as_str()).collect();
-            let mine: BTreeSet<String> =
-                gs.iter().map(|g| fams.suffix(g).to_string()).collect();
+            let gs: Vec<&String> = names
+                .iter()
+                .filter(|g| fams.family(g) == f.as_str())
+                .collect();
+            let mine: BTreeSet<String> = gs.iter().map(|g| fams.suffix(g).to_string()).collect();
             let mut reserved: Vec<String> = tmpl
                 .suffixes
                 .iter()
@@ -1837,11 +1885,19 @@ pub mod netvis {
                 i,
                 id: format!("g:{g}"),
                 name: (*g).clone(),
-                panel: if unscoped { -1 } else { panel_index[f.as_str()] },
+                panel: if unscoped {
+                    -1
+                } else {
+                    panel_index[f.as_str()]
+                },
                 family: f,
                 suffix: s.clone(),
                 band: band.id().to_string(),
-                slot: if unscoped { 0 } else { *tmpl.slot.get(&s).unwrap_or(&0) },
+                slot: if unscoped {
+                    0
+                } else {
+                    *tmpl.slot.get(&s).unwrap_or(&0)
+                },
                 x: 0,
                 y: 0,
                 w: 0,
@@ -2103,10 +2159,7 @@ pub mod netvis {
                 policy_id: u.policy_id.clone(),
                 reason: u.reason.clone(),
                 sources: u.sources.clone(),
-                source_members: u
-                    .sources
-                    .first()
-                    .and_then(|s| member_count(s)),
+                source_members: u.sources.first().and_then(|s| member_count(s)),
                 target: ResourceTarget {
                     kind: u.resource_kind.clone(),
                     id: u.resource_id.clone(),
@@ -2192,17 +2245,40 @@ pub mod netvis {
             counts,
             band_matrix,
             geom: Geom::default(),
-            canvas: Canvas { w: req.canvas_w, h: 0 },
+            canvas: Canvas {
+                w: req.canvas_w,
+                h: 0,
+            },
             core_ruler_h: RULER_H,
             feed_ruler_h: RULER_H,
             panel_h: PANEL_H,
             panel_gap: PANEL_GAP,
             bands: vec![
-                BandRow { id: "RAIL".into(), label: Band::Rail.label().into(), y: Y_RAIL1 },
-                BandRow { id: "CORE".into(), label: Band::Core.label().into(), y: Y_CORE },
-                BandRow { id: "HUB".into(), label: Band::Hub.label().into(), y: Y_HUB },
-                BandRow { id: "FEED".into(), label: Band::Feed.label().into(), y: Y_FEED },
-                BandRow { id: "DORM".into(), label: Band::Dorm.label().into(), y: Y_DORM },
+                BandRow {
+                    id: "RAIL".into(),
+                    label: Band::Rail.label().into(),
+                    y: Y_RAIL1,
+                },
+                BandRow {
+                    id: "CORE".into(),
+                    label: Band::Core.label().into(),
+                    y: Y_CORE,
+                },
+                BandRow {
+                    id: "HUB".into(),
+                    label: Band::Hub.label().into(),
+                    y: Y_HUB,
+                },
+                BandRow {
+                    id: "FEED".into(),
+                    label: Band::Feed.label().into(),
+                    y: Y_FEED,
+                },
+                BandRow {
+                    id: "DORM".into(),
+                    label: Band::Dorm.label().into(),
+                    y: Y_DORM,
+                },
             ],
             axes,
             panels,
@@ -2233,7 +2309,10 @@ pub mod netvis {
         if g.is_empty() {
             "(resource)".to_string()
         } else {
-            g.iter().map(|x| x.name.as_str()).collect::<Vec<_>>().join(", ")
+            g.iter()
+                .map(|x| x.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
         }
     }
 
@@ -2289,7 +2368,10 @@ pub mod netvis {
             r.y = if r.rank == 0 { Y_RAIL1 } else { Y_RAIL2 };
         }
         axes.rail = rail;
-        axes.hub = t.hub.clone().map(|h| HubSlot { suffix: h, y: Y_HUB });
+        axes.hub = t.hub.clone().map(|h| HubSlot {
+            suffix: h,
+            y: Y_HUB,
+        });
         axes
     }
 
@@ -2310,7 +2392,13 @@ pub mod netvis {
 
         // Publish the frame constants the client draws against. Derived here,
         // never duplicated in JS — see Geom's note.
-        doc.geom = Geom { lplate: LPLATE, pad: PAD, rgut: RGUT, core_h: CORE_H, pitch };
+        doc.geom = Geom {
+            lplate: LPLATE,
+            pad: PAD,
+            rgut: RGUT,
+            core_h: CORE_H,
+            pitch,
+        };
 
         for s in &mut doc.axes.core {
             s.x = cx(s.slot);
@@ -2326,12 +2414,14 @@ pub mod netvis {
             p.h = PANEL_H;
         }
         let panel_y: Vec<i32> = doc.panels.iter().map(|p| p.y).collect();
-        let unscoped_y = RULER_H
-            + (doc.panels.len() as i32) * (PANEL_H + PANEL_GAP)
-            + RULER_H;
+        let unscoped_y = RULER_H + (doc.panels.len() as i32) * (PANEL_H + PANEL_GAP) + RULER_H;
 
         for n in &mut doc.nodes {
-            let base = if n.panel >= 0 { panel_y[n.panel as usize] } else { unscoped_y };
+            let base = if n.panel >= 0 {
+                panel_y[n.panel as usize]
+            } else {
+                unscoped_y
+            };
             match n.band.as_str() {
                 "RAIL" => {
                     n.x = bar_x;
@@ -2385,7 +2475,15 @@ pub mod netvis {
             e.path = match e.route.as_str() {
                 "selfloop" => {
                     let x = sx + 12;
-                    format!("M{x},{} L{x},{} L{},{} L{},{}", sy, sy - 12, x + 12, sy - 12, x + 12, *sy)
+                    format!(
+                        "M{x},{} L{x},{} L{},{} L{},{}",
+                        sy,
+                        sy - 12,
+                        x + 12,
+                        sy - 12,
+                        x + 12,
+                        *sy
+                    )
                 }
                 "stub" => match (sb.as_str(), db.as_str()) {
                     ("RAIL", "CORE") => format!("M{dcx},{} L{dcx},{}", sy + sh, dy),
@@ -2395,10 +2493,18 @@ pub mod netvis {
                 },
                 "detour" => {
                     let lane = sy + sh + 6 + (sslot.parse::<i32>().unwrap_or(0) % 4) * 6;
-                    format!("M{scx},{} L{scx},{lane} L{dcx},{lane} L{dcx},{}", sy + sh, dy + dh)
+                    format!(
+                        "M{scx},{} L{scx},{lane} L{dcx},{lane} L{dcx},{}",
+                        sy + sh,
+                        dy + dh
+                    )
                 }
                 "gutter" => {
-                    let gx = if sb == "RAIL" { LPLATE + 12 } else { LPLATE + 24 };
+                    let gx = if sb == "RAIL" {
+                        LPLATE + 12
+                    } else {
+                        LPLATE + 24
+                    };
                     format!("M{gx},{} L{gx},{}", sy + sh / 2, dy + dh / 2)
                 }
                 "railhop" => {
@@ -2430,8 +2536,12 @@ pub mod netvis {
         peers_read: bool,
     }
 
-    fn accept_row<'a>(devs: &'a [Deviation], subject: &str) -> Option<&'a Deviation> {
-        devs.iter().find(|d| d.subject == subject)
+    /// The acceptance row for one finding: it must name both the subject and
+    /// the check. A row declared for one check never accepts another check on
+    /// the same subject.
+    fn accept_row<'a>(devs: &'a [Deviation], subject: &str, check: &str) -> Option<&'a Deviation> {
+        devs.iter()
+            .find(|d| d.subject == subject && d.check == check)
     }
 
     fn declare_yaml(subject: &str, id: &str, who: &str) -> String {
@@ -2442,11 +2552,7 @@ pub mod netvis {
 
     fn collect_findings(c: FindingCtx<'_>) -> Vec<Finding> {
         let mut out: Vec<(Severity, u32, String, String, Finding)> = Vec::new();
-        let mut push = |sev: Severity,
-                        blast: u32,
-                        id: &str,
-                        subject_key: String,
-                        f: Finding| {
+        let mut push = |sev: Severity, blast: u32, id: &str, subject_key: String, f: Finding| {
             out.push((sev, blast, id.to_string(), subject_key, f));
         };
         let devs = c.req.deviations;
@@ -2458,7 +2564,7 @@ pub mod netvis {
             let key = format!("{}>{}", sn.name, dn.name);
             let blast = sn.members.unwrap_or(0) * dn.members.unwrap_or(0);
             if e.unrestricted && e.realization == Realization::Realized {
-                let acc = accept_row(devs, &key);
+                let acc = accept_row(devs, &key, "D1");
                 push(
                     if acc.is_some() { Severity::Accepted } else { Severity::Alarm },
                     blast,
@@ -2486,7 +2592,7 @@ pub mod netvis {
                 );
             }
             if e.shadowed {
-                let acc = accept_row(devs, &key);
+                let acc = accept_row(devs, &key, "D2");
                 push(
                     if acc.is_some() { Severity::Accepted } else { Severity::Alarm },
                     blast,
@@ -2543,7 +2649,7 @@ pub mod netvis {
         for n in c.nodes {
             let deg = n.r#in + n.out;
             if n.members == Some(0) && deg >= 8 {
-                let acc = accept_row(devs, &n.name);
+                let acc = accept_row(devs, &n.name, "D7");
                 push(
                     if acc.is_some() { Severity::Accepted } else { Severity::Review },
                     n.latent_paths,
@@ -2675,10 +2781,11 @@ pub mod netvis {
             }
             for p in c.peers {
                 let pivot = p.reach_any * 2 >= threshold && threshold > 0;
-                let acc = accept_row(devs, &p.name);
+                let acc = |check: &str| accept_row(devs, &p.name, check);
                 if pivot {
                     let idle = !p.connected;
-                    let sev = if acc.is_some() {
+                    let acc3 = acc("D3");
+                    let sev = if acc3.is_some() {
                         Severity::Accepted
                     } else if idle {
                         Severity::Alarm
@@ -2697,31 +2804,33 @@ pub mod netvis {
                             subject: Subject::Peer { i: p.i },
                             claim: format!(
                                 "{} can reach {} of {} other peers on any port",
-                                p.name,
-                                p.reach_any,
-                                threshold
+                                p.name, p.reach_any, threshold
                             ),
                             blast_radius: p.reach_any,
                             blast_unit: "peers reachable at any port".into(),
-                            accepted: acc.map(to_accepted),
+                            accepted: acc3.map(to_accepted),
                             action: Some(Action {
                                 doc: "docs/operations/p2p-graduation.md".into(),
-                                command: format!("PUT /api/groups/<id> (full replacement member list) — peer {}", p.id),
+                                command: format!(
+                                    "PUT /api/groups/<id> (full replacement member list) — peer {}",
+                                    p.id
+                                ),
                                 recheck: "ops/ci/check-mesh-reach-overgrant.sh".into(),
                                 declare_yaml: declare_yaml(&p.name, "D3", who),
                             }),
                         },
                     );
                     if idle {
+                        let acc4 = acc("D4");
                         push(
-                            if acc.is_some() { Severity::Accepted } else { Severity::Alarm },
+                            if acc4.is_some() { Severity::Accepted } else { Severity::Alarm },
                             p.reach_any,
                             "D4",
                             p.name.clone(),
                             Finding {
                                 i: 0,
                                 id: "D4".into(),
-                                severity: if acc.is_some() { Severity::Accepted } else { Severity::Alarm },
+                                severity: if acc4.is_some() { Severity::Accepted } else { Severity::Alarm },
                                 subject: Subject::Peer { i: p.i },
                                 claim: format!(
                                     "{} is disconnected and still permitted any-port reach to {} peers",
@@ -2729,7 +2838,7 @@ pub mod netvis {
                                 ),
                                 blast_radius: p.reach_any,
                                 blast_unit: "peers reachable at any port".into(),
-                                accepted: acc.map(to_accepted),
+                                accepted: acc4.map(to_accepted),
                                 action: None,
                             },
                         );
@@ -2743,15 +2852,16 @@ pub mod netvis {
                         .filter(|s| matches!(*s, "PLATFORM-ADMIN" | "INFRA" | "P2P"))
                         .collect();
                     if !held.is_empty() {
+                        let acc5 = acc("D5");
                         push(
-                            if acc.is_some() { Severity::Accepted } else { Severity::Alarm },
+                            if acc5.is_some() { Severity::Accepted } else { Severity::Alarm },
                             p.reach_any,
                             "D5",
                             p.name.clone(),
                             Finding {
                                 i: 0,
                                 id: "D5".into(),
-                                severity: if acc.is_some() { Severity::Accepted } else { Severity::Alarm },
+                                severity: if acc5.is_some() { Severity::Accepted } else { Severity::Alarm },
                                 subject: Subject::Peer { i: p.i },
                                 claim: format!(
                                     "{} ({}) holds {} — a handset in a substrate-authority group",
@@ -2761,7 +2871,7 @@ pub mod netvis {
                                 ),
                                 blast_radius: p.reach_any,
                                 blast_unit: "peers reachable at any port".into(),
-                                accepted: acc.map(to_accepted),
+                                accepted: acc5.map(to_accepted),
                                 action: Some(Action {
                                     doc: "docs/operations/p2p-graduation.md".into(),
                                     command: format!("PUT /api/groups/<id> (full replacement member list) — peer {}", p.id),
@@ -2821,7 +2931,11 @@ pub mod netvis {
                         claim: format!(
                             "{} peers share the hostname {h}: {}",
                             group.len(),
-                            group.iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
+                            group
+                                .iter()
+                                .map(|p| p.name.as_str())
+                                .collect::<Vec<_>>()
+                                .join(", ")
                         ),
                         blast_radius: group.len() as u32,
                         blast_unit: "peers sharing one hostname".into(),
@@ -2882,7 +2996,11 @@ mod tests {
     use crate::netbird::{NbGroup, NbPeer, NbPolicy, NbPolicyRule};
 
     fn grp(n: &str) -> NbGroup {
-        NbGroup { id: n.into(), name: n.into(), peers: Vec::new() }
+        NbGroup {
+            id: n.into(),
+            name: n.into(),
+            peers: Vec::new(),
+        }
     }
     fn peer(name: &str, connected: bool, groups: &[&str]) -> NbPeer {
         NbPeer {
@@ -2940,7 +3058,11 @@ mod tests {
     /// when segmentation is easiest to judge and hardest to see.
     #[test]
     fn the_policy_graph_renders_with_an_empty_fabric() {
-        let g = policy_graph(&[grp("A"), grp("B")], &[pol("r", "A", "B", "tcp", false, "accept")], &[]);
+        let g = policy_graph(
+            &[grp("A"), grp("B")],
+            &[pol("r", "A", "B", "tcp", false, "accept")],
+            &[],
+        );
         assert_eq!(g.nodes.len(), 2);
         assert_eq!(g.edges.len(), 1);
         assert!(g.policies_read);
@@ -2958,8 +3080,15 @@ mod tests {
     /// that is how hand-made dashboard groups hide.
     #[test]
     fn rules_referencing_undeclared_groups_are_reported() {
-        let g = policy_graph(&[grp("A")], &[pol("r", "A", "GHOST", "all", false, "accept")], &[]);
-        assert!(g.notes.iter().any(|n| n.contains("absent from the declared set")));
+        let g = policy_graph(
+            &[grp("A")],
+            &[pol("r", "A", "GHOST", "all", false, "accept")],
+            &[],
+        );
+        assert!(g
+            .notes
+            .iter()
+            .any(|n| n.contains("absent from the declared set")));
         assert!(g.edges.is_empty());
     }
 
@@ -2968,10 +3097,17 @@ mod tests {
     fn the_peer_graph_draws_no_group_nodes() {
         let peers = vec![peer("laptop", true, &["A"]), peer("orin", true, &["B"])];
         let subject: BTreeSet<&str> = ["laptop"].into_iter().collect();
-        let g = peer_graph(&subject, &peers, &[pol("r", "A", "B", "tcp", false, "accept")]);
+        let g = peer_graph(
+            &subject,
+            &peers,
+            &[pol("r", "A", "B", "tcp", false, "accept")],
+        );
         assert!(g.nodes.iter().all(|n| n.kind == NodeKind::Peer));
         assert_eq!(g.edges.len(), 1);
-        assert!(!g.edges[0].constraints.is_empty(), "an edge must carry its transport limit");
+        assert!(
+            !g.edges[0].constraints.is_empty(),
+            "an edge must carry its transport limit"
+        );
     }
 
     /// The module doc promises a graph is never blank without a reason. This
@@ -2981,7 +3117,10 @@ mod tests {
     fn the_peer_graph_says_why_it_is_empty() {
         let peers = vec![peer("laptop", true, &["A"]), peer("orin", true, &["B"])];
         let miss: BTreeSet<&str> = ["nobody"].into_iter().collect();
-        assert!(peer_graph(&miss, &peers, &[]).notes.iter().any(|n| n.contains("lookup miss")));
+        assert!(peer_graph(&miss, &peers, &[])
+            .notes
+            .iter()
+            .any(|n| n.contains("lookup miss")));
         let hit: BTreeSet<&str> = ["laptop"].into_iter().collect();
         let g = peer_graph(&hit, &peers, &[]);
         assert!(g.edges.is_empty());
@@ -3054,7 +3193,7 @@ mod netvis_tests {
 
     use super::netvis::*;
     use super::Realization;
-    use crate::netbird::{NbGroup, NbPolicy, NbPolicyRule};
+    use crate::netbird::{NbGroup, NbPeer, NbPolicy, NbPolicyRule};
 
     // ── structure ──────────────────────────────────────────────────────────
 
@@ -3065,7 +3204,10 @@ mod netvis_tests {
     /// the wrong way, which is the only direction that matters here.
     #[test]
     fn constraint_never_derives_from_a_policy_name() {
-        let d = build_small(&[grp("A"), grp("B")], &[pol("icmp only", "A", "B", "all", false)]);
+        let d = build_small(
+            &[grp("A"), grp("B")],
+            &[pol("icmp only", "A", "B", "all", false)],
+        );
         assert!(d.edges[0].unrestricted);
         assert_eq!(d.edges[0].constraints, vec!["all protocols · all ports"]);
         assert_eq!(d.rules[0].policy, "icmp only");
@@ -3076,20 +3218,88 @@ mod netvis_tests {
     /// A ledger that does not balance is a page that dropped a rule. Refuse.
     #[test]
     fn an_unbalanced_ledger_refuses_to_build() {
-        let ledger = Read { total: 9, rendered: 1, ..Default::default() };
+        let ledger = Read {
+            total: 9,
+            rendered: 1,
+            ..Default::default()
+        };
         assert!(!ledger.balances());
-        let e = BuildError::ReadLedgerImbalance { sum: ledger.accounted(), ledger };
+        let e = BuildError::ReadLedgerImbalance {
+            sum: ledger.accounted(),
+            ledger,
+        };
         assert!(e.to_string().contains("does not balance"));
     }
 
     // ── findings ───────────────────────────────────────────────────────────
+
+    /// An acceptance row names a subject AND a check. A row that accepts the
+    /// shadowed-rule finding (D2) on a pair must leave that pair's
+    /// unrestricted-and-live finding (D1) an alarm.
+    #[test]
+    fn an_acceptance_row_accepts_only_the_check_it_names() {
+        let groups = [grp("A"), grp("B")];
+        let policies = [
+            pol("wide", "A", "B", "all", false),
+            pol("narrow", "A", "B", "tcp", false),
+        ];
+        let peers = [
+            NbPeer {
+                id: "x".into(),
+                name: "x".into(),
+                connected: true,
+                groups: vec![grp("A")],
+                ..Default::default()
+            },
+            NbPeer {
+                id: "y".into(),
+                name: "y".into(),
+                connected: true,
+                groups: vec![grp("B")],
+                ..Default::default()
+            },
+        ];
+        let devs = [Deviation {
+            subject: "A>B".into(),
+            check: "D2".into(),
+            decided_by: "operator".into(),
+            decided_on: "2026-01-01".into(),
+            reason: "narrow rule kept for the record".into(),
+            revisit_when: "next review".into(),
+        }];
+        let purpose = BTreeMap::new();
+        let mut req = Request::new("test", Altitude::Policy, "t");
+        req.groups = Some(&groups);
+        req.policies = Some(&policies);
+        req.peers = Some(&peers);
+        req.rule_purpose = &purpose;
+        req.deviations = &devs;
+        let d = build(&req).unwrap();
+        let sev = |id: &str| {
+            d.findings
+                .iter()
+                .find(|f| f.id == id)
+                .unwrap_or_else(|| panic!("{id} finding present"))
+                .severity
+        };
+        assert_eq!(sev("D2"), Severity::Accepted, "the named check is accepted");
+        assert_eq!(
+            sev("D1"),
+            Severity::Alarm,
+            "another check on the same subject is not"
+        );
+    }
 
     // ── fabric altitude ────────────────────────────────────────────────────
 
     // ── helpers ────────────────────────────────────────────────────────────
 
     fn grp(n: &str) -> NbGroup {
-        NbGroup { id: n.into(), name: n.into(), peers: Vec::new() }
+        NbGroup {
+            id: n.into(),
+            name: n.into(),
+            peers: Vec::new(),
+        }
     }
     fn pol(name: &str, s: &str, d: &str, proto: &str, bidi: bool) -> NbPolicy {
         NbPolicy {
@@ -3121,12 +3331,14 @@ mod netvis_tests {
     fn realization_is_ordered_from_inert_to_live() {
         assert!(Realization::Latent < Realization::Dormant);
         assert!(Realization::Dormant < Realization::Realized);
-        assert_eq!(Realization::Realized.label(), "permitted · both ends connected");
+        assert_eq!(
+            Realization::Realized.label(),
+            "permitted · both ends connected"
+        );
         assert!(!Realization::Realized.label().contains("use"));
         // Unknown sits BELOW the ladder, not on it: a roll-up that takes the
         // strongest realization present must never let "not read" outrank a
         // state that was actually measured.
         assert!(Realization::Unknown < Realization::Latent);
     }
-
 }

@@ -1,0 +1,41 @@
+# Each model's entry, as in host-class.yaml; every value is cited to its source
+# in docs/design/goatbuilder-build-targets.md section 3.1.
+schema: goatbuilder-family/v1
+family: small-computer
+title: Small single-board and fanless computers
+models:
+  rpi5:
+    name: Raspberry Pi 5 (16 GB)
+    arch: arm64
+    firmware: "the EEPROM bootloader; BOOT_ORDER=0xf416 tries the NVMe first"
+    boot_media: "an SD card written by 01-flash.sh, cloned to the NVMe by 02-clone-to-nvme.sh"
+    os:
+      image: "Ubuntu Server 24.04 arm64, the root encrypted in place with LUKS2 (AES-256-XTS, PBKDF2)"
+      ubuntu:
+        "24.04": built
+        "26.04": not built
+      # What 00-prerequisites.sh downloads for each release, pinned from
+      # Ubuntu's signed SHA256SUMS.
+      golden_image:
+        "24.04":
+          file: ubuntu-24.04.4-preinstalled-server-arm64+raspi.img.xz
+          sha256: 790652faeb4f61ce7bb12f5cb61734595c61d3cd882915b8b5f9918106c80d37
+          url: https://cdimage.ubuntu.com/releases/24.04/release/
+        "26.04":
+          file: ubuntu-26.04.1-preinstalled-server-arm64+raspi.img.xz
+          sha256: d59ef9c6e85b906995501f166d00726ab80b59be7b65cdeac0fa31b996053e13
+          url: https://cdimage.ubuntu.com/releases/26.04/release/
+    encryption:
+      scope: root
+      unlock: [yubikey-hmac, tang, usb-key, console-passphrase, ssh-passphrase]
+      recovery: [console-passphrase]
+    extras:
+      - "the OpenSSL 3 FIPS provider built from source and activated; the raspi kernel has no CONFIG_CRYPTO_FIPS, so fips=1 is ignored"
+      - "kernel WireGuard on the raspi kernel: unknown"
+    builder: ops/rpi-base-image/
+    directions: docs/operations/bare-metal-install.md
+    # What doctor --target --live holds a machine of this model to (small_computer.rs).
+    end_state:
+      board: Raspberry Pi 5 Model B
+      root_media: nvme
+      fips: userspace

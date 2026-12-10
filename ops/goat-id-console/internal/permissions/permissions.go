@@ -65,7 +65,7 @@ func (s Service) GridIsAuthoritative() bool { return s.Door == DoorGroupGated }
 // a green pill in one row and dashes in the rest and reads a denial.
 //
 // The labels name the thing itself. "any identity" vs "everyone" did not:
-// the operator asked what the difference was. "any login" — you must be
+// a reader could not tell them apart. "any login" — you must be
 // someone; "no login" — you need not be anyone; "app's own gate" — no proxy,
 // the application asks you to log in and decides for itself.
 func (s Service) OpenCell() (label, class string) {

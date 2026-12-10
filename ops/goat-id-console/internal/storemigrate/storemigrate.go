@@ -32,10 +32,10 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/jmoiron/sqlx"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/onboardstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/orgstore"
 	"github.com/usareur-af/goatcore/ops/goat-id-console/internal/pgstore"
-	"github.com/jmoiron/sqlx"
 	_ "modernc.org/sqlite" // registers the "sqlite" database/sql driver
 )
 
@@ -59,6 +59,12 @@ type Store struct {
 	// Tables in foreign-key order: a table comes after every table it
 	// references, so inserting in this order never trips a foreign key.
 	Tables []string
+	// Uncopied are tables of the store that are never copied, and that an
+	// import also requires empty, so it adopts no row already there: the
+	// onboarding store's filer table and revocation ledger
+	// (onboardstore.ReplicatedTables), whose rows may arrive from another
+	// site (GHSA-2w7v). A table absent from the database counts as empty.
+	Uncopied []string
 	// SQLiteSchema is the schema the SQLite build created (its schema.sql,
 	// verbatim, plus any column only its additive ALTER list added). Export
 	// applies it to the new file so the old image opens it as its own.
@@ -68,6 +74,9 @@ type Store struct {
 	// ExportOrder is the ORDER BY used when export inserts a table's rows, so
 	// rowids in the new file follow the order the old image sorted ties by.
 	ExportOrder map[string]string
+	// MaxSchema is the highest Postgres schema version this binary has a
+	// migration for. A database above it is refused before it is read.
+	MaxSchema int
 	// migrate creates the store's Postgres schema (the store's own Open).
 	migrate func(dsn string) error
 	// LateColumns names, per table, columns added after a SQLite checkpoint
@@ -83,6 +92,8 @@ type Store struct {
 var Onboard = Store{
 	Name:         "onboard",
 	Tables:       onboardstore.Tables,
+	Uncopied:     onboardstore.ReplicatedTables,
+	MaxSchema:    pgstore.MaxVersion(onboardstore.Migrations),
 	SQLiteSchema: onboardSQLiteSchema + onboardSQLiteAdditive,
 	ExportOrder: map[string]string{
 		"onboard_proposals":               "created_at, id",
@@ -94,7 +105,12 @@ var Onboard = Store{
 	},
 	LateColumns: map[string]map[string]string{
 		// GHSA-3m4r: the offboard approver's session identity.
-		"onboard_proposals": {"offboard_requested_by_identity": `""`, "offboard_operator_audit": `""`},
+		// ADR 1272: the departure reason, text and effective day.
+		"onboard_proposals": {"offboard_requested_by_identity": `""`, "offboard_operator_audit": `""`,
+			"offboard_reason_class": `""`, "offboard_reason_text": `""`, "offboard_effective": `""`,
+			// ADR 1272 section 6: the departure's finish step.
+			"offboard_finished_at": `0`, "offboard_finished_by": `""`,
+			"offboard_finish_outcome": `""`, "offboard_finish_summary": `""`},
 	},
 	migrate: func(dsn string) error {
 		s, err := onboardstore.Open(dsn)
@@ -109,6 +125,7 @@ var Onboard = Store{
 var Org = Store{
 	Name:         "org",
 	Tables:       orgstore.Tables,
+	MaxSchema:    pgstore.MaxVersion(orgstore.Migrations),
 	SQLiteSchema: orgSQLiteSchema,
 	Identity:     map[string]string{"org_parent_edges": "id"},
 	ExportOrder: map[string]string{
@@ -233,6 +250,24 @@ func Import(ctx context.Context, st Store, sqlitePath, dsn string) ([]TableRepor
 		return nil, fmt.Errorf("%s: %w", st.Name, err)
 	}
 
+	for _, t := range st.Uncopied {
+		// A table a later schema version adds (the revocation ledger,
+		// version 5) is absent from a version 1 database: it holds no row.
+		var present bool
+		if err := ptx.GetContext(ctx, &present, `SELECT to_regclass($1) IS NOT NULL`, t); err != nil {
+			return nil, fmt.Errorf("%s.%s: look up postgres table: %w", st.Name, t, err)
+		}
+		if !present {
+			continue
+		}
+		var n int
+		if err := ptx.GetContext(ctx, &n, `SELECT COUNT(*) FROM `+t); err != nil {
+			return nil, fmt.Errorf("%s.%s: count postgres rows: %w", st.Name, t, err)
+		}
+		if n != 0 {
+			return nil, fmt.Errorf("%s.%s: postgres table already holds %d rows; import only fills an empty database", st.Name, t, n)
+		}
+	}
 	shared := map[string][]string{}
 	lateByTable := map[string][]string{}
 	for _, t := range st.Tables {
@@ -293,6 +328,9 @@ func Export(ctx context.Context, st Store, dsn, sqlitePath string) ([]TableRepor
 		return nil, fmt.Errorf("%s: postgres transaction: %w", st.Name, err)
 	}
 	defer func() { _ = ptx.Rollback() }() //nolint:errcheck // read-only transaction
+	if err := pgstore.RefuseNewerSchema(ctx, ptx, st.MaxSchema); err != nil {
+		return nil, fmt.Errorf("%s: %w", st.Name, err)
+	}
 	if err := requireVersion1(ctx, ptx); err != nil {
 		return nil, fmt.Errorf("%s: %w", st.Name, err)
 	}
@@ -356,6 +394,13 @@ func Export(ctx context.Context, st Store, dsn, sqlitePath string) ([]TableRepor
 	}
 	ok = true
 	return reports, nil
+}
+
+// RefuseNewerSchema refuses a Postgres database whose schema version is above
+// the highest this binary reads, for a caller that reads the database without
+// opening the store (dump).
+func RefuseNewerSchema(ctx context.Context, st Store, q sqlx.QueryerContext) error {
+	return pgstore.RefuseNewerSchema(ctx, q, st.MaxSchema)
 }
 
 // requireVersion1 refuses a Postgres database whose schema is not exactly the

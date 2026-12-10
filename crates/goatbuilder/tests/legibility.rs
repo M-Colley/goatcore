@@ -46,6 +46,8 @@
 //! test reads them, are in docs/design/goatbuilder-legibility.md §"Run record".
 
 mod federate_world;
+#[path = "common/signed_intent.rs"]
+mod signed_intent;
 use federate_world::test_support;
 
 use std::collections::BTreeSet;
@@ -207,8 +209,9 @@ impl Proc {
 /// command whose arguments contain `GB_REC_SAY_WHEN` then exits
 /// `GB_REC_SAY_EXIT`, when set, as a command that fails would. When the program
 /// and its first argument are `GB_REC_ANSWER_FOR`, it prints `GB_REC_ANSWER`
-/// (a second program's answer in the same run). Its own tools come from
-/// `GB_REC_PATH`, since the tool's PATH holds only recorders.
+/// (a second program's answer in the same run). A stub whose arguments contain
+/// `GB_REC_PASS_WHEN` runs the real program, as a `pass` would. Its own tools
+/// come from `GB_REC_PATH`, since the tool's PATH holds only recorders.
 const RECORDER: &str = r#"#!/bin/sh
 # goatbuilder C11 recorder (crates/goatbuilder/tests/legibility.rs)
 PATH="${GB_REC_PATH:?}"; export PATH
@@ -218,10 +221,10 @@ f=$(mktemp "$d/p.XXXXXX") || exit 97
 {
   printf '%s %s
 ' "$PPID" "$$"
-  printf '%s' "$name" | od -An -tx1 | tr -d ' 
+  printf '%s' "$name" | od -v -An -tx1 | tr -d ' 
 '; printf '
 '
-  for a in "$@"; do printf '%s' "$a" | od -An -tx1 | tr -d ' 
+  for a in "$@"; do printf '%s' "$a" | od -v -An -tx1 | tr -d ' 
 '; printf '
 '; done
 } > "$f"
@@ -242,7 +245,11 @@ if [ -n "${GB_REC_SAY_WHEN:-}" ]; then
     if [ -n "${GB_REC_SAY_EXIT:-}" ]; then exit "$GB_REC_SAY_EXIT"; fi ;;
   esac
 fi
-if [ "${GB_REC_MODE:-stub}" = pass ]; then
+mode=${GB_REC_MODE:-stub}
+if [ -n "${GB_REC_PASS_WHEN:-}" ]; then
+  case " $* " in *"$GB_REC_PASS_WHEN"*) mode=pass ;; esac
+fi
+if [ "$mode" = pass ]; then
   ifs=$IFS; IFS=:
   for dir in $GB_REC_PATH; do
     if [ "$dir" != "${GB_REC_SHIMS:-}" ] && [ -f "$dir/$name" ] && [ -x "$dir/$name" ]; then
@@ -472,10 +479,16 @@ fn hollow() -> Hollow {
             exe(&repo.join("ops/scripts").join(e.file_name()), RECORDER);
         }
     }
+    // The release-ladder gate deploy runs first (fail-closed when missing); with
+    // no ladder.yaml, dev is not a live rung and the gate passes.
+    exe(
+        &repo.join("ops/release/ladder_gate.py"),
+        &std::fs::read_to_string(self::repo().join("ops/release/ladder_gate.py")).unwrap(),
+    );
     // deploy portal --env dev: the goatnet, the play, the inventory, the pin.
     exe(
         &repo.join("ops/pins/fleet-pins.yaml"),
-        &format!("goatnets:\n  dev:\n    members: [dev_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"{PORTAL_REF}\"\n"),
+        &format!("goatnets:\n  dev:\n    members: [dev_hosts]\ncomponents:\n  portal:\n    var: portal_image\n    storage_tls: none\n    fleet: \"{PORTAL_REF}\"\n"),
     );
     exe(
         &repo.join("ops/ansible/portal-deploy.yml"),
@@ -491,6 +504,9 @@ fn hollow() -> Hollow {
     );
     std::fs::create_dir_all(r.join("home")).unwrap();
     std::fs::create_dir_all(r.join("tmp")).unwrap();
+    // Deploy verifies the goatnet's signed intent before any host (GB-383).
+    signed_intent::prepare(&repo, &["dev_hosts"]);
+    signed_intent::sign(&repo);
     let shims = install_shims(r);
     Hollow { root, repo, shims }
 }
@@ -514,6 +530,11 @@ impl Hollow {
             .env("GOAT_NO_FUN", "1")
             .env("GOAT_LANG", "en")
             .env("NO_COLOR", "1")
+            // The platform-admin roster join-node's baseline seeds (GB-477 refuses an empty one).
+            .env(
+                "PLATFORM_ADMIN_SSH_PUBKEYS",
+                "ssh-ed25519 stand-in-key admin@example.org",
+            )
             .current_dir(r);
         c
     }
@@ -1146,7 +1167,11 @@ fn the_failed_row_prints(out: &Output, code: &str) {
         .filter_map(|c| c["detail"].as_str())
         .collect();
     assert_eq!(failed.len(), 1, "one failed row: {}", text(out));
-    assert!(failed[0].contains(code), "the failed row prints {code}: {}", failed[0]);
+    assert!(
+        failed[0].contains(code),
+        "the failed row prints {code}: {}",
+        failed[0]
+    );
 }
 
 /// The ssh refusal the F5 standup tests make a command print: ansible's line
@@ -1272,6 +1297,7 @@ fn f5_a_failed_phase_12_wave_step_carries_its_known_error_s_code_and_fix() {
         .unwrap();
     let log = the_step_s_ssh_refusal_is_interpreted(&out, "12");
     assert!(log.ends_with("/standup-alpha-12-portal.log"), "{log}");
+    the_failed_row_prints(&out, "GB-331");
 }
 
 /// F5 for standup's observability leg on its own host, which runs beside the
@@ -1349,6 +1375,9 @@ fn f5_a_failed_join_node_phase_carries_its_known_error_s_code_and_fix() {
         .env("GB_REC_SAY_WHEN", "mgmt-host-baseline.yml")
         .env("GB_REC_SAY", SSH_REFUSED)
         .env("GB_REC_SAY_EXIT", "4")
+        // A founder site's phase 13 reads it; without it the run refuses
+        // before phase 2 (GB-369) and this phase never fails.
+        .env("OWNER_EMAIL", "ops@example.org")
         .output()
         .unwrap();
     the_ssh_refusal_is_interpreted("join-node", &out, "5");
@@ -1448,7 +1477,11 @@ fn c11_join_node() {
         "2",
     ];
     let real: Vec<&str> = args.iter().copied().chain(["--yes"]).collect();
-    let (out, procs) = run_recorded(h.command(&real), &h.root.path().join("rec/real"));
+    // A founder site's phase 13 reads the bootstrap administrator's address;
+    // an operator running it supplies it (else GB-369 before phase 2).
+    let mut real_cmd = h.command(&real);
+    real_cmd.env("OWNER_EMAIL", "ops@example.org");
+    let (out, procs) = run_recorded(real_cmd, &h.root.path().join("rec/real"));
     ran("join-node", &out, &procs, &[0]);
     let dry: Vec<&str> = args.iter().copied().chain(["--dry-run"]).collect();
     let page = at_a_terminal(&h.command(&dry)).unwrap_or_else(|e| panic!("{e}"));
@@ -1532,10 +1565,26 @@ fn deploy_steps_are_the_catalog_s_deploy_entries() {
 /// `federate::backout::catalog_tests::the_phase_catalog_describes_backouts_steps`).
 /// Each row: the catalog verb, its steps, and the command that prints its help.
 const D_ONLY: [(&str, &[&str], &[&str]); 4] = [
-    ("release", &["1", "2", "3", "4", "5", "6", "7", "8"], &["release", "--help"]),
-    ("fastlane", &["1", "2", "3", "4", "5", "6", "7", "8"], &["fastlane", "--help"]),
-    ("teardown", &["2", "5", "6", "7", "8", "9", "10", "12", "14"], &["teardown", "--help"]),
-    ("federate-backout", &["1", "2", "3", "4", "5", "6", "7"], &["federate", "backout", "--help"]),
+    (
+        "release",
+        &["1", "2", "3", "4", "5", "6", "7", "8"],
+        &["release", "--help"],
+    ),
+    (
+        "fastlane",
+        &["1", "2", "3", "4", "5", "6", "7", "8"],
+        &["fastlane", "--help"],
+    ),
+    (
+        "teardown",
+        &["2", "5", "6", "7", "8", "9", "10", "12", "14"],
+        &["teardown", "--help"],
+    ),
+    (
+        "federate-backout",
+        &["1", "2", "3", "4", "5", "6", "7"],
+        &["federate", "backout", "--help"],
+    ),
 ];
 
 /// The step numbers check (d) holds each (d)-only verb to are its catalog
@@ -1550,7 +1599,12 @@ fn d_only_steps_are_the_catalog_s_entries() {
             .into_iter()
             .flatten()
             .filter(|e| e["verb"].as_str() == Some(verb))
-            .filter_map(|e| e["phase"].as_u64().map(|n| n.to_string()).or_else(|| e["phase"].as_str().map(str::to_string)))
+            .filter_map(|e| {
+                e["phase"]
+                    .as_u64()
+                    .map(|n| n.to_string())
+                    .or_else(|| e["phase"].as_str().map(str::to_string))
+            })
             .collect();
         let steps: BTreeSet<String> = steps.iter().map(|s| s.to_string()).collect();
         assert_eq!(catalog, steps, "{verb}");
@@ -1566,13 +1620,22 @@ fn c11_d_only_verbs() {
     let h = hollow();
     for (verb, steps, help_args) in D_ONLY {
         let mut printed = String::new();
-        let list = ok(&format!("explain {verb}"), h.command(&["explain", verb]).output().unwrap());
+        let list = ok(
+            &format!("explain {verb}"),
+            h.command(&["explain", verb]).output().unwrap(),
+        );
         printed.push_str(&text(&list));
         for s in steps {
-            let one = ok(&format!("explain {verb} {s}"), h.command(&["explain", verb, *s]).output().unwrap());
+            let one = ok(
+                &format!("explain {verb} {s}"),
+                h.command(&["explain", verb, *s]).output().unwrap(),
+            );
             printed.push_str(&text(&one));
         }
-        let help = ok(&format!("{verb} --help"), h.command(help_args).output().unwrap());
+        let help = ok(
+            &format!("{verb} --help"),
+            h.command(help_args).output().unwrap(),
+        );
         printed.push_str(&text(&help));
         let steps: BTreeSet<String> = steps.iter().map(|s| s.to_string()).collect();
         judge(verb, vec![('d', check_d(verb, &steps, &printed))]);
@@ -1633,10 +1696,16 @@ fn every_c11_world_opts_out_of_keep_awake() {
         c.get_envs()
             .any(|(k, v)| k == "GOAT_NO_CAFFEINATE" && v.is_some_and(|v| v == "1"))
     };
-    assert!(opted_out(&hollow().command(&["status"])), "the hollow world");
+    assert!(
+        opted_out(&hollow().command(&["status"])),
+        "the hollow world"
+    );
     let w = federate_world::world();
     assert!(opted_out(&w.command(&["hello-ally"])), "the federate world");
-    assert!(opted_out(&w.command_with(&["-o", "table"], &["hello-ally"])), "the federate world, as a table");
+    assert!(
+        opted_out(&w.command_with(&["-o", "table"], &["hello-ally"])),
+        "the federate world, as a table"
+    );
 }
 
 /// Each group of a deploy is its own phase in the record, `deploy:<group>`
@@ -1648,7 +1717,7 @@ fn a_two_group_deploy_records_a_phase_per_group() {
     let r = h.repo();
     exe(
         &h.repo.join("ops/pins/fleet-pins.yaml"),
-        &format!("goatnets:\n  dev:\n    members: [dev_hosts, dev_edge]\ncomponents:\n  portal:\n    var: portal_image\n    fleet: \"{PORTAL_REF}\"\n"),
+        &format!("goatnets:\n  dev:\n    members: [dev_hosts, dev_edge]\ncomponents:\n  portal:\n    var: portal_image\n    storage_tls: none\n    fleet: \"{PORTAL_REF}\"\n"),
     );
     exe(
         &h.repo.join("ops/ansible/inventory/mgmt-hosts.ini"),
@@ -1658,12 +1727,27 @@ fn a_two_group_deploy_records_a_phase_per_group() {
         &h.repo.join("ops/ansible/group_vars/dev_edge/pins.yml"),
         &format!("portal_image: \"{PORTAL_REF}\"\n"),
     );
-    let args = ["deploy", "-C", r, "--env", "dev", "--component", "portal", "--ack", "A Person", "--yes"];
+    signed_intent::prepare(&h.repo, &["dev_hosts", "dev_edge"]);
+    signed_intent::sign(&h.repo);
+    let args = [
+        "deploy",
+        "-C",
+        r,
+        "--env",
+        "dev",
+        "--component",
+        "portal",
+        "--ack",
+        "A Person",
+        "--yes",
+    ];
     // dev_edge's play prints a clean recap, so its deploy succeeds and its
     // verify runs; dev_hosts's prints none, so its deploy fails.
     let mut cmd = h.command(&args);
-    cmd.env("GB_REC_SAY_WHEN", "target=dev_edge")
-        .env("GB_REC_SAY", "PLAY RECAP ***\ndev-edge-a : ok=1 changed=0 unreachable=0 failed=0");
+    cmd.env("GB_REC_SAY_WHEN", "target=dev_edge").env(
+        "GB_REC_SAY",
+        "PLAY RECAP ***\ndev-edge-a : ok=1 changed=0 unreachable=0 failed=0",
+    );
     let (out, procs) = run_recorded(cmd, &h.root.path().join("rec/two"));
     ran("deploy, two groups", &out, &procs, &[0, 3]);
     let records = run_records(h.root.path(), "deploy");
@@ -1674,31 +1758,61 @@ fn a_two_group_deploy_records_a_phase_per_group() {
         .flatten()
         .filter_map(|p| p["id"].as_str().map(String::from))
         .collect();
-    let phase = |id: &str| records[0]["phases"].as_array().unwrap().iter().find(|p| p["id"] == id).cloned();
+    let phase = |id: &str| {
+        records[0]["phases"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|p| p["id"] == id)
+            .cloned()
+    };
     for g in ["dev_hosts", "dev_edge"] {
-        assert!(ids.contains(&format!("deploy:{g}")), "no phase deploy:{g} in {ids:?}");
-        assert!(ids.contains(&format!("verify:{g}")), "no phase verify:{g} in {ids:?}");
+        assert!(
+            ids.contains(&format!("deploy:{g}")),
+            "no phase deploy:{g} in {ids:?}"
+        );
+        assert!(
+            ids.contains(&format!("verify:{g}")),
+            "no phase verify:{g} in {ids:?}"
+        );
     }
     // dev_edge's verify ran: it read the ledger, and gave no skip verdict.
     let edge = phase("verify:dev_edge").unwrap();
-    assert!(edge["commands"].as_u64().unwrap_or(0) > 0 && edge["verdict"].is_null(), "verify:dev_edge did not run: {edge}");
+    assert!(
+        edge["commands"].as_u64().unwrap_or(0) > 0 && edge["verdict"].is_null(),
+        "verify:dev_edge did not run: {edge}"
+    );
     // dev_hosts's deploy failed: its verify is a phase with its verdict.
     let hosts = phase("verify:dev_hosts").unwrap();
-    assert_eq!(hosts["verdict"], "not checked: the deploy failed", "{hosts}");
+    assert_eq!(
+        hosts["verdict"], "not checked: the deploy failed",
+        "{hosts}"
+    );
     let unique: BTreeSet<&String> = ids.iter().collect();
     assert_eq!(unique.len(), ids.len(), "a phase id repeats: {ids:?}");
 }
 
-/// A deploy's dry run names its four probes under two headings: the two it
-/// ran itself (the secrets posture and the mesh status, whose answers shaped
-/// the plan) and the two only a real run starts (the fresh-source check and
-/// the ledger read). Each row is the line its builder makes, as `-o json`
-/// lists it.
+/// A deploy's dry run names its probes under two headings: those it ran
+/// itself (the release-ladder gate, the mesh status, and the secrets posture when the play templates a
+/// variable, the fresh-source check and the intent's signature, whose answers shaped the plan) and the one only a real run starts
+/// (the ledger read). Each row is the line its
+/// builder makes, as `-o json` lists it. The fixture's play templates no
+/// variable, so the posture is not asked: its probe would only name the
+/// variables a run reads, and there are none.
 #[test]
 fn a_deploy_dry_run_names_its_probes_under_two_headings() {
     let h = hollow();
     let r = h.repo();
-    let dry = ["deploy", "-C", r, "--env", "dev", "--component", "portal", "--dry-run"];
+    let dry = [
+        "deploy",
+        "-C",
+        r,
+        "--env",
+        "dev",
+        "--component",
+        "portal",
+        "--dry-run",
+    ];
     let page = at_a_terminal(&h.command(&dry)).unwrap_or_else(|e| panic!("{e}"));
     let mut plan = vec!["-o", "json"];
     plan.extend(&dry);
@@ -1713,11 +1827,29 @@ fn a_deploy_dry_run_names_its_probes_under_two_headings() {
             .collect()
     };
     let (ran, real) = (rows("probe-ran"), rows("probe"));
-    assert_eq!(ran.len(), 2, "the dry run's own probes: {ran:?}");
-    assert!(ran[0].contains("available") && ran[1].contains("netbird status"), "{ran:?}");
-    assert_eq!(real.len(), 2, "the real run's probes: {real:?}");
-    assert!(real[0].contains("fresh-source.sh"), "{real:?}");
-    assert!(real[1].starts_with("(cd ops/ansible && ") && real[1].contains("deploy-history.jsonl"), "the ledger read, runnable from the checkout: {real:?}");
+    // The release-ladder gate first (the Python it chose, then the gate for the
+    // one group), then the fresh-source check, the intent's signature, then the mesh status.
+    assert_eq!(ran.len(), 5, "the dry run's own probes: {ran:?}");
+    assert!(
+        ran[0].contains("python3 -c") && ran[0].contains("import yaml"),
+        "{ran:?}"
+    );
+    assert!(
+        ran[1].contains("ops/release/ladder_gate.py component"),
+        "{ran:?}"
+    );
+    assert!(ran[2].contains("fresh-source.sh"), "{ran:?}");
+    assert!(ran[3].contains("openssl dgst -sha256 -verify"), "{ran:?}");
+    assert!(ran[4].contains("netbird status"), "{ran:?}");
+    assert!(
+        !ran.iter().any(|l| l.contains("posture.py")),
+        "no variable to ask about, so no posture probe: {ran:?}"
+    );
+    assert_eq!(real.len(), 1, "the real run's probes: {real:?}");
+    assert!(
+        real[0].starts_with("(cd ops/ansible && ") && real[0].contains("deploy-history.jsonl"),
+        "the ledger read, runnable from the checkout: {real:?}"
+    );
     // On the page, each row sits under its own heading: after it, and before
     // the next heading of the other kind.
     let page = norm(&page);
@@ -1727,15 +1859,23 @@ fn a_deploy_dry_run_names_its_probes_under_two_headings() {
         let row = norm(row);
         page.match_indices(heading).any(|(at, _)| {
             let section = &page[at..];
-            let end = section[heading.len()..].find(other).map_or(section.len(), |e| e + heading.len());
+            let end = section[heading.len()..]
+                .find(other)
+                .map_or(section.len(), |e| e + heading.len());
             section[..end].contains(&row)
         })
     };
     for row in &ran {
-        assert!(under(ran_h, real_h, row), "{row:?} is not under {ran_h:?}:\n{page}");
+        assert!(
+            under(ran_h, real_h, row),
+            "{row:?} is not under {ran_h:?}:\n{page}"
+        );
     }
     for row in &real {
-        assert!(under(real_h, ran_h, row), "{row:?} is not under {real_h:?}:\n{page}");
+        assert!(
+            under(real_h, ran_h, row),
+            "{row:?} is not under {real_h:?}:\n{page}"
+        );
     }
 }
 
@@ -2072,8 +2212,8 @@ fn c11_each_check_can_pass_when_the_tool_does_what_it_asks() {
     );
 }
 
-/// Under `-o json` stdout is the report alone: what a child prints goes to
-/// stderr and its log, never into the document a script parses.
+/// Under `-o json` stdout is the report alone: what a child prints goes to its
+/// log, and at `-v` also to stderr, never into the document a script parses.
 #[test]
 fn a_json_run_keeps_its_children_off_stdout() {
     let w = federate_world::world();
@@ -2085,15 +2225,95 @@ fn a_json_run_keeps_its_children_off_stdout() {
     // Every phase's own command (`bash -euo pipefail -c ...`) talks on stdout.
     const SAID: &str = "a phase's command printing on stdout";
     c.env("GB_REC_SAY_FOR", "bash -euo").env("GB_REC_SAY", SAID);
+    c.arg("-v");
     let (out, procs) = run_recorded(c, &root.join("rec/json"));
     ran("federate --to 4 -o json", &out, &procs, &[0]);
     let stdout = String::from_utf8_lossy(&out.stdout);
     let doc: Result<serde_json::Value, _> = serde_json::from_str(&stdout);
-    assert!(doc.is_ok(), "stdout is not one JSON document: {:?}\nstdout:\n{stdout}", doc.err());
-    assert!(text(&out).contains(SAID), "the child's line is on neither stream: it was not run");
-    assert!(String::from_utf8_lossy(&out.stderr).contains(SAID), "the child's line is not on stderr");
-    let logged = run_records(&root, "federate").iter().flat_map(|r| r["commands"].as_array().cloned().unwrap_or_default()).filter_map(|c| c["log"].as_str().and_then(|l| std::fs::read_to_string(l).ok())).any(|l| l.contains(SAID));
+    assert!(
+        doc.is_ok(),
+        "stdout is not one JSON document: {:?}\nstdout:\n{stdout}",
+        doc.err()
+    );
+    assert!(
+        text(&out).contains(SAID),
+        "the child's line is on neither stream: it was not run"
+    );
+    assert!(
+        String::from_utf8_lossy(&out.stderr).contains(SAID),
+        "the child's line is not on stderr"
+    );
+    let logged = run_records(&root, "federate")
+        .iter()
+        .flat_map(|r| r["commands"].as_array().cloned().unwrap_or_default())
+        .filter_map(|c| {
+            c["log"]
+                .as_str()
+                .and_then(|l| std::fs::read_to_string(l).ok())
+        })
+        .any(|l| l.contains(SAID));
     assert!(logged, "the child's line is not in its log");
+}
+
+/// The output never carries a credential value (#1586): a phase's command that
+/// prints a setup key (here a synthetic one, in the shape phase 6's
+/// mgmt-host-bootstrap prints) is run at -q, the default, -v and -vv, and the key
+/// is on neither stream and in no file under the run's directories, the run's
+/// output.log and each per-command log included. Its marker is there instead.
+#[test]
+fn no_level_and_no_log_carries_a_credential_value() {
+    const KEY: &str = "3F2A9C41-7D0B-4E55-9A1C-0B8E6D2F4A11";
+    for level in ["-q", "", "-v", "-vv"] {
+        let w = federate_world::world();
+        std::fs::write(w.work.join("keys.txt"), "xaa=QUJD\nxab=QUJE\n").unwrap();
+        let root = w.root.path().to_path_buf();
+        let shims = install_shims(&root);
+        let mut c = w.command(&["hello-ally", "--to", "4"]);
+        behind_recorder(&mut c, &shims, "pass", &elsewhere(&root));
+        c.env("GB_REC_SAY_FOR", "bash -euo")
+            .env("GB_REC_SAY", format!("plaintext:    {KEY}"));
+        if !level.is_empty() {
+            c.arg(level);
+        }
+        let (out, procs) = run_recorded(c, &root.join(format!("rec/key{level}")));
+        ran(&format!("federate --to 4 {level}"), &out, &procs, &[0]);
+        assert!(
+            !text(&out).contains(KEY),
+            "{level}: the key is on the screen:\n{}",
+            text(&out)
+        );
+        let mut files = Vec::new();
+        fn walk(d: &Path, out: &mut Vec<PathBuf>) {
+            let Ok(rd) = std::fs::read_dir(d) else { return };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else {
+                    out.push(p);
+                }
+            }
+        }
+        walk(&root, &mut files);
+        let logs: Vec<&PathBuf> = files
+            .iter()
+            .filter(|p| {
+                p.extension().is_some_and(|e| e == "log")
+                    && p.components().any(|c| c.as_os_str() == "runs")
+            })
+            .collect();
+        assert!(
+            logs.iter().any(|p| p.ends_with("output.log")),
+            "{level}: no run log was written: {files:?}"
+        );
+        let mut marked = false;
+        for f in &logs {
+            let t = std::fs::read_to_string(f).unwrap_or_default();
+            assert!(!t.contains(KEY), "{level}: the key is in {}", f.display());
+            marked |= t.contains("plaintext:    [setup key withheld: pass --show-setup-key");
+        }
+        assert!(marked, "{level}: no log holds the marker where the key was");
+    }
 }
 
 // --- gate row C1's evidence: the timings record of a founder run ---------------
@@ -2117,7 +2337,19 @@ fn timing_rows(h: &Hollow) -> Vec<Vec<String>> {
 fn c1_a_failed_standup_step_records_the_code_its_output_matched() {
     let h = hollow();
     let out = h
-        .command(&["-o", "json", "standup", "-C", h.repo(), "dev", "--site", "alpha", "--ack", "A Person", "--yes"])
+        .command(&[
+            "-o",
+            "json",
+            "standup",
+            "-C",
+            h.repo(),
+            "dev",
+            "--site",
+            "alpha",
+            "--ack",
+            "A Person",
+            "--yes",
+        ])
         .env("GB_REC_SAY_WHEN", "ansible-preflight.sh")
         .env("GB_REC_SAY", SSH_REFUSED)
         .env("GB_REC_SAY_EXIT", "4")
@@ -2127,9 +2359,23 @@ fn c1_a_failed_standup_step_records_the_code_its_output_matched() {
     let rows = timing_rows(&h);
     let (last, before) = rows.split_last().unwrap();
     assert_eq!(last.len(), 6, "{rows:?}");
-    assert_eq!((last[4].as_str(), last[5].as_str()), ("4", "X-SSH-001"), "{rows:?}");
+    assert_eq!(
+        (last[4].as_str(), last[5].as_str()),
+        ("4", "X-SSH-001"),
+        "{rows:?}"
+    );
+    // The run's first row is the controller it ran from (cause `controller`).
+    let (controller, steps) = before.split_first().unwrap();
     assert!(
-        before.iter().all(|r| r.len() == 6 && r[4] == "0" && r[5] == "ok"),
+        controller.len() == 6
+            && controller[2].starts_with("controller: cores=")
+            && controller[5] == "controller",
+        "{rows:?}"
+    );
+    assert!(
+        steps
+            .iter()
+            .all(|r| r.len() == 6 && r[4] == "0" && r[5] == "ok"),
         "{rows:?}"
     );
 }
@@ -2141,7 +2387,19 @@ fn c1_a_failed_standup_step_records_the_code_its_output_matched() {
 fn c1_the_operator_step_is_recorded_open_and_closed_and_summarized() {
     let h = hollow();
     let run = |extra: &[&str]| {
-        let mut args = vec!["-o", "json", "standup", "-C", h.repo(), "dev", "--site", "alpha", "--ack", "A Person", "--yes"];
+        let mut args = vec![
+            "-o",
+            "json",
+            "standup",
+            "-C",
+            h.repo(),
+            "dev",
+            "--site",
+            "alpha",
+            "--ack",
+            "A Person",
+            "--yes",
+        ];
         args.extend(extra);
         h.command(&args).output().unwrap()
     };
@@ -2150,15 +2408,26 @@ fn c1_the_operator_step_is_recorded_open_and_closed_and_summarized() {
     let rows = timing_rows(&h);
     let open = rows.last().unwrap();
     assert_eq!(open[1], "11", "{rows:?}");
-    assert_eq!((open[3].as_str(), open[4].as_str(), open[5].as_str()), ("-", "-", "operator"), "{rows:?}");
+    assert_eq!(
+        (open[3].as_str(), open[4].as_str(), open[5].as_str()),
+        ("-", "-", "operator"),
+        "{rows:?}"
+    );
     let opened = rows.len();
 
     let out = run(&["--from", "12"]);
     let rows = timing_rows(&h);
     let close = &rows[opened];
-    assert_eq!(close[1], "11", "the resumed run closes phase 11 first: {rows:?}");
+    assert_eq!(
+        close[1], "11",
+        "the resumed run closes phase 11 first: {rows:?}"
+    );
     assert!(close[3].parse::<u64>().is_ok(), "{rows:?}");
-    assert_eq!((close[4].as_str(), close[5].as_str()), ("0", "operator"), "{rows:?}");
+    assert_eq!(
+        (close[4].as_str(), close[5].as_str()),
+        ("0", "operator"),
+        "{rows:?}"
+    );
     let v = json(&out);
     let summary: Vec<String> = v["checks"]
         .as_array()
@@ -2172,5 +2441,298 @@ fn c1_the_operator_step_is_recorded_open_and_closed_and_summarized() {
     assert!(s.contains("since phase 1: "), "{s}");
     assert!(s.contains(&format!("phase 11 {}s", close[3])), "{s}");
     assert!(s.contains("without phase 11 "), "{s}");
-    assert!(s.contains("1 stop (the operator step)") || s.contains("stops: 1"), "{s}");
+    assert!(
+        s.contains("1 stop (the operator step)") || s.contains("stops: 1"),
+        "{s}"
+    );
+}
+
+// --- release (gate row F3) ------------------------------------------------------
+
+/// The hollow world as a release ladder: every live rung names its one goatnet
+/// (`dev`), portal names the image workflow a candidate tag builds, and every
+/// `git -C` read answers `main`, as a main checkout's would.
+fn release_world() -> Hollow {
+    let h = hollow();
+    let pins = h.repo.join("ops/pins/fleet-pins.yaml");
+    let t = std::fs::read_to_string(&pins).unwrap();
+    let t = t.replace(
+        "    var: portal_image\n",
+        "    var: portal_image\n    image_workflow: .github/workflows/portal-image.yml\n",
+    );
+    assert!(t.contains("image_workflow"), "{t}");
+    std::fs::write(&pins, t).unwrap();
+    exe(
+        &h.repo.join("ops/release/ladder.yaml"),
+        "rungs:\n  - {name: dev, goatnet: dev, status: live}\n  - {name: preprod, goatnet: dev, status: live}\n  - {name: prod, goatnet: dev, status: live}\nhops: []\n",
+    );
+    // The goatnet's runner settings: the live rows' name for it.
+    exe(
+        &h.repo.join("ops/validation/goatnet-runners.yaml"),
+        "goatnets:\n  dev:\n    name: dev\n",
+    );
+    // The pin table changed: the goatnet's intent is signed again over it.
+    signed_intent::sign(&h.repo);
+    h
+}
+
+/// The release arguments every run here uses: a candidate already tagged, from dev.
+const RELEASE: [&str; 8] = [
+    "release",
+    "portal",
+    "--tag",
+    "portal/v1.4.0-rc.1",
+    "--from",
+    "dev",
+    "--ack",
+    "A Person",
+];
+
+fn release_cmd(h: &Hollow, pre: &[&str], extra: &[&str]) -> Command {
+    let mut args: Vec<&str> = pre.to_vec();
+    args.extend(["-C", h.repo()]);
+    args.extend(RELEASE);
+    args.extend(extra);
+    let mut c = h.command(&args);
+    c.env("GOAT_RC_ROLE_CHECK", "0")
+        .env("GB_REC_ANSWER_FOR", "git -C")
+        .env("GB_REC_ANSWER", "main");
+    c
+}
+
+/// A key file where the goatnet's CA key is looked for, so both runs reach
+/// the re-sign: the dry run prints the signing command, the real run starts
+/// it (the recorder stands in for `go`, so nothing is signed).
+fn with_ca_key(h: &Hollow) {
+    exe(
+        &h.root.path().join("home/.goat/state/fixture-ca/ca.key.age"),
+        "stand-in\n",
+    );
+}
+
+/// The hollow checkout as a git repository whose `origin/main` is its one
+/// commit, so a real `git worktree add` (let through the recorder) makes the
+/// worktree the run edits.
+fn as_git_checkout(h: &Hollow) {
+    let git = |args: &[&str]| {
+        let o = Command::new(real("git"))
+            .arg("-C")
+            .arg(&h.repo)
+            .args([
+                "-c",
+                "commit.gpgsign=false",
+                "-c",
+                "user.name=t",
+                "-c",
+                "user.email=t@example.org",
+            ])
+            .args(args)
+            .env("GIT_CONFIG_GLOBAL", "/dev/null")
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .output()
+            .unwrap();
+        assert!(
+            o.status.success(),
+            "git {args:?}: {}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+    };
+    git(&["init", "-q", "-b", "main"]);
+    git(&["add", "-A"]);
+    git(&["commit", "-q", "-m", "hollow"]);
+    git(&["update-ref", "refs/remotes/origin/main", "HEAD"]);
+}
+
+/// A line with what names a run by when and as which process it started
+/// taken out: the worktree's `-wt-rc-<hhmmss>`, the branch's
+/// `rc-<image>-<date>-<hhmmss>` and the body file's `goatbuilder-pr-body-<pid>`.
+fn unstamped(s: &str) -> String {
+    let re =
+        regex::Regex::new(r"wt-rc-[0-9]{6}|rc-portal-[0-9]{8}-[0-9]{6}|goatbuilder-pr-body-[0-9]+")
+            .unwrap();
+    re.replace_all(s, "STAMP").into_owned()
+}
+
+/// What release reads to plan (its probes: `git` and `gh` reads, the Python
+/// dependency check, the mesh status its secrets check reads, the affected
+/// rows, the image digest). A probe prints nothing when it succeeds
+/// (docs/design/goatbuilder-legibility.md). `openssl` is started by `pins
+/// --check`, a step the run does in its own process, whose printed goatbuilder
+/// line starts it too. Every other process a real run starts is a command its
+/// dry run must print.
+fn is_release_read(p: &Proc) -> bool {
+    const GIT_READS: [&str; 12] = [
+        "remote",
+        "symbolic-ref",
+        "fetch",
+        "rev-parse",
+        "ls-remote",
+        "log",
+        "diff",
+        "ls-files",
+        "describe",
+        "rev-list",
+        "show",
+        "diff-index",
+    ];
+    let sub = || {
+        let mut a = p.args.iter();
+        while let Some(w) = a.next() {
+            if w == "-C" || w == "-c" {
+                a.next();
+            } else if !w.starts_with('-') {
+                return Some(w.clone());
+            }
+        }
+        None
+    };
+    match p.program.as_str() {
+        "git" => sub().is_some_and(|s| GIT_READS.contains(&s.as_str())),
+        "python3" | "gh" | "image-digest" | "env-door.sh" | "netbird" | "openssl" => true,
+        _ => false,
+    }
+}
+
+/// F3 for release: every command a real run starts is printed by the terminal
+/// dry run, whole and in the order it runs (check (c)), each built by the code
+/// that starts it. The world lets `git worktree add` through, so the real run
+/// makes its worktree, edits the pin, starts the intent's signing and stops at
+/// the pins check (nothing was signed): those commands are held to the page.
+#[test]
+fn c11_release() {
+    let h = release_world();
+    with_ca_key(&h);
+    as_git_checkout(&h);
+    // The dry run first: it makes nothing, while the real run makes a worktree
+    // named by the second it started, which a dry run in that same second would
+    // take for one already made.
+    let page =
+        at_a_terminal(&release_cmd(&h, &[], &["--dry-run"])).unwrap_or_else(|e| panic!("{e}"));
+    let mut real = release_cmd(&h, &[], &["--yes"]);
+    real.env("GB_REC_PASS_WHEN", " worktree add ");
+    let (out, procs) = run_recorded(real, &h.root.path().join("rec/real"));
+    let acts: Vec<Proc> = procs
+        .iter()
+        .filter(|p| !is_release_read(p))
+        .cloned()
+        .collect();
+    let lines: Vec<String> = acts.iter().map(|p| p.line()).collect();
+    // The real run reached the signing: both builders' commands ran.
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("git -C") && l.contains(" worktree add ")),
+        "{lines:?}\n{}",
+        text(&out)
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|l| l.starts_with("go run ./cmd/intent-sign")),
+        "{lines:?}\n{}",
+        text(&out)
+    );
+    let acts: Vec<Proc> = acts
+        .into_iter()
+        .map(|p| Proc {
+            args: p.args.iter().map(|a| unstamped(a)).collect(),
+            ..p
+        })
+        .collect();
+    judge(
+        "release",
+        vec![('c', check_c(&acts, &unstamped(&page), &BTreeSet::new()))],
+    );
+}
+
+/// The programs release starts by name: `git` (worktree, tag, push), `go` (the
+/// intent's signing) and `env` (the live rows).
+const RELEASE_PROGRAMS: [&str; 3] = ["git", "go", "env"];
+
+/// Each command row of release's plan is on the terminal page whole, on one
+/// line and in order, and parses as the argv of a program that exists; a step
+/// it does in its own process is marked `#`. No row is the plan's own words
+/// for a command (a `DRY:` line that is not a statement about a real run).
+#[test]
+fn a_release_dry_run_prints_each_command_whole() {
+    let h = release_world();
+    with_ca_key(&h);
+    let plan = ok(
+        "release plan",
+        release_cmd(&h, &["-o", "json"], &["--dry-run"])
+            .output()
+            .unwrap(),
+    );
+    let page =
+        at_a_terminal(&release_cmd(&h, &[], &["--dry-run"])).unwrap_or_else(|e| panic!("{e}"));
+    let rows: Vec<(String, String)> = json(&plan)["checks"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|c| c["name"] == "cmd" || c["name"] == "edit")
+        .map(|c| {
+            (
+                c["name"].as_str().unwrap().to_string(),
+                c["detail"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert!(
+        rows.iter().filter(|(n, _)| n == "cmd").count() >= 4,
+        "{rows:?}"
+    );
+    // The two runs start a second apart: their worktree and branch names differ.
+    let page = unstamped(&page);
+    let mut at = 0;
+    for (name, line) in &rows {
+        let line = &unstamped(line);
+        let shown = match name.as_str() {
+            "edit" if line.starts_with("goatbuilder ") => {
+                format!("    {line}  # in its own process\n")
+            }
+            "edit" => format!("    # {line}\n"),
+            _ => format!("    {line}\n"),
+        };
+        match page[at..].find(&shown) {
+            Some(i) => at += i + shown.len(),
+            None => panic!("not on the page whole, or not in order: {shown}\n{page}"),
+        }
+        if name == "cmd" {
+            // `(cd <dir> && <line>)` runs <line> in <dir>.
+            let inner = line
+                .strip_prefix("(cd ")
+                .and_then(|r| r.split_once(" && "))
+                .map(|(_, l)| l.trim_end_matches(')'))
+                .unwrap_or(line);
+            let argv = shlex::split(inner)
+                .unwrap_or_else(|| panic!("does not parse as a command: {line}"));
+            let prog = &argv[0];
+            // A program by path is the checkout's own script; one by name is a
+            // program release starts by name, whether or not this machine has it.
+            let found = if prog.contains('/') {
+                Path::new(prog).is_file()
+            } else {
+                RELEASE_PROGRAMS.contains(&prog.as_str())
+            };
+            assert!(found, "{prog} is no program: {line}");
+        } else if let Some(rest) = line.strip_prefix("goatbuilder ") {
+            assert!(shlex::split(rest).is_some(), "does not parse: {line}");
+        }
+    }
+    for c in json(&plan)["checks"].as_array().unwrap() {
+        let d = c["detail"].as_str().unwrap_or("");
+        let statement = [
+            "DRY: would",
+            "DRY: CA key",
+            "DRY: nothing was read",
+            "DRY: a real run",
+            "DRY: deploying ",
+        ]
+        .iter()
+        .any(|w| d.contains(w));
+        assert!(
+            !d.contains("DRY:") || statement,
+            "the plan's own words for a command: {d}"
+        );
+    }
 }

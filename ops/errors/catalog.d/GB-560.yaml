@@ -1,0 +1,17 @@
+code: GB-560
+tool: goatbuilder
+title: a run would create a NetBird nameserver group away from the hub, or at the hub while it is cut off
+what: "ops/ansible/goat-coredns.yml creates <site_id>-mesh-dns (and <site_id>-handset-dns) when it does not exist, and ops/relay/relay-nameserver-group.sh (deploy-relay.sh, step 5) creates <prefix>-mesh-dns. NetBird assigns a created group's id, so two sites that each create it leave two groups after the heal. On a goatnet of more than one site a create runs only at the hub, and only while every Spock subscription of the hub's NetBird database is replicating (island mode, ADR 1165; design island-mode-multi-writer.md section 3, class 5; write inventory N17); an update of an existing group by its id runs at any site. The decision is ops/ansible/tasks/netbird-class5-may-create.yml, which reads the site's Spock state on its primary (ops/postgres/spock/cut-off/spock-cut-off.sh) and writes nothing there. This run's site has a Spock node that is not goatnet_hub_site, or it is the hub and is cut off or its state could not be read, or the goatnet has several sites and declares no hub; for the relay script, the management site was not named. goat-coredns.yml stopped before its CoreDNS role deployed anything; nothing was written."
+causes:
+  - "the site's Spock node is not goatnet_hub_site, and its nameserver group does not exist yet"
+  - "the hub is cut off from another site: a NetBird subscription reads disabled or down"
+  - "the hub's Spock state could not be read on its primary"
+  - "the goatnet has more than one site and its group_vars name no goatnet_hub_site"
+  - "relay-nameserver-group.sh would create a group, and RELAY_SITE_INVENTORY or RELAY_SITE_GROUP is not set"
+fixes:
+  - "run it at the hub once every site replicates again; the other sites then update the replicated group"
+  - "for the relay script: export RELAY_SITE_INVENTORY (the management site's ansible inventory) and RELAY_SITE_GROUP (its hosts group), then run deploy-relay.sh again"
+read: docs/design/island-mode-write-inventory.md
+exit: 2
+matches:
+  - "GB-560: "

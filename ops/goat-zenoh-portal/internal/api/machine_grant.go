@@ -158,7 +158,7 @@ func (s *Server) grantMachineQuota(w http.ResponseWriter, r *http.Request) {
 		// enrollment fails `no_enrollment_grant`. Whoever grants the authority
 		// has already made the decision the quota would be asking about, so
 		// seed the working default rather than hand out an authority that
-		// cannot be exercised (operator decision).
+		// cannot be exercised (by decision).
 		//
 		// Only when the caller did not state a quota in THIS request and the
 		// standing one is 0 — an explicit quota always wins, including a

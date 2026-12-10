@@ -80,7 +80,7 @@ log kept by hand) — are the regression corpus. Every item has a gate or a fix:
 | gh, crane, aws-vault | `ops/e2e/stubs/`: `gh` answers the calls the drivers make and performs a real squash merge into the bare remote; `crane digest` reads the local registry; `aws-vault exec … --` runs the command with no credentials | every call recorded to the run record; the header of each stub says exactly what it answers |
 | the canary | `ops/ansible/roles/e2e-canary` (busybox + one file; compose; the ledger meta-dependency) and `e2e-canary-secret` (templates `E2E_CANARY_TOKEN`; deployed through an alias play, F-587) | the fleet's role shape with nothing a canary does not need |
 
-**The machine it runs on** (built, `ops/e2e/system.sh`, tests `tests/test_hermetic_system_guard.py`). With hosts, the tier changes the machine through `sudo`: it appends `127.0.0.1 ghcr.io` to `/etc/hosts`, writes its CA to `/etc/docker/certs.d/ghcr.io/ca.crt`, and binds a registry to `:443`. While it runs, every other user of that machine resolves `ghcr.io` to its registry. So it refuses to start, before it creates or invokes anything, unless it runs on a GitHub-hosted runner (`GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`; a self-hosted runner is often a shared machine) or the caller passes `--throwaway-machine`. The refusal names the three changes and exits 2. `--no-hosts` changes nothing and is never refused. With hosts it also requires `sudo` with no password (`sudo -k -n true`), because a cached timestamp can expire before the undo runs. Once it has changed a file, it puts it back on every exit, failure and signal included, and also with `--keep`, and then checks it: a file still changed prints `NOT RESTORED` with the command that fixes it, and the run exits 1. A hosts line or a certificate that was there before is left as it was; a certificate it cannot save is not replaced, and the run stops. A hosts file it cannot read is never replaced. Not covered: a run that dies after the certificate is written and before the cleanup is armed leaves the registry container bound to `:443` (the files are still put back).
+**The machine it runs on** (built, `ops/e2e/system.sh`, tests `tests/test_hermetic_system_guard.py`). With hosts, the tier changes the machine through `sudo`: it appends `127.0.0.1 ghcr.io` to `/etc/hosts`, writes its CA to `/etc/docker/certs.d/ghcr.io/ca.crt`, and binds a registry to `:443` on every address. `ops/e2e/prereqs.sh` refuses to start while anything listens on port 443 at any address, loopback and IPv6 included, and names the listener with its process (`ops/e2e/port-free.sh`, built, tests `tests/test_e2e_port_free.py`). While it runs, every other user of that machine resolves `ghcr.io` to its registry. So it refuses to start, before it creates or invokes anything, unless it runs on a GitHub-hosted runner (`GITHUB_ACTIONS=true` and `RUNNER_ENVIRONMENT=github-hosted`; a self-hosted runner is often a shared machine) or the caller passes `--throwaway-machine`. The refusal names the three changes and exits 2. `--no-hosts` changes nothing and is never refused. With hosts it also requires `sudo` with no password (`sudo -k -n true`), because a cached timestamp can expire before the undo runs. Once it has changed a file, it puts it back on every exit, failure and signal included, and also with `--keep`, and then checks it: a file still changed prints `NOT RESTORED` with the command that fixes it, and the run exits 1. A hosts line or a certificate that was there before is left as it was; a certificate it cannot save is not replaced, and the run stops. A hosts file it cannot read is never replaced. Not covered: a run that dies after the certificate is written and before the cleanup is armed leaves the registry container bound to `:443` (the files are still put back).
 
 The cases, in order (`ops/e2e/hermetic.sh`, each a row in the record):
 
@@ -90,8 +90,9 @@ The cases, in order (`ops/e2e/hermetic.sh`, each a row in the record):
 | the push converger | deploy to dev; the ledger row is `action: deploy` with the declared digest; a re-run changes nothing (row count); the secret canary through the alias; `--verify-only`; goatbuilder deploy to preprod and verify | the row read back over ssh |
 | the checkout rules | a commit pushed to origin the deployer has not pulled: refused; fast-forward, then ok | the preflight's refusal text |
 | the ladder | `rc.sh` tag → dev pin PR (stub-merged) → dev deploy → preprod record + pin → preprod deploy → evidence PR; `--from prod`: graduate, fold into `fleet:`, prod deploy, every rung verified; a re-run of the landed dev step opens no dev-pin PR (item 15); a stale open candidate abandoned by the next candidate's preprod step (C6, #2039) | every rung's ledger names the candidate digest |
+| a release component (`ops/e2e/release-file.sh`, one host, no registry) | goatbuilder's published 0.7.2 and 0.7.3 deployed, verified and rolled back through each avenue; a wrong digest, a changed file, a missing file, a missing `previous`, no network and a host that is down | the file `current` names and its ledger row, read from the host |
 | fastlane and rollback | fastlane to all three; `rollback.sh --list/--status`; one step back from the on-host ledger | the hotfix digest everywhere, then the rollback row on dev |
-| the page as test | `ops/e2e/doc-as-test.py` runs the fenced blocks of `docs/operations/goatbuilder-first-run.md` §"A deploy, with its proof" with the declared substitutions | a drifted page fails |
+| the page as test | `ops/e2e/doc-as-test.py` runs the fenced blocks of `docs/operations/goatbuilder-first-run.md` §"A deploy, with its proof" with the declared substitutions. It also takes `--fence text` for pages that write commands in text blocks, refuses a placeholder no substitution fills before anything runs, and with `--record DIR` and `--stop-at-first-failure` keeps each command's output and exit and runs nothing after a failure (built; `ops/e2e/test_doc_as_test.py`) | a drifted page fails |
 | site-cache client | the `site-cache-client` role applied to the dev host with an answering port, then a closed one (goatbuilder-speed.md sink 6) | the probe apt runs prints the cache URL, then `DIRECT`; `apt-config dump` names the probe |
 | teardown | `teardown-service-stop.yml` stops the dev canary by compose service name, then `teardown-compose.yml` brings its project down (goatbuilder-speed.md §"Teardown") | each play's own assertion that nothing runs; two `teardown.jsonl` rows read back over ssh; the deploy ledger's row count unchanged |
 
@@ -146,7 +147,9 @@ operator's nightly command, not a workflow.
 `ops/e2e/rehearsal.sh`, daily in the CI of the repository that carries the
 deployment's release records and live ladder rungs (this repository carries
 neither, so `deploy-e2e.yml` here runs the hermetic tier, the goat suite and
-the gates): for every open ladder candidate (a record
+the gates; on a pull request it starts for a change to the drivers and the
+paths they read, not for Markdown under them, except
+`docs/operations/goatbuilder-first-run.md`, which doc-as-test runs): for every open ladder candidate (a record
 in state `candidate`) the next step is `--from prod`; for every component whose
 dev rung carries an rc deviation with no open record, `--from dev`. Both
 `rc.sh --dry-run` and `goatbuilder release --dry-run` rehearse it, and the run
@@ -170,7 +173,7 @@ dead candidate. Operator keys never go on a host.
 
 ## Both avenues, three golden paths
 
-The operator's rule, recorded as [ADR 1201](../adr/1201-two-avenues-scripts-documented-cli-supported.md):
+The rule, recorded as [ADR 1201](../adr/1201-two-avenues-scripts-documented-cli-supported.md):
 both avenues — the shell scripts and the `goatbuilder` CLI — stay functional for
 the three golden paths (founder standup, federating node, deployments across
 environments); the CLI is the supported path, the scripts documented. Every tier

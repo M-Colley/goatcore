@@ -1,0 +1,22 @@
+---
+# Runs tasks/schema.yml on localhost; the stand-in docker in bin/ sends its
+# psql to the test's Postgres container and its install-sql to the portal
+# binary the test built (run.sh).
+- name: goat-zenoh-portal-store | registry schema
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  vars:
+    portal_db_container: postgres-a
+    portal_db_name: portal_registry
+    portal_db_user: portal
+    portal_db_owner: portal_registry_owner
+    portal_image: goat-zenoh-portal:schema-test
+    portal_store_install_sql: true
+    portal_container_name: goat-zenoh-portal
+    goatnet_hub_site: site_a
+    goatnet_site: site_a
+    portal_hub_installer_sql: "{{ playbook_dir }}/../../../../../goat-zenoh-portal/installer/hub.sql"
+  tasks:
+    - name: The registry schema
+      ansible.builtin.include_tasks: ../../tasks/schema.yml

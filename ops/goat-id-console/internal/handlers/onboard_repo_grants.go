@@ -101,6 +101,12 @@ func repoSubjectWith(p *onboardstore.Proposal, reg *coalition.Registry, framewor
 // the welcome package surfaces them. Returns the grant outcomes for immediate
 // use (e.g. the auto-email path) — nil when nothing was attempted.
 func (s *Server) grantRepoAccess(ctx context.Context, p *onboardstore.Proposal) []welcome.RepoGrant {
+	// Grants are made, and their outcomes recorded, only at the site that owns
+	// the proposal: a grant made anywhere else could not be recorded on it.
+	if !s.Onboard.Owns(p.OwnerSite) {
+		slog.Info("repo-grant: skipped — another site owns this proposal", "id", p.ID, "owner_site", p.OwnerSite)
+		return nil
+	}
 	token := strings.TrimSpace(s.Cfg.GitHubOnboardToken)
 	if token == "" {
 		// Degrading to no-op is right — a missing token must never fail an

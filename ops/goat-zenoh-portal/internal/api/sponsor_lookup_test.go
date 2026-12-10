@@ -13,8 +13,8 @@ import (
 	"testing"
 
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/config"
-	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/pgtest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registry"
+	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/internal/registrytest"
 	"github.com/usareur-af/goatcore/ops/goat-zenoh-portal/web"
 )
 
@@ -22,7 +22,7 @@ import (
 // console↔portal service secret the lookup accepts.
 func lookupTestServer(t *testing.T) (http.Handler, *registry.Registry, string, string) {
 	t.Helper()
-	reg, err := registry.Open(pgtest.DSN(t))
+	reg, err := registry.Open(registrytest.DSN(t))
 	if err != nil {
 		t.Fatalf("open registry: %v", err)
 	}

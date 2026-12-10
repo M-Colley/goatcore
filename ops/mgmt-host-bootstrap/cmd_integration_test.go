@@ -83,6 +83,18 @@ type testStack struct {
 	MgmtHost string
 	MgmtPort string
 	MgmtURL  string // host-side, e.g. http://127.0.0.1:NN
+
+	MgmtContainer string // the management container's name, for docker exec
+}
+
+// managementImageUnderTest is the management image the stack runs: the pinned
+// stock image, or MGMT_BOOTSTRAP_MANAGEMENT_IMAGE (CI sets it to the fleet
+// image the netbird-mgmt workflow builds, so every test here runs against it).
+func managementImageUnderTest() string {
+	if v := os.Getenv("MGMT_BOOTSTRAP_MANAGEMENT_IMAGE"); v != "" {
+		return v
+	}
+	return managementImage
 }
 
 // stackCounter generates unique names per stack so multiple tests can run
@@ -246,12 +258,19 @@ func startStack(t *testing.T) *testStack {
 	geoDir := seedGeolocationDatadir(t)
 
 	mgmtReq := testcontainers.ContainerRequest{
-		Image:        managementImage,
+		Image:        managementImageUnderTest(),
 		Name:         fmt.Sprintf("%s-mgmt", netName),
 		ExposedPorts: []string{"80/tcp"},
 		Env: map[string]string{
 			"NETBIRD_STORE_ENGINE_POSTGRES_DSN": "host=postgres user=postgres password=testdata dbname=netbird sslmode=disable client_encoding=UTF8",
+			// The fleet image's entrypoint skips schema migrations unless told
+			// (multi-master upgrades); a fresh test database needs them. The
+			// stock image ignores the variable.
+			"NETBIRD_RUN_MIGRATIONS": "true",
 		},
+		// Where the fleet image's service-user command writes a pending
+		// token: a root-owned 0700 tmpfs, as on a host (ADR 1274).
+		Tmpfs:    map[string]string{"/run/goat-bootstrap": "rw,mode=0700"},
 		Cmd:      []string{"management", "--log-file=console"},
 		Networks: []string{net.Name},
 		NetworkAliases: map[string][]string{
@@ -335,6 +354,8 @@ func startStack(t *testing.T) *testStack {
 		MgmtHost: mgmtHost,
 		MgmtPort: mgmtPort.Port(),
 		MgmtURL:  fmt.Sprintf("http://%s:%s", mgmtHost, mgmtPort.Port()),
+
+		MgmtContainer: fmt.Sprintf("%s-mgmt", netName),
 	}
 	return stk
 }
@@ -367,6 +388,10 @@ func TestEndToEnd_CreateAccount_CreateSetupKey_PeerEnrolls(t *testing.T) {
 		t.Fatalf("create-account did not return an account_id\nout: %s", stdout)
 	}
 	t.Logf("created account %s (group %s)", accountID, groupID)
+
+	// The group carries a public id wherever the schema has the column
+	// (NetBird 0.78 and later), so management's GetAccount can read it.
+	assertGroupPublicID(t, stk.DSN, groupID)
 
 	// 2. create-setup-key
 	stdout, err = runCapture(t, binPath, "--dsn", stk.DSN, "create-setup-key",
@@ -790,4 +815,30 @@ func truncate(s string, max int) string {
 		return s
 	}
 	return s[:max] + "...[truncated]"
+}
+
+// assertGroupPublicID fails when the groups table has public_id and the group
+// has none.
+func assertGroupPublicID(t *testing.T, dsn, groupID string) {
+	t.Helper()
+	db, err := sql.Open("pgx", dsn)
+	if err != nil {
+		t.Fatalf("open db: %v", err)
+	}
+	defer db.Close()
+	var has bool
+	if err := db.QueryRow(groupsPublicIDExistSQL).Scan(&has); err != nil {
+		t.Fatalf("check groups.public_id: %v", err)
+	}
+	if !has {
+		t.Logf("groups has no public_id column (NetBird before 0.78)")
+		return
+	}
+	var pid sql.NullString
+	if err := db.QueryRow(`SELECT public_id FROM groups WHERE id = $1`, groupID).Scan(&pid); err != nil {
+		t.Fatalf("read group %s: %v", groupID, err)
+	}
+	if !pid.Valid || pid.String == "" {
+		t.Fatalf("group %s has no public_id; NetBird 0.78+ management cannot read the account", groupID)
+	}
 }

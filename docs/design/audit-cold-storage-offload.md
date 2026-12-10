@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Design of record** as of 2026-05-31. Canonical for new deployments + the rollout pattern for existing ones. |
+| Status | **Built in part.** Design of record as of 2026-05-31. Canonical for new deployments + the rollout pattern for existing ones. Built: the source-side lifecycle (`ops/ansible/roles/audit-subscriber/tasks/lifecycle.yml`), FIFO eviction (`ops/ansible/roles/audit-fifo-evict`), the bucket role (`ops/ansible/roles/cold-storage-bucket/`) and the offload op (`ops/scripts/offload-to-cold.sh`). Not built: cold storage on TSI v3 (§"Storage location"). |
 | ADR | [ADR 0811](../adr/0811-audit-log-integrity.md) — this doc names the concrete substrate for 0811's "1 year online + 6 years archive" tier split. |
 | Block | 95 (new — supersedes the implicit ADR 0811 single-tier model where it landed at all) |
 

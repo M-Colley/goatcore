@@ -63,7 +63,6 @@ tutor-prereq = Enne alustamist: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Värvi tabeli ok/FAIL-sümbol ja verdikt (auto|always|never). `auto` värvib ainult terminali; NO_COLOR ja CLICOLOR_FORCE on ülimuslikud. JSON ja YAML ei ole kunagi värvitud
-help-flag-verbose = Logi stderr-i, mida käivitus teeb — välised käsud, mida see kutsub, ja `update` võrgufaas —, et `-o json|yaml` jääks puhtaks dokumendiks. Või määra RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekundid, mille piires ühendumis-/kättesaadavusfaas peab lõppema, muidu tekib kiire tõrge — see on ainus faas, mis võib kättesaamatu hosti taga blokeeruda (`update`'i serveeritud versiooni pärimine). EI piira play enda käivitust ega binaari allalaadimist (seda piirab seiskumine). Loeb ka GOATBUILDER_TIMEOUT
 help-cmd-completion = Trüki shelli täienduskript stdout-i (`goatbuilder completion zsh >> ~/.zshrc`). Reaalajas kandidaatide jaoks, mida staatiline skript teada ei saa — saidid, komponendid ja goatnetid, mida see checkout deklareerib — ühenda hook käsuga `goatbuilder _complete` (vaata genereeritud skripti päist)
 help-cmd-docs = Käsuviide: `goatbuilder docs` viitab sellele; `--markdown` väljastab kogu viite, läbitud elavast käsupuust, nii et see ei saa `--help`-st kunagi lahku minna
@@ -146,12 +145,6 @@ tutor-l9-title = Seleta viga
 tutor-l9-s2 = Seleta viga tema koodi järgi
 tutor-l9-s3 = Seleta viga tema teksti järgi
 tutor-l10-title = Õpetus 1: ehita uue goatneti esimene sait
-tutor-l10-text =
-    See õppetund ehitab terve goatneti harjutuskoopias. Näidisgoatnet on `zagros`. Selle esimesel saidil, `alpha`, on kaks tuummasinat, üks jälgimismasin ja üks päästemasin.
-
-    Goatbuilderi `standup` käsk seadistab iga masina kindlas järjekorras ja kontrollib igat kirjet. Selle viimane rida ütleb, et sait on valmis. Päris masinatel näitab see rida ka, kui kaua see aega võttis.
-
-    Täielik õpetus on `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Ehita esimene sait, alpha
 tutor-l10-s2 = Kontrolli tulemust
 tutor-l11-title = Õpetus 2: lisa teine sait

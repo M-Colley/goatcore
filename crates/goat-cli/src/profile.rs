@@ -104,6 +104,12 @@ impl Profile {
     pub fn key_path(&self) -> PathBuf {
         self.context_dir().join("mtls.key.pem")
     }
+    /// The member's suite v2 hybrid key seed (32 bytes, mode 0600), next to its
+    /// P-256 key: written by `grant-keyd keypackage --seed-out`. Absent until the
+    /// member generates one; needed only to open a v2 slot.
+    pub fn hybrid_seed_path(&self) -> PathBuf {
+        self.context_dir().join("xwing.seed")
+    }
     pub fn ca_roots_path(&self) -> PathBuf {
         self.context_dir().join("ca-roots.pem")
     }
@@ -409,7 +415,39 @@ impl Profile {
                 ),
             })?;
 
-        Ok(panoscope_core::netbird::NetbirdClient::new(mgmt_url, token))
+        let bad_roots = |why: String| crate::errors::GoatError::ProfileMissing {
+            context: self.context.clone(),
+            hint: format!(
+                "{} names the CA a NetBird management may chain to, and {why}; fix or remove it",
+                self.ca_roots_path().display()
+            ),
+        };
+        let roots = self.netbird_tls_roots().map_err(bad_roots)?;
+        panoscope_core::netbird::NetbirdClient::with_roots(mgmt_url, token, &roots)
+            .map_err(bad_roots)
+    }
+
+    /// The CA certificates this context names (its `ca-roots.pem`), which a
+    /// NetBird management server's certificate may chain to besides the public
+    /// roots: a goatlite's management serves a certificate its goatnet's own CA
+    /// signed. Nothing else is added; empty when the context has no such file.
+    /// A file that cannot be read, or larger than any set of roots (1 MiB), is
+    /// an error, never taken as no roots.
+    pub fn netbird_tls_roots(&self) -> Result<Vec<u8>, String> {
+        use std::io::Read;
+        let f = match std::fs::File::open(self.ca_roots_path()) {
+            Ok(f) => f,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(format!("it cannot be read: {e}")),
+        };
+        let mut pem = Vec::new();
+        f.take(1 << 20 | 1)
+            .read_to_end(&mut pem)
+            .map_err(|e| format!("it cannot be read: {e}"))?;
+        if pem.len() > 1 << 20 {
+            return Err("it is larger than 1 MiB".into());
+        }
+        Ok(pem)
     }
 
     /// Best-effort derive the NetBird mgmt URL from the profile's
@@ -475,6 +513,38 @@ impl Profile {
     }
 }
 
+/// A goatnet's NetBird ML-KEM mode (ADR 1303), the value of `netbird_pq_mlkem`
+/// in its goatnet.toml, derived from the `pq_mlkem_enabled` and `pq_mlkem_strict`
+/// group_vars. Each NetBird client runs the stricter of its own flag and the
+/// management account's floor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PqMlkemMode {
+    Off,
+    Permissive,
+    Strict,
+}
+
+impl PqMlkemMode {
+    /// `off`, `permissive` or `strict`; anything else is `None`.
+    pub fn parse(v: &str) -> Option<Self> {
+        match v.trim() {
+            "off" => Some(Self::Off),
+            "permissive" => Some(Self::Permissive),
+            "strict" => Some(Self::Strict),
+            _ => None,
+        }
+    }
+
+    /// The `netbird up` flags for this mode: none when off.
+    pub fn up_flags(self) -> &'static [&'static str] {
+        match self {
+            Self::Off => &[],
+            Self::Permissive => &["--enable-pq-mlkem"],
+            Self::Strict => &["--enable-pq-mlkem", "--pq-mlkem-strict"],
+        }
+    }
+}
+
 /// Tiny TOML field extractor — same shape as cmd::doctor::parse_endpoints.
 /// Kept here so subcommand modules don't each re-implement it.
 /// Per-goatnet service endpoints the native onboard needs, read from the active
@@ -503,6 +573,10 @@ pub struct GoatnetEndpoints {
     /// value alone rather than guessing; turning a transport ON by omission is
     /// the one mistake this must not make.
     pub netbird_rosenpass: Option<bool>,
+    /// NetBird's hybrid ML-KEM mode (ADR 1303) — mirrors `pq_mlkem_enabled` and
+    /// `pq_mlkem_strict` as one of `off`, `permissive` or `strict`. Absent or
+    /// unparseable = `None`, and no ML-KEM flag is added.
+    pub netbird_pq_mlkem: Option<PqMlkemMode>,
     /// Ory public auth URL for this goatnet.
     pub ory_auth_url: Option<String>,
     /// SSH delegate for the site's Kratos admin API, and the account to use.
@@ -523,6 +597,57 @@ pub struct GoatnetEndpoints {
 }
 
 impl Profile {
+    /// The context whose profile describes `env`'s goatnet, by the rule
+    /// [`Self::goatnet_endpoints_for`] uses: this one when it names `env` or no
+    /// goatnet, else the sibling context that names `env`; None when none does.
+    pub fn profile_for_goatnet(&self, env: Option<&str>) -> Option<Profile> {
+        let own = self.goatnet_endpoints();
+        let (Some(env), Some(named)) = (env, own.goatnet.as_deref()) else {
+            return Some(self.clone());
+        };
+        if named == env {
+            return Some(self.clone());
+        }
+        for e in std::fs::read_dir(self.contexts_dir()).ok()?.flatten() {
+            let name = e.file_name().to_string_lossy().to_string();
+            if name.ends_with(".bak") || name == self.context {
+                continue;
+            }
+            let sibling = Profile {
+                dir: self.dir.clone(),
+                context: name,
+            };
+            if sibling.goatnet_endpoints().goatnet.as_deref() == Some(env) {
+                return Some(sibling);
+            }
+        }
+        None
+    }
+
+    /// A NetBird client for `env`'s management at `mgmt_url`: the public roots,
+    /// and the CA certificates of the context that describes `env`'s goatnet
+    /// (the one its NetBird endpoints were read from). Unusable roots are an
+    /// error, never dropped.
+    pub fn netbird_client_for(
+        &self,
+        env: Option<&str>,
+        mgmt_url: String,
+        token: String,
+    ) -> Result<panoscope_core::netbird::NetbirdClient, String> {
+        let p = self
+            .profile_for_goatnet(env)
+            .unwrap_or_else(|| self.clone());
+        let at = |e: String| {
+            format!(
+                "context {}'s {}: {e}",
+                p.context,
+                p.ca_roots_path().display()
+            )
+        };
+        let roots = p.netbird_tls_roots().map_err(at)?;
+        panoscope_core::netbird::NetbirdClient::with_roots(mgmt_url, token, &roots).map_err(at)
+    }
+
     /// The per-goatnet endpoints that apply to `env` (an `--env` goatnet).
     ///
     /// A command can act on a goatnet other than the active context's
@@ -579,6 +704,7 @@ impl Profile {
                 "false" | "0" | "no" => Some(false),
                 _ => None, // an unparseable value must not silently mean false
             }),
+            netbird_pq_mlkem: g("netbird_pq_mlkem").and_then(|v| PqMlkemMode::parse(&v)),
             ory_auth_url: g("ory_auth_url"),
             ory_ssh_host: g("ory_ssh_host"),
             ory_ssh_user: g("ory_ssh_user"),
@@ -671,6 +797,42 @@ mod tests {
             zagros.goatnet_endpoints_for(None).goatnet.as_deref(),
             Some("zagros")
         );
+    }
+
+    #[test]
+    fn a_netbird_client_for_another_goatnet_trusts_that_goatnets_ca() {
+        let tmp = tempfile::tempdir().unwrap();
+        let zagros = ctx_with(tmp.path(), "zagros", "goatnet = \"zagros\"\n");
+        let nova = ctx_with(tmp.path(), "nova-op", "goatnet = \"nova\"\n");
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let ca = params
+            .self_signed(&rcgen::KeyPair::generate().unwrap())
+            .unwrap()
+            .pem();
+        let bad = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+        let client = |env: &str| {
+            zagros.netbird_client_for(Some(env), "https://nb.example.org".into(), "t".into())
+        };
+        // Each goatnet's client reads its own context's roots, and only those.
+        std::fs::write(zagros.ca_roots_path(), bad).unwrap();
+        std::fs::write(nova.ca_roots_path(), &ca).unwrap();
+        assert!(
+            client("nova").is_ok(),
+            "--env nova from the zagros context: nova's CA"
+        );
+        let e = client("zagros")
+            .err()
+            .expect("zagros's unusable CA is refused");
+        assert!(e.contains("context zagros's"), "{e}");
+        std::fs::write(zagros.ca_roots_path(), &ca).unwrap();
+        std::fs::write(nova.ca_roots_path(), bad).unwrap();
+        assert!(client("zagros").is_ok());
+        let e = client("nova").err().expect("nova's unusable CA is refused");
+        assert!(e.contains("context nova-op's"), "{e}");
+        // A context with no ca-roots.pem: the public roots alone.
+        std::fs::remove_file(nova.ca_roots_path()).unwrap();
+        assert!(client("nova").is_ok());
     }
 
     #[test]
@@ -1001,5 +1163,68 @@ mod portal_token_env_tests {
         if let Some(v) = prev {
             unsafe { std::env::set_var("GOAT_PORTAL_TOKEN", v) };
         }
+    }
+}
+
+#[cfg(test)]
+mod tls_roots_tests {
+    use super::Profile;
+
+    #[test]
+    fn only_the_contexts_own_roots_are_added() {
+        let t = tempfile::tempdir().unwrap();
+        let p = Profile {
+            dir: t.path().to_path_buf(),
+            context: "zagros".into(),
+        };
+        assert!(
+            p.netbird_tls_roots().unwrap().is_empty(),
+            "a context that names no CA adds none"
+        );
+        std::fs::create_dir_all(p.context_dir()).unwrap();
+        std::fs::write(
+            p.ca_roots_path(),
+            "-----BEGIN CERTIFICATE-----\nCTX\n-----END CERTIFICATE-----\n",
+        )
+        .unwrap();
+        assert_eq!(
+            String::from_utf8(p.netbird_tls_roots().unwrap())
+                .unwrap()
+                .matches("BEGIN CERTIFICATE")
+                .count(),
+            1
+        );
+        // Another context's roots are not this one's.
+        let q = Profile {
+            dir: t.path().to_path_buf(),
+            context: "beta".into(),
+        };
+        assert!(q.netbird_tls_roots().unwrap().is_empty());
+        // Too large to be a set of roots: an error, not "none".
+        std::fs::write(p.ca_roots_path(), vec![b'a'; (1 << 20) + 2]).unwrap();
+        assert!(p
+            .netbird_tls_roots()
+            .unwrap_err()
+            .contains("larger than 1 MiB"));
+    }
+
+    #[test]
+    fn a_goatnet_ca_reaches_the_client_and_a_bad_one_is_refused() {
+        let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+        params.is_ca = rcgen::IsCa::Ca(rcgen::BasicConstraints::Unconstrained);
+        let key = rcgen::KeyPair::generate().unwrap();
+        let ca = params.self_signed(&key).unwrap().pem();
+        let url = || "https://netbird.zagros.example.org".to_string();
+        let c =
+            panoscope_core::netbird::NetbirdClient::with_roots(url(), "t".into(), ca.as_bytes())
+                .unwrap();
+        assert!(c.is_enabled());
+        let bad = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+        assert!(panoscope_core::netbird::NetbirdClient::with_roots(
+            url(),
+            "t".into(),
+            bad.as_bytes()
+        )
+        .is_err());
     }
 }

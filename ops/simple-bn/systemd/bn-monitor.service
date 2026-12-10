@@ -1,12 +1,13 @@
 # SPDX-License-Identifier: Apache-2.0
 # Boundary monitor. Binds the node's mesh address (wt0) only; serves the status files in /run/simple-bn.
+# BN_MONITOR_ARGS (TLS, FIPS) comes from the role's drop-in, goat-tls.conf, when simple_bn_monitor_tls is on.
 [Unit]
 Description=Boundary monitor: read-only status page for this node's boundary services, mesh address only
 After=network-online.target netbird.service simple-bn-sender.service
 Wants=network-online.target
 
 [Service]
-ExecStart=/bin/sh -c 'exec /usr/bin/python3 /opt/simple-bn/bn_monitor.py --bind "$(ip -4 -o addr show wt0 | awk "{print \\$4}" | cut -d/ -f1)" --port 8740 --status-dir /run/simple-bn'
+ExecStart=/bin/sh -c 'exec /usr/bin/python3 /opt/simple-bn/bn_monitor.py --bind "$(ip -4 -o addr show wt0 | awk "{print \\$4}" | cut -d/ -f1)" --port 8740 --status-dir /run/simple-bn ${BN_MONITOR_ARGS}'
 Restart=always
 RestartSec=10
 DynamicUser=yes

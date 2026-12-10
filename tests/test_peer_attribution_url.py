@@ -51,8 +51,6 @@ class PeerAttributionUrlTests(unittest.TestCase):
         self.assertIn(("/api/peers", "Token fake-token"), FakeNetBird.seen)
 
     def test_onboarding_passes_the_existing_url_option(self):
-        import yaml
-        play = yaml.safe_load((ROOT / "ops/ansible/operator-onboard.yml").read_text())[0]
         text = (ROOT / "ops/ansible/operator-onboard.yml").read_text()
         self.assertIn("['--api-url', netbird_site_url_map[item]]", text)
         self.assertNotIn("['--url',", text)

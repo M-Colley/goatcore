@@ -55,7 +55,7 @@ func legacyReissueSlot(t *testing.T, salt string, onboardIdentity string) reissu
 		t.Fatal(err)
 	}
 	x(`UPDATE machine_grants SET granted_at = $1, updated_at = $1 WHERE custodian = $2`, tAssign+100, p.SlotID)
-	x(`UPDATE grants SET created_at = $1 WHERE id = $2`, tAssign+100, g.ID)
+	fixtureUpdateGrants(t, r.DB(), `UPDATE grants SET created_at = $1 WHERE id = $2`, tAssign+100, g.ID)
 	// A rotate during the assignment makes it a candidate (two bare leaves).
 	x(`INSERT INTO audit_events (occurred_at, actor, action, target, details) VALUES ($1,'op','vendor-rotate',$2,'{}')`, tAssign+200, p.SlotID)
 	return reissueCase{r: r, slot: p.SlotID, tAssign: tAssign, grant: g.ID}
@@ -168,7 +168,7 @@ func TestReissueCutoff_cases(t *testing.T) {
 		s := legacyReissueSlot(t, "rc-native", "")
 		s.restamp(t, s.tAssign+60, idA)
 		s.exec(t, `UPDATE machine_grants SET granted_at = $1 WHERE custodian = $2`, s.tAssign+10, s.slot)
-		s.exec(t, `UPDATE grants SET created_at = $1 WHERE id = $2`, s.tAssign+10, s.grant)
+		fixtureUpdateGrants(t, s.r.DB(), `UPDATE grants SET created_at = $1 WHERE id = $2`, s.tAssign+10, s.grant)
 		mustKeep(t, s, "native")
 	})
 }

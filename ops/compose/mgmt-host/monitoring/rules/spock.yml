@@ -25,19 +25,14 @@ groups:
     interval: 30s
     rules:
 
-      # Replication lag — any subscription lagging > 60s. Metric
-      # produced by the spock_subscription_lag custom query in
-      # monitoring/postgres-exporter-queries.yml.
-      - alert: SpockSubscriptionLag
-        expr: spock_subscription_lag_seconds > 60
-        for: 2m
-        labels:
-          severity: warning
-          component: spock
-        annotations:
-          summary: "Spock subscription {{ $labels.subscription_name }} at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} lagging >60s for 2m"
-          description: "Replication replay lag exceeds 60s. Check network path to provider, provider WAL senders, and subscriber apply worker. Sustained lag past a few minutes can cascade into slot-retention issues."
-          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
+      # No subscriber-side lag alert. Spock 5's sub_show_status() has no lag
+      # column, and spock.lag_tracker's lag is the time since the last change
+      # arrived: it grows without end on a database nobody writes to (measured
+      # past 370 s seven minutes after the last write, subscriptions
+      # replicating), so an alert on it would fire on every quiet database.
+      # The replication backlog is measured at the provider instead:
+      # SpockSlotWALSenderLag (pg_stat_replication_pending_bytes), below.
+
 
       # Slot invalidated — urgent, rebuild required. Metric comes
       # from the pg_replication_slots custom query.
@@ -84,10 +79,11 @@ groups:
       # Block 52A.1 — subscription stuck in non-replicating state.
       # spock.sub_show_status() exposes status as one of:
       #   replicating | initializing | down | unknown
-      # Lag-based alerts go quiet when status != 'replicating' (lag
-      # column is 0 / NULL), so a silent halt won't fire SpockSubscriptionLag.
+      # A halted subscription sends no backlog, so the provider-side
+      # SpockSlotWALSenderLag stays quiet when status != 'replicating'.
       # This alert closes that gap. spock_subscription_lag_replicating is
-      # the 0/1 gauge from the spock_subscription_lag custom query.
+      # the 0/1 gauge from the spock_subscription_lag custom query, one
+      # series per subscription in each replicated database (datname).
       - alert: SpockSubscriptionNotReplicating
         expr: spock_subscription_lag_replicating == 0
         for: 2m
@@ -95,9 +91,62 @@ groups:
           severity: critical
           component: spock
         annotations:
-          summary: "Spock subscription {{ $labels.subscription_name }} at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} not replicating for 2m"
-          description: "Subscription status is not 'replicating' (likely 'down' or 'initializing'). Lag metrics are unreliable in this state. Run `psql netbird -c 'SELECT * FROM spock.sub_show_status();'` on the subscribing node to see the exact status. Common causes: apply worker crashed (check Postgres logs), provider unreachable, or a replicated DDL replay error stopping the apply queue. See post-partition convergence runbook for rejoin scenarios."
+          summary: "Spock subscription {{ $labels.subscription_name }} ({{ $labels.datname }}) at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} not replicating for 2m"
+          description: "Subscription status is not 'replicating' (likely 'down' or 'initializing'). Lag metrics are unreliable in this state. Run `psql {{ $labels.datname }} -c 'SELECT * FROM spock.sub_show_status();'` on the subscribing node to see the exact status. Common causes: apply worker crashed (check Postgres logs), provider unreachable, or a replicated DDL replay error stopping the apply queue. See post-partition convergence runbook for rejoin scenarios."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
+
+      # A mesh subscription that is not replicating, including one that
+      # never started. Expected: spock_mesh_expected_subscriptions, one per
+      # declared peer site for each replicated database, written by the
+      # spock-mesh-peering and ory-narrow-repset roles from the deployment's
+      # peers. Replicating: spock_mesh_subscriptions_replicating, the
+      # subscriptions whose status reads 'replicating' in that database. A
+      # subscription that was never created, or whose status row is missing
+      # because its worker never started, has no series of its own and
+      # SpockSubscriptionNotReplicating cannot see it; it still counts here.
+      # The `or ... * 0` makes a database with no series read 0.
+      - alert: SpockMeshSubscriptionsMissing
+        expr: |
+          max by (datname) (spock_mesh_expected_subscriptions)
+            > on (datname)
+          (max by (datname) (spock_mesh_subscriptions_replicating)
+             or max by (datname) (spock_mesh_expected_subscriptions) * 0)
+        for: 5m
+        labels:
+          severity: critical
+          component: spock
+        annotations:
+          summary: "Spock mesh at {{ $externalLabels.site }}: fewer {{ $labels.datname }} subscriptions replicating than the declared peers need"
+          description: "This site should hold one replicating subscription to each declared peer site in {{ $labels.datname }}; fewer have read 'replicating' for 5m. A subscription may never have been created, may be down, or may never have started (its apply worker or Spock manager had no background worker slot: see PostgresBackgroundWorkersNearLimit and SpockApplyWorkersMissing). Run `psql {{ $labels.datname }} -c 'SELECT * FROM spock.sub_show_status();'` and compare with the peers in the inventory; re-run spock-mesh-peering (or ory-narrow-repset for kratos and hydra) to create a missing one."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/spock-mesh-peering.md"
+
+      # Enabled subscriptions whose apply worker is not running, per database.
+      # Read from the catalog (spock.subscription) and pg_stat_activity, so it
+      # holds even when Spock's manager for the database never started.
+      - alert: SpockApplyWorkersMissing
+        expr: spock_mesh_subscriptions_configured > spock_mesh_subscriptions_running
+        for: 5m
+        labels:
+          severity: critical
+          component: spock
+        annotations:
+          summary: "Spock at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }}: {{ $labels.datname }} has enabled subscriptions with no apply worker running"
+          description: "spock.subscription in {{ $labels.datname }} lists more enabled subscriptions than there are Spock apply workers running for it, for 5m: those subscriptions replicate nothing. The usual cause is no free background worker slot (max_worker_processes; see PostgresBackgroundWorkersNearLimit), or Spock's manager for the database not running. Check the Postgres log, then `SELECT backend_type, datname FROM pg_stat_activity WHERE backend_type LIKE 'spock%';`."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/postgres/spock/README.md"
+
+      # The background worker pool nearly full: the next apply worker or
+      # Spock manager to start may find no slot. Early warning for the two
+      # alerts above.
+      - alert: PostgresBackgroundWorkersNearLimit
+        expr: pg_background_workers_in_use >= 0.85 * pg_background_workers_max
+        for: 10m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "Postgres at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} uses {{ $value }} of its background worker slots (max_worker_processes)"
+          description: "At least 85% of max_worker_processes is in use for 10m. Spock runs one apply worker per subscription and one manager per replicated database, and parallel queries draw from the same pool; when it is full, a new subscription's worker does not start and replicates nothing. Raise max_worker_processes (ops/postgres/spock/conf/postgresql.conf) to at least 3 x sites + 3 for a mesh of three replicated databases (per site: one apply worker per other site per database, one Spock manager per database, the Spock supervisor, the spock_failover_slots worker and the logical replication launcher), plus max_parallel_workers (8 by default). It takes effect at a Postgres restart; on a site with a streaming pair, restart the standby first. ops/postgres/spock/README.md has the counts."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/postgres/spock/README.md"
 
       # Block 52A.1 — replication slot reports inactive even though
       # the subscription view may report 'replicating'. This is the
@@ -149,7 +198,7 @@ groups:
           severity: warning
           component: spock
         annotations:
-          summary: "ACE drift-watch detected {{ $value }} divergent rows on {{ $labels.db }}/{{ $labels.table_pair }} at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }}"
+          summary: "ACE drift-watch detected {{ $value }} divergent rows on {{ $labels.db }}/{{ with $labels.schema }}{{ . }}.{{ end }}{{ $labels.table_pair }} at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }}"
           description: "pgEdge ACE row-level diff found a non-empty result on this table-pair. L1 (Spock) is supposed to keep these in sync within seconds. A non-empty diff means either Spock missed an apply (rare bug or partition aftermath), an out-of-band SQL bypass occurred (forbidden per ADR 1010 D4), or the LWW resolution surfaced a column-level loss. Investigate via post-partition convergence runbook §4."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
 
@@ -174,15 +223,119 @@ groups:
       # that table per peer (spock_ceiling_refused_rows, the table as it
       # stands). drift-watch runs hourly, so the window is 2h. Critical: with
       # reason not_hub, a site wrote a grant past its own guard.
-      - alert: SpockCeilingRefused
-        expr: increase(spock_ceiling_refused_rows[2h]) > 0
+      # A subscription that reads replicating while tables it is copying stay
+      # unfinished: their rows are short at that peer until the copy ends. A
+      # copy that cannot finish retries without end. drift-watch runs hourly,
+      # so two runs in a row.
+      - alert: SpockTableCopyStuck
+        expr: spock_table_sync_pending_tables > 0
+        for: 2h
         labels:
           severity: critical
           component: spock
         annotations:
-          summary: "Peer {{ $labels.peer }} refused {{ $value | printf \"%.0f\" }} platform-admin grant(s) not made at the hub"
-          description: "The platform-admin guard at peer {{ $labels.peer }} (database {{ $labels.db }}) applied a replicated grant of PLATFORM-ADMIN without the group (ADR 1205 D10). Read goat_ceiling_refused there for the identity, the sending node (origin), the reason, the groups as received and committed_at. Reason not_hub: the sending site made the grant past its own guard; treat that site as broken into and consider the hub's sever_site (ADR 1205 D4). Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason no_hub: goat.hub_site is not set at the peer; set goatnet_hub_site and run the ory-narrow-repset role."
-          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/adr/1205-the-highest-echelon-site-overrides-and-can-sever-every-other-site.md"
+          summary: "Peer {{ $labels.peer }} has {{ $value | printf \"%.0f\" }} table(s) in {{ $labels.db }} its subscription has not finished copying"
+          description: "An enabled subscription at peer {{ $labels.peer }} (database {{ $labels.db }}) has tables whose copy is not finished (spock.local_sync_status not 'r') for two drift-watch runs; those tables are short there. A copy that cannot finish logs 'BEGIN on target node failed' at that peer. Copy them again with spock-reseed.py (--copy-as owner where the replication login is not a superuser)."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/spock-site-rebuild.md"
+
+      # SpockCeilingRefused (ADR 1205 D10) is in the shared goat-obs rules,
+      # ops/compose/goat-obs/prometheus/rules/spock-ceiling.yml, which this stack
+      # and a site's obs machine both install.
+
+      # A replicated change of the portal registry arrived from a site that may
+      # not write it (registry schema version 22, ADR 1295): a slot's enrolment
+      # record from a site that does not own the slot, or a re-stamp from a site
+      # that is not the hub, or any such change while a subscription forwards
+      # origins or the sending node cannot be read. The receiving site kept its
+      # own values and logged the change in portal_apply_refused; drift-watch
+      # counts that table per peer, hourly, so the window is 2h. The series
+      # carries schema when the registry is a schema of goat_admin
+      # (admin_stores_shared_database, ADR 1296).
+      - alert: SpockApplyRefused
+        expr: increase(spock_apply_refused_rows[2h]) > 0
+        labels:
+          severity: critical
+          component: spock
+        annotations:
+          summary: "Peer {{ $labels.peer }} did not apply {{ $value | printf \"%.0f\" }} portal registry change(s) from a site that may not write them"
+          description: "The portal registry at peer {{ $labels.peer }} (database {{ $labels.db }}{{ with $labels.schema }}, schema {{ . }}{{ end }}) kept its own values for replicated changes that came from a site that may not write them (ADR 1295). Read portal_apply_refused there for the table, the key, the sending node, the reason, the values as received and committed_at. Reason not_owner or not_hub: the sending site wrote a slot record it does not own or a re-stamp away from the hub; the sites now differ on that slot until the owner, or the hub for a re-stamp, writes it again. Reason forwarding: a subscription at the peer has non-empty forward_origins, which ADR 1205 D9 forbids; recreate it with none. Reason unknown: the installer's readers (goat_installer.sending_node) are missing or could not name the sender; run the goat-zenoh-portal-store role."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/adr/1295-the-portal-registry-applies-a-replicated-record-only-from-a-site-that-may-write-it.md"
+
+      # A NetBird account without exactly one owner (rule X6). A demotion caps
+      # a user's role at every site, an owner's included, so a transfer of
+      # ownership to a user that crosses that user's demotion at another site
+      # leaves the account with no owner. NetBird refuses any transfer then.
+      # drift-watch counts goat_netbird_role_report() per peer, hourly.
+      - alert: NetBirdAccountOwnerCount
+        expr: spock_netbird_accounts_owner_count_wrong > 0
+        for: 5m
+        labels:
+          severity: critical
+          component: spock
+        annotations:
+          summary: "Peer {{ $labels.peer }} has {{ $value | printf \"%.0f\" }} NetBird account(s) without exactly one owner"
+          description: "At peer {{ $labels.peer }}, SELECT * FROM goat_netbird_role_report() in the netbird database lists each account and its owner count. No owner: a transfer of ownership crossed the new owner's demotion at another site, and the demotion holds. NetBird refuses a transfer without an owner, so a person decides who owns the account and runs, as root on one NetBird site host, goat-reinstate-netbird-role --user <id> --actor <name> --reason <text> --set-owner. It lifts that user's role caps and refuses a service or blocked user. Then restart NetBird management at that site, as goat-netbird-owner-promote.yml does. More than one owner: two sites each repaired the account; one owner transfers ownership to the other in the NetBird dashboard, which leaves one."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+
+      # A NetBird user held above a standing role cap (rule X6). The guard
+      # lowers every write above a cap and re-applies a cap when it arrives, so
+      # a count that stands across two drift-watch runs means the guard at that
+      # peer is not acting.
+      - alert: NetBirdRoleHeldAboveCap
+        expr: spock_netbird_role_held_above_cap > 0
+        for: 2h
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "Peer {{ $labels.peer }} holds {{ $value | printf \"%.0f\" }} NetBird user(s) above a role cap"
+          description: "At peer {{ $labels.peer }}, SELECT * FROM goat_netbird_role_report() in the netbird database lists each user. Check the guard's triggers there (goat_guard_role, goat_capture_role) and run SELECT goat_revocation_sweep(); to re-apply every standing revocation."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+
+      # drift-watch could not run a peer's NetBird role report, so the two
+      # alerts above cannot fire for that peer.
+      - alert: NetBirdRoleReportUnreadable
+        expr: spock_netbird_role_report_readable == 0
+        for: 2h
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "drift-watch cannot read peer {{ $labels.peer }}'s NetBird role report"
+          description: "At peer {{ $labels.peer }}, the user spock-drift-watch connects as needs EXECUTE on goat_netbird_role_report() and the functions it calls, and SELECT on users and goat_revocations, in the netbird database. Until then NetBirdAccountOwnerCount and NetBirdRoleHeldAboveCap cannot fire for that peer."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-drift-watch/README.md"
+
+      # One peer without the NetBird role caps while another peer of the same
+      # drift-watch site has them. A goatnet with the guard off everywhere
+      # reports 0 at every peer and stays silent.
+      - alert: NetBirdRoleCapsMissing
+        expr: |
+          spock_netbird_role_caps_installed == 0
+            and on (site) (max by (site) (spock_netbird_role_caps_installed) == 1)
+        for: 2h
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "Peer {{ $labels.peer }} has no NetBird role caps while another peer has them"
+          description: "At peer {{ $labels.peer }} the netbird database has no goat_netbird_role_report(): its guard is older or its role caps were removed (netbird-role-caps-remove.sql). While any peer lacks them, no site records a role demotion (the staged kinds are not live). Run spock-mesh-peering for that peer, or finish the rollback at every peer."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-drift-watch/README.md"
+
+      # A heal replaced a row by last-write-wins: two sites wrote different
+      # rows under one key while cut off, and one site's row is gone at both.
+      # The row compare above reports such a table equal; this reads Spock's
+      # own log through drift-watch (spock_ace_lww_lost_rows, a count of the
+      # log as it stands). drift-watch runs hourly, so the window is 2h. Unlike
+      # SpockConflictLogged it ignores a conflict whose two versions were equal.
+      - alert: SpockHealReplacedRow
+        expr: increase(spock_ace_lww_lost_rows[2h]) > 0
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "A heal replaced {{ $value | printf \"%.0f\" }} row(s) of {{ $labels.db }}.{{ with $labels.schema }}{{ . }}.{{ end }}{{ $labels.table }} by last-write-wins, at peer {{ $labels.peer }}"
+          description: "A heal replaced a row by last-write-wins; check spock.resolutions on peer {{ $labels.peer }} (database {{ $labels.db }}, {{ with $labels.schema }}schema {{ . }}, {{ end }}table {{ $labels.table }}). Two sites wrote different rows under one key while cut off; the kept version is at both sites and the other is in the log's local_tuple or remote_tuple. Decide whether the lost version must be written back. Post-partition runbook §3."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
 
   - name: spock.conflicts
     interval: 30s
@@ -231,3 +384,81 @@ groups:
           summary: "postgres-exporter at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }}:{{ $labels.instance }} unreachable for 2m"
           description: "Prometheus cannot scrape postgres-exporter. Either the exporter is down, or postgres itself is down (exporter fails open on a dead DB). Check `docker compose ps postgres postgres-exporter` on the mgmt-host."
           runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/operations/post-partition-convergence-runbook.md"
+
+  # The exporter itself. A query that fails on every scrape leaves its alert
+  # without a series, so the alert stays silent whatever happens: it is
+  # indistinguishable from a healthy one. The Spock subscription query once
+  # ran only in `postgres`, which has no spock schema, and
+  # SpockSubscriptionNotReplicating could not fire.
+  - name: postgres.exporter
+    interval: 30s
+    rules:
+      - alert: PostgresExporterScrapeFailing
+        expr: pg_exporter_last_scrape_error == 1
+        for: 15m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "postgres-exporter at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} has failed a query on every scrape for 15m"
+          description: "pg_exporter_last_scrape_error is 1: at least one query in monitoring/postgres-exporter-queries.yml fails, and the alerts that read its metrics have no series and cannot fire. `docker logs postgres-exporter` names the query and the database (\"Error running query on database\"). Usual causes: a query run in a database without the spock schema, a missing grant for the monitoring role, or a database the exporter cannot reach."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/replication-consistency-observability.md"
+
+  # The owner's re-assert after heal (island-mode-write-inventory.md section
+  # 11). spock-hub-directives writes both gauges through the node_exporter
+  # textfile collector every 30 s.
+  - name: kratos.owner_reassert
+    interval: 30s
+    rules:
+
+      # An identity queued for re-issue has had 3 attempts in the last hour,
+      # failed or not, and waits for the next hour.
+      - alert: GoatOwnerReassertCapped
+        expr: goat_owner_reassert_capped > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} identity at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} waits for the owner's re-assert after heal: 3 attempts in the last hour"
+          description: "spock-hub-directives at this site re-issues the identities it queued after a partition healed (island-mode-write-inventory.md section 11). An identity with 3 attempts in one hour waits. In the site's Kratos database, SELECT * FROM goat_owner_reassert_list() names it and its attempts; goat_owner_reassert_tries holds each attempt. A failure usually means a guard refused the re-issued row; the identity converges once the cause is fixed and the next hour's attempt succeeds."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+
+      # A re-issue received here left an identity without a first-factor
+      # credential, an identifier or an address it had here.
+      - alert: GoatOwnerReshipShort
+        expr: goat_owner_reship_short > 0
+        for: 5m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "{{ $value | printf \"%.0f\" }} re-issue(s) received at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} left an identity short of a credential, identifier or address it had there"
+          description: "The owner re-issued an identity after a partition healed, and this site, which dropped its own rows of the identity to take the owner's, did not end with a first-factor credential, an identifier or an address it had: a change of the re-issue could not be applied here. The person may be unable to sign in at this site. In the site's Kratos database, SELECT * FROM goat_owner_reship_short names the identity, the credential type or address table, the reason and the sending node; compare with the owner's rows and correct the conflict there (an identifier another identity holds, for example)."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/docs/design/island-mode-write-inventory.md"
+
+      # The runner has stopped: its last textfile stays, so every gauge above
+      # keeps its last value (usually 0) and its alert stays silent.
+      - alert: GoatHubDirectivesStale
+        expr: time() - goat_hub_directives_last_run_seconds > 300
+        for: 5m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "spock-hub-directives at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} has not completed a run in over 5 minutes"
+          description: "The runner (spock-hub-directives.timer, every spock_hub_directives_interval_sec, 30 s by default) writes goat_hub_directives_last_run_seconds at the end of each run. While it does not run, hub directives are not applied, identities queued for the owner's re-assert after heal are not re-issued, and every gauge it writes keeps its last value, so the alerts on them stay silent. Check `systemctl status spock-hub-directives.service` and its journal at the site."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-hub-directives/README.md"
+
+      # The runner runs but cannot read the counts: the four gauges are not
+      # written and their alerts cannot fire.
+      - alert: GoatOwnerReassertCountsFailing
+        expr: goat_owner_reassert_counts_ok == 0
+        for: 5m
+        labels:
+          severity: warning
+          component: spock
+        annotations:
+          summary: "spock-hub-directives at {{ with $labels.site }}{{ . }}{{ else }}{{ $externalLabels.site }}{{ end }} cannot read the owner's re-assert counts"
+          description: "The query SELECT * FROM public.goat_owner_reassert_counts() in the site's Kratos database fails, so goat_owner_reassert_pending, capped, failing and goat_owner_reship_short are not written and their alerts cannot fire. The runner's journal at the site has the error; usual causes are a Kratos database the runner cannot reach or a hub-authority install that did not complete (re-run the ory-narrow-repset role)."
+          runbook_url: "https://github.com/usareur-af/goatcore/blob/main/ops/ansible/roles/spock-hub-directives/README.md"

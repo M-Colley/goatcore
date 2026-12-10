@@ -31,16 +31,13 @@
 # mgmt_host_compose_watch_metrics_dir, whose default is the common case. A wrong
 # path means compose-orphans.yml alerts on a series that never exists.
 - name: "[Block 78E] Ensure node_exporter textfile-collector dir exists"
-  ansible.builtin.file:
-    path: "{{ mgmt_host_compose_watch_metrics_dir }}"
-    state: directory
-    owner: root
-    group: root
-    mode: "0755"
+  ansible.builtin.include_tasks: "../../../tasks/node-exporter-textfile-dir.yml"
+  vars:
+    textfile_dir_path: "{{ mgmt_host_compose_watch_metrics_dir }}"
 
 - name: "[Block 78E] Ensure jq is installed (required by watcher's metric-emit step)"
   ansible.builtin.apt:
-    name: jq
+    name: "{{ mgmt_host_compose_watch_packages }}"
     state: present
     update_cache: false
   when: ansible_os_family == 'Debian'
@@ -92,6 +89,7 @@
 # script already supports the env var (commit 08e22d4); this drop-in
 # plumbs the Ansible-managed value through the systemd unit.
 - name: Render mgmt-host-compose-watch env drop-in
+  diff: false
   ansible.builtin.template:
     src: env.conf.j2
     dest: /etc/systemd/system/mgmt-host-compose-watch.service.d/env.conf

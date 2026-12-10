@@ -14,7 +14,9 @@ users:
     sudo: ALL=(ALL) NOPASSWD:ALL
     shell: /bin/bash
     lock_passwd: true
-    # 00-prerequisites.sh replaces the placeholder below with your ~/.ssh/id_ed25519.pub
+    # The placeholder below stays here. goatbuilder image (01-flash.sh with
+    # AUTHORIZED_KEYS_FILE) writes the key list in its place on the card; for
+    # a run by hand, 00-prerequisites.sh puts your ~/.ssh/id_ed25519.pub here.
     ssh_authorized_keys:
       - REPLACE_WITH_YOUR_PUBLIC_KEY
 

@@ -1,0 +1,540 @@
+diff --git a/pkg/apis/options/legacy_options.go b/pkg/apis/options/legacy_options.go
+index bc48e63..4be8e32 100644
+--- a/pkg/apis/options/legacy_options.go
++++ b/pkg/apis/options/legacy_options.go
+@@ -105,6 +105,11 @@ type LegacyUpstreams struct {
+ 	SSLUpstreamInsecureSkipVerify bool          `flag:"ssl-upstream-insecure-skip-verify" cfg:"ssl_upstream_insecure_skip_verify"`
+ 	Upstreams                     []string      `flag:"upstream" cfg:"upstreams"`
+ 	Timeout                       time.Duration `flag:"upstream-timeout" cfg:"upstream_timeout"`
++	// goat: mutual TLS to the upstreams on SPIFFE certificates.
++	UpstreamTLSCertFile string `flag:"upstream-tls-cert-file" cfg:"upstream_tls_cert_file"`
++	UpstreamTLSKeyFile  string `flag:"upstream-tls-key-file" cfg:"upstream_tls_key_file"`
++	UpstreamCAFile      string `flag:"upstream-ca-file" cfg:"upstream_ca_file"`
++	UpstreamSPIFFEID    string `flag:"upstream-spiffe-id" cfg:"upstream_spiffe_id"`
+ }
+ 
+ func legacyUpstreamsFlagSet() *pflag.FlagSet {
+@@ -116,6 +121,10 @@ func legacyUpstreamsFlagSet() *pflag.FlagSet {
+ 	flagSet.Bool("ssl-upstream-insecure-skip-verify", false, "skip validation of certificates presented when using HTTPS upstreams")
+ 	flagSet.StringSlice("upstream", []string{}, "the http url(s) of the upstream endpoint, file:// paths for static files or static://<status_code> for static response. Routing is based on the path")
+ 	flagSet.Duration("upstream-timeout", DefaultUpstreamTimeout, "maximum amount of time the server will wait for a response from the upstream")
++	flagSet.String("upstream-tls-cert-file", "", "client certificate (X.509-SVID) presented to https upstreams")
++	flagSet.String("upstream-tls-key-file", "", "private key of the client certificate presented to https upstreams")
++	flagSet.String("upstream-ca-file", "", "trust bundle that https upstreams' certificates must chain to")
++	flagSet.String("upstream-spiffe-id", "", "SPIFFE ID the https upstream's certificate must carry")
+ 
+ 	return flagSet
+ }
+@@ -140,6 +149,10 @@ func (l *LegacyUpstreams) convert() (UpstreamConfig, error) {
+ 			Path:                  u.Path,
+ 			URI:                   upstreamString,
+ 			InsecureSkipTLSVerify: l.SSLUpstreamInsecureSkipVerify,
++			TLSCertFile:           l.UpstreamTLSCertFile,
++			TLSKeyFile:            l.UpstreamTLSKeyFile,
++			CAFile:                l.UpstreamCAFile,
++			SPIFFEID:              l.UpstreamSPIFFEID,
+ 			PassHostHeader:        &l.PassHostHeader,
+ 			ProxyWebSockets:       &l.ProxyWebSockets,
+ 			FlushInterval:         &flushInterval,
+@@ -172,6 +185,7 @@ func (l *LegacyUpstreams) convert() (UpstreamConfig, error) {
+ 			// Force defaults compatible with static responses
+ 			upstream.URI = ""
+ 			upstream.InsecureSkipTLSVerify = false
++			upstream.TLSCertFile, upstream.TLSKeyFile, upstream.CAFile, upstream.SPIFFEID = "", "", "", ""
+ 			upstream.PassHostHeader = nil
+ 			upstream.ProxyWebSockets = nil
+ 			upstream.FlushInterval = nil
+diff --git a/pkg/apis/options/upstreams.go b/pkg/apis/options/upstreams.go
+index dab4f62..bfca350 100644
+--- a/pkg/apis/options/upstreams.go
++++ b/pkg/apis/options/upstreams.go
+@@ -64,6 +64,16 @@ type Upstream struct {
+ 	// Defaults to false.
+ 	InsecureSkipTLSVerify bool `json:"insecureSkipTLSVerify,omitempty"`
+ 
++	// goat: mutual TLS to an https upstream on SPIFFE certificates.
++	// TLSCertFile and TLSKeyFile hold the client X.509-SVID and its key,
++	// CAFile the SPIRE trust bundle, and SPIFFEID the identity the upstream
++	// must present. All four are set, or none. The files are read again when
++	// they change, so a rotated SVID or bundle is used without a restart.
++	TLSCertFile string `json:"tlsCertFile,omitempty"`
++	TLSKeyFile  string `json:"tlsKeyFile,omitempty"`
++	CAFile      string `json:"caFile,omitempty"`
++	SPIFFEID    string `json:"spiffeID,omitempty"`
++
+ 	// Static will make all requests to this upstream have a static response.
+ 	// The response will have a body of "Authenticated" and a response code
+ 	// matching StaticCode.
+diff --git a/pkg/upstream/http.go b/pkg/upstream/http.go
+index 56fcc23..c2fbb05 100644
+--- a/pkg/upstream/http.go
++++ b/pkg/upstream/http.go
+@@ -54,7 +54,7 @@ func newHTTPUpstreamProxy(upstream options.Upstream, u *url.URL, sigData *option
+ 	// Set up a WebSocket proxy if required
+ 	var wsProxy http.Handler
+ 	if upstream.ProxyWebSockets == nil || *upstream.ProxyWebSockets {
+-		wsProxy = newWebSocketReverseProxy(u, upstream.InsecureSkipTLSVerify)
++		wsProxy = newWebSocketReverseProxy(u, upstream)
+ 	}
+ 
+ 	var auth hmacauth.HmacAuth
+@@ -152,6 +152,7 @@ func newReverseProxy(target *url.URL, upstream options.Upstream, errorHandler Pr
+ 	if upstream.InsecureSkipTLSVerify {
+ 		transport.TLSClientConfig.InsecureSkipVerify = true
+ 	}
++	configureSPIFFETLS(transport, upstream)
+ 
+ 	// Ensure we always pass the original request path
+ 	setProxyDirector(proxy)
+@@ -196,16 +197,17 @@ func setProxyDirector(proxy *httputil.ReverseProxy) {
+ }
+ 
+ // newWebSocketReverseProxy creates a new reverse proxy for proxying websocket connections.
+-func newWebSocketReverseProxy(u *url.URL, skipTLSVerify bool) http.Handler {
++func newWebSocketReverseProxy(u *url.URL, upstream options.Upstream) http.Handler {
+ 	wsProxy := httputil.NewSingleHostReverseProxy(u)
+ 
+ 	// Inherit default transport options from Go's stdlib
+ 	transport := http.DefaultTransport.(*http.Transport).Clone()
+ 
+ 	/* #nosec G402 */
+-	if skipTLSVerify {
++	if upstream.InsecureSkipTLSVerify {
+ 		transport.TLSClientConfig.InsecureSkipVerify = true
+ 	}
++	configureSPIFFETLS(transport, upstream)
+ 
+ 	// Apply the customized transport to our proxy before returning it
+ 	wsProxy.Transport = transport
+diff --git a/pkg/upstream/spiffe_tls.go b/pkg/upstream/spiffe_tls.go
+new file mode 100644
+index 0000000..87731ec
+--- /dev/null
++++ b/pkg/upstream/spiffe_tls.go
+@@ -0,0 +1,148 @@
++package upstream
++
++// goat: mutual TLS to an https upstream on SPIFFE certificates. The client
++// presents its X.509-SVID, accepts the upstream only if its certificate
++// chains to the SPIRE trust bundle and carries the configured SPIFFE ID, and
++// offers SecP256r1MLKEM768 first (goatcore ADR 1302 decisions 2 and 4,
++// ADR 1305 decision 1).
++
++import (
++	"crypto/tls"
++	"crypto/x509"
++	"errors"
++	"fmt"
++	"net/http"
++	"os"
++	"sync"
++
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/logger"
++)
++
++// spiffeCurves is the key-exchange offer: SecP256r1MLKEM768 first, then P-256
++// and P-384 while upstreams still accept classical groups. X25519MLKEM768 and
++// X25519 are not offered.
++var spiffeCurves = []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256, tls.CurveP384}
++
++// configureSPIFFETLS sets the transport's TLS client for an upstream that has
++// a SPIFFE ID; it leaves every other upstream as it is.
++func configureSPIFFETLS(transport *http.Transport, upstream options.Upstream) {
++	if upstream.SPIFFEID == "" {
++		return
++	}
++	f := &spiffeFiles{
++		certFile:   upstream.TLSCertFile,
++		keyFile:    upstream.TLSKeyFile,
++		bundleFile: upstream.CAFile,
++		id:         upstream.SPIFFEID,
++	}
++	if transport.TLSClientConfig == nil {
++		transport.TLSClientConfig = &tls.Config{}
++	}
++	c := transport.TLSClientConfig
++	// SecP256r1MLKEM768 exists only in TLS 1.3.
++	c.MinVersion = tls.VersionTLS13
++	c.CurvePreferences = spiffeCurves
++	c.GetClientCertificate = f.clientCertificate
++	// The default verification wants the URL's host name in the certificate,
++	// which an SVID does not carry. VerifyConnection checks the chain against
++	// the trust bundle and the SPIFFE ID in its place, on every handshake.
++	c.InsecureSkipVerify = true // #nosec G402
++	c.VerifyConnection = f.verifyConnection
++}
++
++// spiffeFiles reads the SVID, its key and the bundle from the files the SPIRE
++// helper writes, and reads them again whenever a file's size or modification
++// time changes. A pair that does not load (the helper mid-write) leaves the
++// previous one in use until the next handshake tries again.
++type spiffeFiles struct {
++	certFile, keyFile, bundleFile, id string
++
++	mu          sync.Mutex
++	certStamp   string
++	cert        *tls.Certificate
++	bundleStamp string
++	roots       *x509.CertPool
++}
++
++func fileStamp(paths ...string) (string, error) {
++	s := ""
++	for _, p := range paths {
++		fi, err := os.Stat(p)
++		if err != nil {
++			return "", err
++		}
++		s += fmt.Sprintf("%s:%d:%d;", p, fi.Size(), fi.ModTime().UnixNano())
++	}
++	return s, nil
++}
++
++func (f *spiffeFiles) clientCertificate(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	stamp, err := fileStamp(f.certFile, f.keyFile)
++	if err == nil && stamp != f.certStamp {
++		var pair tls.Certificate
++		if pair, err = tls.LoadX509KeyPair(f.certFile, f.keyFile); err == nil {
++			f.cert, f.certStamp = &pair, stamp
++		}
++	}
++	if f.cert == nil {
++		return nil, fmt.Errorf("upstream client certificate %s: %w", f.certFile, err)
++	}
++	if err != nil {
++		logger.Errorf("upstream client certificate %s: %v; presenting the one loaded before", f.certFile, err)
++	}
++	return f.cert, nil
++}
++
++func (f *spiffeFiles) trustBundle() (*x509.CertPool, error) {
++	f.mu.Lock()
++	defer f.mu.Unlock()
++	stamp, err := fileStamp(f.bundleFile)
++	if err == nil && stamp != f.bundleStamp {
++		var pem []byte
++		if pem, err = os.ReadFile(f.bundleFile); err == nil {
++			pool := x509.NewCertPool()
++			if pool.AppendCertsFromPEM(pem) {
++				f.roots, f.bundleStamp = pool, stamp
++			} else {
++				err = errors.New("no certificate in the file")
++			}
++		}
++	}
++	if f.roots == nil {
++		return nil, fmt.Errorf("upstream trust bundle %s: %w", f.bundleFile, err)
++	}
++	if err != nil {
++		logger.Errorf("upstream trust bundle %s: %v; using the one loaded before", f.bundleFile, err)
++	}
++	return f.roots, nil
++}
++
++func (f *spiffeFiles) verifyConnection(cs tls.ConnectionState) error {
++	if len(cs.PeerCertificates) == 0 {
++		return errors.New("upstream presented no certificate")
++	}
++	roots, err := f.trustBundle()
++	if err != nil {
++		return err
++	}
++	leaf := cs.PeerCertificates[0]
++	intermediates := x509.NewCertPool()
++	for _, c := range cs.PeerCertificates[1:] {
++		intermediates.AddCert(c)
++	}
++	if _, err := leaf.Verify(x509.VerifyOptions{
++		Roots:         roots,
++		Intermediates: intermediates,
++		KeyUsages:     []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
++	}); err != nil {
++		return fmt.Errorf("upstream certificate does not chain to %s: %w", f.bundleFile, err)
++	}
++	// An X.509-SVID carries exactly one URI SAN, the SPIFFE ID.
++	if len(leaf.URIs) != 1 || leaf.URIs[0].String() != f.id {
++		return fmt.Errorf("upstream certificate names %v, want %s", leaf.URIs, f.id)
++	}
++	return nil
++}
+diff --git a/pkg/upstream/spiffe_tls_test.go b/pkg/upstream/spiffe_tls_test.go
+new file mode 100644
+index 0000000..fcde017
+--- /dev/null
++++ b/pkg/upstream/spiffe_tls_test.go
+@@ -0,0 +1,217 @@
++package upstream
++
++import (
++	"crypto/ecdsa"
++	"crypto/elliptic"
++	"crypto/rand"
++	"crypto/tls"
++	"crypto/x509"
++	"crypto/x509/pkix"
++	"encoding/pem"
++	"math/big"
++	"net/http"
++	"net/http/httptest"
++	"net/url"
++	"os"
++	"path/filepath"
++	"testing"
++	"time"
++
++	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
++)
++
++type testCA struct {
++	cert *x509.Certificate
++	key  *ecdsa.PrivateKey
++}
++
++func newTestCA(t *testing.T) testCA {
++	t.Helper()
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	if err != nil {
++		t.Fatal(err)
++	}
++	tmpl := &x509.Certificate{
++		SerialNumber:          big.NewInt(1),
++		Subject:               pkix.Name{CommonName: "test bundle"},
++		NotBefore:             time.Now().Add(-time.Hour),
++		NotAfter:              time.Now().Add(time.Hour),
++		IsCA:                  true,
++		BasicConstraintsValid: true,
++		KeyUsage:              x509.KeyUsageCertSign,
++	}
++	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
++	if err != nil {
++		t.Fatal(err)
++	}
++	cert, _ := x509.ParseCertificate(der)
++	return testCA{cert, key}
++}
++
++// svid issues an X.509-SVID for id with the given serial number.
++func (ca testCA) svid(t *testing.T, id string, serial int64) (certPEM, keyPEM []byte) {
++	t.Helper()
++	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
++	if err != nil {
++		t.Fatal(err)
++	}
++	u, _ := url.Parse(id)
++	tmpl := &x509.Certificate{
++		SerialNumber: big.NewInt(serial),
++		NotBefore:    time.Now().Add(-time.Hour),
++		NotAfter:     time.Now().Add(time.Hour),
++		URIs:         []*url.URL{u},
++		KeyUsage:     x509.KeyUsageDigitalSignature,
++		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth, x509.ExtKeyUsageClientAuth},
++	}
++	der, err := x509.CreateCertificate(rand.Reader, tmpl, ca.cert, &key.PublicKey, ca.key)
++	if err != nil {
++		t.Fatal(err)
++	}
++	kder, _ := x509.MarshalECPrivateKey(key)
++	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}),
++		pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder})
++}
++
++func (ca testCA) pem() []byte {
++	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: ca.cert.Raw})
++}
++
++func writeFile(t *testing.T, path string, b []byte) {
++	t.Helper()
++	if err := os.WriteFile(path, b, 0o600); err != nil {
++		t.Fatal(err)
++	}
++}
++
++const (
++	testClientID   = "spiffe://example.org/oauth2-proxy-ext-test"
++	testUpstreamID = "spiffe://example.org/door-admit-test"
++)
++
++type seen struct {
++	clientID string
++	serial   int64
++	curve    tls.CurveID
++	offered  []tls.CurveID
++}
++
++// mutualTLSUpstream serves TLS 1.3 with a server SVID, requires a client
++// certificate from ca, and records what each request's handshake carried.
++func mutualTLSUpstream(t *testing.T, ca testCA, serverID string) (*httptest.Server, *seen) {
++	t.Helper()
++	certPEM, keyPEM := ca.svid(t, serverID, 100)
++	pair, err := tls.X509KeyPair(certPEM, keyPEM)
++	if err != nil {
++		t.Fatal(err)
++	}
++	pool := x509.NewCertPool()
++	pool.AddCert(ca.cert)
++	s := &seen{}
++	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
++		leaf := r.TLS.PeerCertificates[0]
++		s.clientID, s.serial, s.curve = leaf.URIs[0].String(), leaf.SerialNumber.Int64(), r.TLS.CurveID
++		w.WriteHeader(http.StatusOK)
++	}))
++	srv.TLS = &tls.Config{
++		Certificates: []tls.Certificate{pair},
++		ClientAuth:   tls.RequireAndVerifyClientCert,
++		ClientCAs:    pool,
++		MinVersion:   tls.VersionTLS13,
++		GetConfigForClient: func(hello *tls.ClientHelloInfo) (*tls.Config, error) {
++			s.offered = hello.SupportedCurves
++			return nil, nil
++		},
++	}
++	// One handshake per request, so a rotated client SVID shows on the next one.
++	srv.Config.SetKeepAlivesEnabled(false)
++	srv.StartTLS()
++	t.Cleanup(srv.Close)
++	return srv, s
++}
++
++func spiffeClient(t *testing.T, dir string, ca testCA, wantID string) (*http.Client, options.Upstream) {
++	t.Helper()
++	certPEM, keyPEM := ca.svid(t, testClientID, 1)
++	writeFile(t, filepath.Join(dir, "svid.pem"), certPEM)
++	writeFile(t, filepath.Join(dir, "svid_key.pem"), keyPEM)
++	writeFile(t, filepath.Join(dir, "bundle.pem"), ca.pem())
++	up := options.Upstream{
++		TLSCertFile: filepath.Join(dir, "svid.pem"),
++		TLSKeyFile:  filepath.Join(dir, "svid_key.pem"),
++		CAFile:      filepath.Join(dir, "bundle.pem"),
++		SPIFFEID:    wantID,
++	}
++	transport := http.DefaultTransport.(*http.Transport).Clone()
++	configureSPIFFETLS(transport, up)
++	return &http.Client{Transport: transport}, up
++}
++
++func TestSPIFFETLSPresentsSVIDAndNegotiatesSecP256r1MLKEM768(t *testing.T) {
++	ca := newTestCA(t)
++	srv, s := mutualTLSUpstream(t, ca, testUpstreamID)
++	client, _ := spiffeClient(t, t.TempDir(), ca, testUpstreamID)
++	resp, err := client.Get(srv.URL)
++	if err != nil {
++		t.Fatalf("request to a mutual-TLS upstream: %v", err)
++	}
++	resp.Body.Close()
++	if s.clientID != testClientID {
++		t.Errorf("upstream saw client %q, want %q", s.clientID, testClientID)
++	}
++	if s.curve != tls.SecP256r1MLKEM768 {
++		t.Errorf("negotiated %v, want SecP256r1MLKEM768", s.curve)
++	}
++	if len(s.offered) == 0 || s.offered[0] != tls.SecP256r1MLKEM768 {
++		t.Errorf("client offered %v, want SecP256r1MLKEM768 first", s.offered)
++	}
++	for _, c := range s.offered {
++		if c == tls.X25519 || c == tls.X25519MLKEM768 {
++			t.Errorf("client offered %v", c)
++		}
++	}
++}
++
++func TestSPIFFETLSRefusesAnotherSPIFFEID(t *testing.T) {
++	ca := newTestCA(t)
++	srv, _ := mutualTLSUpstream(t, ca, "spiffe://example.org/someone-else")
++	client, _ := spiffeClient(t, t.TempDir(), ca, testUpstreamID)
++	if resp, err := client.Get(srv.URL); err == nil {
++		resp.Body.Close()
++		t.Fatal("an upstream with another SPIFFE ID was accepted")
++	}
++}
++
++func TestSPIFFETLSRefusesAnotherTrustBundle(t *testing.T) {
++	srv, _ := mutualTLSUpstream(t, newTestCA(t), testUpstreamID)
++	client, _ := spiffeClient(t, t.TempDir(), newTestCA(t), testUpstreamID)
++	if resp, err := client.Get(srv.URL); err == nil {
++		resp.Body.Close()
++		t.Fatal("an upstream outside the trust bundle was accepted")
++	}
++}
++
++func TestSPIFFETLSUsesARotatedSVID(t *testing.T) {
++	ca := newTestCA(t)
++	srv, s := mutualTLSUpstream(t, ca, testUpstreamID)
++	dir := t.TempDir()
++	client, up := spiffeClient(t, dir, ca, testUpstreamID)
++	for _, want := range []int64{1, 2} {
++		if want == 2 {
++			certPEM, keyPEM := ca.svid(t, testClientID, 2)
++			writeFile(t, up.TLSKeyFile, keyPEM)
++			writeFile(t, up.TLSCertFile, certPEM)
++			// Modification times can be coarse; make the change visible.
++			later := time.Now().Add(time.Second)
++			os.Chtimes(up.TLSCertFile, later, later)
++		}
++		resp, err := client.Get(srv.URL)
++		if err != nil {
++			t.Fatalf("request %d: %v", want, err)
++		}
++		resp.Body.Close()
++		if s.serial != want {
++			t.Errorf("request %d: upstream saw SVID serial %d", want, s.serial)
++		}
++	}
++}
+diff --git a/pkg/validation/upstreams.go b/pkg/validation/upstreams.go
+index bafed62..96be230 100644
+--- a/pkg/validation/upstreams.go
++++ b/pkg/validation/upstreams.go
+@@ -3,6 +3,7 @@ package validation
+ import (
+ 	"fmt"
+ 	"net/url"
++	"strings"
+ 
+ 	"github.com/oauth2-proxy/oauth2-proxy/v7/pkg/apis/options"
+ )
+@@ -45,6 +46,7 @@ func validateUpstream(upstream options.Upstream, ids, paths map[string]struct{})
+ 
+ 	msgs = append(msgs, validateUpstreamURI(upstream)...)
+ 	msgs = append(msgs, validateStaticUpstream(upstream)...)
++	msgs = append(msgs, validateSPIFFEUpstream(upstream)...)
+ 	return msgs
+ }
+ 
+@@ -110,3 +112,34 @@ func validateUpstreamURI(upstream options.Upstream) []string {
+ 
+ 	return msgs
+ }
++
++// goat: validateSPIFFEUpstream checks the mutual-TLS options: all four set or
++// none, on an https upstream, with a SPIFFE ID, and not with
++// insecureSkipTLSVerify.
++func validateSPIFFEUpstream(upstream options.Upstream) []string {
++	set := 0
++	for _, v := range []string{upstream.TLSCertFile, upstream.TLSKeyFile, upstream.CAFile, upstream.SPIFFEID} {
++		if v != "" {
++			set++
++		}
++	}
++	if set == 0 {
++		return nil
++	}
++	msgs := []string{}
++	if set != 4 {
++		msgs = append(msgs, fmt.Sprintf("upstream %q: tlsCertFile, tlsKeyFile, caFile and spiffeID are set together or not at all", upstream.ID))
++	}
++	if !strings.HasPrefix(upstream.URI, "https://") {
++		msgs = append(msgs, fmt.Sprintf("upstream %q has mutual-TLS options, but its uri is not https", upstream.ID))
++	}
++	if upstream.InsecureSkipTLSVerify {
++		msgs = append(msgs, fmt.Sprintf("upstream %q has mutual-TLS options and insecureSkipTLSVerify: set one or the other", upstream.ID))
++	}
++	if upstream.SPIFFEID != "" {
++		if id, err := url.Parse(upstream.SPIFFEID); err != nil || id.Scheme != "spiffe" || id.Host == "" || id.Path == "" {
++			msgs = append(msgs, fmt.Sprintf("upstream %q: spiffeID %q is not a SPIFFE ID (spiffe://<trust domain>/<path>)", upstream.ID, upstream.SPIFFEID))
++		}
++	}
++	return msgs
++}

@@ -13,7 +13,9 @@ An error, in a text log, is:
     GB-242;
   - a verb's failed row: `failed  !! …` as the terminal renders it (the row can
     wrap onto the lines after it), `!! … FAILED …`, or `… FAILED — exit N`.
-Colour codes are removed first. It is coded when a GB-nnn code is on its line
+A checksum tool's verdict on a file named goatbuilder (`goatbuilder: OK` or
+`goatbuilder: FAILED`, as `shasum -c` and `sha256sum -c` print it) is not a
+refusal. Colour codes are removed first. It is coded when a GB-nnn code is on its line
 or on one of the next twelve (a failed row wraps, and its code is on the
 `interpreted` row under it). `uncatalogued` is no
 code. The runner's own row for each command, `FAILED: exit N in <time>; log
@@ -36,6 +38,7 @@ from pathlib import Path
 CODE = re.compile(r"\bGB-\d{3}\b")
 REFUSAL = re.compile(r"^\s*goatbuilder: ")
 USAGE = re.compile(r"^\s*error: ")
+CHECKSUM = re.compile(r"^\s*goatbuilder: (OK|FAILED|FAILED open or read)\s*$")
 FAILED = re.compile(r"\bfailed\s+!!|!!.*\bFAILED\b|\bFAILED — exit \d+")
 ANSI = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 WINDOW = 12
@@ -96,17 +99,23 @@ def uncoded_json(path, docs):
     return found
 
 
+def is_error(line):
+    """A refusal, a usage error or a failed row; a checksum verdict is none of them."""
+    if CHECKSUM.search(line):
+        return False
+    return bool(REFUSAL.search(line) or USAGE.search(line) or FAILED.search(line))
+
+
 def uncoded_text(path, text):
     lines = [ANSI.sub("", l) for l in text.splitlines()]
     found = []
     for i, line in enumerate(lines):
-        if not (REFUSAL.search(line) or USAGE.search(line) or FAILED.search(line)):
+        if not is_error(line):
             continue
         # The error's own lines: up to WINDOW after it, ending before the next
         # refusal, usage error or failed row, whose code is that error's, not this one's.
         end = i + 1
-        while end < min(len(lines), i + 1 + WINDOW) and not (
-                REFUSAL.search(lines[end]) or USAGE.search(lines[end]) or FAILED.search(lines[end])):
+        while end < min(len(lines), i + 1 + WINDOW) and not is_error(lines[end]):
             end += 1
         window = "\n".join(lines[i:end])
         if CODE.search(window):

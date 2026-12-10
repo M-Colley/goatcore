@@ -63,7 +63,6 @@ tutor-prereq = Prieš pradėdami: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Nuspalvinti lentelės ok/FAIL simbolį ir verdiktą (auto|always|never). `auto` spalvina tik terminale; NO_COLOR ir CLICOLOR_FORCE turi pirmenybę. JSON ir YAML niekada nespalvinami
-help-flag-verbose = Į stderr rašyti, ką daro paleidimas — išorines komandas, kurias jis iškviečia, ir `update` tinklo fazę — kad `-o json|yaml` liktų švarus dokumentas. Arba nustatykite RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekundės, kiek riboti prisijungimo/pasiekimo fazę prieš greitai nutraukiant — vienintelę fazę, galinčią strigti dėl nepasiekiamo hosto (`update` aptarnaujamos versijos gavimas). NEriboja paties play vykdymo ar dvejetainio failo atsisiuntimo (ribojamas pagal strigimą). Taip pat skaito GOATBUILDER_TIMEOUT
 help-cmd-completion = Išspausdina shell užbaigimo skriptą į stdout (`goatbuilder completion zsh >> ~/.zshrc`). Gyviems kandidatams, kurių statinis skriptas žinoti negali — šio checkout deklaruotoms svetainėms, komponentams ir goatnet — prijunkite hooką prie `goatbuilder _complete` (žr. sugeneruoto skripto antraštę)
 help-cmd-docs = Komandų žinynas: `goatbuilder docs` nurodo į jį; `--markdown` išveda visą, sugeneruotą iš gyvo komandų medžio, todėl jis niekada nesiskirs nuo `--help`
@@ -146,12 +145,6 @@ tutor-l9-title = Paaiškinkite klaidą
 tutor-l9-s2 = Paaiškinkite klaidą pagal jos kodą
 tutor-l9-s3 = Paaiškinkite klaidą pagal jos tekstą
 tutor-l10-title = 1 mokymo vadovas: sukurkite naujo goatnet pirmąją svetainę
-tutor-l10-text =
-    Šioje pamokoje sukuriamas visas goatnet praktikos kopijoje. Pavyzdinis goatnet yra `zagros`. Jo pirmoji svetainė, `alpha`, turi dvi pagrindines mašinas, vieną stebėjimo mašiną ir vieną gelbėjimo mašiną.
-
-    Komanda goatbuilder `standup` sutvarko kiekvieną mašiną nustatyta tvarka ir patikrina kiekvieną įrašą. Jo paskutinė eilutė sako, kad svetainė baigta. Ant tikrų mašinų ta eilutė dar parodo, kiek laiko tai užėmė.
-
-    Visas mokymo vadovas yra `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Sukurkite pirmąją svetainę, alpha
 tutor-l10-s2 = Patikrinkite rezultatą
 tutor-l11-title = 2 mokymo vadovas: pridėkite antrą svetainę

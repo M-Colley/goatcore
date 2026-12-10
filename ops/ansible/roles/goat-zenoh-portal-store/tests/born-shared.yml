@@ -1,0 +1,108 @@
+---
+# A new goatnet is born on goat_admin (ADR 1296): the example site every new
+# goatnet starts from (group_vars/_examples/zagros_hosts, written by
+# ops/scripts/example-site.py from the goatlite preset) sets
+# admin_stores_shared_database true, and with its values the portal's and the
+# console's DSNs name schemas of goat_admin, and its postgres-a's first boot
+# makes none of the stores' own databases. No host, no docker.
+- name: goat-zenoh-portal-store | a new goatnet is born on goat_admin
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: The example site's group_vars
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../../../group_vars/_examples/zagros_hosts/vars.yml"
+
+    - name: The portal store's defaults
+      ansible.builtin.include_role:
+        name: goat-zenoh-portal-store
+        tasks_from: facts.yml
+        public: true
+
+    - name: The console store's defaults
+      ansible.builtin.include_role:
+        name: id-admin-console-store
+        tasks_from: facts.yml
+        public: true
+
+    - name: Every store's DSN names its schema of goat_admin
+      ansible.builtin.assert:
+        that:
+          - admin_stores_shared_database | bool
+          - portal_store == 'postgres'
+          - portal_db_database == 'goat_admin'
+          - portal_db_tables_schema == 'portal_registry'
+          - portal_db_dsn is search('/goat_admin[?]sslmode=disable&search_path=portal_registry$')
+          - id_admin_console_onboard_db_dsn is search('/goat_admin[?]sslmode=disable&search_path=id_console_onboard$')
+          - id_admin_console_org_db_dsn is search('/goat_admin[?]sslmode=disable&search_path=id_console_orgs$')
+        fail_msg: "a new goatnet's DSNs: portal {{ portal_db_database }}, onboard {{ id_admin_console_onboard_db_database }}, orgs {{ id_admin_console_org_db_database }}"
+
+    - name: site-bootstrap's postgres-a .env template, as a file the template lookup renders
+      ansible.builtin.copy:
+        dest: "{{ gsb_template }}"
+        mode: "0600"
+        content: >-
+          {{ ((lookup('ansible.builtin.file', playbook_dir ~ '/../../../site-bootstrap.yml') | from_yaml)
+             | map(attribute='tasks', default=[]) | flatten
+             | selectattr('block', 'defined') | map(attribute='block') | flatten
+             | selectattr('name', 'defined') | selectattr('name', 'equalto', 'render minimal .env for postgres-spock-only')
+             | first)['ansible.builtin.copy'].content }}
+      vars:
+        gsb_template: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/born-shared-env.j2"
+
+    - name: Its postgres-a is born without the stores' own databases
+      ansible.builtin.assert:
+        that:
+          - gsb_env is search('(?m)^GOAT_ADMIN_STORES_SHARED=true$')
+        fail_msg: "site-bootstrap's .env for a new goatnet: {{ gsb_env }}"
+      vars: &gsb
+        postgres_superuser_password: x
+        ansible_date_time: {iso8601: "1970-01-01T00:00:00Z"}
+        gsb_template: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/born-shared-env.j2"
+        gsb_env: "{{ lookup('ansible.builtin.template', gsb_template) }}"
+
+# The same values with the flag false, as every existing goatnet has it: the
+# old databases, and no line in postgres-a's .env.
+- name: goat-zenoh-portal-store | an existing goatnet is unchanged
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: The example site's group_vars
+      ansible.builtin.include_vars:
+        file: "{{ playbook_dir }}/../../../group_vars/_examples/zagros_hosts/vars.yml"
+
+    - name: The flag false
+      ansible.builtin.set_fact:
+        admin_stores_shared_database: false
+
+    - name: The portal store's defaults
+      ansible.builtin.include_role:
+        name: goat-zenoh-portal-store
+        tasks_from: facts.yml
+        public: true
+
+    - name: site-bootstrap's postgres-a .env template, as a file the template lookup renders
+      ansible.builtin.copy:
+        dest: "{{ gsb_template }}"
+        mode: "0600"
+        content: >-
+          {{ ((lookup('ansible.builtin.file', playbook_dir ~ '/../../../site-bootstrap.yml') | from_yaml)
+             | map(attribute='tasks', default=[]) | flatten
+             | selectattr('block', 'defined') | map(attribute='block') | flatten
+             | selectattr('name', 'defined') | selectattr('name', 'equalto', 'render minimal .env for postgres-spock-only')
+             | first)['ansible.builtin.copy'].content }}
+      vars:
+        gsb_template: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/born-shared-env.j2"
+
+    - name: The DSN names the old database, and postgres-a's .env carries no flag
+      ansible.builtin.assert:
+        that:
+          - portal_db_dsn is search('/portal_registry[?]sslmode=disable$')
+          - gsb_env is not search('GOAT_ADMIN_STORES_SHARED')
+        fail_msg: "flag false: DSN database {{ portal_db_database }}; .env {{ gsb_env }}"
+      vars: *gsb
+
+    - name: Remove the template file
+      ansible.builtin.file:
+        path: "{{ lookup('env', 'TMPDIR') | default('/tmp', true) }}/born-shared-env.j2"
+        state: absent

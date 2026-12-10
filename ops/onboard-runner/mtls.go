@@ -56,6 +56,10 @@ func mtlsClient(certFile, keyFile, bundleFile string, expectedServerIDs []string
 		InsecureSkipVerify:    true, // DNS check only; replaced by the verifier below
 		MinVersion:            tls.VersionTLS13,
 		VerifyPeerCertificate: serverSPIFFEIDVerifier(bundleFile, expectedServerIDs),
+
+		// ADR 1305 decision 5 step 2: SecP256r1MLKEM768 first, P-256 as the
+		// classical floor; no X25519MLKEM768, which the console does not accept.
+		CurvePreferences: []tls.CurveID{tls.SecP256r1MLKEM768, tls.CurveP256},
 	}
 	return &http.Client{
 		Timeout:   timeout,

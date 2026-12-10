@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built, opt-in, off by default.** Role `roles/goat-host-firewall`, included by `ops/ansible/peering-wg.yml` and `peering-edge.yml` (profile edge, phase 11) and `peering-republisher.yml` (profile core, phase 12) when `goat_host_firewall_baseline` is true. Renderer `roles/goat-host-firewall/files/goat-host-firewall-render.py`. **Measured** in network namespaces (`tests/netns-behavior.sh`) and over SSH in containers (`ops/ci/test-host-firewall-role.sh`). Not yet run on two real environments. The back-out removes a peering's entry and, with no peering left, unloads the baseline (§3, "Taking a peering out"): built, unit-tested, not yet measured. The planner's report of the ruleset (§7): not built in this branch; the planner records the render command as its plan stage 6.4 |
+| Status | **Built: required on an edge, opt-in on a core, off by default.** Role `roles/goat-host-firewall`, included by `ops/ansible/peering-wg.yml` and `peering-edge.yml` (profile edge, phase 11) and `peering-republisher.yml` (profile core, phase 12) when `goat_host_firewall_baseline` is true. The edge plays (phases 2, 11 and 12) refuse an edge with it off (**GB-279**, §6): built, unit-tested by running the plays (`roles/goat-host-firewall/tests/test_edge_requires_baseline.py`), not yet measured in the federation test environment. Renderer `roles/goat-host-firewall/files/goat-host-firewall-render.py`. **Measured** in network namespaces (`tests/netns-behavior.sh`) and over SSH in containers (`ops/ci/test-host-firewall-role.sh`). Not yet run on two real environments. The back-out removes a peering's entry and, with no peering left, unloads the baseline (§3, "Taking a peering out"): built, unit-tested, not yet measured. The planner's report of the ruleset (§7): not built in this branch; the planner records the render command as its plan stage 6.4 |
 | Decision | [ADR 1219](../adr/1219-peering-edge-on-the-mesh-reaches-only-the-core-router.md) (what the edge may reach on the mesh), [ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md) (the edge and its tunnel), [ADR 1218](../adr/1218-peering-forwarder-when-neither-edge-accepts-inbound.md) (the forwarder carrier) |
 | Companions | [`peering-forwarder.md`](peering-forwarder.md), [`goatbuilder.md`](goatbuilder.md) §"Founders, joiners, host-site nodes and sovereign peering", `roles/goat-peering-wg`, `roles/goat-peering-edge` |
 | Audience | Operators of a peering, and whoever accredits the edge and core hosts |
@@ -29,7 +29,7 @@ with a reason recorded in its own configuration.
 | `goat-peering-edge` (IPsec) | `inet goat_peering` (MSS clamp only, when on) | nothing; port narrowing is left to "the host firewall" | is that host firewall |
 | `goat-peering-forwarder` | `inet goat_peering_forwarder` | the forwarder host, completely | out of scope: the forwarder already has its own |
 | `goat-zenoh-edge` | none; binds `goat_zenoh_edge_bind_address`, host network by default | — | admits its port on the tunnel interface only |
-| `goat-zenoh` (core) | none; the router publishes `goat_zenoh_listen_host:goat_zenoh_listen_port` from a container | — | admits the fabric port; holds published container ports to the same rules |
+| `goat-zenoh` (core) | none; the router publishes `goat_zenoh_listen_port` from a container on the mesh address `goat_zenoh_listen_host` and on 127.0.0.1 | — | admits the fabric port; holds published container ports to the same rules |
 | mesh client | its own tables | the mesh ACL | leaves it as it is |
 
 The baseline is one table of its own, `inet goat_host_firewall`. nftables drops a packet that any
@@ -72,7 +72,7 @@ Outbound is unchanged: ADR 1219's outbound limits are the mesh ACL's.
 | `fabric-tls` | core | the core router's fabric TLS port, any source (mutual TLS decides) | `goat_zenoh_listen_port` | yes |
 | `fabric-quic` | core | the QUIC listener, when `goat_zenoh_quic_enabled` | `goat_zenoh_quic_port` | yes |
 | `mesh-dns` | core | the mesh nameserver, on the mesh interface only (ADR 1219 decision 4) | `goat_host_firewall_mesh_dns_port`, `goat_host_firewall_mesh_interface` (`goat_zenoh_mesh_iface`) | yes; drop it on a core that does not serve it. A port other than 5353 needs `mesh-dns: {reason: ...}` (GB-212). A mesh interface that is the uplink is refused (GB-210) |
-| `spire-bundle` | core, when `peering_spire_enabled` and this host is `peering_spire_server_host` | our SPIRE server's bundle endpoint, reached by the edge's inbound forward (goat-peering-spire), on the mesh interface only (the edge's inventory address may be an underlay address) | `peering_spire_bundle_port`, `peering_spire_server_host` | yes |
+| `spire-bundle` | core, when `peering_spire_enabled` and this host is `peering_spire_server_host` | our SPIRE server's bundle endpoint, reached by the edge's inbound forward (goat-peering-spire), on the mesh interface only (the edge's inventory address may be an underlay address); the port is the one that forward targets, where roles/spire publishes the endpoint | `peering_spire_server_bundle_port` (else `spire_federation_bundle_host_port`, else 8444), `peering_spire_server_host` | yes |
 | `other-tcp`, `other-udp` | both | nothing in the baseline | — | the named rules a host that serves more loosens, with a reason |
 
 `<if>` is the peering's tunnel interface (`wg-fed0`, `ipsec-<name>`). On the edge, ADR 1219
@@ -200,13 +200,33 @@ goat_host_firewall_override:
 
 ## 6. Off by default
 
-`goat_host_firewall_baseline: false`. The plays include the role only when it is true, so an
-existing deployment sees no change. Switching it on by default is a separate later change.
+`goat_host_firewall_baseline: false` is the role's default, and it does not change. The plays
+include the role only when it is true.
+
+**The peering plays require the host firewall baseline on an edge.** Every play a peering
+standup runs on an edge (`peering-prepare.yml` in phase 2, `peering-wg.yml` or
+`peering-edge.yml` in phase 11, `peering-zenoh-edge.yml` in phase 12) runs
+`roles/goat-host-firewall/tasks/require.yml` as its first task, before anything on the host
+changes. With `goat_host_firewall_baseline` not true for the edge, it refuses (**GB-279**),
+naming the host, the setting and the fix: set `goat_host_firewall_baseline: true` and
+`goat_host_firewall_management_sources` in the edge's group_vars
+(`group_vars/<edge group>/host-firewall.yml`, from
+`group_vars/_examples/peering-host-firewall.example.yml`), then run the peering again. Phase
+11's play applies the baseline; there is no separate play for it. `goatbuilder federate plan`
+shows such an edge as BLOCKED with GB-279 ([federation-plan.md](federation-plan.md), "Host
+firewall"). A core host keeps the baseline opt-in. The back-out (`peering-backout.yml`) does not
+check it, so a peering can always be taken down. A host whose last peering is backed out is no
+longer a peering edge; the back-out unloads the baseline.
+
+An existing deployment whose edges have the baseline off is refused at its next peering run
+until the edge's group_vars switch it on.
 
 Turning the switch back to false does not unload a baseline a host carries: its table stays,
-and `goat-host-firewall.service` reloads it at boot. So with the switch false, the peering plays
-read `/etc/goat-host-firewall/profile` (one read-only task) and refuse (**GB-210**) while it
-exists, naming the command. To take the baseline off a host:
+and `goat-host-firewall.service` reloads it at boot. On an edge the switch cannot be false for a
+peering run (GB-279). On a core, with the switch false, the core play reads `/etc/goat-host-firewall/profile` and refuses (**GB-210**) while it
+names a core baseline, naming the command. An edge baseline on the same host is the edge play's
+and stays (GB-279): the federation test machines hold a sovereign's edge and core together
+(`ops/federation-e2e/live.sh`), and there the core play leaves it alone. To take the baseline off a host:
 `systemctl disable --now goat-host-firewall` (its stop removes the table), then
 `rm -rf /etc/goat-host-firewall`, then run with the switch false.
 

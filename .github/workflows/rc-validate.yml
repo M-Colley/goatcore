@@ -39,9 +39,10 @@ jobs:
       component: ${{ steps.parse.outputs.component }}
       version: ${{ steps.parse.outputs.version }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
+          filter: blob:none
       - name: Parse the tag
         id: parse
         run: |
@@ -58,7 +59,7 @@ jobs:
         run: |
           # Nomination is a repository-role question, answered by GitHub's own
           # permission model with the token every workflow already has: only
-          # the admin role may cut a release candidate (operator decision,
+          # the admin role may cut a release candidate (decided
           # 2026-09-09: the repository's direct admins, nobody else). No org
           # read, no secret, no team lookup.
           role=$(gh api "repos/${GITHUB_REPOSITORY}/collaborators/${GITHUB_ACTOR}/permission" --jq .role_name 2>/dev/null || echo unknown)
@@ -91,10 +92,11 @@ jobs:
       matrix: ${{ steps.flows.outputs.matrix }}
       live_rows: ${{ steps.flows.outputs.live_rows }}
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+          filter: blob:none
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
       - run: pip install pyyaml
@@ -111,18 +113,17 @@ jobs:
         run: |
           set -o pipefail
           comp="${{ needs.admit.outputs.component }}"
-          # fleet-pins keys are ledger components; the tag prefix is the image name.
-          # Map the two through the pins table (image_workflow names the tag family).
+          # fleet-pins keys are ledger components; the tag prefix is the image name,
+          # the pin's image_name or else its key (rc.sh and goatbuilder release).
           pin_key=$(python3 - "$comp" <<'PY'
           import sys, yaml
           comp = sys.argv[1]
           pins = yaml.safe_load(open("ops/pins/fleet-pins.yaml"))
           for k, v in (pins.get("components") or {}).items():
-              wf = str((v or {}).get("image_workflow", ""))
-              if wf.endswith(f"/{comp}-image.yml"):
+              if ((v or {}).get("image_name") or k) == comp:
                   print(k); break
           else:
-              sys.exit(f"no fleet-pins component builds from {comp}-image.yml")
+              sys.exit(f"no fleet-pins component is released as {comp} (image_name, else the component's name)")
           PY
           )
           if python3 ops/validation/affected-flows.py --component "$pin_key" --head "${GITHUB_SHA}" --json > affected.json; then
@@ -167,15 +168,16 @@ jobs:
           --health-timeout 5s
           --health-retries 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        # zizmor: ignore[cache-poisoning] test-only job; it publishes nothing a restored cache could reach
         with:
           node-version: '22'
       - name: ${{ matrix.run }}
         working-directory: ${{ matrix.dir }}
         env:
           E2E_PG_DSN: postgres://postgres:postgres@127.0.0.1:5432/postgres?sslmode=disable
-        run: ${{ matrix.run }}
+        run: ${{ matrix.run }}  # zizmor: ignore[template-injection] matrix.run is a command from ops/validation/affected-flows.py on this push to main, not event text
 
   live-commands:
     name: what the mesh-side controller runs next

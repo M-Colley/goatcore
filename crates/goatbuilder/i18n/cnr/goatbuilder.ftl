@@ -69,7 +69,6 @@ tutor-prereq = Prije nego počnete: { $prereq }
 
 # machine-translated additions (2026-10-30) — review per i18n-provenance.toml
 help-flag-color = Oboji ok/FAIL glif i presudu u tabeli (auto|always|never). `auto` boji samo terminal; NO_COLOR i CLICOLOR_FORCE imaju prednost. JSON i YAML se nikad ne boje
-help-flag-verbose = Upiši na stderr šta pokretanje radi — spoljne komande koje poziva i mrežnu fazu `update` — da `-o json|yaml` ostane čist dokument. Ili postavi RUST_LOG=goatbuilder=debug
 help-flag-timeout = Sekunde ograničenja za fazu povezivanja/dosega prije brzog otkaza — jedinu fazu koja može da blokira na nedostupnom hostu (`update`-ovo preuzimanje servirane verzije). NE ograničava izvršavanje samog play-a niti preuzimanje binarnog fajla (ograničeno zastojem). Čita i GOATBUILDER_TIMEOUT
 help-cmd-completion = Ispiši skriptu za dopunu komandi ljuske na stdout (`goatbuilder completion zsh >> ~/.zshrc`). Za žive kandidate koje statička skripta ne može znati — sajtove, komponente i goatnetove koje ovaj checkout deklariše — veži hook na `goatbuilder _complete` (vidi zaglavlje generisane skripte)
 help-cmd-docs = Referenca komandi: `goatbuilder docs` upućuje na nju; `--markdown` ispisuje cijelu, obilaskom živog stabla komandi, pa se nikad ne može razići sa `--help`
@@ -152,12 +151,6 @@ tutor-l9-title = Protumači grešku
 tutor-l9-s2 = Protumači grešku po njenom kôdu
 tutor-l9-s3 = Protumači je po njenom tekstu
 tutor-l10-title = Vodič 1: izgradi prvi sajt novog goatneta
-tutor-l10-text =
-    Ova lekcija gradi cijeli goatnet u kopiji za vježbu. Primjer goatneta je `zagros`. Njegov prvi sajt, `alpha`, ima dvije core mašine, jednu mašinu za monitoring i jednu mašinu za spasavanje.
-
-    Komanda goatbuilder `standup` postavlja svaku mašinu određenim redom i provjerava svaki zapis. Njegov zadnji red kaže da je sajt gotov. Na stvarnim mašinama taj red i pokazuje koliko je to trajalo.
-
-    Cio vodič je `docs/tutorials/01-new-goatnet.md`.
 tutor-l10-s1 = Izgradi prvi sajt, alpha
 tutor-l10-s2 = Provjeri rezultat
 tutor-l11-title = Vodič 2: dodaj drugi sajt

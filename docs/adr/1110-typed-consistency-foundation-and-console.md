@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-08-04, design) |
+| Status | Accepted (2026-08-04) — built: D1 to D6 are in `ops/consistency/` (`schema/intent-v1.schema.json`, `grammar.yaml`, the Python and Rust grading libraries, `goat-consistency-health` publisher and rollup, `goat-consistency-console`), the roles `ops/ansible/roles/consistency-health` and `consistency-console`, and the consistency domain of `goat health` (`crates/goat-cli/src/health_wire.rs`); `ops/pins/parity-report.md` is retired. From the initial import a90d2249c. Status of each part: [consistency-foundation.md](../design/consistency-foundation.md) |
 | Date | 2026-08-04 |
 | Deciders | maintainer |
 | Repo scope | goat core (every governed goatnet; informs any partner goatnet that adopts the parity mechanisms) |
@@ -23,7 +23,7 @@ Nothing joins them. `parity-report.md` states it on every render: "Live host sta
 
 `environment-parity.md` §5 already describes the model that would join them — two fact kinds, one comparison function, every surface a projection with no private collector or semantics — and adds a maturation contract binding each successor to retire its predecessor in the same change. But the model has no enforcement behind it, and three specific gaps stand between it and a foundation: intent has no *artifact* (only a table and a resolver, so "what is intent" depends on which checkout you ran), the comparison semantics live inside one renderer (reachable only by importing a hyphenated script through `importlib` — which `report.py` already does), and the live half has no shape at all.
 
-The operator ask (2026-08-04) is explicit about both the substance and the order: the parity/fleet machinery needs "a good foundational underpinning of true source rigor and observability and alignment with idempotence — not just a dump into a repo or a markdown file spread across many dimensions"; then, after foundations, "a web app view for convenient rapid assessment and pointers to remediation when things become out of sync."
+The requirement (2026-08-04) sets both the substance and the order: the parity and fleet machinery first needs a foundation of rigorous sources of truth, observability and idempotence, not a dump into a repository or Markdown spread across many dimensions; then, on that foundation, a web view for rapid assessment, with pointers to remediation when things fall out of sync.
 
 ## Decision
 

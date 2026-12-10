@@ -1,0 +1,14 @@
+code: GB-549
+tool: goatbuilder
+title: a running two-driver edge would be handed other certificates
+what: "On a two-driver peering (drivers: two), the first phase 12 stop journals the certificates it hands the edge (state.json, edge_handed), and the first import of phase 12's edge result journals, for each edge host, what its edge router runs with: the leaf its partner-facing listener presents, the inward leaf and the partner CA (state.json, edge_presented). A later phase 12 stop would carry another outward or inward leaf, or another partner CA, than an edge host runs with, or, before any import, than the first stop handed out, so no hand-off was given and nothing of phase 12 ran. A re-run of phase 12 does not hand a running edge router new trust; changing it is a rotation. The journal stays when the hand-off's files are removed."
+causes:
+  - "phase 8 signed the edge's certificates again, or phase 5 fetched another partner CA, after the first phase 12 stop handed them out"
+  - "a certificate under <work>/pki or <work>/theirs-ca.pem was replaced or edited by hand"
+fixes:
+  - "put back the certificates the edge was handed (<work>/pki/peering-outward.pem, peering-inward.pem, <work>/theirs-ca.pem as the first phase 12 stop carried them), then run the same command again"
+  - "changing a two-driver edge's certificates is a rotation, which is refused on two drivers (GB-267)"
+read: docs/design/federation-two-drivers.md
+matches:
+  - "^GB-549: "
+exit: 1

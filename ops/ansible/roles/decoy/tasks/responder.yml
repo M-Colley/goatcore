@@ -84,6 +84,7 @@
     _decoy_proxy_net: "{{ _decoy_net.stdout.split()[1] }}"
 
 - name: decoy | responder environment
+  diff: false
   ansible.builtin.template:
     src: responder.env.j2
     dest: "{{ decoy_config_dir }}/responder.env"

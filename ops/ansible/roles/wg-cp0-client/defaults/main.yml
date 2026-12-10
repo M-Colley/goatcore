@@ -50,3 +50,11 @@ wg_cp0_route_subnet_via_first_relay: false
 # container without needing a real systemd / running wg-cp0 interface.
 # Default false — production runs always exercise the full role.
 wg_cp0_test_mode: false
+
+# The packages this role installs, each list in one variable (docs/design/site-bundle.md
+# section 4): the role's package task installs from it, and nothing else.
+wg_cp0_client_packages:
+  - wireguard
+  - wireguard-tools
+wg_cp0_client_packages_userspace:
+  - wireguard-go

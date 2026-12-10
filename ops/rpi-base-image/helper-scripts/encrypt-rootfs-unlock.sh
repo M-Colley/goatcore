@@ -31,7 +31,7 @@ fi
 
 echo ""
 echo "================================================"
-echo "  ODT | Unlock Encrypted Rootfs"
+echo "  Unlock Encrypted Rootfs"
 echo "================================================"
 echo ""
 echo "Unlocking with: $KEY_FILE"

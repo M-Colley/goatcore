@@ -1,0 +1,26 @@
+# The inputs of ci.yml's federation-standup-python job, with
+# ops/ci/ansible-play-inputs.txt.
+#
+# On a pull request, ci.yml's changes job runs the job only when the change
+# touches a path these lines match. One bash case pattern per line: an exact
+# path, dir/* for a directory, or a prefix such as ops/ci/test_peering*. Only
+# * is a wildcard, and it matches / too. ops/ci/job-reads.py records every
+# tracked file the job opens while it runs. It fails the job when no line
+# matches a file the job opened, printing the lines to add, or when a line
+# matches no tracked file.
+ops/federation/*
+ops/goatbuilder/endstate/*
+ops/errors/*
+ops/scripts/with-aws
+ops/scripts/sync-slot-anchors.py
+ops/scripts/create-founder-identity.sh
+ops/scripts/join-node-clock-check.py
+ops/ansible/roles/goat-zenoh*
+ops/ansible/roles/goat-peering-*
+ops/ansible/roles/goat-fed-*
+ops/ansible/roles/rollback-ledger/*
+ops/ansible/peering-*.yml
+crates/goatbuilder/src/federate/*
+crates/goat-federation/*
+.github/workflows/ci.yml
+ops/ci/job-reads.py

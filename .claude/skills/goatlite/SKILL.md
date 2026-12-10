@@ -152,3 +152,7 @@ profile). Section 8 of the tutorial shows what to do next with `goat`; the
   repository, and do not print the secrets file or the setup key into a log that leaves this
   machine.
 - Do not change the host outside what `goatbuilder` does over SSH.
+
+## 9. Before you push a change to goatcore
+
+Changing goatcore itself (code, docs or this skill): run `ops/ci/local-gates.sh` before every push; the [ci skill](../ci/SKILL.md) covers it.

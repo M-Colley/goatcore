@@ -20,6 +20,17 @@
 # Docker Desktop wedge the daemon.
 #
 #   IMAGE=postgres-spock:smoke GUARD=0 ./run.sh
+#
+# REVOKE_FAULT (ADR 1322 section 5, step 2; ../lib/faults.sh; the nightly
+# chaos run, .github/workflows/chaos-nightly.yml) injects one fault class:
+#   none  the default, as above;
+#   loss  the link between the two site databases loses and delays packets
+#         from the seed until after the heal;
+#   skew  site B's database clock runs FAULT_SKEW_SECONDS (default -120) off;
+#   kill  site B's database is killed with SIGKILL and started again after
+#         every write and before the heal.
+# The verdict is the same under every class: with GUARD=1 every revocation
+# survives on both sites. loss needs tc, nsenter and passwordless sudo.
 
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -32,6 +43,12 @@ NET="partition-revoke-net"
 PW="partition"
 # shellcheck source=../lib/two-site.sh
 source ../lib/two-site.sh
+# shellcheck source=../lib/faults.sh
+source ../lib/faults.sh
+
+FAULT="${REVOKE_FAULT:-none}"
+fault_valid "$FAULT" || exit 2
+echo "  fault: $FAULT"
 
 cleanup() {
   [[ "${KEEP:-0}" == 1 ]] && { echo "KEEP=1, leaving pr-a pr-b running"; return; }
@@ -40,8 +57,16 @@ cleanup() {
 trap cleanup EXIT
 cleanup
 
+if [[ "$FAULT" == skew ]]; then
+  echo "== skew: site B's database on $IMAGE with libfaketime, ${FAULT_SKEW_SECONDS}s"
+  TS_IMAGE_b="$IMAGE-faketime"
+  fault_skew_image "$IMAGE" "$TS_IMAGE_b"
+  ts_site_run_args() { [[ "$1" != b ]] || fault_skew_run_args; }
+fi
+
 echo "== bring up two sites"
 ts_up
+if [[ "$FAULT" == skew ]]; then fault_skew_verify; fi
 for s in a b; do q "$s" kratos "CREATE EXTENSION IF NOT EXISTS spock;"; done
 
 echo "== schema (DDL is not replicated: both sites)"
@@ -135,6 +160,11 @@ for s in a b; do
   q "$s" kratos "CREATE TABLE sessions (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), identity_id uuid NOT NULL);"
 done
 
+if [[ "$FAULT" == loss ]]; then
+  echo "== fault loss: on from here until after the heal"
+  fault_loss_on
+fi
+
 echo "== seed (at A, replicated to B)"
 KID_LATE=00000000-0000-4000-8000-000000000001
 KID_EARLY=00000000-0000-4000-8000-000000000002
@@ -214,10 +244,13 @@ if [[ "$GUARD" == 1 ]]; then
   q a netbird "UPDATE users SET blocked=false, last_login=now() WHERE id='u-skew';"
 fi
 
+if [[ "$FAULT" == kill ]]; then fault_kill b; fi
+
 echo "== heal"
 ts_heal netbird kratos
 wait_replicating
 barrier heal
+if [[ "$FAULT" == loss ]]; then fault_loss_off; fi
 
 echo "== state after heal"
 state() { # state <site>

@@ -14,9 +14,11 @@ A person approves the secret store once, and for up to 24 hours every command ru
 
 The session is one token per store, held in the OS key store with its expiry: the macOS login keychain, or on Linux the kernel user keyring. `with-secrets` reads it, hands it to that store's injector only, and removes it from the environment before the command itself runs. No session, an expired one, or no key store: `with-secrets` behaves as it does without this feature.
 
-The operator's words, which this design implements:
+This design must:
 
-> "we need a way to approve all secret holder service actions for like some number of hours, I'm thinking 24. I say all because it needs to be equivalently implemented for the other methods with openbao and vaultwarden, but right now with everything in 1password we need to approve it for one 24 hour period so that these processes are not blocked whenever I step away."
+- let a person approve every secret store's actions once for a set number of hours, 24 by default;
+- work the same way for every store (1Password, OpenBao, Vaultwarden), with 1Password first since it holds every value today;
+- keep long-running processes from stopping for an approval while the person is away.
 
 ## Using it
 

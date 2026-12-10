@@ -1,0 +1,92 @@
+# cargo-fuzz targets for goatbuilder's text readers, through its library target
+# (src/lib.rs; ADR 1314). Outside the crates/ workspace: the targets build on
+# the nightly toolchain only, with
+# `cargo +nightly fuzz run release_pin --fuzz-dir crates/goatbuilder/fuzz`.
+# tests/fuzz_corpus_replay.rs replays corpus/ and regressions/ through the
+# same functions (targets.rs) on the stable toolchain in every pull request.
+[package]
+name = "goatbuilder-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+goatbuilder = { path = ".." }
+goat-errors = { path = "../../goat-errors" }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+sha2 = "0.10"
+base64 = "0.22"
+# The second implementation of the intent's canonical form and hash, for the
+# `intent` target's differential check.
+goat-consistency = { path = "../../../ops/consistency/rust/goat-consistency" }
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "release_pin"
+path = "fuzz_targets/release_pin.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pins_yaml"
+path = "fuzz_targets/pins_yaml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "pins_table"
+path = "fuzz_targets/pins_table.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "intent"
+path = "fuzz_targets/intent.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "inventory_ini"
+path = "fuzz_targets/inventory_ini.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "sigstore_bundle"
+path = "fuzz_targets/sigstore_bundle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "host_pattern"
+path = "fuzz_targets/host_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "inclusion_proof"
+path = "fuzz_targets/inclusion_proof.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "attestation_statement"
+path = "fuzz_targets/attestation_statement.rs"
+test = false
+doc = false
+bench = false

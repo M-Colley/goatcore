@@ -1,0 +1,23 @@
+# {{ ansible_managed }}
+# spiffe-helper for goat-zenoh-portal. Fetches the portal's X509-SVID from the
+# SPIRE agent's Workload API and writes the certificate, key and trust bundle
+# into the host directory the portal mounts read only as /svid. With
+# portal_db_tls (goat-zenoh-portal-store), the portal's database connections
+# present this certificate and verify postgres-a against the bundle
+# (docs/design/validated-encryption-every-hop.md row 5).
+#
+# The portal's SPIFFE ID is spiffe://<trust domain>/goat-zenoh-portal, from the
+# SPIRE registration entry whose selector matches this sidecar's compose label.
+#
+# spiffe-helper writes the key 0600 as its own user. It runs as the portal
+# image's user (portal_spire_uid) and writes into a host directory owned by that
+# user, so the portal can read the key and no one else can.
+
+agent_address         = "/run/spire/sockets/agent.sock"
+cmd                   = ""
+cmd_args              = ""
+cert_dir              = "/svid"
+svid_file_name        = "goat-zenoh-portal-cert.pem"
+svid_key_file_name    = "goat-zenoh-portal-key.pem"
+svid_bundle_file_name = "spire-bundle.pem"
+renew_signal          = ""

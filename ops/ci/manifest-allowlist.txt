@@ -21,17 +21,23 @@
 # --- Rust (ADR 0112)
 Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for goat-relay and goat-relay-protocol
 goat-relay-protocol/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: relay wire protocol (ADR 0709)
+goat-relay-protocol/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz targets for the relay wire parsers, outside the workspace, nightly toolchain only (ADR 1314)
 goat-relay/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: relay server (ADR 0709)
 crates/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the operator and build tooling
 crates/goat-cli/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the goat operator CLI
+crates/goat-cli/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz targets for the goat CLI enrolment bundle verifier and self-update readers, outside the workspace, nightly toolchain only (ADR 1314)
 crates/goat-errors/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the error catalog interpreter (ADR 1199)
 crates/goat-federation/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: federation package, plan and acceptance library shared by goat and goatbuilder (ADR 1225)
 crates/goat-fun/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goat CLI extras
+crates/goat-pull-agent/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the pull converger's on-host agent, one tick per timer run (ADR 1109, ADR 1198)
+crates/goat-pull/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the pull converger's acceptance rule and status line, shared by goatbuilder and the on-host agent (ADR 1109, ADR 1198)
 crates/goat-selfupdate/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: release self-update
 crates/goatbuilder/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: goatbuilder build, release, deploy and standup tool
+crates/goatbuilder/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz targets for goatbuilder's text readers, outside the workspace, nightly toolchain only (ADR 1314)
 crates/panoscope-core/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: panoscope view model shared with goatstuff
 ops/consistency/rust/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the consistency services
 ops/consistency/rust/goat-consistency/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: consistency core (ADR 1110)
+ops/consistency/rust/goat-consistency/fuzz/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: cargo-fuzz target for the signed-intent read, outside the workspace, nightly toolchain only (ADR 1314)
 ops/consistency/rust/goat-consistency-console/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: consistency console service
 ops/consistency/rust/goat-consistency-health/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: consistency health publisher
 ops/consistency/rust/goat-consistency-wire/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: consistency wire types
@@ -40,16 +46,23 @@ ops/grant-crypto/keyd/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: grant k
 ops/grant-crypto/sdk/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the grant-crypto SDK (ADR 1106)
 ops/grant-crypto/sdk/capi/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: grant-crypto C ABI for the language bindings
 ops/grant-crypto/sdk/core/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: grant-crypto core
+ops/provenance/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the provenance library and ingress adapter of ADR 1251, standalone until the crates/ workspace can take them
+ops/provenance/goat-ingress/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the provenance library and ingress adapter of ADR 1251, standalone until the crates/ workspace can take them
+ops/provenance/goat-provenance/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the provenance library and ingress adapter of ADR 1251, standalone until the crates/ workspace can take them
+ops/quality/python/requirements.txt | @USAREUR-AF/goat-owners | Python: cosmic-ray, coverage, radon and pytest pinned for the mutation and CRAP measurement (quality-python.yml)
 ops/relay-auth-probe/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: live probe of deployed goat-relay instances
 ops/zenoh-ingress-gateway/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: receiver for router-to-router Zenoh peering
 ops/zenoh/pqc-image/bench/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: post-quantum TLS benchmark for the Zenoh image (ADR 1079)
 ops/zenoh/pqc-image/fips-probe/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: FIPS provider probe for the Zenoh image (ADR 1079)
+ops/zenoh/prov-bench/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: per-sample cost of the prov v1 attachment (ADR 1251 phase 1)
 
 # --- Go (ADR 0112)
 ops/admit-audit/go.mod | @USAREUR-AF/goat-owners | Go service: NetBird management audit sidecar
+ops/door-admit/go.mod | @USAREUR-AF/goat-owners | Go service: door admission check on the Go Cryptographic Module (ADR 1254, ADR 1302); standard library only
 ops/enrollment/go.mod | @USAREUR-AF/goat-owners | Go module: machine enrollment and intent signing (ADR 1096)
 ops/federation/reference/go.mod | @USAREUR-AF/goat-owners | Go module: federation package v1 reference implementation
 ops/goat-id-console/go.mod | @USAREUR-AF/goat-owners | Go service: identity admin console
+ops/goat-pod-api/go.mod | @USAREUR-AF/goat-owners | Go service: pod-side carriage runtime and local authority API (ADR 1251); standard library only
 ops/goat-zenoh-portal/go.mod | @USAREUR-AF/goat-owners | Go service: Zenoh portal
 ops/grant-crypto/go.mod | @USAREUR-AF/goat-owners | Go module: grant-crypto services
 ops/grant-crypto/sdk/bindings/go/go.mod | @USAREUR-AF/goat-owners | Go binding of the grant-crypto SDK (ADR 1106)
@@ -65,6 +78,7 @@ ops/zenoh/loadgen/go.mod | @USAREUR-AF/goat-owners | Go tool: Zenoh load generat
 signal-server/go.mod | @USAREUR-AF/goat-owners | Go service: federated signal server
 
 # --- Python (ADR 0112)
+ops/ansible/requirements.txt | @USAREUR-AF/goat-owners | Python: boto3 and botocore, which the community.aws aws_ssm connection imports on the operator machine; goatbuilder doctor names them
 ops/goat-zenoh-portal/requirements-spec-lint.txt | @USAREUR-AF/goat-owners | Python: hash-pinned OpenAPI spec lint for the portal
 ops/grant-crypto/sdk/bindings/python/pyproject.toml | @USAREUR-AF/goat-owners | Python binding of the grant-crypto SDK (ADR 1106)
 ops/serve/requirements.txt | @USAREUR-AF/goat-owners | Python: PyYAML for the hosted-services generator

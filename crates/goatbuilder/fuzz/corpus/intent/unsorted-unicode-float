@@ -1,0 +1,13 @@
+{
+ "z": 1.5,
+ "é": "ü",
+ "a": {
+  "y": [],
+  "b": {}
+ },
+ "goatnet": "zagros",
+ "serial": 2,
+ "generated_at": "2026-01-01T00:00:00Z",
+ "history": [],
+ "content_hash": "sha256:c2fff0bec7970bad6bcacfc13beb61e2e57d062c0f42511957af0580b191d366"
+}

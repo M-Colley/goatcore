@@ -1,6 +1,6 @@
 # ADR 1033 — Zenoh QoS + prioritization: a reserved mission-critical slice, enforced by identity, with network health as a first-class surface
 
-**Status:** Proposed (2026-06-08)
+**Status:** Proposed (2026-06-08) — built in part: the transparency layer of §3 (fabric health on the bus and `goat health`, see [ADR 1034](1034-fabric-health-surface.md)). The identity-keyed relay reservation and per-peer rate caps of §1 and §4 are not built (`goat-relay/src` has no class reservation or rate cap).
 **Repo scope:** goat core (Zenoh namespace + client conventions, `goat-relay`, the observability monitor, panoscope / `goat-cli` surfaces)
 **Related:** [`zenoh-qos-and-prioritization.md`](../design/zenoh-qos-and-prioritization.md) (the design) · [ADR 0844](0844-zenoh-deployment-topology-and-acl-v1.md) (namespace + ACL — the classification substrate) · [ADR 1012](1012-load-testing-discipline.md) (the measured knee this is sized against) · [ADR 1022](1022-zenoh-denial-observability.md) (the monitor this extends) · ADR 1021 (authenticated relay identity — what the reservation keys on) · [ADR 1025](1025-zenoh-dynamic-tenant-authz-slot-pool.md) / [ADR 1031](1031-credential-revocation-mesh-first-offboarding.md) (mesh-first cut-off) · [ADR 1032](1032-zenoh-volatile-non-persisted-namespace-class.md) (the drop-first spillway) · [ADR 0858](0858-zenoh-image-upstream-pivot.md) (no router fork — a hard boundary) · [ADR 0709](0709-block-33-relay-rewrite-architecture.md) (the relay this extends)
 

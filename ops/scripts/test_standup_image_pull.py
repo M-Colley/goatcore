@@ -186,11 +186,18 @@ class LitePreset(unittest.TestCase):
         self.assertEqual(len(plain), len(moved))
         goat = [r for r in plain if r.startswith(GOAT)]
         other = [r for r in plain if not r.startswith(GOAT)]
-        self.assertTrue(goat and other, "the lite set has goat images and others (control)")
+        self.assertTrue(goat, "the lite set has goat images (control)")
         self.assertEqual(sorted(r.replace(GOAT, reg + "/", 1) for r in goat),
                          sorted(r for r in moved if r.startswith(reg + "/")), "same name and digest")
         self.assertEqual(sorted(other), sorted(r for r in moved if not r.startswith(reg + "/")),
                          "another project's image keeps its registry")
+        # Every lite image may be goat's own (SPIRE runs goat's FIPS build), so the
+        # other-project case is held on the renderer's move itself.
+        foreign = "docker.io/library/postgres@sha256:" + "0" * 64
+        self.assertEqual(renderer().from_registry(foreign, reg), foreign,
+                         "another project's image keeps its registry")
+        self.assertEqual(renderer().from_registry(GOAT + "goat-x@sha256:" + "0" * 64, reg),
+                         reg + "/goat-x@sha256:" + "0" * 64, "a goat image moves (control)")
 
     def test_registry_vars_only_for_a_registry_off_the_box(self):
         r = renderer()

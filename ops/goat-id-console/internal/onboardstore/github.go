@@ -38,9 +38,12 @@ func (s *Store) SetProposalGitHub(ctx context.Context, id, login string) (string
 		Status   string `db:"status"`
 		Manifest string `db:"manifest_json"`
 	}
-	err = tx.GetContext(ctx, &row, `SELECT status, manifest_json FROM onboard_proposals WHERE id = $1 FOR UPDATE`, id)
+	// With a site configured only the owner site edits the manifest
+	// (owner.go): the locking read carries the owner filter.
+	owned, readArgs := s.ownerFilter("owner_site", []any{id})
+	err = tx.GetContext(ctx, &row, `SELECT status, manifest_json FROM onboard_proposals WHERE id = $1`+owned+` FOR UPDATE`, readArgs...)
 	if errors.Is(err, sqlErrNoRows()) {
-		return "", ErrNotFound
+		return "", s.noRowErr(ctx, "onboard_proposals", id, ErrNotFound)
 	}
 	if err != nil {
 		return "", fmt.Errorf("set proposal github: %w", err)

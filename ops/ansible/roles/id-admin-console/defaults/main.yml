@@ -238,6 +238,11 @@ id_admin_console_notify_get_url: ""
 # the console tracks the same one knob as every other enrollment surface — e.g.
 # a goatnet's group_vars sets `id_admin_console_notify_rosenpass: "{{ rosenpass_enabled }}"`.
 id_admin_console_notify_rosenpass: false
+# NetBird ML-KEM mode (ADR 1303) for the enrollment command the console and its
+# emails hand new peers: off, permissive or strict, from the pq_mlkem_enabled and
+# pq_mlkem_strict group_vars. The console refuses it on with
+# id_admin_console_notify_rosenpass.
+id_admin_console_notify_pq_mlkem: "{{ '' if (pq_mlkem_enabled is not defined and pq_mlkem_strict is not defined) else ('strict' if (pq_mlkem_strict | default(false) | bool) else ('permissive' if (pq_mlkem_enabled | default(false) | bool) else 'off')) }}"
 id_admin_console_notify_portal_url: ""
 # Relay-fleet health dashboard, surfaced in the onboarding guide. Off-mesh by
 # design (see the env template). Empty default is honest: a goatnet that has no
@@ -296,6 +301,20 @@ id_admin_console_onboard_sectors_nongov_enabled: false
 # the console side FIRST, then the runner (onboard_runner_mtls_enabled) — the
 # runner fails closed if the console listener isn't up yet.
 id_admin_console_mtls_onboard_enabled: false
+# Mutual TLS from the front door (Traefik) to the console, ADR 1302 decisions 1
+# and 2. Default OFF. When true the console starts a front-door listener on
+# id_admin_console_frontdoor_tls_addr that presents the console's SVID and
+# admits only the front door's SPIFFE ID, and the front door's onboard route
+# (traefik-acme/mgmt-dynamic.yml.j2) dials it over a SPIFFE serversTransport
+# (traefik_backend_mtls). It reuses the SVID wiring above, so it needs
+# id_admin_console_mtls_onboard_enabled; the role refuses the switch without it.
+id_admin_console_frontdoor_tls_enabled: false
+id_admin_console_frontdoor_tls_addr: ":8443"
+# The spiffe-helper sidecar and the /svid mount run when any leg uses the
+# console's SVID: the mTLS onboarding listener, the front-door listener, or the
+# database connection with sslmode=verify-full (id_admin_console_db_tls,
+# id-admin-console-store).
+id_admin_console_svid_enabled: "{{ (id_admin_console_mtls_onboard_enabled | default(false) | bool) or (id_admin_console_frontdoor_tls_enabled | default(false) | bool) or (id_admin_console_db_tls | default(false) | bool) }}"
 # spiffe-helper sidecar wiring (mirrors the fabric-health role). The helper runs
 # as the console's UID so the 0600 SVID key it writes is readable by the console.
 # The sidecar image is the digest-pinned fabric_health_spiffe_helper_image from
@@ -377,3 +396,25 @@ id_admin_console_collab_door_url: ""
 id_admin_console_collab_door_admin_pw: ""
 id_admin_console_public_door_url: ""
 id_admin_console_public_door_admin_pw: ""
+
+# --- Site and hub (ADR 1165; docs/design/island-mode-multi-writer.md §9.1 P5).
+#     The console reads GOAT_SITE (this site's Spock node name) and GOAT_HUB_SITE
+#     (the goatnet's hub, ADR 1205 D1) and logs both once at start. The site is
+#     what turns this on: declare `goatnet_site` per host (host_vars: the node
+#     name spock-mesh-peering gives the site, for example `zagros_a`). The hub
+#     is `goatnet_hub_site`, declared once per goatnet (group_vars; the same
+#     variable spock-hub-directives reads). With no `goatnet_site`, the default,
+#     neither variable is rendered and it runs single-site, as before, whether
+#     or not the goatnet declares a hub. A site without a hub fails the deploy,
+#     and the binary refuses to start on one of the two without the other. ---
+id_admin_console_site: "{{ goatnet_site | default('') }}"
+id_admin_console_hub_site: "{{ goatnet_hub_site | default('') }}"
+
+# --- The write classes open at every site (island_write_classes, a
+#     goatnet-level list of 1 to 5 declared once in the goatnet's group_vars;
+#     docs/design/island-mode-multi-writer.md §9.2). Rendered as
+#     GOAT_ISLAND_WRITE_CLASSES on every host, empty when no class is open;
+#     the surface reads it only when the host declares `goatnet_site`. The console reads it when it has a site: at
+#     the hub it accepts every write; anywhere else it refuses every write
+#     whose class is not in the list. With no site it ignores the setting. ---
+id_admin_console_island_write_classes: "{{ island_write_classes | default([]) }}"

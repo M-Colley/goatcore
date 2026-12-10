@@ -1,0 +1,30 @@
+# cargo-fuzz target for goat-consistency's signed-intent read (ADR 1314).
+# Outside the ops/consistency/rust workspace: the target builds on the nightly
+# toolchain only, with
+# `cargo +nightly fuzz run intent --fuzz-dir ops/consistency/rust/goat-consistency/fuzz`.
+# tests/fuzz_corpus_replay.rs replays corpus/ and regressions/ through the
+# same function (targets.rs) on the stable toolchain in every pull request.
+[package]
+name = "goat-consistency-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+license = "Apache-2.0"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+goat-consistency = { path = ".." }
+serde_json = "1"
+
+[workspace]
+members = ["."]
+
+[[bin]]
+name = "intent"
+path = "fuzz_targets/intent.rs"
+test = false
+doc = false
+bench = false

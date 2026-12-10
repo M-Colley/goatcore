@@ -95,25 +95,23 @@
     success_msg: "key-bundle scope is per release set"
   when: goat_zenoh_edge_key_bundle_key_exprs | default([]) | length > 0
 
-- name: edge | find the core router the checks below read
-  ansible.builtin.include_tasks: find-core.yml
-  when: >-
-    goat_zenoh_edge_key_bundle_key_exprs | default([]) | length > 0
-    or (goat_zenoh_edge_ingress_key_exprs | default([]) | length > 0
-        and goat_zenoh_edge_ingress_scope_check | default(true) | bool)
-
-- name: edge | compare the core's key storage with the key-bundle grant
-  ansible.builtin.include_tasks: key-storage-check.yml
-  when: goat_zenoh_edge_key_bundle_key_exprs | default([]) | length > 0
-
-- name: edge | require a receive store on the core for each admitted ingress scope
-  ansible.builtin.include_tasks: ingress-storage-check.yml
-  when: goat_zenoh_edge_ingress_key_exprs | default([]) | length > 0
+# The read-only checks against our core router; on two drivers the controller runs
+# them before phase 12's stop and the edge skips them for that grant only.
+- name: edge | check our core router against what this edge admits
+  ansible.builtin.include_tasks: core-checks.yml
 
 # Before the first write: a refusal here leaves the edge as it was.
 - name: edge | check the peering certificates in the run's working directory
   ansible.builtin.include_tasks: certificates-check.yml
   when: goat_zenoh_edge_install_certs | bool
+
+# Mount mode: the partner CA file the edge mounts holds no CA this peering
+# distrusted (the same rule certificates-check.yml applies in install mode).
+- name: edge | check the mounted partner CA file against the distrusted CAs
+  ansible.builtin.include_tasks: distrusted-check.yml
+  when:
+    - not (goat_zenoh_edge_install_certs | bool)
+    - goat_zenoh_edge_distrusted_cas | length > 0
 
 - name: edge | directories
   ansible.builtin.file:
@@ -252,51 +250,21 @@
     project_src: "/opt/{{ goat_zenoh_edge_stack }}"
     state: present
 
+# Mount mode: a mounted file changed since the container started restarts the edge
+# once, with any other change's restart, when the handlers are flushed below.
+- name: edge | restart for a mounted file changed since the edge started
+  ansible.builtin.include_tasks: mounted-files-restart.yml
+
 - name: edge | flush handlers so the inward-link check sees the running container
   ansible.builtin.meta: flush_handlers
 
-- name: edge | give the edge a moment to dial the core
-  ansible.builtin.wait_for:
-    timeout: "{{ goat_zenoh_edge_inward_settle_seconds }}"
+- name: edge | the inward link reaches the core (after the joint restart, when deferred)
+  ansible.builtin.include_tasks: inward-link-check.yml
+  when: not (goat_peering_restart_together | default(false) | bool)
 
-- name: edge | read the edge container's own connections
-  # From INSIDE the container's network namespace. `ss` on the host cannot see
-  # them -- the edge runs in its own compose network, so a host-side check reads
-  # empty for a healthy edge and a dead one alike.
-  ansible.builtin.shell: |
-    set -o pipefail
-    pid=$(docker inspect -f '{{ "{{" }}.State.Pid{{ "}}" }}' {{ goat_zenoh_edge_stack }})
-    nsenter -t "$pid" -n ss -tan 2>/dev/null || true
-  args:
-    executable: /bin/bash
-  register: _ze_conns
-  changed_when: false
-  failed_when: false
-
-- name: edge | refuse an edge that never reached the core
-  # THE CHECK F-474 EXISTS FOR. The edge can be Up, accept the partner's session
-  # and answer every health question affirmatively while its inward link was
-  # never dialled -- upstream zenoh silently discards a connect endpoint carrying
-  # per-link config, which is the syntax this role asserts. Nothing is logged.
-  # A partner reporting "connected and sending" is then telling the truth while
-  # the data goes nowhere, so the only honest check is whether the connection
-  # exists.
-  ansible.builtin.fail:
-    msg: >-
-      goat-zenoh-edge refuses: the edge container is running but has NO connection
-      to any core endpoint {{ goat_zenoh_edge_core_endpoints }}. The inward link is
-      dead and nothing will reach the fabric, however healthy the partner side
-      looks. See F-474: upstream zenoh silently discards a connect endpoint
-      carrying per-link configuration, which is the syntax asserted above -- check
-      whether this image honours it. Connections seen inside the container:
-      {{ _ze_conns.stdout_lines | default([]) | reject('search', 'State') | list }}
-  when:
-    - goat_zenoh_edge_verify_inward_link | bool
-    - _ze_conns.rc | default(1) == 0
-    - _ze_conns.stdout_lines | default([])
-      | select('search', ':' ~ (goat_zenoh_edge_core_endpoints | first | regex_search(':([0-9]+)', '\\1') | first | default('7447')))
-      | select('search', 'ESTAB')
-      | list | length == 0
+- name: edge | the key-exchange mode the edge runs (after the joint restart, when deferred)
+  ansible.builtin.include_tasks: kx-mode-check.yml
+  when: not (goat_peering_restart_together | default(false) | bool)
 
 # F-530 fix 2: this role runs `meta: flush_handlers` before its own health/smoke,
 # so it is rollback_promote_mode: explicit (meta/main.yml) — the pending ledger row

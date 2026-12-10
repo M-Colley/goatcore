@@ -639,6 +639,9 @@ pub struct EdgeHalf {
     pub pqc_capable: derive::Derived<bool>,
     pub public_key: Option<derive::Derived<String>>,
     pub interface_mtu: Option<i64>,
+    /// The MTU an applied agreement put on that interface (the role's state
+    /// file), when one is present.
+    pub applied_mtu: Option<i64>,
 }
 
 /// What phase 3 measures on the core: the router's FIPS image and version,
@@ -657,6 +660,7 @@ pub fn edge_half(edge: &dyn Probe, interface: Option<&str>) -> EdgeHalf {
         pqc_capable: derive::pqc_capable_on(edge),
         public_key: interface.map(|i| derive::transport_public_key_on(edge, i)),
         interface_mtu: interface.and_then(|i| derive::interface_mtu_on(edge, i)),
+        applied_mtu: interface.and_then(|i| derive::applied_mtu_on(edge, i)),
     }
 }
 
@@ -680,6 +684,7 @@ pub fn join(edge: EdgeHalf, core: CoreHalf) -> Measured {
         pqc_capable: edge.pqc_capable,
         public_key: edge.public_key,
         interface_mtu: edge.interface_mtu,
+        applied_mtu: edge.applied_mtu,
         spire_trust_domain: core.spire_trust_domain,
     }
 }
@@ -839,10 +844,17 @@ pub fn write_edge_half(
         "pqc_capable": derived_json(&half.pqc_capable),
         "public_key": half.public_key.as_ref().map(derived_json),
         "interface_mtu": half.interface_mtu,
+        "applied_mtu": half.applied_mtu,
     });
-    let text = serde_json::to_string_pretty(&v).map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))? + "\n";
-    std::fs::write(path, &text)
-        .map_err(|e| goat_errors::coded("GB-323", format!("could not write the edge half to {}: {e}", path.display())))?;
+    let text = serde_json::to_string_pretty(&v)
+        .map_err(|e| goat_errors::coded("GB-322", format!("could not serialize: {e}")))?
+        + "\n";
+    std::fs::write(path, &text).map_err(|e| {
+        goat_errors::coded(
+            "GB-323",
+            format!("could not write the edge half to {}: {e}", path.display()),
+        )
+    })?;
     Ok(sha256_hex(text.as_bytes()))
 }
 
@@ -976,6 +988,11 @@ fn read_edge_half_at(
         Value::Null => None,
         m => Some(m.as_i64().ok_or_else(|| field("interface_mtu"))?),
     };
+    // Absent in a half written before it was measured: no applied MTU.
+    let applied_mtu = match &v["applied_mtu"] {
+        Value::Null => None,
+        m => Some(m.as_i64().ok_or_else(|| field("applied_mtu"))?),
+    };
     transports.source.push_str(&carried);
     pqc_capable.source.push_str(&carried);
     if let Some(pk) = public_key.as_mut() {
@@ -987,37 +1004,13 @@ fn read_edge_half_at(
             pqc_capable,
             public_key,
             interface_mtu,
+            applied_mtu,
         },
         interface: v["interface"].as_str().map(String::from),
         edge_host: v["edge_host"].as_str().unwrap_or_default().to_string(),
         measured_at,
         sha256,
     })
-}
-
-/// The federation interface init will ask the measurement for: the
-/// declaration's `[transport] interface` when the package offers a transport,
-/// as `run_init_measured` reads it. The edge half is measured for it.
-fn declared_interface(
-    site: &goat_federation::verbs::Site,
-    a: &goat_federation::verbs::InitArgs,
-) -> Result<Option<String>> {
-    if !a.with_transport {
-        return Ok(None);
-    }
-    let path = a
-        .declaration
-        .clone()
-        .unwrap_or_else(|| site.declaration_path());
-    let text = std::fs::read_to_string(&path)
-        .map_err(|e| goat_errors::coded("GB-144", format!("could not read the declaration {}: {e}", path.display())))?;
-    let doc: toml::Value = toml::from_str(&text)
-        .map_err(|e| goat_errors::coded("GB-144", format!("the declaration {} is not TOML: {e}", path.display())))?;
-    Ok(doc
-        .get("transport")
-        .and_then(|t| t.get("interface"))
-        .and_then(|i| i.as_str())
-        .map(String::from))
 }
 
 // ---------------------------------------------------------------------------
@@ -1141,11 +1134,11 @@ impl MeasureArgs {
                 return Err(goat_errors::coded(
                     "GB-325",
                     concat!(
-                        "--side edge takes --half-out <file> (where the edge half is written), and ",
-                        "--side core takes --edge-half <file> (the edge half to join) with ",
-                        "--edge-half-sha256 <digest> (the digest the edge driver printed, confirmed); ",
-                        "none of them is read or written without its side"
-                    ),
+                    "--side edge takes --half-out <file> (where the edge half is written), and ",
+                    "--side core takes --edge-half <file> (the edge half to join) with ",
+                    "--edge-half-sha256 <digest> (the digest the edge driver printed, confirmed); ",
+                    "none of them is read or written without its side"
+                ),
                 )
                 .into())
             }
@@ -1201,7 +1194,20 @@ pub fn run_init(
             let path = m.half_out.as_ref().expect("checked by peering()");
             let inv = peering_inventory(repo, &edge_group)?;
             let edge = target_in(&inv, &edge_group, m.edge_host.as_deref(), "--edge-host")?;
-            let interface = declared_interface(site, a)?;
+            // The edge driver holds no declaration (phase 3 carries nothing to
+            // it): the interface is the one the edge group declares in this
+            // checkout, as phase 2's import reads it. The core half checks it
+            // against the declaration when it joins the half.
+            let interface = if a.with_transport {
+                Some(crate::federate::handoff::declared_interface(repo, &edge_group).map_err(|why| {
+                    coded(
+                        "GB-114",
+                        format!("phase 3's edge half of peering {peering} cannot be measured, so no half can be used for peering {peering} (GB-114): the federation interface of {edge_group} is not known: {why}"),
+                    )
+                })?)
+            } else {
+                None
+            };
             let half = measure_edge(&edge, interface.as_deref())?;
             let digest = write_edge_half(path, peering, &edge, interface.as_deref(), &half)?;
             // Inside the one command (a two-driver peering's phase 3), the
@@ -1212,7 +1218,8 @@ pub fn run_init(
                     "phase 3, edge half of peering {peering}: measured on {} and written to {} (sha256 {digest}). Nothing was built or signed.",
                     edge.name,
                     path.display()
-                )?;
+                )
+                .map_err(|e| goat_errors::coded("GB-366", format!("could not write the output: {e}")))?;
                 return Ok(0);
             }
             writeln!(
@@ -1223,7 +1230,8 @@ pub fn run_init(
                 edge.name,
                 path.display(),
                 code = confirm_code(&digest)
-            )?;
+            )
+            .map_err(|e| goat_errors::coded("GB-366", format!("could not write the output: {e}")))?;
             Ok(0)
         }
         Some(_) => {
@@ -1265,7 +1273,7 @@ pub fn run_init(
                     return Err(coded(
                         "GB-114",
                         format!(
-                            "the edge half {} cannot be used for peering {peering} (GB-114): it was measured for interface {:?}, and this package asks for {interface:?}. Measure the edge half again with the same declaration and init flags",
+                            "the edge half {} cannot be used for peering {peering} (GB-114): it was measured for interface {:?}, and this package asks for {interface:?}. The edge half is measured for the edge group's peering_wg_interface in the checkout; make it and the declaration's [transport] interface the same, and measure the edge half again with the same init flags",
                             path.display(),
                             imported.interface
                         ),
@@ -1619,6 +1627,7 @@ mod tests {
             },
             public_key: None,
             interface_mtu: None,
+            applied_mtu: None,
             spire_trust_domain: None,
         }
     }
@@ -1738,6 +1747,8 @@ mod tests {
         goat_federation::verbs::InitArgs {
             with_transport: false,
             with_data: false,
+            package_version: goat_federation::verbs::PackageVersion::V1,
+            next_ca_fingerprint: None,
             signing_key: None,
             out: None,
             json: false,
@@ -1795,7 +1806,11 @@ mod tests {
     #[test]
     fn phase_3_words_name_the_peering_group_router_and_checkout() {
         let w = phase3_words(
-            vec!["init".into(), "--out".into(), "/w/ours.canonical.json".into()],
+            vec![
+                "init".into(),
+                "--out".into(),
+                "/w/ours.canonical.json".into(),
+            ],
             "xab",
             "xab_edge",
             Some("xaa-zenoh-router"),
@@ -1806,7 +1821,13 @@ mod tests {
             "init --out /w/ours.canonical.json --over-ssh xab --ssh-edge-group xab_edge \
              --router-container xaa-zenoh-router --repo /repo"
         );
-        let w = phase3_words(vec!["init".into()], "xab", "xab_edge", Some(""), Path::new("/r"));
+        let w = phase3_words(
+            vec!["init".into()],
+            "xab",
+            "xab_edge",
+            Some(""),
+            Path::new("/r"),
+        );
         assert!(!w.contains(&"--router-container".to_string()), "{w:?}");
     }
 
@@ -2122,6 +2143,7 @@ mod tests {
                 .map(|d| (d.field, format!("{:?}", d.outcome)))
         );
         assert_eq!(back.half.interface_mtu, half.interface_mtu);
+        assert_eq!(back.half.applied_mtu, half.applied_mtu);
         assert_eq!(
             (
                 back.interface.as_deref(),

@@ -1,0 +1,143 @@
+---
+# Whether this host's SPIRE agent can use the SVID it has stored
+# (spire_agent_svid_usable), and if it cannot, clear the way for a new join
+# token. Included by main.yml (the server's own agent) and agent-only.yml (an
+# agent on another machine), each just before it mints a token; server calls
+# run on spire_agent_svid_server (the host running the spire-server container).
+#
+# The pinned agent (SPIRE 1.11) keeps its SVID in agent-data.json and uses it
+# while it has not expired, never attesting again while it holds one; a join
+# token is single-use. An SVID is usable only when it has not expired and the
+# server still knows the agent it names. The server does not know it when the
+# agent was evicted or the server's datastore was re-created; an agent the
+# server refused may also have removed its SVID itself. In each such case the
+# play mints a token, and a stored SVID that has not expired is first moved
+# aside (kept beside it): the agent would keep using it, and the trust bundle
+# stored with it may be one the server no longer holds.
+
+- name: spire | read the agent's stored SVID (agent-data.json)
+  ansible.builtin.script:
+    cmd: "spire-agent-svid-state.py {{ (spire_data_dir ~ '/agent/agent-data.json') | quote }}"
+    executable: python3
+  register: spire_agent_svid_read
+  changed_when: false
+
+- name: spire | what the stored SVID is
+  ansible.builtin.set_fact:
+    spire_agent_svid: "{{ spire_agent_svid_read.stdout | from_json }}"
+
+- name: spire | does the server still know the agent the SVID names
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - agent
+      - show
+      - -spiffeID
+      - "{{ spire_agent_svid.spiffe_id }}"
+      - -output
+      - json
+  register: spire_agent_svid_known
+  changed_when: false
+  # NotFound: evicted, or a re-created datastore. Anything else (the server is
+  # not answering) leaves the question open, so the run stops.
+  failed_when:
+    - spire_agent_svid_known.rc != 0
+    - "'code = NotFound' not in spire_agent_svid_known.stderr"
+  delegate_to: "{{ spire_agent_svid_server }}"
+  when: spire_agent_svid.state == 'valid'
+
+# Every agent the server attested for this node: each token was minted for the
+# node's ID, so each node agent is the parent of an entry for that ID.
+- name: spire | this node's agents on the server
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - entry
+      - show
+      - -spiffeID
+      - "spiffe://{{ spire_trust_domain }}/{{ spire_agent_node_path }}"
+      - -output
+      - json
+  register: spire_agent_svid_entries
+  changed_when: false
+  delegate_to: "{{ spire_agent_svid_server }}"
+
+- name: spire | the server's banned agents
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - spire-server
+      - "{{ spire_bin_dir }}/spire-server"
+      - agent
+      - list
+      - -output
+      - json
+  register: spire_agent_svid_agents
+  changed_when: false
+  delegate_to: "{{ spire_agent_svid_server }}"
+
+- name: spire | the node's banned agents
+  ansible.builtin.set_fact:
+    # An ID in the server's JSON is {"trust_domain": ..., "path": ...}.
+    spire_agent_svid_banned: >-
+      {{ ((spire_agent_svid_agents.stdout | from_json).agents | default([], true)
+          | selectattr('banned', 'defined') | selectattr('banned')
+          | map(attribute='id') | list)
+         | intersect((spire_agent_svid_entries.stdout | from_json).entries | default([], true)
+          | map(attribute='parent_id') | list)
+         | map(attribute='path') | map('regex_replace', '^', 'spiffe://' ~ spire_trust_domain) | list }}
+
+- name: spire | refuse a node the server has banned
+  ansible.builtin.fail:
+    msg: >-
+      spire: the server has banned this node's agent
+      ({{ spire_agent_svid_banned | join(', ') }}). The play mints no join
+      token for a banned node. To let the node attest again, remove the ban on
+      the server (spire-server agent evict -spiffeID <the agent>), then run
+      the play again.
+  when: spire_agent_svid_banned | length > 0
+
+- name: spire | is the stored SVID usable
+  ansible.builtin.set_fact:
+    spire_agent_svid_usable: >-
+      {{ spire_agent_svid.state == 'valid' and spire_agent_svid_known.rc == 0 }}
+
+- name: spire | report an SVID the agent cannot use
+  ansible.builtin.debug:
+    msg: >-
+      spire: the agent's stored SVID cannot be used
+      ({{ spire_agent_svid.state }}{{ ', ' ~ spire_agent_svid.spiffe_id if spire_agent_svid.spiffe_id is defined else '' }}{{
+      ', not known to the server' if spire_agent_svid.state == 'valid' else '' }}): a new join token is minted
+  when:
+    - not spire_agent_svid_usable
+    - spire_agent_svid.state != 'absent'
+
+- name: spire | stop the agent before its stored SVID is moved
+  ansible.builtin.command:
+    cmd: docker stop spire-agent
+  register: spire_agent_svid_stop
+  changed_when: spire_agent_svid_stop.rc == 0
+  failed_when:
+    - spire_agent_svid_stop.rc != 0
+    - "'No such container' not in spire_agent_svid_stop.stderr"
+  when:
+    - not spire_agent_svid_usable
+    - spire_agent_svid.state != 'absent'
+
+- name: spire | move the unusable agent-data.json aside, so the agent attests with the new token
+  ansible.builtin.command:
+    argv:
+      - mv
+      - "{{ spire_data_dir }}/agent/agent-data.json"
+      - "{{ spire_data_dir }}/agent/agent-data.json.unusable-{{ now(utc=true).strftime('%Y%m%dT%H%M%SZ') }}"
+  changed_when: true
+  when:
+    - not spire_agent_svid_usable
+    - spire_agent_svid.state != 'absent'

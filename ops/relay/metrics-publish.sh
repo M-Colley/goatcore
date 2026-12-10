@@ -38,8 +38,10 @@ INGEST_HOST="${RELAY_METRICS_INGEST_HOST:-$(printf '%s' "$INGEST_URL" | sed -E '
 mkdir -p "$STATE_DIR"
 
 # --- service states (same commands as deep_probe, run locally) ---
-rh=$(systemctl is-active rathole-server.service 2>/dev/null || echo unknown)
-wd=$(systemctl is-active rathole-watchdog.timer 2>/dev/null || echo unknown)
+# is-active prints the state ("inactive", "failed") and exits non-zero for any
+# state but active: keep its one line, and "unknown" only when it prints nothing.
+rh=$(systemctl is-active rathole-server.service 2>/dev/null | head -1); rh=${rh:-unknown}
+wd=$(systemctl is-active rathole-watchdog.timer 2>/dev/null | head -1); wd=${wd:-unknown}
 heals=$(journalctl -t rathole-watchdog --since "-1h" 2>/dev/null | grep -c "threshold reached")
 coturn=$(ss -lun 2>/dev/null | grep -c ":3478")
 relay_up=$(docker ps --filter "name=${CONTAINER}" --filter status=running -q 2>/dev/null | head -1 | grep -c .)
@@ -140,8 +142,9 @@ if [ "$rxbps" != null ]; then
   echo "$now $rxbps $txbps $rxpps $txpps ${peers:-0}" >> "$hfile"
   tail -n "$HIST_KEEP" "$hfile" > "${hfile}.tmp" 2>/dev/null && mv "${hfile}.tmp" "$hfile"
 fi
-hist_json=$(awk 'BEGIN{printf "["} {printf "%s[%s,%s,%s,%s,%s,%s]",(NR>1?",":""),$1,$2,$3,$4,$5,$6} END{printf "]"}' "$hfile" 2>/dev/null)
-[ -z "$hist_json" ] && hist_json="[]"
+# No ring yet (first run, or no rate): awk would print only its BEGIN "[".
+hist_json="[]"
+[ -s "$hfile" ] && hist_json=$(awk 'BEGIN{printf "["} {printf "%s[%s,%s,%s,%s,%s,%s]",(NR>1?",":""),$1,$2,$3,$4,$5,$6} END{printf "]"}' "$hfile")
 
 # --- assemble the deep JSON (identical shape to deep_probe) ---
 payload=$(printf '{"published_at":%s,"deep":{"rathole":"%s","watchdog":"%s","heals_1h":%s,"coturn_listen":%s,"relay_up":%s,"dataplane_listen":%s,"peers_recent":%s,"peers_window_min":%s,"cpu_pct":"%s","mem_pct":"%s","disk_pct":%s,"max_container_log_mb":%s,"rx_bps":%s,"tx_bps":%s,"rx_pps":%s,"tx_pps":%s,"auth_reject":{"expired_token":%s,"ws_upgrade_timeout":%s,"ws_handoff_eof":%s,"window_min":%s,"top_offenders":[%s]},"delivery":{"drops":%s,"conns_quic":%s,"conns_ws":%s,"writer_death":%s,"evictions":%s,"datagram_too_large":%s,"window_min":%s},"history":%s}}' \

@@ -23,6 +23,11 @@
 #                          ssh, as an operator runs it; phase 10 declares the peering in
 #                          group_vars, places the fragment where the role splices it, and
 #                          redeploys (core_deploy, admit_by_role)
+#   FE2E_CORE_IDENTITY  with FE2E_CORE=role, the role's zenoh_identity_model (default
+#                    per-vendor): per-vendor keeps an org fragment the role splices into its
+#                    seed; slot-pool (per-uuid-slot-pool) keeps none, the role rendering the
+#                    whole access control from its declarations, a partner's rules from
+#                    zenoh_sovereign_peerings
 #   FE2E_DRIVER      where each sovereign's operator runs the driver (default edge):
 #                    edge       on the edge host, inventory edge at 127.0.0.1
 #                    workspace  on a third host <prefix>-<sovereign>-ops, the operator's
@@ -57,7 +62,9 @@ FE2E_DRIVER="${FE2E_DRIVER:-edge}"
 FE2E_PARTNER="${FE2E_PARTNER:-lab}"
 case "$FE2E_PARTNER" in lab|external) ;; *) echo "engine: FE2E_PARTNER must be lab or external, not '$FE2E_PARTNER'" >&2; exit 2 ;; esac
 case "$FE2E_CORE" in hand|role) ;; *) echo "engine: FE2E_CORE must be hand or role, not '$FE2E_CORE'" >&2; exit 2 ;; esac
-export SRC A B C D PARTIES HP NP NB LAB FE2E_CORE FE2E_DRIVER FE2E_PARTNER
+FE2E_CORE_IDENTITY="${FE2E_CORE_IDENTITY:-per-vendor}"
+case "$FE2E_CORE_IDENTITY" in per-vendor|slot-pool) ;; *) echo "engine: FE2E_CORE_IDENTITY must be per-vendor or slot-pool, not '$FE2E_CORE_IDENTITY'" >&2; exit 2 ;; esac
+export SRC A B C D PARTIES HP NP NB LAB FE2E_CORE FE2E_CORE_IDENTITY FE2E_DRIVER FE2E_PARTNER
 # The host firewall baseline's values (gen_sovereign, units/nodesec.sh).
 # shellcheck source=lib/hostfw.sh
 . "$HERE/lib/hostfw.sh"
@@ -65,16 +72,18 @@ export SRC A B C D PARTIES HP NP NB LAB FE2E_CORE FE2E_DRIVER FE2E_PARTNER
 # component's value of record in ops/pins/fleet-pins.yaml, which every checkout carries
 # (a public one declares no goatnet there, but keeps every component). Both pull
 # anonymously.
-ZENOH_IMAGE="ghcr.io/usareur-af/zenoh-pqc@sha256:372de39d2e8b64fe7157194173f1b7ac6eac2700ff04c49cce2ce3c284a6fdb2"
-SPIRE_IMAGE="$(python3 -c 'import sys, yaml; print(((yaml.safe_load(open(sys.argv[1])).get("components") or {}).get("spire") or {}).get("fleet") or "")' "$SRC/ops/pins/fleet-pins.yaml" 2>/dev/null || true)"
-[[ "$SPIRE_IMAGE" =~ ^ghcr\.io/spiffe/spire-server:[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]] || { echo "run.sh: ops/pins/fleet-pins.yaml declares no digest-pinned SPIRE image (components.spire.fleet)" >&2; exit 2; }
+ZENOH_IMAGE="ghcr.io/usareur-af/zenoh-pqc@sha256:2331b1489a8e3503184267399b6765ece02e7b4fcefcaaff722bf2edc3ba0af0"
+SPIRE_IMAGE="$(python3 -c 'import sys, yaml; print(str(((yaml.safe_load(open(sys.argv[1])).get("components") or {}).get("spire") or {}).get("fleet") or "").replace("{{ ghcr_org }}", "usareur-af"))' "$SRC/ops/pins/fleet-pins.yaml" 2>/dev/null || true)"
+[[ "$SPIRE_IMAGE" =~ ^ghcr\.io/(spiffe/spire-server|usareur-af/goat-spire-server-fips):[^@[:space:]]+@sha256:[0-9a-f]{64}$ ]] || { echo "run.sh: ops/pins/fleet-pins.yaml declares no digest-pinned SPIRE image (components.spire.fleet)" >&2; exit 2; }
 HOST_IMAGE="${FE2E_HOST_IMAGE:-fed-e2e-host}"
 # The peering directory both edges reach, and the TLS front that issues its certificate
 # from a local CA: saltlick refuses a pointer whose package_url is not https. The pinned
-# release by default (saltlick v0.5.0, its image index; revision 4a9c97f, one package per
-# counterparty); FE2E_SALTLICK_IMAGE names another (env --directory-ref builds one from
-# a saltlick commit).
-SALTLICK_IMAGE="${FE2E_SALTLICK_IMAGE:-ghcr.io/usareur-af/saltlick@sha256:80b3c9fa850d498cf9b22e44750721996c4e6760b3aec5e47ea823f8ebbf7c31}"
+# release by default (saltlick v0.7.0, its image index; revision 3b423a6, one package per
+# counterparty, a hosted package v1 or v2); FE2E_SALTLICK_IMAGE names another (env
+# --directory-ref builds one from a saltlick commit).
+SALTLICK_IMAGE="${FE2E_SALTLICK_IMAGE:-ghcr.io/usareur-af/saltlick@sha256:3ecde5262775ac467360b5af43d829ebabf90160f40413078cfe191dbe60ee9f}"
+# SPIRE's datastore: Postgres, as on a goatnet (ops/spire-fips/tests/probe.sh runs the same).
+SPIRE_DB_IMAGE="postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412"
 DIRECTORY_TLS_IMAGE="caddy@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb"
 DIRECTORY_IP="$NB.3.40"; export DIRECTORY_IP
 # The republisher, built from this checkout and loaded into each core host's dockerd.
@@ -179,7 +188,24 @@ teardown() {
     fi
   done
 }
-final() { [ "$KEEP" = 1 ] || teardown; }
+# The REST relays are the lab's, for this run only (core_rest_relay). They are stopped on
+# every end of the run (a die, the watchdog, a signal), before the teardown, on every core
+# host of this run (its own HOSTS, never a name match, so a lab beside it under another
+# FE2E_HOST_PREFIX keeps its relays), so a lab kept after a failed run (KEEP=1) holds no listener the
+# deployment never had.
+# RELAY_RUNNING, run inside a core host: true when /run/fe2e-rest-relay.pid names a live
+# process running the relay script (its first argument), with its pid in $p. A pid file left by a
+# container restart may name a dead pid or another process; that one is never killed.
+# shellcheck disable=SC2016 # expanded inside the core host
+RELAY_RUNNING='p=$(cat /run/fe2e-rest-relay.pid 2>/dev/null) && [ -n "$p" ] && [ -r "/proc/$p/cmdline" ] && [ "$(tr "\000" "\n" < "/proc/$p/cmdline" | sed -n 2p)" = /usr/local/bin/fe2e-rest-relay.py ]'
+final() {
+  local h
+  for h in "${HOSTS[@]}"; do
+    case "$h" in *-core) ;; *) continue ;; esac
+    docker exec "$h" sh -c "if $RELAY_RUNNING; then kill \"\$p\"; fi; rm -f /run/fe2e-rest-relay.pid" >/dev/null 2>&1 || true
+  done
+  [ "$KEEP" = 1 ] || teardown
+}
 
 host_exec() { local h="$1"; shift; docker exec -i "$h" "$@"; }
 
@@ -259,6 +285,12 @@ gen_sovereign() { # $1 sovereign: its CA, its signing key, its operator's identi
   done
   ssh-keygen -q -t ed25519 -N '' -f "$d/keys/id_ed25519" -C "fed-e2e-$s"
   chmod 0644 "$d/keys/"*.pem "$d/keys/signing.key" "$d/keys/id_ed25519"
+  # FE2E_CA_FILE (a name other than ca): the CA pair the drive names as FED_CA_CERT and
+  # FED_CA_KEY, made here from this CA, so a unit can move the drive's CA while ca.pem and
+  # ca-key.pem stay the setup's (units/rotation-keys.d/ca.sh).
+  if [ "${FE2E_CA_FILE:-ca}" != ca ]; then
+    cp "$d/keys/ca.pem" "$d/keys/$FE2E_CA_FILE.pem"; cp "$d/keys/ca-key.pem" "$d/keys/$FE2E_CA_FILE-key.pem"
+  fi
   # Its own repository, as two organisations would hold.
   git clone -q --depth 1 --single-branch "file://$SRC" "$d/clone"
   git -C "$d/clone" checkout -q -B main
@@ -272,6 +304,34 @@ gen_sovereign() { # $1 sovereign: its CA, its signing key, its operator's identi
   git -C "$d/origin.git" symbolic-ref HEAD refs/heads/main
   git -C "$d/clone" remote set-url origin "$d/origin.git"
   git -C "$d/clone" fetch -q origin
+}
+
+# Phase 14's forged-name and impersonation probes hold leaves side $1's CA minted (a name
+# nobody agreed, fed.$1.forged.01, and the far core's name, core-$2). The partner's edge must
+# let them through TLS, so they are minted when acceptance runs, from the CA among $1's keys
+# that issued $1's agreed leaf ($3): across a CA rotation that is the next CA, and the setup's
+# CA may already be retired. Written to $4 as forged-cert/key.pem and impersonate-cert/key.pem.
+probe_leaves_mint() { # $1 side whose CA mints, $2 partner, $3 $1's agreed leaf, $4 out dir
+  local k="$WORK/$1/keys" c ca="" t
+  for c in "$k"/*-key.pem; do
+    c="${c%-key.pem}.pem"
+    if ! { [ -f "$c" ] && openssl x509 -in "$c" -noout -text 2>/dev/null | grep -q 'CA:TRUE'; }; then continue; fi
+    # The key file must be this CA's own: mid-announce the drive's pair is split (its key moves
+    # to the next CA before its certificate does).
+    [ "$(openssl x509 -in "$c" -noout -pubkey 2>/dev/null)" = "$(openssl pkey -in "${c%.pem}-key.pem" -pubout 2>/dev/null)" ] || continue
+    openssl verify -CAfile "$c" "$3" >/dev/null 2>&1 && { ca="$c"; break; }
+  done
+  [ -n "$ca" ] || { echo "probe_leaves_mint: no CA among $k with its key issued $1's agreed leaf $3"; return 1; }
+  t="$(mktemp -d)"
+  printf 'subjectAltName=DNS:fed.%s.forged.01\nbasicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n' "$1" > "$t/forged.ext"
+  printf 'subjectAltName=DNS:core-%s\nbasicConstraints=CA:FALSE\nextendedKeyUsage=clientAuth\n' "$2" > "$t/impersonate.ext"
+  if ! { openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$4/forged-key.pem" -out "$t/forged.csr" -subj "/CN=fed.$1.forged.01" 2>/dev/null \
+    && openssl x509 -req -in "$t/forged.csr" -CA "$ca" -CAkey "${ca%.pem}-key.pem" -CAcreateserial -CAserial "$t/serial" -out "$4/forged-cert.pem" -days 30 -extfile "$t/forged.ext" 2>/dev/null \
+    && openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout "$4/impersonate-key.pem" -out "$t/impersonate.csr" -subj "/CN=core-$2" 2>/dev/null \
+    && openssl x509 -req -in "$t/impersonate.csr" -CA "$ca" -CAkey "${ca%.pem}-key.pem" -CAserial "$t/serial" -out "$4/impersonate-cert.pem" -days 30 -extfile "$t/impersonate.ext" 2>/dev/null; }; then
+    rm -r "${t:?}"; echo "probe_leaves_mint: could not mint the probe leaves from $ca"; return 1
+  fi
+  rm -r "${t:?}"
 }
 
 start_host() { # $1 name, $2 sovereign, $3 internal ip, [more docker run arguments]
@@ -438,13 +498,25 @@ PY
 }
 
 start_spire() { # $1 sovereign: the SPIRE server on its core host
-  local s="$1" h="$HP-$1-core"
+  local s="$1" h="$HP-$1-core" pw
   python3 "$HERE/render-spire.py" "$SRC/ops/ansible/roles/spire/templates/server.conf.j2" "$(td "$s")" "$WORK/$s/server.conf"
   host_exec "$h" sh -c 'install -d -m 0755 /opt/spire/config; install -d -o 1000 -g 1000 -m 0750 /opt/spire/data /opt/spire/data/server'
   docker cp -q "$WORK/$s/server.conf" "$h:/opt/spire/config/server.conf"
-  host_exec "$h" docker run -d --name spire-server --restart unless-stopped \
-    -p 8443:8443 -v /opt/spire/config:/opt/spire/config:ro -v /opt/spire/data:/opt/spire/data \
-    "$SPIRE_IMAGE" -config /opt/spire/config/server.conf >/dev/null
+  # The datastore: Postgres on the core host, named postgres-a as the template's connection
+  # string names a goatnet's. The password reaches the server by name, expanded by -expandEnv.
+  pw="$(python3 -c 'import secrets; print(secrets.token_hex(16))')"
+  host_exec "$h" docker network create spire-net >/dev/null
+  host_exec "$h" docker run -d --name spire-db --restart unless-stopped --network spire-net --network-alias postgres-a \
+    -e "POSTGRES_PASSWORD=$pw" -e POSTGRES_DB=spire "$SPIRE_DB_IMAGE" >/dev/null
+  for _ in $(seq 1 60); do
+    host_exec "$h" docker exec spire-db pg_isready -U postgres -d spire -h 127.0.0.1 >/dev/null 2>&1 && break
+    sleep 1
+  done
+  # The bundle endpoint (container 8443) on host port 8444, where roles/spire publishes
+  # it (spire_federation_bundle_host_port) and the edge's inbound forward reaches it.
+  host_exec "$h" docker run -d --name spire-server --restart unless-stopped --network spire-net -e "SPIRE_DB_PASSWORD=$pw" \
+    -p 8444:8443 -v /opt/spire/config:/opt/spire/config:ro -v /opt/spire/data:/opt/spire/data \
+    "$SPIRE_IMAGE" -config /opt/spire/config/server.conf -expandEnv >/dev/null
   for _ in $(seq 1 30); do
     host_exec "$h" docker exec spire-server /opt/spire/bin/spire-server healthcheck >/dev/null 2>&1 && return 0
     sleep 2
@@ -521,22 +593,108 @@ INI
   cat > "$c/ops/ansible/group_vars/core_router/zenoh.yml" <<YAML
 # The core router of $s (roles/goat-zenoh, zenoh-deploy.yml -e target=core_router -e site_id=$s).
 zenoh_router_image: "$ZENOH_IMAGE"
-# No mesh interface on this host: publish the fabric port on every address of the host.
-zenoh_listen_host_override: "0.0.0.0"
+# No mesh interface on this host: publish the fabric port on the core address the edge and
+# the republisher dial.
+zenoh_listen_host_override: "$(core_ip "$s")"
 # No vendor of this goatnet is seeded; the federation fragment is the only org content.
 zenoh_seed_vendors: []
 YAML
+  if [ "$FE2E_CORE_IDENTITY" = slot-pool ]; then
+    cat >> "$c/ops/ansible/group_vars/core_router/zenoh.yml" <<YAML
+# per-uuid-slot-pool: the role renders the whole access control from its declarations and
+# keeps no org fragment; a partner's rules come from zenoh_sovereign_peerings.
+zenoh_identity_model: per-uuid-slot-pool
+zenoh_slot_pool_salt: fe2e-slot-salt
+YAML
+  fi
 }
 
 # zenoh-deploy.yml from the sovereign's clone on its edge host, through the same wrapper
-# phases 11-12 use, against the core host over ssh. REST is published on the core host's
-# address because this is a drill whose checks read it from outside (the play pins it to
-# loopback; an extra var is the documented override).
+# phases 11-12 use, against the core host over ssh. REST keeps the play's loopback bind, as
+# goatbuilder's runs of the play do, so every run renders the same docker-compose; the
+# drill's checks read REST from outside through core_rest_relay.
 core_deploy() { # $1 sovereign, [ansible-playbook arguments]
   local s="$1"; shift
   docker exec -e GOAT_AWS_MODE=none -e GOAT_ANSIBLE_TRUNK_REMOTE=origin -e HOME=/root -w /opt/goat/ops/ansible "$(drv_host "$s")" \
     ../scripts/with-aws none -- ../scripts/ansible-preflight.sh -i inventory/core-router.ini \
-    -e target=core_router -e "site_id=$s" -e goat_zenoh_rest_host=0.0.0.0 "$@" zenoh-deploy.yml
+    -e target=core_router -e "site_id=$s" "$@" zenoh-deploy.yml
+}
+
+# The lab reads each role core's REST surface from the docker host, at <core>:8000. Every
+# run of zenoh-deploy.yml, the harness's and goatbuilder's alike, renders the play's REST
+# bind (127.0.0.1; play vars outrank any deployment value) and so the same docker-compose:
+# admission's dry run refuses a run that would also change the compose file. A relay on the
+# core host, lab-side and outside the deployment, carries <core>:8000 to 127.0.0.1:8000 for
+# the whole run; it survives the role's re-runs. LAB ONLY: it exposes the core's admin REST
+# surface on the lab's own network solely for the harness's readers; no deployment does this.
+core_rest_relay() { # $1 sovereign
+  local h="$HP-$1-core" ip; ip="$(core_ip "$1")"
+  host_exec "$h" sh -c 'cat > /usr/local/bin/fe2e-rest-relay.py' <<'PY'
+import socket, sys, threading
+listen, target = sys.argv[1], ("127.0.0.1", int(sys.argv[2]))
+def pipe(a, b):
+    try:
+        while True:
+            d = a.recv(65536)
+            if not d:
+                break
+            b.sendall(d)
+    except OSError:
+        pass
+    finally:
+        for s in (a, b):
+            try:
+                s.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+import time
+# The bind is retried until the address is free.
+while True:
+    srv = socket.socket(); srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    try:
+        srv.bind((listen, target[1])); break
+    except OSError:
+        srv.close(); time.sleep(1)
+srv.listen(64)
+while True:
+    c, _ = srv.accept()
+    try:
+        u = socket.create_connection(target, timeout=10)
+    except OSError:
+        c.close(); continue
+    u.settimeout(None)
+    threading.Thread(target=pipe, args=(c, u), daemon=True).start()
+    threading.Thread(target=pipe, args=(u, c), daemon=True).start()
+PY
+  # One relay per core host, however often the core is deployed; final stops it by its pid.
+  # A pid file that names no running relay (a dead pid, another process) is replaced.
+  host_exec "$h" sh -c "$RELAY_RUNNING" && return 0
+  docker exec -d "$h" sh -c "echo \$\$ > /run/fe2e-rest-relay.pid; exec python3 /usr/local/bin/fe2e-rest-relay.py '$ip' 8000"
+}
+
+# The slot fragment a goat-zenoh portal with an empty registry writes at boot
+# (ops/goat-zenoh-portal/internal/acl/slotfragment.go, RenderSlotFragment: per pool slot a
+# slot-<anchor> and a carry-<anchor> subject naming the unassigned CN, under a digest line),
+# for the pool core_role_overlay declares (zenoh_slot_pool_salt; the role's default
+# zenoh_slot_pool_size), placed where the role reads it (goat_zenoh_slot_fragment_path).
+core_slot_fragment() { # $1 sovereign
+  local s="$1" f="$RECORD/slot-fragment-$1.json5"
+  python3 - "$f" fe2e-slot-salt 256 <<'FRAG' || die "cannot write $s's slot fragment"
+import hashlib, sys
+out, salt, size = sys.argv[1], sys.argv[2], int(sys.argv[3])
+body = ""
+for k in range(size):
+    a = hashlib.sha256(f"{salt}:{k}".encode()).hexdigest()[:32]
+    u = f'["{a}.unassigned"]'
+    body += f'      {{\n        id: "slot-{a}",\n        cert_common_names: {u},\n      }},\n'
+    body += f'      {{\n        id: "carry-{a}",\n        cert_common_names: {u},\n      }},\n'
+d = hashlib.sha256(body.encode()).hexdigest()
+head = (f"      // slot fragment sha256:{d} (0 of {size} slots assigned, 0 carried; "
+        "rendered from the portal registry, GHSA-rr3p, ADR 1251)\n")
+with open(out, "w", encoding="utf-8") as f:
+    f.write(head + body)
+FRAG
+  docker cp -q "$f" "$HP-$s-core:/etc/$s-zenoh/slot-fragment.json5" || die "cannot place $s's slot fragment on its core host"
 }
 
 start_core_role() { # $1 sovereign: the CA root and the bootstrap leaf where the role reads them, then the role
@@ -545,34 +703,93 @@ start_core_role() { # $1 sovereign: the CA root and the bootstrap leaf where the
   host_exec "$e" sh -c "git -C /opt/goat config user.name '$s operator'; git -C /opt/goat config user.email 'ops@$s.test'"
   # The role's defaults: the CA root under the checkout's ops/enrollment/ca/<site_id>/,
   # the router leaf in the controller's state directory (goat_leaf, ~/.goat/state/<site>-leaves).
-  host_exec "$e" sh -c "install -d -m 0755 /opt/goat/ops/enrollment/ca/$s && install -m 0644 /etc/fed-e2e/ca.pem /opt/goat/ops/enrollment/ca/$s/root-cert.pem \
-    && install -d -m 0700 /root/.goat/state/$s-leaves && install -m 0644 /etc/fed-e2e/core.pem /root/.goat/state/$s-leaves/router-cert.pem \
+  # A deployment commits its CA root (.gitignore keeps root-cert.pem), so it reaches the
+  # controller's checkout through the trunk: a file left uncommitted there stops a two-driver
+  # phase 1 from pinning the edge driver to the controller's commit (GB-266).
+  core_declare "$s" "ops/enrollment/ca/$s/root-cert.pem" "$WORK/$s/keys/ca.pem" "$s: the CA root the core role reads"
+  host_exec "$e" sh -c "install -d -m 0700 /root/.goat/state/$s-leaves && install -m 0644 /etc/fed-e2e/core.pem /root/.goat/state/$s-leaves/router-cert.pem \
     && install -m 0600 /etc/fed-e2e/core-key.pem /root/.goat/state/$s-leaves/router-key.pem"
-  if ! core_deploy "$s" > "$log" 2>&1; then
+  if [ "$FE2E_CORE_IDENTITY" = slot-pool ]; then
+    # A fresh goatlite: standup phase 9 runs the role with the first-render check
+    # (tasks/zenoh-slot-fragment-first-render.yml), which renders every slot unassigned
+    # before any portal exists; then the portal starts with an empty registry and writes
+    # the slot fragment, and every later role run (admission's among them) renders from it.
+    if ! core_deploy "$s" -e zenoh_slot_fragment_bootstrap_if_unassigned=true > "$log" 2>&1; then
+      tail -40 "$log" >&2
+      die "the goat-zenoh role did not deploy $s's core router (zenoh-deploy.yml, first render; log $log)"
+    fi
+    core_slot_fragment "$s"
+  fi
+  if ! core_deploy "$s" >> "$log" 2>&1; then
     tail -40 "$log" >&2
     die "the goat-zenoh role did not deploy $s's core router (zenoh-deploy.yml; log $log)"
   fi
   host_exec "$HP-$s-core" docker inspect -f '{{.State.Running}}' "$s-zenoh-router" 2>/dev/null | grep -qx true \
     || die "the goat-zenoh role ran, but no running container $s-zenoh-router is on $HP-$s-core"
+  core_rest_relay "$s"
 }
 
 # A reviewed change to the core's declarations, merged into this sovereign's trunk (its
 # origin) and fast-forwarded on the edge's checkout: ansible-preflight.sh refuses to deploy
 # from a main that holds commits its trunk does not.
+# goatbuilder's phase 10 stages some declarations (peerings.yml) in the driver's checkout,
+# uncommitted, for the operator to review and commit. A staged copy that is the blob just
+# declared is that same change: it is removed so the pull places it. One that differs stops
+# here, naming both files; neither is overwritten.
 core_declare() { # $1 sovereign, $2 path in the repository, $3 local file, $4 commit message
-  local s="$1" rel="$2" src="$3" msg="$4" c="$WORK/$1/clone"
+  local s="$1" rel="$2" src="$3" msg="$4" c="$WORK/$1/clone" h staged was declared
+  h="$(drv_host "$s")"
   mkdir -p "$(dirname "$c/$rel")"; cp "$src" "$c/$rel"
   git -C "$c" add "$rel"
   git -C "$c" diff --cached --quiet || git -C "$c" commit -q -m "$msg"
   git -C "$c" push -q origin HEAD:main
-  host_exec "$(drv_host "$s")" git -C /opt/goat pull -q --ff-only origin main
+  if host_exec "$h" test -e "/opt/goat/$rel"; then
+    staged="$(host_exec "$h" git -C /opt/goat hash-object -- "$rel")"
+    was="$(host_exec "$h" git -C /opt/goat rev-parse -q --verify "HEAD:$rel" 2>/dev/null || true)"
+    if [ "$staged" != "$was" ]; then
+      declared="$(git -C "$c" rev-parse "HEAD:$rel")"
+      if [ "$staged" != "$declared" ]; then
+        echo "core_declare: $s: $h:/opt/goat/$rel (blob $staged) is a staged copy that is not the declared $src (blob $declared, trunk $(git -C "$c" rev-parse --short HEAD)); neither was overwritten: compare the two, then declare the staged copy or remove it on the driver" >&2
+        return 1
+      fi
+      if [ -n "$was" ]; then host_exec "$h" git -C /opt/goat checkout -q -- "$rel"
+      else host_exec "$h" rm -f -- "/opt/goat/$rel"; fi
+    fi
+  fi
+  host_exec "$h" git -C /opt/goat pull -q --ff-only origin main
+}
+
+# The core router's peerings.yml to declare at phase 10 ($2, the list rendered from the
+# reviewed fragments), or the copy goatbuilder's phase 10 staged in the driver's checkout:
+# what the operator reviews and commits, once it is the reviewed document: the same list (in
+# any order) and no other key. A staged document that is not the reviewed one stops, naming both.
+role_peerings_declared() { # $1 sovereign, $2 the rendered peerings.yml
+  local s="$1" render="$2" h rel=ops/ansible/group_vars/core_router/peerings.yml st
+  h="$(drv_host "$s")"; st="$(dirname "$render")/peerings-staged.yml"
+  # Nothing staged: no file, or the one the checkout's HEAD holds.
+  if ! host_exec "$h" test -e "/opt/goat/$rel" \
+     || [ "$(host_exec "$h" git -C /opt/goat hash-object -- "$rel")" = \
+          "$(host_exec "$h" git -C /opt/goat rev-parse -q --verify "HEAD:$rel" 2>/dev/null || true)" ]; then
+    echo "$render"; return 0
+  fi
+  host_exec "$h" cat "/opt/goat/$rel" > "$st"
+  python3 - "$st" "$render" <<'PY' || die "$s: $h:/opt/goat/$rel, staged by goatbuilder's phase 10, is not the document reviewed in $render; neither was declared"
+import sys, yaml
+def doc(f):
+    d = yaml.safe_load(open(f)) or {}
+    d["zenoh_sovereign_peerings"] = sorted(d.get("zenoh_sovereign_peerings") or [], key=lambda e: str(e.get("sovereign")))
+    return d
+sys.exit(0 if doc(sys.argv[1]) == doc(sys.argv[2]) else 1)
+PY
+  echo "$st"
 }
 
 # Phase 10 on a role-deployed core, as its operator does it: the peering declared in the
 # core's group_vars (zenoh_sovereign_peerings, which renders the from/** landing stores;
 # its CN is the fragment's subject), the reviewed fragment placed as the role's org
-# fragment (the file the role splices into the seed's marker regions with acl-assemble),
-# the core certificate phase 8 minted placed where the role reads the router leaf, then a
+# fragment (the file the role splices into the seed's marker regions with acl-assemble;
+# none on a slot-pool core, which keeps no org fragment and renders the partner's rules
+# from that declaration alone), the core certificate phase 8 minted placed where the role reads the router leaf, then a
 # dry run and the deploy, which re-renders, re-splices and restarts the router.
 admit_by_role() { # $1 sovereign, $2 the peering being admitted, $3 its applied dir, $4 scenario number
   local s="$1" them="$2" d="$3" n="$4" e w="/var/lib/goat-federation/$2"; e="$(drv_host "$1")"
@@ -585,19 +802,77 @@ for t in sys.argv[2:]:
     p = os.path.join(d, f"fragment-{t}.json5")
     if not os.path.exists(p):
         continue
-    m = re.search(r'id:\s*"fed-%s",\s*cert_common_names:\s*\["([^"]+)"\]' % re.escape(t), open(p).read())
+    text = open(p).read()
+    m = re.search(r'id:\s*"fed-%s",\s*cert_common_names:\s*\["([^"]+)"\]' % re.escape(t), text)
     if not m:
         sys.exit(f"no subject fed-{t} in {p}")
-    out.append({"sovereign": t, "cn": m.group(1)})
-print("# Each admitted peering, from the subject of its reviewed fragment (phase 10).")
+    # The whole entry, as goatbuilder's phase 10 writes it (admit_role.rs fragment_entry):
+    # the subject's CN, the release rules and our republisher's subject and rule, each
+    # from the fragment, a rule with no key expressions left out.
+    rules, subjects = {}, {}
+    for rid, body in re.findall(r'\{\s*id\s*:\s*"([^"]+)"\s*,([^{}]*?)\}', text, re.S):
+        for field, into in (("key_exprs", rules), ("cert_common_names", subjects)):
+            f = re.search(field + r'\s*:\s*\[([^\]]*)\]', body)
+            if f:
+                into[rid] = re.findall(r'"([^"]*)"', f.group(1))
+                break
+    e = {"sovereign": t, "cn": m.group(1)}
+    for key, rid in (("release_key_exprs", f"fed-r-{t}"), ("release_interest_key_exprs", f"fed-r-interest-{t}")):
+        if rules.get(rid):
+            e[key] = rules[rid]
+    rp = subjects.get(f"fed-rp-{t}") or []
+    if len(rp) == 1 and rules.get(f"fed-rp-r-{t}"):
+        e["republisher_cn"] = rp[0]
+        e["republisher_release_key_exprs"] = rules[f"fed-rp-r-{t}"]
+    out.append(e)
+print("# Each admitted peering, its whole entry from its reviewed fragment (phase 10).")
 print(yaml.safe_dump({"zenoh_sovereign_peerings": out}, sort_keys=False), end="")
 PY
-  core_declare "$s" ops/ansible/group_vars/core_router/peerings.yml "$d/peerings.yml" "$s: admit the peering with $them on the core router"
-  docker cp -q "$d/fragment.json5" "$HP-$s-core:/etc/$s-zenoh/acl-org-fragment.json5"
+  local pf; pf="$(role_peerings_declared "$s" "$d/peerings.yml")" || exit 1
+  core_declare "$s" ops/ansible/group_vars/core_router/peerings.yml "$pf" "$s: admit the peering with $them on the core router"
+  [ "$FE2E_CORE_IDENTITY" = slot-pool ] || docker cp -q "$d/fragment.json5" "$HP-$s-core:/etc/$s-zenoh/acl-org-fragment.json5"
   host_exec "$e" sh -c "install -m 0644 $w/pki/core.pem /root/.goat/state/$s-leaves/router-cert.pem && install -m 0600 $w/pki/core-key.pem /root/.goat/state/$s-leaves/router-key.pem"
   rec "s$n-$s-$them-core-role-dry-run" -- bash -c "core_deploy $s --check --diff"
-  rec "s$n-$s-$them-core-role-admits" --expect-in "Restart zenoh router" -- bash -c "core_deploy $s"
+  if [ "${ADMIT_READMIT:-}" = 1 ]; then
+    # A rotation admits the same peering again (rot_admit): the core may hold the same
+    # peering, fragment and leaf, and then no restart is owed (core_readmit_judge).
+    # With ADMIT_RESTART_OWED=1 (a CA stage whose phases 11 to 13 follow), the core's
+    # restart is owed to phase 12's joint restart, beside its edge's.
+    local co="$WORK/$s/core-readmit-$them.out" owe=""
+    [ "${ADMIT_RESTART_OWED:-}" = 1 ] && owe="-e goat_zenoh_restart_owed=true"
+    rec "s$n-$s-$them-core-role-admits" -- bash -c "core_deploy $s $owe > '$co' 2>&1; rc=\$?; cat '$co'; ADMIT_RESTART_OWED='${ADMIT_RESTART_OWED:-}' core_readmit_judge '$co' \$rc"
+  else
+    rec "s$n-$s-$them-core-role-admits" --expect-in "Restart zenoh router" -- bash -c "core_deploy $s"
+  fi
 }
+
+# The verdict on a core deploy that admits a peering again ($1 its output, $2 its exit): it
+# succeeded, and when it changed the router's live config (the role's F-258 publish task) it
+# restarted the router, or, with ADMIT_RESTART_OWED=1, recorded the restart owed to phase
+# 12 and did not restart; when it changed nothing the router reads, no restart is owed.
+core_readmit_judge() { # $1 output file, $2 exit status
+  [ "$2" = 0 ] || { echo "the core deploy exited $2"; return 1; }
+  local plain ran owed
+  plain="$(sed 's/\x1b\[[0-9;]*m//g' "$1")"
+  # handler_changed <name>: the handler ran and reported changed (not skipped).
+  handler_changed() { printf '%s\n' "$plain" | awk -v h="$1" '/^(TASK|RUNNING HANDLER) /{t=$0} /^changed:/ && index(t, h) {f=1} END {exit !f}'; }
+  if printf '%s\n' "$plain" | awk '/^TASK /{t=$0} /^changed:/ && t ~ /F-258 \| publish assembled live config/ {f=1} END {exit !f}'; then
+    ran=0; owed=0
+    handler_changed "goat-zenoh : Restart zenoh router]" && ran=1
+    handler_changed "goat-zenoh : Owe zenoh router restart]" && owed=1
+    if [ "${ADMIT_RESTART_OWED:-}" = 1 ]; then
+      [ "$ran" = 0 ] || { echo "the router restarted now, but its restart was to be owed to phase 12"; return 1; }
+      [ "$owed" = 1 ] || { echo "the live config changed and no restart was owed"; return 1; }
+      echo "the live config changed and the router's restart is owed to phase 12"
+    else
+      [ "$ran" = 1 ] || { echo "the live config changed and the router was not restarted"; return 1; }
+      echo "the live config changed and the router restarted"
+    fi
+  else
+    echo "this admission changes nothing the router reads: no restart owed"
+  fi
+}
+export -f core_readmit_judge
 
 prepare_edge() { # $1 sovereign, $2 them, $3 "true" when this side listens
   # Each peering's declaration lives in its own goat context: the first in `default`,
@@ -643,6 +918,14 @@ TOML
   host_exec "$h" install -m 0644 /etc/fed-e2e/ca.pem "/var/lib/goat-federation/$them/pki/our-ca.pem"
 }
 
+# The seed side $1 signs with, as the drive names it (FED_SIGNING_KEY): the setup's, in the
+# keys folder the driver host mounts read-only, until a unit makes the side's seed writable
+# (the host-side mark $WORK/<side>/signing.rw, units/rotation-keys.d/signing.sh); then the
+# copy on the driver host, which `rotate <partner> signing` writes its new seed over.
+fe2e_signing_key() { # $1 side
+  if [ -e "$WORK/$1/signing.rw" ]; then echo /var/lib/fed-e2e/signing.key; else echo /etc/fed-e2e/signing.key; fi
+}
+
 # --- the driver, unmodified -----------------------------------------------------------
 # ONE invocation shape per avenue. The environment is what an operator's would be; the
 # only thing specific to a hermetic host is GOAT_AWS_MODE=none, the mode ADR 1204
@@ -654,12 +937,14 @@ drive() { # $1 sovereign, $2 them, $3 avenue, $4 from, $5 to
   local env=(
     -e "GOAT_CONTEXT=$(ctx_of "$s" "$them")"
     -e "FED_WORK=/var/lib/goat-federation/$them"
-    -e "FED_SIGNING_KEY=/etc/fed-e2e/signing.key"
+    -e "FED_SIGNING_KEY=$(fe2e_signing_key "$s")"
     -e "FED_CA_CERT=/etc/fed-e2e/ca.pem" -e "FED_CA_KEY=/etc/fed-e2e/ca-key.pem"
     -e "FED_CORE_CN=core-$s" -e "FED_CORE_SAN=$(core_ip "$s")"
     -e "FED_ROUTER_DOCKER_HOST=ssh://goat@$(core_ip "$s")"
     -e "FED_CORE_CONFIG_PATH=$(core_config "$s")"
     -e GOAT_AWS_MODE=none -e GOAT_BIN=/usr/local/bin/goat -e HOME=/root -e GOAT_ANSIBLE_TRUNK_REMOTE=origin
+    # The checks read the tools' output, which goatbuilder shows at verbose.
+    -e "GOATBUILDER_LEVEL=${GOATBUILDER_LEVEL:-verbose}"
     # The directory on the boundary network (start_directory), trusted through its TLS
     # front's local CA.
     -e "FED_COUNTERPARTY_ID=$them" -e SSL_CERT_FILE=/etc/fed-e2e/directory-ca.pem
@@ -806,9 +1091,20 @@ probe_zid() { printf 'f%s' "$(printf '%s-%s' "$1" "$2" | sha256sum | cut -c1-31)
 
 # A client session holding this sovereign's identity, on its edge host, dialling the far
 # edge across the tunnel. What the far edge's ACL does with it is the tier-3 evidence.
-start_probe() { # $1 sovereign, $2 them, $3 name, $4 cert, $5 key, $6 rest port
-  local s="$1" them="$2" name="$3" cert="$4" key="$5" port="$6" w far_ip dir
+# far_ca_from HOST WORK DEST: the CA set a party holds for its partner (WORK/pki/partner-ca.pem
+# on its driver HOST, the set its own edge trusts the partner's edge by), as a probe's
+# far-ca.pem at DEST. A copy an earlier run left is removed first; when the party holds no
+# set, it says so and returns 1.
+far_ca_from() {
+  rm -f "$3"
+  docker cp -q "$1:$2/pki/partner-ca.pem" "$3" 2>/dev/null && return 0
+  echo "far-ca: $1 holds no CA set at $2/pki/partner-ca.pem (its admission of the peering has not run), so the probes have none to trust the far edge by" >&2
+  return 1
+}
+start_probe() { # $1 sovereign, $2 them, $3 name, $4 cert, $5 key, $6 rest port, [$7 the partner CA, default <work>/pki/partner-ca.pem]
+  local s="$1" them="$2" name="$3" cert="$4" key="$5" port="$6" w far_ip dir far_ca
   w="/var/lib/goat-federation/$them"; dir="/etc/fed-probe-$them-$name"
+  far_ca="${7:-$w/pki/partner-ca.pem}"
   far_ip="$(python3 -c 'import json,sys,ipaddress as i; ag=json.load(open(sys.argv[1])); h=list(i.ip_network(ag["transport"]["link_subnet"])); ps=[p["sovereign_id"] for p in ag["parties"]]; print(h[ps.index(sys.argv[2])])' "$WORK/$s/agreement-$them.json" "$them")"
   sed "s/__FAR_LINK_IP__/$far_ip/; s/__REST_ADDR__/0.0.0.0/; s/__REST_PORT__/$port/; s/__ZID__/$(probe_zid "$s-$them" "$name")/" "$HERE/probe.json5" > "$WORK/$s/probe-$them-$name.json5"
   host_exec "$HP-$s-edge" install -d -m 0755 "$dir"
@@ -816,7 +1112,7 @@ start_probe() { # $1 sovereign, $2 them, $3 name, $4 cert, $5 key, $6 rest port
   # The probe's files are read where the driver keeps them (the edge, or the workspace) and
   # placed on the edge, where the probe runs.
   local f src; mkdir -p "$WORK/$s/probe-$them-$name"
-  for f in "far-ca.pem:$w/pki/partner-ca.pem" "cert.pem:$cert" "key.pem:$key"; do
+  for f in "far-ca.pem:$far_ca" "cert.pem:$cert" "key.pem:$key"; do
     src="${f#*:}"; f="${f%%:*}"
     docker cp -q "$(drv_host "$s"):$src" "$WORK/$s/probe-$them-$name/$f"
     chmod 0644 "$WORK/$s/probe-$them-$name/$f"
@@ -840,6 +1136,10 @@ accept_as() { # $1 sovereign, $2 them, $3 avenue
   mkdir -p "$w"; cp "$WORK/$s/agreement-$them.json" "$w/agreement.json"
   local env=(
     "FED_WORK=$w" "GOAT_AWS_MODE=none" "FED_ACCEPTANCE_STRICT=1"
+    # The harness starts each core's responder itself (phase 14 above).
+    "FED_ACCEPTANCE_RESPONDER=0"
+    # The checks read the acceptance-counts line, which goatbuilder shows at verbose.
+    "GOATBUILDER_LEVEL=${GOATBUILDER_LEVEL:-verbose}"
     "FED_OURS_REST=http://$(core_ip "$s"):8000" "FED_THEIRS_REST=http://$(core_ip "$them"):8000"
     "FED_EDGE_LOG_OURS=docker exec $HP-$s-edge docker logs goat-zenoh-edge-$them"
     "FED_PROBE_THEIRS_REST=http://$(edge_ip "$them"):$(probe_port "$them" "$s" 8101)"
@@ -858,7 +1158,7 @@ accept_as() { # $1 sovereign, $2 them, $3 avenue
 export_helpers() {
   export -f drive host_exec other party_pos octet core_ip edge_ip boundary_ip die partners pidx iface wgport \
     spire_out rp_metrics probe_port ctx_of pair_subnet nodir percp partner_list accept_as probe_zid td round_trip round_trip_eventually \
-    core_deploy core_ca core_config drv_host ops_ip link_state
+    core_deploy core_ca core_config drv_host ops_ip link_state fe2e_signing_key
   for _p in $PARTIES; do export "P_$_p"; done
   export NODIR PERCP WORK GB REPO HERE SRC RECORD DIRECTORY_IP FE2E_DRIVER
 }

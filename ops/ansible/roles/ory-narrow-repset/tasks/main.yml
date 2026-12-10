@@ -11,6 +11,7 @@
 #
 # Convention (mirrors spock-mesh-peering):
 #   Spock node name per DB:
+#     spock_node_name set   → <spock_node_name>_<db>
 #     intra_site_pair=true  → <site_id_underscored>_a_<db>
 #     intra_site_pair=false → <site_id_underscored>_<db>
 #   Subscription name:
@@ -39,9 +40,15 @@
 # ----------------------------------------------------------------------
 
 - name: "ory-narrow-repset | resolve cluster-shared replicator password from env"
+  # Founder's name first, the site's own second (see spock-mesh-peering).
   ansible.builtin.set_fact:
+    ory_spock_replicator_pass_names: >-
+      {{ [join_founder_site | default(site_id, true), site_id]
+         | map('upper') | map('replace', '-', '_')
+         | map('regex_replace', '$', '_REPLICATOR_PASS') | unique | list }}
     ory_spock_replicator_password: >-
-      {{ lookup('env', (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS') }}
+      {{ lookup('env', ((join_founder_site | default(site_id, true)) | upper | replace('-', '_')) ~ '_REPLICATOR_PASS')
+         or lookup('env', (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS') }}
   no_log: true
 
 - name: "ory-narrow-repset | refuse to start without replicator password"
@@ -49,9 +56,10 @@
     that:
       - ory_spock_replicator_password | length > 0
     fail_msg: >-
-      {{ (site_id | upper | replace('-', '_')) ~ '_REPLICATOR_PASS' }} is empty.
+      {{ ory_spock_replicator_pass_names | join(' and ') }} {{ 'are' if ory_spock_replicator_pass_names | length > 1 else 'is' }} empty.
       Cluster-shared replicator password MUST be set in operator env
-      (same value cluster-wide; see spock-mesh-peering pre-flight).
+      (same value cluster-wide, read under the founder's name first; see
+      spock-mesh-peering pre-flight).
 
 - name: "ory-narrow-repset | wait for kratos + hydra containers healthy"
   # Ensures kratos-migrate / hydra-migrate have created the v1.3.1 /
@@ -62,9 +70,27 @@
   # ory_spock_kratos_container / ory_spock_hydra_container group_vars.
   ansible.builtin.shell:
     cmd: |
-      set -e
-      docker inspect --format '{{ "{{" }}.State.Health.Status{{ "}}" }}' {{ ory_spock_kratos_container | default('kratos-a') }} 2>/dev/null | grep -q healthy
-      docker inspect --format '{{ "{{" }}.State.Health.Status{{ "}}" }}' {{ ory_spock_hydra_container | default('hydra-a') }} 2>/dev/null | grep -q healthy
+      failed=0
+      inspect_format='{{ "{{" }}.State.Status{{ "}}" }} {{ "{{" }}if .State.Health{{ "}}" }}{{ "{{" }}.State.Health.Status{{ "}}" }}{{ "{{" }}else{{ "}}" }}none{{ "{{" }}end{{ "}}" }}'
+      for container in \
+        {{ ory_spock_kratos_container | default('kratos-a') | quote }} \
+        {{ ory_spock_hydra_container | default('hydra-a') | quote }}
+      do
+        if state=$(docker inspect --format "$inspect_format" "$container" 2>&1); then
+          inspect_rc=0
+        else
+          inspect_rc=$?
+        fi
+
+        if [ "$inspect_rc" -ne 0 ]; then
+          printf '%s: inspection error (rc=%s): %s\n' "$container" "$inspect_rc" "$state" >&2
+          failed=1
+        elif [ "$state" != "running healthy" ]; then
+          printf '%s: %s\n' "$container" "$state" >&2
+          failed=1
+        fi
+      done
+      exit "$failed"
   register: ory_spock_container_health
   retries: "{{ (ory_spock_preflight_wait_seconds / 5) | int }}"
   delay: 5
@@ -74,6 +100,11 @@
 # ----------------------------------------------------------------------
 # Per-database substrate: extension + node + repset + tables
 # ----------------------------------------------------------------------
+
+- name: "ory-narrow-repset | each database and everything in it belongs to postgres"
+  ansible.builtin.include_tasks: database_ownership.yml
+  vars:
+    ory_spock_ownership_databases: "{{ ory_spock_databases }}"
 
 - name: "ory-narrow-repset | install + populate per database"
   ansible.builtin.include_tasks: per_db.yml
@@ -123,6 +154,45 @@
       site_id={{ site_id }} replicates ory_narrow against peers:
       {{ ory_spock_peer_sites | default([]) | join(', ') or '(none)' }}
 
+- name: "ory-narrow-repset | the expected subscriptions, for the missing-subscription alert"
+  ansible.builtin.include_tasks: expected-metrics.yml
+  when: ory_spock_wire_subscriptions | bool
+
+# The hub's authorization (ADR 1205 D9, ADR 1309, ADR 1311), read before this
+# run creates any subscription: each database's subscriptions now. A site with
+# none in a database (a joining or re-seeded site, or the hub before its first
+# peer) does not check its own subscriptions there this run; per_subscription.yml checks the
+# rest at this site's netbird database before it creates one. A goatnet that
+# names no hub (goatnet_hub_site empty) has nothing to admit with (ADR 1205 D1):
+# no check is made there.
+- name: "ory-narrow-repset | join check: this site's subscriptions in each database"
+  # psql-search-path: only kratos, hydra — Kratos's and Hydra's databases; postgres owns each (checked in tasks/main.yml)
+  ansible.builtin.command:
+    argv: [docker, exec, -e, "PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none",
+           -u, postgres, "{{ ory_spock_postgres_container }}",
+           psql, -X, -U, postgres, -d, "{{ item }}", -v, ON_ERROR_STOP=1, -tAXc,
+           "SELECT count(*) || '|' || coalesce(string_agg(sub_name::text, ' ' ORDER BY sub_name), '') FROM spock.subscription"]
+  register: ory_spock_join_subs
+  changed_when: false
+  loop: "{{ ory_spock_databases }}"
+  when:
+    - ory_spock_peer_sites | length > 0
+    - ory_spock_wire_subscriptions | bool
+    - (goatnet_hub_site | default('')) | length > 0
+
+- name: "ory-narrow-repset | join check: the databases this run need not check, and the subscriptions that exist"
+  ansible.builtin.set_fact:
+    ory_spock_join_exempt_dbs: >-
+      {{ ory_spock_join_subs.results | default([]) | rejectattr('skipped', 'defined')
+         | selectattr('stdout', 'match', '^0[|]') | map(attribute='item') | list }}
+    ory_spock_join_existing_subs: >-
+      {{ ory_spock_join_subs.results | default([]) | rejectattr('skipped', 'defined')
+         | map(attribute='stdout') | map('trim') | map('regex_replace', '^[0-9]+[|]', '')
+         | join(' ') | split | list }}
+  when:
+    - ory_spock_peer_sites | length > 0
+    - ory_spock_wire_subscriptions | bool
+
 - name: "ory-narrow-repset | wire subscriptions per database x peer"
   ansible.builtin.include_tasks: per_subscription.yml
   loop: "{{ ory_spock_databases | product(ory_spock_peer_sites) | list }}"
@@ -145,3 +215,14 @@
     - ory_spock_peer_sites | length > 0
     - ory_spock_wire_subscriptions | bool
     - ory_spock_reconcile_history | bool
+
+# After every peer's guard is installed and wired: a staged kind goes live
+# here only once each peer accepts it (revocation-kinds.yml).
+- name: "ory-narrow-repset | reconcile staged revocation kinds per database"
+  ansible.builtin.include_tasks: revocation-kinds.yml
+  loop: "{{ ory_spock_databases }}"
+  loop_control:
+    loop_var: ory_spock_db
+  when:
+    - ory_spock_revocation_guard | bool
+    - ory_spock_db in ory_spock_revocation_guard_sql

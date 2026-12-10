@@ -75,6 +75,20 @@ capabilities:
       goatnet that wants PQ WireGuard must say so on every node that enrolls
       peers.
 
+  - var: pq_mlkem_enabled
+    why: >-
+      NetBird's hybrid ML-KEM pre-shared key on the mesh (ADR 1303), the
+      replacement for rosenpass_enabled. Every enrollment surface hands new peers
+      `--enable-pq-mlkem`; fleet default false in group_vars/all.yml, so every
+      node of a goatnet that enrolls peers must say it.
+
+  - var: pq_mlkem_strict
+    why: >-
+      ML-KEM strict mode (ADR 1303 decision 4): `--pq-mlkem-strict` on every new
+      peer, and the mode a goatnet runs to claim post-quantum protection. A node
+      that enrolls permissive peers into a strict goatnet is the skew this row
+      shows.
+
   - var: name_snapshot_enabled
     why: >-
       Signed name-fallback snapshots (ADR 1082) — resolve mesh names when DNS

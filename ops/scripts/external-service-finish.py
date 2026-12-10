@@ -641,6 +641,29 @@ def retired_hostnames(tree, st):
     return [h for h in before if h not in after]
 
 
+def class5_verdict(facts):
+    """Whether this site may replace a NetBird group's peer list now (class 5,
+    design island-mode-multi-writer.md §3; inventory N14): the decision of
+    ops/ansible/tasks/netbird-class5-may-create.yml, read on the site's primary
+    by ops/ansible/netbird-class5-check.yml, which writes nothing there.
+    Returns {"refuse": bool, "why": str, "node": str, "hub": str}."""
+    how, inv = transport(facts)
+    if not how:
+        raise Stop("GB-559: no route to %s to read whether it is the goatnet's hub, so no peer moves. Reconnect the "
+                   "NetBird profile or open the env door, then --from tier." % facts["site_id"])
+    if how == "door":
+        run([os.path.join(REPO, "ops/scripts/door-open.sh"), facts["site_id"]])
+    fd, out = tempfile.mkstemp(prefix="esf-class5-", suffix=".json")
+    os.close(fd)
+    try:
+        run(["ansible-playbook"] + inv + ["netbird-class5-check.yml", "-e", "class5_hosts_group=%s" % facts["group"],
+             "-e", "class5_out=%s" % out], cwd=os.path.join(REPO, "ops/ansible"))
+        with open(out, encoding="utf-8") as fh:
+            return json.load(fh)
+    finally:
+        os.remove(out)
+
+
 def do_tier(a, st, facts):
     step("tier", "move %s into %s" % (st["peer_name"], facts["external_infra"]))
     if facts.get("governed"):
@@ -650,6 +673,14 @@ def do_tier(a, st, facts):
         ok("%s is governed by warrant: no live write. The merged entry in ops/warrant/membership/%s/ "
            "is applied by the membership converger." % (facts["site_id"], facts["site_id"]))
         return
+    # A PUT replaces the group's whole peer list, as this site read it, so at a
+    # site that is not the hub, or at a cut-off hub, it could undo a peer
+    # another site moved when the sites heal. Decided before any write.
+    v = class5_verdict(facts)
+    if v.get("refuse"):
+        raise Stop("GB-559: %s, so the finish moves no peer between NetBird groups. Nothing was written. Run "
+                   "--from tier at the hub (its group_vars name it: goatnet_hub_site) once every site replicates "
+                   "again." % v.get("why"))
     groups = nb(facts, "/groups")
     by_name = {g["name"]: g for g in groups}
     if facts["external_infra"] not in by_name:

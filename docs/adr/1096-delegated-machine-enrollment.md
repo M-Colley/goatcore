@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (2026-07-27, design) |
+| Status | Accepted (2026-07-27) — built: `goat machine enroll` with `--node-class`, `--autonomy` and `--workloads` (`crates/goat-cli/src/cmd/machine.rs`) against the custodian quota and custody edge in the portal registry (`ops/goat-zenoh-portal/internal/registry/machines.go`). |
 | Date | 2026-07-27 |
 | Related | machine-enrollment.md, identity-grammar.md, [onboard-tier-role-model.md](../design/onboard-tier-role-model.md), [three-stage-candidate-onboarding.md](../design/three-stage-candidate-onboarding.md), ADR 1043, [ADR 1025](1025-zenoh-dynamic-tenant-authz-slot-pool.md), ADR 0412, [ADR 1065](1065-graph-engine-property-graph-read-model.md), [ADR 1088](1088-membership-transfer-engine.md), [ADR 1062](1062-three-stage-delegated-candidate-onboarding.md) |
 

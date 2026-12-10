@@ -1,0 +1,13 @@
+code: GB-642
+tool: goatbuilder
+title: a site's group_vars or host_vars set lan_routes_check_console_dns
+what: "lan-traefik-routes.yml asks the site's LAN DNS (lan-coredns) for the identity console's name, admin.auth.<site_id>.<site_dns_zone>, and stops with GB-641 when it has no answer. lan_routes_check_console_dns turns that question off for one run, and only a caller's -e may set it: join-node passes it to a LAN joiner's front door when the same run also plans the console's own Traefik run, which asks the question after lan-coredns is deployed. The node's inventory sets the key, which would read as if it turned the check off for every run; the play's own value outranks it, so the play refuses it rather than ignore it. Nothing was changed on the host."
+causes:
+- "a group_vars or host_vars file of the site sets lan_routes_check_console_dns, to quiet a GB-641 refusal"
+fixes:
+- "remove lan_routes_check_console_dns from the site's group_vars and host_vars (ansible-inventory --host <node> shows where it is set)"
+- "for a GB-641 refusal, fix what it names: the name on the mgmt-identity leaf, or its line in ops/dns/<site_id>/<zone>.hosts, as docs/operations/host-site-node-credentialing.md says"
+read: docs/operations/host-site-node-credentialing.md
+exit: 1
+matches:
+- 'GB-642 '

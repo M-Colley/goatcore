@@ -1,0 +1,8 @@
+---
+galaxy_info:
+  role_name: network-tap-machine
+  author: goatcore
+  description: tcpdump, ethtool and the hardware watchdog device a network tap needs before goatrope installs it
+  license: Apache-2.0
+  min_ansible_version: "2.16"
+dependencies: []

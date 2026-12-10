@@ -196,6 +196,7 @@
   when: not (logship_docker_sources_enabled | bool)
 
 - name: Render .env (AWS ingest creds; s3 mode only; mode 0600, never committed)
+  diff: false
   ansible.builtin.template:
     src: env.j2
     dest: "{{ logship_compose_dir }}/.env"
@@ -207,6 +208,7 @@
   notify: goat-logship compose changed
 
 - name: Ensure a .env exists so docker compose never warns on mock mode
+  diff: false
   ansible.builtin.copy:
     content: "# mock mode — no AWS creds needed. Rendered by goat-logship role.\n"
     dest: "{{ logship_compose_dir }}/.env"

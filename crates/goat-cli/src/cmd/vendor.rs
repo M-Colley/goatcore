@@ -189,7 +189,9 @@ pub(super) fn map_operator_key_err(
         (Some(s), Some("unbound_principal")) if s.as_u16() == 403 => {
             unbound_principal_refusal(s, &server, &page)
         }
-        (Some(s), Some("missing_handle")) if s.as_u16() == 400 => missing_handle_refusal(s, &server),
+        (Some(s), Some("missing_handle")) if s.as_u16() == 400 => {
+            missing_handle_refusal(s, &server)
+        }
         _ => map_portal_err(e),
     };
     append_onboard_hint(portal, mapped)
@@ -206,7 +208,9 @@ pub(super) fn console_operator_key_page(
 ) -> String {
     let candidates = [(portal_url, "portal."), (onboard_url, "onboard.")];
     for (url, label) in candidates {
-        let Some(host) = url.map(endpoint_host) else { continue };
+        let Some(host) = url.map(endpoint_host) else {
+            continue;
+        };
         if let Some(site) = host.strip_prefix(label).filter(|s| !s.is_empty()) {
             return format!("https://admin.auth.{site}/operator-key");
         }
@@ -254,7 +258,11 @@ fn operator_only_refusal(status: reqwest::StatusCode, server: &str, page: &str) 
     .into()
 }
 
-fn unbound_principal_refusal(status: reqwest::StatusCode, server: &str, page: &str) -> anyhow::Error {
+fn unbound_principal_refusal(
+    status: reqwest::StatusCode,
+    server: &str,
+    page: &str,
+) -> anyhow::Error {
     anyhow::anyhow!(
         "the console could not tie this token to an onboarded person (HTTP {status} \
          unbound_principal).{server}\n  hint: ask an admin to finish your onboarding, or \
@@ -397,7 +405,8 @@ pub(super) fn map_portal_err(e: PortalError) -> anyhow::Error {
     let err = match &e {
         PortalError::Disabled => GoatError::ProfileMissing {
             context: "default".into(),
-            hint: "portal client disabled (empty endpoint/token) — re-run `goat profile init`".into(),
+            hint: "portal client disabled (empty endpoint/token) — re-run `goat profile init`"
+                .into(),
         },
         // Both HTTP shapes were handled by the status dispatch above, so this
         // arm is dead in practice — but the invariant holding it up spans two
@@ -408,7 +417,12 @@ pub(super) fn map_portal_err(e: PortalError) -> anyhow::Error {
         // refusals clearly, that is the worst available failure mode, so fall
         // back to the same error the dispatch's own catch-all produces.
         PortalError::Http { status, .. } | PortalError::HttpWithBody { status, .. } => {
-            crate::errors::portal_answer(status.as_u16(), e.path(), e.retry_after(), &server_line(&e))
+            crate::errors::portal_answer(
+                status.as_u16(),
+                e.path(),
+                e.retry_after(),
+                &server_line(&e),
+            )
         }
         PortalError::NotFound { path } => crate::errors::portal_answer(404, path, None, ""),
         PortalError::Transient(s) => GoatError::PortalUnreachable {
@@ -515,7 +529,10 @@ mod tests {
         );
         // Neither shape: the generic form, never a guessed host.
         let generic = console_operator_key_page(Some("http://127.0.0.1:8090"), None);
-        assert!(generic.contains("admin.auth.<site_id>.<zone>/operator-key"), "{generic}");
+        assert!(
+            generic.contains("admin.auth.<site_id>.<zone>/operator-key"),
+            "{generic}"
+        );
     }
 
     #[test]
@@ -530,15 +547,23 @@ mod tests {
             "https://admin.auth.zagros.netbird.zagros.example/operator-key"
         );
         assert_eq!(
-            console_operator_key_page(Some(" https://PORTAL.zagros.netbird.zagros.example:443 "), None),
+            console_operator_key_page(
+                Some(" https://PORTAL.zagros.netbird.zagros.example:443 "),
+                None
+            ),
             "https://admin.auth.zagros.netbird.zagros.example/operator-key"
         );
     }
 
     #[test]
     fn map_operator_key_err_operator_only_names_both_doors_and_the_page() {
-        let mapped = map_operator_key_err(&zagros_portal(), refused(403, "operator_only", "operator-only action"));
-        let g = mapped.downcast_ref::<GoatError>().expect("stays E_NOT_ADMIN");
+        let mapped = map_operator_key_err(
+            &zagros_portal(),
+            refused(403, "operator_only", "operator-only action"),
+        );
+        let g = mapped
+            .downcast_ref::<GoatError>()
+            .expect("stays E_NOT_ADMIN");
         assert_eq!(g.code(), "E_NOT_ADMIN");
         let hint = g.hint();
         assert!(hint.contains("request (no handle), collect <id>"), "{hint}");
@@ -555,12 +580,21 @@ mod tests {
         // 403 operator_only as the operator-key door. Every caller except the
         // operator-key verbs maps through here, and none of them may be told
         // about operator-key subcommands or the operator-key page.
-        let body = refused(403, "operator_only", "org-registry mutations require an operator key");
+        let body = refused(
+            403,
+            "operator_only",
+            "org-registry mutations require an operator key",
+        );
         let mapped = map_onboard_err(&zagros_portal(), body);
-        let g = mapped.downcast_ref::<GoatError>().expect("stays E_NOT_ADMIN");
+        let g = mapped
+            .downcast_ref::<GoatError>()
+            .expect("stays E_NOT_ADMIN");
         assert_eq!(g.code(), "E_NOT_ADMIN");
         let hint = g.hint();
-        assert!(hint.contains("org-registry mutations require an operator key"), "{hint}");
+        assert!(
+            hint.contains("org-registry mutations require an operator key"),
+            "{hint}"
+        );
         assert!(hint.contains("needs your OPERATOR key"), "{hint}");
         assert!(!hint.contains("Which operator-key verbs"), "{hint}");
         assert!(!hint.contains("admin.auth.zagros"), "{hint}");
@@ -568,7 +602,10 @@ mod tests {
 
     #[test]
     fn map_operator_key_err_unbound_names_this_goatnets_console_page() {
-        let mapped = map_operator_key_err(&zagros_portal(), refused(403, "unbound_principal", "no person"));
+        let mapped = map_operator_key_err(
+            &zagros_portal(),
+            refused(403, "unbound_principal", "no person"),
+        );
         assert!(mapped.downcast_ref::<GoatError>().is_none());
         let rendered = format!("{mapped:#}");
         assert!(
@@ -576,16 +613,28 @@ mod tests {
             "{rendered}"
         );
         // Without a portal in hand the same code keeps the generic page.
-        let generic = format!("{:#}", map_portal_err(refused(403, "unbound_principal", "no person")));
-        assert!(generic.contains("admin.auth.<site_id>.<zone>/operator-key"), "{generic}");
+        let generic = format!(
+            "{:#}",
+            map_portal_err(refused(403, "unbound_principal", "no person"))
+        );
+        assert!(
+            generic.contains("admin.auth.<site_id>.<zone>/operator-key"),
+            "{generic}"
+        );
     }
 
     #[test]
     fn map_operator_key_err_missing_handle_points_at_the_plain_profile() {
-        let mapped = map_operator_key_err(&zagros_portal(), refused(400, "missing_handle", "handle is required"));
+        let mapped = map_operator_key_err(
+            &zagros_portal(),
+            refused(400, "missing_handle", "handle is required"),
+        );
         assert!(mapped.downcast_ref::<GoatError>().is_none());
         let rendered = format!("{mapped:#}");
-        assert!(rendered.contains("operator key, which files for a NAMED person"), "{rendered}");
+        assert!(
+            rendered.contains("operator key, which files for a NAMED person"),
+            "{rendered}"
+        );
         assert!(rendered.contains("plain profile"), "{rendered}");
     }
 
@@ -719,7 +768,8 @@ mod tests {
     // exit-code parity with the other portal-tier failures is preserved.
     #[test]
     fn map_portal_err_decode_to_portal_bad_response() {
-        let mapped: anyhow::Error = map_portal_err(PortalError::Decode("proto_source: expected string".into()));
+        let mapped: anyhow::Error =
+            map_portal_err(PortalError::Decode("proto_source: expected string".into()));
         let g = mapped.downcast_ref::<GoatError>().expect("downcast");
         assert_eq!(g.code(), "E_PORTAL_BAD_RESPONSE");
         assert_ne!(g.code(), "E_PORTAL_UNREACHABLE");
@@ -761,7 +811,8 @@ mod tests {
         );
         // A 409 is the remaining refusal mapped to a plain error, not a
         // GoatError (a 404 is E_PORTAL_NOT_FOUND since #2087).
-        let base: anyhow::Error = map_portal_err(PortalError::status(reqwest::StatusCode::CONFLICT));
+        let base: anyhow::Error =
+            map_portal_err(PortalError::status(reqwest::StatusCode::CONFLICT));
         let mapped: anyhow::Error = append_onboard_hint(&portal, base);
         assert!(mapped.downcast_ref::<GoatError>().is_none());
         let rendered = format!("{mapped:#}");
@@ -775,7 +826,8 @@ mod tests {
             "https://portal.example".to_string(),
             "k".to_string(),
         );
-        let base: anyhow::Error = map_portal_err(PortalError::status(reqwest::StatusCode::UNAUTHORIZED));
+        let base: anyhow::Error =
+            map_portal_err(PortalError::status(reqwest::StatusCode::UNAUTHORIZED));
         let base_goat = base.downcast_ref::<GoatError>().expect("downcast");
         assert_eq!(base_goat.code(), "E_TOKEN_INVALID");
         let base_exit = base_goat.exit_code();

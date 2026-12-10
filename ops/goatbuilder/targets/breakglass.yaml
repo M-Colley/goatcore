@@ -1,0 +1,18 @@
+schema: goatbuilder-target/v1
+type: breakglass
+# Nothing in a type assumes a model (ADR 1257): a host-class board delivers an
+# encrypted root and has the two wired ports the role needs, so it can be one too.
+families: [small-computer, host-class]
+encryption: root
+inventory: "inventory/{site}-breakglass-nodes.ini"
+site:
+  declared_by: has_breakglass_node
+  absent_reason: breakglass_absent_reason
+  standup: phase-14
+# Its NetBird group (ADR 1114 §2, the BREAKGLASS tier): it initiates only to INFRA and
+# NETWORK on tcp 22 and to INFRA on udp 5353, never INFRA itself.
+mesh_groups: [BREAKGLASS]
+phases:
+  - label: "break-glass node (ADR 1114 — the way in when mesh + control plane are both down)"
+    plays:
+      - {play: breakglass-nodes.yml, args: "-e target={group}"}

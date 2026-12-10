@@ -1,0 +1,14 @@
+code: GB-575
+tool: goatbuilder
+title: a hub directive needs this site's NetBird management URL and API token, and has neither
+what: "spock-hub-directives received a netbird_push directive from the hub (inventory rule X15: make this site's NetBird management push network maps after a partition heals) and has no NetBird management URL (HUB_DIRECTIVES_NETBIRD) or no readable API token file (HUB_DIRECTIVES_NETBIRD_TOKEN_FILE). The directive is recorded refused at this site, goat_hub_directives_unconfigured_total counts it, and the run exits 2."
+causes:
+  - "the operator's environment had no <SITE>_NB_API_TOKEN when the spock-hub-directives role ran, so the role wrote no token file"
+  - "public_mgmt_fqdn is not set for the site, so the role wrote an empty management URL"
+fixes:
+  - "export <SITE>_NB_API_TOKEN (the site's existing NetBird API token) and run site-bootstrap.yml --tags hub-directives for the site"
+  - "then insert a new netbird_push directive at the hub; a refused directive is not retried"
+read: ops/ansible/roles/spock-hub-directives/README.md
+exit: 2
+matches:
+  - "GB-575: "

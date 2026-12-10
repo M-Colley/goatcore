@@ -1,0 +1,11 @@
+# {{ ansible_managed }}
+[Unit]
+Description=change-journal: cj.prune() in each journaled database
+After=docker.service
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/default/change-journal
+ExecStart=/usr/local/sbin/change-journal-settle prune
+TimeoutStartSec={{ change_journal_query_timeout * 2 }}

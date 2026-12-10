@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed |
+| Status | Accepted — built: `join-node` phase 13 and `standup` run a joining site's mesh DNS replica as the site's own nameserver group (#678; `crates/goatbuilder/src/joinnode.rs`, `crates/goatbuilder/src/standup.rs`, `ops/ansible/goat-coredns.yml`) |
 | Date | 2026-11-14 |
 | Repo scope | goat core (goatbuilder, ansible) |
 | Amends | ADR-1056 |

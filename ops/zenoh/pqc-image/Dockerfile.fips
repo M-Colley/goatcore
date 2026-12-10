@@ -29,9 +29,12 @@
 #      backend are all built here from the same tag + toolchain. zenohd still
 #      refuses mismatched plugins at startup — fail-closed, CI-smoked.
 #   3. Build-time verification gate: fips-probe/ asserts the module enters
-#      FIPS mode and X25519MLKEM768 is offered (fips=true, preferred) and
-#      negotiates, before the image can exist. The CI smoke re-asserts it
-#      live against the booted zenohd (fips-probe --connect).
+#      FIPS mode and SecP256r1MLKEM768 is offered first (fips=true) and
+#      negotiates, with X25519MLKEM768 and P-256 clients still accepted
+#      (ADR 1305), before the image can exist. The CI smoke re-asserts it
+#      live against the booted zenohd: fips-probe --connect (its listener)
+#      and fips-probe --serve (its outbound client), with and without
+#      GOAT_ZENOH_KX_PQ_ONLY=true (ADR 1305 decision 5 step 3).
 #
 # Plugin paths: libzenoh_plugin_rest.so + libzenoh_plugin_storage_manager.so
 # at / (upstream image convention, drop-in for search_dirs), the rocksdb
@@ -45,18 +48,32 @@
 # module" — a FIPS 140-3 *claim* additionally needs the compliance-package
 # language (tested OEs are Amazon Linux 2023; our hosts ride user-affirmation).
 
-ARG ZENOH_TAG=1.9.0
-ARG ROCKSDB_BACKEND_TAG=1.9.0
+ARG ZENOH_TAG=1.10.2
+ARG ROCKSDB_BACKEND_TAG=1.10.2
 ARG AWS_LC_FIPS_SYS_VERSION=0.13.11
 # Coupled with AWS_LC_FIPS_SYS_VERSION — see note 1. Newest aws-lc-rs that
 # COMPILES against 0.13.11 (1.17.2+ resolve but call a fips-sys API absent from
 # 0.13.11); bump both together, never alone.
 ARG AWS_LC_RS_VERSION=1.17.1
+# Held by the pair above: rustls >= 0.23.44 and rustls-webpki >= 0.103.14
+# require aws-lc-rs ^1.18, which requires aws-lc-fips-sys ^0.14 (a different
+# AWS-LC FIPS module). These are the newest releases that build against the
+# validated 0.13.11 module. Zenoh's own lock (1.10.2) carries newer ones, which
+# the non-FIPS image keeps. Both come from patched copies in the repository's
+# vendor/ (the named build context `vendor`, --build-context vendor=vendor):
+# vendor/rustls is 0.23.43 with the upstream fixes for RUSTSEC-2026-0285 and
+# RUSTSEC-2026-0349 backported, vendor/rustls-webpki is 0.103.13 with the
+# upstream fix for RUSTSEC-2026-0382 (each copy's README.md). The other
+# advisories in rustls releases after the hold (RUSTSEC-2026-0346 and -0348)
+# arrive with a module move, a compliance decision recorded in
+# zenoh-pqc-tls.md §5.
+ARG RUSTLS_FIPS_HOLD=0.23.43
+ARG RUSTLS_WEBPKI_FIPS_HOLD=0.103.13
 
 # Go toolchain for the FIPS module build (bookworm's packaged Go is too old).
 FROM golang:1.24-bookworm AS gosrc
 
-FROM rust:1.93.0-bookworm AS builder
+FROM rust:1.97.1-bookworm@sha256:0e2bcaef56d041a486784e54104a81aebe0da44bd03019bd70bc0401e42e4a97 AS builder
 
 RUN apt-get update && apt-get install -y --no-install-recommends \
       cmake perl clang libclang-dev git ca-certificates \
@@ -67,6 +84,8 @@ ENV PATH=/usr/local/go/bin:$PATH
 ARG ZENOH_TAG
 ARG AWS_LC_FIPS_SYS_VERSION
 ARG AWS_LC_RS_VERSION
+ARG RUSTLS_FIPS_HOLD
+ARG RUSTLS_WEBPKI_FIPS_HOLD
 RUN git clone --depth 1 --branch ${ZENOH_TAG} \
     https://github.com/eclipse-zenoh/zenoh.git /src/zenoh
 
@@ -83,14 +102,25 @@ COPY patches/zenohd-fips-aws-lc-fips.patch /tmp/
 # fips-sys API absent from 0.13.11). The two grep-asserts are fail-closed: a
 # resolution that lands on any other version aborts the build rather than
 # silently shipping an unvalidated module.
+# rustls and rustls-webpki: [patch.crates-io] points the workspace at the
+# vendored copies and `cargo update --package` moves the lock onto each; the
+# asserts below fail the build unless the lock holds one of each, at the hold,
+# from the copy (a path package has no `source` line).
+COPY --from=vendor rustls /src/vendor/rustls
+COPY --from=vendor rustls-webpki /src/vendor/rustls-webpki
 RUN cd /src/zenoh && git apply /tmp/zenohd-fips-aws-lc-fips.patch \
+    && printf '\n[patch.crates-io]\nrustls = { path = "/src/vendor/rustls" }\nrustls-webpki = { path = "/src/vendor/rustls-webpki" }\n' >> Cargo.toml \
     && cargo fetch \
+    && cargo update --package rustls \
+    && cargo update --package rustls-webpki \
     && cargo update --package aws-lc-rs --precise ${AWS_LC_RS_VERSION} \
     && cargo update --package aws-lc-fips-sys --precise ${AWS_LC_FIPS_SYS_VERSION} \
     && grep -A1 'name = "aws-lc-rs"' Cargo.lock \
     && grep -A1 'name = "aws-lc-fips-sys"' Cargo.lock \
     && grep -A1 'name = "aws-lc-rs"' Cargo.lock | grep -qx "version = \"${AWS_LC_RS_VERSION}\"" \
-    && grep -A1 'name = "aws-lc-fips-sys"' Cargo.lock | grep -qx "version = \"${AWS_LC_FIPS_SYS_VERSION}\""
+    && grep -A1 'name = "aws-lc-fips-sys"' Cargo.lock | grep -qx "version = \"${AWS_LC_FIPS_SYS_VERSION}\"" \
+    && test "$(awk '/^\[\[package\]\]/{n=0} $0=="name = \"rustls\""{n=1; c++} n&&/^version = /{v=$3} n&&/^source = /{s=1} END{print c, v, s+0}' Cargo.lock)" = "1 \"${RUSTLS_FIPS_HOLD}\" 0" \
+    && test "$(awk '/^\[\[package\]\]/{n=0} $0=="name = \"rustls-webpki\""{n=1; c++} n&&/^version = /{v=$3} n&&/^source = /{s=1} END{print c, v, s+0}' Cargo.lock)" = "1 \"${RUSTLS_WEBPKI_FIPS_HOLD}\" 0"
 
 # goat F-253: throttle the TLS accept loop only on genuine listener-level (fd)
 # errors, not per-connection handshake failures — the unconditional 100ms
@@ -109,16 +139,7 @@ RUN cd /src/zenoh && git apply /tmp/zenohd-f253-accept-throttle.patch
 COPY patches/zenohd-adminspace-getter-deadlock.patch /tmp/
 RUN cd /src/zenoh && git apply /tmp/zenohd-adminspace-getter-deadlock.patch
 
-# goat fabric-wedge fix #2 — upstream eclipse-zenoh#2635 (merged
-# post-1.9.0, so no release carries it — cherry-picked here).
-# Session::undeclare_querier_inner dropped a pending query's user callback while
-# holding the session `state` write lock; a completion callback that re-enters
-# the Session then re-acquires the non-reentrant lock → self-deadlock, and every
-# transport/admin thread that needs that lock piles up behind the blocked holder
-# (a distinct lock cycle from #1094, corroborated by frozen-process captures).
-# The fix drops the removed queries AFTER releasing the lock.
-COPY patches/zenohd-2635-querier-session-deadlock.patch /tmp/
-RUN cd /src/zenoh && git apply /tmp/zenohd-2635-querier-session-deadlock.patch
+# Upstream #2635 (querier/session deadlock) ships in 1.10.0; its backport was dropped at the 1.10.2 bump.
 
 # goat fabric-wedge fix #3 — admin-space reply under the tables lock.
 # `resources_data` (subscriber/publisher/queryable/querier/token census),
@@ -135,6 +156,12 @@ RUN cd /src/zenoh && git apply /tmp/zenohd-2635-querier-session-deadlock.patch
 # The patch builds the replies under the guard and sends after it drops.
 COPY patches/zenohd-adminspace-reply-under-tables-lock.patch /tmp/
 RUN cd /src/zenoh && git apply /tmp/zenohd-adminspace-reply-under-tables-lock.patch
+# Finding F-614: zenoh-link-tls shares one TLS stream between its read and
+# write tasks through an UnsafeCell. This keeps the stream behind a per-poll
+# Mutex instead, the same change goatcore's vendor/zenoh-link-tls carries for
+# the client workspaces. Drop it when a zenoh release ships the fix.
+COPY patches/zenohd-link-tls-stream-mutex.patch /tmp/
+RUN cd /src/zenoh && git apply /tmp/zenohd-link-tls-stream-mutex.patch
 
 # Matched-pair build: router binary + both plugin cdylibs, one toolchain,
 # one workspace, one lockfile.
@@ -163,16 +190,26 @@ RUN git clone --depth 1 --branch ${ROCKSDB_BACKEND_TAG} \
 # (`default` is only a passthrough to zenoh/default, which both sides already
 # carry via their direct zenoh dep — the code is identical, only the record
 # token differs). Align the dep, fail loudly if the manifest shape moved.
+# The backend links its own zenoh, so it takes the same patched rustls and
+# rustls-webpki copies as the router, with the same one-copy asserts.
 RUN cd /src/rocksdb-backend \
     && sed -i "s|zenoh_backend_traits = { version = \"${ROCKSDB_BACKEND_TAG}\"}|zenoh_backend_traits = { version = \"${ROCKSDB_BACKEND_TAG}\", default-features = false }|" Cargo.toml \
     && grep -q 'default-features = false' Cargo.toml \
+    && printf '\n[patch.crates-io]\nrustls = { path = "/src/vendor/rustls" }\nrustls-webpki = { path = "/src/vendor/rustls-webpki" }\n' >> Cargo.toml \
+    && cargo update --package rustls \
+    && cargo update --package rustls-webpki \
+    && test "$(awk '/^\[\[package\]\]/{n=0} $0=="name = \"rustls\""{n=1; c++} n&&/^version = /{v=$3} n&&/^source = /{s=1} END{print c, v, s+0}' Cargo.lock)" = "1 \"${RUSTLS_FIPS_HOLD}\" 0" \
+    && test "$(awk '/^\[\[package\]\]/{n=0} $0=="name = \"rustls-webpki\""{n=1; c++} n&&/^version = /{v=$3} n&&/^source = /{s=1} END{print c, v, s+0}' Cargo.lock)" = "1 \"${RUSTLS_WEBPKI_FIPS_HOLD}\" 0" \
     && cargo build --release \
     && ls target/release/libzenoh_backend_rocksdb.so
 
 # Build-time FIPS-PQC verification gate — the image cannot exist unless the
-# pinned module enters FIPS mode and X25519MLKEM768 is offered + negotiates.
-COPY fips-probe /src/fips-probe
-RUN cd /src/fips-probe && cargo build --release \
+# pinned module enters FIPS mode and SecP256r1MLKEM768 is offered first + negotiates.
+# fips-probe's [patch.crates-io] names ../../../../vendor/rustls and
+# ../../../../vendor/rustls-webpki, so it sits at its repository path beside
+# /src/vendor.
+COPY fips-probe /src/ops/zenoh/pqc-image/fips-probe
+RUN cd /src/ops/zenoh/pqc-image/fips-probe && cargo build --release --locked \
     && LD_LIBRARY_PATH=/out/fips-libs ./target/release/fips-probe
 
 FROM debian:bookworm-slim AS runtime
@@ -196,10 +233,13 @@ EXPOSE 7447
 ENTRYPOINT ["/zenohd"]
 
 # Sidecar stage for CI (and operators): the probe with the same FIPS libs, to
-# assert a LIVE listener negotiates X25519MLKEM768.
-#   docker run --network host <img-probe> --connect 127.0.0.1:7447 <sni> <ca.pem>
+# check a LIVE mutual-TLS listener (approved handshake accepted, ChaCha20,
+# X25519 and certificate-less handshakes refused, SecP256r1MLKEM768
+# negotiated) and, with --serve, that the router's outbound client presents
+# its certificate and offers SecP256r1MLKEM768 first.
+#   docker run --network host <img-probe> --connect 127.0.0.1:7447 <sni> <ca.pem> <client.pem> <client.key>
 FROM debian:bookworm-slim AS probe
 COPY --from=builder /out/fips-libs/ /usr/local/lib/
 RUN ldconfig
-COPY --from=builder /src/fips-probe/target/release/fips-probe /usr/local/bin/fips-probe
+COPY --from=builder /src/ops/zenoh/pqc-image/fips-probe/target/release/fips-probe /usr/local/bin/fips-probe
 ENTRYPOINT ["fips-probe"]

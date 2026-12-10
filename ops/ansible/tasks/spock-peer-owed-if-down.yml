@@ -1,0 +1,43 @@
+---
+# A run on a peer site's host that may find the peer down
+# (spock_peer_owed_if_down).
+#
+# goatbuilder's joiner steps run spock-mesh-wire.yml and spock-drift-watch.yml
+# on each peer the joiner names besides its founder (the peer-side mirror).
+# When that peer does not answer over SSH, the joiner's own wiring leaves it
+# out and names it as owed (tasks/spock-peers-owed.yml), so its mirror step
+# names it as owed too and ends for that host, instead of failing the join.
+# Only with spock_peer_owed_if_down set: a run on the founder, or on the site
+# being wired, still fails when its host does not answer.
+#
+# Included at the top of each play; the second play of one run reads what the
+# first found instead of asking again.
+
+- name: "spock-peer-owed-if-down | this host answers over SSH"
+  ansible.builtin.ping:
+  become: false
+  register: spock_peer_owed_if_down_ping
+  ignore_unreachable: true
+  ignore_errors: true
+  when:
+    - spock_peer_owed_if_down | default(false) | bool
+    - spock_peer_down is not defined
+
+- name: "spock-peer-owed-if-down | remember whether it answered"
+  ansible.builtin.set_fact:
+    spock_peer_down: "{{ spock_peer_owed_if_down_ping.unreachable | default(false) | bool }}"
+  when: spock_peer_owed_if_down_ping is not skipped
+
+- name: "spock-peer-owed-if-down | name the run as owed"
+  ansible.builtin.debug:
+    msg: >-
+      goatbuilder-owed: {{ spock_peer_owed_if_down_play }} on {{ inventory_hostname }}
+      ({{ site_id | default('?') }}) not run: it did not answer over SSH
+      ({{ spock_peer_owed_if_down_ping.msg | default('unreachable') | regex_replace('["\\\\]', '') | truncate(80) }}).
+      The joining site's own wiring names it as owed, with the runs that wire
+      it once it is back.
+  when: spock_peer_owed_if_down_ping.unreachable | default(false) | bool
+
+- name: "spock-peer-owed-if-down | end this host's run"
+  ansible.builtin.meta: end_host
+  when: spock_peer_down | default(false) | bool

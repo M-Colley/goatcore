@@ -10,7 +10,7 @@ node.** Mechanism claims are cited to their source doc.
 
 | # | Pattern | Location / network | Node state | **DB replication** | **Failover / activation** | **Cross-node data** |
 |---|---|---|---|---|---|---|
-| **1** | Intra-site active-passive | **same** site / LAN | B **stopped**, hot-standby | **PG streaming** (WAL ship, single-writer → standby) | **VRRP / floating VIP**, automatic | n/a (same LAN) |
+| **1** | Intra-site active-passive | **same** site, on its management LAN (see [Links between a site's machines](#links-between-a-sites-machines)) | B **stopped**, hot-standby | **PG streaming** (WAL ship, single-writer → standby) | **VRRP / floating VIP**, automatic | n/a (same LAN) |
 | **2** | **Cross-site emergency STANDBY** | **different** site / network | **dormant**, promote-on-catastrophe | **Spock** multi-master (single-writer discipline) | **manual promotion** (relay-dispatch swap + writer flip + `pubsub-apply`), **not VRRP** | **passive async** (pubsub-state mirror + MinIO replication; Zenoh repopulates on promote) |
 | **3** | Cross-site **ACTIVE** federated site (multi-site goatnet) | **different** site | **active**, serves its own peers | **Spock** (federation-plane state only) | n/a — both live | **Zenoh syncs**; **NO cross-site WG P2P** (site plane is local) — *data/app level not yet validated* |
 | **4** | Moon pod | **dual-homed** (partner LAN + goatnet) | active edge bridge | **none** (not a goatnet) | n/a | goatnet + local Zenoh router; **release-bridge** conditions every crossing |
@@ -64,6 +64,44 @@ the double-side-effect hazards). Do not implement #3 as dormant.
 **Explicitly NOT used for #2 Zenoh replication:** rsync of a live rocksdb store dir
 (torn/inconsistent snapshots) and cross-site Zenoh **router** peering (ADR 1020 is
 *Proposed / designed-not-built*, and a dormant standby doesn't need it).
+
+## Links between a site's machines
+
+**Status:** designed. [ADR 1326](../adr/INDEX.md) sets the rule and its exceptions; the configuration in the tables below is not built.
+
+Every connection between a goatnet's machines travels inside a NetBird tunnel. Data leaves the goatnet only through a federation boundary node ([ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md)) or a simple boundary node ([ADR 1253](../adr/1253-simple-boundary-node-pseudo-boundary-node-and-one-boundary-monitor.md), [ADR 1263](../adr/1263-simple-boundary-node-partner-ipsec-gateway-fails-closed-and-real-data-needs-a-validated-module.md)), each in its own tunnel. Three exceptions are named, and nothing else runs outside NetBird:
+
+| Exception | What it covers | Status |
+|---|---|---|
+| Same-machine hops | Two services on one machine: a Unix socket, or a network only the two ends join; kernel-isolated, with the caller's identity checked ([ADR 1323](../adr/1323-hops-on-one-machine-are-kernel-isolated-and-check-the-callers-identity.md)) | designed |
+| LAN enrollment | Enrollment steps only, for a device that has not yet joined the mesh | designed |
+| Site management links | The three links in the next table, on the site's management LAN | designed |
+
+### The site management links
+
+The three links run on the site's management LAN without NetBird, because they are what keeps the site running and repairable when NetBird does not work. NetBird management's database lives in `postgres-a` on Core A and streams to Core B; a stream that rode NetBird would make the copy NetBird needs to recover depend on NetBird. Each link stays inside the site, admits only its named peer by LAN address in the host firewall, and carries its own authentication and encryption. NetBird is never a fallback for these links.
+
+| Link | Between | Admitted from | Configuration | Status |
+|---|---|---|---|---|
+| Streaming replication (pattern #1) | Core A and Core B | the other core's LAN address only | The standby dials with `sslmode=verify-full`, `sslcert`, `sslkey` and `sslrootcert`. Both cores: `hostssl replication replicator <peer LAN>/32 scram-sha-256 clientcert=verify-full`. `postgres_tls: 'required'` on every core pair; join-node refuses a pair without it. The TLS module is set by ADR 1325 | designed |
+| Failover, VRRP (pattern #1) | Core A and Core B | the other core's LAN address only | Unicast to the peer: `unicast_src_ip` and `unicast_peer`; protocol 112 admitted from the peer only | designed |
+| Metrics and logs | Obs A and Obs B, from every machine of the site | Obs A's and Obs B's LAN addresses only | Every exporter serves TLS and requires a client certificate (`RequireAndVerifyClientCert`); Prometheus presents a site-CA client certificate; goatbuilder writes `obs_scrape_targets` from the inventory's LAN addresses and adds a blackbox probe of each target's mesh address | designed |
+| Bad-day SSH | the break-glass node, into the site's machines | the break-glass node's LAN address only | Port 22 on the LAN interface; SSH keys | designed |
+| Host firewall | each core and obs host | | One nftables table for the LAN interface, admitting exactly the rows above and the enrollment listener | designed |
+
+Scrapes take mutual TLS on a validated module ([ADR 1302](../adr/1302-every-hop-is-encrypted-and-authenticated-on-a-fips-140-3-validated-module.md)). The probe of each mesh address measures the NetBird path itself, so monitoring tells a dead machine from a dead mesh path ([network-health-monitoring.md](network-health-monitoring.md)).
+
+### Administration
+
+Administrators work over NetBird every day. The admin web pages are reached through the mesh only; there is no LAN HTTPS administration. On a bad day an administrator enters through the break-glass node's own transport ([ADR 1114](../adr/1114-breakglass-node-class-and-two-path-reach.md) §3, §4) and continues by SSH over the LAN; a web page is reached through an SSH port forward to the machine's own `127.0.0.1:443`. Status: designed.
+
+### The management LAN
+
+The management LAN is a VLAN that holds the core pair, the obs pair and the break-glass node, and nothing else. The network-gear jump box ([ADR 1131](../adr/1131-network-jump-class-and-herd-gear-scope.md)) manages the switch that carries it. The VLAN adds separation; each link's protection is its own mutual TLS or SSH keys, so a site without a managed switch runs the same links on a flat LAN. Status: designed.
+
+### The data router
+
+The data router (zenohd) listens on its mesh address only. Devices on a site LAN reach the fabric through the octopod or a tactical pod ([zenoh-data-fabric.md](zenoh-data-fabric.md)). Status: designed.
 
 ## Split-brain (relevant to #1 and #2 promotion)
 

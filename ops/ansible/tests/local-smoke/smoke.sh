@@ -273,6 +273,18 @@ compose_base() {
     "$@"
 }
 
+# postgres_a_ready: wait up to 60s for postgres-a to accept TCP connections.
+# A container that has to initdb first runs a temporary server that listens on
+# the Unix socket only and then stops it, so only TCP shows the real server.
+postgres_a_ready() {
+  local _
+  for _ in {1..30}; do
+    docker exec postgres-a pg_isready -q -h 127.0.0.1 -p 5432 -U postgres >/dev/null 2>&1 && return 0
+    sleep 2
+  done
+  return 1
+}
+
 docker_storage_preflight() {
   local image disk_output free_kb
   if ! image="$(compose_base config --images postgres-a)" \
@@ -434,10 +446,8 @@ run_base_invariants() {
 # live runs: host dir perms, docker cp perm preservation, dnf install of the
 # PGDG repo + pgbackrest, stanza-create.
 #
-# NOTE: this test intentionally does NOT bring up the pgbackrest-runner
-# sidecar (docker-compose.pgbackrest.yml). Per vega-bootstrap Phase 5 §8 the
-# PoC runs pgbackrest INSIDE postgres-a via docker exec — the sidecar is
-# vestigial for the laptop test.
+# pgbackrest runs INSIDE postgres-a via docker exec, as on a deployed host;
+# there is no pgbackrest sidecar container.
 
 pgbackrest_smoke() {
   header "pgBackRest smoke (in-postgres-a)"
@@ -516,10 +526,10 @@ CONF
       -c "ALTER SYSTEM SET archive_timeout='60s';" \
       >/dev/null
   compose_base restart postgres-a >/dev/null 2>&1
-  for i in {1..30}; do
-    docker exec postgres-a pg_isready -U postgres >/dev/null 2>&1 && break
-    sleep 2
-  done
+  if ! postgres_a_ready; then
+    fail "pgbackrest_stanza_create" "postgres-a did not accept TCP connections within 60s of its restart"
+    return 1
+  fi
 
   # stanza-create: the actual payoff. This is where bind-mount perm bugs
   # manifest as "Permission denied" on archive.info.
@@ -558,10 +568,7 @@ CONF
     fail "pgbackrest_archive_survives_recreate" "recreation did not produce a different postgres-a container"
     return 1
   fi
-  for i in {1..30}; do
-    if docker exec postgres-a pg_isready -U postgres >/dev/null 2>&1; then ready=1; break; fi
-    sleep 2
-  done
+  postgres_a_ready && ready=1
   if (( ready == 0 )); then
     fail "pgbackrest_archive_survives_recreate" "recreated postgres-a did not become ready"
     return 1

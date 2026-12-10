@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -51,6 +52,10 @@ type Invite struct {
 	// TTL for those); ArchivedAt is nil until the sweep moves the row.
 	RevokedAt  *int64 `db:"revoked_at"  json:"revoked_at,omitempty"`
 	ArchivedAt *int64 `db:"archived_at" json:"archived_at,omitempty"`
+	// OwnerSite is the Spock node name of the site that owns this invite: the
+	// site that minted it, or the hub after the backfill (owner.go). Empty on
+	// a single-site console and on a row no owner has been named for yet.
+	OwnerSite string `db:"owner_site" json:"owner_site,omitempty"`
 	// Escalated is computed (not stored): true when the pre-bound tier is an
 	// escalated admin role, so lists/preview can flag it (ADR 1062 Amendment 1).
 	Escalated bool `db:"-" json:"escalated"`
@@ -182,14 +187,18 @@ func (s *Store) MintInvite(ctx context.Context, inv *Invite) (token string, err 
 		return "", fmt.Errorf("invite token: %w", err)
 	}
 	inv.TokenHash = hash
-	_, err = s.db.ExecContext(ctx,
-		`INSERT INTO onboard_invites (id, created_at, sponsor, sponsor_name, env, token_hash, prebound_json, expires_at, status, consumed_at, proposal_id, note, candidate_email, sent_at, sent_via)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)`,
+	// With a site configured the invite is owned by this site (owner.go).
+	col, ph, args := s.ownerInsert([]any{
 		inv.ID, inv.CreatedAt, inv.Sponsor, inv.SponsorName, inv.Env, inv.TokenHash, inv.PreboundJSON, inv.ExpiresAt, inv.Status, inv.ConsumedAt, inv.ProposalID, inv.Note,
-		strings.TrimSpace(inv.CandidateEmail), inv.SentAt, inv.SentVia)
+		strings.TrimSpace(inv.CandidateEmail), inv.SentAt, inv.SentVia})
+	_, err = s.db.ExecContext(ctx,
+		`INSERT INTO onboard_invites (id, created_at, sponsor, sponsor_name, env, token_hash, prebound_json, expires_at, status, consumed_at, proposal_id, note, candidate_email, sent_at, sent_via`+col+`)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15`+ph+`)`,
+		args...)
 	if err != nil {
 		return "", fmt.Errorf("insert invite: %w", err)
 	}
+	inv.OwnerSite = s.site.Site
 	return tok, nil
 }
 
@@ -199,7 +208,7 @@ func (s *Store) MintInvite(ctx context.Context, inv *Invite) (token string, err 
 // returned with the updated status, so a stale link reads expired everywhere.
 func (s *Store) GetInviteByToken(ctx context.Context, token string) (*Invite, error) {
 	var inv Invite
-	err := s.db.GetContext(ctx, &inv, `SELECT * FROM onboard_invites WHERE token_hash = $1`, hashInviteToken(token))
+	err := s.db.GetContext(ctx, &inv, `SELECT * FROM `+s.invitesFrom()+` WHERE token_hash = $1`, hashInviteToken(token))
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -213,7 +222,7 @@ func (s *Store) GetInviteByToken(ctx context.Context, token string) (*Invite, er
 // GetInvite returns one invite by id (never leaks the token), or ErrNotFound.
 func (s *Store) GetInvite(ctx context.Context, id string) (*Invite, error) {
 	var inv Invite
-	err := s.db.GetContext(ctx, &inv, `SELECT * FROM onboard_invites WHERE id = $1`, id)
+	err := s.db.GetContext(ctx, &inv, `SELECT * FROM `+s.invitesFrom()+` WHERE id = $1`, id)
 	if errors.Is(err, sqlErrNoRows()) {
 		return nil, ErrNotFound
 	}
@@ -237,7 +246,7 @@ func (s *Store) ListInvites(ctx context.Context, status string) ([]Invite, error
 	// Always pull the full set and filter after resolving TTL: an expired-by-TTL
 	// row is stored as 'invited', so a SQL `WHERE status = 'expired'` would miss
 	// it and `WHERE status = 'invited'` would wrongly include it.
-	if err := s.db.SelectContext(ctx, &invs, `SELECT * FROM onboard_invites ORDER BY created_at DESC`); err != nil {
+	if err := s.db.SelectContext(ctx, &invs, `SELECT * FROM `+s.invitesFrom()+` ORDER BY created_at DESC`); err != nil {
 		return nil, err
 	}
 	now := time.Now().Unix()
@@ -274,11 +283,26 @@ func (s *Store) AddressInvite(ctx context.Context, id, to string) error {
 	if to == "" {
 		return nil
 	}
-	_, err := s.db.ExecContext(ctx, `UPDATE onboard_invites SET candidate_email = $1 WHERE id = $2`, to, id)
+	// With a site configured only the owner site edits the invite (owner.go).
+	owned, args := s.ownerFilter("owner_site", []any{to, id})
+	res, err := s.db.ExecContext(ctx, `UPDATE onboard_invites SET candidate_email = $1 WHERE id = $2`+owned, args...)
 	if err != nil {
 		return fmt.Errorf("address invite: %w", err)
 	}
-	return nil
+	return s.inviteEditRefused(ctx, id, res)
+}
+
+// inviteEditRefused returns ErrNotOwnerSite when an owner-filtered invite edit
+// matched no row because another site owns the invite. An unknown id stays a
+// silent no-op, as these edits have always treated it. Single-site: nil.
+func (s *Store) inviteEditRefused(ctx context.Context, id string, res sql.Result) error {
+	if s.site.SingleSite() {
+		return nil
+	}
+	if n, err := res.RowsAffected(); err != nil || n != 0 {
+		return nil //nolint:nilerr // an unknown row count is treated as written, as before
+	}
+	return s.noRowErr(ctx, "onboard_invites", id, nil)
 }
 
 // RecordInviteSend stamps who the link went to, when it left the console, and
@@ -290,25 +314,46 @@ func (s *Store) RecordInviteSend(ctx context.Context, id, to, via string, at int
 	if at == 0 {
 		at = time.Now().Unix()
 	}
-	var err error
+	// With a site configured only the owner site edits the invite (owner.go).
+	var (
+		res sql.Result
+		err error
+	)
 	if to == "" {
-		_, err = s.db.ExecContext(ctx,
-			`UPDATE onboard_invites SET sent_at = $1, sent_via = $2 WHERE id = $3`, at, via, id)
+		owned, args := s.ownerFilter("owner_site", []any{at, via, id})
+		res, err = s.db.ExecContext(ctx,
+			`UPDATE onboard_invites SET sent_at = $1, sent_via = $2 WHERE id = $3`+owned, args...)
 	} else {
-		_, err = s.db.ExecContext(ctx,
-			`UPDATE onboard_invites SET candidate_email = $1, sent_at = $2, sent_via = $3 WHERE id = $4`, to, at, via, id)
+		owned, args := s.ownerFilter("owner_site", []any{to, at, via, id})
+		res, err = s.db.ExecContext(ctx,
+			`UPDATE onboard_invites SET candidate_email = $1, sent_at = $2, sent_via = $3 WHERE id = $4`+owned, args...)
 	}
 	if err != nil {
 		return fmt.Errorf("record invite send: %w", err)
 	}
-	return nil
+	return s.inviteEditRefused(ctx, id, res)
 }
 
 // RevokeInvite kills an open invite before it is used (sponsor changed their
 // mind, or the link leaked). A revoked link fails closed on consume. No-op on
 // an already-submitted invite (that credential path is inert but recorded).
+//
+// With a site configured the revocation is also a row of the ledger
+// goat_revocations (ledger.go), written in the same transaction, and every
+// read takes the invite's revocation from there: another site's later write
+// to the row does not bring the link back.
 func (s *Store) RevokeInvite(ctx context.Context, id string) error {
-	res, err := s.db.ExecContext(ctx,
+	tx, err := s.db.BeginTxx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("revoke invite: begin: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if r, err := s.revoked(ctx, tx, LedgerInvite, id); err != nil {
+		return err
+	} else if r {
+		return ErrInviteConsumed
+	}
+	res, err := tx.ExecContext(ctx,
 		`UPDATE onboard_invites SET status = $1, revoked_at = $2 WHERE id = $3 AND status = $4`,
 		InviteRevoked, time.Now().Unix(), id, InviteInvited)
 	if err != nil {
@@ -317,11 +362,20 @@ func (s *Store) RevokeInvite(ctx context.Context, id string) error {
 	n, raErr := res.RowsAffected()
 	_ = raErr // The driver's RowsAffected error is best-effort; unknown row count falls through to the GetInvite check.
 	if n == 0 {
+		_ = tx.Rollback()
 		// Distinguish unknown id from not-open.
 		if _, gErr := s.GetInvite(ctx, id); gErr != nil {
 			return gErr
 		}
 		return ErrInviteConsumed
+	}
+	if s.hasLedger() {
+		if err := s.writeRevocation(ctx, tx, LedgerInvite, id, ""); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("revoke invite: commit: %w", err)
 	}
 	return nil
 }
@@ -348,6 +402,13 @@ func (s *Store) ConsumeInvite(ctx context.Context, token string, build func(inv 
 		return nil, ErrInviteExpired
 	default:
 		return nil, ErrInviteConsumed
+	}
+	// Only at the invite's owner site (owner.go): consumed at two sites while
+	// they are cut off, one link would become two proposals, each minted by
+	// its own site's runner. The new proposal is owned by this site, the
+	// invite's owner.
+	if !s.owns(inv.OwnerSite) {
+		return nil, ErrNotOwnerSite
 	}
 
 	now := time.Now().Unix()
@@ -388,6 +449,11 @@ func (s *Store) ConsumeInvite(ctx context.Context, token string, build func(inv 
 		return nil, fmt.Errorf("claim invite: begin: %w", err)
 	}
 	defer func() { _ = tx.Rollback() }()
+	if r, err := s.revoked(ctx, tx, LedgerInvite, inv.ID); err != nil {
+		return nil, err
+	} else if r {
+		return nil, ErrInviteConsumed
+	}
 	res, err := tx.ExecContext(ctx,
 		`UPDATE onboard_invites SET status = $1, consumed_at = $2, proposal_id = $3 WHERE id = $4 AND status = $5`,
 		InviteSubmitted, now, pid, inv.ID, InviteInvited)
@@ -401,7 +467,7 @@ func (s *Store) ConsumeInvite(ctx context.Context, token string, build func(inv 
 	if n == 0 {
 		return nil, ErrInviteConsumed
 	}
-	if err := createProposal(ctx, tx, p); err != nil {
+	if err := s.createProposal(ctx, tx, p); err != nil {
 		return nil, fmt.Errorf("store proposal: %w", err)
 	}
 	if err := tx.Commit(); err != nil {
@@ -412,8 +478,16 @@ func (s *Store) ConsumeInvite(ctx context.Context, token string, build func(inv 
 
 // lazyExpire flips an 'invited' row whose TTL has passed to 'expired' in place,
 // so a stale link reads expired everywhere without a background sweep.
+//
+// With a site configured only the owner site stores the flip (owner.go). At
+// any other site the invite is returned as expired and the row is left alone,
+// so a read there does not write a row that site does not own.
 func (s *Store) lazyExpire(ctx context.Context, inv *Invite) {
 	if inv.Status != InviteInvited || inv.ExpiresAt == 0 || time.Now().Unix() < inv.ExpiresAt {
+		return
+	}
+	if !s.owns(inv.OwnerSite) {
+		inv.Status = InviteExpired
 		return
 	}
 	if _, err := s.db.ExecContext(ctx,
@@ -555,10 +629,12 @@ func (s *Store) ArchiveStaleInvites(ctx context.Context, after time.Duration) ([
 	if after <= 0 {
 		after = DefaultInviteArchiveAfter
 	}
+	// Only invites this site owns (owner.go): the sweep runs at every site,
+	// and each would otherwise archive its own copy of the same row.
+	owned, args := s.ownerFilter("owner_site", []any{InviteInvited, InviteExpired, InviteRevoked})
 	var invs []Invite
 	if err := s.db.SelectContext(ctx, &invs,
-		`SELECT * FROM onboard_invites WHERE status IN ($1, $2, $3)`,
-		InviteInvited, InviteExpired, InviteRevoked); err != nil {
+		`SELECT * FROM `+s.invitesFrom()+` WHERE status IN ($1, $2, $3)`+owned, args...); err != nil {
 		return nil, fmt.Errorf("archive stale invites: list: %w", err)
 	}
 	now := time.Now()

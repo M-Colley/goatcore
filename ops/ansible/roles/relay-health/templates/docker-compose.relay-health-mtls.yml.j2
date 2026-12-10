@@ -1,0 +1,60 @@
+# Rendered by ops/ansible/roles/relay-health/ — DO NOT EDIT ON HOST.
+# relay-health mutual-TLS overlay: the relay-metrics ingest's front-door
+# listener for the site Traefik (ADR 1302 decision 2; design
+# validated-encryption-every-hop.md §1 row 7). Layered on top of
+# docker-compose.relay-health.yml when relay_metrics_ingest_frontdoor_tls_enabled
+# is on (relay_health_compose_args).
+#
+# The ingest keeps :8090 and adds a TLS 1.3 listener that presents its SVID
+# (spiffe://<trust domain>/relay-metrics-ingest) and admits only the client
+# IDs in RELAY_METRICS_FRONTDOOR_TLS_ALLOWED_CLIENT_IDS (Traefik's).
+
+services:
+  relay-metrics-ingest:
+    environment:
+      # AES-GCM suites and the key exchange groups: Python's ssl module takes
+      # neither list, so they come from this OpenSSL config.
+      OPENSSL_CONF: /app/relay-metrics-ingest-openssl.cnf
+      RELAY_METRICS_FRONTDOOR_TLS_ADDR: ":{{ relay_metrics_ingest_frontdoor_tls_port | int }}"
+      RELAY_METRICS_FRONTDOOR_TLS_ALLOWED_CLIENT_IDS: "{{ relay_metrics_ingest_frontdoor_tls_allowed_client_ids }}"
+    expose:
+      - "{{ relay_metrics_ingest_frontdoor_tls_port | int }}"
+    volumes:
+      - "{{ relay_health_dir }}/relay-metrics-ingest-openssl.cnf:/app/relay-metrics-ingest-openssl.cnf:ro"
+      - "{{ relay_health_dir }}/svid:/svid:ro"
+    depends_on:
+      - relay-metrics-ingest-spiffe-helper
+
+  # Fetches the ingest's X.509-SVID from this host's SPIRE agent and keeps it
+  # current in the svid directory; the ingest reloads it on change. The SPIRE
+  # entry selects this service by its compose label. Root, like the ingest, so
+  # the 0600 key it writes is readable without capabilities.
+  relay-metrics-ingest-spiffe-helper:
+    image: "{{ relay_metrics_ingest_spiffe_helper_image }}"
+    container_name: relay-metrics-ingest-spiffe-helper
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          memory: "{{ relay_metrics_ingest_spiffe_helper_memory_limit }}"
+    restart: unless-stopped
+    user: "0:0"
+    command: ["-config", "/etc/spiffe-helper/helper.conf"]
+    volumes:
+      - "{{ relay_metrics_ingest_spire_socket_dir }}:/run/spire/sockets:ro"
+      - "{{ relay_health_dir }}/relay-metrics-ingest-spiffe-helper.conf:/etc/spiffe-helper/helper.conf:ro"
+      - "{{ relay_health_dir }}/svid:/svid"
+    # Distroless: nothing in it can run a probe. A stale certificate shows at
+    # Traefik, whose handshake with the ingest fails.
+    healthcheck:
+      test: ["NONE"]
+    network_mode: none
+    labels:
+      - "traefik.enable=false"
+      - "adr=1302"
+    logging:
+      driver: json-file
+      options:
+        max-size: "5m"
+        max-file: "3"

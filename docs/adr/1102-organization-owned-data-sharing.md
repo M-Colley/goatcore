@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | Proposed (design worked 2026-07-29; Pieces A+B built, C/D MVP staged) |
+| Status | Accepted (design worked 2026-07-29) — built: Pieces A to D on main, in `ops/grant-crypto/` and `ops/goat-zenoh-portal/internal/api/` (`data_audience.go`, `recipient_cert.go`, `data_govern_admins.go`, `govern_seed.go`, wired in `cmd/portal/main.go`), from the initial import 5436489c0; nomination by the platform team at onboarding not built |
 | Date | 2026-07-29 |
 | Repo scope | goat core — machine-plane data-access, user-readiness |
 | Supersedes | — |

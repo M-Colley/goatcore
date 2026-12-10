@@ -1,0 +1,89 @@
+---
+# Phase 12's edge result for a two-driver peering (drivers: two): what the edge router
+# runs with on each edge host once its play converged. Each host sets its own entry
+# here (_perr_entry); the last play of peering-zenoh-edge.yml writes every edge host's
+# entry, once, to peering_edge_router_result on the driver as
+# goatbuilder.phase12-edge/v2. The controller's import checks every edge host runs the
+# router, presents the outward leaf phase 8 signed and holds the inward leaf and the
+# partner CA carried (docs/design/federation-two-drivers.md).
+#
+# What the router presents is read the way the partner reads it: a TLS handshake with
+# its partner-facing listener, from the edge host. The inward leaf and the partner CA
+# are the files the router's configuration names, read on the host (the container
+# mounts them read-only from there); nothing is read inside the container. Only
+# digests and whether the router runs leave the edge: no key, and no file's contents.
+# The reads run in check mode too: they change nothing on the edge.
+- name: peering edge router result | the peering it is for
+  ansible.builtin.assert:
+    that:
+      - (peering_edge_router_peering | default('')) | length > 0
+    fail_msg: >-
+      peering_edge_router_result is set and peering_edge_router_peering is not: the
+      result names the peering the controller imports it for. The edge driver's
+      goatbuilder passes both.
+    quiet: true
+
+- name: peering edge router result | the configuration and the files it names, on the host
+  ansible.builtin.stat:
+    path: "{{ item.path }}"
+    get_checksum: true
+    checksum_algorithm: sha256
+    follow: false
+  loop:
+    - { name: config, path: "{{ goat_zenoh_edge_config_file | default('/etc/' ~ goat_zenoh_edge_stack ~ '/config.json5') }}" }
+    - { name: peering-inward, path: "{{ goat_zenoh_edge_inward_cert }}" }
+    - { name: partner-ca, path: "{{ goat_zenoh_edge_partner_ca_path }}" }
+  loop_control:
+    label: "{{ item.name }}"
+  register: _perr_files
+  check_mode: false
+
+- name: peering edge router result | whether the edge router runs
+  ansible.builtin.command:
+    argv: [docker, inspect, -f, "{{ '{{' }}.State.Running{{ '}}' }}", "{{ goat_zenoh_edge_stack }}"]
+  register: _perr_running
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+# The leaf the listener presents, as DER, by its sha256. The listener asks for a client
+# certificate and this handshake offers none, so the handshake then fails and s_client
+# exits 1: the server's certificate has been sent before that, and s_client prints it.
+# So s_client's own exit does not decide the read; x509 does, failing when no
+# certificate came.
+# It sends no server name, as the partner's edge, which dials the listener's address,
+# sends none: given one such as the peering CN, the edge router answers with alert
+# illegal parameter and sends no certificate.
+- name: peering edge router result | the leaf the partner-facing listener presents
+  ansible.builtin.shell: |
+    set -o pipefail
+    { openssl s_client -connect {{ _perr_listen | quote }} -noservername </dev/null 2>/dev/null || true; } \
+      | openssl x509 -outform DER 2>/dev/null | sha256sum | cut -d' ' -f1
+  args:
+    executable: /bin/bash
+  vars:
+    _perr_addr: "{{ '127.0.0.1' if goat_zenoh_edge_bind_address in ['0.0.0.0', ''] else goat_zenoh_edge_bind_address }}"
+    _perr_listen: "{{ _perr_addr }}:{{ goat_zenoh_edge_listen_port }}"
+  register: _perr_presented
+  changed_when: false
+  failed_when: false
+  check_mode: false
+
+- name: peering edge router result | this edge host's entry
+  ansible.builtin.set_fact:
+    _perr_entry: >-
+      {%- set sums = {} -%}
+      {%- for r in _perr_files.results -%}
+      {%- set _ = sums.update({r.item.name: (r.stat.checksum | default('')) if (r.stat.exists and r.stat.isreg) else ''}) -%}
+      {%- endfor -%}
+      {%- set presented = _perr_presented.stdout | default('') | trim -%}
+      {{ {
+        'stack': goat_zenoh_edge_stack,
+        'running': (_perr_running.rc == 0 and (_perr_running.stdout | trim) == 'true'),
+        'config_sha256': sums['config'],
+        'presented': presented if (_perr_presented.rc == 0 and presented != 'e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855') else '',
+        'certificates': {
+          'peering-inward': sums['peering-inward'],
+          'partner-ca': sums['partner-ca']
+        }
+      } }}
