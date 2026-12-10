@@ -7,7 +7,9 @@
 # On a host whose postgres_tls is on or required: renders
 # postgres-a-spiffe-helper's configuration, starts the profile-gated helper,
 # waits until it has written server.crt, server.key and ca.crt into
-# /opt/docker-data/postgres-a-svid, and installs postgres-a-tls-reload.path,
+# /opt/docker-data/postgres-a-svid, copies postgres-a's OpenSSL configuration
+# (files/postgres-a-openssl-pq-groups.cnf, ADR 1325: SecP256r1MLKEM768 first)
+# into the same directory, and installs postgres-a-tls-reload.path,
 # which has Postgres reload the files at each rotation. postgres-a then starts
 # with GOAT_PG_TLS from .env and reads the files from /svid.
 #
@@ -89,6 +91,7 @@
     - "{{ postgres_tls_svid_dir }}/server.crt"
     - "{{ postgres_tls_svid_dir }}/server.key"
     - "{{ postgres_tls_svid_dir }}/ca.crt"
+    - "{{ postgres_tls_svid_dir }}/openssl-pq-groups.cnf"
     - "{{ compose_dir }}/postgres-a-spiffe-helper.conf"
   when:
     - not (_postgres_tls_on | bool)
@@ -104,6 +107,60 @@
     group: "1000"
     mode: "0700"
   when: _postgres_tls_on | bool
+
+# postgres-a's entrypoint (ops/postgres/spock/build/goat-pg-local-ident) makes
+# it OPENSSL_CONF when GOAT_PG_TLS is on or required, and refuses to start
+# without it (ADR 1325). The server reads it only at start, so a changed file
+# restarts a running postgres-a.
+- name: postgres-a TLS | postgres-a's OpenSSL configuration, SecP256r1MLKEM768 first
+  ansible.builtin.copy:
+    src: postgres-a-openssl-pq-groups.cnf
+    dest: "{{ postgres_tls_svid_dir }}/openssl-pq-groups.cnf"
+    owner: "26"
+    group: "1000"
+    mode: "0644"
+  register: _postgres_tls_openssl_conf
+  when: _postgres_tls_on | bool
+
+- name: postgres-a TLS | read back postgres-a's OpenSSL configuration
+  ansible.builtin.stat:
+    path: "{{ postgres_tls_svid_dir }}/openssl-pq-groups.cnf"
+    checksum_algorithm: sha256
+  register: _postgres_tls_openssl_conf_stat
+  when: _postgres_tls_on | bool
+
+- name: postgres-a TLS | the OpenSSL configuration on the host is goatcore's, readable by postgres
+  ansible.builtin.assert:
+    that:
+      - _postgres_tls_openssl_conf_stat.stat.exists
+      - _postgres_tls_openssl_conf_stat.stat.checksum == (lookup('ansible.builtin.file', 'postgres-a-openssl-pq-groups.cnf') ~ '\n') | hash('sha256')
+      - _postgres_tls_openssl_conf_stat.stat.uid == 26
+      - _postgres_tls_openssl_conf_stat.stat.mode == '0644'
+    fail_msg: >-
+      {{ postgres_tls_svid_dir }}/openssl-pq-groups.cnf is missing or differs
+      from ops/ansible/files/postgres-a-openssl-pq-groups.cnf, and postgres-a
+      does not start with GOAT_PG_TLS={{ postgres_tls }} without it.
+    quiet: true
+  when: _postgres_tls_on | bool
+
+- name: postgres-a TLS | is postgres-a running (to restart it on a changed OpenSSL configuration)
+  ansible.builtin.command:
+    cmd: docker inspect -f '{{ '{{' }}.State.Running{{ '}}' }}' postgres-a
+  register: _postgres_tls_pg_running
+  changed_when: false
+  failed_when: false
+  when:
+    - _postgres_tls_on | bool
+    - _postgres_tls_openssl_conf is changed
+
+- name: postgres-a TLS | restart postgres-a so its server reads the changed OpenSSL configuration
+  ansible.builtin.command:
+    cmd: docker restart postgres-a
+  changed_when: true
+  when:
+    - _postgres_tls_on | bool
+    - _postgres_tls_openssl_conf is changed
+    - (_postgres_tls_pg_running.stdout | default('') | trim) == 'true'
 
 - name: postgres-a TLS | render postgres-a-spiffe-helper.conf
   ansible.builtin.template:

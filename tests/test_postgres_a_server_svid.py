@@ -28,7 +28,8 @@ Checked:
     the helper, disables and removes the reload units, and removes the files;
   - tasks/postgres-tls-assert.yml refuses a boolean (YAML's unquoted on and
     off), an unknown value, and on or required without postgres_tls_name;
-  - both .env writers carry GOAT_PG_TLS and the helper's memory keys.
+  - both .env writers carry GOAT_PG_TLS and the helper's memory keys; off
+    after on also removes the OpenSSL configuration (ADR 1325) from /svid.
 
 Run: python3 -m pytest tests/test_postgres_a_server_svid.py
 """
@@ -367,7 +368,7 @@ class TlsOff(PlayCase):
         for d in (compose, svid, systemd):
             d.mkdir()
         (compose / "postgres-a-spiffe-helper.conf").write_text("x")
-        for f in ("server.crt", "server.key", "ca.crt"):
+        for f in ("server.crt", "server.key", "ca.crt", "openssl-pq-groups.cnf"):
             (svid / f).write_text("x")
         for u in ("path", "service"):
             (systemd / f"postgres-a-tls-reload.{u}").write_text("x")

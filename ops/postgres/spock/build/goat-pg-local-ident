@@ -15,6 +15,15 @@
 # existing data directory before the server starts. Every other line of the
 # file stays as it is. Exit 65: the file holds a BEGIN marker without its END
 # marker, or the reverse.
+#
+# With GOAT_PG_TLS on or required (the host's postgres_tls), every process the
+# server starts reads $GOAT_PG_TLS_DIR/openssl-pq-groups.cnf as OPENSSL_CONF:
+# the image's crypto policy with the key-exchange groups SecP256r1MLKEM768,
+# P-256 and P-384 (ADR 1325), which libpq in this server's subscriptions and
+# streaming replication offers. tasks/postgres-a-tls.yml copies it there.
+# Exit 66: TLS is on and the file is not there (the play copies it before it
+# starts postgres-a, and checks it). Off or unset, OPENSSL_CONF is left as the
+# container has it.
 set -Eeo pipefail
 
 BASE_ENTRYPOINT=/usr/local/bin/docker-entrypoint.sh
@@ -38,6 +47,17 @@ goat_keep_local_ident() {
   chmod 0600 "$f.goat-new"
   mv "$f.goat-new" "$f"
 }
+
+case "${GOAT_PG_TLS:-}" in
+  on|required)
+    GOAT_PG_OPENSSL_CONF="${GOAT_PG_TLS_DIR:-/svid}/openssl-pq-groups.cnf"
+    if [ ! -r "$GOAT_PG_OPENSSL_CONF" ]; then
+      echo "goat-pg-local-ident: GOAT_PG_TLS=$GOAT_PG_TLS and no readable $GOAT_PG_OPENSSL_CONF; tasks/postgres-a-tls.yml copies it there" >&2
+      exit 66
+    fi
+    export OPENSSL_CONF="$GOAT_PG_OPENSSL_CONF"
+    ;;
+esac
 
 # shellcheck source=/dev/null
 source "$BASE_ENTRYPOINT"

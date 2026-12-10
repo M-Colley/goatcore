@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: Apache-2.0
+#
+# postgres-a's OpenSSL configuration when postgres_tls is on or required
+# (ADR 1325): the system configuration of the postgres-spock image, with the
+# TLS key-exchange groups set to the hybrid SecP256r1MLKEM768 first, then
+# P-256 and P-384. Every other setting (providers, cipher suites, protocol
+# versions, signature algorithms) stays the image's crypto policy.
+#
+# tasks/postgres-a-tls.yml copies it into postgres-a's /svid directory, and
+# the image's entrypoint (ops/postgres/spock/build/goat-pg-local-ident) sets
+# OPENSSL_CONF to it when GOAT_PG_TLS is on or required, so every process the
+# server starts reads it: libpq in the subscriptions and
+# streaming replication this server opens to its peers, and the server's own
+# TLS context. Postgres 16 sets its server's groups from ssl_ecdh_curve, one
+# classical curve, after this file is read; Postgres 18 takes the server's
+# list from ssl_groups. ops/postgres/tls-groups/probe.sh measures both.
+#
+# X25519MLKEM768 is not in the list: one of its two parts is not an approved
+# key exchange (ADR 1305 decision 1).
+
+.include /etc/pki/tls/openssl.cnf
+
+# Opened again after the system file, so this Groups line replaces the one
+# the system file's crypto policy sets in the same section.
+[ crypto_policy ]
+Groups = SecP256r1MLKEM768:secp256r1:secp384r1
