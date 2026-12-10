@@ -366,7 +366,7 @@ jobs:
           fi
       - name: Attest the SBOM, with the binary as its subject
         id: attest
-        uses: actions/attest@59d89421af93a897026c735860bf21b6eb4f7b26 # v4.1.0
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: asset/${{ env.ASSET }}
           sbom-path: ${{ env.ASSET }}.spdx.json
@@ -513,7 +513,12 @@ jobs:
           cat artifacts/*.sha256 | sort -k 2 > SHA256SUMS
           (cd artifacts && sha256sum -c ../SHA256SUMS)
           { echo '```'; cat SHA256SUMS; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        # cosign 3 writes the Sigstore bundle format even for --bundle with no
+        # --new-bundle-format; the legacy SHA256SUMS.cosign-bundle every released
+        # goat and goatbuilder reads needs cosign 2.
+        with:
+          cosign-release: v2.6.6
       - name: Sign SHA256SUMS in both bundle formats, then verify each the way goat update does
         # Two signatures over the same SHA256SUMS: the legacy cosign bundle
         # (SHA256SUMS.cosign-bundle; every released goat and goatbuilder reads
@@ -634,7 +639,12 @@ jobs:
           filter: blob:none
       - run: python3 -m pip install --quiet pyyaml
       # Earlier releases verify the release signature with cosign.
-      - uses: sigstore/cosign-installer@398d4b0eeef1380460a10c8013a76f728fb906ac # v3
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+        # cosign 3 writes the Sigstore bundle format even for --bundle with no
+        # --new-bundle-format; the legacy SHA256SUMS.cosign-bundle every released
+        # goat and goatbuilder reads needs cosign 2.
+        with:
+          cosign-release: v2.6.6
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: ${{ inputs.bin }}-linux-amd64
@@ -718,7 +728,7 @@ jobs:
           esac
           echo "version $version: prerelease=$prerelease"
           echo "prerelease=$prerelease" >> "$GITHUB_OUTPUT"
-      - uses: softprops/action-gh-release@3bb12739c298aeb8a4eeaf626c5b8d85266b0e65 # v2
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
           tag_name: ${{ github.ref_name }}
           prerelease: ${{ steps.kind.outputs.prerelease }}
