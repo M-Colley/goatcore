@@ -64,6 +64,7 @@ mod promote;
 mod pull;
 mod push;
 mod rebuild_check;
+mod rebuild_record;
 mod redact;
 mod release;
 mod release_deploy;
@@ -793,6 +794,31 @@ pub enum Cmd {
         /// The release's offline verification bundle (ADR 1317).
         #[arg(long, value_name = "BUNDLE", required_if_eq("mode", "eviction"))]
         bundle: Option<PathBuf>,
+        /// When the intruder may first have been in (RFC 3339, e.g.
+        /// 2026-01-31T00:00:00Z): every signed record must be made after it.
+        #[arg(long, value_name = "TIME", required_if_eq("mode", "eviction"))]
+        compromised_since: Option<String>,
+        /// The sites presumed compromised, comma-separated, as extract
+        /// --mode eviction takes them: every signed record must name the same.
+        #[arg(
+            long,
+            value_name = "SITE,...",
+            value_delimiter = ',',
+            required_if_eq("mode", "eviction")
+        )]
+        scope: Vec<String>,
+        /// The administrative workstation's goat-rebuild-workstation/v1
+        /// record, signed by its operator beside it (<FILE>.sig).
+        #[arg(long, value_name = "FILE")]
+        workstation: Option<PathBuf>,
+        /// The offline CA's goat-rebuild-custody/v1 record, signed by its
+        /// custodian beside it (<FILE>.sig).
+        #[arg(long, value_name = "FILE")]
+        ca_custody: Option<PathBuf>,
+        /// One approver's goat-rebuild-token/v1 statement, signed beside it
+        /// (<FILE>.sig); once per approver.
+        #[arg(long, value_name = "FILE")]
+        token_statement: Vec<PathBuf>,
         /// Print one canonical goat-root-of-trust/v1 JSON object (RFC 8785)
         /// for the validation record and the review page.
         #[arg(long)]
@@ -2478,11 +2504,11 @@ fn main() {
             }
         }
         Cmd::Pins { check } => pins::run(&repo, *check),
-        Cmd::RebuildCheck { env, mode, release_dir, version, bundle, json } => {
+        Cmd::RebuildCheck { env, mode, release_dir, version, bundle, compromised_since, scope, workstation, ca_custody, token_statement, json } => {
             if *json && !matches!(cli.output, OutputFormat::Table) {
                 Err(goat_errors::coded("GB-242", "rebuild-check --json prints its own document: leave out -o json|yaml, or --json").into())
             } else {
-                rebuild_check::run(&repo, &rebuild_check::Options { env, mode, release_dir: release_dir.as_deref(), version: version.as_deref(), bundle: bundle.as_deref(), json: *json, table: matches!(cli.output, OutputFormat::Table).then_some(cli.color) })
+                rebuild_check::run(&repo, &rebuild_check::Options { env, mode, release_dir: release_dir.as_deref(), version: version.as_deref(), bundle: bundle.as_deref(), compromised_since: compromised_since.as_deref(), scope, workstation: workstation.as_deref(), custody: ca_custody.as_deref(), tokens: token_statement, json: *json, table: matches!(cli.output, OutputFormat::Table).then_some(cli.color) })
             }
         }
         Cmd::Extract { env, site, signer, key, out, at_site, via, dry_run, mode, scope, compromised_since } => extract::run(

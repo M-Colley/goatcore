@@ -25,11 +25,13 @@
 //! review page. A hygiene rebuild needs no root-of-trust check: decision 8
 //! applies to eviction only.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use anyhow::Result;
+use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
+use crate::rebuild_record::{self, Kind};
 use crate::{config, extract, update, Check, Report, EXIT_REFUSED};
 
 pub const SCHEMA: &str = "goat-root-of-trust/v1";
@@ -41,6 +43,18 @@ pub struct Options<'a> {
     pub release_dir: Option<&'a Path>,
     pub version: Option<&'a str>,
     pub bundle: Option<&'a Path>,
+    /// When the intruder may first have been in (RFC 3339): every record must
+    /// be made after it.
+    pub compromised_since: Option<&'a str>,
+    /// The sites presumed compromised (ADR 1319 decision 1): every record
+    /// must name the same.
+    pub scope: &'a [String],
+    /// The administrative workstation's signed record (row 6).
+    pub workstation: Option<&'a Path>,
+    /// The offline CA's signed custody record (row 5).
+    pub custody: Option<&'a Path>,
+    /// Each approver's signed token statement (row 4).
+    pub tokens: &'a [PathBuf],
     pub json: bool,
     /// How the rows print before a refusal: the table's colour choice, or
     /// None when stdout carries a document (`-o json|yaml`) and the refusal
@@ -132,8 +146,61 @@ fn site_groups(env: &config::Environment) -> Vec<String> {
     }
 }
 
-/// Row 4: the key-type half is built; the history and token half is not.
-pub fn approvers_row(repo: &Path, groups: &[String]) -> Row {
+/// What rows 4 to 6 read beyond the checkout: `compromised_since` and the
+/// signed records (crate::rebuild_record).
+pub struct Records<'a> {
+    pub env: &'a str,
+    pub since: DateTime<Utc>,
+    pub workstation: Option<&'a Path>,
+    pub custody: Option<&'a Path>,
+    pub tokens: &'a [PathBuf],
+    /// The bytes of the goatbuilder that is running, for row 6.
+    pub running: &'a [u8],
+    /// The sites presumed compromised, sorted and unique.
+    pub scope: &'a [String],
+    /// The SHA-256 of each file the release row verified, or None when it
+    /// did not pass.
+    pub verified: Option<&'a [String]>,
+}
+
+impl Records<'_> {
+    fn bound(&self) -> rebuild_record::Bound<'_> {
+        rebuild_record::Bound {
+            env: self.env,
+            scope: self.scope,
+            since: self.since,
+        }
+    }
+}
+
+/// Each approver's signed statement that their token was not used on a host
+/// in scope: every file given must hold, and every approver must have one.
+pub fn token_statements(approvers: &[(String, String)], rec: &Records) -> Result<(), String> {
+    let mut stated: Vec<String> = Vec::new();
+    for f in rec.tokens {
+        let s = rebuild_record::read(f, Kind::Token, &rec.bound(), approvers)
+            .map_err(|e| format!("a token statement does not hold: {e}"))?;
+        rebuild_record::token(&s)?;
+        stated.push(s.signer);
+    }
+    let missing: Vec<&str> = approvers
+        .iter()
+        .map(|(h, _)| h.as_str())
+        .filter(|h| !stated.iter().any(|s| s == h))
+        .collect();
+    if missing.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "no signed token statement (--token-statement <file>, {}) from: {}",
+            Kind::Token.schema(),
+            missing.join(", ")
+        ))
+    }
+}
+
+/// Row 4: key types and token statements built; the history half is not.
+pub fn approvers_row(repo: &Path, groups: &[String], rec: &Records) -> Row {
     const WHAT: &str = "extract signer and approvers";
     let mut seen: Vec<(String, String)> = Vec::new();
     for g in groups {
@@ -147,6 +214,13 @@ pub fn approvers_row(repo: &Path, groups: &[String]) -> Row {
             }
             Err(e) => return row(WHAT, Outcome::Fail, said(&e)),
         }
+    }
+    if seen.is_empty() {
+        return row(
+            WHAT,
+            Outcome::Fail,
+            "goatnet_rebuild_approvers is empty: an eviction rebuild needs at least one approver with a hardware key",
+        );
     }
     let soft: Vec<String> = seen
         .iter()
@@ -169,18 +243,78 @@ pub fn approvers_row(repo: &Path, groups: &[String]) -> Row {
             ),
         );
     }
+    if let Err(e) = token_statements(&seen, rec) {
+        return row(WHAT, Outcome::Fail, e);
+    }
     row(
         WHAT,
         Outcome::NotBuilt,
         format!(
-            "built half passed: every key on goatnet_rebuild_approvers is hardware-held ({}); not built: the list read at a signed commit older than compromised_since, a second approver's signature on a later change, and each approver's statement that their token was not used on a host in scope",
+            "built part passed: every key on goatnet_rebuild_approvers is hardware-held and every approver signed a token statement ({}); not built: the list read at a signed commit older than compromised_since, and a second approver's signature on a later change",
             seen.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>().join(", ")
         ),
     )
 }
 
+/// The approvers of the environment, for rows 5 and 6; empty when row 4
+/// could not read them (row 4 then says why).
+fn approvers_of(repo: &Path, groups: &[String]) -> Vec<(String, String)> {
+    let mut seen: Vec<(String, String)> = Vec::new();
+    for g in groups {
+        for e in extract::approvers(repo, g).unwrap_or_default() {
+            if !seen.contains(&e) {
+                seen.push(e);
+            }
+        }
+    }
+    seen
+}
+
+/// Row 5: the offline CA's custody record.
+pub fn custody_row(approvers: &[(String, String)], rec: &Records) -> Row {
+    const WHAT: &str = "offline CA";
+    let Some(f) = rec.custody else {
+        return row(
+            WHAT,
+            Outcome::Fail,
+            format!(
+                "no custody record given (--ca-custody <file>, a {} record signed by its custodian)",
+                Kind::Custody.schema()
+            ),
+        );
+    };
+    match rebuild_record::read(f, Kind::Custody, &rec.bound(), approvers)
+        .and_then(|s| rebuild_record::custody(&s, rec.since))
+    {
+        Ok(why) => row(WHAT, Outcome::Pass, why),
+        Err(e) => row(WHAT, Outcome::Fail, e),
+    }
+}
+
+/// Row 6: the administrative workstation's record.
+pub fn workstation_row(approvers: &[(String, String)], rec: &Records) -> Row {
+    const WHAT: &str = "administrative workstation";
+    let Some(f) = rec.workstation else {
+        return row(
+            WHAT,
+            Outcome::Fail,
+            format!(
+                "no workstation record given (--workstation <file>, a {} record signed by its operator)",
+                Kind::Workstation.schema()
+            ),
+        );
+    };
+    match rebuild_record::read(f, Kind::Workstation, &rec.bound(), approvers)
+        .and_then(|s| rebuild_record::workstation(&s, rec.running, rec.verified))
+    {
+        Ok(why) => row(WHAT, Outcome::Pass, why),
+        Err(e) => row(WHAT, Outcome::Fail, e),
+    }
+}
+
 /// The six rows of ADR 1319 decision 8, in its order.
-pub fn rows(repo: &Path, groups: &[String], release: Row) -> Vec<Row> {
+pub fn rows(repo: &Path, groups: &[String], release: Row, rec: &Records) -> Vec<Row> {
+    let approvers = approvers_of(repo, groups);
     vec![
         release,
         row(
@@ -193,17 +327,9 @@ pub fn rows(repo: &Path, groups: &[String], release: Row) -> Vec<Row> {
             Outcome::NotBuilt,
             "every overlay commit since the last reviewed baseline checked with git verify-commit against the overlay's allowed signers: not built",
         ),
-        approvers_row(repo, groups),
-        row(
-            "offline CA",
-            Outcome::NotBuilt,
-            "a custody record showing the offline CA was never on a host in scope: not built",
-        ),
-        row(
-            "administrative workstation",
-            Outcome::NotBuilt,
-            "the operator's record that the workstation was installed from known-good media, never joined the mesh and runs the verified goatbuilder: not built",
-        ),
+        approvers_row(repo, groups, rec),
+        custody_row(&approvers, rec),
+        workstation_row(&approvers, rec),
     ]
 }
 
@@ -311,13 +437,38 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             EXIT_REFUSED,
         ));
     }
-    let (Some(dir), Some(version), Some(bundle)) = (o.release_dir, o.version, o.bundle) else {
+    let (Some(dir), Some(version), Some(bundle), Some(since)) =
+        (o.release_dir, o.version, o.bundle, o.compromised_since)
+    else {
         return Err(goat_errors::coded(
             "GB-242",
-            "rebuild-check --mode eviction takes --release-dir <DIR>, --version <VERSION> and --bundle <BUNDLE>",
+            "rebuild-check --mode eviction takes --release-dir <DIR>, --version <VERSION>, --bundle <BUNDLE> and --compromised-since <TIME>",
         )
         .into());
     };
+    let since = DateTime::parse_from_rfc3339(since)
+        .map_err(|e| {
+            goat_errors::coded(
+                "GB-242",
+                format!("--compromised-since {since:?} is not an RFC 3339 time (2026-01-31T00:00:00Z): {e}"),
+            )
+        })?
+        .with_timezone(&Utc);
+    let mut scope: Vec<String> = o
+        .scope
+        .iter()
+        .map(|s| s.trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    scope.sort();
+    scope.dedup();
+    if scope.is_empty() {
+        return Err(goat_errors::coded(
+            "GB-242",
+            "rebuild-check --mode eviction takes --scope <SITE,...>: the sites presumed compromised",
+        )
+        .into());
+    }
     let verified = update::verify_release(&update::VerifyRelease {
         dir,
         repo: None,
@@ -333,7 +484,32 @@ pub fn run(repo: &Path, o: &Options) -> Result<Report> {
             return verified;
         }
     }
-    let rows = rows(repo, &site_groups(&env), release_row(verified));
+    // Row 6 compares the goatbuilder the workstation record names with the one
+    // running; a binary that cannot read itself matches no record.
+    let running = std::env::current_exe()
+        .and_then(std::fs::read)
+        .unwrap_or_default();
+    let release = release_row(verified);
+    // The files the release row verified, by SHA-256 (its SHA256SUMS), for
+    // row 6: the workstation must run one of them.
+    let digests: Option<Vec<String>> = (release.outcome == Outcome::Pass).then(|| {
+        std::fs::read_to_string(dir.join("SHA256SUMS"))
+            .unwrap_or_default()
+            .lines()
+            .filter_map(|l| l.split_whitespace().next().map(str::to_string))
+            .collect()
+    });
+    let rec = Records {
+        env: o.env,
+        since,
+        workstation: o.workstation,
+        custody: o.custody,
+        tokens: o.tokens,
+        running: &running,
+        scope: &scope,
+        verified: digests.as_deref(),
+    };
+    let rows = rows(repo, &site_groups(&env), release, &rec);
     finish(o, &rows)
 }
 
@@ -375,8 +551,40 @@ mod tests {
             release_dir: Some(dir),
             version: Some("0.18.9"),
             bundle: Some(bundle),
+            compromised_since: Some(SINCE),
+            scope: scope(),
+            workstation: None,
+            custody: None,
+            tokens: &[],
             json,
             table: None,
+        }
+    }
+
+    const SINCE: &str = "2026-01-01T00:00:00Z";
+
+    /// This eviction's scope.
+    fn scope() -> &'static [String] {
+        Box::leak(vec!["zagros".to_string()].into_boxed_slice())
+    }
+
+    fn since() -> DateTime<Utc> {
+        DateTime::parse_from_rfc3339(SINCE)
+            .unwrap()
+            .with_timezone(&Utc)
+    }
+
+    /// No signed record given.
+    fn no_records() -> Records<'static> {
+        Records {
+            env: "zagros",
+            since: since(),
+            workstation: None,
+            custody: None,
+            tokens: &[],
+            running: b"",
+            scope: scope(),
+            verified: None,
         }
     }
 
@@ -437,6 +645,7 @@ mod tests {
                 trusted_root: None,
                 bundle: Some(&b),
             })),
+            &no_records(),
         );
         assert_eq!(rows[0].outcome, Outcome::Fail);
         assert!(
@@ -470,17 +679,26 @@ mod tests {
         );
     }
 
+    /// Hardware keys and no token statements: the row fails naming each
+    /// approver whose statement is missing.
     #[test]
-    fn hardware_keys_only_leave_the_approver_row_not_built_and_say_so() {
+    fn hardware_keys_without_token_statements_fail_the_approver_row() {
         let t = tree(Some(&hardware_only()));
-        let r = approvers_row(t.path(), &groups());
-        assert_eq!(r.outcome, Outcome::NotBuilt);
+        let r = approvers_row(t.path(), &groups(), &no_records());
+        assert_eq!(r.outcome, Outcome::Fail);
         assert!(
-            r.reason.contains("hardware-held (ana, ben)"),
+            r.reason.ends_with("goat-rebuild-token/v1) from: ana, ben"),
             "{}",
             r.reason
         );
-        assert!(r.reason.contains("compromised_since"), "{}", r.reason);
+    }
+
+    #[test]
+    fn an_empty_approver_list_fails_the_row() {
+        let t = tree(Some("goatnet_rebuild_approvers: []\n"));
+        let r = approvers_row(t.path(), &groups(), &no_records());
+        assert_eq!(r.outcome, Outcome::Fail);
+        assert!(r.reason.contains("is empty"), "{}", r.reason);
     }
 
     #[test]
@@ -489,7 +707,7 @@ mod tests {
             "{}- handle: cy\n  ssh_key: \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample\"\n",
             hardware_only()
         )));
-        let r = approvers_row(t.path(), &groups());
+        let r = approvers_row(t.path(), &groups(), &no_records());
         assert_eq!(r.outcome, Outcome::Fail);
         assert!(r.reason.ends_with(": cy (ssh-ed25519)"), "{}", r.reason);
         assert!(!r.reason.contains("ana"), "{}", r.reason);
@@ -500,7 +718,7 @@ mod tests {
     #[test]
     fn no_approver_list_fails_the_row_with_gb_652() {
         let t = tree(None);
-        let r = approvers_row(t.path(), &groups());
+        let r = approvers_row(t.path(), &groups(), &no_records());
         assert_eq!(r.outcome, Outcome::Fail);
         assert!(
             r.reason
@@ -514,7 +732,7 @@ mod tests {
     fn the_rows_are_decision_8s_six_in_order_and_any_not_pass_refuses_with_gb_673() {
         let t = tree(Some(&hardware_only()));
         let pass = row("release", Outcome::Pass, "verified");
-        let rows = rows(t.path(), &groups(), pass);
+        let rows = rows(t.path(), &groups(), pass, &no_records());
         assert_eq!(
             rows.iter().map(|r| r.what).collect::<Vec<_>>(),
             [
@@ -529,7 +747,7 @@ mod tests {
         let e = refusal(&rows).unwrap();
         assert_eq!(code(&e), "GB-673");
         let m = format!("{e:#}");
-        assert!(m.contains("5 of 6 rows did not pass: images (NOT BUILT), configuration commits (NOT BUILT), extract signer and approvers (NOT BUILT), offline CA (NOT BUILT), administrative workstation (NOT BUILT)"), "{m}");
+        assert!(m.contains("5 of 6 rows did not pass: images (NOT BUILT), configuration commits (NOT BUILT), extract signer and approvers (FAIL), offline CA (FAIL), administrative workstation (FAIL)"), "{m}");
         assert!(!m.contains("release ("), "{m}");
         let all: Vec<Row> = rows
             .iter()
@@ -548,6 +766,7 @@ mod tests {
             t.path(),
             &groups(),
             row("release", Outcome::Fail, "GB-648: refused"),
+            &no_records(),
         );
         let text = extract::canonical(&document("zagros", "eviction", &rows)).unwrap();
         let v: Value = serde_json::from_str(&text).unwrap();
@@ -598,5 +817,336 @@ mod tests {
             ..opts("eviction", p, p, false)
         };
         assert_eq!(code(&run(t.path(), &o).unwrap_err()), "GB-242");
+        let o = Options {
+            compromised_since: None,
+            ..opts("eviction", p, p, false)
+        };
+        assert_eq!(code(&run(t.path(), &o).unwrap_err()), "GB-242");
+        let o = Options {
+            scope: &[],
+            ..opts("eviction", p, p, false)
+        };
+        assert_eq!(code(&run(t.path(), &o).unwrap_err()), "GB-242");
+        let o = Options {
+            compromised_since: Some("last week"),
+            ..opts("eviction", p, p, false)
+        };
+        assert_eq!(code(&run(t.path(), &o).unwrap_err()), "GB-242");
+    }
+
+    /// An ed25519 key made in `dir`: its private key path and public key line.
+    /// Hardware keys cannot be made in a test; the key-type gate is tested on
+    /// literal sk keys above, and the signatures here on ed25519 keys.
+    fn keygen(dir: &Path, name: &str) -> (PathBuf, String) {
+        let k = dir.join(name);
+        let st = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-C", name, "-f"])
+            .arg(&k)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        let public = std::fs::read_to_string(dir.join(format!("{name}.pub"))).unwrap();
+        (k, public.trim().to_string())
+    }
+
+    /// Write `body` to `dir/name` and sign it with `key` in `ns`.
+    fn signed(dir: &Path, name: &str, body: &Value, key: &Path, ns: &str) -> PathBuf {
+        let f = dir.join(name);
+        std::fs::write(&f, serde_json::to_vec(body).unwrap()).unwrap();
+        let st = std::process::Command::new("ssh-keygen")
+            .args(["-q", "-Y", "sign", "-n", ns, "-f"])
+            .arg(key)
+            .arg(&f)
+            .status()
+            .unwrap();
+        assert!(st.success());
+        f
+    }
+
+    fn sha(b: &[u8]) -> String {
+        use sha2::{Digest, Sha256};
+        format!("{:x}", Sha256::digest(b))
+    }
+
+    const RUNNING: &[u8] = b"the goatbuilder that runs";
+    const MEDIA: &str = "0f0e0d0c0b0a09080706050403020100f0e0d0c0b0a090807060504030201000";
+
+    fn workstation_body(time: &str) -> Value {
+        json!({"schema": "goat-rebuild-workstation/v1", "env": "zagros", "scope": ["zagros"], "compromised_since": SINCE, "operator": "ana", "time": time,
+               "media_sha256": MEDIA, "never_joined": true, "goatbuilder_sha256": sha(RUNNING)})
+    }
+
+    fn with<'a>(rec: Records<'a>, f: impl FnOnce(&mut Records<'a>)) -> Records<'a> {
+        let mut r = rec;
+        f(&mut r);
+        r
+    }
+
+    /// The workstation row passes on a record its operator signed after
+    /// compromised_since, naming the goatbuilder that runs; each departure
+    /// fails it with its reason.
+    #[test]
+    fn the_workstation_row_passes_only_on_its_operators_signed_record() {
+        let d = tempfile::tempdir().unwrap();
+        let (ana, ana_pub) = keygen(d.path(), "ana");
+        let (cy, _) = keygen(d.path(), "cy");
+        let list = vec![("ana".to_string(), ana_pub)];
+        let ns = Kind::Workstation.namespace();
+        let verified: &'static [String] =
+            Box::leak(vec![sha(b"another file"), sha(RUNNING)].into_boxed_slice());
+        let base = || Records {
+            running: RUNNING,
+            verified: Some(verified),
+            ..no_records()
+        };
+
+        let good = signed(
+            d.path(),
+            "ws.json",
+            &workstation_body("2026-02-01T00:00:00Z"),
+            &ana,
+            ns,
+        );
+        let r = workstation_row(&list, &with(base(), |r| r.workstation = Some(&good)));
+        assert_eq!(r.outcome, Outcome::Pass, "{}", r.reason);
+        assert!(
+            r.reason.starts_with("ana recorded at 2026-02-01"),
+            "{}",
+            r.reason
+        );
+
+        let cases: Vec<(&str, Value, &Path, &str, &str)> = vec![
+            (
+                "early.json",
+                workstation_body("2025-12-31T00:00:00Z"),
+                &ana,
+                ns,
+                "not after compromised_since",
+            ),
+            (
+                "ns.json",
+                workstation_body("2026-02-01T00:00:00Z"),
+                &ana,
+                Kind::Custody.namespace(),
+                "does not verify",
+            ),
+            (
+                "cy.json",
+                workstation_body("2026-02-01T00:00:00Z"),
+                &cy,
+                ns,
+                "does not verify",
+            ),
+            (
+                "joined.json",
+                {
+                    let mut b = workstation_body("2026-02-01T00:00:00Z");
+                    b["never_joined"] = json!(false);
+                    b
+                },
+                &ana,
+                ns,
+                "never joined",
+            ),
+            (
+                "other.json",
+                {
+                    let mut b = workstation_body("2026-02-01T00:00:00Z");
+                    b["goatbuilder_sha256"] = json!(sha(b"another"));
+                    b
+                },
+                &ana,
+                ns,
+                "but the goatbuilder running is",
+            ),
+            (
+                "env.json",
+                {
+                    let mut b = workstation_body("2026-02-01T00:00:00Z");
+                    b["env"] = json!("other");
+                    b
+                },
+                &ana,
+                ns,
+                "is for environment",
+            ),
+            (
+                "kind.json",
+                {
+                    let mut b = workstation_body("2026-02-01T00:00:00Z");
+                    b["schema"] = json!("goat-rebuild-custody/v1");
+                    b
+                },
+                &ana,
+                ns,
+                "is not a goat-rebuild-workstation/v1 record",
+            ),
+            (
+                "scope.json",
+                {
+                    let mut b = workstation_body("2026-02-01T00:00:00Z");
+                    b["scope"] = json!(["zagros", "other"]);
+                    b
+                },
+                &ana,
+                ns,
+                "not this eviction's",
+            ),
+            (
+                "since.json",
+                {
+                    let mut b = workstation_body("2026-02-01T00:00:00Z");
+                    b["compromised_since"] = json!("2025-06-01T00:00:00Z");
+                    b
+                },
+                &ana,
+                ns,
+                "not this eviction's",
+            ),
+        ];
+        for (name, body, key, ns, want) in cases {
+            let f = signed(d.path(), name, &body, key, ns);
+            let r = workstation_row(&list, &with(base(), |r| r.workstation = Some(&f)));
+            assert_eq!(r.outcome, Outcome::Fail, "{name}");
+            assert!(r.reason.contains(want), "{name}: want {want}: {}", r.reason);
+        }
+
+        // A changed byte after signing; no signature beside it; no record at all.
+        let f = d.path().join("ns.json");
+        std::fs::copy(&good, &f).unwrap();
+        let mut b = std::fs::read(&f).unwrap();
+        b.push(b' ');
+        std::fs::write(&f, b).unwrap();
+        let r = workstation_row(&list, &with(base(), |r| r.workstation = Some(&f)));
+        assert!(r.reason.contains("does not verify"), "{}", r.reason);
+        let f = d.path().join("unsigned.json");
+        std::fs::write(
+            &f,
+            serde_json::to_vec(&workstation_body("2026-02-01T00:00:00Z")).unwrap(),
+        )
+        .unwrap();
+        let r = workstation_row(&list, &with(base(), |r| r.workstation = Some(&f)));
+        assert!(r.reason.contains("no signature beside it"), "{}", r.reason);
+        let r = workstation_row(&list, &base());
+        assert_eq!(r.outcome, Outcome::Fail);
+        assert!(r.reason.contains("--workstation <file>"), "{}", r.reason);
+        // A goatbuilder that cannot read itself matches no record.
+        let r = workstation_row(&list, &with(no_records(), |r| r.workstation = Some(&good)));
+        assert!(r.reason.contains("could not be read"), "{}", r.reason);
+        // The running goatbuilder must be one the release row verified.
+        let other: &'static [String] = Box::leak(vec![sha(b"another file")].into_boxed_slice());
+        let r = workstation_row(
+            &list,
+            &with(base(), |r| {
+                r.workstation = Some(&good);
+                r.verified = Some(other);
+            }),
+        );
+        assert!(
+            r.reason
+                .contains("is not one of the binaries the release row verified"),
+            "{}",
+            r.reason
+        );
+        let r = workstation_row(
+            &list,
+            &with(base(), |r| {
+                r.workstation = Some(&good);
+                r.verified = None;
+            }),
+        );
+        assert!(
+            r.reason.contains("did not verify the release"),
+            "{}",
+            r.reason
+        );
+    }
+
+    /// The offline CA passes when it was never on a host in scope, or was
+    /// rotated after compromised_since.
+    #[test]
+    fn the_offline_ca_row_needs_custody_or_a_rotation_after_the_compromise() {
+        let d = tempfile::tempdir().unwrap();
+        let (ben, ben_pub) = keygen(d.path(), "ben");
+        let list = vec![("ben".to_string(), ben_pub)];
+        let ns = Kind::Custody.namespace();
+        let body = |extra: Value| {
+            let mut b = json!({"schema": "goat-rebuild-custody/v1", "env": "zagros", "scope": ["zagros"], "compromised_since": SINCE, "custodian": "ben",
+                               "time": "2026-02-01T00:00:00Z", "ca_sha256": MEDIA});
+            for (k, v) in extra.as_object().unwrap() {
+                b[k] = v.clone();
+            }
+            b
+        };
+        for (name, extra, pass, want) in [
+            (
+                "kept.json",
+                json!({"never_on_host_in_scope": true}),
+                true,
+                "was never on a host in scope",
+            ),
+            (
+                "rotated.json",
+                json!({"rotated_at": "2026-01-15T00:00:00Z"}),
+                true,
+                "was rotated at 2026-01-15",
+            ),
+            (
+                "stale.json",
+                json!({"rotated_at": "2025-06-01T00:00:00Z"}),
+                false,
+                "rotate it again",
+            ),
+            (
+                "neither.json",
+                json!({}),
+                false,
+                "rotate the offline CA before the rebuild",
+            ),
+        ] {
+            let f = signed(d.path(), name, &body(extra), &ben, ns);
+            let r = custody_row(&list, &with(no_records(), |r| r.custody = Some(&f)));
+            assert_eq!(r.outcome == Outcome::Pass, pass, "{name}: {}", r.reason);
+            assert!(r.reason.contains(want), "{name}: {}", r.reason);
+        }
+        let r = custody_row(&list, &no_records());
+        assert!(r.reason.contains("--ca-custody <file>"), "{}", r.reason);
+    }
+
+    /// Every approver needs a statement of their own; one signed by another
+    /// approver's key, or saying anything else, does not count.
+    #[test]
+    fn each_approver_signs_a_token_statement_of_their_own() {
+        let d = tempfile::tempdir().unwrap();
+        let (ana, ana_pub) = keygen(d.path(), "ana");
+        let (ben, ben_pub) = keygen(d.path(), "ben");
+        let list = vec![("ana".to_string(), ana_pub), ("ben".to_string(), ben_pub)];
+        let ns = Kind::Token.namespace();
+        let stmt = |who: &str, ok: bool| {
+            json!({"schema": "goat-rebuild-token/v1", "env": "zagros", "scope": ["zagros"], "compromised_since": SINCE, "approver": who,
+                                               "time": "2026-02-01T00:00:00Z", "token_not_used_in_scope": ok})
+        };
+        let a = signed(d.path(), "ana.json", &stmt("ana", true), &ana, ns);
+        let b = signed(d.path(), "ben.json", &stmt("ben", true), &ben, ns);
+        let both = [a.clone(), b];
+        assert_eq!(
+            token_statements(&list, &with(no_records(), |r| r.tokens = &both)),
+            Ok(())
+        );
+        let one = [a.clone()];
+        let e = token_statements(&list, &with(no_records(), |r| r.tokens = &one)).unwrap_err();
+        assert!(e.ends_with("from: ben"), "{e}");
+        let forged = [
+            a.clone(),
+            signed(d.path(), "forged.json", &stmt("ben", true), &ana, ns),
+        ];
+        let e = token_statements(&list, &with(no_records(), |r| r.tokens = &forged)).unwrap_err();
+        assert!(e.contains("does not verify for ben"), "{e}");
+        let used = [
+            a,
+            signed(d.path(), "used.json", &stmt("ben", false), &ben, ns),
+        ];
+        let e = token_statements(&list, &with(no_records(), |r| r.tokens = &used)).unwrap_err();
+        assert!(e.contains("token_not_used_in_scope: true"), "{e}");
     }
 }
