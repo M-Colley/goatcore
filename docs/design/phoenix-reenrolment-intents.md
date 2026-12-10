@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** No part of this document is in code. It designs decision 7 of [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md) for machines; the recovery codes decision 7 gives people are designed in [`passkey-first-factor.md`](passkey-first-factor.md) §4 |
+| Status | **Designed; the document is built.** The intent document, its signing, verification and the redemption field checks are built (`ops/goat-zenoh-portal/internal/intent`); everything else here is designed, not built (§6). It designs decision 7 of [ADR 1319](../adr/1319-a-site-rebuild-is-hygiene-or-eviction-and-configuration-is-never-carried-in-the-extract.md) for machines; the recovery codes decision 7 gives people are designed in [`passkey-first-factor.md`](passkey-first-factor.md) §4 |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
 | Companions | [`phoenix-import.md`](phoenix-import.md) (the comb, the holds, the validation record this document binds to); [`phoenix-site-extract.md`](phoenix-site-extract.md) (the extract and its `--mode`); the machine enrolment an intent replaces, `ops/goat-zenoh-portal/internal/api/machine_enroll.go` |
 | Audience | Whoever builds the intent in the portal and the import, a machine's custodian, and the reviewer of the sever-and-restore drill |
@@ -106,7 +106,8 @@ registry, so the other sites can see what was spent.
 
 | Part | Status |
 |---|---|
-| The intent document, its signer, sign and verify, and the redeemed-nonce table in the portal | designed here, not built |
+| The intent document, its signer, sign and verify against the pinned signer, and the checks of §5 that need no database (custodian, goatnet, site, expiry) | built: `ops/goat-zenoh-portal/internal/intent/intent.go`, tested in `intent_test.go` (a leaf of the same root that is not pinned, a widened group list, an unknown field, a reader who is not the custodian, another site, expiry) |
+| The redeemed-nonce table and the generation check in the mint's transaction, and the routes that issue and redeem | designed here, not built |
 | A mint of a fabric leaf for a public key the device made. Today the portal makes the private key and hands it out in the bundle (`ops/goat-zenoh-portal/internal/certmint/certmint.go`) | designed here, not built |
 | The import asking for intents after the validation record is written | designed here, not built; needs the import of `phoenix-import.md` |
 | The console's custodian view of an intent | designed here, not built |
