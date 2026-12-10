@@ -687,6 +687,9 @@ export BASE=""
 # ops/ansible/roles/topic-decode-health-guard/files/topic-decode-health-guard.sh
 export BASELINE_FILE=""
 
+# ops/quality/rust/crap.py, ops/quality/rust/mutants.py
+export BASE_REF=""
+
 # ops/ci/check-federated-trust-retirement.sh
 export BEFORE=""
 
@@ -2577,6 +2580,15 @@ export MODULES=""
 # ops/goat-id-console/internal/config/config.go
 export MTLS_ONBOARD_ALLOWED_CLIENT_IDS=""
 
+# ops/quality/rust/mutants.py
+export MUTANTS_JOBS=""
+
+# ops/quality/rust/mutants.py
+export MUTANTS_SHARD=""
+
+# ops/quality/rust/mutants.py
+export MUTANTS_TIMEOUT_MULTIPLIER=""
+
 # ops/nat-check.sh
 export NAT_CHECK_GATEWAY_LABELS=""
 
@@ -3377,6 +3389,9 @@ export RUSTFLAGS=""
 
 # ops/grant-crypto/transport-proof/run.sh
 export RUST_LOG=""
+
+# ops/quality/rust/mutants.py
+export RUST_TEST_THREADS=""
 
 # ops/zenoh/docker-compose.yml, ops/zenoh/loadgen/main.go
 export SCENARIO=""
