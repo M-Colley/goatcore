@@ -126,6 +126,33 @@ ory_shared_nid: "fcbfb51d-3774-4d02-8b49-4b6d496a703a"
 # Set true per-site in group_vars/<site>_hosts/vars.yml.
 ory_recovery_enabled: false
 
+# Passkeys as the first factor (ADR 1319, decision 11). When true, Kratos's
+# WebAuthn method runs passwordless: a person signs in with a passkey alone,
+# and a person without one is enrolled through a single-use recovery code
+# minted by an administrator (goat-id-console), which signs them in once so
+# they can register a passkey on the settings page. Setting it true therefore
+# also turns on the recovery flow and its `code` method, whatever
+# ory_recovery_enabled says. Off by default: no goatnet changes how people
+# sign in until its own overlay sets this, and the release ladder carries the
+# change from dev upward.
+ory_kratos_passwordless: false
+
+# The password method. Stays on while a goatnet moves to passkeys, so a person
+# who has only a password can still sign in and register a passkey. Set false
+# once every person has one; Kratos then accepts no password at all, and the
+# stored hashes are inert (a rebuild never carries them, ADR 1237 D1). The
+# role refuses false unless ory_kratos_passwordless is true, since nobody
+# could then sign in.
+ory_kratos_password_enabled: true
+
+# Self-service recovery by email: the identity schema gives the email trait a
+# recovery address, so the recovery page sends a code to it when a courier is
+# configured. On by default, as every goatnet has run it. Off, or whenever
+# ory_kratos_passwordless is true, the schema renders no recovery address:
+# the only way back into an account is a recovery code an administrator mints
+# for the identity id (ADR 1319 decision 11).
+ory_self_service_recovery: true
+
 # Lifespan of the recovery flow AND the recovery `code` method (both rendered
 # into kratos.yaml) — i.e. how long an admin-minted set-password/reset link
 # stays usable. Invitees routinely open the welcome email hours after mint, so

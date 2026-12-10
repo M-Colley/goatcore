@@ -39,6 +39,16 @@
       so a forgotten override fails here instead of silently rendering
       another instance's URLs into this instance's identity plane.
 
+- name: Refuse passwords off while passkeys are not a first factor (ADR 1319 decision 11)
+  ansible.builtin.assert:
+    that:
+      - (ory_kratos_password_enabled | bool) or (ory_kratos_passwordless | bool)
+    fail_msg: |
+      ory_kratos_password_enabled is false but ory_kratos_passwordless is not
+      true. Kratos would then offer no first factor and nobody could sign in.
+      Set ory_kratos_passwordless: true first, enrol every person's passkey,
+      then turn passwords off.
+
 - name: Require secrets
   ansible.builtin.assert:
     that:
@@ -122,6 +132,60 @@
       re-run. The sender address must be one the relay holds a verified
       identity for (SES 554-rejects everything else).
   when: ory_courier_smtp_enabled | default(false) | bool
+
+# Passwords off leaves a person with no passwordless passkey unable to sign in
+# (ADR 1319 decision 11). The check runs once per site, on the run that turns
+# passwords off there: the overlay says off and the kratos.yaml this site runs
+# still has them on. It reads this site's own kratos database, which holds
+# every person who signs in here; at the hub that is every site's people, as
+# identities replicate to it. Later runs, with passwords already off, do not
+# check, so a person still waiting on a first recovery code never blocks the
+# role. A site with no kratos.yaml yet is refused: its bootstrap administrators
+# get passwords, so passwords go off only on a running goatnet, after enrolment.
+- name: Passwords off | read whether this site's running Kratos still accepts passwords
+  ansible.builtin.slurp:
+    src: "{{ ory_compose_dir }}/{{ ory_config_subdir }}/kratos.yaml"
+  become: true
+  register: ory_deployed_kratos_yaml
+  failed_when: false
+  when: not (ory_kratos_password_enabled | bool)
+
+- name: Passwords off | refuse on a site that has never run Kratos
+  ansible.builtin.fail:
+    msg: >-
+      ory_kratos_password_enabled is false, but this site runs no kratos.yaml yet
+      ({{ ory_compose_dir }}/{{ ory_config_subdir }}/kratos.yaml). Its bootstrap
+      administrators get passwords and no passkey, so they could not sign in.
+      Deploy with passwords on, enrol every person's passkey, then turn them off.
+  when:
+    - not (ory_kratos_password_enabled | bool)
+    - ory_deployed_kratos_yaml.content is not defined
+
+- name: Passwords off | list active identities with no passwordless passkey (on the run that turns passwords off)
+  ansible.builtin.command:
+    argv: [bash, -s, --, "{{ ory_postgres_container | default('postgres-a') }}"]
+    stdin: "{{ lookup('ansible.builtin.file', '../files/ory-passkey-gaps.sh') }}"
+  # docker on the mgmt host needs root; the play's own become does not decide it.
+  become: true
+  register: ory_passkey_gaps
+  changed_when: false
+  failed_when: false
+  when:
+    - not (ory_kratos_password_enabled | bool)
+    - (((ory_deployed_kratos_yaml.content | b64decode | from_yaml).selfservice.methods.password.enabled) | default(true)) | bool
+
+- name: Passwords off | refuse while an active identity has no passwordless passkey
+  ansible.builtin.assert:
+    that:
+      - ory_passkey_gaps.rc == 0
+    fail_msg: |
+      ory_kratos_password_enabled is false, but {{ 'the identities below (Kratos ids) have no passwordless passkey and could not sign in' if ory_passkey_gaps.rc == 1 else 'the kratos database could not be read, so nobody was checked' }}:
+      {{ (ory_passkey_gaps.stdout if ory_passkey_gaps.rc == 1 else ory_passkey_gaps.stderr) | default('') }}
+      Give each person a recovery code to register a passkey, or keep passwords
+      on. Passwords are turned off on a running goatnet, after enrolment.
+  when:
+    - not (ory_kratos_password_enabled | bool)
+    - ory_passkey_gaps.rc is defined
 
 - name: Ensure Ory config directory exists
   ansible.builtin.file:
