@@ -20,7 +20,7 @@ The State column tracks the current implementation; the measured scores are hist
 | Aggregate | 4.0 | 5.5 | |
 | Dangerous-Workflow | 0 | 10 | **Built** (#895). The three `pull_request_target` gates take no checkout `ref` from the event. Rule W4 in [ci-discipline.md](ci-discipline.md#rules-for-writing-a-workflow). |
 | Vulnerabilities | 0 (35 advisories) | 3 (7 advisories) | **Built**, with dependency updates (#907, #908, #925) and recorded ignores (#909). 7 advisories are not yet cleared. See [Dependency advisories](#dependency-advisories). |
-| SAST | 8 | 8 | **Built** (#900). CodeQL runs on every pull request and every push to `main`. Scorecard reads the 30 most recent commits, and 13 of them carried a result at the measurement. |
+| SAST | 8 | 8 | **Built** (#900, and `hadolint.yml`). CodeQL runs on every pull request and every push to `main`, and every one of the 30 pull requests behind the newest 30 commits on `main` carried a completed CodeQL code-scanning result (measured 10 December 2026). Scorecard v5.7.0 still counted 6 of 30: it reads only the first 30 check suites of a pull request's head commit (`checkSuites(first: 30)` in its GitHub client), a pull request here runs 27 to 54 workflows, and the code-scanning suite is created last, after the analysis uploads. Scorecard also scores SAST 10 when a workflow uses `hadolint/hadolint-action`; `hadolint.yml` lints every Dockerfile on a pull request that changes one and fails on an error-level finding. |
 | Signed-Releases | 0 | 0 | **Built** in the `wg-cp0` and grant-crypto SDK release workflows (#904); no release has been cut with them. The `goat` and `goatbuilder` releases do not yet carry the files. Scorecard reads the five most recent releases that have assets. See [Release signatures and provenance](#release-signatures-and-provenance). |
 | Token-Permissions | 0 | 0 | **Built** for every workflow. The check scores 0 while any workflow lacks top-level `permissions`. Rules W2 and W3. |
 | Pinned-Dependencies | 1 | 6 | **Built** for action references: every one names a full commit SHA. The scores here were measured when 392 of 446 did (#915). Not built: hashes for `pip`, `npm` and `go install` commands, digests for Dockerfile base images, and checks for download-then-run commands. Rule W1. |
@@ -60,6 +60,7 @@ The other checks read GitHub's record of the repository (releases, rulesets, pul
 | Adding a dependency, or a lock file | Follow [Dependency advisories](#dependency-advisories). A new manifest directory (a new Go module, npm package, Python requirements file or Cargo workspace) gets its line in `.github/dependabot.yml` in the same change. | Vulnerabilities, Dependency-Update-Tool |
 | Cutting a release | Follow [Release signatures and provenance](#release-signatures-and-provenance). | Signed-Releases |
 | Opening any pull request | Expect a `codeql` run of about three minutes. It is not a required check. [codeql-coverage.md](codeql-coverage.md) has the detail. | SAST |
+| Adding or editing a Dockerfile | Keep it free of hadolint findings of severity error; `hadolint.yml` refuses them. A Dockerfile whose name has a suffix (`Dockerfile.<name>`) gets its own leg in that workflow's matrix. | SAST |
 
 ## Dependency advisories
 
