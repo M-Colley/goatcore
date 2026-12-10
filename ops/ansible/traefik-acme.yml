@@ -307,6 +307,20 @@
         quiet: true
       when: probation_explainer_enabled | default(false) | bool
 
+    # Kratos's and Hydra's public listeners require a client certificate when
+    # ory_backend_mtls is on; Traefik dials them over mutual TLS only with
+    # traefik_backend_mtls (the kratos and hydra rows in mgmt-dynamic.yml.j2).
+    - name: Pre-flight | ory_backend_mtls needs traefik_backend_mtls
+      ansible.builtin.assert:
+        that:
+          - traefik_backend_mtls | default(false) | bool
+        fail_msg: >-
+          REFUSING ory_backend_mtls without traefik_backend_mtls: Kratos and
+          Hydra would require a client certificate that this Traefik does not
+          present, and sign-in would fail. Set traefik_backend_mtls: true.
+        quiet: true
+      when: ory_backend_mtls | default(false) | bool
+
     # A non-empty token is not enough for an application-wide auth dependency:
     # prove that the exact URL/token pair rendered into goat-id-console can read
     # the endpoint its classifier needs. Keep both the request arguments and the

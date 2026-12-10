@@ -152,6 +152,8 @@
       'on': (id_admin_console_enabled | default(false) | bool)
             and (id_admin_console_frontdoor_tls_enabled | default(false) | bool),
       'port': id_admin_console_frontdoor_tls_addr | default(':8443') | regex_replace('^.*:', '')},
+     {'service': 'kratos', 'on': ory_backend_mtls | default(false) | bool, 'port': 4433},
+     {'service': 'hydra', 'on': ory_backend_mtls | default(false) | bool, 'port': 4444},
      {'service': 'relay-metrics-ingest',
       'on': (relay_health_enabled | default(false) | bool)
             and (relay_metrics_ingest_frontdoor_tls_enabled | default(false) | bool),
@@ -1148,7 +1150,18 @@ http:
         servers:
           # Kratos public API (per docker-compose.ory.yml). Plain HTTP
           # upstream — Kratos doesn't speak gRPC; standard HTTP/1.1 fine.
+{% if 'kratos' in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): Kratos's public listener presents
+          # its SVID and admits only Traefik's (ory_backend_mtls).
+          - url: "https://kratos:{{ _backend_mtls['kratos'] }}"
+{% else %}
           - url: "http://kratos:4433"
+{% endif %}
+{# Its own block after the server list: every if/else branch of this file
+   must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
+{% if 'kratos' in _backend_mtls %}
+        serversTransport: spiffe-kratos
+{% endif %}
 
     selfservice:
       loadBalancer:
@@ -1163,7 +1176,18 @@ http:
       loadBalancer:
         servers:
           # Hydra public OAuth2 endpoint (per docker-compose.ory.yml).
+{% if 'hydra' in _backend_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): Hydra's public listener presents
+          # its SVID and admits only Traefik's (ory_backend_mtls).
+          - url: "https://hydra:{{ _backend_mtls['hydra'] }}"
+{% else %}
           - url: "http://hydra:4444"
+{% endif %}
+{# Its own block after the server list: every if/else branch of this file
+   must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
+{% if 'hydra' in _backend_mtls %}
+        serversTransport: spiffe-hydra
+{% endif %}
 
     dashboard:
       loadBalancer:

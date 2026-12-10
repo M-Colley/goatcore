@@ -5,7 +5,8 @@ ADR 1302 decision 2; validated-encryption-every-hop.md section 1 row 7. Two
 switches decide each backend's hop: traefik_backend_mtls (Traefik takes its
 SVID from the SPIRE Workload API) and the backend's own listener switch
 (id_admin_console_frontdoor_tls_enabled for goat-id-console,
-relay_metrics_ingest_frontdoor_tls_enabled for relay-metrics-ingest). With both
+relay_metrics_ingest_frontdoor_tls_enabled for relay-metrics-ingest,
+ory_backend_mtls for Kratos's and Hydra's public listeners). With both
 on, the backend's service dials it over a SPIFFE serversTransport; with either
 off it stays plain.
 
@@ -200,6 +201,58 @@ class IngestRoute(unittest.TestCase):
             "spiffe-relay-metrics-ingest": {"spiffe": {"ids": [TD + "/relay-metrics-ingest"]}}})
         self.assertEqual(http["services"]["id-admin-console-onboard"]["loadBalancer"]["serversTransport"],
                          "spiffe-goat-id-console")
+
+
+PLAY = ANSIBLE / "traefik-acme.yml"
+
+
+@unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook is not on PATH")
+class OryRoutes(unittest.TestCase):
+    def dynamic(self, traefik, ory):
+        return yaml.safe_load(render(DYNAMIC, {"traefik_backend_mtls": traefik, "ory_backend_mtls": ory}))["http"]
+
+    def test_both_switches_on_dial_kratos_and_hydra_over_spiffe_mtls(self):
+        http = self.dynamic(True, True)
+        for service, row, port in (("kratos-api", "kratos", 4433), ("hydra", "hydra", 4444)):
+            with self.subTest(service=service):
+                lb = http["services"][service]["loadBalancer"]
+                self.assertEqual(lb["servers"], [{"url": "https://%s:%d" % (row, port)}])
+                self.assertEqual(lb["serversTransport"], "spiffe-" + row)
+        self.assertEqual(http["serversTransports"], {
+            "spiffe-kratos": {"spiffe": {"ids": [TD + "/kratos"]}},
+            "spiffe-hydra": {"spiffe": {"ids": [TD + "/hydra"]}}})
+
+    def test_either_switch_off_keeps_the_plain_routes(self):
+        for traefik, ory in ((False, False), (True, False), (False, True)):
+            with self.subTest(traefik=traefik, ory=ory):
+                http = self.dynamic(traefik, ory)
+                for service, url in (("kratos-api", "http://kratos:4433"), ("hydra", "http://hydra:4444")):
+                    lb = http["services"][service]["loadBalancer"]
+                    self.assertEqual(lb["servers"], [{"url": url}])
+                    self.assertNotIn("serversTransport", lb)
+                self.assertNotIn("serversTransports", http)
+
+    def test_the_selfservice_ui_stays_plain(self):
+        lb = self.dynamic(True, True)["services"]["selfservice"]["loadBalancer"]
+        self.assertEqual(lb["servers"], [{"url": "http://selfservice-ui:3000"}])
+        self.assertNotIn("serversTransport", lb)
+
+    def test_every_router_to_kratos_or_hydra_uses_the_mtls_service(self):
+        http = self.dynamic(True, True)
+        names = {name for name, svc in http["services"].items()
+                 for server in svc.get("loadBalancer", {}).get("servers", [])
+                 if server.get("url", "").split("//")[-1].split(":")[0] in ("kratos", "hydra")}
+        self.assertEqual(names, {"kratos-api", "hydra"})
+
+    def test_the_play_refuses_ory_backend_mtls_without_traefik_backend_mtls(self):
+        tasks = [t for play in yaml.safe_load(PLAY.read_text())
+                 for section in ("pre_tasks", "tasks") for t in play.get(section, [])]
+        task = next(t for t in tasks if t.get("name") == "Pre-flight | ory_backend_mtls needs traefik_backend_mtls")
+        self.assertEqual(task["ansible.builtin.assert"]["that"], ["traefik_backend_mtls | default(false) | bool"])
+        self.assertEqual(task["when"], "ory_backend_mtls | default(false) | bool")
+        template_index = next(i for i, t in enumerate(tasks)
+                              if "traefik-acme/mgmt-dynamic.yml.j2" in str(t.get("ansible.builtin.template", "")))
+        self.assertLess(tasks.index(task), template_index)
 
 
 def render_expr(expr, extra, vars_files=()):
