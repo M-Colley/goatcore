@@ -7,7 +7,7 @@ license = "Apache-2.0"
 description = "The CF-6 consistency console — a stateless, mesh-internal, read-only projection of the consistency rollup (consistency-foundation.md §7, ADR 1110 D5)."
 
 [dependencies]
-goat-consistency = { path = "../goat-consistency" }
+goat-consistency = { path = "../goat-consistency", features = ["router-tls"] }
 goat-consistency-wire = { path = "../goat-consistency-wire" }
 zenoh = { version = "=1.10.2", features = ["unstable"] }
 axum = "0.7"

@@ -268,6 +268,9 @@ pub async fn open_session(cfg: &GoatnetCfg) -> Result<zenoh::Session> {
         .insert_json5("connect/endpoints", &format!("[\"{}\"]", cfg.endpoint))
         .map_err(|e| anyhow::anyhow!("config connect/endpoints: {e}"))?;
     if cfg.endpoint.starts_with("tls/") {
+        // Before the session opens: the router link offers SecP256r1MLKEM768
+        // first (goat_consistency::tls).
+        goat_consistency::tls::install_router_link_provider().map_err(anyhow::Error::msg)?;
         let cert = cfg.cert.as_ref().context("cert required for tls/ endpoint")?;
         let key = cfg.key.as_ref().context("key required for tls/ endpoint")?;
         let root_ca = cfg

@@ -11,7 +11,7 @@ description = "The consistency domain of the environment-health surface (ADR 103
 # — the same convention every sibling env-health meter follows.
 
 [dependencies]
-goat-consistency = { path = "../goat-consistency" }
+goat-consistency = { path = "../goat-consistency", features = ["router-tls"] }
 goat-consistency-wire = { path = "../goat-consistency-wire" }
 zenoh = { version = "=1.10.2", features = ["unstable"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "signal", "time", "sync"] }

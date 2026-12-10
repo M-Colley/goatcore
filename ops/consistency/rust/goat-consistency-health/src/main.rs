@@ -416,6 +416,9 @@ pub async fn open_session(args: &Args) -> Result<zenoh::Session> {
         .insert_json5("connect/endpoints", &format!("[\"{}\"]", args.endpoint))
         .map_err(|e| anyhow::anyhow!("config connect/endpoints: {e}"))?;
     if args.endpoint.starts_with("tls/") {
+        // Before the session opens: the router link offers SecP256r1MLKEM768
+        // first (goat_consistency::tls).
+        goat_consistency::tls::install_router_link_provider().map_err(anyhow::Error::msg)?;
         let cert = args.cert.as_ref().context("--cert required for tls/ endpoint")?;
         let key = args.key.as_ref().context("--key required for tls/ endpoint")?;
         let root_ca = args
