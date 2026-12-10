@@ -203,3 +203,9 @@ files:
   - path: docs/design/goatbuilder-v1-gate.md
     class: old-layout
     why: row I1 records the stores' schema versions read in their own databases on a founder run; opens nothing
+  - path: ops/ansible/site-extract.yml
+    class: follows-flag
+    why: goatbuilder extract's read-only play; reads the portal registry and the id console onboard store in their old databases only while admin_stores_shared_database is false, in goat_admin (their schemas) otherwise
+  - path: tests/test_site_extract_reads.py
+    class: old-layout
+    why: runs the extract's reads against stand-in databases named as in the old layout, in a throwaway postgres container; opens nothing on a goatnet

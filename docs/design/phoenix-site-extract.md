@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** No part of this document is in code. It designs decisions D1 and D2 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md), which is Proposed; building waits for that ADR to be accepted |
+| Status | **Built in part.** `goatbuilder extract` (`crates/goatbuilder/src/extract.rs`, `ops/ansible/site-extract.yml`, `ops/ansible/files/site-extract/*.sql`) is built for people (§2.1), machine slots (§2.2), processes (§2.3), the exclusions (§3), the file (§4) and the signature (§6), with `--at-site`. **Not built:** mesh peers (§2.2): the verb refuses a goatnet whose NetBird holds any peer (GB-651) until the provenance records of §5 exist. It designs decisions D1 and D2 of [ADR 1237](../adr/1237-a-site-is-rebuilt-from-nothing-and-a-combed-extract-of-its-identities.md) |
 | Gate | Not a gate row. ADR 1237 is listed under "Fast follow after 1.0" in [`goatbuilder-v1-gate.md`](goatbuilder-v1-gate.md) |
 | Companions | [`phoenix-architecture.md`](phoenix-architecture.md) (the phoenix-native discipline, ADR 0208); [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (every write to the admin stores, and which tables replicate) |
 | Audience | Whoever builds `goatbuilder extract`, whoever designs `goatbuilder import` and its checks (ADR 1237 D4), and the reviewer of the sever-and-restore drill |
@@ -74,8 +74,12 @@ A machine has up to two records: its mesh peer and, if it publishes on the fabri
 | Platform workloads | `slots.workloads` (`schema.sql:321`), from which `ops/identity/gen-platform-spire-entries.py` derives the SPIRE entries | present |
 
 How to choose a site's peers is an open gap: no table on `main` says which site a mesh peer belongs to.
-Until §5's provenance record exists, `goatbuilder extract` refuses a site whose peers it cannot select,
-and says why.
+Until §5's provenance record exists, `goatbuilder extract` refuses any goatnet whose NetBird holds a peer
+(GB-651), after reading and before writing anything. Built: the refusal. Not built: the peer fields of this table.
+
+A slot's owner is read with the rule of `portal_slot_owner` written out in the read
+(`files/site-extract/portal.sql`): the function takes the caller's `search_path`, and the read runs with
+`pg_catalog` only.
 
 ### 2.3 Processes
 
@@ -86,7 +90,7 @@ declaration explains:
 | Kind | Declared by | What the extract lists |
 |---|---|---|
 | SPIFFE workload entries | `spire_registration_entries` (`ops/ansible/roles/spire/defaults/main.yml:212`), and platform entries derived from `slots.workloads` (`:210`) | nothing: the SPIRE datastore is per site and not replicated, and every entry is rebuilt from those two sources |
-| OAuth clients | Each Hydra client writer is a playbook that runs at the hub only (row K15 of [`island-mode-write-inventory.md`](island-mode-write-inventory.md)). A site's own clients are named `<surface>-<site_id>` | `hydra_client.id`, `scope`, `redirect_uris` of each client whose id ends in `-<site_id>`. Never `client_secret` |
+| OAuth clients | Each Hydra client writer is a playbook that runs at the hub only (row K15 of [`island-mode-write-inventory.md`](island-mode-write-inventory.md)). A site's own clients are named `<surface>-<site_id>` | `hydra_client.id`, `scope`, `redirect_uris` of each client whose id ends in `-<site_id>` and not in `-<other site_id>` for a longer site id of the goatnet that itself ends in `-<site_id>` (site `lab`'s extract leaves out `portal-field-lab`). Never `client_secret` |
 | NetBird service users | `ops/netbird/service-identities.yaml`, minted by `ops/scripts/netbird-service-identities.py` | `users.id` and `service_user_name` of each row with `is_service_user` set. Never a personal access token |
 
 The import runs after the rebuilt site has been deployed, and by then every declared client and service
@@ -137,6 +141,15 @@ same bytes and the signature covers exactly what a reader sees.
   approver as it stands.
 - Apart from `taken_at`, the file holds nothing that differs between two reads of unchanged records.
 
+Built. The keys under `fields`: a person has `handle`, `name`, `roles` (`groups`, `metadata_groups`,
+`netbird_role`), `affiliation` (`aff`, `org`), `owner_site`, `sponsor`, `created_at`, `created_site`,
+`last_active`, `last_credential_change` and `passkeys`; a slot has `kind`, `class`, `owner_site`, `sponsor`,
+`created_at`, `created_site`, `fabric_certificate` and `workloads`; an `oauth_client` has `scope` and
+`redirect_uris`, a `netbird_service_user` its `service_user_name`. A person onboarded by more than one
+console proposal lists every sponsor. A store the read host does not carry (no ID console) leaves its
+fields unrecorded; no portal registry means no slots. `tests/test_site_extract_reads.py` runs the reads
+and the play against a Postgres holding a value in every column of §3 and fails if one appears.
+
 ## 5. Provenance gaps on main
 
 **Plain.** ADR 1237's checks need to know where each identity was created, who sponsored it and when it
@@ -161,6 +174,12 @@ an allowed-signers list made from `goatnet_rebuild_approvers`: one entry per per
 public key, held in the goatnet's configuration and not in any database (ADR 1237 D8). The signer of an
 extract must be on that list. ADR 1237 D4 already stops them approving elements of their own extract.
 
+Built: `goatbuilder extract <env> --site <site> --signer <handle> --key <path>` reads
+`goatnet_rebuild_approvers` from the site's group_vars, else `group_vars/all`, as a list of
+`{handle, ssh_key}`. Before reading anything it refuses (GB-652) a signer not on the list, a listed key that
+is not a FIDO2 type, and a `--key` whose public half is not the listed key. After signing it checks the
+signature with `ssh-keygen -Y verify` against the whole list, and removes the file when signing fails.
+
 The two signing paths already in goatbuilder do not fit. The bundle signature (`cosign sign-blob`,
 `crates/goatbuilder/src/bundle.rs:533`) is keyless and needs the public Sigstore service, which an
 environment with every site down may not reach. `intent-sign` (`ops/enrollment/cmd/intent-sign`) signs
@@ -175,6 +194,6 @@ extract to name who took it.
 | 2 | Provenance: the three records of §5, each with its writer and its replication | design | not written |
 | 3 | `goatbuilder import`: the per-element checks, the validation record, approvals | design | not written |
 | 4 | The drill of ADR 1237 D7 on gate row I5's two-site goatnet, step by step with its pass condition | design | not written |
-| 5 | `goatbuilder extract`, then the provenance records, then `goatbuilder import` | code | waits for ADR 1237 to be accepted |
+| 5 | `goatbuilder extract`, then the provenance records, then `goatbuilder import` | code | `goatbuilder extract` built (peers refused, GB-651); provenance records and `goatbuilder import` not built |
 
-Slices 1 to 4 change no code and no running system.
+Slices 1 to 4 change no code and no running system. `goatbuilder extract` only reads.

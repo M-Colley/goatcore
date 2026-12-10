@@ -38,6 +38,7 @@ Build and ship a goat environment: declare, converge, verify — under one deplo
 - [`goatbuilder teardown`](#goatbuilder-teardown) — A site from verified to nothing — standup's mirror, records kept (a burn-down appends teardown rows, never erases). On a fixture (`--mock`) it rehearses the burn-down in reverse phase order; on real hosts it prints the order and refuses to execute until each phase declares its teardown play (docs/design/goatbuilder-speed.md)
 - [`goatbuilder join-node`](#goatbuilder-join-node) — One more machine of a class at a live site, declared → converged → verified: the node-addition sequence of docs/tutorials/02-first-federated-node.md as numbered phases with its gates (reach, key, repo work first, baseline, kernel WireGuard before and after enrolment, the kernel ACL plane as the enrolment gate, the class's converge, acceptance)
 - [`goatbuilder admit-site`](#goatbuilder-admit-site) — At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309): writes an admit_site directive into the hub's ledger, which every site's spock-hub-directives timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has not admitted (GB-646). The hub is the one the site's group_vars name (goatnet_hub_site); `--dry-run` prints the play it would run and writes nothing
+- [`goatbuilder extract`](#goatbuilder-extract) — One site's people, machines and processes as a signed extract, the only thing a rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one read-only transaction per store, written as <site>-<UTC time>.extract.json (goat-site-extract/v1) and signed with the signer's hardware key, who must be on goatnet_rebuild_approvers (GB-652). Refused while the goatnet holds any mesh peer, whose site no record names (GB-651)
 - [`goatbuilder bundle`](#goatbuilder-bundle) — Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's pins name, copied by digest with crane into one OCI layout, and a manifest of every item, for a stand-up that downloads nothing. With --ubuntu, a partial mirror of that release's archive holding the site's packages and their dependencies. Each file the roles download with a declared digest, fetched into bin/<sha256> and checked
 - [`goatbuilder grow`](#goatbuilder-grow) — Hand a goatlite over to the full preset (gate row G1): goatlite.yaml grown into ops/goatbuilder/goatbuilder.yaml with the same values, the generated headers taken off the files its render wrote, and goatlite.yaml removed. Shows the difference first; --dry-run stops there
 - [`goatbuilder federate`](#goatbuilder-federate) — A sovereign peering declared, converged and verified (ADR 1157): our half measured, the packages exchanged through the peering directory, one agreement composed and verified, the leaves minted from it, the rules rendered by the one writer, the edge deployed, the transport the agreement chose opened, acceptance in all four tiers. Replaces ops/scripts/peering-standup.sh step for step
@@ -330,6 +331,28 @@ At the goatnet's hub, admit a site to join (ADR 1205 D9, ADR 1309): writes an ad
 | `--ack <ACK>` | Who issues the directive, recorded as its actor (C4) |  |
 | `--via <VIA>` | How this machine reaches the hub: mesh, or door (its env door) | `mesh` |
 | `--dry-run` | Decide and print the play; write nothing |  |
+
+## `goatbuilder extract`
+
+One site's people, machines and processes as a signed extract, the only thing a rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one read-only transaction per store, written as <site>-<UTC time>.extract.json (goat-site-extract/v1) and signed with the signer's hardware key, who must be on goatnet_rebuild_approvers (GB-652). Refused while the goatnet holds any mesh peer, whose site no record names (GB-651)
+
+**Arguments**
+
+| Argument | Description |
+|---|---|
+| `<ENV>` | The environment (goatnet) |
+
+**Options**
+
+| Flag | Description | Default |
+|---|---|---|
+| `--site <SITE>` | The site to extract, by its site id |  |
+| `--signer <SIGNER>` | Who signs: a handle on goatnet_rebuild_approvers |  |
+| `--key <KEY>` | The signer's FIDO2 SSH key (its private key handle or its .pub with the key in the agent), the one goatnet_rebuild_approvers lists |  |
+| `--out <OUT>` | The directory to write the extract and its signature in |  |
+| `--at-site` | Read the site's own stores instead of the hub's: the file says "source": "site", evidence only for the import (ADR 1237 D2) |  |
+| `--via <VIA>` | How this machine reaches the hosts: mesh, or door (its env door) | `mesh` |
+| `--dry-run` | Decide and print the play; read nothing |  |
 
 ## `goatbuilder bundle`
 

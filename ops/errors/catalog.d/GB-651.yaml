@@ -1,0 +1,12 @@
+code: GB-651
+tool: goatbuilder
+title: goatbuilder extract cannot choose a site's mesh peers
+what: "goatbuilder extract writes the machines a site owns (ADR 1237 D1). A machine's mesh peer is a row in NetBird's peers table, and no record on main says which site a peer belongs to (docs/design/phoenix-site-extract.md section 2.2; the peer provenance record is design slice 2, not built). The goatnet's NetBird holds at least one peer, so the site's machines cannot be chosen without guessing. The verb read the stores at the hub and wrote nothing. The message gives the number of peers."
+causes:
+  - "the goatnet has enrolled machines on its mesh, and this goatbuilder has no record of which site enrolled each one"
+fixes:
+  - "an extract of a goatnet with mesh peers waits for the peer provenance record (docs/design/phoenix-site-extract.md section 5); until then no extract is written for it"
+read: docs/design/phoenix-site-extract.md
+exit: 2
+matches:
+  - "GB-651: "

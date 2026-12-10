@@ -12,6 +12,7 @@
 //! the parity gate (docs/design/goatbuilder-conformance.md).
 
 mod admit_site;
+mod extract;
 mod ansible_yaml;
 #[cfg(test)]
 mod argv_secrets;
@@ -684,6 +685,39 @@ pub enum Cmd {
         #[arg(long, default_value = "mesh", value_parser = ["mesh", "door"])]
         via: String,
         /// Decide and print the play; write nothing.
+        #[arg(long)]
+        dry_run: bool,
+    },
+    /// One site's people, machines and processes as a signed extract, the only
+    /// thing a rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one
+    /// read-only transaction per store, written as <site>-<UTC time>.extract.json
+    /// (goat-site-extract/v1) and signed with the signer's hardware key, who must
+    /// be on goatnet_rebuild_approvers (GB-652). Refused while the goatnet holds
+    /// any mesh peer, whose site no record names (GB-651).
+    Extract {
+        /// The environment (goatnet).
+        env: String,
+        /// The site to extract, by its site id.
+        #[arg(long)]
+        site: String,
+        /// Who signs: a handle on goatnet_rebuild_approvers.
+        #[arg(long, value_name = "HANDLE")]
+        signer: String,
+        /// The signer's FIDO2 SSH key (its private key handle or its .pub with
+        /// the key in the agent), the one goatnet_rebuild_approvers lists.
+        #[arg(long, value_name = "PATH")]
+        key: PathBuf,
+        /// The directory to write the extract and its signature in.
+        #[arg(long, value_name = "DIR")]
+        out: Option<PathBuf>,
+        /// Read the site's own stores instead of the hub's: the file says
+        /// "source": "site", evidence only for the import (ADR 1237 D2).
+        #[arg(long)]
+        at_site: bool,
+        /// How this machine reaches the hosts: mesh, or door (its env door).
+        #[arg(long, default_value = "mesh", value_parser = ["mesh", "door"])]
+        via: String,
+        /// Decide and print the play; read nothing.
         #[arg(long)]
         dry_run: bool,
     },
@@ -1622,6 +1656,7 @@ fn verb_name(cmd: &Cmd) -> &'static str {
         Cmd::Assay { .. } => "assay",
         Cmd::JoinNode { .. } => "join-node",
         Cmd::AdmitSite { .. } => "admit-site",
+        Cmd::Extract { .. } => "extract",
         Cmd::Grow { .. } => "grow",
         Cmd::Bundle(_) => "bundle",
         Cmd::Explain { .. } => "explain",
@@ -1658,6 +1693,8 @@ fn writes_no_record(cmd: &Cmd) -> bool {
             // `assay` probes and grades; with --plan it probes nothing. Its rows
             // go to stdout or to --rows-out.
             | Cmd::Assay { .. }
+            // `extract` reads the hub and writes only its own file and signature.
+            | Cmd::Extract { .. }
             // `federate plan` and the six federation verbs read packages, hosts or
             // the plan and write only their own output files; `federate backout`
             // and the whole peering change hosts and keep their record.
@@ -2117,6 +2154,7 @@ fn main() {
             }
         }
         Cmd::Pins { check } => pins::run(&repo, *check),
+        Cmd::Extract { env, site, signer, key, out, at_site, via, dry_run } => extract::run(&repo, &extract::Options { env, site, signer, key, out: out.as_deref(), at_site: *at_site, via, dry_run: *dry_run }),
         Cmd::AdmitSite { env, site, reason, expires, ack, via, dry_run } => {
             if !cli.yes && !*dry_run && !std::io::IsTerminal::is_terminal(&std::io::stdin()) {
                 Err(goat_errors::coded("GB-008", "admit-site is a mutation: pass --yes without a terminal (C10)").into())

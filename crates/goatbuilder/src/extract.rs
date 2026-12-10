@@ -1,0 +1,654 @@
+//! `goatbuilder extract <env> --site <site> --signer HANDLE --key PATH`: one
+//! site's people, machines and processes as a signed `goat-site-extract/v1`
+//! file, the only thing a rebuilt site carries over (ADR 1237 D1/D2,
+//! docs/design/phoenix-site-extract.md).
+//!
+//! The verb names the hub from the site's group_vars (`goatnet_hub_site`, else
+//! group_vars/all's) and runs `ops/ansible/site-extract.yml` at the hub's
+//! group: one read-only transaction per store, named columns only
+//! (files/site-extract/*.sql), rows written to a private directory on this
+//! machine. With `--at-site` it reads the site's own stores instead and the
+//! file says `"source": "site"`: evidence only for the import (ADR 1237 D2).
+//! It then writes `<site>-<UTC time>.extract.json` in canonical bytes (RFC
+//! 8785) and signs it with `ssh-keygen -Y sign -n goat-site-extract` and the
+//! signer's hardware key, checked back against the goatnet's
+//! `goatnet_rebuild_approvers` before the verb reports it written.
+//!
+//! Refused before anything runs: an undeclared environment or site (GB-241,
+//! GB-247), a site that names no hub an inventory group is (GB-646), and a
+//! signer not on `goatnet_rebuild_approvers`, a key that is not theirs or not a
+//! hardware key (GB-652). Refused after the read, writing nothing: a goatnet
+//! with any mesh peer, because no record on main says which site a peer
+//! belongs to (GB-651, design §2.2 and §5).
+
+use std::path::{Path, PathBuf};
+
+use anyhow::Result;
+use serde_json::{json, Map, Value};
+
+use crate::config;
+use crate::standup::{sh_quote, sh_word};
+use crate::{Check, Report, EXIT_REFUSED};
+
+pub const SCHEMA: &str = "goat-site-extract/v1";
+pub const NAMESPACE: &str = "goat-site-extract";
+/// The key types a signer may use: the FIDO2 types goatbuilder already takes
+/// for an image's authorized keys (authorized_keys.rs).
+const SK_TYPES: &[&str] = &["sk-ssh-ed25519@openssh.com", "sk-ecdsa-sha2-nistp256@openssh.com"];
+
+pub struct Options<'a> {
+    pub env: &'a str,
+    pub site: &'a str,
+    pub signer: &'a str,
+    pub key: &'a Path,
+    pub out: Option<&'a Path>,
+    pub at_site: bool,
+    pub via: &'a str,
+    pub dry_run: bool,
+}
+
+/// What the verb decided before reading anything.
+#[derive(Debug)]
+pub struct Plan {
+    /// The extracted site's Spock node name.
+    pub node: String,
+    /// The inventory group read at: the hub's, or with --at-site the site's.
+    pub read_group: String,
+    /// The site id of the site read at.
+    pub read_at: String,
+    /// The signer's public key, as listed in goatnet_rebuild_approvers.
+    pub signer_key: String,
+    /// Every approver, as an allowed-signers file for ssh-keygen -Y verify.
+    pub allowed_signers: String,
+    /// The play's command, with `{dest}` where the rows directory goes.
+    pub cmd: String,
+}
+
+fn coded(code: &str, what: String) -> anyhow::Error {
+    goat_errors::coded(code, what).into()
+}
+
+fn row(name: &str, ok: bool, detail: String) -> Check {
+    Check { name: name.to_string(), ok, detail, fix: None }
+}
+
+fn declared(repo: &Path, o: &Options) -> Result<Vec<String>> {
+    let cfg = config::load(&repo.join("ops/goatbuilder/goatbuilder.yaml"))?;
+    let Some(env) = cfg.environments.iter().find(|e| e.name == o.env) else {
+        return Err(coded("GB-241", format!("unknown environment \"{}\"; declared: {:?}", o.env, cfg.environments.iter().map(|e| e.name.as_str()).collect::<Vec<_>>())));
+    };
+    if !env.sites.is_empty() && !env.sites.iter().any(|s| s.name == o.site) {
+        return Err(coded("GB-247", format!("site '{}' is not declared for environment '{}' (declared: {})", o.site, o.env, env.sites.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join(", "))));
+    }
+    Ok(env.sites.iter().map(|s| s.name.clone()).collect())
+}
+
+/// The endings `-<id>` of the goatnet's other site ids that end in `-<site>`:
+/// their OAuth clients end in `-<site>` too, and are not the site's. The ids are
+/// the environment's declared sites and each `<group>_hosts` group_vars
+/// directory's `site_id` (else the group name with `-` for `_`).
+fn longer_site_endings(repo: &Path, declared: &[String], site: &str) -> Vec<String> {
+    let mut ids: std::collections::BTreeSet<String> = declared.iter().cloned().collect();
+    if let Ok(dirs) = std::fs::read_dir(repo.join("ops/ansible/group_vars")) {
+        for d in dirs.flatten() {
+            let name = d.file_name().to_string_lossy().to_string();
+            if let Some(stem) = name.strip_suffix("_hosts") {
+                let id = crate::joinnode::group_value(repo, &name, "site_id").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| stem.replace('_', "-"));
+                ids.insert(id);
+            }
+        }
+    }
+    let end = format!("-{site}");
+    ids.into_iter().filter(|id| id != site && id.ends_with(&end)).map(|id| format!("-{id}")).collect()
+}
+
+/// `type base64` of a public key line, or None when the line is not one.
+fn key_words(line: &str) -> Option<(String, String)> {
+    let mut w = line.split_whitespace();
+    let (t, b) = (w.next()?, w.next()?);
+    (!b.is_empty()).then(|| (t.to_string(), b.to_string()))
+}
+
+/// The goatnet's approvers: `goatnet_rebuild_approvers` in the site's
+/// group_vars, else group_vars/all's; each `{handle, ssh_key}` (ADR 1237 D8).
+fn approvers(repo: &Path, site_group: &str) -> Result<Vec<(String, String)>> {
+    let v = crate::joinnode::group_value(repo, site_group, "goatnet_rebuild_approvers").or_else(|| crate::joinnode::group_value(repo, "all", "goatnet_rebuild_approvers"));
+    let Some(serde_yaml::Value::Sequence(list)) = v else {
+        return Err(coded("GB-652", format!("no goatnet_rebuild_approvers list in group_vars/{site_group}/ or group_vars/all: an extract is signed by a person on that list (ADR 1237 D8). Add each approver as {{handle: <name>, ssh_key: \"<sk-... public key>\"}}, then run again")));
+    };
+    let mut out = Vec::new();
+    for e in &list {
+        let h = e.get("handle").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+        let k = e.get("ssh_key").and_then(|v| v.as_str()).map(str::trim).unwrap_or("");
+        if h.is_empty() || h.contains(char::is_whitespace) || h.contains("{{") || key_words(k).is_none() {
+            return Err(coded("GB-652", format!("goatnet_rebuild_approvers holds an entry that is not {{handle: <name without spaces>, ssh_key: \"<type> <base64>\"}}: {}", serde_yaml::to_string(e).unwrap_or_default().trim())));
+        }
+        out.push((h.to_string(), k.to_string()));
+    }
+    Ok(out)
+}
+
+/// The public half of --key: the file itself when it is a public key, else
+/// `<key>.pub`, else what `ssh-keygen -y` derives from it.
+fn public_key(key: &Path) -> Result<String> {
+    let read = |p: &Path| std::fs::read_to_string(p).ok().and_then(|s| s.lines().find_map(key_words));
+    let pubfile = PathBuf::from(format!("{}.pub", key.display()));
+    if let Some((t, b)) = read(key).filter(|(t, _)| !t.starts_with("-----")).or_else(|| read(&pubfile)) {
+        return Ok(format!("{t} {b}"));
+    }
+    let out = crate::runner::Cmd::new("ssh-keygen").args(["-y", "-f"]).arg(key).output().map_err(|e| coded("GB-652", format!("could not start ssh-keygen: {e}")))?;
+    match String::from_utf8_lossy(&out.stdout).lines().find_map(key_words) {
+        Some((t, b)) if out.status.success() => Ok(format!("{t} {b}")),
+        _ => Err(coded("GB-652", format!("--key {}: not a public key, and ssh-keygen -y could not read a public key from it", key.display()))),
+    }
+}
+
+pub fn plan(repo: &Path, o: &Options) -> Result<Plan> {
+    let sites = declared(repo, o)?;
+    let site_us = o.site.replace('-', "_");
+    let site_group = format!("{site_us}_hosts");
+    let vars = repo.join("ops/ansible/group_vars").join(&site_group).join("vars.yml");
+    if !vars.is_file() {
+        return Err(coded("GB-247", format!("site '{}' has no group_vars/{site_group}/vars.yml, so its Spock node name cannot be read", o.site)));
+    }
+    let node = crate::joinnode::spock_node_name(&vars, &site_us);
+    let plain = |g: &str| crate::joinnode::group_value(repo, g, "goatnet_hub_site").and_then(|v| v.as_str().map(|t| t.trim().to_string())).filter(|v| !v.is_empty() && !v.contains("{{"));
+    let Some(hub) = plain(&site_group).or_else(|| plain("all")) else {
+        return Err(coded("GB-646", format!("{} names no hub (goatnet_hub_site in group_vars/{site_group}/ or group_vars/all): the extract is read at the hub (ADR 1237 D2). Name the hub there, then run again", o.site)));
+    };
+    let Some(hub_group) = crate::joinnode::hub_group(repo, &hub) else {
+        return Err(coded("GB-646", format!("{} names the hub {hub}, and no one inventory group <site_id>_hosts is that Spock node, so there is nowhere to read the extract. Correct goatnet_hub_site or the hub site's group_vars, then run again", o.site)));
+    };
+    let read_group = if o.at_site { site_group.clone() } else { hub_group };
+    let read_at = crate::joinnode::group_value(repo, &read_group, "site_id").and_then(|v| v.as_str().map(str::to_string)).unwrap_or_else(|| read_group.trim_end_matches("_hosts").replace('_', "-"));
+
+    let list = approvers(repo, &site_group)?;
+    let Some((_, listed)) = list.iter().find(|(h, _)| h == o.signer.trim()) else {
+        return Err(coded("GB-652", format!("--signer {}: not on goatnet_rebuild_approvers ({}). Only a listed person signs an extract (ADR 1237 D8)", sh_word(o.signer), list.iter().map(|(h, _)| h.as_str()).collect::<Vec<_>>().join(", "))));
+    };
+    let (lt, lb) = key_words(listed).unwrap_or_default();
+    if !SK_TYPES.contains(&lt.as_str()) {
+        return Err(coded("GB-652", format!("goatnet_rebuild_approvers lists {} with a {lt} key: an extract is signed with a FIDO2 key ({})", o.signer.trim(), SK_TYPES.join(" or "))));
+    }
+    let given = public_key(o.key)?;
+    if given != format!("{lt} {lb}") {
+        return Err(coded("GB-652", format!("--key {} is not the key goatnet_rebuild_approvers lists for {}", o.key.display(), o.signer.trim())));
+    }
+    let allowed_signers: String = list.iter().map(|(h, k)| format!("{h} namespaces=\"{NAMESPACE}\" {}\n", key_words(k).map(|(t, b)| format!("{t} {b}")).unwrap_or_default())).collect();
+
+    let r = repo.display().to_string();
+    let aws = crate::settings::aws_profile(repo);
+    let inv = crate::joinnode::inventories_of(o.via);
+    let vars_json = json!({
+        "site_extract_group": read_group,
+        "site_extract_site": node,
+        "site_extract_hub": hub,
+        "site_extract_suffix": format!("-{}", o.site),
+        "site_extract_exclude": longer_site_endings(repo, &sites, o.site),
+        "site_extract_dest": "{dest}",
+    });
+    let cmd = format!(
+        "cd '{r}/ops/ansible' && OBJC_DISABLE_INITIALIZE_FORK_SAFETY=YES ../scripts/with-aws {} -- ../scripts/ansible-preflight.sh {inv} site-extract.yml --limit {} -e {}",
+        sh_word(&aws),
+        sh_word(&read_group),
+        sh_quote(&vars_json.to_string()),
+    );
+    Ok(Plan { node, read_group, read_at, signer_key: given, allowed_signers, cmd })
+}
+
+/// The rows site-extract.yml wrote, one value per store; null for a store the
+/// host does not carry.
+#[derive(Debug, Default)]
+pub struct Rows {
+    pub kratos: Value,
+    pub console: Value,
+    pub netbird: Value,
+    pub portal: Value,
+    pub hydra: Value,
+}
+
+impl Rows {
+    pub fn read(dir: &Path) -> Result<Rows> {
+        let f = |name: &str| -> Result<Value> {
+            let p = dir.join(format!("{name}.json"));
+            let s = std::fs::read_to_string(&p).map_err(|e| coded("GB-652", format!("site-extract.yml wrote no {}: {e}", p.display())))?;
+            serde_json::from_str(s.trim()).map_err(|e| coded("GB-652", format!("{} is not JSON: {e}", p.display())))
+        };
+        Ok(Rows { kratos: f("kratos")?, console: f("console")?, netbird: f("netbird")?, portal: f("portal")?, hydra: f("hydra")? })
+    }
+}
+
+/// What the document says about itself.
+pub struct Head<'a> {
+    pub goatnet: &'a str,
+    pub site: &'a str,
+    pub source: &'a str,
+    pub read_at: &'a str,
+    pub taken_at: &'a str,
+    pub signer: &'a str,
+}
+
+fn unrecorded(why: &str) -> Value {
+    json!({ "unrecorded": why })
+}
+
+fn arr(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or(&[])
+}
+
+fn s(v: &Value, k: &str) -> Value {
+    v.get(k).cloned().unwrap_or(Value::Null)
+}
+
+fn unix_rfc3339(v: &Value) -> Value {
+    match v.as_i64().and_then(|t| chrono::DateTime::from_timestamp(t, 0)) {
+        Some(t) => Value::String(t.format("%Y-%m-%dT%H:%M:%SZ").to_string()),
+        None => Value::Null,
+    }
+}
+
+const NO_CREATED_SITE: &str = "no record on main says which site created it (design §5)";
+
+/// The extract document from the rows. Refuses a goatnet with any mesh peer
+/// (GB-651): no record on main says which site a peer belongs to.
+pub fn document(h: &Head, rows: &Rows) -> Result<Value> {
+    let peers = rows.netbird.get("peers").and_then(Value::as_i64).unwrap_or(0);
+    if peers > 0 {
+        return Err(coded("GB-651", format!("the goatnet's NetBird holds {peers} mesh peer(s), and no record on main says which site a peer belongs to (docs/design/phoenix-site-extract.md §2.2 and §5), so {}'s machines cannot be chosen. Nothing was written. The extract carries machines once the peer provenance record (design slice 2) is built", h.site)));
+    }
+    let roles: Map<String, Value> = arr(&s(&rows.netbird, "roles")).iter().filter_map(|r| Some((r.get("id")?.as_str()?.to_string(), s(r, "role")))).collect();
+    let mut sponsors: std::collections::BTreeMap<String, Vec<String>> = Default::default();
+    for p in arr(&rows.console) {
+        if let (Some(e), Some(sp)) = (p.get("email").and_then(Value::as_str), p.get("sponsor").and_then(Value::as_str)) {
+            sponsors.entry(e.to_string()).or_default().push(sp.to_string());
+        }
+    }
+    let mut people: Vec<Value> = arr(&rows.kratos)
+        .iter()
+        .map(|p| {
+            let id = s(p, "id");
+            let email = p.get("email").and_then(Value::as_str).map(str::to_lowercase);
+            let sponsor = if rows.console.is_null() {
+                unrecorded("no ID console onboard store where the extract was read")
+            } else {
+                match email.as_ref().and_then(|e| sponsors.get(e)) {
+                    Some(v) if v.len() == 1 => Value::String(v[0].clone()),
+                    Some(v) => json!(v),
+                    None => unrecorded("no console proposal onboarded this identity (the bootstrap admin, or onboarded by Ansible)"),
+                }
+            };
+            let netbird_role = id.as_str().and_then(|i| roles.get(i)).cloned().unwrap_or_else(|| unrecorded("no NetBird user with this identity's id"));
+            json!({
+                "id": id,
+                "fields": {
+                    "handle": s(p, "email"),
+                    "name": s(p, "name"),
+                    "roles": { "groups": s(p, "groups"), "metadata_groups": s(p, "public_groups"), "netbird_role": netbird_role },
+                    "affiliation": { "aff": s(p, "aff"), "org": s(p, "org") },
+                    "owner_site": s(p, "owner_site"),
+                    "sponsor": sponsor,
+                    "created_at": s(p, "created_at"),
+                    "created_site": unrecorded(NO_CREATED_SITE),
+                    "last_active": unrecorded("Kratos sessions do not replicate to the hub (design §2.1, §5)"),
+                    "last_credential_change": s(p, "credential_changed_at"),
+                    "passkeys": s(p, "passkeys"),
+                }
+            })
+        })
+        .collect();
+    let mut machines: Vec<Value> = arr(&rows.portal)
+        .iter()
+        .map(|m| {
+            let sponsor = match m.get("enrolled_by").and_then(Value::as_str).filter(|v| !v.is_empty()) {
+                Some(v) => Value::String(v.to_string()),
+                None => unrecorded("enrolled_by is empty: a developer self-slot names no custodian"),
+            };
+            let leaf = m.get("leaf").filter(|l| !l.is_null()).map(|l| json!({ "serial": s(l, "serial"), "generation": s(l, "generation"), "not_after": unix_rfc3339(&s(l, "not_after")) })).unwrap_or_else(|| unrecorded("no current leaf in slot_leaves"));
+            json!({
+                "id": s(m, "slot_id"),
+                "fields": {
+                    "kind": "slot",
+                    "class": s(m, "node_class"),
+                    "owner_site": h.site,
+                    "sponsor": sponsor,
+                    "created_at": unix_rfc3339(&s(m, "assigned_at")),
+                    "created_site": unrecorded(NO_CREATED_SITE),
+                    "fabric_certificate": leaf,
+                    "workloads": s(m, "workloads"),
+                }
+            })
+        })
+        .collect();
+    let mut processes: Vec<Value> = arr(&rows.hydra)
+        .iter()
+        .map(|c| {
+            let uris = s(c, "redirect_uris");
+            let uris = uris.as_str().and_then(|t| serde_json::from_str::<Value>(t).ok()).filter(Value::is_array).unwrap_or(uris);
+            json!({ "kind": "oauth_client", "id": s(c, "id"), "fields": { "scope": s(c, "scope"), "redirect_uris": uris } })
+        })
+        .chain(arr(&s(&rows.netbird, "service_users")).iter().map(|u| json!({ "kind": "netbird_service_user", "id": s(u, "id"), "fields": { "service_user_name": s(u, "service_user_name") } })))
+        .collect();
+    let key = |v: &Value| (v.get("id").map(|i| i.to_string()).unwrap_or_default(), v.get("kind").map(|i| i.to_string()).unwrap_or_default());
+    people.sort_by_key(key);
+    machines.sort_by_key(key);
+    processes.sort_by_key(key);
+    Ok(json!({
+        "schema": SCHEMA,
+        "goatnet": h.goatnet,
+        "site": h.site,
+        "source": h.source,
+        "read_at": h.read_at,
+        "taken_at": h.taken_at,
+        "signer": h.signer,
+        "people": people,
+        "machines": machines,
+        "processes": processes,
+    }))
+}
+
+/// The JSON Canonicalization Scheme (RFC 8785) bytes of a document holding
+/// strings, integers, booleans, nulls, arrays and objects: keys sorted by
+/// UTF-16 code units, no whitespace, strings escaped as ECMAScript does (which
+/// serde_json's string writer matches). A non-integer number is refused
+/// (GB-652): nothing the extract reads is one.
+pub fn canonical(v: &Value) -> Result<String> {
+    fn go(v: &Value, out: &mut String) -> Result<()> {
+        match v {
+            Value::Null | Value::Bool(_) | Value::String(_) => out.push_str(&serde_json::to_string(v).map_err(|e| coded("GB-652", format!("could not write a value of the extract as JSON: {e}")))?),
+            Value::Number(n) if n.is_i64() || n.is_u64() => out.push_str(&n.to_string()),
+            Value::Number(n) => return Err(coded("GB-652", format!("the extract holds the number {n}, which is not an integer; its canonical form is not defined here"))),
+            Value::Array(a) => {
+                out.push('[');
+                for (i, e) in a.iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    go(e, out)?;
+                }
+                out.push(']');
+            }
+            Value::Object(m) => {
+                let mut keys: Vec<&String> = m.keys().collect();
+                keys.sort_by(|a, b| a.encode_utf16().cmp(b.encode_utf16()));
+                out.push('{');
+                for (i, k) in keys.into_iter().enumerate() {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push_str(&serde_json::to_string(k).map_err(|e| coded("GB-652", format!("could not write a key of the extract as JSON: {e}")))?);
+                    out.push(':');
+                    go(&m[k], out)?;
+                }
+                out.push('}');
+            }
+        }
+        Ok(())
+    }
+    let mut out = String::new();
+    go(v, &mut out)?;
+    Ok(out)
+}
+
+/// A private directory for the rows, removed when dropped.
+struct RowsDir(PathBuf);
+
+impl RowsDir {
+    fn new() -> Result<RowsDir> {
+        use std::os::unix::fs::DirBuilderExt;
+        let n = chrono::Utc::now().timestamp_nanos_opt().unwrap_or_default();
+        let p = std::env::temp_dir().join(format!("goatbuilder-extract-{}-{n}", std::process::id()));
+        std::fs::DirBuilder::new().mode(0o700).create(&p).map_err(|e| coded("GB-652", format!("could not make {}: {e}", p.display())))?;
+        Ok(RowsDir(p))
+    }
+}
+
+impl Drop for RowsDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+fn bash(repo: &Path, cmd: &str) -> Result<std::process::ExitStatus> {
+    crate::runner::Cmd::new("bash").args(["-euo", "pipefail", "-c", cmd]).current_dir(repo).status().map_err(|e| coded("GB-320", format!("could not start bash: {e}")))
+}
+
+/// Sign `file` with `key` and check the signature against the approvers.
+fn sign(file: &Path, key: &Path, signer: &str, allowed: &str) -> Result<PathBuf> {
+    let sig = PathBuf::from(format!("{}.sig", file.display()));
+    let st = crate::runner::Cmd::new("ssh-keygen").args(["-Y", "sign", "-n", NAMESPACE, "-f"]).arg(key).arg(file).status().map_err(|e| coded("GB-652", format!("could not start ssh-keygen: {e}")))?;
+    if !st.success() || !sig.is_file() {
+        return Err(coded("GB-652", format!("ssh-keygen -Y sign exited {} for {}: touch the hardware key when it asks, then run again", st.code().unwrap_or(1), file.display())));
+    }
+    let allowed_file = PathBuf::from(format!("{}.allowed_signers", sig.display()));
+    std::fs::write(&allowed_file, allowed).map_err(|e| coded("GB-652", format!("could not write {}: {e}", allowed_file.display())))?;
+    let out = crate::runner::Cmd::new("sh")
+        .arg("-c")
+        .arg("ssh-keygen -Y verify -f \"$1\" -I \"$2\" -n \"$3\" -s \"$4\" < \"$5\"")
+        .args(["sh", &allowed_file.display().to_string(), signer, NAMESPACE, &sig.display().to_string(), &file.display().to_string()])
+        .output();
+    let _ = std::fs::remove_file(&allowed_file);
+    match out {
+        Ok(o) if o.status.success() => Ok(sig),
+        Ok(o) => Err(coded("GB-652", format!("the signature does not verify against goatnet_rebuild_approvers for {signer}: {}", String::from_utf8_lossy(&o.stderr).trim()))),
+        Err(e) => Err(coded("GB-652", format!("could not start ssh-keygen -Y verify: {e}"))),
+    }
+}
+
+pub fn run(repo: &Path, o: &Options) -> Result<Report> {
+    let p = plan(repo, o)?;
+    let source = if o.at_site { "site" } else { "hub" };
+    let mut checks = vec![
+        row("extract", true, format!("{} (node {}) read at {} ({}), source {source}, signed by {}", o.site, p.node, p.read_at, p.read_group, o.signer.trim())),
+        row("cmd", true, p.cmd.clone()),
+    ];
+    if o.dry_run {
+        checks.push(row("note", true, "dry run: nothing was read".into()));
+        return Ok(Report::new("extract", checks, EXIT_REFUSED));
+    }
+    let dir = RowsDir::new()?;
+    let status = bash(repo, &p.cmd.replace("{dest}", &dir.0.display().to_string()))?;
+    if !status.success() {
+        checks.push(row("read", false, format!("site-extract.yml exited {} at {}: the play's message says why. Nothing was written", status.code().unwrap_or(1), p.read_group)));
+        return Ok(Report::new("extract", checks, EXIT_REFUSED));
+    }
+    let rows = Rows::read(&dir.0)?;
+    let now = chrono::Utc::now();
+    let taken_at = now.format("%Y-%m-%dT%H:%M:%SZ").to_string();
+    let doc = document(&Head { goatnet: o.env, site: o.site, source, read_at: &p.read_at, taken_at: &taken_at, signer: o.signer.trim() }, &rows)?;
+    let bytes = canonical(&doc)?;
+    let out_dir = o.out.map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("."));
+    let file = out_dir.join(format!("{}-{}.extract.json", o.site, now.format("%Y%m%dT%H%M%SZ")));
+    std::fs::write(&file, bytes.as_bytes()).map_err(|e| coded("GB-652", format!("could not write {}: {e}", file.display())))?;
+    let sig = match sign(&file, o.key, o.signer.trim(), &p.allowed_signers) {
+        Ok(s) => s,
+        Err(e) => {
+            let _ = std::fs::remove_file(&file);
+            let _ = std::fs::remove_file(format!("{}.sig", file.display()));
+            return Err(e);
+        }
+    };
+    let n = |k: &str| doc[k].as_array().map(Vec::len).unwrap_or(0);
+    checks.push(row("written", true, format!("{} ({} people, {} machines, {} processes) and {}, signed by {} ({})", file.display(), n("people"), n("machines"), n("processes"), sig.display(), o.signer.trim(), p.signer_key.split_whitespace().next().unwrap_or(""))));
+    Ok(Report::new("extract", checks, EXIT_REFUSED))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SK: &str = "sk-ssh-ed25519@openssh.com AAAAGnNrLXNzaC1lZDI1NTE5QG9wZW5zc2guY29tAAAAIExample0000000000000000000000000000000AAAABHNzaDo=";
+
+    fn tree() -> tempfile::TempDir {
+        let t = tempfile::tempdir().unwrap();
+        let w = |p: &str, s: &str| {
+            let f = t.path().join(p);
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+            std::fs::write(f, s).unwrap();
+        };
+        w("ops/goatbuilder/goatbuilder.yaml", "schema: goatbuilder/v1\nrepo:\n  source: example-org/example-repo\n  image_namespace: ghcr.io/example-org\n  signing: intent-sign\ncomponents:\n  alpha:\n    image_workflow: alpha.yml\n    declared_in: ops/pins/fleet-pins.yaml\n    var: alpha_image\n    ledger: alpha-ledger\nenvironments:\n- name: zagros\n  converger: push-ansible\n  groups:\n  - zagros_hosts\npromotion:\n  path:\n  - name: prod\n    kind: rung\n    environment: zagros\nsecrets:\n  store: env-file\n");
+        w("ops/ansible/group_vars/zagros_hosts/vars.yml", "site_id: zagros\ngoatnet_hub_site: zagros\n");
+        w("ops/ansible/group_vars/zagros_b_hosts/vars.yml", "site_id: zagros-b\ngoatnet_hub_site: zagros\n");
+        w("ops/ansible/group_vars/all/vars.yml", &format!("goatnet_rebuild_approvers:\n- handle: ana\n  ssh_key: \"{SK} ana@example.org\"\n- handle: ben\n  ssh_key: \"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample\"\n"));
+        w("keys/ana.pub", &format!("{SK} ana@token\n"));
+        w("keys/other.pub", "sk-ssh-ed25519@openssh.com AAAAOther\n");
+        t
+    }
+
+    fn opts<'a>(site: &'a str, signer: &'a str, key: &'a Path) -> Options<'a> {
+        Options { env: "zagros", site, signer, key, out: None, at_site: false, via: "mesh", dry_run: true }
+    }
+
+    fn code<T: std::fmt::Debug>(r: Result<T>) -> String {
+        r.unwrap_err().downcast_ref::<goat_errors::Coded>().map(|c| c.code.to_string()).unwrap_or_default()
+    }
+
+    #[test]
+    fn a_longer_site_id_that_ends_in_the_sites_is_excluded_from_its_clients() {
+        let t = tree();
+        let dir = t.path().join("ops/ansible/group_vars/field_zagros_b_hosts");
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("vars.yml"), "site_id: field-zagros-b\ngoatnet_hub_site: zagros\n").unwrap();
+        let key = t.path().join("keys/ana.pub");
+        let p = plan(t.path(), &opts("zagros-b", "ana", &key)).unwrap();
+        assert!(p.cmd.contains(r#""site_extract_exclude":["-field-zagros-b"]"#), "{}", p.cmd);
+        let p = plan(t.path(), &opts("zagros", "ana", &key)).unwrap();
+        assert!(p.cmd.contains(r#""site_extract_exclude":[]"#), "{}", p.cmd);
+        assert_eq!(longer_site_endings(t.path(), &["lab".into(), "field-lab".into(), "lab-2".into()], "lab"), vec!["-field-lab".to_string()]);
+    }
+
+    #[test]
+    fn the_extract_is_read_at_the_hub_and_with_at_site_at_the_site() {
+        let t = tree();
+        let key = t.path().join("keys/ana.pub");
+        let p = plan(t.path(), &opts("zagros-b", "ana", &key)).unwrap();
+        assert_eq!((p.node.as_str(), p.read_group.as_str(), p.read_at.as_str()), ("zagros_b", "zagros_hosts", "zagros"));
+        assert!(p.cmd.contains(r#""site_extract_hub":"zagros""#), "{}", p.cmd);
+        assert!(p.cmd.contains("site-extract.yml --limit zagros_hosts -e '{"), "{}", p.cmd);
+        assert!(p.cmd.contains(r#""site_extract_suffix":"-zagros-b""#) && p.cmd.contains(r#""site_extract_site":"zagros_b""#), "{}", p.cmd);
+        assert!(p.allowed_signers.contains(&format!("ana namespaces=\"goat-site-extract\" {SK}\n")), "{}", p.allowed_signers);
+        let o = Options { at_site: true, ..opts("zagros-b", "ana", &key) };
+        let p = plan(t.path(), &o).unwrap();
+        assert_eq!((p.read_group.as_str(), p.read_at.as_str()), ("zagros_b_hosts", "zagros-b"));
+    }
+
+    #[test]
+    fn a_signer_off_the_list_a_key_not_theirs_or_not_a_hardware_key_is_refused() {
+        let t = tree();
+        let ana = t.path().join("keys/ana.pub");
+        let other = t.path().join("keys/other.pub");
+        assert_eq!(code(plan(t.path(), &opts("zagros-b", "cy", &ana))), "GB-652");
+        assert_eq!(code(plan(t.path(), &opts("zagros-b", "ana", &other))), "GB-652");
+        assert_eq!(code(plan(t.path(), &opts("zagros-b", "ben", &ana))), "GB-652");
+        std::fs::write(t.path().join("ops/ansible/group_vars/all/vars.yml"), "x: 1\n").unwrap();
+        assert_eq!(code(plan(t.path(), &opts("zagros-b", "ana", &ana))), "GB-652");
+    }
+
+    #[test]
+    fn an_unknown_site_or_a_site_with_no_hub_is_refused() {
+        let t = tree();
+        let key = t.path().join("keys/ana.pub");
+        assert_eq!(code(plan(t.path(), &opts("zagros-c", "ana", &key))), "GB-247");
+        std::fs::write(t.path().join("ops/ansible/group_vars/zagros_b_hosts/vars.yml"), "site_id: zagros-b\ngoatnet_hub_site: elsewhere\n").unwrap();
+        assert_eq!(code(plan(t.path(), &opts("zagros-b", "ana", &key))), "GB-646");
+        let o = Options { env: "nowhere", ..opts("zagros-b", "ana", &key) };
+        assert_eq!(code(plan(t.path(), &o)), "GB-241");
+    }
+
+    fn head() -> Head<'static> {
+        Head { goatnet: "zagros", site: "zagros-b", source: "hub", read_at: "zagros", taken_at: "2026-12-09T00:00:00Z", signer: "ana" }
+    }
+
+    fn rows() -> Rows {
+        Rows {
+            kratos: json!([
+                {"id": "b2", "email": "Bo@example.org", "name": {"last": "B", "first": "Bo"}, "groups": ["users"], "public_groups": null, "aff": "x", "org": "o", "owner_site": "zagros_b", "created_at": "2026-01-01T00:00:00Z", "credential_changed_at": "2026-02-01T00:00:00Z", "passkeys": [{"id": "k1", "public_key": "pk1"}]},
+                {"id": "a1", "email": "al@example.org", "name": "Al", "groups": ["admins"], "public_groups": ["admins"], "aff": null, "org": null, "owner_site": "zagros_b", "created_at": "2026-01-02T00:00:00Z", "credential_changed_at": null, "passkeys": []}
+            ]),
+            console: json!([{"email": "bo@example.org", "sponsor": "ana"}]),
+            netbird: json!({"peers": 0, "roles": [{"id": "a1", "role": "admin"}], "service_users": [{"id": "s1", "service_user_name": "deploy"}]}),
+            portal: json!([{"slot_id": "f00", "node_class": "SENSOR", "enrolled_by": "", "assigned_at": 1767225600, "workloads": "", "leaf": {"serial": "0a", "generation": 2, "not_after": 1798761600}}]),
+            hydra: json!([{"id": "portal-zagros-b", "scope": "openid", "redirect_uris": "[\"https://portal.example.org/cb\"]"}]),
+        }
+    }
+
+    #[test]
+    fn the_document_carries_each_field_or_says_it_is_unrecorded() {
+        let d = document(&head(), &rows()).unwrap();
+        assert_eq!(d["schema"], SCHEMA);
+        let ids: Vec<&str> = d["people"].as_array().unwrap().iter().map(|p| p["id"].as_str().unwrap()).collect();
+        assert_eq!(ids, ["a1", "b2"], "sorted by id");
+        let (al, bo) = (&d["people"][0]["fields"], &d["people"][1]["fields"]);
+        assert_eq!(bo["sponsor"], "ana");
+        assert!(al["sponsor"]["unrecorded"].is_string());
+        assert_eq!(al["roles"]["netbird_role"], "admin");
+        assert!(bo["roles"]["netbird_role"]["unrecorded"].is_string());
+        assert!(al["created_site"]["unrecorded"].is_string() && al["last_active"]["unrecorded"].is_string());
+        assert_eq!(bo["passkeys"][0]["public_key"], "pk1");
+        let m = &d["machines"][0]["fields"];
+        assert!(m["sponsor"]["unrecorded"].is_string());
+        assert_eq!(m["created_at"], "2026-01-01T00:00:00Z");
+        assert_eq!(m["fabric_certificate"]["not_after"], "2027-01-01T00:00:00Z");
+        assert_eq!(d["processes"][0]["fields"]["redirect_uris"][0], "https://portal.example.org/cb");
+        assert_eq!(d["processes"][1]["kind"], "netbird_service_user");
+    }
+
+    #[test]
+    fn no_console_store_leaves_every_sponsor_unrecorded() {
+        let r = Rows { console: Value::Null, ..rows() };
+        let d = document(&head(), &r).unwrap();
+        assert!(d["people"][1]["fields"]["sponsor"]["unrecorded"].as_str().unwrap().contains("no ID console"));
+    }
+
+    #[test]
+    fn a_goatnet_with_a_mesh_peer_is_refused() {
+        let mut r = rows();
+        r.netbird["peers"] = json!(3);
+        assert_eq!(code(document(&head(), &r)), "GB-651");
+    }
+
+    #[test]
+    fn the_same_rows_give_the_same_bytes_in_canonical_form() {
+        let a = canonical(&document(&head(), &rows()).unwrap()).unwrap();
+        let mut r = rows();
+        r.kratos.as_array_mut().unwrap().reverse();
+        let b = canonical(&document(&head(), &r).unwrap()).unwrap();
+        assert_eq!(a, b);
+        assert!(a.starts_with(r#"{"goatnet":"zagros","machines":["#), "{a}");
+        assert!(a.contains(r#""name":{"first":"Bo","last":"B"}"#), "{a}");
+    }
+
+    #[test]
+    fn canonical_form_sorts_by_utf16_and_escapes_as_rfc8785() {
+        let v = json!({"\u{e9}": 1, "z": "a\u{1}\n\"/\u{e9}", "a": [true, null, -2]});
+        assert_eq!(canonical(&v).unwrap(), "{\"a\":[true,null,-2],\"z\":\"a\\u0001\\n\\\"/\u{e9}\",\"\u{e9}\":1}");
+        // U+FFFD sorts after U+1F600 by code point but before it by UTF-16 code units.
+        let v = json!({"\u{1F600}": 1, "\u{FFFD}": 2});
+        assert_eq!(canonical(&v).unwrap(), "{\"\u{1F600}\":1,\"\u{FFFD}\":2}");
+        assert_eq!(code(canonical(&json!({"x": 1.5}))), "GB-652");
+    }
+
+    /// The SQL reads named columns only (design §3): no file selects a whole
+    /// row, names a column or table the extract never reads, or reads
+    /// identity_credentials.config outside the webauthn rows.
+    #[test]
+    fn the_reads_never_name_a_secret_column() {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../ops/ansible/files/site-extract");
+        let forbidden = ["client_secret", "hydra_jwk", "setup_keys", "personal_access_tokens", "hashed_token", "operator_key_secrets", "onboard_proposal_keys", "bundle_token", "bundle_path", "manifest_json", "sessions", "password", "totp", "lookup_secret", "oidc"];
+        let mut n = 0;
+        for e in std::fs::read_dir(&dir).unwrap() {
+            let p = e.unwrap().path();
+            let sql: String = std::fs::read_to_string(&p).unwrap().lines().filter(|l| !l.trim_start().starts_with("--")).collect::<Vec<_>>().join("\n").to_lowercase();
+            n += 1;
+            for f in forbidden {
+                assert!(!sql.contains(f), "{} names {f}", p.display());
+            }
+            assert_eq!(sql.matches('*').count(), sql.matches("count(*)").count(), "{} selects a whole row", p.display());
+            for (i, _) in sql.match_indices("config") {
+                let cte = sql[i..].split("\n)").next().unwrap_or("");
+                assert!(cte.contains("t.name = 'webauthn'"), "{} reads config outside the webauthn rows", p.display());
+            }
+            assert!(sql.contains("begin isolation level repeatable read read only;"), "{} does not read in one read-only transaction", p.display());
+        }
+        assert_eq!(n, 5);
+    }
+}

@@ -1,0 +1,141 @@
+---
+# site-extract.yml — read one site's records for `goatbuilder extract <env>
+# --site <site>` (ADR 1237 D1/D2, docs/design/phoenix-site-extract.md).
+# Read-only: each store is read in one REPEATABLE READ READ ONLY transaction
+# (files/site-extract/*.sql), named columns only, on the primary Postgres
+# (router_role A) of the group goatbuilder names: the hub's, or with
+# --at-site the site's own. The rows are written on the controller under
+# site_extract_dest, one JSON file per store, mode 0600; goatbuilder builds
+# the signed extract from them and removes the directory.
+#
+# A store the host does not carry (no ID console, no portal registry) is
+# written as null; goatbuilder marks what it would have given unrecorded or
+# empty.
+#
+# Vars (set by goatbuilder extract):
+#   site_extract_group    the inventory group to read at
+#   site_extract_site     the extracted site's Spock node name
+#   site_extract_hub      the goatnet's hub, a Spock node name
+#   site_extract_suffix   "-<site_id>", the ending of the site's OAuth client ids
+#   site_extract_exclude  the endings "-<site_id>" of the goatnet's other sites
+#                         whose ids end in site_extract_suffix (a list)
+#   site_extract_dest     an absolute directory on the controller
+- name: "site-extract: read a site's people, machines and processes (ADR 1237 D1)"
+  hosts: "{{ site_extract_group | default('__no_extract_group__') }}"
+  gather_facts: false
+  become: true
+  vars:
+    _se_primary: "{{ (router_role | default('A')) | upper == 'A' }}"
+    _se_container: "{{ spock_mesh_postgres_container | default('postgres-a') }}"
+    _se_shared: "{{ admin_stores_shared_database | default(false) | bool }}"
+    _se_admin_db: "{{ admin_stores_database | default('goat_admin') }}"
+    _se_portal_db: "{{ _se_admin_db if _se_shared else (portal_db_name | default('portal_registry')) }}"
+    _se_portal_schema: "{{ (portal_db_schema | default('portal_registry')) if _se_shared else 'public' }}"
+    _se_console_db: "{{ _se_admin_db if _se_shared else (id_admin_console_onboard_db_name | default('id_console_onboard')) }}"
+    _se_console_schema: "{{ (id_admin_console_onboard_db_schema | default('id_console_onboard')) if _se_shared else 'public' }}"
+    _se_psql:
+      - docker
+      - exec
+      - -i
+      - -u
+      - postgres
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - "{{ _se_container }}"
+      - psql
+      - -X
+      - -qAt
+      - -v
+      - ON_ERROR_STOP=1
+  tasks:
+    - name: "site-extract | the values goatbuilder gives"
+      ansible.builtin.assert:
+        that:
+          - site_extract_site | default('') | length > 0
+          - site_extract_hub | default('') | length > 0
+          - site_extract_suffix | default('') is match('^-')
+          - site_extract_dest | default('') is match('^/')
+        fail_msg: "GB-652: site-extract.yml is run by goatbuilder extract, which sets site_extract_site, _hub, _suffix and _dest"
+
+    - name: "site-extract | one host of the group is the one the stores are read at (router_role A)"
+      run_once: true
+      ansible.builtin.assert:
+        that:
+          - ansible_play_hosts_all | map('extract', hostvars) | map(attribute='router_role', default='A') | map('upper') | select('equalto', 'A') | list | length > 0
+        fail_msg: "GB-652: no host of {{ site_extract_group }} has router_role A (or none), so nothing would be read. Give the group's database host router_role A, then run again"
+
+    - name: "site-extract | people (kratos)"
+      when: _se_primary
+      ansible.builtin.command:
+        argv: "{{ _se_psql + ['-d', 'kratos', '-v', 'site=' ~ site_extract_site, '-v', 'hub=' ~ site_extract_hub, '-f', '-'] }}"
+        stdin: "{{ lookup('ansible.builtin.file', 'files/site-extract/kratos.sql') }}"
+      register: se_kratos
+      changed_when: false
+
+    - name: "site-extract | does the ID console's onboard store exist here"
+      when: _se_primary
+      ansible.builtin.command:
+        argv: "{{ _se_psql + ['-d', _se_console_db, '-c', \"SELECT to_regclass('\" ~ _se_console_schema ~ \".onboard_proposals') IS NOT NULL\"] }}"
+      register: se_console_here
+      changed_when: false
+      failed_when: false
+
+    - name: "site-extract | sponsors (ID console onboard proposals)"
+      when: _se_primary and se_console_here.rc == 0 and se_console_here.stdout | trim == 't'
+      ansible.builtin.command:
+        argv: "{{ _se_psql + ['-d', _se_console_db, '-v', 'schema=' ~ _se_console_schema, '-v', 'emails=' ~ (se_kratos.stdout | from_json | map(attribute='email') | select('string') | map('lower') | list | to_json), '-f', '-'] }}"
+        stdin: "{{ lookup('ansible.builtin.file', 'files/site-extract/console.sql') }}"
+      register: se_console
+      changed_when: false
+
+    - name: "site-extract | peers, roles, service users (netbird)"
+      when: _se_primary
+      ansible.builtin.command:
+        argv: "{{ _se_psql + ['-d', 'netbird', '-v', 'ids=' ~ (se_kratos.stdout | from_json | map(attribute='id') | list | to_json), '-f', '-'] }}"
+        stdin: "{{ lookup('ansible.builtin.file', 'files/site-extract/netbird.sql') }}"
+      register: se_netbird
+      changed_when: false
+
+    - name: "site-extract | does the portal registry exist here"
+      when: _se_primary
+      ansible.builtin.command:
+        argv: "{{ _se_psql + ['-d', _se_portal_db, '-c', \"SELECT to_regclass('\" ~ _se_portal_schema ~ \".slot_leaves') IS NOT NULL\"] }}"
+      register: se_portal_here
+      changed_when: false
+      failed_when: false
+
+    - name: "site-extract | machine slots (portal registry)"
+      when: _se_primary and se_portal_here.rc == 0 and se_portal_here.stdout | trim == 't'
+      ansible.builtin.command:
+        argv: "{{ _se_psql + ['-d', _se_portal_db, '-v', 'schema=' ~ _se_portal_schema, '-v', 'site=' ~ site_extract_site, '-v', 'hub=' ~ site_extract_hub, '-f', '-'] }}"
+        stdin: "{{ lookup('ansible.builtin.file', 'files/site-extract/portal.sql') }}"
+      register: se_portal
+      changed_when: false
+
+    - name: "site-extract | OAuth clients (hydra)"
+      when: _se_primary
+      ansible.builtin.command:
+        argv: "{{ _se_psql + ['-d', 'hydra', '-v', 'suffix=' ~ site_extract_suffix, '-v', 'exclude=' ~ (site_extract_exclude | default([]) | to_json), '-f', '-'] }}"
+        stdin: "{{ lookup('ansible.builtin.file', 'files/site-extract/hydra.sql') }}"
+      register: se_hydra
+      changed_when: false
+
+    - name: "site-extract | the rows, on the controller"
+      when: _se_primary
+      delegate_to: localhost
+      become: false
+      diff: false
+      ansible.builtin.copy:
+        dest: "{{ site_extract_dest }}/{{ item.key }}.json"
+        content: "{{ item.value }}\n"
+        mode: "0600"
+      loop: "{{ _se_rows | dict2items }}"
+      loop_control:
+        label: "{{ item.key }}"
+      vars:
+        _se_rows:
+          kratos: "{{ se_kratos.stdout | trim }}"
+          console: "{{ (se_console.stdout | trim) if (se_console.stdout is defined) else 'null' }}"
+          netbird: "{{ se_netbird.stdout | trim }}"
+          portal: "{{ (se_portal.stdout | trim) if (se_portal.stdout is defined) else 'null' }}"
+          hydra: "{{ se_hydra.stdout | trim }}"

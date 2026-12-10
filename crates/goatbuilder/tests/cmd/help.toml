@@ -60,6 +60,12 @@ Commands:
               timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has not
               admitted (GB-646). The hub is the one the site's group_vars name (goatnet_hub_site);
               `--dry-run` prints the play it would run and writes nothing
+  extract     One site's people, machines and processes as a signed extract, the only thing a
+              rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one read-only
+              transaction per store, written as <site>-<UTC time>.extract.json
+              (goat-site-extract/v1) and signed with the signer's hardware key, who must be on
+              goatnet_rebuild_approvers (GB-652). Refused while the goatnet holds any mesh peer,
+              whose site no record names (GB-651)
   bundle      Build a site's bundle (ADR 1277, docs/design/site-bundle.md): every image the site's
               pins name, copied by digest with crane into one OCI layout, and a manifest of every
               item, for a stand-up that downloads nothing. With --ubuntu, a partial mirror of that
