@@ -49,7 +49,7 @@ rustls = { version = "0.23", default-features = false, features = ["std", "aws-l
 [dev-dependencies]
 # src/tls.rs: certificates for the in-memory handshakes, and the ring provider
 # the vendored zenoh-link-tls installs.
-rcgen = "0.13"
+rcgen = "0.14"
 rustls = { version = "0.23", default-features = false, features = ["ring"] }
 
 [lints.rust]
