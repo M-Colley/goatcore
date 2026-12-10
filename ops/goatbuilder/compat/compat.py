@@ -38,6 +38,7 @@ Needs PyYAML.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import copy
 import datetime
 import hashlib
@@ -797,6 +798,24 @@ def _git(repo: str, *args: str) -> str:
     return subprocess.run(["git", "-C", repo, *args], capture_output=True, text=True, check=True).stdout
 
 
+@contextlib.contextmanager
+def release_tree(repo: str, commit: str):
+    """A detached worktree of `repo` at `commit`, removed on the way out.
+
+    `refresh` runs the released binary's kept invocations here, not in the
+    checkout it is run from: a checkout ahead of the tag holds files the
+    release never read, and the documents it answers with there are not the
+    release's own."""
+    parent = tempfile.mkdtemp(prefix="compat-release-tree-", dir=os.environ.get("TMPDIR"))
+    tree = os.path.join(parent, "tree")
+    _git(repo, "worktree", "add", "--detach", tree, commit)
+    try:
+        yield tree
+    finally:
+        subprocess.run(["git", "-C", repo, "worktree", "remove", "--force", tree], capture_output=True)
+        shutil.rmtree(parent, ignore_errors=True)
+
+
 # The one list of published release checksums, shared with the upgrade tests
 # (gate E1 to E3), which own it: `<sha256>  vX.Y.Z/goatbuilder-<os>-<arch>`, as
 # SHA256SUMS writes a line. compat reads it and never writes it; adding a
@@ -876,7 +895,8 @@ def refresh(repo: str, root: str, tag: str, binary: str, sums=None) -> int:
         print(f"compat: {PINS} pins no {name} of {tag} yet; `check` refuses the baseline until the upgrade tests' owners add the release's lines from its SHA256SUMS", file=sys.stderr)
 
     b = Baseline(root)
-    _refresh_last_release(repo, root, tag, binary, b)
+    with release_tree(repo, commit) as tree:
+        _refresh_last_release(tree, root, tag, binary, b)
 
     meta = dict(b.meta)
     meta.update({

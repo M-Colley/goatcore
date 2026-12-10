@@ -925,6 +925,78 @@ class RefreshRecordsOnlyThePublishedBinary(unittest.TestCase):
             self.assertEqual(f.read(), before)
 
 
+class RefreshRecordsAtTheTag(unittest.TestCase):
+    """`refresh` runs the released binary in a tree at the tag, not in the checkout
+    it is run from: main ahead of the tag holds files the release never read."""
+
+    def setUp(self):
+        import subprocess
+        import tempfile
+        self.tmp = tempfile.mkdtemp(prefix="compat-tag-", dir=os.environ.get("TMPDIR"))
+        self.repo = os.path.join(self.tmp, "repo")
+        os.makedirs(self.repo)
+
+        def git(*a):
+            return subprocess.run(["git", "-C", self.repo, "-c", "user.name=t", "-c", "user.email=t@example.org",
+                                   "-c", "commit.gpgsign=false", "-c", "tag.gpgsign=false", *a],
+                                  capture_output=True, text=True, check=True).stdout.strip()
+        self.git = git
+        git("init", "-q")
+        self.write("what.txt", "at the tag\n")
+        git("add", "what.txt")
+        git("commit", "-q", "-m", "release")
+        git("tag", "goatbuilder/v0.5.1")
+        self.tagged = git("rev-parse", "HEAD")
+        self.write("what.txt", "after the tag\n")
+        git("commit", "-q", "-am", "later")
+
+    def tearDown(self):
+        import shutil
+        shutil.rmtree(self.tmp, ignore_errors=True)
+
+    def write(self, name, text):
+        with open(os.path.join(self.repo, name), "w") as f:
+            f.write(text)
+
+    def test_the_release_tree_holds_the_tag_s_files_and_is_removed_after(self):
+        with compat.release_tree(self.repo, self.tagged) as tree:
+            with open(os.path.join(tree, "what.txt")) as f:
+                self.assertEqual(f.read(), "at the tag\n")
+            self.assertEqual(compat._git(tree, "rev-parse", "HEAD").strip(), self.tagged)
+        self.assertFalse(os.path.exists(tree))
+        self.assertNotIn(tree, self.git("worktree", "list"))
+
+    def test_refresh_runs_the_release_in_the_tag_s_tree(self):
+        seen = {}
+
+        def record(repo, root, tag, binary, b):
+            with open(os.path.join(repo, "what.txt")) as f:
+                seen["what"] = f.read()
+
+        root = os.path.join(self.tmp, "compat")
+        os.makedirs(root)
+        with open(os.path.join(root, "baseline.yaml"), "w") as f:
+            f.write("release: goatbuilder/v0.5.0\n")
+        os.makedirs(os.path.join(root, "documents"))
+        with open(os.path.join(root, "documents", "manifest.yaml"), "w") as f:
+            f.write("documents: []\nnot_kept: []\n")
+        binary = os.path.join(self.tmp, "goatbuilder-linux-amd64")
+        with open(binary, "w") as f:
+            f.write("#!/bin/sh\necho 'goatbuilder 0.5.1'\n")
+        os.chmod(binary, 0o700)
+        sums = os.path.join(self.tmp, "SHA256SUMS")
+        with open(sums, "w") as f:
+            f.write(f"{compat._sha256(binary)}  goatbuilder-linux-amd64\n")
+        saved = compat._refresh_last_release
+        compat._refresh_last_release = record
+        try:
+            rc = compat.refresh(self.repo, root, "goatbuilder/v0.5.1", binary, sums=sums)
+        finally:
+            compat._refresh_last_release = saved
+        self.assertEqual(rc, 0)
+        self.assertEqual(seen["what"], "at the tag\n")
+
+
 class OnePinList(unittest.TestCase):
     """compat and the upgrade tests (gate E1 to E3) read one list of published checksums.
 

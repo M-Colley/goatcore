@@ -60,7 +60,9 @@ python3 ops/goatbuilder/compat/compat.py refresh --tag goatbuilder/v$v --bin ./g
 of that `SHA256SUMS`, one that disagrees with the shared pin list for a
 release already pinned there, and one whose `--version` is not the tag's: a
 local build of main reports the same version as the last release, so the
-version alone proves nothing. It never writes the pin list, and `check` refuses
+version alone proves nothing. It runs the kept invocations in a temporary
+worktree at the tag's commit, removed when it ends, so a checkout ahead of the
+tag records what the release answers in its own tree. It never writes the pin list, and `check` refuses
 a `baseline.yaml` whose binary that list does not pin (it names the file). It rewrites
 `surface.json`, the documents and their exit codes, and
 `baseline.yaml`. Review the diff: a document or code that changed between the two
