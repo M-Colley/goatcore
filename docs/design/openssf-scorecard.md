@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Built: the practices in the rows marked built below. Not built: the rows marked so, and a Scorecard run in CI.** |
+| Status | **Built: the practices in the rows marked built below. Built: a weekly Scorecard run in CI that publishes the score and the README badge (`.github/workflows/scorecard.yml`). Not built: the rows marked so.** |
 | Anchor ADR | [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) |
 | Related | [ci-discipline.md](ci-discipline.md) (the rules for writing a workflow) · [codeql-coverage.md](codeql-coverage.md) · [ADR 0707](../adr/0707-rust-toolchain-pinning.md) (advisories that stay open are listed with a reason) · [`CONTRIBUTING.md`](../../CONTRIBUTING.md) |
 | Audience | anyone who adds a workflow, a dependency or a release, and the maintainers |
@@ -32,7 +32,7 @@ The State column tracks the current implementation; the measured scores are hist
 | Dependency-Update-Tool | 10 | 10 | **Built.** `.github/dependabot.yml` opens grouped weekly pull requests, at most five open per ecosystem, for digest-pinned Dockerfile bases, action pins, and the `gomod`, `npm`, `pip` and `cargo` manifests: every directory on `main` that holds a `go.mod`, a `package.json`, a `requirements*.txt` or `pyproject.toml`, or a Cargo workspace root. Zenoh's crates and its Python and TypeScript clients are ignored there: they move through `ops/upstream/upstream.py` ([upstream-upgrade-process.md](upstream-upgrade-process.md)). |
 | Binary-Artifacts, CI-Tests, Fuzzing, License, Packaging, Security-Policy | 10 | 10 | Built. |
 
-A weekly Scorecard workflow and the README badge are in pull request #695, a draft. Until it merges, no CI job runs Scorecard, and a result comes from a run by hand.
+`.github/workflows/scorecard.yml` runs Scorecard on `main` weekly, on a push to `main` that changes a workflow, `.github/dependabot.yml` or `SECURITY.md`, and on request. It publishes the result to scorecard.dev, which serves the README badge, and keeps the full result as a five-day run artifact; it does not upload to code scanning.
 
 ## Run Scorecard yourself
 
@@ -136,6 +136,5 @@ A new release workflow follows `wg-cp0-release.yml`: the job that writes `SHA256
 
 - A check that refuses a workflow that breaks rule W1, W2, W3 or W4. The rules are read by a reviewer and by Scorecard.
 - A check that refuses a lock file with an advisory that has no `osv-scanner.toml` entry. `rust-audit.yml` and the `go-vuln` job refuse vulnerabilities; neither reads `osv-scanner.toml`.
-- A Scorecard run in CI and the README badge (#695, draft).
 - Per-asset signatures and provenance on the `goat` and `goatbuilder` releases.
 - Registration for the OpenSSF Best Practices badge.
