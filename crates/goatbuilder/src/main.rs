@@ -1565,21 +1565,31 @@ pub enum UpdateAction {
     /// signature over `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the
     /// checks `update` makes before it installs, for the release workflow of
     /// `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>`
-    /// against that `SHA256SUMS`. Reads only. Exit 0 verified; 1 refused (GB-261
-    /// the signature, GB-074 a file)
+    /// against that `SHA256SUMS`. With `--bundle`, a goat or goatbuilder release
+    /// checked from its offline verification bundle, for the declared signers:
+    /// signatures, digests, provenance and SBOM, and the source commit (ADR 1317).
+    /// Reads only. Exit 0 verified; 1 refused (GB-261 a signature, GB-074 a file,
+    /// GB-647 the bundle, GB-648 the commit, GB-649 an attestation)
     #[command(name = "verify-release")]
     VerifyRelease {
         /// The downloaded release: its files, SHA256SUMS and SHA256SUMS.cosign-bundle.
         dir: PathBuf,
-        /// `<owner>/<repo>` the release was built and signed in.
-        #[arg(long, value_name = "OWNER/REPO")]
-        signer: String,
-        /// The release's version: its tag is `goatbuilder/v<version>`.
+        /// `<owner>/<repo>` the release was built and signed in. With
+        /// `--bundle`, a signer trusted beside the declared ones
+        #[arg(long, value_name = "OWNER/REPO", required_unless_present = "bundle")]
+        signer: Option<String>,
+        /// The release's version: its tag is `goatbuilder/v<version>`, or
+        /// `goat-cli-v<version>` for goat (with `--bundle`)
         #[arg(long)]
         version: String,
         /// A Sigstore trusted_root.json trusted beside the embedded public one.
         #[arg(long, value_name = "FILE")]
         trusted_root: Option<PathBuf>,
+        /// The release's offline verification bundle
+        /// (`<binary>-offline-bundle.tar`): check the signature, digests,
+        /// provenance and SBOM, and source commit from it (ADR 1317)
+        #[arg(long, value_name = "BUNDLE")]
+        bundle: Option<PathBuf>,
     },
 }
 
@@ -2058,7 +2068,7 @@ fn main() {
             }
             r
         }),
-        Cmd::Update { action: Some(UpdateAction::VerifyRelease { dir, signer, version, trusted_root }), .. } => update::verify_release(&update::VerifyRelease { dir, repo: signer, version, trusted_root: trusted_root.as_deref() }),
+        Cmd::Update { action: Some(UpdateAction::VerifyRelease { dir, signer, version, trusted_root, bundle }), .. } => update::verify_release(&update::VerifyRelease { dir, repo: signer.as_deref(), version, trusted_root: trusted_root.as_deref(), bundle: bundle.as_deref() }),
         Cmd::Update { action: None, site, check, force, allow_downgrade } => update::run(&repo, &update::Options { site: site.as_deref(), check: *check, force: *force, allow_downgrade: *allow_downgrade, output: cli.output, timeout: cli.timeout }),
         // Every converging verb goes through the one converger `select` gives
         // (gate D): the fixture's under --mock, else the push converger.

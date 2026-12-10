@@ -1156,11 +1156,11 @@ Replace this binary with the release its goatnet serves at `get.<site>.<zone>/go
 
 **Subcommands**
 
-- [`goatbuilder update verify-release`](#goatbuilder-update-verify-release) — Verify a downloaded goatbuilder release without installing it: the keyless signature over `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the checks `update` makes before it installs, for the release workflow of `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>` against that `SHA256SUMS`. Reads only. Exit 0 verified; 1 refused (GB-261 the signature, GB-074 a file)
+- [`goatbuilder update verify-release`](#goatbuilder-update-verify-release) — Verify a downloaded goatbuilder release without installing it: the keyless signature over `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the checks `update` makes before it installs, for the release workflow of `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>` against that `SHA256SUMS`. With `--bundle`, a goat or goatbuilder release checked from its offline verification bundle, for the declared signers: signatures, digests, provenance and SBOM, and the source commit (ADR 1317). Reads only. Exit 0 verified; 1 refused (GB-261 a signature, GB-074 a file, GB-647 the bundle, GB-648 the commit, GB-649 an attestation)
 
 ## `goatbuilder update verify-release`
 
-Verify a downloaded goatbuilder release without installing it: the keyless signature over `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the checks `update` makes before it installs, for the release workflow of `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>` against that `SHA256SUMS`. Reads only. Exit 0 verified; 1 refused (GB-261 the signature, GB-074 a file)
+Verify a downloaded goatbuilder release without installing it: the keyless signature over `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the checks `update` makes before it installs, for the release workflow of `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>` against that `SHA256SUMS`. With `--bundle`, a goat or goatbuilder release checked from its offline verification bundle, for the declared signers: signatures, digests, provenance and SBOM, and the source commit (ADR 1317). Reads only. Exit 0 verified; 1 refused (GB-261 a signature, GB-074 a file, GB-647 the bundle, GB-648 the commit, GB-649 an attestation)
 
 **Arguments**
 
@@ -1172,8 +1172,9 @@ Verify a downloaded goatbuilder release without installing it: the keyless signa
 
 | Flag | Description | Default |
 |---|---|---|
-| `--signer <SIGNER>` | `<owner>/<repo>` the release was built and signed in |  |
+| `--signer <SIGNER>` | `<owner>/<repo>` the release was built and signed in. With `--bundle`, a signer trusted beside the declared ones |  |
 | `--trusted-root <TRUSTED_ROOT>` | A Sigstore trusted_root.json trusted beside the embedded public one |  |
+| `--bundle <BUNDLE>` | The release's offline verification bundle (`<binary>-offline-bundle.tar`): check the signature, digests, provenance and SBOM, and source commit from it (ADR 1317) |  |
 
 ## `goatbuilder completion`
 

@@ -58,7 +58,7 @@ use x509_parser::prelude::*;
 
 /// The public Sigstore instance's trusted root (sigstore/root-signing,
 /// targets/trusted_root.json): Fulcio's CAs and Rekor's log keys.
-const EMBEDDED_ROOT: &str = include_str!("sigstore-trusted-root.json");
+pub(crate) const EMBEDDED_ROOT: &str = include_str!("sigstore-trusted-root.json");
 
 /// The environment variable naming an operator-supplied trusted_root.json,
 /// whose keys are trusted beside the embedded ones (an islanded site takes a
@@ -330,6 +330,41 @@ pub fn verify(
     })
 }
 
+/// A release's checksums file verified for its release workflow, with the
+/// commit the signing certificate names.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Tagged {
+    pub verified: Verified,
+    /// The certificate's source repository digest (1.3.6.1.4.1.57264.1.13),
+    /// lowercased hex; None when the certificate carries none.
+    pub source_digest: Option<String>,
+}
+
+/// [`verify`] for a release tagged `<tag_prefix><version>` (goat's
+/// `goat-cli-v`, goatbuilder's [`TAG_PREFIX`]), from either signature file
+/// a release publishes over its checksums: `format` is [`Format::Cosign`]
+/// for `SHA256SUMS.cosign-bundle` or [`Format::Sigstore`] for
+/// `SHA256SUMS.sigstore.json`. Returns the certificate's commit besides.
+pub fn verify_tagged(
+    sums: &[u8],
+    bundle: &str,
+    format: Format,
+    expect: &Expect,
+    tag_prefix: &str,
+    root: &TrustRoot,
+) -> Result<Tagged, Refusal> {
+    let (ids, log_index, integrated_time) = match format {
+        Format::Cosign => verified_bundle(sums, bundle, root)?,
+        Format::Sigstore => verified_sigstore_bundle(sums, bundle, root)?,
+        Format::Attestation => return Err(refuse("bundle", "an attestation is over a file of the release, not over its checksums file")),
+    };
+    let identity = check_identity_at(&ids, expect, tag_prefix)?;
+    Ok(Tagged {
+        verified: Verified { identity, log_index, integrated_time },
+        source_digest: ids.source_digest.map(|d| d.to_ascii_lowercase()),
+    })
+}
+
 /// Whose signature a release component (fleet-pins `artifact_type: release`,
 /// gate J23) must carry: GitHub's issuer, its repository as the source
 /// repository, the pin's tag as the source ref, and its declared signer, the
@@ -343,6 +378,15 @@ pub struct Component<'a> {
     /// `https://github.com/<owner>/<repo>/.github/workflows/<file>`, the
     /// component's `release.signer`, without a ref.
     pub signer: &'a str,
+}
+
+/// The workflow a release was triggered from, for [`verify_attestation_for_release`].
+#[derive(Debug, Clone, Copy)]
+pub struct ReleaseWorkflow<'a> {
+    /// Its file under `.github/workflows/` (`goatbuilder-release.yml`).
+    pub file: &'a str,
+    /// Its `name:` (`goatbuilder-release`).
+    pub name: &'a str,
 }
 
 /// Which signature a release's checksums file carries. The pins name it
@@ -374,7 +418,7 @@ pub fn verify_component(
         Format::Sigstore => verified_sigstore_bundle(sums, bundle, root)?,
         Format::Attestation => return Err(refuse("bundle", "an attestation is over a file of the release, not over its checksums file")),
     };
-    let identity = check_component_identity(&ids, expect)?;
+    let identity = check_component_identity(&ids, expect, None)?;
     Ok(Verified {
         identity,
         log_index,
@@ -553,10 +597,37 @@ pub fn verify_attestation(
     expect: &Component,
     root: &TrustRoot,
 ) -> Result<Attested, Refusal> {
+    attested(name, sha256, bundle, expect, None, root)
+}
+
+/// [`verify_attestation`], and the certificate also names `release` as the
+/// workflow that was triggered: its file is the Build Config URI at the tag,
+/// and its `name:` the legacy workflow name extension when the certificate has
+/// it. The offline bundle holds each asset's attestations to this (ADR 1317
+/// decision 3: the same signer, workflow and tag as the asset's signature).
+pub fn verify_attestation_for_release(
+    name: &str,
+    sha256: &str,
+    bundle: &str,
+    expect: &Component,
+    release: ReleaseWorkflow,
+    root: &TrustRoot,
+) -> Result<Attested, Refusal> {
+    attested(name, sha256, bundle, expect, Some(release), root)
+}
+
+fn attested(
+    name: &str,
+    sha256: &str,
+    bundle: &str,
+    expect: &Component,
+    release: Option<ReleaseWorkflow>,
+    root: &TrustRoot,
+) -> Result<Attested, Refusal> {
     let (e, proof, dsse) = sigstore_bundle::read_dsse(bundle)?;
     let signed = Signed::Dsse { payload_type: &dsse.payload_type, payload: &dsse.payload };
     let (ids, log_index, integrated_time) = logged(&e, &proof, signed, root)?;
-    let identity = check_component_identity(&ids, expect)?;
+    let identity = check_component_identity(&ids, expect, release)?;
     attestation::check_statement(&dsse.payload_type, &dsse.payload, name, sha256, expect, &ids.build_config)?;
     Ok(Attested {
         verified: Verified { identity, log_index, integrated_time },
@@ -1173,6 +1244,10 @@ struct Identity {
     workflow_name: Option<String>,
     workflow_repo: Option<String>,
     workflow_ref: Option<String>,
+    /// The source repository digest (1.3.6.1.4.1.57264.1.13): the commit
+    /// the workflow ran on, as hex. Optional here; the offline bundle's
+    /// commit check requires it (ADR 1317).
+    source_digest: Option<String>,
 }
 
 /// A DER UTF8String's text (Fulcio's 1.3.6.1.4.1.57264.1.8 and later
@@ -1243,6 +1318,7 @@ fn identity_of(c: &X509Certificate) -> Result<Identity, Refusal> {
         workflow_name: ext("1.3.6.1.4.1.57264.1.4", false),
         workflow_repo: ext("1.3.6.1.4.1.57264.1.5", false),
         workflow_ref: ext("1.3.6.1.4.1.57264.1.6", false),
+        source_digest: ext("1.3.6.1.4.1.57264.1.13", true),
     })
 }
 
@@ -1250,6 +1326,11 @@ fn identity_of(c: &X509Certificate) -> Result<Identity, Refusal> {
 /// repository (GitHub names are matched without case), the tag of the served
 /// version, and the release workflow at that tag. Returns the Build Config URI.
 fn check_identity(i: &Identity, e: &Expect) -> Result<String, Refusal> {
+    check_identity_at(i, e, TAG_PREFIX)
+}
+
+/// [`check_identity`] for a release whose tag is `<tag_prefix><version>`.
+fn check_identity_at(i: &Identity, e: &Expect, tag_prefix: &str) -> Result<String, Refusal> {
     if i.issuer != GITHUB_ISSUER {
         return Err(refuse(
             "identity",
@@ -1266,7 +1347,7 @@ fn check_identity(i: &Identity, e: &Expect) -> Result<String, Refusal> {
             ),
         ));
     }
-    let tag = format!("refs/tags/{TAG_PREFIX}{}", e.version);
+    let tag = format!("refs/tags/{tag_prefix}{}", e.version);
     if i.source_ref != tag {
         return Err(refuse(
             "identity",
@@ -1331,7 +1412,7 @@ fn said(s: &str) -> String {
     }
 }
 
-fn check_component_identity(i: &Identity, e: &Component) -> Result<String, Refusal> {
+fn check_component_identity(i: &Identity, e: &Component, release: Option<ReleaseWorkflow>) -> Result<String, Refusal> {
     if i.issuer != GITHUB_ISSUER {
         return Err(refuse(
             "identity",
@@ -1366,10 +1447,21 @@ fn check_component_identity(i: &Identity, e: &Component) -> Result<String, Refus
             format!("the certificate's SAN is {}, not {}@{tag} (the component's release.signer at the pin's tag)", said(&i.san), e.signer),
         ));
     }
-    let legacy = [
+    let mut legacy = vec![
         ("workflow repository (1.3.6.1.4.1.57264.1.5)", &i.workflow_repo, e.repo.to_string(), true),
         ("workflow ref (1.3.6.1.4.1.57264.1.6)", &i.workflow_ref, tag.clone(), false),
     ];
+    if let Some(w) = release {
+        let tail = format!("/.github/workflows/{}@{tag}", w.file);
+        let triggered = i.build_config.strip_suffix(&tail).is_some_and(|head| head.eq_ignore_ascii_case(&repo));
+        if !triggered {
+            return Err(refuse(
+                "identity",
+                format!("the Build Config URI is {}, not {repo}{tail} (the release workflow at the pin's tag)", said(&i.build_config)),
+            ));
+        }
+        legacy.push(("workflow name (1.3.6.1.4.1.57264.1.4)", &i.workflow_name, w.name.to_string(), false));
+    }
     for (what, got, want, any_case) in legacy {
         if let Some(got) = got {
             let same = if any_case { got.eq_ignore_ascii_case(&want) } else { *got == want };
@@ -2002,5 +2094,45 @@ mod tests {
         assert!(verify_signer(b"another manifest\n", &b, &root).is_err());
         let other = TrustRoot::parse(&stand_in::Sigstore::new().trusted_root(), "another").unwrap();
         assert!(verify_signer(b"manifest\n", &b, &other).is_err());
+    }
+}
+
+#[cfg(test)]
+mod release_workflow_tests {
+    use super::*;
+
+    const REPO: &str = "example-org/example-tool";
+    const TAG: &str = "tool/v1.2.0";
+    const SIGNER: &str = "https://github.com/example-org/example-tool/.github/workflows/_release-binary.yml";
+
+    fn ids(build_config: &str, workflow_name: Option<&str>) -> Identity {
+        Identity {
+            issuer: GITHUB_ISSUER.into(),
+            source_repo: format!("https://github.com/{REPO}"),
+            source_ref: format!("refs/tags/{TAG}"),
+            build_config: build_config.into(),
+            san: format!("{SIGNER}@refs/tags/{TAG}"),
+            workflow_name: workflow_name.map(String::from),
+            workflow_repo: None,
+            workflow_ref: None,
+            source_digest: None,
+        }
+    }
+
+    const C: Component<'static> = Component { repo: REPO, tag: TAG, signer: SIGNER };
+
+    const RELEASE: ReleaseWorkflow<'static> = ReleaseWorkflow { file: "tool-release.yml", name: "tool-release" };
+
+    #[test]
+    fn an_attestation_held_to_the_release_workflow_refuses_another_workflow_on_the_same_tag() {
+        let ours = format!("https://github.com/{REPO}/.github/workflows/tool-release.yml@refs/tags/{TAG}");
+        let other = format!("https://github.com/{REPO}/.github/workflows/other.yml@refs/tags/{TAG}");
+        assert!(check_component_identity(&ids(&ours, Some("tool-release")), &C, Some(RELEASE)).is_ok());
+        let refused = check_component_identity(&ids(&other, None), &C, Some(RELEASE)).unwrap_err();
+        assert!(format!("{refused:?}").contains("Build Config URI"), "{refused:?}");
+        let named = check_component_identity(&ids(&ours, Some("other")), &C, Some(RELEASE)).unwrap_err();
+        assert!(format!("{named:?}").contains("workflow name"), "{named:?}");
+        // Without a release workflow the check holds the signer and the tag only, as before.
+        assert!(check_component_identity(&ids(&other, None), &C, None).is_ok());
     }
 }

@@ -1,0 +1,6 @@
+---
+heading: For someone deploying
+title: Added: update verify-release --bundle checks a goat or goatbuilder release from its offline verification bundle
+---
+
+`goatbuilder update verify-release <DIR> --version <version> --bundle <BUNDLE>` checks a release on a machine with no network, from the release's `<binary>-offline-bundle.tar` (ADR 1317). Trust comes only from this binary: its embedded Sigstore trusted root and its declared release signers, with `--signer` an addition. It refuses a bundle member its layout version does not name (GB-647). It checks four things: `SHA256SUMS` from both its signature files; every file in `<DIR>` against `SHA256SUMS` or the bundle's copy; each asset's own signature, SLSA provenance and SBOM attestation, each row reading only its own predicate (GB-649); and the source commit, which the signing certificates name and the bundle's git tag and commit must match (GB-648). goat releases (`goat-cli-v<version>`) verify too, with goat's release workflow declared beside goatbuilder's. Accepting the SBOM predicate is designed, not built: until it is, a binary present in `<DIR>` is refused at the SBOM row. No release carries a bundle yet. Without `--bundle`, the verb works as before. (#2966)

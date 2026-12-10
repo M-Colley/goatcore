@@ -6,10 +6,12 @@ stdout = """
 Verify a downloaded goatbuilder release without installing it: the keyless signature over
 `<DIR>/SHA256SUMS` (`SHA256SUMS.cosign-bundle`), with the checks `update` makes before it installs,
 for the release workflow of `--signer` at `goatbuilder/v<version>`; then every other file in `<DIR>`
-against that `SHA256SUMS`. Reads only. Exit 0 verified; 1 refused (GB-261 the signature, GB-074 a
-file)
+against that `SHA256SUMS`. With `--bundle`, a goat or goatbuilder release checked from its offline
+verification bundle, for the declared signers: signatures, digests, provenance and SBOM, and the
+source commit (ADR 1317). Reads only. Exit 0 verified; 1 refused (GB-261 a signature, GB-074 a file,
+GB-647 the bundle, GB-648 the commit, GB-649 an attestation)
 
-Usage: goatbuilder update verify-release [OPTIONS] --signer <OWNER/REPO> --version <VERSION> <DIR>
+Usage: goatbuilder update verify-release [OPTIONS] --version <VERSION> <DIR>
 
 Arguments:
   <DIR>  The downloaded release: its files, SHA256SUMS and SHA256SUMS.cosign-bundle
@@ -17,11 +19,16 @@ Arguments:
 Options:
   -o, --output <OUTPUT>      Output format: a table for a person; JSON or YAML for a program
                              [default: table] [possible values: table, json, yaml]
-      --signer <OWNER/REPO>  `<owner>/<repo>` the release was built and signed in
+      --signer <OWNER/REPO>  `<owner>/<repo>` the release was built and signed in. With `--bundle`,
+                             a signer trusted beside the declared ones
   -C, --repo <DIR>           The repository root. Defaults to the checkout this binary is run in
-      --version <VERSION>    The release's version: its tag is `goatbuilder/v<version>`
+      --version <VERSION>    The release's version: its tag is `goatbuilder/v<version>`, or
+                             `goat-cli-v<version>` for goat (with `--bundle`)
       --trusted-root <FILE>  A Sigstore trusted_root.json trusted beside the embedded public one
       --yes                  Confirm a declarative verb without prompting (for automation)
+      --bundle <BUNDLE>      The release's offline verification bundle
+                             (`<binary>-offline-bundle.tar`): check the signature, digests,
+                             provenance and SBOM, and source commit from it (ADR 1317)
       --frozen               Refuse any run that would need to fast-forward the checkout (strict C3)
       --offline              An islanded site: do not fetch the trunk; judge the checkout against
                              the cached one, and record the run as offline (C3;

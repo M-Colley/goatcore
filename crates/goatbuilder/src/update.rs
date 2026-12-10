@@ -31,6 +31,7 @@
 //! `GOATBUILDER_NO_VERSION_CHECK` (or goat's `GOAT_NO_VERSION_CHECK`).
 
 
+pub(crate) mod offline;
 pub(crate) mod signature;
 
 use std::io::{IsTerminal, Read};
@@ -196,7 +197,7 @@ fn latest(agent: &ureq::Agent, base: &str, total: Duration) -> std::result::Resu
         .ok_or_else(|| format!("{url} names no version"))
 }
 
-fn ok(name: &str, detail: String) -> Check {
+pub(crate) fn ok(name: &str, detail: String) -> Check {
     Check { name: name.into(), ok: true, detail, fix: None }
 }
 
@@ -336,7 +337,7 @@ fn signed(repo: &Path, agent: &ureq::Agent, base: &str, asset: &str, want: &str,
 
 /// The digest SHA256SUMS lists for `name` (`<sha256>  <name>`, a leading `*`
 /// on the name ignored), lowercased; None when it does not list `name`.
-fn listed(sums: &str, name: &str) -> Option<String> {
+pub(crate) fn listed(sums: &str, name: &str) -> Option<String> {
     sums.lines().find_map(|l| {
         let mut f = l.split_whitespace();
         let (d, n) = (f.next()?, f.next()?);
@@ -351,33 +352,44 @@ fn listed(sums: &str, name: &str) -> Option<String> {
 /// `goatbuilder/v<version>`), and every other file in `<dir>` against that
 /// SHA256SUMS: a file at the digest SHA256SUMS lists for it, and a
 /// `<asset>.sha256` naming the digest SHA256SUMS lists for `<asset>`.
+/// With `bundle`, the four checks of the offline verification bundle
+/// instead (update/offline.rs, ADR 1317).
 pub struct VerifyRelease<'a> {
     pub dir: &'a Path,
-    /// `<owner>/<repo>` the release was built in.
-    pub repo: &'a str,
+    /// `<owner>/<repo>` the release was built in. Required without
+    /// `bundle`; with it, a signer trusted beside the declared ones.
+    pub repo: Option<&'a str>,
     /// The release's version (`0.6.1`), its tag `goatbuilder/v<version>`.
     pub version: &'a str,
     /// A trusted_root.json trusted beside the embedded public one.
     pub trusted_root: Option<&'a Path>,
+    /// The release's offline verification bundle (`--bundle`).
+    pub bundle: Option<&'a Path>,
 }
 
 pub fn verify_release(o: &VerifyRelease) -> Result<Report> {
     let plain = |s: &str| !s.is_empty() && s.chars().all(|c| c.is_ascii_alphanumeric() || "._-+/".contains(c));
-    if !plain(o.repo) || o.repo.matches('/').count() != 1 {
-        return Err(goat_errors::coded("GB-242", format!("--signer '{}' is not <owner>/<repo>", o.repo)).into());
+    if let Some(repo) = o.repo.filter(|r| !plain(r) || r.matches('/').count() != 1) {
+        return Err(goat_errors::coded("GB-242", format!("--signer '{repo}' is not <owner>/<repo>")).into());
     }
     if !plain(o.version) || o.version.contains('/') {
-        return Err(goat_errors::coded("GB-242", format!("--version '{}' is not a version (the release tag is goatbuilder/v<version>)", o.version)).into());
+        return Err(goat_errors::coded("GB-242", format!("--version '{}' is not a version (the release tag is goatbuilder/v<version>, or goat-cli-v<version> for goat)", o.version)).into());
     }
+    if let Some(bundle) = o.bundle {
+        return offline::verify(&offline::Bundled { dir: o.dir, bundle, version: o.version, signer: o.repo, trusted_root: o.trusted_root });
+    }
+    let Some(repo) = o.repo else {
+        return Err(goat_errors::coded("GB-242", "verify-release takes --signer <OWNER/REPO>, or --bundle <BUNDLE>").into());
+    };
     let read = |name: &str| std::fs::read(o.dir.join(name));
     let sums = read("SHA256SUMS").map_err(|e| goat_errors::coded(SIGNATURE_REFUSED, format!("refused: {}/SHA256SUMS cannot be read ({e}) (check: sums)", o.dir.display())))?;
     let bundle = read("SHA256SUMS.cosign-bundle").map_err(|e| goat_errors::coded(SIGNATURE_REFUSED, format!("refused: the release has no signature over SHA256SUMS, {}/SHA256SUMS.cosign-bundle ({e}) (check: bundle)", o.dir.display())))?;
     let root = signature::TrustRoot::resolve_with(o.trusted_root).map_err(|e| goat_errors::coded(SIGNATURE_REFUSED, format!("refused: cannot read the trusted root: {e} (check: trusted-root)")))?;
-    let expect = signature::Expect { signer: o.repo, version: o.version, workflow: signature::RELEASE_WORKFLOW, signing_workflow: signature::SIGNING_WORKFLOW, workflow_name: signature::RELEASE_WORKFLOW_NAME };
+    let expect = signature::Expect { signer: repo, version: o.version, workflow: signature::RELEASE_WORKFLOW, signing_workflow: signature::SIGNING_WORKFLOW, workflow_name: signature::RELEASE_WORKFLOW_NAME };
     let v = signature::verify(&sums, &String::from_utf8_lossy(&bundle), &expect, &root).map_err(|r| {
         goat_errors::coded(
             SIGNATURE_REFUSED,
-            format!("refused: SHA256SUMS does not verify for the {} release workflow at {}{}: {r} (check: {})", o.repo, signature::TAG_PREFIX, o.version, r.check),
+            format!("refused: SHA256SUMS does not verify for the {} release workflow at {}{}: {r} (check: {})", repo, signature::TAG_PREFIX, o.version, r.check),
         )
     })?;
     let sums = String::from_utf8_lossy(&sums).to_string();
@@ -423,7 +435,7 @@ fn sig_refused(why: String) -> anyhow::Error {
 }
 
 /// The catalog code for a signature that does not verify.
-const SIGNATURE_REFUSED: &str = "GB-261";
+pub(crate) const SIGNATURE_REFUSED: &str = "GB-261";
 
 /// A release signer goatbuilder declares (ADR 1252, "The certificate fields
 /// matched"): the `<owner>/<repo>` whose release workflow signs a release's
@@ -460,16 +472,46 @@ const RELEASE_SIGNERS: &[Declared] = &[Declared {
     signing_workflow: signature::SIGNING_WORKFLOW,
 }];
 
+/// A release goatbuilder verifies (ADR 1317 decision 4): its tag prefix, the
+/// component name its files start with, and the workflow that is triggered
+/// on its tag, which calls the declared signers' signing workflow. Every
+/// declared signer signs every release here; the overlap rule of ADR 1252
+/// applies to each. The first is goatbuilder's own, the one `update` installs.
+pub(crate) struct Release {
+    pub tag_prefix: &'static str,
+    pub component: &'static str,
+    pub release_workflow: &'static str,
+    pub workflow_name: &'static str,
+}
+
+pub(crate) const RELEASES: &[Release] = &[
+    Release { tag_prefix: signature::TAG_PREFIX, component: "goatbuilder", release_workflow: signature::RELEASE_WORKFLOW, workflow_name: signature::RELEASE_WORKFLOW_NAME },
+    Release { tag_prefix: "goat-cli-v", component: "goat", release_workflow: "goat-release.yml", workflow_name: "goat-release" },
+];
+
+/// Who may have signed `release`: [`release_signers`] with the release's
+/// own workflow (goatbuilder's are the declared entries' as they stand).
+pub(crate) fn signers_for(release: &Release, configured: Option<&str>) -> Vec<Signer> {
+    let mut signers = release_signers(configured.map(str::to_string));
+    if release.tag_prefix != signature::TAG_PREFIX {
+        for s in &mut signers {
+            s.workflow = release.release_workflow.into();
+            s.workflow_name = release.workflow_name.into();
+        }
+    }
+    signers
+}
+
 /// A release signer: the repository, and its two workflow file names.
 #[derive(Debug, Clone, PartialEq, Eq)]
-struct Signer {
-    repo: String,
+pub(crate) struct Signer {
+    pub repo: String,
     /// The Build Config URI's workflow.
-    workflow: String,
+    pub workflow: String,
     /// The SAN's workflow.
-    signing_workflow: String,
+    pub signing_workflow: String,
     /// The workflow name extension's value.
-    workflow_name: String,
+    pub workflow_name: String,
 }
 
 /// The checkout's configured addition: repo.release_source, else
@@ -496,7 +538,7 @@ fn release_signers(configured: Option<String>) -> Vec<Signer> {
 
 /// The first signer `verify` accepts; when none does, each signer's repository
 /// with its refusal, in order.
-fn first_verified<V>(signers: &[Signer], mut verify: impl FnMut(&Signer) -> std::result::Result<V, String>) -> std::result::Result<V, Vec<(String, String)>> {
+pub(crate) fn first_verified<V>(signers: &[Signer], mut verify: impl FnMut(&Signer) -> std::result::Result<V, String>) -> std::result::Result<V, Vec<(String, String)>> {
     let mut refused = Vec::new();
     for s in signers {
         match verify(s) {

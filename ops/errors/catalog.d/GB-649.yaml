@@ -1,0 +1,15 @@
+code: GB-649
+tool: goatbuilder
+title: an asset's own signature, provenance or SBOM attestation is missing or does not verify
+what: "`goatbuilder update verify-release --bundle` checks each release asset present in the directory against its own records in the offline verification bundle: its signature (`<asset>.sigstore.json`), its SLSA provenance (`<component>.intoto.jsonl`) and, the docs archive excepted, its SBOM attestation (`<component>.spdx.intoto.jsonl`), each for the declared signer's release workflow at the release's tag and naming the asset's sha256. One is missing from the bundle or does not verify. The message names the asset and the check. Nothing was verified."
+causes:
+  - "the asset was changed after it was signed, or is another release's"
+  - "the bundle is from a release cut before its assets carried their own signature, provenance and SBOM"
+  - "the attestation was made by another workflow, repository or tag"
+fixes:
+  - "download the asset and the release's <binary>-offline-bundle.tar again, from the same release"
+  - "for a release with no per-asset records: verify it without --bundle (goatbuilder update verify-release <DIR> --signer <OWNER/REPO> --version <version>)"
+read: docs/design/goatbuilder-distribution.md
+exit: 1
+matches:
+  - "GB-649: "
