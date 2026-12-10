@@ -78,7 +78,7 @@ The store boundary in Go is clean: SQL lives only in `portal/internal/registry`,
 
 **Plain:** last-write-wins is safe when two sites never change the same row. Every write
 across the four stores is put in one of five classes, and each class has a rule that
-keeps sites apart or makes the merge order-free. The per-path assignment, 145 paths with
+keeps sites apart or makes the merge order-free. The per-path assignment, 148 paths with
 file:line, is [`island-mode-write-inventory.md`](island-mode-write-inventory.md).
 
 | # | Class | Rule | Portal | Console | NetBird | Kratos / Hydra |

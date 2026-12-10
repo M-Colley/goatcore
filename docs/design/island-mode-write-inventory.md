@@ -7,7 +7,7 @@ it is safe only if every write is shaped so the merge after the link returns los
 design sorts writes into five classes, each with a rule. This document lists every place goat
 writes to the portal registry, the id console, NetBird management or Kratos/Hydra, gives each
 one class, names the schema change it needs and the partition-harness scenario that proves it.
-145 write paths fit as follows: 20 in class 1, 32 in class 2, 18 in class 3, 14 in class 4,
+148 write paths fit as follows: 23 in class 1, 32 in class 2, 18 in class 3, 14 in class 4,
 24 in class 5, 6 local-only, and 31 that fit no class as the code stands. §8 names 15 shapes
 that break the model: 12 cover those 31 paths, and 3 more (X2, X4, X14) break paths that are
 otherwise in classes 2 and 3. Each shape has a rule that resolves it. §9 lists what the design
@@ -40,11 +40,11 @@ Counts per store:
 | Store | 1 | 2 | 3 | 4 | 5 | L | X | Total |
 |---|---|---|---|---|---|---|---|---|
 | Portal (§3) | 12 | 18 | 3 | 3 | 7 | 6 | 11 | 60 |
-| Console (§4) | 5 | 12 | 9 | 9 | 3 | 0 | 10 | 48 |
+| Console (§4) | 8 | 12 | 9 | 9 | 3 | 0 | 10 | 51 |
 | NetBird, writes made by goat (§5) | 3 | 0 | 3 | 0 | 7 | 0 | 6 | 19 |
 | Kratos and Hydra, outside the console (§6) | 0 | 2 | 3 | 2 | 4 | 0 | 4 | 15 |
 | Scripts that write SQLite directly (§7) | 0 | 0 | 0 | 0 | 3 | 0 | 0 | 3 |
-| **All** | **20** | **32** | **18** | **14** | **24** | **6** | **31** | **145** |
+| **All** | **23** | **32** | **18** | **14** | **24** | **6** | **31** | **148** |
 
 Eight more scripts open the SQLite files read-only (§7).
 
@@ -235,6 +235,9 @@ Every recovery code the console mints is recorded (ADR 1319 decision 11): one ro
 | # | Route → method | Today | Class | Change | Scenario |
 |---|---|---|---|---|---|
 | C48 | every recovery-code mint → `Store.RecordRecoveryMint` `recovery_mints.go` | `recovery_code_mints` row with a random id, stamped with the minting site; insert-only (built) | **1** | — | not built |
+| C49 | a recovery code that needs a second person (`docs/design/recovery-code-approval.md` §3) → `Store.CreateRecoveryRequest` `recovery_requests.go` | `recovery_mint_requests` row with a random id, stamped with the requesting site; insert-only (built in the store; the route is not built) | **1** | — | not built |
+| C50 | its approval → `Store.ApproveRecoveryRequest` `recovery_requests.go` | `recovery_mint_approvals` row keyed (request, site), so two sites that approve while cut off write two rows; the earliest names the approver; insert-only (built in the store; the route is not built) | **1** | — | not built |
+| C51 | its release → `Store.UseRecoveryRequest` `recovery_requests.go` | `recovery_mint_request_uses` row keyed (request, site), written before the code is minted, so one site releases a request once; insert-only (built in the store; the route is not built) | **1** | a request released at two sites while cut off is a resolution-queue entry (designed, not built) | not built |
 
 ### 4.4 Kratos admin writes from the console (`internal/kratos/client.go`)
 

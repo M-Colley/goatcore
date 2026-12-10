@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | **Designed, not built.** It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
+| Status | **Built in part**: the store's tables and decision check (§5 step 2a). It uses the record of every mint, `recovery_code_mints` (`ops/goat-id-console/internal/onboardstore/recovery_mints.go`, inventory C48) |
 | Decides | how goat-id-console applies ADR 1319 decision 11's second approval |
 | Companions | [`phoenix-import.md`](phoenix-import.md) (§4 tiers, §7 approvals), [`island-mode-write-inventory.md`](island-mode-write-inventory.md) (§4.3a) |
 
@@ -108,7 +108,8 @@ release follow §3. A privileged person's check and approval are by two differen
 | Step | What | Status |
 |---|---|---|
 | 1 | The subject read and the three cases of §2, with the first enrolment conditions and the privileged rows the console reads | designed, not built |
-| 2 | `recovery_mint_requests`, `recovery_mint_approvals`, `recovery_mint_request_uses`, the decision check and the three routes of §3 | designed, not built |
+| 2a | `recovery_mint_requests`, `recovery_mint_approvals`, `recovery_mint_request_uses` and the decision check, in the store (`internal/onboardstore/recovery_requests.go`, inventory C49 to C51) | built |
+| 2b | The three routes of §3 | designed, not built |
 | 3 | `GOATNET_REBUILD_APPROVERS` in the console's role and configuration | designed, not built |
 | 4 | The queue page | designed, not built |
 | 5 | The import's request for a released person (§4) | designed, not built |

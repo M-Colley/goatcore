@@ -69,9 +69,10 @@ var Tables = []string{"onboard_proposals", "onboard_invites", "ssh_keys", "opera
 // onboard_action_outcomes, a release's outcome (outcomes.go).
 // admin_invites holds the console's admin invites and admin_invite_uses each
 // site's accept of one, insert-only (admin_invites.go).
-// recovery_code_mints records every recovery code minted, insert-only
-// (recovery_mints.go).
-var ReplicatedTables = []string{"operator_key_requesters", "goat_revocations", "onboard_action_outcomes", "admin_invites", "admin_invite_uses", "recovery_code_mints"}
+// recovery_code_mints records every recovery code minted, and the three
+// recovery_mint_* tables a code that needs a second person, all insert-only
+// (recovery_mints.go, recovery_requests.go).
+var ReplicatedTables = []string{"operator_key_requesters", "goat_revocations", "onboard_action_outcomes", "admin_invites", "admin_invite_uses", "recovery_code_mints", "recovery_mint_requests", "recovery_mint_approvals", "recovery_mint_request_uses"}
 
 // Store wraps the Postgres handle for the onboarding tables.
 type Store struct {
@@ -227,6 +228,12 @@ func Open(dsn string, opts ...Option) (*Store, error) {
 	// The record of every recovery code minted (recovery_mints.go), with a
 	// site or without.
 	if err := openRecoveryMints(ctx, db); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	// The requests behind a recovery code that needs a second person
+	// (recovery_requests.go), with a site or without.
+	if err := openRecoveryRequests(ctx, db); err != nil {
 		_ = db.Close()
 		return nil, err
 	}

@@ -370,6 +370,12 @@ spock_mesh_id_console_onboard_tables:
   # console mints (inventory C48, ADR 1319 decision 11), made by every Open.
   # Insert-only; never copied by store-migrate.
   - recovery_code_mints
+  # onboardstore.ReplicatedTables: a recovery code that needs a second person
+  # (inventory C49 to C51): the request, each site's approval and each site's
+  # release. Insert-only; never copied by store-migrate.
+  - recovery_mint_requests
+  - recovery_mint_approvals
+  - recovery_mint_request_uses
 
 spock_mesh_id_console_orgs_tables:
   - orgs
