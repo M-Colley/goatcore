@@ -27,6 +27,7 @@ That `goat hello` runs against an **in-process sandbox** — a fully simulated f
 - **[Install & verify](install.md)** — every platform, with checksum verification.
 - **[Languages](languages.md)** — goat speaks 28 NATO-member languages plus Ukrainian (and one for fun).
 - **[Troubleshooting](troubleshooting.md)** — when something's red, start here.
+- **[Newcomer questions](faq.md)** — the questions people ask in their first days, answered.
 - **[Command reference](reference.md)** — every command and flag, generated from the binary itself.
 
 ## A note on output

@@ -16,13 +16,13 @@ goat status      # one-glance health: router port + a real mTLS session + portal
 ```text
 goat sub 'acme/radar1/tracks'             # watch a topic live (Ctrl-C to stop)
 goat sub 'acme/**'                        # a whole subtree
-goat pub acme/radar1/tracks '{"t":1}'     # publish a payload
+goat pub acme/radar1/tracks --payload '{"t":1}'   # publish a payload
 ```
 
 Want to see the ripple a publish sets off? Add `--narrate`:
 
 ```text
-goat pub acme/radar1/tracks '{"t":1}' --narrate
+goat pub acme/radar1/tracks --payload '{"t":1}' --narrate
 ```
 
 ## Work with topics
