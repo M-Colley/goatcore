@@ -3,7 +3,7 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="../../assets/goatbuilder-roles-dark.svg">
-    <img src="../../assets/goatbuilder-roles-light.svg" width="760" alt="Fourteen machine roles on one site plan, and a place for your own. goatbuilder builds thirteen of them today (core, obs, phone, break-glass, network-gear jump box, goat-processors, federation and simple boundaries, octo-pod, Billie node with its kids, vendor gateway, first-bite, and network tap) plus custom overlay roles; scapegoat is designed as a target type.">
+    <img src="../../assets/goatbuilder-roles-light.svg" width="760" alt="Fourteen machine roles on one site plan, and a place for your own. goatbuilder builds all fourteen today (core, obs, phone, break-glass, network-gear jump box, goat-processors, federation and simple boundaries, octo-pod, Billie node with its kids, scapegoat, vendor gateway, first-bite, and network tap) plus custom overlay roles.">
   </picture>
 </p>
 

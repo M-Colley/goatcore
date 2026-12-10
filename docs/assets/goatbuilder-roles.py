@@ -2,7 +2,7 @@
 """Draw goatbuilder-roles-light.svg and goatbuilder-roles-dark.svg: the machine
 roles of a goatnet, solid where goatbuilder builds one today and dashed where it
 is designed as a target type. Change a role's status here (the sixth field of
-its row: 1 built, 0 designed) and run:
+its row: 1 built, 0 designed), update RELEASE and LABEL to match, and run:
 
     python3 -I docs/assets/goatbuilder-roles.py            # write both files
     python3 -I docs/assets/goatbuilder-roles.py --check    # fail if either differs
@@ -18,18 +18,20 @@ T=[
 ('obs',['obs'],'Host site','host','host-class, cloud',1,'Observability and storage for the site. Runs as an A and B pair.','goatbuilder standup; goatbuilder join-node --class obs.',None),
 ('phone',['phone'],'Host site','phone','phone',1,'A phone as a full core joiner, reached over a USB cable until it is on the mesh.','goatbuilder join-node --class phone --via usb.',None),
 ('own',['your own','role'],'Your own','either','any family you declare',1,'A role or service that stays private. Its file lives in your overlay and its plays in your own repository; goatbuilder fetches them with your access and checks the digest and signer.','ops/goatbuilder/overlay/targets/ and overlay/families/; goatbuilder join-node and doctor --target read them.',None),
-('breakglass',['break-glass'],'Access','small','small computer',1,"The way in to the site's goat machines when the mesh and the control plane are both down.",'goatbuilder standup phase 14; goatbuilder join-node --class breakglass.',None),
-('network-jump',['jump box'],'Access','small','small computer',1,'The way in to switches, routers and out-of-band management. Network gear only.','goatbuilder join-node --class network-jump.',None),
+('breakglass',['break-glass'],'Access','either','small computer or host-class',1,"The way in to the site's goat machines when the mesh and the control plane are both down.",'goatbuilder standup phase 14; goatbuilder join-node --class breakglass.',None),
+('network-jump',['jump box'],'Access','either','small computer or host-class',1,'The way in to switches, routers and out-of-band management. Network gear only.','goatbuilder join-node --class network-jump.',None),
 ('processors',['goat-','processors'],'Processing','host','host-class',1,'Correlation, fusion, filtering and quality on translated track data.','goatbuilder join-node --class goat-processors installs the pinned goat-processors-runner release and runs its acceptance replay.','goat-processors'),
 ('federation',['federation','boundary'],'Boundary','either','small computer or host-class',1,'The edge router that peers with another goatnet.','goatbuilder join-node --class federation-boundary builds the edge router; goatbuilder federate sets up each peering.',None),
 ('simple',['simple','boundary'],'Boundary','either','small computer or host-class',1,'Sends selected data out to a receiver that does not run goat.','goatbuilder join-node --class simple-boundary builds the sender and boundary monitor from the group declaration.',None),
 ('octo-pod',['octo-pod'],'Edge','either','small computer or host-class',1,'Edge gateway: takes in feeds, records and audits them, and releases chosen feeds to the fabric.','goatbuilder join-node --class octo-pod installs the pinned octo-pod release and verifies it.','octo-pod'),
-('sensor',['Billie node'],'Edge','kids','small computer',1,'The sensor node. It runs the Open Billie platform and one billie kid per sensor: a kid decodes that sensor and hands over a track, and the platform writes CoT, ASTERIX CAT062 or SAPIENT to the fabric.','goatbuilder join-node --class billie installs the pinned Open Billie platform and each declared sensor kid.','open-billie'),
-('scapegoat',['scapegoat'],'Edge','small','small computer',0,'A service on a Billie node, for a sensor that sends nothing until a C2 system speaks to it first. scapegoat speaks first. Protocols are plugins, and a private one stays in its own overlay.','Its own installer. The public repository is not published yet.',None),
-('vendor',['vendor','gateway'],'Edge','small','small computer',1,'Runs the vendor bridges, one package per vendor.','goatbuilder join-node --class vendor-gateway installs pinned vendor-bridge releases (such as vendor-bridge-picogrid-ecn).','open-entity-gateway'),
+('sensor',['Billie node'],'Edge','kids','small computer or host-class',1,'The sensor node. It runs the Open Billie platform and one billie kid per sensor: a kid decodes that sensor and hands over a track, and the platform writes CoT, ASTERIX CAT062 or SAPIENT to the fabric.','goatbuilder join-node --class billie installs the pinned Open Billie platform and each declared sensor kid.','open-billie'),
+('scapegoat',['scapegoat'],'Edge','either','small computer or host-class',1,'For a sensor that sends nothing until a C2 system speaks to it first: scapegoat speaks first and forwards what the sensor sends. Protocols are plugins, and a private one stays in its own overlay.','goatbuilder join-node --class scapegoat installs the pinned scapegoat release where the pins opt the group in, with the machine\'s site file.','scapegoat'),
+('vendor',['vendor','gateway'],'Edge','either','small computer or host-class',1,'Runs the vendor bridges, one package per vendor.','goatbuilder join-node --class vendor-gateway installs pinned vendor-bridge releases (such as vendor-bridge-picogrid-ecn).','open-entity-gateway'),
 ('first-bite',['first-bite'],'Edge','either','small computer or host-class',1,'Decodes binary messages from a network tap and hands them to authorized software.','goatbuilder join-node --class first-bite installs the pinned, attested first-bite release.','first-bite'),
-('tap',['network','tap'],'Edge','small','small computer or host-class',1,'Records one Ethernet link, and can hand chosen traffic to a decoder. The machine must declare its mode: listen fails open, inline does not.','goatbuilder join-node --class network-tap configures the tap mode and installs the pinned goatrope release.','first-bite'),
+('tap',['network','tap'],'Edge','either','small computer or host-class',1,'Records one Ethernet link, and can hand chosen traffic to a decoder. The machine must declare its mode: listen fails open, inline does not.','goatbuilder join-node --class network-tap configures the tap mode and installs the pinned goatrope release.','first-bite'),
 ]
+RELEASE='v0.18'
+LABEL=('Fourteen machine roles on one site plan, and a place for your own. All solid, built by goatbuilder today ('+RELEASE+'): core, obs, phone, break-glass, network-gear jump box, goat-processors, federation boundary, simple boundary, octo-pod, Billie node with its kids, scapegoat, vendor gateway, first-bite, network tap, and a role of your own.')
 C30=math.cos(math.pi/6); U=35; OX=430; OY=62
 def P(x,y,z=0): return ((x-y)*C30*U+OX, (x+y)*.5*U-z*U+OY)
 def pts(l): return ' '.join('%.1f,%.1f'%p for p in l)
@@ -87,7 +89,7 @@ def center(i,off=0):
     x,y=cells[i]; return P(x+SP/2-.35,y+SP/2-.35)
 def scene(inner_class='scene', extra=''):
     W,H=1080,612
-    s=f'<svg class="{inner_class}" viewBox="30 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Fourteen machine roles on one site plan, and a place for your own. Solid, built by goatbuilder today (v0.16): core, obs, phone, break-glass, network-gear jump box, goat-processors, federation boundary, simple boundary, octo-pod, Billie node with its kids, vendor gateway, first-bite, network tap, and a role of your own. Dashed, designed as a goatbuilder target type: scapegoat.">{extra}'
+    s=f'<svg class="{inner_class}" viewBox="30 0 {W} {H}" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="{LABEL}">{extra}'
     for lab,x,y,w in [('HOST SITE',0,0,3),('YOUR OWN',3,0,3),('ACCESS',0,1,2),('PROCESSING',2,1,1),('BOUNDARY',3,1,3),('EDGE',0,2,6)]:
         px=x*SP+.06; pw=w*SP-.12
         s+=pad(px,rowy(y),pw,lab)
@@ -126,7 +128,7 @@ DARK = {'ink': '#e6e9da', 'quiet': '#a7ae98', 'rule': '#2f3728', 'line': '#7d866
 
 def drawing(t):
     st = re.sub(r'var\(--([a-z-]+)\)', lambda m: t[m[1]].replace('"', "'"), SVGCSS.replace('.scene{display:block;width:100%;height:auto;', '.scene{'))
-    leg = f'<g transform="translate(60 540)"><rect width="18" height="18" rx="3" fill="{t["accent"]}"/><text x="28" y="15" font-size="17" fill="{t["ink"]}">goatbuilder builds it today</text><rect y="28" width="18" height="18" rx="3" fill="{t["paper"]}" stroke="{t["ink"]}" stroke-width="1.6" stroke-dasharray="4 3"/><text x="28" y="43" font-size="17" fill="{t["ink"]}">designed as a target type</text></g>'
+    leg = f'<g transform="translate(60 540)"><rect width="18" height="18" rx="3" fill="{t["accent"]}"/><text x="28" y="15" font-size="17" fill="{t["ink"]}">goatbuilder builds it today</text>' + (f'<rect y="28" width="18" height="18" rx="3" fill="{t["paper"]}" stroke="{t["ink"]}" stroke-width="1.6" stroke-dasharray="4 3"/><text x="28" y="43" font-size="17" fill="{t["ink"]}">designed as a target type</text>' if any(not r[5] for r in T) else '') + '</g>'
     return scene('scene', f'<style>{st}</style><rect x="30" width="1080" height="612" rx="12" fill="{t["paper"]}"/>').replace('</svg>', leg + '</svg>') + '\n'
 
 
