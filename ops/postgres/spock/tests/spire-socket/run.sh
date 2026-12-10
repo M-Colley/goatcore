@@ -20,6 +20,11 @@
 #     is the first local rule loaded; postgres (uid 26) and root log in as
 #     postgres over the socket, spire-server's uid logs in as spire and is
 #     refused as postgres, and an OS user the map does not name is refused;
+#   - with the socket-identity block's rule (`local all all peer
+#     map=goat-socket`) and a password line for another role above the image's
+#     rule, the role's checks pass and its block maps spire-server in both
+#     maps: spire-server's uid logs in as spire and is refused as postgres,
+#     root is refused, postgres logs in;
 #   - postgres-a recreated, before any play runs again: spire-server's uid is
 #     still refused as postgres;
 #   - spire-server, configured with the role's socket connection string, is
@@ -256,6 +261,28 @@ expect "spire-server's uid is refused as postgres" "$(on_volume 1000 postgres)" 
   'Peer authentication failed for user "postgres"'
 expect "an OS user the map does not name (daemon, uid 2) is refused as postgres" "$(on_volume 2 postgres)" \
   'Peer authentication failed for user "postgres"'
+
+# --- Under goat's socket-identity rule, with a password line above it -------
+# The lines tasks/postgres-a-hba.yml's socket-identity block keeps
+# (`local all all peer map=goat-socket`, `goat-socket postgres all`) and a
+# `local` block password line for another role, above the image's rule.
+docker exec -u 0 "$PG" sh -c "
+  sed -i -E 's/^(\s*local\s+all\s+all\s+peer\s+map=postgres-a-local)/local postgres probe scram-sha-256\nlocal all all peer map=goat-socket\n\1/' '$HBA'
+  echo 'goat-socket postgres all' >> '$IDENT'"
+q "SELECT pg_reload_conf()" >/dev/null
+expect "the socket-identity rule is loaded above the image's" \
+  "$(q "SELECT string_agg(auth_method || coalesce(' ' || array_to_string(options, ' '), ''), ',' ORDER BY line_number) FROM pg_hba_file_rules WHERE type = 'local' AND 'all' = ANY(user_name)")" \
+  "peer map=goat-socket,peer map=postgres-a-local"
+if OUT="$(role_checks "$PG")"; then R=0; else R=$?; fi
+expect "the role's checks pass under it and write spire-server's goat-socket line" "$R" "0"
+[ "$R" = 0 ] || echo "$OUT" | tail -20
+expect "spire-server's line is in the goat-socket map" \
+  "$(docker exec "$PG" grep -cxF 'goat-socket spire-server spire' "$IDENT")" "1"
+expect "under it, spire-server's uid logs in as spire" "$(on_volume 1000 spire)" "ok spire"
+expect "under it, spire-server's uid is refused as postgres" "$(on_volume 1000 postgres)" \
+  'Peer authentication failed for user "postgres"'
+expect "under it, root is refused as postgres" "$(in_pg 0 postgres)" 'Peer authentication failed for user "postgres"'
+expect "under it, postgres (uid 26) logs in as postgres" "$(in_pg 26 postgres)" "ok postgres"
 
 # --- postgres-a recreated: the image's pg_hba.conf comes back ----------------
 docker compose -f "$WORK/$P.json" up -d --no-deps --force-recreate postgres-a >/dev/null 2>&1

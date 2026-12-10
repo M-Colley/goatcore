@@ -23,12 +23,17 @@
 # postgres-a is recreated, before any play runs again, so with a trust rule
 # in it every uid in spire-server, which keeps the socket mounted, could log
 # in as any role until the next run; the check reads the file from the image
-# the container runs and from the pinned postgres_spock_image, and the
-# server's loaded rules must start the same way. Then the socket-peer block
-# (tasks/postgres-a-hba.yml) maps spire-server's passwd name to the spire role
-# in pg_ident.conf, so a container on the socket logs in only as the role the
-# map gives its OS user: spire-server as the spire role, and postgres and root
-# as the image's own lines in the map allow.
+# the container runs and from the pinned postgres_spock_image. The server's
+# loaded rules must reach a peer rule for every role through a map goat
+# controls: the first loaded `local` rule for user all is the image's
+# `peer map=postgres-a-local` or the writer's `peer map=goat-socket`
+# (tasks/postgres-a-hba.yml's socket-identity block), and every `local` rule
+# above it is scram-sha-256 for a named role other than spire's. Then the
+# socket-peer block maps spire-server's passwd name to the spire role in
+# pg_ident.conf, in both maps, so a container on the socket logs in only as
+# the role the map gives its OS user: spire-server as the spire role, and
+# postgres and root as the image's own lines in the map allow (root not in
+# goat-socket).
 #
 # A connection string of the deployment's own (spire_datastore_connection_string)
 # must name postgres-a or a socket, or carry sslmode=verify-full: a datastore on
@@ -232,19 +237,27 @@
             SELECT array_to_string(database, ',') || ' ' || array_to_string(user_name, ',')
             || ' ' || auth_method || ' ' || coalesce(array_to_string(options, ' '), '')
             FROM pg_hba_file_rules WHERE type = 'local' AND error IS NULL
-            ORDER BY line_number LIMIT 1
+            ORDER BY line_number
       register: _spire_pg_live_local
       changed_when: false
       check_mode: false
 
-    - name: spire datastore | postgres-a's loaded rules start the socket with the peer rule
+    - name: spire datastore | postgres-a's loaded rules reach a goat peer map for every role
+      vars:
+        _rules: "{{ _spire_pg_live_local.stdout_lines | map('trim') | select | list }}"
+        _first_all: "{{ (_rules | select('match', '\\S+ all ') | list + [''])[0] }}"
+        _above: "{{ _rules[:_rules.index(_first_all)] if _first_all in _rules else _rules }}"
       ansible.builtin.assert:
-        that: (_spire_pg_live_local.stdout | trim) == 'all all peer map=postgres-a-local'
+        that:
+          - _first_all in ['all all peer map=postgres-a-local', 'all all peer map=goat-socket']
+          - _above | reject('match', '\\S+ \\S+ scram-sha-256( |$)') | list | length == 0
+          - _above | select('match', '\\S+ (\\S+,)?' ~ spire_db_user ~ '(,\\S+)? ') | list | length == 0
         fail_msg: >-
-          {{ inventory_hostname }}: postgres-a's first loaded local rule is
-          `{{ _spire_pg_live_local.stdout | trim }}`, not
-          `all all peer map=postgres-a-local`. Its pg_hba.conf has a local
-          rule above the image's peer rule. Nothing was changed.
+          {{ inventory_hostname }}: postgres-a's loaded local rules are
+          {{ _rules | to_json }}. The first for user all must be
+          `all all peer map=postgres-a-local` or `all all peer map=goat-socket`,
+          and every rule above it scram-sha-256 for a named role other than
+          {{ spire_db_user }}. Nothing was changed.
         quiet: true
 
     - name: spire datastore | spire-server's line in pg_ident.conf
@@ -254,3 +267,4 @@
           - name: socket-peer
             ident_lines:
               - "postgres-a-local {{ (_spire_pg_passwd.stdout | trim).split(':')[0] }} {{ spire_db_user }}"
+              - "goat-socket {{ (_spire_pg_passwd.stdout | trim).split(':')[0] }} {{ spire_db_user }}"

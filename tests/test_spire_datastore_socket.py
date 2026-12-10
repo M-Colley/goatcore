@@ -52,7 +52,8 @@ SPIRE_COMPOSE = ROOT / "ops/compose/mgmt-host/docker-compose.spire.yml"
 TCP_DSN = "dbname=spire user=spire password=${SPIRE_DB_PASSWORD} host=postgres-a port=5432 sslmode=disable"
 SOCKET_DSN = "dbname=spire user=spire host=/run/postgresql sslmode=disable"
 PASSWD = "spire-server:x:1000:61000::/nonexistent:/usr/sbin/nologin"
-BLOCK = {"name": "socket-peer", "ident_lines": ["postgres-a-local spire-server spire"]}
+BLOCK = {"name": "socket-peer", "ident_lines": ["postgres-a-local spire-server spire",
+                                              "goat-socket spire-server spire"]}
 RUNNING_IMAGE = "sha256:" + "b" * 64
 PIN = "ghcr.io/usareur-af/postgres-spock@sha256:" + "c" * 64
 # The image's pg_hba.conf: the peer rule in place of `local all all trust`.
@@ -283,7 +284,8 @@ class SocketOn(PlayCase):
     def test_the_block_names_the_user_the_image_gives_the_uid(self):
         self.play({"spire_datastore_socket": True}, "datastore-socket.yml",
                   passwd="spiresrv:x:1000:61000::/nonexistent:/usr/sbin/nologin")
-        self.assertEqual(self.blocks()[0]["ident_lines"], ["postgres-a-local spiresrv spire"])
+        self.assertEqual(self.blocks()[0]["ident_lines"], ["postgres-a-local spiresrv spire",
+                                                          "goat-socket spiresrv spire"])
 
     def test_each_check_refuses_before_anything_is_written(self):
         cases = {
@@ -339,8 +341,39 @@ class SocketOn(PlayCase):
     def test_loaded_rules_that_start_elsewhere_are_refused(self):
         out = self.play({"spire_datastore_socket": True}, "datastore-socket.yml", ok=False,
                         live="spire spire-server md5")
-        self.assertIn("first loaded local rule is `spire spire-server md5`", out)
+        self.assertIn('loaded local rules are ["spire spire-server md5"]', out)
         self.assertIsNone(self.blocks())
+
+    def test_goat_socket_map_and_password_lines_above_it_are_accepted(self):
+        # tasks/postgres-a-hba.yml's socket-identity block, and the local
+        # block's scram-sha-256 lines for other roles above it.
+        cases = {
+            "the socket-identity rule first": "all all peer map=goat-socket\n" + LIVE,
+            "password lines above it": "netbird monitoring scram-sha-256\nkratos goat_identity_revoker scram-sha-256\n"
+                                       "all all peer map=goat-socket\n" + LIVE,
+            "password lines above the image's rule": "netbird monitoring scram-sha-256\n" + LIVE,
+        }
+        for what, live in cases.items():
+            with self.subTest(what):
+                self.record.unlink(missing_ok=True)
+                self.play({"spire_datastore_socket": True}, "datastore-socket.yml", live=live)
+                self.assertEqual(self.blocks(), [BLOCK])
+
+    def test_loaded_rules_that_bypass_the_maps_are_refused(self):
+        cases = {
+            "a peer line above the map": "netbird monitoring peer\nall all peer map=goat-socket",
+            "a password line for spire": "spire spire scram-sha-256\nall all peer map=goat-socket",
+            "spire in a list of roles": "spire monitoring,spire scram-sha-256\n" + LIVE,
+            "md5 above the map": "netbird monitoring md5\n" + LIVE,
+            "no rule for user all": "netbird monitoring scram-sha-256",
+            "another map for user all": "all all peer map=other",
+        }
+        for what, live in cases.items():
+            with self.subTest(what):
+                self.record.unlink(missing_ok=True)
+                out = self.play({"spire_datastore_socket": True}, "datastore-socket.yml", ok=False, live=live)
+                self.assertIn("Nothing was changed", out)
+                self.assertIsNone(self.blocks())
 
     def test_no_passwd_entry_names_the_image_requirement(self):
         out = self.play({"spire_datastore_socket": True}, "datastore-socket.yml", ok=False, passwd="")
