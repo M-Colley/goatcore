@@ -682,6 +682,86 @@ jobs:
           # handed out, where other workers' sockets can sit (Address already in use).
           python3 -m pytest -q tests/test_vm_tap_farend_base.py tests/test_vm_tap_farend.py 2>&1 | tail -20
 
+  # python-tests in three shards, beside python-tests and not required (no
+  # ci-result need): it runs for a day beside the single job to compare times,
+  # then replaces it (docs/design/ci-discipline.md, "python-tests in shards").
+  python-tests-shards:
+    needs: changes
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: python-tests (shard ${{ matrix.shard }} of 3)
+    if: needs.changes.outputs.code == 'true'
+    # ephemeral pool for trusted events, else GitHub-hosted: ops/ci/check-self-hosted-jobs.py
+    runs-on: ${{ vars.GOAT_CI_POOL != '' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON(format('["self-hosted","{0}"]', vars.GOAT_CI_POOL)) || 'ubuntu-24.04' }}
+    permissions:
+      contents: read
+      packages: read
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/apt-failover
+      - name: tool cache at the path setup-python's builds are made for
+        # The Python builds setup-python installs find libpython by the path they
+        # were built for, /opt/hostedtoolcache. Installed elsewhere (a self-hosted
+        # runner's own tool cache), a subprocess a test starts without
+        # LD_LIBRARY_PATH loads the system's libpython and loses the job's
+        # packages, or starts not at all. On a GitHub-hosted runner this is
+        # already the tool cache, and the step changes nothing.
+        run: |
+          [ -w /opt/hostedtoolcache ] || sudo install -d -o "$(id -u)" -g "$(id -g)" /opt/hostedtoolcache
+          echo "AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache" >> "$GITHUB_ENV"
+          # The machine the job ran on, for comparing runners' job times.
+          echo "machine: $(nproc) vCPU, $(awk '/MemTotal/ {printf "%.0f", $2 / 1048576}' /proc/meminfo) GiB, $(awk -F': ' '/model name/ {print $2; exit}' /proc/cpuinfo)"
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.12'
+      # tests/test_mint_ca_postquantum.py builds ca-init and cert-sign (ops/enrollment),
+      # which import piv-go: cgo, with libpcsclite-dev from deps below.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: '1.26.11'
+          cache: false
+      - name: deps
+        # The collections come from the image this repository publishes
+        # (ops/ci/ansible-collections.sh); Galaxy only when their inputs changed, bounded
+        # (three attempts of at most 90 s), so the step's bound covers it. Each command
+        # names itself in an annotation when it fails.
+        timeout-minutes: 8
+        env:
+          GHCR_TOKEN: ${{ github.token }}
+        run: |
+          set -uo pipefail
+          dep() { what="$1"; shift; "$@" || { rc=$?; echo "::error title=deps::$what failed (exit $rc)"; exit "$rc"; }; }
+          dep "pip install" python3 -m pip install -q pyyaml jsonschema pytest pytest-xdist ansible-core yamllint
+          dep "apt-get update" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o APT::Update::Error-Mode=any update
+          dep "apt-get install" sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y shellcheck ripgrep dosfstools mtools parted xz-utils openssh-server libpcsclite-dev
+          dep "ansible collections" ops/ci/ansible-collections.sh install
+      - name: CA mint with a classic and a post-quantum age key
+        if: matrix.shard == 1
+        run: python3 -m pytest -rA -q tests/test_mint_ca_postquantum.py
+      - name: Python tests, this shard
+        # The same tests as python-tests, split by test file: ops/ci/pytest-shard.py
+        # deals whole files, largest first, to the shard holding the fewest tests,
+        # so each shard runs about a third. Every collected file is in one shard.
+        env:
+          GOAT_TEST_REQUIRE_SSHD: "1"
+          GOAT_TEST_REQUIRE_ANSIBLE: "1"
+          SHARD: ${{ matrix.shard }}
+        run: |
+          set -o pipefail
+          export PYTHONPATH="$PWD/ops/consistency/python"
+          python3 -m pytest --collect-only -q --ignore=ops/ci/test_membership_reconcile.py --ignore=ops/consistency/python/tests/test_corpus.py --ignore=ops/consistency/python/tests/test_lite_sidecar.py --ignore=tests/test_mint_ca_postquantum.py --ignore=tests/test_vm_tap_farend_base.py --ignore=tests/test_vm_tap_farend.py ops/ci ops/consistency/python ops/goatbuilder tests > "$RUNNER_TEMP/ids"
+          python3 ops/ci/pytest-shard.py 3 "$SHARD" < "$RUNNER_TEMP/ids" > "$RUNNER_TEMP/files"
+          xargs -a "$RUNNER_TEMP/files" -d '\n' python3 -m pytest -q -n auto 2>&1 | tail -40
+      - name: the far-end files, in one process
+        # As in python-tests: they bind host-wide ports and locks, so no other test runs beside them.
+        if: matrix.shard == 2
+        run: |
+          set -o pipefail
+          python3 -m pytest -q tests/test_vm_tap_farend_base.py tests/test_vm_tap_farend.py 2>&1 | tail -20
+
   # The federation standup tests, apart from python-and-ansible: they were 78%
   # of its pytest time (measured 2026-11-19 on main: 1085 of 1399 test-seconds,
   # test_acceptance.py alone 888 s), and kept that job at 27.5 of its 30
