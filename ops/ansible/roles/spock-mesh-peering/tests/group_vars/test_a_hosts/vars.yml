@@ -32,6 +32,9 @@ spock_mesh_revocation_guard: false
 # Nor accounts and setup_keys for the network serial floor; covered by the
 # partition harness (netbird-x15-enrol-both-sides-serial).
 spock_mesh_network_serial: false
+# Nor the NetBird tables the apply notification attaches to; covered by the
+# partition harness (netbird-x15-apply-notifies-receiving-site).
+spock_mesh_apply_notify: false
 
 # Both test sites keep the admin stores in goat_admin (ADR 1296): the role
 # refuses an entry for goat_admin while any site does not (GB-622).

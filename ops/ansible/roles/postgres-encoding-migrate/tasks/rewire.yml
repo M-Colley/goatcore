@@ -63,9 +63,11 @@
       {%- set g = playbook_dir ~ '/../postgres/spock/revocation-guard/' ~ d.name ~ '.sql' -%}
       {%- set h = playbook_dir ~ '/../postgres/spock/hub-authority/' ~ d.name ~ '.sql' -%}
       {%- set c = playbook_dir ~ '/../postgres/spock/network-serial/' ~ d.name ~ '.sql' -%}
+      {%- set n = playbook_dir ~ '/../postgres/spock/apply-notify/' ~ d.name ~ '.sql' -%}
       {%- if (spock_mesh_revocation_guard | default(true) | bool) and g is file -%}{%- set _ = out.append([d, g]) -%}{%- endif -%}
       {%- if (spock_mesh_hub_authority | default(true) | bool) and h is file -%}{%- set _ = out.append([d, h]) -%}{%- endif -%}
       {%- if (spock_mesh_network_serial | default(true) | bool) and c is file -%}{%- set _ = out.append([d, c]) -%}{%- endif -%}
+      {%- if (spock_mesh_apply_notify | default(true) | bool) and n is file -%}{%- set _ = out.append([d, n]) -%}{%- endif -%}
     {%- endfor -%}
     {{ out }}
   loop_control:

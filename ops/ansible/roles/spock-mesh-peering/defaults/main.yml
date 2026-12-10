@@ -429,6 +429,15 @@ spock_mesh_network_serial: true
 spock_mesh_network_serial_sql:
   netbird: "{{ role_path }}/../../../postgres/spock/network-serial/netbird.sql"
 
+# Apply notification (island-mode-multi-writer.md section 3.4). NetBird
+# management pushes network maps only after its own writes; a row trigger on
+# each NetBird table of netbird_mgmt sends NOTIFY goat_netbird_applied with the
+# row's account id when Spock applies a change here, for management to push.
+# Shared with the partition harness. Keyed by database name.
+spock_mesh_apply_notify: true
+spock_mesh_apply_notify_sql:
+  netbird: "{{ role_path }}/../../../postgres/spock/apply-notify/netbird.sql"
+
 # Where the expected-subscriptions metric goes (tasks/expected-metrics.yml):
 # node-exporter's textfile directory, root's on a host. The write takes its own
 # become (spock_mesh_metrics_become), so it works whatever the calling play sets; a

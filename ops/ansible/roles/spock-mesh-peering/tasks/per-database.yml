@@ -224,6 +224,7 @@
     (spock_mesh_revocation_guard | bool and spock_db.name in spock_mesh_revocation_guard_sql)
     or (spock_mesh_hub_authority | bool and spock_db.name in spock_mesh_hub_authority_sql)
     or (spock_mesh_network_serial | bool and spock_db.name in spock_mesh_network_serial_sql)
+    or (spock_mesh_apply_notify | bool and spock_db.name in spock_mesh_apply_notify_sql)
 
 # Postgres owning the database is not enough on its own: nothing in it (a table,
 # index, sequence, view or schema) may be owned by a role that is not a superuser
@@ -239,6 +240,7 @@
     (spock_mesh_revocation_guard | bool and spock_db.name in spock_mesh_revocation_guard_sql)
     or (spock_mesh_hub_authority | bool and spock_db.name in spock_mesh_hub_authority_sql)
     or (spock_mesh_network_serial | bool and spock_db.name in spock_mesh_network_serial_sql)
+    or (spock_mesh_apply_notify | bool and spock_db.name in spock_mesh_apply_notify_sql)
   register: spock_mesh_guard_db_objects
   changed_when: false
   failed_when: spock_mesh_guard_db_objects.rc != 0 or (spock_mesh_guard_db_objects.stdout | trim | length > 0)
@@ -336,6 +338,60 @@
   when:
     - spock_mesh_network_serial | bool
     - spock_db.name in spock_mesh_network_serial_sql
+
+- name: "spock-mesh | [{{ spock_db.name }}] the apply notification covers every NetBird table of the repset"
+  # The trigger file names its tables; a repset table it does not name would
+  # replicate without notifying management. goat's own tables (goat_*) are not
+  # NetBird's and are left out on purpose.
+  ansible.builtin.assert:
+    that: spock_mesh_apply_notify_missing | length == 0
+    fail_msg: >-
+      {{ spock_mesh_apply_notify_sql[spock_db.name] }} does not name
+      {{ spock_mesh_apply_notify_missing | join(', ') }}, which the
+      {{ spock_db_repsets | map(attribute='name') | join(', ') }} repset replicates: add them
+      to its table list, or take them out of the repset.
+    quiet: true
+  vars:
+    spock_mesh_apply_notify_missing: >-
+      {{ spock_db_repsets | map(attribute='tables') | flatten | map('regex_replace', '^public[.]', '')
+         | reject('match', '^goat_') | difference(
+           (lookup('ansible.builtin.file', spock_mesh_apply_notify_sql[spock_db.name])
+             .split('ARRAY[')[1].split(']')[0])
+           | regex_findall("'([a-z_]+)'")) | list }}
+  when:
+    - spock_mesh_apply_notify | bool
+    - spock_db.name in spock_mesh_apply_notify_sql
+    - spock_db_repsets | length > 0
+
+- name: "spock-mesh | [{{ spock_db.name }}] install the apply notification"
+  # psql-search-path: only netbird — the trigger function resolves names through the database's own path; postgres owns the database (checked above)
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -i
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - "{{ spock_db.name }}"
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -q
+    stdin: "{{ lookup('ansible.builtin.file', spock_mesh_apply_notify_sql[spock_db.name]) }}"
+  changed_when: true
+  # Locks each NetBird table briefly while management and Spock apply write; it
+  # may lose a lock wait or a deadlock, as the revocation guard's install may.
+  register: spock_mesh_apply_notify_install
+  retries: 3
+  delay: 5
+  until: spock_mesh_apply_notify_install.rc == 0
+  when:
+    - spock_mesh_apply_notify | bool
+    - spock_db.name in spock_mesh_apply_notify_sql
 
 - name: "spock-mesh | [{{ spock_db.name }}] curate repset membership per-table"
   ansible.builtin.command:

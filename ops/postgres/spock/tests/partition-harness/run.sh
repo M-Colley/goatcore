@@ -372,9 +372,17 @@ wire() { # wire <db> <repset> [sql file ...]   (the files the roles install befo
   done
   ts_sub_create "$db" "$repset"
 }
+# The apply notification names its tables itself: they are the role's
+# netbird_mgmt tables less goat's own.
+NOTIFY_SQL="$REPO/ops/postgres/spock/apply-notify/netbird.sql"
+if [[ "$("${PY[@]}" tables netbird | grep -v '^goat_' | sort)" != \
+      "$(sed -n '/ARRAY\[/,/\]/p' "$NOTIFY_SQL" | grep -oE "'[a-z_]+'" | tr -d "'" | sort)" ]]; then
+  echo "::error::$NOTIFY_SQL lists other tables than spock_mesh_netbird_mgmt_tables less goat_*"; exit 1
+fi
 wire netbird netbird_mgmt "$REPO/ops/postgres/spock/revocation-guard/netbird.sql" \
                           "$REPO/ops/postgres/spock/hub-authority/netbird.sql" \
-                          "$REPO/ops/postgres/spock/network-serial/netbird.sql"
+                          "$REPO/ops/postgres/spock/network-serial/netbird.sql" \
+                          "$NOTIFY_SQL"
 wire kratos  ory_narrow   "$REPO/ops/postgres/spock/revocation-guard/kratos.sql" \
                           "$REPO/ops/postgres/spock/hub-authority/kratos.sql"
 wire hydra   ory_narrow   "$REPO/ops/postgres/spock/revocation-guard/hydra.sql"
