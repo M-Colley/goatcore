@@ -32,6 +32,10 @@
         - "{{ machine_provenance_guard_lib_dir }}"
         - /etc/goat/machine-provenance-guard.env
         - /etc/goat/provenance-reconcile-allowlist
+        - "{{ machine_provenance_guard_census_declared_dir }}"
+        # The census report goes with the guard: the console's /holds page
+        # reads it, and a report from a removed guard would read as current.
+        - "{{ machine_provenance_guard_report_dir }}/census.json"
         # The stale metric goes too. A textfile the exporter keeps serving after
         # the job is gone reads as a healthy audit that simply stopped changing —
         # which is indistinguishable from a fleet that stopped drifting.
@@ -87,6 +91,26 @@
           when somebody offboards is not an audit.
         quiet: true
 
+    # The census legs read two more things, and a leg that cannot read is a
+    # blind guard. Refuse here rather than install a unit that exits 2 hourly.
+    - name: machine-provenance-guard | refuse the census unconfigured
+      ansible.builtin.assert:
+        that:
+          - machine_provenance_guard_census_goatnet | length > 0
+          - >-
+            not (machine_provenance_guard_census_spock_enabled | bool)
+            or (machine_provenance_guard_census_spock_password | length > 0
+                and machine_provenance_guard_census_spock_databases | length > 0)
+        fail_msg: >-
+          The census (is every live machine declared on main?) needs the goatnet's
+          name (goatnet_name in group_vars, which names its infra group
+          <GOATNET>-INFRA) and, at a site with a Spock node, the replicator
+          password in ${{ machine_provenance_guard_census_spock_password_env | trim }}
+          where the play runs, and at least one Spock database. Supply them, or set
+          machine_provenance_guard_census_enabled: false to run the guard without it.
+        quiet: true
+      when: machine_provenance_guard_census_enabled | bool
+
     # The contract asks for a metrics surface, and F-335 is why this is a
     # separate, louder assertion than the rest: an unset textfile dir is a
     # supported posture (journal-only), but a WRONG one fails silently forever.
@@ -111,6 +135,7 @@
         - { path: /etc/goat, mode: "0755" }
         - { path: "{{ machine_provenance_guard_lib_dir }}/ops/ci", mode: "0755" }
         - { path: "{{ machine_provenance_guard_lib_dir }}/ops/ansible", mode: "0755" }
+        - { path: "{{ machine_provenance_guard_lib_dir }}/ops/scripts", mode: "0755" }
         - { path: "{{ machine_provenance_guard_report_dir }}", mode: "0755" }
 
     # LAYOUT IS LOad-BEARING. check-node-class-membership.sh computes its own
@@ -136,6 +161,102 @@
         group: root
         mode: "0644"
       notify: restart machine-provenance-guard timer
+
+    - name: machine-provenance-guard | install the census check
+      ansible.builtin.copy:
+        src: "{{ playbook_dir }}/../scripts/host-census-reconcile.py"
+        dest: "{{ machine_provenance_guard_lib_dir }}/ops/scripts/host-census-reconcile.py"
+        owner: root
+        group: root
+        mode: "0755"
+      notify: restart machine-provenance-guard timer
+
+    - name: machine-provenance-guard | census | psql for the Spock leg
+      ansible.builtin.apt:
+        name: "{{ machine_provenance_guard_census_packages }}"
+        state: present
+        update_cache: true
+        cache_valid_time: 3600
+      when:
+        - machine_provenance_guard_census_enabled | bool
+        - machine_provenance_guard_census_spock_enabled | bool
+
+    - name: machine-provenance-guard | census | read the declared set from the inventory on main
+      when: machine_provenance_guard_census_enabled | bool
+      block:
+        - name: machine-provenance-guard | census | a file for the declared set where the play runs
+          ansible.builtin.tempfile:
+            state: file
+            suffix: .census-declared.json
+          register: mpg_census_tmp
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        # Written only from main: an unmerged inventory would declare the very
+        # machine the census exists to find. Exit 4 = not written, reason printed.
+        - name: machine-provenance-guard | census | render the declared set
+          ansible.builtin.command:
+            argv:
+              - python3
+              - "{{ playbook_dir }}/../scripts/host-census-reconcile.py"
+              - render
+              - --repo
+              - "{{ playbook_dir }}/../.."
+              - --main-ref
+              - "{{ machine_provenance_guard_census_main_ref }}"
+              - --out
+              - "{{ mpg_census_tmp.path }}"
+          register: mpg_census_render
+          changed_when: false
+          failed_when: mpg_census_render.rc not in [0, 4]
+          delegate_to: localhost
+          become: false
+          run_once: true
+
+        - name: machine-provenance-guard | census | the declared set's directory
+          ansible.builtin.file:
+            path: "{{ machine_provenance_guard_census_declared_dir }}"
+            state: directory
+            owner: root
+            group: root
+            mode: "0755"
+
+        - name: machine-provenance-guard | census | install the declared set
+          ansible.builtin.copy:
+            src: "{{ mpg_census_tmp.path }}"
+            dest: "{{ machine_provenance_guard_census_declared_dir }}/declared.json"
+            owner: root
+            group: root
+            mode: "0644"
+          when: mpg_census_render.rc == 0
+
+        - name: machine-provenance-guard | census | say why the declared set was not replaced
+          ansible.builtin.debug:
+            msg: >-
+              WARNING: the census's declared set was NOT replaced on this host:
+              {{ mpg_census_render.stdout | trim }} Run this play from a checkout
+              of {{ machine_provenance_guard_census_main_ref }} after the inventory
+              change merges to replace it.
+          when: mpg_census_render.rc != 0
+      always:
+        - name: machine-provenance-guard | census | remove the file where the play runs
+          ansible.builtin.file:
+            path: "{{ mpg_census_tmp.path }}"
+            state: absent
+          delegate_to: localhost
+          become: false
+          run_once: true
+          when: mpg_census_tmp.path is defined
+
+    - name: machine-provenance-guard | census | remove the declared set and report when the census is off
+      ansible.builtin.file:
+        path: "{{ item }}"
+        state: absent
+      loop:
+        - "{{ machine_provenance_guard_census_declared_dir }}"
+        - "{{ machine_provenance_guard_report_dir }}/census.json"
+      when: not (machine_provenance_guard_census_enabled | bool)
 
     - name: machine-provenance-guard | install wrapper
       ansible.builtin.copy:
@@ -271,8 +392,11 @@
           machine-provenance-guard exited 2 on its first run: a source could not be
           read, so this deploy has installed a guard that sees nothing. Check the
           report above — the usual causes are a portal URL this host cannot reach,
-          a portal key not registered in the portal's operator-key directory, or a
-          NetBird token without the scope to list peers. Fix it before walking away;
+          a portal key not registered in the portal's operator-key directory, a
+          NetBird token without the scope to list peers, or, for the census, no
+          declared set on this host yet (run this play from main), a Postgres this
+          host cannot reach as the replicator, or a goatnet_name whose
+          <GOATNET>-INFRA group holds no peer. Fix it before walking away;
           an installed-but-blind guard is worse than none, because every surface
           now says this goatnet is audited.
       when:

@@ -73,6 +73,11 @@ on:
       - 'ops/ci/check-node-class-membership.sh'
       - 'ops/ci/test-machine-provenance-guard-wrapper.sh'
       - 'ops/ansible/roles/machine-provenance-guard/**'
+      # The guard's census legs: the check it runs, and the task whose node-name
+      # expression its render reads.
+      - 'ops/scripts/host-census-reconcile.py'
+      - 'ops/scripts/test_host_census_reconcile.py'
+      - 'ops/ansible/roles/spock-mesh-peering/tasks/peer-sites.yml'
       - 'ops/ansible/filter_plugins/**'
       - 'tests/ansible_filter_plugins/test_acl_scope.py'
       - '.github/workflows/netbird-acl-parity.yml'
@@ -93,8 +98,8 @@ jobs:
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.x'
-      - name: Install PyYAML and pytest
-        run: pip install --no-input pyyaml pytest
+      - name: Install PyYAML, Jinja2, ansible-core and pytest
+        run: pip install --no-input pyyaml jinja2 ansible-core pytest
       # On this tree they judge the example taxonomy and the matrix generated
       # from ops/warrant/demo; a goatnet's environment repository runs them
       # again on its own pair.
@@ -132,3 +137,7 @@ jobs:
         run: python3 ops/ci/test_membership_reconcile.py
       - name: machine-provenance-guard wrapper exit-code contract (ADR 1130) — previously run by nothing
         run: bash ops/ci/test-machine-provenance-guard-wrapper.sh
+      # Its census legs: every infra-group peer and every spock.node row
+      # against the inventory on main, with fixtures of the example goatnet.
+      - name: machine-provenance-guard census — undeclared machines, fail-closed reads, render only from main
+        run: python3 -W error::ResourceWarning ops/scripts/test_host_census_reconcile.py -v

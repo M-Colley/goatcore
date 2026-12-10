@@ -180,6 +180,10 @@ sql postgres "CREATE DATABASE goat_admin_peer" >/dev/null
 # them (CONNECT, USAGE on schema spock, SELECT on its tables), in both.
 sql postgres "GRANT CONNECT ON DATABASE goat_admin TO replicator" >/dev/null
 sql goat_admin "GRANT USAGE ON SCHEMA spock TO replicator; GRANT SELECT ON ALL TABLES IN SCHEMA spock TO replicator" >/dev/null
+# machine-provenance-guard's census reads spock.node as this login, with these
+# grants and nothing more (ops/scripts/host-census-reconcile.py SPOCK_QUERY).
+check "the replicator reads spock.node, as the census does" "site_a" \
+  "$(sql goat_admin "$(python3 -c 'import re,sys; print(re.search(r"SPOCK_QUERY = \"([^\"]+)\"", open(sys.argv[1]).read()).group(1))' "$OPS/scripts/host-census-reconcile.py")" replicator)"
 step "the probe table in goat_admin" goat_admin "CREATE SCHEMA probe; CREATE TABLE probe.rows (id int PRIMARY KEY);
   SELECT spock.repset_create('probe'); SELECT spock.repset_add_table('probe', 'probe.rows')"
 step "the subscription" goat_admin_peer "CREATE EXTENSION spock; CREATE SCHEMA probe; CREATE TABLE probe.rows (id int PRIMARY KEY);

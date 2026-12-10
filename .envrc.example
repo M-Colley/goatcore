@@ -777,6 +777,36 @@ export CARGO_HOME=""
 # ops/identity/cac-live-test/catcher.py
 export CATCHER_MODE=""
 
+# ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh
+export CENSUS_DECLARED=""
+
+# ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh
+export CENSUS_ENABLED=""
+
+# ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh
+export CENSUS_GOATNET=""
+
+# ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh
+export CENSUS_INFRA_GROUP=""
+
+# ops/goat-id-console/internal/config/config.go
+export CENSUS_REPORT_PATH=""
+
+# ops/scripts/host-census-reconcile.py
+export CENSUS_REPORT_UID=""
+
+# ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh
+export CENSUS_SPOCK_DBS=""
+
+# ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh
+export CENSUS_SPOCK_HOST=""
+
+# ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh
+export CENSUS_SPOCK_PORT=""
+
+# ops/ansible/roles/machine-provenance-guard/files/machine-provenance-guard.sh
+export CENSUS_SPOCK_USER=""
+
 # ops/ansible/templates/certbot-azure-dns01-hook.py
 export CERTBOT_DOMAIN=""
 
@@ -2751,6 +2781,9 @@ export NOVA_ROUTER=""
 # ops/zenoh-ingress-gateway/probes/acl-baseline-probe.py, ops/zenoh-ingress-gateway/probes/acl-squat-probe.py
 export NOVA_VENDOR=""
 
+# ops/scripts/test_host_census_reconcile.py
+export NO_PROXY=""
+
 # ops/federation-e2e/units/nodesec.sh
 export NS_FOUND=""
 
@@ -2945,6 +2978,9 @@ export PF_E2E_IMAGE=""
 
 # ops/federation-e2e/units/preflight.sh
 export PF_INNER_FOR=""
+
+# ops/scripts/host-census-reconcile.py
+export PGCONNECT_TIMEOUT=""
 
 # ops/mgmt-host-bootstrap/main.go
 export PGDSN=""

@@ -75,6 +75,12 @@ services:
       # file, so a missing file does not create a directory on the host.
       - {{ mesh_health_peer_summary_dir | default('/var/lib/mesh-peer-summary') }}:/var/lib/mesh-peer-summary:ro
 {% endif %}
+{% if (machine_provenance_guard_enabled | default(true) | bool) and (machine_provenance_guard_census_enabled | default(true) | bool) %}
+      # machine-provenance-guard's report directory, read-only: its census.json
+      # (is every live machine declared on main?) backs the band on /holds.
+      # The directory is mounted, never the file.
+      - {{ machine_provenance_guard_report_dir | default('/var/lib/goat/machine-provenance-guard') }}:/var/lib/goat/machine-provenance-guard:ro
+{% endif %}
 {% if id_admin_console_operator_key_dir | default('') %}
       # The PORTAL's operator-key directory, read-write. Approving a key writes
       # a file here and the portal re-reads it within its reload interval, so an

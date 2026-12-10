@@ -124,9 +124,90 @@ run_case violations-report-only \
   unknown           0/4
   report-only: violations present; set PROVENANCE_ENFORCE=1 to fail on them'            0 0 yes
 
+# --- the census legs ------------------------------------------------------------
+# With CENSUS_ENABLED=1 the wrapper also runs ops/scripts/host-census-reconcile.py
+# from LIB_DIR. Its exit joins the same contract: 0 nothing undeclared, 1 an
+# undeclared machine (a failure only under PROVENANCE_ENFORCE=1, standing debt
+# otherwise), anything else a source it could not read, which is a 2.
+census_case() {
+  local name="$1" census_rc="$2" enforce="$3" want_rc="$4" want_metric="$5"
+  local box="${tmproot}/${name}"
+  mkdir -p "${box}/lib/ops/ci" "${box}/lib/ops/scripts" "${box}/report" "${box}/textfile"
+  {
+    echo '#!/usr/bin/env bash'
+    printf 'cat <<%s\n%s\n%s\n' 'STUBEOF' "$CLEAN" 'STUBEOF'
+    echo "exit 0"
+  } > "${box}/lib/ops/ci/check-node-class-membership.sh"
+  chmod +x "${box}/lib/ops/ci/check-node-class-membership.sh"
+  if [ "$census_rc" != "missing" ]; then
+    # The stub writes the --report and --prom it is handed, as the real one does
+    # on a run that read its sources, and records its arguments.
+    cat > "${box}/lib/ops/scripts/host-census-reconcile.py" <<STUBEOF
+import sys
+a = sys.argv[1:]
+open("${box}/census-args", "w").write(" ".join(a))
+if ${census_rc} in (0, 1):
+    open(a[a.index("--prom") + 1], "w").write('machine_provenance_guard_undeclared{kind="mesh_peer"} ${census_rc}\n')
+    open(a[a.index("--report") + 1], "w").write('{"read": true}')
+print("census stub exit ${census_rc}")
+sys.exit(${census_rc})
+STUBEOF
+  fi
+
+  local got_rc=0
+  REPORT_DIR="${box}/report" TEXTFILE_DIR="${box}/textfile" LIB_DIR="${box}/lib" \
+    PROVENANCE_ENFORCE="$enforce" CENSUS_ENABLED=1 CENSUS_GOATNET=zagros CENSUS_INFRA_GROUP=ZAGROS-INFRA \
+    CENSUS_DECLARED="${box}/declared.json" CENSUS_SPOCK_HOST=100.127.1.10 CENSUS_SPOCK_USER=replicator \
+    CENSUS_SPOCK_DBS="netbird kratos" \
+    bash "$WRAPPER" >/dev/null 2>&1 || got_rc=$?
+
+  if [ "$got_rc" != "$want_rc" ]; then
+    echo "FAIL census ${name}: wrapper exited ${got_rc}, want ${want_rc}"
+    fails=$((fails + 1))
+  fi
+  local metric="${box}/textfile/machine_provenance_guard.prom"
+  if [ "$want_metric" = "yes" ] && ! grep -q '^machine_provenance_guard_undeclared{kind="mesh_peer"}' "$metric" 2>/dev/null; then
+    echo "FAIL census ${name}: the census series are not in the guard's metric file"
+    fails=$((fails + 1))
+  fi
+  if [ "$want_metric" = "no" ] && [ -f "$metric" ]; then
+    echo "FAIL census ${name}: metric was stamped over a run whose census could not read"
+    fails=$((fails + 1))
+  fi
+  if ! grep -q '^# census (exit' "${box}/report/last-run.txt" 2>/dev/null; then
+    echo "FAIL census ${name}: the report carries no census section"
+    fails=$((fails + 1))
+  fi
+  if [ "$census_rc" = 0 ] && ! grep -q -- '--spock-db netbird --spock-db kratos' "${box}/census-args"; then
+    echo "FAIL census ${name}: the census was not handed each Spock database: $(cat "${box}/census-args")"
+    fails=$((fails + 1))
+  fi
+}
+
+census_case census-clean             0       0 0 yes
+census_case census-undeclared-report 1       0 0 yes
+census_case census-undeclared-enforced 1     1 1 yes
+census_case census-source-unreadable 2       0 2 no
+census_case census-declared-unread   3       0 2 no
+census_case census-script-missing    missing 0 2 no
+
+# Census off: a census report left from an earlier run is removed, so the
+# console never shows a report from a leg that no longer runs.
+off="${tmproot}/census-off"
+mkdir -p "${off}/lib/ops/ci" "${off}/report" "${off}/textfile"
+printf '#!/usr/bin/env bash\nexit 0\n' > "${off}/lib/ops/ci/check-node-class-membership.sh"
+chmod +x "${off}/lib/ops/ci/check-node-class-membership.sh"
+echo '{"read": true}' > "${off}/report/census.json"
+REPORT_DIR="${off}/report" TEXTFILE_DIR="${off}/textfile" LIB_DIR="${off}/lib" bash "$WRAPPER" >/dev/null 2>&1
+if [ -f "${off}/report/census.json" ]; then
+  echo "FAIL census-off: a census report outlived the census leg"
+  fails=$((fails + 1))
+fi
+
 if [ "$fails" -eq 0 ]; then
-  echo "OK: machine-provenance-guard wrapper — exit-code contract holds across 10 cases"
-  echo "    (clean, enforced violation, 6 unreadable markers, partial unknown, report-only)"
+  echo "OK: machine-provenance-guard wrapper — exit-code contract holds across 17 cases"
+  echo "    (clean, enforced violation, 6 unreadable markers, partial unknown, report-only,"
+  echo "     and 7 census cases: clean, undeclared report-only and enforced, 3 unreadable, off)"
   exit 0
 fi
 echo "${fails} failure(s)" >&2

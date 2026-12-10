@@ -46,6 +46,11 @@ type Config struct {
 	// handshake summary (roles/mesh-health, mounted read-only). Backs the
 	// enrolled card's control-only flag; unset or stale ⇒ the flag stays off.
 	PeerHandshakesPath string
+	// CensusReportPath is machine-provenance-guard's census report on the
+	// management host (census.json, its report directory mounted read-only):
+	// live machines with no inventory record on main. Backs the band on
+	// /holds; unset ⇒ the band says this console is given no report.
+	CensusReportPath string
 	// CoalitionFrameworksPath is the bind-mounted ops/identity/coalition-frameworks.yaml
 	// (same read-only mount pattern as PermissionsYAMLPath). It backs the
 	// identity-detail view's coalition-standing row: standing is nation-derived
@@ -421,6 +426,7 @@ func Load() (*Config, error) {
 		MembershipScopePath: strings.TrimSpace(os.Getenv("MEMBERSHIP_SCOPE_PATH")),
 		MembershipAuthority: strings.TrimSpace(os.Getenv("MEMBERSHIP_AUTHORITY")),
 		PeerHandshakesPath:  os.Getenv("PEER_HANDSHAKES_PATH"),
+		CensusReportPath:    strings.TrimSpace(os.Getenv("CENSUS_REPORT_PATH")),
 		CoalitionFrameworksPath: envOr("COALITION_FRAMEWORKS_PATH",
 			"/etc/goat-id-console/coalition-frameworks.yaml"),
 		CoalitionFramework: os.Getenv("COALITION_FRAMEWORK"),

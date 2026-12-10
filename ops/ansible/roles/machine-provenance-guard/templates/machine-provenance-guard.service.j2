@@ -1,14 +1,15 @@
 # Managed by ansible (roles/machine-provenance-guard). Do not edit on the host.
 #
 # Audits every gear-class peer against the portal machine registry: does a
-# custody edge exist saying who brought this machine on? READ-ONLY — GETs
-# against the NetBird management API and the portal, no writes to either, and no
-# writes to this host outside ReadWritePaths below. If you are chasing a change
+# custody edge exist saying who brought this machine on? With the census on,
+# also every infra-group peer and every spock.node row against the inventory on
+# main. READ-ONLY — GETs against the NetBird management API and the portal,
+# SELECTs on spock.node, no writes to any of them, and no writes to this host
+# outside ReadWritePaths below. If you are chasing a change
 # on this goatnet, this unit did not make it.
 [Unit]
-Description=Audit gear-class peers against the mint's custody registry (ADR 1130)
+Description=Audit gear-class peers against the mint's custody registry (ADR 1130), and live machines against the inventory
 Documentation=https://github.com/usareur-af/goatcore/blob/main/docs/design/live-state-guard-scheduling.md
-Documentation=https://github.com/usareur-af/goatcore/blob/main/docs/design/machine-provenance-guard-scheduling.md
 # Deliberately NOT After=docker.service. This reads the management API and the
 # portal over the network; ordering it behind docker would make a docker restart
 # look like an audit failure. The portal being a container on this host is
