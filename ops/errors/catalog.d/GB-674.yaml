@@ -1,0 +1,16 @@
+code: GB-674
+tool: goatbuilder
+title: a restore holds something other than data
+what: "goatbuilder restore-check --kind files walks a restored directory (or one file) before an eviction rebuild loads it and refuses anything that is not data (ADR 1319 decision 9): executables, scripts and files with an executable mode bit, Python pickles and Java serialized objects, private keys and certificates, SSH keys and authorized_keys files, container images and archives it cannot look inside, systemd units, cron entries, links and other entries that are not plain files, and setuid or setgid files. A file that cannot be read cannot be shown to be data and is refused too. The message names each refused path; the table or --json gives each reason. Nothing was changed or loaded."
+causes:
+  - "the restore carries a program, script, key, certificate, image, unit or cron entry from the compromised site"
+  - "the restore holds an archive (tar, zip, xz, zstd, 7z, bzip2) that the check does not look inside"
+  - "a file or directory in the restore cannot be read by the user running the check"
+fixes:
+  - "read each refused path's reason in the output (--json for the record) and take that path out of the restore; code returns only through the release path and identity only through the comb"
+  - "unpack an archive into the restore directory and run goatbuilder restore-check on the directory again"
+  - "run the check as a user who can read every file of the restore"
+read: docs/design/phoenix-restore-check.md
+exit: 1
+matches:
+  - "GB-674: "

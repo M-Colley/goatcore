@@ -62,6 +62,11 @@ Commands:
                  timer applies. join-node (phase 0) and the Spock wiring refuse a site the hub has
                  not admitted (GB-646). The hub is the one the site's group_vars name
                  (goatnet_hub_site); `--dry-run` prints the play it would run and writes nothing
+  restore-check  The data-only check on a restore in an eviction rebuild (ADR 1319 decision 9):
+                 walks a restored directory, or one file, and refuses executables and scripts,
+                 private keys and certificates, SSH keys and authorized_keys, container images and
+                 archives it cannot look inside, systemd units, cron entries, links and setuid
+                 files, naming each path (GB-674). gzip is read through. Reads only
   extract        One site's people, machines and processes as a signed extract, the only thing a
                  rebuilt site carries over (ADR 1237 D1/D2): read at the hub in one read-only
                  transaction per store, written as <site>-<UTC time>.extract.json

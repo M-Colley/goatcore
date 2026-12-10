@@ -2041,6 +2041,7 @@ dependencies = [
  "clap",
  "clap_complete",
  "ed25519-dalek",
+ "flate2",
  "goat-consistency",
  "goat-errors",
  "goat-federation",
