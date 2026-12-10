@@ -3,27 +3,30 @@
 **Status: WIP.** The sender and the monitor are built and run on one goatnet with synthetic data only. The TCP transport, the
 synthetic-only guard, fixed per-feed source ports, the ansible role (`ops/ansible/simple-bn.yml`) and the egress relay
 (`--input relay`), the fabric input (`--input fabric`), encryption stage 1 (WireGuard interface, key and peer) and stage 2
-with IPsec are built. The pseudo boundary node is designed, not built. The gate that lifts WIP: one non-synthetic feed
-leaves through an encrypted stage and the monitor shows it for seven days without a gap. Decision records:
-[ADR 1253](../adr/1253-simple-boundary-node-pseudo-boundary-node-and-one-boundary-monitor.md), and
+with IPsec are built. The pseudo boundary node is designed, not built. Each link is declared outbound, inbound or both;
+the outbound direction is built, and the inbound direction (§2a) is designed, not built. The gate that lifts WIP: one
+non-synthetic feed leaves through an encrypted stage and the monitor shows it for seven days without a gap. Decision
+records: [ADR 1253](../adr/1253-simple-boundary-node-pseudo-boundary-node-and-one-boundary-monitor.md),
 [ADR 1263](../adr/1263-simple-boundary-node-partner-ipsec-gateway-fails-closed-and-real-data-needs-a-validated-module.md) for
-stage 2 with IPsec and which stage may carry real data.
+stage 2 with IPsec and which stage may carry real data, and
+[ADR 1327](../adr/1327-a-simple-boundary-nodes-link-is-declared-outbound-inbound-or-both-and-inbound-messages-enter-under-the-outside-systems-own-slot.md)
+for the direction of each link and the inbound path.
 
 ## 1. Three kinds of boundary
 
-A boundary node is the one machine through which data leaves a goatnet. goat now has three kinds, and each is named
+A boundary node is the one machine through which data leaves or enters a goatnet. goat now has three kinds, and each is named
 for what it does on the far side.
 
 | Kind | Short name | Far side | What crosses | Decision |
 |---|---|---|---|---|
 | Federation boundary node | `bn` | another sovereign's goatnet | Zenoh, through a dedicated edge router per partner, `release/<set>/**` republished as `from/<us>/<set>/**` | [ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md), [`03-boundary-node.md`](../tutorials/03-boundary-node.md) |
-| Simple boundary node | `simple-bn` | a system that is not goat and does not speak Zenoh | plain UDP or TCP messages in the receiver's own format (for radar: ASTERIX CAT034 and CAT048), one way | ADR 1253 |
+| Simple boundary node | `simple-bn` | a system that is not goat and does not speak Zenoh | plain UDP or TCP messages in the outside system's own format (for radar: ASTERIX CAT034 and CAT048), outbound, inbound or both, as declared per link (outbound built; inbound designed, not built) | ADR 1253, ADR 1327 |
 | Pseudo boundary node | `pseudo-bn` | another goatnet of the same sovereign (another environment) | whatever the crossing declares; may join the far goatnet instead of opening a tunnel | ADR 1253 |
 
 **Detail.** The federation boundary node federates two fabrics and so carries the full trust model of
 [`federated-trust-model.md`](federated-trust-model.md) and [ADR 1157](../adr/1157-cross-sovereign-federation-edge-terminated.md): SPIRE federation, a per-partner router, a deny-by-default
 ACL. A simple-bn federates nothing. The receiver never sees a Zenoh key, a certificate or a mesh address; it gets a stream
-of datagrams on one port. The pseudo boundary node sits between the two: the far side is ours, so trust is already shared,
+of datagrams on one port, and on an inbound link sends its own messages to one port of ours through the tunnel. The pseudo boundary node sits between the two: the far side is ours, so trust is already shared,
 and the only questions are how the bytes travel and what protection they need on the way.
 
 ## 2. What a simple-bn does
@@ -123,6 +126,54 @@ input other than `notional`, except a relay that holds (`--dest none`), which se
 `--input fabric` until the fabric input is built. With `--encryption wireguard` it refuses to start unless the kernel
 routes the receiver's address through the declared tunnel (`--wg-interface`, checked with `ip route get`). The monitor's
 encryption field shows `--encryption`.
+
+## 2a. Direction of a link, and the inbound path
+
+Each link to an outside system is declared `direction: outbound` (the default, everything in §2), `inbound` or `both`
+([ADR 1327](../adr/1327-a-simple-boundary-nodes-link-is-declared-outbound-inbound-or-both-and-inbound-messages-enter-under-the-outside-systems-own-slot.md)).
+`both` is one outside system and one tunnel, with traffic each way. **The `direction` field and the inbound path are
+designed, not built.**
+
+```
+outside system ──► tunnel (stage 1 or 2) ──► goat-ingress on the boundary host ──► <source-slot>/stream/asterix/<cat>/raw/v1
+                                               (tunnel address only)                  adapter-attested provenance
+                                                   │
+                                                   └──► status document ──► bn-monitor (§6)
+```
+
+**Where inbound data lands.** The outside system is enrolled as a keyless source
+([`pod-carriage-and-provenance.md`](pod-carriage-and-provenance.md) §7.3): its own slot, no key, the boundary host in
+`adapters`, and `receive` naming the tunnel interface, the port and the sender. Its custodian is the person who owns the
+interconnection on our side, and owns the data on the fabric. The adapter is the built `goat-ingress`
+([`ingress-adapter.md`](../operations/ingress-adapter.md)), running on the boundary host under the host's own goat
+identity, and publishes each frame under the existing layout, for ASTERIX `<source-slot>/stream/asterix/<cat>/raw/v1`,
+or `volatile/<source-slot>/…` when the link declares `volatile: true`. The payload is published as received. Inbound
+data is never written under `release/` or `from/`.
+
+**How it is marked as coming from outside goat.** Every sample carries `adapter-attested` provenance signed by the
+boundary host, naming the source slot, interface, port and sender address (`goat sub --provenance` prints it). An outside
+system holds no goat key, so its data is never `device-signed`, and the signer is a machine of the `simple-boundary` type.
+Designed, owner `goat-owners`: `goat sub --provenance` and Fieldkit Feeds name the boundary node and say "outside goat"
+when the signer is a simple boundary node.
+
+**Checks before publishing.** Anything that fails one is dropped and counted, never published, queued or stored.
+
+| Check | Rule | Counter | Status |
+|---|---|---|---|
+| Tunnel | Inbound needs stage 1 or 2. The adapter listens on the link's tunnel address only (stage 1 the WireGuard address, stage 2 route mode `tunnel_local`); the host firewall admits the port only on the tunnel interface. The role refuses `inbound` or `both` at stage 0. Real data from outside our organization uses stage 2 on a validated module (§4) | — | designed |
+| Source address | Only the declared sender's inside address, and its port when declared | `rejected_source` | built in `goat-ingress` (`wrong_sender`) |
+| Format | ASTERIX: whole blocks and declared categories; when the link declares `sac` or `sic`, only blocks from that source (I010 of the first record), as the egress relay checks (§3). A format with no built adapter is refused by the role; CoT is designed | `rejected_format` | blocks and categories built in `goat-ingress` (`lint_dropped`); SAC/SIC designed |
+| Rate | A per-link ceiling in datagrams and bytes per second, from the interconnection agreement, required for `inbound` and `both` | `rate_dropped` | designed, owner `goat-owners` |
+
+**What the boundary host may write.** Exactly the keyless slots it is declared adapter for, admitted at the core router
+by the carriage subject `carry-<anchor>` ([ADR 1251](../adr/1251-every-source-keeps-its-identity-through-a-pod-carriage-rules-provenance-at-entry-and-pod-local-authority.md),
+[`pod-carriage-and-provenance.md`](pod-carriage-and-provenance.md) §2). The outbound side still reads only `release/` keys, so
+inbound data does not go back out by itself. Releasing it is its custodian's act
+([ADR 1208](../adr/1208-sovereign-environments-release-namespaces-and-grant-encryption.md)), allowed only where the
+interconnection agreement records the outside system's owner's consent, and it then travels one hop
+([ADR 1224](../adr/1224-transit-is-one-hop-unless-the-owner-marks-a-general-release.md)).
+
+**What the monitor shows** is in §6: each inbound feed with its counters and state, beside the outbound feeds.
 
 ## 3. Where a simple-bn runs
 
@@ -373,6 +424,12 @@ documents for the node it runs on, visible only from inside the goatnet.
 - **The node header shows:** service uptime, the receiver's label (never its address), transport and format, and the
   encryption stage.
 - **Colours tell feeds apart:** each feed card takes its own colour, used for its top rule and its chart.
+- **Inbound feeds (designed, not built; §2a).** A feed carries `direction` (`outbound` when absent). An inbound feed card
+  shows received, published, `rejected_source`, `rejected_format`, `rate_dropped`, `publish_failed` and the last receive,
+  and its state is `receiving`, `waiting-for-input` (nothing for 30 s), `publish-error` or `stopped`. `/api/v1/health`
+  answers 503 naming an inbound feed that is not `receiving`; `/api/v1/modifications` shows `unchanged` for it. The
+  receiver's view (`monitor.receiver`) shows the outside system the same counts. `goat-ingress` writes the document
+  beside the sender's.
 
 **Schema `goat.boundary-status/v1`.** The status file is the contract between any boundary service and the monitor.
 
@@ -380,7 +437,7 @@ documents for the node it runs on, visible only from inside the goatnet.
 {"schema": "goat.boundary-status/v1", "kind": "simple-bn | bn | pseudo-bn", "node": "...", "service": "...",
  "receiver": {"label": "...", "transport": "udp | tcp | zenoh", "format": "...", "encryption": "none | wireguard | ..."},
  "started": 0, "now": 0, "uptime_s": 0,
- "feeds": [{"feed": "...", "title": "...", "sac": 0, "sic": 0, "src_port": 0, "update_period_s": 1.0,
+ "feeds": [{"feed": "...", "direction": "outbound | inbound", "title": "...", "sac": 0, "sic": 0, "src_port": 0, "update_period_s": 1.0,
             "state": "...", "last_send": 0, "last_error": null,
             "ack": {"mode": "none | tcp | app", "note": "...", "last_refused": null},
             "live_targets_by_kind": {}, "totals": {}, "windows": {"1m": {}, "15m": {}, "1h": {}, "24h": {}},
@@ -544,6 +601,16 @@ simple_bn:
   scene: {reference: [<lat>, <lon>]}                  # notional: one shared scene; radars have a profile `site`, the fused feed `kind: fused`
   relay: {from_env: <ENV VAR>}                        # relay: the inside senders' mesh addresses, comma-separated, from the store
   fabric: {context: <goat context dir on the host>, relay_dest_env: <ENV VAR>}   # fabric: the relay's mesh address
+  direction: outbound                                 # outbound | inbound | both (designed: §2a); default outbound
+  inbound:                                            # inbound and both only; refused at stage 0
+    source_slot: <keyless source slot>                # the outside system, enrolled keyless with this host as adapter
+    port: <udp port on the tunnel address>
+    sender_env: <ENV VAR>                             # the outside system's inside address[:port], from the store
+    format: asterix:034,048                           # declared categories
+    sac: <0-255>                                      # optional; with sic, only blocks from that source
+    sic: <0-255>
+    rate: {datagrams_per_s: <n>, bytes_per_s: <n>}    # required; from the interconnection agreement
+    volatile: false                                   # true publishes under volatile/<slot>/...
 ```
 
 Stage 2 with IPsec (§4) adds `ipsec` under `encryption`. Values that name a party's address or a key come from env vars:
