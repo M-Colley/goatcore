@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"crypto/fips140"
 	"errors"
 	"flag"
 	"log/slog"
@@ -161,7 +162,7 @@ func main() {
 	// panic_total metric) instead of killing the process. Without this,
 	// a panic in the metrics path would also kill the grpc listener.
 	server.SafeSpawn("grpc-listener", func() {
-		logger.Info("grpc server listening", "addr", *grpcAddr, "node", *nodeName)
+		logger.Info("grpc server listening", "addr", *grpcAddr, "node", *nodeName, "fips140", fips140.Enabled())
 		if err := grpcSrv.Serve(lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
 			logger.Error("grpc serve", "err", err)
 		}

@@ -33,12 +33,29 @@ RUN protoc -I proto \
         --go-grpc_out=. --go-grpc_opt=module=github.com/usareur-af/goatcore/signal-server \
         proto/signalexchange.proto proto/federation.proto
 
+# The Go Cryptographic Module, FIPS 140-3 validated (CMVP certificate 5247,
+# module v1.0.0-c2097c7c): GOFIPS140 links the frozen module snapshot that
+# ships with the toolchain (lib/fips140/) in place of the toolchain's own
+# crypto tree. The snapshot is checked against the one the certificate covers,
+# and the binary against the build setting. Row 8 of
+# docs/design/validated-encryption-every-hop.md (ADR 1302).
+ENV GOFIPS140=v1.0.0-c2097c7c \
+    GOTOOLCHAIN=local
+RUN test "$(cat "$(go env GOROOT)/lib/fips140/certified.txt")" = "v1.0.0-c2097c7c"
+
 ARG TARGETOS
 ARG TARGETARCH
 RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
-    go build -trimpath -ldflags='-s -w' -o /out/signal-server ./cmd/signal-server
+    go build -trimpath -ldflags='-s -w' -o /out/signal-server ./cmd/signal-server \
+ && go version -m /out/signal-server | grep -qx '	build	GOFIPS140=v1.0.0-c2097c7c'
 
 FROM gcr.io/distroless/static-debian12:nonroot
+# fips140=only: every cryptographic call goes through the module in approved
+# mode, and a call outside it fails. signal-server uses SHA-256 and a
+# constant-time compare; it serves no TLS itself (Traefik terminates it).
+LABEL io.goat.fips140.module="Go Cryptographic Module v1.0.0-c2097c7c" \
+      io.goat.fips140.cmvp="5247"
+ENV GODEBUG=fips140=only
 COPY --from=builder /out/signal-server /signal-server
 USER nonroot:nonroot
 EXPOSE 10000 9090
