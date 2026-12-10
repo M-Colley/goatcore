@@ -117,3 +117,34 @@ def test_an_edge_with_the_baseline_on_goes_on(tmp_path, play):
     else:
         # No later pre_task: the play reached its roles or tasks.
         assert "TASK [" in out.split("an edge requires the host firewall baseline", 1)[-1], out
+
+
+# The core play's off check (tasks/off.yml) refuses (GB-210) when the core switch is off but
+# the host still carries a core baseline. An edge baseline on the same host is the edge
+# play's (it must stay on, GB-279), so the core play's off switch leaves it alone: the shape
+# of a test machine holding a sovereign's edge and core together (ops/federation-e2e/live.sh).
+@pytest.mark.parametrize("loaded,refused", [(None, False), ("edge", False), ("core", True)])
+def test_the_core_off_check_refuses_only_a_loaded_core_baseline(tmp_path, loaded, refused):
+    playbook = _playbook()
+    fw = tmp_path / "fw"
+    fw.mkdir()
+    if loaded is not None:
+        (fw / "profile").write_text(loaded + "\n")
+    play = tmp_path / "off.yml"
+    play.write_text(yaml.safe_dump([{
+        "name": "the core play's off check",
+        "hosts": "localhost",
+        "gather_facts": False,
+        "tasks": [{"ansible.builtin.include_role": {"name": "goat-host-firewall", "tasks_from": "off.yml"}}],
+    }]))
+    env = dict(os.environ, ANSIBLE_NOCOLOR="1", ANSIBLE_FORCE_COLOR="0", ANSIBLE_RETRY_FILES_ENABLED="0",
+               ANSIBLE_ROLES_PATH=str(ANSIBLE / "roles"))
+    r = subprocess.run(
+        [playbook, "-i", "localhost,", "-c", "local", str(play),
+         "-e", json.dumps({"goat_host_firewall_dir": str(fw), "ansible_python_interpreter": sys.executable})],
+        capture_output=True, text=True, env=env, timeout=300)
+    out = r.stdout + r.stderr
+    if refused:
+        assert r.returncode != 0 and "GB-210" in out, out
+    else:
+        assert r.returncode == 0 and "GB-210" not in out, out

@@ -223,8 +223,10 @@ until the edge's group_vars switch it on.
 
 Turning the switch back to false does not unload a baseline a host carries: its table stays,
 and `goat-host-firewall.service` reloads it at boot. On an edge the switch cannot be false for a
-peering run (GB-279). On a core, with the switch false, the core play reads `/etc/goat-host-firewall/profile` (one read-only task) and refuse (**GB-210**) while it
-exists, naming the command. To take the baseline off a host:
+peering run (GB-279). On a core, with the switch false, the core play reads `/etc/goat-host-firewall/profile` and refuses (**GB-210**) while it
+names a core baseline, naming the command. An edge baseline on the same host is the edge play's
+and stays (GB-279): the federation test machines hold a sovereign's edge and core together
+(`ops/federation-e2e/live.sh`), and there the core play leaves it alone. To take the baseline off a host:
 `systemctl disable --now goat-host-firewall` (its stop removes the table), then
 `rm -rf /etc/goat-host-firewall`, then run with the switch false.
 

@@ -163,6 +163,28 @@ clone)
   git -C "$D/src" config user.name "$us operator"; git -C "$D/src" config user.email "ops@$us.test"
   "$PY" "$D/src/ops/federation-e2e/overlay.py" "$D/src" "$us" "$them" 0 "$FED_ZENOH_IMAGE" \
     --core-addr "$core" --spire-listen "$core" --local --republisher-image "${FED_REPUBLISHER_IMAGE:-}"
+  # The edge peering plays require the host firewall baseline (GB-279). This machine holds
+  # the sovereign's edge and its core together (the README's departure), so one edge rule
+  # set covers the host: the plays run here (ansible_connection=local, 127.0.0.1), the run
+  # is driven over SSH from FED_DRIVER_SOURCE (live.sh passes the session's source, so the
+  # rule set keeps the driver in), and the core's sockets on the host-local core address
+  # are closed on purpose: the edge reaches them over lo. The core play leaves the edge's
+  # baseline alone (roles/goat-host-firewall/tasks/off.yml).
+  [ -n "${FED_DRIVER_SOURCE:-}" ] || die "FED_DRIVER_SOURCE is empty: the host firewall baseline would shut out the session driving this run"
+  case "$FED_DRIVER_SOURCE" in *:*) drv="$FED_DRIVER_SOURCE/128" ;; *) drv="$FED_DRIVER_SOURCE/32" ;; esac
+  install -d "$D/src/ops/ansible/group_vars/peering_edges"
+  cat > "$D/src/ops/ansible/group_vars/peering_edges/host-firewall.yml" <<FW
+# The host firewall baseline on $us's peering edge, which also holds its core (live-host.sh).
+goat_host_firewall_baseline: true
+goat_host_firewall_management_sources:
+  - "127.0.0.1/32"   # the plays run on this machine
+  - "$drv"   # the session driving this run (live.sh)
+goat_host_firewall_closed_listeners:
+  - "tcp/7447"   # the core router, on the host-local core address $core
+  - "udp/7446"   # its zenoh scouting socket
+  - "tcp/8081"   # the SPIRE server's agent API: no agent joins in this run
+  - "tcp/8444"   # the SPIRE bundle endpoint on $core, which the edge's forward reaches over lo
+FW
   git -C "$D/src" add -A; git -C "$D/src" commit -q -m "$us: this sovereign's tree and its declarations for the peering"
   git clone -q --bare "$D/src" /srv/goat.git
   git clone -q /srv/goat.git /opt/goat

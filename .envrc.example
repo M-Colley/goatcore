@@ -1248,6 +1248,9 @@ export FED_DECLARATION=""
 # ops/scripts/peering-standup.sh
 export FED_DIRECTORY_URL=""
 
+# ops/federation-e2e/live-host.sh
+export FED_DRIVER_SOURCE=""
+
 # ops/federation/standup/acceptance_surfaces.py, ops/federation/standup/edge-trace.sh
 export FED_EDGE_GROUP=""
 

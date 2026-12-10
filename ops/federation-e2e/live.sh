@@ -135,7 +135,7 @@ done
 hx() {
   local s="$1" args cmd; shift
   args="$(printf '%q ' "$@")"
-  cmd="sudo env FED_ZENOH_IMAGE=$ZENOH_IMAGE FED_SPIRE_IMAGE=$SPIRE_IMAGE FED_REPUBLISHER_IMAGE=$REPUBLISHER_IMAGE bash /opt/fed-live/live-host.sh $args"
+  cmd="sudo env FED_DRIVER_SOURCE=\"\${SSH_CLIENT%% *}\" FED_ZENOH_IMAGE=$ZENOH_IMAGE FED_SPIRE_IMAGE=$SPIRE_IMAGE FED_REPUBLISHER_IMAGE=$REPUBLISHER_IMAGE bash /opt/fed-live/live-host.sh $args"
   if [ "$DRY" = 1 ]; then echo "DRY  [$s] live-host.sh $args" >&2; return 0; fi
   "$BIN/on-$s" "$cmd"
 }

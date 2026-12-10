@@ -25,8 +25,9 @@ from (a `/0` is refused; one broader than `goat_host_firewall_management_prefix_
 /64 by default, needs `ssh-management: {reason: ...}` in the override). Everything else has a
 default that belongs to no deployment (see `defaults/main.yml`).
 
-With the switch false, the plays run `tasks/off.yml`: one read-only check that refuses while the
-host still carries a baseline, because turning the switch off does not unload it.
+With the switch false, the core play runs `tasks/off.yml`: a read-only check that refuses while the
+host still carries a core baseline, because turning the switch off does not unload it. An edge
+baseline on the same host is the edge play's (GB-279), so the check leaves it alone.
 
 ## What it does, in order
 

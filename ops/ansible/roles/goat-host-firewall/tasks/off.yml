@@ -3,11 +3,19 @@
 # false; an edge play refuses earlier instead (require.yml, GB-279). Turning the switch
 # off does not unload a baseline a host already carries: its table stays and
 # goat-host-firewall.service reloads it at boot. Say so instead of leaving the operator
-# believing the host is unfiltered.
+# believing the host is unfiltered. Only the core baseline is this switch's: an edge
+# baseline on the same host is the edge play's, which keeps it on (GB-279), as on a
+# test machine that holds a sovereign's edge and core together (ops/federation-e2e/live.sh).
 - name: host-firewall | is a baseline still on this host
   ansible.builtin.stat:
     path: "{{ goat_host_firewall_dir }}/profile"
   register: _hf_off_profile
+
+- name: host-firewall | the profile the loaded baseline was built for
+  ansible.builtin.slurp:
+    src: "{{ goat_host_firewall_dir }}/profile"
+  register: _hf_off_loaded
+  when: _hf_off_profile.stat.exists
 
 - name: host-firewall | the switch is off but the baseline is still loaded
   ansible.builtin.fail:
@@ -17,4 +25,6 @@
       goat-host-firewall.service reloads it at every boot. To take it off:
       systemctl disable --now goat-host-firewall && rm -rf {{ goat_host_firewall_dir }} .
       To keep it, set goat_host_firewall_baseline: true.
-  when: _hf_off_profile.stat.exists
+  when:
+    - _hf_off_profile.stat.exists
+    - (_hf_off_loaded.content | b64decode | trim) != 'edge'
