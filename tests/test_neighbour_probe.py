@@ -323,3 +323,12 @@ def test_a_server_asking_for_md5_is_unsettled(pg):
     r = one({"kind": "pg", "host": "127.0.0.1", "port": pg, "database": "x", "user": "md5user",
              "passwords": ["x"], "state": "enforced"})
     assert r["result"] == "unsettled" and "MD5" in r["evidence"]
+
+
+def test_a_password_from_the_services_own_dsn(pg, monkeypatch):
+    base = {"kind": "pg", "host": "127.0.0.1", "port": pg, "database": "x", "user": "clearuser", "state": "enforced"}
+    monkeypatch.setenv("SVC_DSN", "postgres://clearuser:hunter2@postgres-a:5432/x?sslmode=disable")
+    r = one({**base, "passwords": ["from-dsn:SVC_DSN"]})
+    assert r["result"] == "reached" and "hunter2" not in r["evidence"]
+    monkeypatch.delenv("SVC_DSN")
+    assert one({**base, "passwords": ["from-dsn:SVC_DSN"]})["result"] == "unsettled"

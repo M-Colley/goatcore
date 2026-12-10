@@ -12,7 +12,9 @@
 # `passwords` are the candidates the probe tries after trying none; goat ships no
 # default superuser password.
 
-superuser_candidates: &superuser_candidates [postgres, password, "{example_superuser_password}"]
+# No file under ops/ansible/group_vars/_examples/ gives the superuser a password today; one that
+# does adds its value here.
+superuser_candidates: &superuser_candidates [postgres, password]
 
 attempts:
   # ---- bare profile: a container on mgmt holding nothing (§3) ----

@@ -18,6 +18,8 @@ name: goatlite-vm-image
 
 on:
   workflow_dispatch:
+  schedule:
+    - cron: '17 2 * * *'  # the compromised-neighbour probe, nightly (neighbour-probe below)
   push:
     branches: [main]
     paths:
@@ -214,4 +216,67 @@ jobs:
           name: vm-founder-record
           path: ${{ runner.temp }}/founder-record/
           retention-days: 14
+          if-no-files-found: warn
+
+  # The compromised-neighbour probe (docs/design/compromised-neighbour-probe.md), report-only:
+  # each night the goatlite founder-join builds, and before the node joins, the probe on its
+  # mgmt network, bare and as the portal. Rows that reach a door ADR 1323 shuts but has not
+  # built are reported open; only an enforced row reached is a fail, and even that fails no
+  # pull request: the job is in no ci-result and is no required check. Records: the artifact.
+  neighbour-probe:
+    name: compromised-neighbour probe on a goatlite (report-only)
+    needs: build
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+    timeout-minutes: 180
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0  # the laptop's checkout is a clone of this one, made from a bundle
+      - uses: ./.github/actions/apt-failover
+      - name: Room for three VM disks
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          df -h /
+      - name: QEMU, xorriso and PyYAML
+        timeout-minutes: 10
+        run: |
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 update -qq
+          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 install -y -qq qemu-system-x86 qemu-utils xorriso ubuntu-cloudimage-keyring gpgv python3-yaml
+      - name: KVM for the VMs
+        run: |
+          [ -e /dev/kvm ] || { echo "::error::environment: no /dev/kvm on this runner, and the run refuses emulation"; exit 1; }
+          sudo chmod 0666 /dev/kvm
+          free -m
+      - name: The probe's image
+        run: |
+          . ops/ci/docker-build-mirror-fallback.sh
+          build_with_mirror_fallback -t goat-neighbour-probe:ci -f ops/e2e/vm/neighbour-probe.Dockerfile ops/e2e/neighbour-probe
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: goatlite-ubuntu-24.04-amd64
+          path: ${{ runner.temp }}/vm-image
+      - name: The laptop VM
+        timeout-minutes: 60
+        run: ops/vm-image/zero-saas/lab.sh prepare-laptop --work "$RUNNER_TEMP/lab"
+      - name: The founder, the probe, and the machine that joins it
+        timeout-minutes: 150
+        env:
+          FOUNDER_NEIGHBOUR_PROBE: "1"
+        run: ops/e2e/vm/founder.sh --work "$RUNNER_TEMP/lab" --image "$RUNNER_TEMP/vm-image/goatlite-ubuntu-24.04-amd64.qcow2" --record "$RUNNER_TEMP/founder-record" --phase-11-stand-in --joiner-site beta
+      - name: The probe's summary
+        if: always()
+        run: |
+          s="$RUNNER_TEMP/founder-record/neighbour-probe-summary.json"
+          { echo "### Compromised-neighbour probe (report-only)"; echo '```json'; cat "$s" 2>/dev/null || echo "no record: the probe did not run"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+      - name: Upload the record
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: neighbour-probe-record-${{ github.run_id }}
+          path: ${{ runner.temp }}/founder-record/
+          retention-days: 30
           if-no-files-found: warn

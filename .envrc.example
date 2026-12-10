@@ -1642,6 +1642,9 @@ export FOUNDER_HOOK=""
 export FOUNDER_LAPTOP_MB=""
 
 # ops/e2e/vm/founder.sh
+export FOUNDER_NEIGHBOUR_PROBE=""
+
+# ops/e2e/vm/founder.sh
 export FOUNDER_NET=""
 
 # ops/e2e/vm/founder.sh

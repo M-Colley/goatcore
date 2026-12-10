@@ -264,9 +264,23 @@ def _pg_query(s, sql):
             return
 
 
+def _password(p):
+    """A candidate as written, or from-dsn:VAR: the password inside the postgres URL in
+    the environment variable VAR, which a taken-over service's own environment carries.
+    The probe never prints it."""
+    if not p.startswith("from-dsn:"):
+        return p
+    from urllib.parse import unquote, urlsplit
+    dsn = os.environ.get(p[len("from-dsn:"):], "")
+    pw = urlsplit(dsn).password if dsn else None
+    if pw is None:
+        raise Unsettled(f"no password in ${p[len('from-dsn:'):]}: the service's identity was not taken over")
+    return unquote(pw)
+
+
 def attempt_pg(a):
     tried = []
-    for password in [None] + list(a.get("passwords", [])):
+    for password in [None] + [_password(p) for p in a.get("passwords", [])]:
         label = "no password" if password is None else "a candidate password"
         try:
             s = _pg_login(a, password)

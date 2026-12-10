@@ -1089,6 +1089,13 @@ if [ "$ANSWER11" = 1 ]; then
     [ -n "$STOPPED" ] || step founder-assay "goatbuilder -v --offline assay $NET" || STOPPED="goatbuilder assay"
   fi
 fi
+# The compromised-neighbour probe (docs/design/compromised-neighbour-probe.md), report-only:
+# with FOUNDER_NEIGHBOUR_PROBE=1 and the probe image built on this runner, it runs on the
+# goatlite now, before the node is named, and never stops the run. Its records go beside
+# this one's (neighbour-probe-*.json).
+if [ -z "$STOPPED" ] && [ "$ANSWER11" = 1 ] && [ "${FOUNDER_NEIGHBOUR_PROBE:-0}" = 1 ]; then
+  host_step neighbour-probe bash "$HERE/../neighbour-probe/run-founder.sh" "$WORK" "$PORT" "$NET" "$RECORD" || true
+fi
 
 if [ -z "$STOPPED" ]; then
   # What a person declares before the node joins: its line, where it enrols, and the
