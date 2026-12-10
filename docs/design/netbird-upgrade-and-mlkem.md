@@ -25,7 +25,7 @@ One pull request per step. Each step's record (pull request, measurement file) i
 | 1 | Tracking: watch row 5, #2699 owning the whole effort, ADR 1303, this document | Merged on green main | built: merged; ADR 1303 Accepted |
 | 2 | Load-test environment of about 50 peers; first run reproduces the Rosenpass Signal saturation at the pinned version | A recorded run under `docs/measurements/` that shows the saturation | measured: run 1 reproduces the saturation (0 of 50 peers reach the full mesh, every uplink at its cap; [`netbird-load-test-2026-12`](../measurements/netbird-load-test-2026-12/README.md)) |
 | 3 | Upgrade without post-quantum: fork sync to the latest stable release, management, signal, relay, host agents and goat-client together | Load test, goat's NetBird tests and acceptance pass on the upgrade | built in part, measured in part: the `netbird-mgmt` build at v0.85.0 with three patches is built, and run 2 measures it with 50 v0.85.0 clients, ML-KEM off, forming the full mesh as v0.71.4 did; the development goatnet's management and signal server run v0.85.0 with ML-KEM off (its overlay's pin change); fork sync, host agents and goat-client not built; goat's NetBird tests and acceptance on the upgrade not measured |
-| 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test on v0.85.0 (the first stable release with #7098), permissive and strict, mixed client versions, measured against the Rosenpass run | measured in part: runs 3 and 4 (permissive, strict), run 5 (mixed v0.71.4 and v0.85.0 clients), the 12-hour permissive soak and run 6 (the 128-message signal-server queue) form the full mesh at 50 peers, every connected v0.85.0 pair holding the ML-KEM-1024 pre-shared key, no rekey failed; built: the `pq_mlkem_enabled` and `pq_mlkem_strict` settings on every enrollment surface (see Settings); built: the management floor (`ops/ansible/netbird-pq-mlkem-floor.yml`); built: `goat admin pqc` and `goat client pqc` `on`, `strict`, `off` drive ML-KEM on a NetBird client (`crates/goat-cli/src/cmd/admin.rs`); not built: the same on goat-clientd, and the probe |
+| 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test on v0.85.0 (the first stable release with #7098), permissive and strict, mixed client versions, measured against the Rosenpass run | measured in part: runs 3 and 4 (permissive, strict), run 5 (mixed v0.71.4 and v0.85.0 clients), the 12-hour permissive soak and run 6 (the 128-message signal-server queue) form the full mesh at 50 peers, every connected v0.85.0 pair holding the ML-KEM-1024 pre-shared key, no rekey failed; built: the `pq_mlkem_enabled` and `pq_mlkem_strict` settings on every enrollment surface (see Settings); built: the management floor (`ops/ansible/netbird-pq-mlkem-floor.yml`); built: `goat admin pqc` and `goat client pqc` `on`, `strict`, `off` drive ML-KEM on a NetBird client (`crates/goat-cli/src/cmd/admin.rs`); built: the per-peer probe (acceptance rows `mlkem-pq-negotiated`, `mlkem-pq-strict`); not built: the same `pqc` states on goat-clientd |
 | 5 | Rollout up the ladder, the development goatnet first; it does not wait for goatbuilder 1.0 | The probe passes on each goatnet before the next | not built |
 
 ## Load-test environment (step 2)
@@ -75,6 +75,17 @@ The floor is NetBird's account setting `pq_mlkem_mode` (`off`, `permissive` or `
 | Write | `PUT /api/accounts/{id}` with the account's other settings unchanged, only when the mode differs; through the API, so management pushes the new floor to connected peers |
 
 Rollback runs the same play with the settings lowered, before peers are re-enrolled with fewer flags (ADR 1303 decision 7). The play is tested against a stand-in management API (`ops/ansible/tests/netbird-pq-mlkem-floor/`).
+
+### Per-peer probe
+
+The claim of ADR 1303 decision 5 rests on two acceptance rows in `ops/validation/acceptance-tests.yaml`, run from the site's first management host by the acceptance suite. Built.
+
+| Row | Applies when | Passes when `netbird status --json` shows |
+|---|---|---|
+| `mlkem-pq-negotiated` | `pq_mlkem_enabled` | `mlkemEnabled`, at least one connected peer, and `quantumResistance` true on every connected peer |
+| `mlkem-pq-strict` | `pq_mlkem_strict` | the same, and `mlkemStrict` |
+
+A peer's `quantumResistance` is true once that tunnel's derived pre-shared key is in place (NetBird v0.85.0); load-test runs 3 to 6 read the same field. One classical tunnel fails the row. The rows read every link of the probing host, not every pair of the mesh. `ops/ci/check-rosenpass-pq-actually-negotiated.sh` is their static twin: it fails while any goatnet's group_vars set the ML-KEM settings and the suite lacks the matching row, or while `pq_mlkem_up_flags` is decoupled from the settings or overridden in a scope. `tests/test_acceptance_mlkem_rows.py` runs both rows' `jq` over status documents shaped like v0.85.0's.
 
 ### Signal-server outbound queue
 

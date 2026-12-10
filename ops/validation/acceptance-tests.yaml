@@ -852,6 +852,40 @@ tests:
       resistance:false. --rosenpass-permissive fails open, so nothing static can prove PQ is on;
       only this live probe from an enrolled peer distinguishes "PQ declared" from
       "PQ negotiated". check-rosenpass-pq-actually-negotiated.sh is its static twin.
+  # NetBird ML-KEM (ADR 1303 decision 5): the claim rests on these, per peer.
+  # `quantumResistance` on a peer in `netbird status --json` is true once that
+  # tunnel's post-quantum pre-shared key is in place (NetBird v0.85.0); load-test
+  # runs 3 to 6 read the same field (docs/measurements/netbird-load-test-2026-12/).
+  - id: mlkem-pq-negotiated
+    aspect: mesh/pqc
+    probe: cmd-assert
+    applies_when: pq_mlkem_enabled
+    params:
+      host: "{{ orin_a }}"
+      cmd: "sudo netbird status --json"
+      expect_jq: '.mlkemEnabled == true and .peers.connected > 0 and ([.peers.details[] | select(.status == "Connected") | .quantumResistance] | all)'
+    requires: [netbird-mgmt]
+    severity: gate
+    caught_would_have: >-
+      A goatnet with pq_mlkem_enabled where some tunnels never derived the
+      ML-KEM key. Permissive mode falls back to X25519 with no error, so only a
+      live read of every connected peer from an enrolled host shows which
+      tunnels carry the key; a single classical tunnel fails the row.
+  - id: mlkem-pq-strict
+    aspect: mesh/pqc
+    probe: cmd-assert
+    applies_when: pq_mlkem_strict
+    params:
+      host: "{{ orin_a }}"
+      cmd: "sudo netbird status --json"
+      expect_jq: '.mlkemEnabled == true and .mlkemStrict == true and .peers.connected > 0 and ([.peers.details[] | select(.status == "Connected") | .quantumResistance] | all)'
+    requires: [netbird-mgmt]
+    severity: gate
+    caught_would_have: >-
+      A goatnet claiming post-quantum protection (pq_mlkem_strict, ADR 1303
+      decision 4) whose enrolled host runs permissive: its client was enrolled
+      without --pq-mlkem-strict and the management floor was never raised, so a
+      peer without the key would still be reached classically.
 
   # ---- name-fallback snapshot (ADR 1082; turnkey when name_snapshot_enabled) ----
   - id: name-snapshot-served

@@ -55,6 +55,9 @@ SCALAR_KEYS = {
     "has_scapegoat": "false",
     "intra_site_pair": "false",
     "rosenpass_enabled": "false",  # gates the PQ-negotiated acceptance row
+    # Gate the ML-KEM rows (ADR 1303); pq_mlkem_strict implies enabled.
+    "pq_mlkem_enabled": "false",
+    "pq_mlkem_strict": "false",
     # Federation axis (ADR 1084). participates_in_spock = this node runs
     # inter-site Spock at all; goatnet_founder = true (the default when unset,
     # per node-addition.md §3) means this node IS the goatnet's origin, false
@@ -76,6 +79,7 @@ SCALAR_KEYS = {
 # `onboard-runner-reaches-mgmt-api` read N/A on every evidence run and the row
 # added for the outage could never have fired.
 BOOL_KEYS = ("name_snapshot_enabled", "has_obs_host", "intra_site_pair", "rosenpass_enabled",
+             "pq_mlkem_enabled", "pq_mlkem_strict",
              "onboard_runner_enabled", "participates_in_spock", "goatnet_founder",
              "has_breakglass_node", "has_network_jump_node", "luks_tang_unlock",
              "assay_probe_enabled")

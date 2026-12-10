@@ -20,6 +20,8 @@ intra_site_pair: false
 luks_tang_unlock: false
 name_snapshot_enabled: true
 rosenpass_enabled: false
+pq_mlkem_enabled: false
+pq_mlkem_strict: false
 relay_public_ips: ["192.0.2.20"]
 orin_a: "goat@192.0.2.11"
 mesh_ip_a: "192.0.2.11"
