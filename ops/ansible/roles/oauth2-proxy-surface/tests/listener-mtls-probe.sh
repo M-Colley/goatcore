@@ -1,18 +1,22 @@
 #!/usr/bin/env bash
-# listener-mtls-probe.sh: Traefik to the admit door's sign-in (oauth2-proxy-ext-<name>)
+# listener-mtls-probe.sh: Traefik to an oauth2-proxy door (oauth2-proxy-<name>)
 # over mutual TLS with SPIFFE certificates, both ends as they render (ADR 1302
 # decisions 2 and 4, ADR 1305 decision 1; validated-encryption-every-hop.md
-# section 1 row 7).
+# section 1 row 7). By default the door is the admit door's sign-in of a
+# service named wiki (oauth2-proxy-ext-wiki); with ROUTE_FILE it is the door a
+# surface's own route file addresses (authenticated-doors.yml).
 #
 # It starts a SPIRE server and agent and takes real SVIDs from them for
-# spiffe://<td>/oauth2-proxy-ext-wiki and a second identity; Traefik takes its
+# spiffe://<td>/oauth2-proxy-<name> and a second identity; Traefik takes its
 # own, spiffe://<td>/traefik, from the agent's Workload API (selector
 # unix:uid:0). An OIDC issuer in FIPS mode stands in for Hydra
 # (ops/oauth2-proxy-fips/tests/oidcissuer). oauth2-proxy runs with the env file
 # the oauth2-proxy-surface role renders with oauth2_proxy_surface_listener_mtls
 # on; Traefik runs the admit door's service and serversTransport as
 # traefik-acme/mgmt-dynamic.yml.j2 renders them with traefik_backend_mtls and
-# admit_door_listener_mtls on (listener-mtls/render.py). Between the two,
+# admit_door_listener_mtls on, or the route file's service and serversTransport
+# unchanged, its router moved to the plain entry point web
+# (listener-mtls/render.py). Between the two,
 # hoptap relays the hop unchanged and reports its handshake. A person signs in
 # through Traefik, and the request crosses the hop to a plain stand-in service.
 #
@@ -32,8 +36,21 @@
 #             HelloRetryRequest (its SPIFFE transport takes no group list);
 #             lm-14 a FIPS Go client offering SecP256r1MLKEM768 first ends on it;
 #             lm-15 P-384 alone connects
+#   door      lm-16 a request with no session through Traefik is sent to the
+#             issuer (HTTP 302); with DOOR_API_PATH, lm-17 it answers 401
+#             there; with DOOR_SKIP_AUTH_PATH, lm-18 it answers 200 there;
+#             lm-20 a signed-in websocket upgrade through Traefik and the
+#             door's 4443 comes back 101 from the service
+#   rollback  with ROUTE_FILE_OFF (the same route rendered with the switch
+#             off): lm-19 Traefik on that file reaches the service through the
+#             door's 4180 over plain HTTP, which stayed up beside 4443
 #
 # Usage: listener-mtls-probe.sh O2P_IMAGE TRAEFIK_IMAGE SPIRE_SERVER_IMAGE SPIRE_AGENT_IMAGE
+# Environment, all optional:
+#   ROUTE_FILE           a surface's rendered route file with its listener switch on
+#   ROUTE_FILE_OFF       the same route rendered with the switch off (needs ROUTE_FILE)
+#   DOOR_API_ROUTES      the door's api_routes regex, and DOOR_API_PATH a path it matches
+#   DOOR_SKIP_AUTH_ROUTES the door's skip_auth_routes regex, and DOOR_SKIP_AUTH_PATH a path it matches
 # Needs: docker, openssl 3, curl, python3 with ansible-playbook, jinja2 and
 # pyyaml. Bash 3.2. Exit 0 when every check passes, 1 on a failed check, 2 on
 # bad arguments.
@@ -50,12 +67,15 @@ GO_IMAGE="${GO_IMAGE:-$(sed -n 's/^FROM \(golang:[^ ]*\) AS gobuild$/\1/p' "$REP
 [ -n "$GO_IMAGE" ] || { echo "FATAL no gobuild image in ops/oauth2-proxy-fips/Dockerfile" >&2; exit 2; }
 MODULE="v1.0.0-c2097c7c"
 
-# The render test's door: service wiki on goatnet site zagros-b.
-TD="zagros-b.zagros.example.org"
-HOST="wiki.$TD"
-DOOR_ID="spiffe://$TD/oauth2-proxy-ext-wiki"
-TRAEFIK_ID="spiffe://$TD/traefik"
-OTHER_ID="spiffe://$TD/oauth2-proxy-ext-other"
+ROUTE_FILE="${ROUTE_FILE:-}"; ROUTE_FILE_OFF="${ROUTE_FILE_OFF:-}"
+DOOR_API_PATH="${DOOR_API_PATH:-}"; DOOR_SKIP_AUTH_PATH="${DOOR_SKIP_AUTH_PATH:-}"
+[ -z "$ROUTE_FILE" ] || [ -f "$ROUTE_FILE" ] || { echo "ROUTE_FILE $ROUTE_FILE is not a file" >&2; exit 2; }
+[ -z "$ROUTE_FILE_OFF" ] || { [ -n "$ROUTE_FILE" ] && [ -f "$ROUTE_FILE_OFF" ]; } \
+    || { echo "ROUTE_FILE_OFF needs ROUTE_FILE and must be a file" >&2; exit 2; }
+[ -z "$DOOR_API_PATH" ] || [ -n "${DOOR_API_ROUTES:-}" ] || { echo "DOOR_API_PATH needs DOOR_API_ROUTES" >&2; exit 2; }
+[ -z "$DOOR_SKIP_AUTH_PATH" ] || [ -n "${DOOR_SKIP_AUTH_ROUTES:-}" ] \
+    || { echo "DOOR_SKIP_AUTH_PATH needs DOOR_SKIP_AUTH_ROUTES" >&2; exit 2; }
+export DOOR_API_ROUTES DOOR_SKIP_AUTH_ROUTES
 EMAIL="probe@example.org"
 SERVER_SOCK="/tmp/spire-server/private/api.sock"
 AGENT_SOCK_DIR="/run/spire/sockets"
@@ -104,10 +124,26 @@ port_of() { { docker port "$1" "$2/tcp" 2>/dev/null || true; } | sed -n 's/^127\
 # --- both ends as they render -------------------------------------------------
 mkdir -p "$WORK/etc" "$WORK/bin" "$WORK/server" "$WORK/agent" "$WORK/sock" \
     "$WORK/svid-door" "$WORK/svid-traefik" "$WORK/svid-other" "$WORK/o2p" "$WORK/o2p-other" "$WORK/traefik"
-python3 "$HERE/listener-mtls/render.py" "$WORK/etc" "$HOST" svc 9000 \
-    || die "could not render the door's env file and Traefik's service"
+# Without a route file, the render test's admit door: service wiki on goatnet site zagros-b.
+if [ -n "$ROUTE_FILE" ]; then
+    # shellcheck disable=SC2086
+    python3 "$HERE/listener-mtls/render.py" "$WORK/etc" - svc 9000 "$ROUTE_FILE" $ROUTE_FILE_OFF \
+        || die "could not render the door's env file or read the route file"
+else
+    python3 "$HERE/listener-mtls/render.py" "$WORK/etc" wiki.zagros-b.zagros.example.org svc 9000 \
+        || die "could not render the door's env file and Traefik's service"
+fi
+HOST="$(sed -n 's/^HOST=//p' "$WORK/etc/route.vars")"
+NAME="$(sed -n 's/^NAME=//p' "$WORK/etc/route.vars")"
+TD="$(sed -n 's/^TD=//p' "$WORK/etc/route.vars")"
+[ -n "$HOST" ] && [ -n "$NAME" ] && [ -n "$TD" ] || die "the render named no host, door or trust domain"
+DOOR_HOST="oauth2-proxy-$NAME"
+DOOR_ID="spiffe://$TD/$DOOR_HOST"
+TRAEFIK_ID="spiffe://$TD/traefik"
+OTHER_ID="spiffe://$TD/oauth2-proxy-$NAME-other"
+echo "door $DOOR_HOST at $HOST, trust domain $TD${ROUTE_FILE:+, route $(basename "$ROUTE_FILE")}"
 grep -q '^OAUTH2_PROXY_HTTPS_ADDRESS=0.0.0.0:4443$' "$WORK/etc/door.env" || die "the rendered env file serves no 4443"
-grep -q 'url: https://oauth2-proxy-ext-wiki:4443' "$WORK/etc/dynamic.yml" || die "the rendered Traefik service does not dial 4443"
+grep -q "url: https://$DOOR_HOST:4443" "$WORK/etc/dynamic.yml" || die "the rendered Traefik service does not dial 4443"
 cp "$WORK/etc/dynamic.yml" "$WORK/traefik/dynamic.yml"
 CLIENT_ID="$(sed -n 's/^OAUTH2_PROXY_CLIENT_ID=//p' "$WORK/etc/door.env")"
 sed -n 's/^OAUTH2_PROXY_CLIENT_SECRET=//p' "$WORK/etc/door.env" | tr -d '\n' > "$WORK/etc/client-secret"
@@ -267,9 +303,9 @@ door_ready() {
 }
 door o2p || die "oauth2-proxy did not become ready"
 DP="$(port_of "$TAG-o2p" 4443)"
-# hoptap answers for oauth2-proxy-ext-wiki, the name Traefik dials, and relays
+# hoptap answers for oauth2-proxy-<name>, the name Traefik dials, and relays
 # to the door unchanged.
-docker run -d --name "$TAG-tap" --network "$NET" --network-alias oauth2-proxy-ext-wiki -v "$WORK/bin:/b:ro" \
+docker run -d --name "$TAG-tap" --network "$NET" --network-alias "$DOOR_HOST" -v "$WORK/bin:/b:ro" \
     "$GO_IMAGE" /b/hoptap -listen :4443 -to o2p-real:4443 >/dev/null
 docker run -d --name "$TAG-traefik" --network "$NET" -p 127.0.0.1::80 \
     -v "$WORK/traefik:/etc/traefik/dynamic:ro" -v "$WORK/sock:$AGENT_SOCK_DIR:ro" \
@@ -378,6 +414,37 @@ case "$got" in
     *) fail "refused: lm-11 the door's 4443: a FIPS client offering only X25519MLKEM768 ended on '${got}', expected refused" ;;
 esac
 
+# --- the door's own paths through Traefik, with no session -------------------
+nosession() { # <path>: "<status> <location>"
+    curl -s -o "$WORK/body" -D "$WORK/head" -w '%{http_code}' -H "Host: $HOST" "http://127.0.0.1:$OP$1" || true
+    printf ' %s\n' "$(hdr location < "$WORK/head" | head -1)"
+}
+got="$(nosession /)"
+case "$got" in
+    "302 https://issuer/"*) pass "door: lm-16 a request with no session through Traefik is sent to the issuer (HTTP 302)" ;;
+    *) fail "door: lm-16 a request with no session through Traefik was not sent to the issuer ($got)" ;;
+esac
+if [ -n "$DOOR_API_PATH" ]; then
+    got="$(nosession "$DOOR_API_PATH")"
+    case "$got" in
+        "401 "*) pass "door: lm-17 $DOOR_API_PATH with no session answers 401 (api_routes $DOOR_API_ROUTES)" ;;
+        *) fail "door: lm-17 $DOOR_API_PATH with no session answered '$got', expected 401" ;;
+    esac
+fi
+if [ -n "$DOOR_SKIP_AUTH_PATH" ]; then
+    got="$(nosession "$DOOR_SKIP_AUTH_PATH")"
+    case "$got" in
+        "200 "*) pass "door: lm-18 $DOOR_SKIP_AUTH_PATH with no session answers 200 (skip_auth_routes $DOOR_SKIP_AUTH_ROUTES)" ;;
+        *) fail "door: lm-18 $DOOR_SKIP_AUTH_PATH with no session answered '$got', expected 200" ;;
+    esac
+fi
+got="$(curl -s -o /dev/null -w '%{http_code}' --http1.1 --max-time 5 -H "Host: $HOST" -H "Cookie: $SESS" \
+    -H 'Connection: Upgrade' -H 'Upgrade: websocket' -H 'Sec-WebSocket-Version: 13' \
+    -H 'Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==' "http://127.0.0.1:$OP/ws" || true)"
+[ "$got" = 101 ] \
+    && pass "door: lm-20 a signed-in websocket upgrade through Traefik and the door's 4443 comes back 101" \
+    || fail "door: lm-20 a signed-in websocket upgrade through Traefik and the door's 4443 answered '$got', expected 101"
+
 # --- refused at Traefik: the door with another SPIFFE ID ----------------------
 docker rm -f "$TAG-o2p" >/dev/null
 door o2p-other || die "the door with the other SVID did not start"
@@ -403,6 +470,29 @@ got="$(group_of CurveP384)"
 [ "$got" = CurveP384 ] \
     && pass "group: lm-15 a FIPS client offering only P-384 ends on it (classical floor)" \
     || fail "group: lm-15 a FIPS client offering only P-384 ended on '${got}', expected CurveP384"
+
+# --- rollback: the route rendered with the switch off ------------------------
+if [ -n "$ROUTE_FILE_OFF" ]; then
+    # The tap now relays 4180 under the door's name; Traefik's file provider
+    # picks the replaced file up on its own.
+    docker rm -f "$TAG-tap" >/dev/null
+    docker run -d --name "$TAG-tap" --network "$NET" --network-alias "$DOOR_HOST" -v "$WORK/bin:/b:ro" \
+        "$GO_IMAGE" /b/hoptap -listen :4180 -to o2p-real:4180 >/dev/null
+    cp "$WORK/etc/dynamic-off.yml" "$WORK/traefik/.dynamic.yml.new"
+    chmod 0644 "$WORK/traefik/.dynamic.yml.new"
+    mv "$WORK/traefik/.dynamic.yml.new" "$WORK/traefik/dynamic.yml"
+    rolled() { [ "$(request /rollback)" = "200 probe-upstream /rollback" ]; }
+    if wait_for 30 rolled; then
+        plain="$(docker logs "$TAG-tap" 2>/dev/null | grep -c '"tls":false' || true)"
+        if [ "${plain:-0}" -gt 0 ]; then
+            pass "rollback: lm-19 with the switch off Traefik reaches the service through the door's 4180 over plain HTTP"
+        else
+            fail "rollback: lm-19 the request reached the service but the tap saw no plain connection to 4180"
+        fi
+    else
+        fail "rollback: lm-19 with the switch off Traefik did not reach the service through the door's 4180 ($(request /rollback))"
+    fi
+fi
 
 if [ "$FAILS" -ne 0 ]; then
     echo "--- FIPS client output"

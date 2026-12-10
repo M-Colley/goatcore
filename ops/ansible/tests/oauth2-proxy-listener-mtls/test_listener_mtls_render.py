@@ -7,13 +7,16 @@ oauth2_proxy_surface_listener_mtls on, the door serves a second listener on
 only the listed client IDs (Traefik's). The admit door (external-service.yml)
 turns it on with the goatnet's admit_door_listener_mtls, and with
 traefik_backend_mtls also on Traefik routes the admit door to 4443 through the
-SPIFFE serversTransport spiffe-oauth2-proxy-ext-<name>.
+SPIFFE serversTransport spiffe-oauth2-proxy-ext-<name>. authenticated-doors.yml
+passes each door's <surface>_oauth2_proxy_listener_mtls; those routes live in
+the surfaces' own roles, outside this repository.
 
 Run: python3 ops/ansible/tests/oauth2-proxy-listener-mtls/test_listener_mtls_render.py
 """
 import importlib.util
 from pathlib import Path
 import shutil
+import tempfile
 import unittest
 
 import yaml
@@ -144,6 +147,33 @@ class RoleTasksAndPlay(unittest.TestCase):
         self.assertIn("door_admit_mtls", gone["when"])
 
 
+class AuthenticatedDoorsPlay(unittest.TestCase):
+    """authenticated-doors.yml passes each door's own switch, default off."""
+
+    def setUp(self):
+        play = yaml.safe_load((ANSIBLE / "authenticated-doors.yml").read_text())
+        self.tasks = {t["name"]: t for p in play for t in p.get("tasks", [])}
+
+    def test_each_door_reads_its_own_listener_switch(self):
+        want = {
+            "brief | authenticated door": "{{ brief_oauth2_proxy_listener_mtls | default(false) | bool }}",
+            "dataflows | authenticated door": "{{ dataflows_oauth2_proxy_listener_mtls | default(false) | bool }}",
+            "help | authenticated door": "{{ help_oauth2_proxy_listener_mtls | default(false) | bool }}",
+            "site surfaces | authenticated door":
+                "{{ lookup('vars', door.name ~ '_oauth2_proxy_listener_mtls', default=false) | bool }}",
+        }
+        includes = {n: t for n, t in self.tasks.items() if "include_role" in str(t)}
+        self.assertEqual(set(includes), set(want))
+        for name, expr in want.items():
+            with self.subTest(door=name):
+                self.assertEqual(includes[name]["vars"]["oauth2_proxy_surface_listener_mtls"], expr)
+
+    def test_no_door_turns_its_plain_listener_off(self):
+        for name, t in self.tasks.items():
+            with self.subTest(door=name):
+                self.assertNotIn("oauth2_proxy_surface_listener_plain", t.get("vars", {}))
+
+
 @unittest.skipUnless(shutil.which("ansible-playbook"), "ansible-playbook is not on PATH")
 class TraefikRoute(unittest.TestCase):
     def http(self, traefik, listener):
@@ -172,6 +202,57 @@ class TraefikRoute(unittest.TestCase):
                 self.assertEqual(lb["servers"], [{"url": "http://oauth2-proxy-ext-wiki:4180"}])
                 self.assertNotIn("serversTransport", lb)
                 self.assertNotIn("spiffe-oauth2-proxy-ext-wiki", http.get("serversTransports", {}))
+
+
+class ProbeRouteFile(unittest.TestCase):
+    """listener-mtls/render.py reads a surface's rendered route file for the probe."""
+
+    DIR = ANSIBLE / "roles/oauth2-proxy-surface/tests/listener-mtls"
+
+    def setUp(self):
+        self.render = load("probe_render", self.DIR / "render.py")
+        self.on = yaml.safe_load((self.DIR / "example-route-on.yml").read_text())
+
+    def write(self, doc):
+        f = tempfile.NamedTemporaryFile("w", suffix=".yml", delete=False)
+        self.addCleanup(Path(f.name).unlink)
+        yaml.safe_dump(doc, f)
+        f.close()
+        return f.name
+
+    def test_reads_host_door_and_trust_domain_and_keeps_the_hop_unchanged(self):
+        dynamic, host, name, td = self.render.read_route(self.DIR / "example-route-on.yml")
+        self.assertEqual((host, name, td), ("dataflows.zagros-b.zagros.example.org", "dataflows",
+                                            "zagros-b.zagros.example.org"))
+        http = dynamic["http"]
+        self.assertEqual(http["services"], self.on["http"]["services"])
+        self.assertEqual(http["serversTransports"], self.on["http"]["serversTransports"])
+        self.assertEqual(http["routers"]["dataflows"], {
+            "rule": "Host(`dataflows.zagros-b.zagros.example.org`)", "entryPoints": ["web"], "service": "dataflows"})
+
+    def test_refuses_a_route_without_the_door_transport(self):
+        doc = yaml.safe_load(yaml.safe_dump(self.on))
+        del doc["http"]["services"]["dataflows"]["loadBalancer"]["serversTransport"]
+        with self.assertRaises(SystemExit):
+            self.render.read_route(self.write(doc))
+
+    def test_refuses_a_transport_naming_another_door(self):
+        doc = yaml.safe_load(yaml.safe_dump(self.on))
+        doc["http"]["serversTransports"]["spiffe-oauth2-proxy-dataflows"]["spiffe"]["ids"] = [
+            "spiffe://zagros-b.zagros.example.org/oauth2-proxy-brief"]
+        with self.assertRaises(SystemExit):
+            self.render.read_route(self.write(doc))
+
+    def test_refuses_a_route_still_on_4180(self):
+        with self.assertRaises(SystemExit):
+            self.render.read_route(self.DIR / "example-route-off.yml")
+
+    def test_off_must_address_4180_without_a_transport(self):
+        off = self.render.read_route_off(self.DIR / "example-route-off.yml", "dataflows")
+        self.assertEqual(off["http"]["services"]["dataflows"]["loadBalancer"]["servers"],
+                         [{"url": "http://oauth2-proxy-dataflows:4180"}])
+        with self.assertRaises(SystemExit):
+            self.render.read_route_off(self.DIR / "example-route-on.yml", "dataflows")
 
 
 if __name__ == "__main__":

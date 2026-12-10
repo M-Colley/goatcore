@@ -8,12 +8,15 @@
 // as they would without it. One JSON line per connection on stdout.
 //
 //	hoptap -listen :8443 -to door-admit-real:8443
-//	hoptap -echo :9000    (a plain HTTP service that answers "probe-upstream")
+//	hoptap -echo :9000    (a plain HTTP service that answers "probe-upstream",
+//	                       and a websocket upgrade with 101)
 package main
 
 import (
 	"bytes"
+	"crypto/sha1"
 	"crypto/tls"
+	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
 	"flag"
@@ -22,6 +25,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 )
 
@@ -268,6 +272,26 @@ func emit(r report) {
 	_ = enc.Encode(r)
 }
 
+// upgrade answers a websocket handshake (RFC 6455 4.2.2) with 101 and closes:
+// enough to show the upgrade crossed every hop in front of the service.
+func upgrade(w http.ResponseWriter, r *http.Request) {
+	key := r.Header.Get("Sec-WebSocket-Key")
+	if key == "" {
+		http.Error(w, "no Sec-WebSocket-Key", http.StatusBadRequest)
+		return
+	}
+	h := sha1.Sum([]byte(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"))
+	conn, buf, err := http.NewResponseController(w).Hijack()
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer conn.Close()
+	fmt.Fprintf(buf, "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: %s\r\n\r\n",
+		base64.StdEncoding.EncodeToString(h[:]))
+	_ = buf.Flush()
+}
+
 func main() {
 	listen := flag.String("listen", "", "address to accept on")
 	to := flag.String("to", "", "address to relay to")
@@ -275,6 +299,10 @@ func main() {
 	flag.Parse()
 	if *echo != "" {
 		log.Fatal(http.ListenAndServe(*echo, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if strings.EqualFold(r.Header.Get("Upgrade"), "websocket") {
+				upgrade(w, r)
+				return
+			}
 			w.Header().Set("Content-Type", "text/plain")
 			fmt.Fprintf(w, "probe-upstream %s\n", r.URL.Path)
 		})))
