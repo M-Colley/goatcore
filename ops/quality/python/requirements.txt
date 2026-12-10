@@ -1,0 +1,7 @@
+# Pinned tools for ops/quality/python. The test suites' own dependencies follow ci.yml's python-tests job.
+cosmic-ray==8.9.0
+coverage==7.18.0
+pytest==9.2.0
+pytest-cov==7.1.0
+pytest-xdist==3.8.0
+radon==6.0.1

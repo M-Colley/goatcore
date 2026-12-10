@@ -1,0 +1,169 @@
+# Scopes and settings for ops/quality/python (measure.py, mutate.py, crap.py).
+# A scope is a set of source files and the tests that carry them; mutate.py's
+# docstring gives the three ways to name the tests. `shards` splits the nightly
+# run of a scope into that many jobs, each under two hours on a 4-core runner
+# (measured on 16 workers: endstate 2890 s, federation-directory 1813 s; a
+# 4-core runner takes about four times as long).
+
+[measure]
+pythonpath = ["ops/consistency/python"]
+
+[measure.skip]
+"tests/test_mint_ca_postquantum.py" = "builds ca-init and cert-sign with Go and cgo; ci.yml runs it on its own step"
+
+[mutation]
+# Binary and comparison operator replacements beyond these few turn an operator
+# into one that fails at once on the operand types (`%` on a string into `>>`).
+exclude-operators = [
+  "core/ReplaceBinaryOperator_(?!Add_Sub$|Sub_Add$|Mul_Div$|Div_Mul$|FloorDiv_Div$|Div_FloorDiv$)",
+  "core/ReplaceComparisonOperator_(?!Eq_NotEq$|NotEq_Eq$|Lt_LtE$|LtE_Lt$|Gt_GtE$|GtE_Gt$|Is_IsNot$|IsNot_Is$|In_NotIn$|NotIn_In$)",
+]
+
+[scope.release-graduate]
+files = ["ops/release/graduate.py"]
+command = "python3 ops/release/tests/test_readiness.py && python3 ops/release/tests/test_runtime_health.py && python3 ops/release/tests/test_hotfix_shadow.py && python3 ops/release/tests/test_storage_tls_copy.py"
+
+[scope.release-ladder-gate]
+files = ["ops/release/ladder_gate.py"]
+command = "python3 ops/release/tests/test_ladder_gate.py"
+
+[scope.pins]
+files = ["ops/pins/generate-pins.py"]
+tests = ["tests/test_unmigrated_pins.py", "tests/test_generate_pins_render.py"]
+
+[scope.operators-validate]
+files = ["ops/operators/validate.py"]
+command = "python3 ops/operators/test_validate_grammar.py && python3 -m pytest -x -q -p no:cacheprovider tests/test_operators_validate_modes.py"
+
+[scope.operators-roster]
+files = ["ops/operators/gen-roster.py"]
+command = "for t in ops/operators/test_gen_roster_*.py; do python3 \"$t\" || exit 1; done"
+
+[scope.federation-directory]
+shards = 2
+files = ["ops/federation/standup/directory.py", "ops/federation/standup/directory_withdraw.py"]
+tests = ["tests/test_fed_directory.py", "ops/federation/standup/test_directory_withdraw.py"]
+
+[scope.federation-standup]
+files = [
+  "ops/federation/standup/preflight.py",
+  "ops/federation/standup/preflight_live.py",
+  "ops/federation/standup/backout_core.py",
+  "ops/federation/standup/ca_key_source.py",
+  "ops/federation/standup/peering_leaf_material.py",
+]
+tests = [
+  "ops/federation/standup/test_preflight.py",
+  "ops/federation/standup/test_preflight_live.py",
+  "ops/federation/standup/test_backout_core.py",
+  "ops/federation/standup/test_ca_key_source.py",
+  "ops/federation/standup/test_peering_leaf_material_interrupted.py",
+  "ops/federation/standup/test_peering_leaf_requests.py",
+]
+
+[scope.endstate]
+shards = 3
+files = ["ops/goatbuilder/endstate/endstate.py"]
+tests = [
+  "tests/test_endstate_absent_reason.py",
+  "tests/test_endstate_federation_proxy.py",
+  "tests/test_endstate_joiner_declared_set.py",
+  "tests/test_endstate_joiner_runs_replication_core.py",
+  "tests/test_endstate_pgbackrest.py",
+  "tests/test_small_computer_endstate.py",
+]
+
+[scope.federation-partners]
+files = ["ops/federation/validate-partners.py"]
+tests = ["ops/ci/test_validate_partners_forwarder.py", "ops/ci/test_validate_partners_acceptance.py"]
+[scope.ci-gates]
+# ops/ci gates with a test file of their own (and their --self-test where they have one)
+files = [
+  "ops/ci/check-admin-stores-readers.py",
+  "ops/ci/check-changelog-base-current.py",
+  "ops/ci/check-drill-log-coded.py",
+  "ops/ci/check-golden-base-current.py",
+  "ops/ci/check-hydra-client-writers.py",
+  "ops/ci/check-kratos-admin-callers.py",
+  "ops/ci/check-org-catalog.py",
+  "ops/ci/check-slot-wal-cap-agrees.py",
+  "ops/ci/check-table-header-alignment.py",
+  "ops/ci/goatbuilder-update-gate.py",
+  "ops/ci/check-hydra-client-invariants.py",
+  "ops/ci/check-image-refs-pinned.py",
+  "ops/ci/check_pr_head_checks.py",
+  "ops/ci/check_go_vuln_coverage.py",
+]
+
+[scope.ci-gates.commands]
+"ops/ci/check-admin-stores-readers.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_admin_stores_readers.py"
+"ops/ci/check-changelog-base-current.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_changelog_base_current.py"
+"ops/ci/check-drill-log-coded.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_drill_log_coded.py && python3 ops/ci/check-drill-log-coded.py --self-test"
+"ops/ci/check-golden-base-current.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_golden_base_current.py"
+"ops/ci/check-hydra-client-writers.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_hydra_client_writers.py"
+"ops/ci/check-kratos-admin-callers.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_kratos_admin_callers.py"
+"ops/ci/check-org-catalog.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_org_catalog.py"
+"ops/ci/check-slot-wal-cap-agrees.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_slot_wal_cap_agrees.py && python3 ops/ci/check-slot-wal-cap-agrees.py --self-test"
+"ops/ci/check-table-header-alignment.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_check_table_header_alignment.py"
+"ops/ci/goatbuilder-update-gate.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_goatbuilder_update_gate.py"
+"ops/ci/check-hydra-client-invariants.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_hydra_client_invariants.py"
+"ops/ci/check-image-refs-pinned.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_image_refs_assembled.py"
+"ops/ci/check_pr_head_checks.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_pr_head_checks.py"
+"ops/ci/check_go_vuln_coverage.py" = "python3 -m pytest -x -q -p no:cacheprovider ops/ci/test_go_vuln_coverage.py"
+
+[scope.ci-selftests]
+# ops/ci gates whose only test is their built-in --self-test
+command = "python3 {file} --self-test"
+shards = 2
+files = [
+  "ops/ci/check-acme-san-requests.py",
+  "ops/ci/check-admin-repset-tables.py",
+  "ops/ci/check-adr-status-vocabulary.py",
+  "ops/ci/check-alertmanager-goatnets.py",
+  "ops/ci/check-alertmanager-inhibits-name-alerts.py",
+  "ops/ci/check-ansible-paths-one-argument.py",
+  "ops/ci/check-assay-probe-identity.py",
+  "ops/ci/check-ci-scripts-wired.py",
+  "ops/ci/check-deadman-sources.py",
+  "ops/ci/check-deploy-plays-reached.py",
+  "ops/ci/check-doc-signer-identity.py",
+  "ops/ci/check-error-catalog.py",
+  "ops/ci/check-error-codes-kept.py",
+  "ops/ci/check-expected-workflows-ran.py",
+  "ops/ci/check-fence-client-registered.py",
+  "ops/ci/check-fence-cookie-secret-length.py",
+  "ops/ci/check-fieldkit-scope.py",
+  "ops/ci/check-fixture-expiry.py",
+  "ops/ci/check-go-job-inputs.py",
+  "ops/ci/check-goatbuilder-portable.py",
+  "ops/ci/check-goatnet-addresses.py",
+  "ops/ci/check-joiner-roles-follow-distribution.py",
+  "ops/ci/check-killed-subshells-clear-exit-trap.py",
+  "ops/ci/check-leaf-paths-through-goat-leaf.py",
+  "ops/ci/check-machine-names.py",
+  "ops/ci/check-manifest-allowlist.py",
+  "ops/ci/check-netbird-service-identities.py",
+  "ops/ci/check-netbird-url-container-pin.py",
+  "ops/ci/check-newsite-secrets-coverage.py",
+  "ops/ci/check-no-all-any-port-policies.py",
+  "ops/ci/check-no-foreign-goatnet-config.py",
+  "ops/ci/check-no-operator-context-on-hosts.py",
+  "ops/ci/check-no-secret-in-exec-argv.py",
+  "ops/ci/check-offboardable-status-parity.py",
+  "ops/ci/check-one-door-allow-shrinks.py",
+  "ops/ci/check-peering-forwarder-holds-nothing.py",
+  "ops/ci/check-phase-catalog.py",
+  "ops/ci/check-portal-install-sql-pin.py",
+  "ops/ci/check-portal-store-before-portal.py",
+  "ops/ci/check-postgres-psql-search-path.py",
+  "ops/ci/check-reusable-workflow-permissions.py",
+  "ops/ci/check-role-honours-presence-flag.py",
+  "ops/ci/check-secret-tasks-no-diff.py",
+  "ops/ci/check-self-hosted-jobs.py",
+  "ops/ci/check-skills-current.py",
+  "ops/ci/check-sovereign-pkis.py",
+  "ops/ci/check-standup-golden-path.py",
+  "ops/ci/check-test-coverage-wired.py",
+  "ops/ci/check-workflow-discipline.py",
+  "ops/ci/rollback-coverage-argv.py",
+]

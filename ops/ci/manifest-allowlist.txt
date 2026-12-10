@@ -49,6 +49,7 @@ ops/grant-crypto/sdk/core/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: gra
 ops/provenance/Cargo.toml | @USAREUR-AF/goat-owners | Rust workspace root for the provenance library and ingress adapter of ADR 1251, standalone until the crates/ workspace can take them
 ops/provenance/goat-ingress/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the provenance library and ingress adapter of ADR 1251, standalone until the crates/ workspace can take them
 ops/provenance/goat-provenance/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: the provenance library and ingress adapter of ADR 1251, standalone until the crates/ workspace can take them
+ops/quality/python/requirements.txt | @USAREUR-AF/goat-owners | Python: cosmic-ray, coverage, radon and pytest pinned for the mutation and CRAP measurement (quality-python.yml)
 ops/relay-auth-probe/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: live probe of deployed goat-relay instances
 ops/zenoh-ingress-gateway/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: receiver for router-to-router Zenoh peering
 ops/zenoh/pqc-image/bench/Cargo.toml | @USAREUR-AF/goat-owners | Rust crate: post-quantum TLS benchmark for the Zenoh image (ADR 1079)
