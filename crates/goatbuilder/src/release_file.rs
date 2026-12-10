@@ -37,6 +37,8 @@ use serde_json::Value;
 use crate::update::signature::{self, Format, TrustRoot};
 /// A release pin, split (src/release_pin.rs, in the library target the fuzz crate links).
 pub(crate) use goatbuilder::release_pin::Pin;
+// Whether an attestation claims SLSA provenance, before any cryptography (src/provenance_claim.rs, in the library target).
+use goatbuilder::provenance_claim::claims_provenance;
 
 /// The catalog code for a release file that is not fetched or does not verify.
 const REFUSED: &str = "GB-381";
@@ -283,20 +285,6 @@ struct Item {
 /// The most attestations of one digest read, and the most whose cryptography is checked.
 const MAX_LISTED: usize = 64;
 const MAX_CHECKED: usize = 16;
-
-/// Whether a bundle is worth the cryptography: it claims SLSA provenance in an
-/// in-toto envelope. Nothing it claims is trusted here.
-fn claims_provenance(bundle: &str) -> bool {
-    use base64::Engine as _;
-    let v: Value = serde_json::from_str(bundle).unwrap_or_default();
-    let env = &v["dsseEnvelope"];
-    env["payloadType"] == signature::attestation::PAYLOAD_TYPE
-        && base64::engine::general_purpose::STANDARD
-            .decode(env["payload"].as_str().unwrap_or_default())
-            .ok()
-            .and_then(|p| serde_json::from_slice::<Value>(&p).ok())
-            .is_some_and(|st| st["predicateType"] == signature::attestation::PREDICATE_TYPE)
-}
 
 /// The first attestation of `text` that verifies for `expect` as provenance of
 /// the file; what was refused, counted by check, otherwise.
@@ -558,7 +546,7 @@ mod tests {
         assert_eq!(api_token("https://api.github.com", &blank), None);
         assert_eq!(api_token("https://api.github.com", &|_| None), None);
     }
-    use crate::update::signature::stand_in;
+    use crate::update::stand_in;
 
     const REPO: &str = "example-org/example-tool";
     const TAG: &str = "tool/v1.2.0";

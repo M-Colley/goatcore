@@ -6,4 +6,11 @@
 
 pub mod ini_inventory;
 pub mod pins_table;
+pub mod provenance_claim;
 pub mod release_pin;
+
+/// The release signature verifier, with the Sigstore bundle and in-toto
+/// statement readers under it. The binary's `update` module re-exports it from
+/// here; the file stays where the update code is.
+#[path = "update/signature.rs"]
+pub mod signature;

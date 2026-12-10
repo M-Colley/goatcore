@@ -32,7 +32,13 @@
 
 
 pub(crate) mod offline;
-pub(crate) mod signature;
+pub(crate) use goatbuilder::signature;
+
+/// The update tests' stand-in Sigstore: the library's own copy is compiled for
+/// the library's tests only.
+#[cfg(test)]
+#[path = "../tests/support/sigstore.rs"]
+pub(crate) mod stand_in;
 
 use std::io::{IsTerminal, Read};
 use std::path::{Path, PathBuf};

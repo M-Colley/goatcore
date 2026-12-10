@@ -82,7 +82,7 @@ fn shown(s: &str) -> String {
 /// `payload` (of `payload_type`) is SLSA provenance of the file `name`, whose
 /// SHA-256 is `sha256`, built at `expect`'s tag of its repository by the
 /// workflow `build_config` names (`https://github.com/<repo>/<path>@<ref>`).
-pub(super) fn check_statement(payload_type: &str, payload: &[u8], name: &str, sha256: &str, expect: &Component, build_config: &str) -> Result<(), Refusal> {
+pub fn check_statement(payload_type: &str, payload: &[u8], name: &str, sha256: &str, expect: &Component, build_config: &str) -> Result<(), Refusal> {
     let bad = |why: String| refuse("statement", why);
     if payload_type != PAYLOAD_TYPE {
         return Err(bad(format!("the envelope's payload is {}, not {PAYLOAD_TYPE}", shown(payload_type))));

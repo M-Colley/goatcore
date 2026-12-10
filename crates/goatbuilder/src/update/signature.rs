@@ -58,7 +58,7 @@ use x509_parser::prelude::*;
 
 /// The public Sigstore instance's trusted root (sigstore/root-signing,
 /// targets/trusted_root.json): Fulcio's CAs and Rekor's log keys.
-pub(crate) const EMBEDDED_ROOT: &str = include_str!("sigstore-trusted-root.json");
+pub const EMBEDDED_ROOT: &str = include_str!("sigstore-trusted-root.json");
 
 /// The environment variable naming an operator-supplied trusted_root.json,
 /// whose keys are trusted beside the embedded ones (an islanded site takes a
@@ -637,7 +637,7 @@ fn attested(
 
 /// What a bundle of either format claims: nothing in it is trusted until
 /// [`Entry::check`].
-struct Entry {
+pub struct Entry {
     sig: Vec<u8>,
     /// The leaf certificate, DER.
     leaf: Vec<u8>,

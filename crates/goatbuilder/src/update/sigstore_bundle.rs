@@ -148,12 +148,12 @@ struct MessageDigest {
 }
 
 /// The log's inclusion proof, as the bundle claims it.
-pub(super) struct Inclusion {
-    index: u64,
-    size: u64,
-    root: [u8; 32],
-    hashes: Vec<[u8; 32]>,
-    checkpoint: String,
+pub struct Inclusion {
+    pub index: u64,
+    pub size: u64,
+    pub root: [u8; 32],
+    pub hashes: Vec<[u8; 32]>,
+    pub checkpoint: String,
 }
 
 fn b64(s: &str, what: &str) -> Result<Vec<u8>, Refusal> {
@@ -257,7 +257,7 @@ fn entry_of(b: &Bundle, kind: &str, sig: Vec<u8>) -> Result<(Entry, Inclusion), 
 
 /// Read a bundle over `sums`: a message signature and a hashedrekord entry.
 /// Nothing in it is trusted yet.
-pub(super) fn read(sums: &[u8], bundle: &str) -> Result<(Entry, Inclusion), Refusal> {
+pub fn read(sums: &[u8], bundle: &str) -> Result<(Entry, Inclusion), Refusal> {
     let b = parse(bundle)?;
     if b.dsse_envelope.is_some() {
         return Err(refuse("bundle", "it carries a DSSE envelope: a checksums file's bundle carries a message signature"));
@@ -276,14 +276,14 @@ pub(super) fn read(sums: &[u8], bundle: &str) -> Result<(Entry, Inclusion), Refu
 }
 
 /// A DSSE envelope's payload and its type, as the bundle has them.
-pub(super) struct Dsse {
+pub struct Dsse {
     pub payload_type: String,
     pub payload: Vec<u8>,
 }
 
 /// Read an attestation bundle: a DSSE envelope with one signature and a dsse
 /// entry. Nothing in it is trusted yet.
-pub(super) fn read_dsse(bundle: &str) -> Result<(Entry, Inclusion, Dsse), Refusal> {
+pub fn read_dsse(bundle: &str) -> Result<(Entry, Inclusion, Dsse), Refusal> {
     let b = parse(bundle)?;
     if b.message_signature.is_some() {
         return Err(refuse("bundle", "it carries a message signature: an attestation's bundle carries a DSSE envelope"));
@@ -309,7 +309,7 @@ fn node(left: &[u8; 32], right: &[u8; 32]) -> [u8; 32] {
 }
 
 /// RFC 9162 section 2.1.3.2: the root the proof makes from the entry.
-fn root_of(body: &[u8], p: &Inclusion) -> Option<[u8; 32]> {
+pub fn root_of(body: &[u8], p: &Inclusion) -> Option<[u8; 32]> {
     if p.index >= p.size {
         return None;
     }

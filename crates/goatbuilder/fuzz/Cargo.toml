@@ -19,6 +19,8 @@ libfuzzer-sys = "0.4"
 goatbuilder = { path = ".." }
 goat-errors = { path = "../../goat-errors" }
 serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
+sha2 = "0.10"
+base64 = "0.22"
 
 [workspace]
 members = ["."]
@@ -52,8 +54,29 @@ doc = false
 bench = false
 
 [[bin]]
+name = "sigstore_bundle"
+path = "fuzz_targets/sigstore_bundle.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
 name = "host_pattern"
 path = "fuzz_targets/host_pattern.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "inclusion_proof"
+path = "fuzz_targets/inclusion_proof.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "attestation_statement"
+path = "fuzz_targets/attestation_statement.rs"
 test = false
 doc = false
 bench = false
