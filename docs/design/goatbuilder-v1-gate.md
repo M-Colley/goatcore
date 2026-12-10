@@ -316,6 +316,8 @@ pull converger and the phone peer profile follow them, in that order
 Decided 8 Dec 2026: handset and phone work follows goatbuilder 1.0. The
 goat CLI's default handset limit is 0, and so is the console intake
 form's (built).
+The 1.x release that carries each item, and the condition for cutting the
+1.0.0 tag, are in [release-roadmap.md](release-roadmap.md).
 
 | Item | Design |
 |---|---|
