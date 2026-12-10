@@ -1262,19 +1262,40 @@ step 4 T "name-fallback snapshot (generate + sign)" \
 #    (--skip-tags stack). Each play runs once; no phase stops on purpose.
 OWNER_EMAIL_STANDUP="\$OWNER_EMAIL"
 OWNER_EMAIL_ARG="\"\$OWNER_EMAIL\""
-if [[ "${LITE}" == 1 && -n "${lite_admin:-}" ]]; then
+# The declared administrator: a goatlite's lite.admin, or, on a grown goatnet with no
+# OWNER_EMAIL exported (an exported one wins), deploy.owner in
+# ops/goatbuilder/goatbuilder.yaml, which goatbuilder grow writes from lite.admin.
+# goatbuilder standup plans the same owner (crates/goatbuilder/src/standup.rs).
+declared_owner=""
+if [[ "${LITE}" == 1 ]]; then
+  declared_owner="${lite_admin:-}"
+elif [[ -z "${OWNER_EMAIL:-}" && -f "$REPO/ops/goatbuilder/goatbuilder.yaml" ]]; then
+  declared_owner="$(python3 - "$REPO/ops/goatbuilder/goatbuilder.yaml" <<'PY'
+import sys
+try:
+    import yaml
+except ImportError:
+    print("goat-standup: reading deploy.owner in ops/goatbuilder/goatbuilder.yaml needs PyYAML (pip install pyyaml)", file=sys.stderr)
+    sys.exit(3)
+d = yaml.safe_load(open(sys.argv[1])) or {}
+dep = d.get("deploy") if isinstance(d, dict) else None
+print(str((dep or {}).get("owner") or "").strip() if isinstance(dep, dict) else "")
+PY
+)" || { echo "goat-standup: refusing to plan: ops/goatbuilder/goatbuilder.yaml is not readable for deploy.owner" >&2; exit 2; }
+fi
+if [[ -n "$declared_owner" ]]; then
   # The declared address reaches the bootstrap phases as data: exported, and read
   # on the command line inside double quotes with printenv, so the phase's shell
   # expands it once and never parses the address, and standup-phase-run refuses
   # it by name when it is empty (goatbuilder's owner_word does the same).
-  OWNER_EMAIL_STANDUP="$lite_admin"
-  export GOAT_BOOTSTRAP_OWNER_EMAIL="$lite_admin"
+  OWNER_EMAIL_STANDUP="$declared_owner"
+  export GOAT_BOOTSTRAP_OWNER_EMAIL="$declared_owner"
   OWNER_EMAIL_ARG="\"\$(printenv GOAT_BOOTSTRAP_OWNER_EMAIL)\""
 fi
 # Phase 11's step names the owner only in its manual steps: a declared address
 # as data, else the placeholder itself, quoted, so it needs no OWNER_EMAIL.
 OWNER_EMAIL_PH11="'\$OWNER_EMAIL'"
-if [[ "${LITE}" == 1 && -n "${lite_admin:-}" ]]; then OWNER_EMAIL_PH11="$OWNER_EMAIL_ARG"; fi
+if [[ -n "$declared_owner" ]]; then OWNER_EMAIL_PH11="$OWNER_EMAIL_ARG"; fi
 BOOTSTRAP_SECRETS_EV="-e bootstrap_owner_email=$OWNER_EMAIL_ARG -e 'postgres_superuser_password={{ lookup(\"env\", \"${SITE_UPPER}_PG_PASS\") }}' -e 'netbird_encryption_key={{ lookup(\"env\", \"${SITE_UPPER}_NB_ENCKEY\") }}' -e 'pgbackrest_cipher_pass={{ lookup(\"env\", \"${SITE_UPPER}_BKP_KEY\") }}'"
 # A joiner's bootstrap carries site_id as a PLAY variable: its own
 # $SITE-bootstrap.yml when it keeps one (that play sets site_id), else the

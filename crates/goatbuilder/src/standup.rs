@@ -425,10 +425,12 @@ fn read_site_in(repo: &Path, o: &Options, env: &SiteEnv) -> Result<Site> {
     // expanded "$OWNER_EMAIL" in its arguments and died before Ansible, and
     // phase 11 named a file on the host after it.
     // A goatlite grown into a full config carries that administrator as
-    // deploy.owner (goatlite-growth.md §6); undeclared, $OWNER_EMAIL as before.
-    let owner_email = lite_cfg.as_ref().and_then(|c| c.lite.as_ref()).map(|l| l.admin.clone())
-        .or_else(|| crate::settings::deploy_owner(repo))
-        .unwrap_or_else(|| "$OWNER_EMAIL".to_string());
+    // deploy.owner (goatlite-growth.md §6); an exported OWNER_EMAIL wins over it.
+    let owner_email = bootstrap_owner(
+        lite_cfg.as_ref().and_then(|c| c.lite.as_ref()).map(|l| l.admin.clone()),
+        std::env::var("OWNER_EMAIL").is_ok_and(|v| !v.is_empty()),
+        crate::settings::deploy_owner(repo),
+    );
 
     let targets = targets::load(repo)?;
     let obs_flag = targets.require("obs")?.site.as_ref().map(|k| k.declared_by.clone()).unwrap_or_default();
@@ -2218,6 +2220,16 @@ fn phase11_owner_word(owner: &str) -> String {
     }
 }
 
+/// The bootstrap owner a plan carries: a goatlite's lite.admin; else an exported
+/// OWNER_EMAIL, which wins over deploy.owner; else deploy.owner; else the
+/// placeholder "$OWNER_EMAIL", which phase 1's input scan refuses unset (GB-060).
+/// ops/scripts/goat-standup.sh decides the same, and phase 1 scans its plan.
+fn bootstrap_owner(lite_admin: Option<String>, owner_email_exported: bool, deploy_owner: Option<String>) -> String {
+    lite_admin
+        .or(if owner_email_exported { None } else { deploy_owner })
+        .unwrap_or_else(|| "$OWNER_EMAIL".to_string())
+}
+
 fn owner_word(owner: &str) -> String {
     if owner == "$OWNER_EMAIL" {
         "\"$OWNER_EMAIL\"".to_string()
@@ -3456,6 +3468,20 @@ fn run_teardown_steps(repo: &Path, state_dir: &str, site: &str, resume: &str, la
 
 #[cfg(test)]
 mod tests {
+
+    /// The bootstrap owner: a goatlite's lite.admin; else an exported OWNER_EMAIL,
+    /// which wins over deploy.owner; else deploy.owner; else "$OWNER_EMAIL" for the
+    /// phase's shell, which phase 1 refuses unset (GB-060). goat-standup.sh decides
+    /// the same, so the plan phase 1's scan reads agrees with this one.
+    #[test]
+    fn the_bootstrap_owner_is_lite_admin_then_owner_email_then_deploy_owner() {
+        let a = |s: &str| Some(s.to_string());
+        assert_eq!(bootstrap_owner(a("lite@example.org"), true, a("deploy@example.org")), "lite@example.org");
+        assert_eq!(bootstrap_owner(None, true, a("deploy@example.org")), "$OWNER_EMAIL");
+        assert_eq!(bootstrap_owner(None, false, a("deploy@example.org")), "deploy@example.org");
+        assert_eq!(bootstrap_owner(None, false, None), "$OWNER_EMAIL");
+    }
+
     use super::*;
     use std::process::Command;
 

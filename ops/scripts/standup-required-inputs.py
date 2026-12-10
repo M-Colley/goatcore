@@ -1207,7 +1207,11 @@ def main():
         if tls_gap:
             print(f"FAIL  tls    {default_group}: {tls_gap}")
         for r in missing_rows:
-            print(f"FAIL  input  {r['group']}: {r['var']} is required and not set — required by {', '.join(r['required_by'][:3])}")
+            where = ""
+            if r['group'] == "(environment)" and r['var'] == "OWNER_EMAIL":
+                # The bootstrap owner has two homes: the environment, or the grown config.
+                where = "; export OWNER_EMAIL, or declare deploy.owner in ops/goatbuilder/goatbuilder.yaml"
+            print(f"FAIL  input  {r['group']}: {r['var']} is required and not set — required by {', '.join(r['required_by'][:3])}{where}")
         for r in unsupplied_rows:
             print(f"FAIL  secret {r['group']}: {r['var']} reads env {r['env']}, which the secrets posture does not supply — required by {', '.join(r['required_by'][:2])}")
         for r in leaf_rows:
