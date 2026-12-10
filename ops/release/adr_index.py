@@ -119,7 +119,7 @@ def read_adr(path: Path) -> dict:
         notes.append(("supersedes " if notes else "Supersedes ") + ", ".join(supersedes)
                      + (" in part" if in_part else ""))
     return {"num": num, "file": name, "title": m.group(2).strip(), "status": status,
-            "notes": notes, "supersedes": supersedes, "in_part": in_part}
+            "notes": notes, "supersedes": supersedes, "in_part": in_part, "amends": amends}
 
 
 def read_adrs(repo: Path) -> list[dict]:
@@ -152,8 +152,11 @@ def cell(text: str) -> str:
 
 def notes(adr: dict, adrs: list[dict]) -> str:
     """The row's Notes: its own Amends and Supersedes, then each later ADR that
-    supersedes it."""
+    amends or supersedes it."""
     parts = list(adr["notes"])
+    amended = [b["num"] for b in adrs if adr["num"] in b.get("amends", [])]
+    if amended:
+        parts.append(("amended by " if parts else "Amended by ") + ", ".join(amended))
     for word in ("superseded in part by", "superseded by"):
         by = [b["num"] for b in adrs if adr["num"] in b["supersedes"] and b["in_part"] == (word != "superseded by")]
         if by:
@@ -278,7 +281,13 @@ def self_test(repo: Path) -> int:
         expect("a superseded ADR's row links back to each ADR that supersedes it, in part or whole",
                "| [The second test decision](9002-second.md) | Proposed | Superseded in part by 9003; superseded by 9004 |"
                in after3)
-        for extra in ("9003-third.md", "9004-fourth.md"):
+        _adr(r, 9005, title="The fifth test decision", slug="fifth", extra="| Amends | ADR 9002 decision 1 |\n")
+        write(r)
+        after5 = (r / INDEX).read_text(encoding="utf-8")
+        expect("an amended ADR's row names each later ADR that amends it, before its superseders",
+               "| [The second test decision](9002-second.md) | Proposed | Amended by 9005; superseded in part by 9003; superseded by 9004 |"
+               in after5)
+        for extra in ("9003-third.md", "9004-fourth.md", "9005-fifth.md"):
             (r / ADR_DIR / extra).unlink()
         write(r)
         b = before.split(BEGIN)
