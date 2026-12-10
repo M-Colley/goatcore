@@ -3021,6 +3021,9 @@ export PROVENANCE_ENFORCE=""
 # ops/ci/check-node-class-membership.sh
 export PROVENANCE_RECONCILE_ALLOWLIST=""
 
+# ops/ci/check-pin-move-link.py
+export PR_BODY=""
+
 # .github/commit-identity/check.py, .github/workflows/leak-gate.yml
 export PR_NUMBER=""
 
@@ -3032,6 +3035,9 @@ export PR_READINESS_MAX_FILES=""
 
 # ops/scripts/pr-readiness.sh
 export PR_READINESS_MAX_LINES=""
+
+# ops/ci/check-pin-move-link.py
+export PR_TITLE=""
 
 # ops/scripts/offboard_driver.py
 export PUBLIC_DOOR_KANIDM_URL=""

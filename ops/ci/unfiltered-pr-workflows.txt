@@ -9,6 +9,7 @@ ci.yml                  # the public build and the always-on guards; its `change
 contributor-trust.yml   # required check on main (ADR 1221): decides from the author and paths whether a security review is needed
 leak-gate.yml           # required check on main: a deployment name or key can be added in any file
 slot-wal-cap.yml        # the slot WAL cap check reads every tracked file, so a size beside the setting can land in any path; it takes a second
+pin-move-link.yml       # advisory, never fails: a pull request's body can change with no commit (`edited`), and the paths that build a pinned image are read at run time; no API, seconds
 stable-guard.yml        # filtered by branch instead: runs only for pull requests into `stable`, which it closes (ADR 1231)
 upstream-pins.yml       # a pinned upstream version can sit in any file type (Cargo, lock, Dockerfile, role default, Go, HTML); the check is a sub-minute Python scan
 commit-identity.yml     # sets the commit-identity status on every pull request (ADR 1276): reads commit metadata from the API, under a minute

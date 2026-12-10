@@ -2,7 +2,7 @@
 
 | Field | Value |
 |---|---|
-| Status | The checks built, including the self-hosted pool check (S1 to S4), and run on every pull request by the `ops-ci-guards` job in `ci.yml`. The allowlisted guards are not built into CI; each section of the allowlist says what wiring it waits for. Rules W1 to W4 for writing a workflow are written here and no check enforces them. The `dco` sign-off check is built and is not a required check. |
+| Status | The checks built, including the self-hosted pool check (S1 to S4), and run on every pull request by the `ops-ci-guards` job in `ci.yml`. The allowlisted guards are not built into CI; each section of the allowlist says what wiring it waits for. Rules W1 to W4 for writing a workflow are written here and no check enforces them. The `dco` sign-off check is built and is not a required check. The pin-move link check is built and advisory. |
 | Related | [ci-results-follow-inputs.md](ci-results-follow-inputs.md) · [ci-redundant-rebuild-guard.md](ci-redundant-rebuild-guard.md) · [openssf-scorecard.md](openssf-scorecard.md) · [ADR 1246](../adr/1246-workflows-pin-actions-and-start-read-only-releases-carry-signatures-and-provenance.md) |
 
 ## Workflow rules
@@ -268,6 +268,19 @@ Each shard collects the whole suite (`pytest --collect-only`, about 4 s) and run
 Measured before (`python-tests`, ten successful CI runs on 10 Dec 2026): the job took 17.6 to 26.9 minutes, of which the pytest step 16.6 to 25.8 and dependencies about a minute.
 
 Measured side by side on one commit (CI run 48487845865, all four jobs started together): `python-tests` took 22m39s (pytest 19m26s); the shards took 8m27s, 10m09s and 15m33s (pytest 5m21s, 7m13s and 12m41s), so the python result arrives 7m06s sooner, and runner time rises from 22.7 to 34.2 minutes because each shard installs the dependencies (about 2m40s each). The shards ran exactly the single job's tests: 1267 + 1271 + 1264 = 3802 passed, 13 + 6 + 13 = 32 skipped and 291 + 160 + 207 = 658 subtests passed, against 3802, 32 and 658. Dealing files by test count leaves shard 3 at 2.4 times shard 1's pytest time; splitting by measured file time is for the change that makes the shards required.
+
+## A security fix names its pin move
+
+A security-property fix reaches a goatnet only when `ops/pins/fleet-pins.yaml` moves to the image built from it. `.github/workflows/pin-move-link.yml` runs `ops/ci/check-pin-move-link.py` on every pull request (opened, edited, new commits) and warns when a pull request builds a security-property fix and does not name the pull request that moves the pin. Built, advisory: the warning is an annotation and a job-summary line, and the check never fails a pull request.
+
+| Question | How the check decides |
+|---|---|
+| Is it a security-property fix? | The title's Conventional Commit scope is `sec` or `security` (`fix(sec): …`, `fix(sec-tls): …`), or the title or body names ADR 1302 or ADR 1305. These are the patterns the hourly built-vs-pinned check reads from commits on `main` ([sbom-and-provenance.md](sbom-and-provenance.md), section 6); `tests/test_pin_move_link.py` holds the two to the same patterns |
+| Does it build a pinned image? | It changes the image workflow of a component in `fleet-pins.yaml`, or a path in that workflow's `on.push.paths` filter, read with `image_workflow()` from `ops/release/graduate.py`. A workflow whose filter cannot be read counts only when the workflow file itself changes, and is named in the job summary. A component whose image workflow is in another repository is not counted |
+| Does it name its pin move? | A body line that starts `Pin move: #<n>` or `Pin move: https://github.com/<owner>/<repo>/pull/<n>`, case ignored |
+| Is it the pin move? | It changes `ops/pins/fleet-pins.yaml`; it needs no line |
+
+It reads the title, the body and the changed paths from the event and from git, and makes no API call. Its tests are `tests/test_pin_move_link.py`. Designed: the check fails the pull request instead of warning, once it has run long enough to show how often it warns.
 
 ## Ephemeral self-hosted runners
 
