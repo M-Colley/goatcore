@@ -35,8 +35,6 @@ serde_json = "1"
 # `aclcheck` compiles in netbird_acl_taxonomy.yml + netbird_acl_matrix.yml, so
 # the assertions are checked against the same declaration the playbooks apply.
 serde_yaml = "0.9"
-rusty-s3 = "0.10.2"
-quick-xml = { version = "0.42", features = ["serialize"] }
 url = "2"
 anyhow = "1"
 thiserror = "1"

@@ -90,7 +90,6 @@ Scorecard and `osv-scanner` read the `osv-scanner.toml` in each lock file's own 
 | `ops/grant-crypto/sdk/osv-scanner.toml` | `ops/grant-crypto/sdk/Cargo.lock` |
 | `ops/provenance/osv-scanner.toml` | `ops/provenance/Cargo.lock` |
 | `ops/zenoh-ingress-gateway/osv-scanner.toml` | `ops/zenoh-ingress-gateway/Cargo.lock` |
-| `ops/zenoh/pqc-image/bench/osv-scanner.toml` | `ops/zenoh/pqc-image/bench/Cargo.lock` |
 | `ops/zenoh/pqc-image/fips-probe/osv-scanner.toml` | `ops/zenoh/pqc-image/fips-probe/Cargo.lock` |
 
 Check the result before you push:

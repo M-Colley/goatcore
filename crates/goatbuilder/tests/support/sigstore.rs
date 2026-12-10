@@ -5,6 +5,7 @@
 //! so a test can serve a release that verifies, or one that does not, with no
 //! network and no cosign.
 
+// Each test binary that includes this file uses a different part of it.
 #![allow(dead_code)]
 
 use base64::Engine as _;
@@ -69,7 +70,6 @@ impl Workflow {
 
 pub struct Sigstore {
     root: rcgen::Certificate,
-    root_key: rcgen::KeyPair,
     inter: rcgen::Certificate,
     inter_params: rcgen::CertificateParams,
     inter_key: rcgen::KeyPair,
@@ -182,7 +182,6 @@ impl Sigstore {
         let ct_key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         Sigstore {
             root,
-            root_key,
             inter,
             inter_params,
             inter_key,

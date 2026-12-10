@@ -137,8 +137,7 @@ jobs:
             # RUSTSEC-2026-0042/0043: AWS-LC X.509 CRL and AES-CCM, never called (header).
             ignores: '--ignore RUSTSEC-2026-0041 --ignore RUSTSEC-2023-0071 --ignore RUSTSEC-2026-0620 --ignore RUSTSEC-2026-0042 --ignore RUSTSEC-2026-0043'
           - path: crates
-            # Audit the CLI/tool workspace as well. The XML parser and S3
-            # client now use patched releases; quinn-proto is 0.11.19.
+            # Audit the CLI/tool workspace as well. quinn-proto is 0.11.19.
             # The F-082 Zenoh exceptions remain: pinned
             # lz4_flex (compression disabled) and rsa (no upstream fix).
             # RUSTSEC-2026-0620: AVX-512 dalek backend not compiled on stable (header).

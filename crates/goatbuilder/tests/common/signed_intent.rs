@@ -2,7 +2,6 @@
 //! before any host (GB-383), so a world whose deploy is to run needs one. The
 //! binary renders pins.yml and the intent; a CA key made here, and dropped with
 //! the world, signs it; its public key is committed as the checkout's.
-#![allow(dead_code)]
 
 use std::path::Path;
 use std::process::Command;

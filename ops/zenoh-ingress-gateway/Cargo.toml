@@ -27,7 +27,6 @@ clap = { version = "4", features = ["derive", "env"] }
 anyhow = "1"
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
-tracing-appender = "0.2"
 chrono = "0.4"
 # The provider the router links use (src/tls.rs): aws-lc-rs, SecP256r1MLKEM768
 # first (ADR 1305 decision 5 step 2). The zenoh-resolved rustls 0.23.x.

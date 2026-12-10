@@ -4,6 +4,7 @@
 //! was asked to run. Nothing here touches a host. Shared by the federate
 //! integration tests.
 
+// Each test binary that includes this file uses a different part of it.
 #![allow(dead_code)]
 
 #[path = "../../src/test_support.rs"]

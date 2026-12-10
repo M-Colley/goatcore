@@ -17,12 +17,9 @@
 //!
 //! The checks themselves live in one place, `ops/federation/standup/preflight.py`
 //! and `preflight_live.py`, which both avenues run as phase 1. [`CHECKS`] lists
-//! them for a dry run; [`recheck_slot_anchors`] runs the slot-list check alone,
-//! for the phase-10 step to call immediately before the core router restarts.
+//! them for a dry run.
 
 use std::path::Path;
-
-use anyhow::Result;
 
 use crate::config;
 use crate::Check;
@@ -680,105 +677,6 @@ pub fn plan_rows(inputs: &[Input]) -> Vec<Check> {
     rows
 }
 
-/// The outcome of one re-run of the slot-list check.
-// The phase-10 restart step calls this; it is wired by that step's change.
-#[allow(dead_code)]
-#[derive(Debug, Clone, PartialEq)]
-pub struct SlotRecheck {
-    /// PASS, FAIL, BLOCKED, SKIP or NOT APPLICABLE.
-    pub outcome: String,
-    pub detail: String,
-    /// GB-134 (drift), GB-135 (registry unreadable) or GB-130 (input missing).
-    pub code: Option<String>,
-}
-
-// The phase-10 restart step calls this; it is wired by that step's change.
-#[allow(dead_code)]
-impl SlotRecheck {
-    /// Whether the restart may go ahead: the list matches, or this deployment
-    /// keeps no lazy slot storage at all.
-    pub fn allows_restart(&self) -> bool {
-        self.outcome == "PASS" || self.outcome == "NOT APPLICABLE"
-    }
-}
-
-/// The slot-list check alone, for the phase-10 step to call immediately before
-/// the core router restarts: the 9 Nov run fixed a 316/461 drift, and a slot
-/// minted between the fix and the restart drifted it again (461/462). Runs
-/// `preflight.py <peering> --work <work> --only slot-anchors` with this
-/// process's environment (call after [`export`]) and reads its result file.
-// The phase-10 restart step calls this; it is wired by that step's change.
-#[allow(dead_code)]
-pub fn recheck_slot_anchors(repo: &Path, peering: &str, work: &str) -> Result<SlotRecheck> {
-    let script = repo.join("ops/federation/standup/preflight.py");
-    // Its own result file, removed first: a stale answer (or the full phase-1
-    // result) must never stand in for this run's.
-    let result = Path::new(work).join("preflight/slot-recheck.json");
-    let _ = std::fs::remove_file(&result);
-    let status = crate::federate::runenv::command("python3")
-        .arg(&script)
-        .args([
-            peering,
-            "--work",
-            work,
-            "--only",
-            "slot-anchors",
-            "--result",
-        ])
-        .arg(&result)
-        .current_dir(repo)
-        .status()
-        .map_err(|e| {
-            goat_errors::coded(
-                "GB-320",
-                format!("could not start python3 {}: {e}", script.display()),
-            )
-        })?;
-    let r = read_slot_result(&result)?;
-    anyhow::ensure!(
-        status.success() == r.allows_restart(),
-        goat_errors::coded(
-            "GB-315",
-            format!(
-                "the slot recheck exited {status} but its result says {}; not trusting either",
-                r.outcome
-            )
-        )
-    );
-    Ok(r)
-}
-
-// The phase-10 restart step calls this; it is wired by that step's change.
-#[allow(dead_code)]
-fn read_slot_result(path: &Path) -> Result<SlotRecheck> {
-    let text = std::fs::read_to_string(path).map_err(|e| {
-        goat_errors::coded(
-            "GB-321",
-            format!("no preflight result at {} ({e})", path.display()),
-        )
-    })?;
-    let doc: serde_json::Value = serde_json::from_str(&text).map_err(|e| {
-        goat_errors::coded("GB-321", format!("{} is not JSON ({e})", path.display()))
-    })?;
-    let r = doc["results"]
-        .as_array()
-        .and_then(|rs| rs.iter().find(|r| r["check"] == "slot-anchors"))
-        .ok_or_else(|| {
-            goat_errors::coded(
-                "GB-321",
-                format!("{} has no slot-anchors result", path.display()),
-            )
-        })?;
-    Ok(SlotRecheck {
-        outcome: r["outcome"].as_str().unwrap_or("").to_string(),
-        detail: r["detail"].as_str().unwrap_or("").to_string(),
-        code: r["code"]
-            .as_str()
-            .filter(|c| !c.is_empty())
-            .map(String::from),
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1195,30 +1093,6 @@ mod tests {
             .map(|(i, _, c)| (i.to_string(), c.to_string()))
             .collect();
         assert_eq!(ours, theirs);
-    }
-
-    #[test]
-    fn a_slot_result_is_read_and_graded() {
-        let work = tempfile::tempdir().unwrap();
-        let path = work.path().join("slot-recheck.json");
-        let write = |outcome: &str, code: &str| {
-            std::fs::write(
-                &path,
-                format!(r#"{{"schema":"goat-federation-preflight/v1","results":[{{"check":"slot-anchors","outcome":"{outcome}","detail":"live slots 462 · committed 461","code":"{code}"}}]}}"#),
-            )
-            .unwrap();
-        };
-        write("FAIL", "GB-134");
-        let r = read_slot_result(&path).unwrap();
-        assert_eq!(r.code.as_deref(), Some("GB-134"));
-        assert!(!r.allows_restart());
-        write("NOT APPLICABLE", "");
-        assert!(read_slot_result(&path).unwrap().allows_restart());
-        write("SKIP", "");
-        assert!(
-            !read_slot_result(&path).unwrap().allows_restart(),
-            "a skip is not a pass"
-        );
     }
 
     /// Opening the age-encrypted CA key in phase 8 is opt-in: derived only

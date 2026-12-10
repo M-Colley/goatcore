@@ -19,6 +19,7 @@ mod exit_codes;
 mod fun;
 mod health_wire;
 mod i18n;
+// ADR 1019 decision 12: the dry-run mechanism every mutating command adopts.
 mod mutator;
 mod names;
 mod narrator;

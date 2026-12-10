@@ -11,8 +11,6 @@
 
 use std::path::Path;
 
-use anyhow::Result;
-
 use super::{push, yaml_key_line, yaml_line, Input, Seg, Source};
 use crate::standup::{self, Options, Site};
 
@@ -21,12 +19,6 @@ pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
 
 fn set(env: Env, name: &str) -> Option<String> {
     env(name).filter(|v| !v.is_empty())
-}
-
-/// The inputs of a standup of `o.site`.
-pub fn inputs(repo: &Path, o: &Options, env: Env) -> Result<Vec<Input>> {
-    let s = standup::read_site(repo, o)?;
-    Ok(site_inputs(repo, &s, o, env))
 }
 
 /// The site's group_vars file every value below is read from.

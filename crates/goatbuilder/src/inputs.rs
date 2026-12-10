@@ -30,11 +30,6 @@
 //! `declare`; an input read from the environment that is not set now carries
 //! `unset`, where to set it.
 
-// Each verb hands its list to the run record (`record`) and prints it in its
-// dry run (`rows`, and `section` on a plan page); `why` and the rest wait for
-// `goatbuilder inputs`, which no change wires yet.
-#![allow(dead_code)]
-
 use std::path::Path;
 
 use serde::Serialize;
@@ -565,6 +560,8 @@ pub fn section(lines: &[String], bold: &dyn Fn(&str) -> String) -> String {
 /// or `"<a> and <b> (above)"` for one derived from two), each one's answer,
 /// indented, down to a source that names a file, the environment, a default, an
 /// allocation, an argument or nothing.
+// Built for `goatbuilder why`, which no command reaches yet; its tests are below.
+#[allow(dead_code)]
 pub fn why(inputs: &[Input], query: &str) -> Vec<String> {
     let by_name: Vec<&Input> = inputs.iter().filter(|i| i.name == query).collect();
     let hits = if by_name.is_empty() {

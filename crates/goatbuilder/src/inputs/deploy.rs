@@ -12,10 +12,8 @@
 
 use std::path::Path;
 
-use anyhow::Result;
-
 use super::{rel, yaml_key_line, yaml_line, Input, Seg, Source};
-use crate::push::{self, Options, Plan};
+use crate::push::{Options, Plan};
 
 /// Reads the operator's environment.
 pub type Env<'a> = &'a dyn Fn(&str) -> Option<String>;
@@ -25,12 +23,6 @@ fn set(env: Env, name: &str) -> Option<String> {
 }
 
 const PINS: &str = "ops/pins/fleet-pins.yaml";
-
-/// The inputs of a deploy.
-pub fn inputs(repo: &Path, o: &Options, env: Env) -> Result<Vec<Input>> {
-    let p = push::plan(repo, o)?;
-    Ok(plan_inputs(repo, o, &p, env))
-}
 
 /// The inputs of a deploy whose plan is `p`.
 pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
@@ -265,6 +257,7 @@ pub fn plan_inputs(repo: &Path, o: &Options, p: &Plan, env: Env) -> Vec<Input> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::push;
 
     const REF: &str = "ghcr.io/example-org/portal@sha256:1111111111111111111111111111111111111111111111111111111111111111";
 
@@ -399,7 +392,7 @@ mod tests {
             ladder: Default::default(),
         };
         let env = |_: &str| None;
-        let inputs = inputs(&repo, &o, &env).unwrap();
+        let inputs = plan_inputs(&repo, &o, &push::plan(&repo, &o).unwrap(), &env);
         let render = |n: &str| {
             inputs
                 .iter()

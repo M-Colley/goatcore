@@ -90,7 +90,7 @@ pub async fn run(ctx: &super::Ctx, args: ComposeArgs) -> anyhow::Result<()> {
         FinalAction::Cancel => {
             // Exit code 130 matches SIGINT convention; the user explicitly
             // cancelled, not an error.
-            std::process::exit(130);
+            std::process::exit(crate::exit_codes::EXIT_SIGINT);
         }
     }
 }

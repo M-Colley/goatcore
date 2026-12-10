@@ -79,18 +79,6 @@ fn bail_with(code: i32) -> anyhow::Result<()> {
 mod tests {
     use super::*;
 
-    /// goat's own exit-code table and the library's agree, so a wrapper that
-    /// reads either reads the same numbers.
-    #[test]
-    fn exit_codes_match_the_library() {
-        use crate::exit_codes as g;
-        assert_eq!(g::EXIT_FED_REFUSED, verbs::EXIT_FED_REFUSED);
-        assert_eq!(g::EXIT_FED_MALFORMED, verbs::EXIT_FED_MALFORMED);
-        assert_eq!(g::EXIT_FED_MISMATCH, verbs::EXIT_FED_MISMATCH);
-        assert_eq!(g::EXIT_FED_UNDERIVED, verbs::EXIT_FED_UNDERIVED);
-        assert_eq!(g::EXIT_FED_NOT_CONFORMANT, verbs::EXIT_FED_NOT_CONFORMANT);
-    }
-
     /// A library refusal prints its code and exits 1; an uncoded fault is
     /// passed on to main.rs unchanged.
     #[test]

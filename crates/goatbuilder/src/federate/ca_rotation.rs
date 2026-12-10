@@ -16,9 +16,6 @@
 //! stages, only those that start a rotation and distrust create it; phase 5
 //! creates it too when it places a partner's changed CA set, with the stage
 //! `retired`, the word for no rotation of ours under way.
-// The `rotate … ca` stages that call it come in the next steps; until then
-// phase 5 and the tests are its only callers.
-#![allow(dead_code)]
 
 use std::io::Write;
 use std::path::{Path, PathBuf};

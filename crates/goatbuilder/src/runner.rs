@@ -41,10 +41,6 @@
 //! `GOATBUILDER_CHILD_TTY=1` a streamed command inherits the terminal as before and
 //! no log is written for it (the record says so).
 
-// Step 2a builds the door; step 2b moves every call site to it and step 4 writes
-// the record, which use the rest of this module. Removed with 2b.
-#![allow(dead_code)]
-
 use std::ffi::OsStr;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -738,6 +734,7 @@ fn show_heading(run: &mut Run) {
 }
 
 /// The commands that follow belong to no phase.
+#[cfg(test)]
 pub fn no_phase() {
     if let Some(r) = lock_run().as_mut() {
         close_phase(r);
@@ -810,11 +807,6 @@ impl Cmd {
         self
     }
 
-    pub fn env_clear(&mut self) -> &mut Cmd {
-        self.inner.env_clear();
-        self
-    }
-
     pub fn current_dir<P: AsRef<Path>>(&mut self, d: P) -> &mut Cmd {
         self.inner.current_dir(d);
         self
@@ -853,14 +845,17 @@ impl Cmd {
         self
     }
 
+    #[cfg(test)]
     pub fn get_program(&self) -> &OsStr {
         self.inner.get_program()
     }
 
+    #[cfg(test)]
     pub fn get_args(&self) -> std::process::CommandArgs<'_> {
         self.inner.get_args()
     }
 
+    #[cfg(test)]
     pub fn get_envs(&self) -> std::process::CommandEnvs<'_> {
         self.inner.get_envs()
     }

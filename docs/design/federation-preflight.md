@@ -224,16 +224,11 @@ Nothing on a host is changed.
 ## The restart recheck
 
 Slots minted between fixing the list and restarting the core router drift it
-again. The step that restarts the core router calls the slot check once more,
-immediately before the restart:
-
-- Rust: `federate::preflight::recheck_slot_anchors(repo, peering, work)` returns a
-  `SlotRecheck`; `allows_restart()` is true only for PASS and NOT APPLICABLE.
-  It writes its own result file, `<work>/preflight/slot-recheck.json`, removed
-  before each run, and refuses when the exit status and the result disagree, so a
-  stale answer or the full phase-1 result never stands in for the recheck.
-- Shell: `python3 ops/federation/standup/preflight.py <peering> --work <dir> --only slot-anchors --result <file>`
-  (exit 0 or 1).
+again. Built: core admission checks the committed slot list against the registry
+once more, immediately before the restart (`ops/scripts/sync-slot-anchors.py --check`,
+step 3 in `crates/goatbuilder/src/federate/admit.rs`). The same check alone, from a
+shell: `python3 ops/federation/standup/preflight.py <peering> --work <dir> --only slot-anchors --result <file>`
+(exit 0 or 1).
 
 ## By side
 
