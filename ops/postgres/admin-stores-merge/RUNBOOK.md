@@ -69,6 +69,11 @@ store, the store roles add the pg_hba line that admits each service to
 pointed at `goat_admin`, Postgres refuses it (`no pg_hba.conf entry`), and the
 play stops at its settle check.
 
+Where `goat_admin` replicates, apply the observability role
+(`site-bootstrap.yml` phase 4 on the mgmt host) with the id-admin-console
+deploy or right after it; until both have run, `SpockMeshSubscriptionsMissing`
+fires for `goat_admin`.
+
 If health fails or anything is wrong:
 
 - before the switch: `./drive.sh rollback-merge <store>`

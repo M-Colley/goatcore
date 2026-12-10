@@ -218,7 +218,11 @@ Resolution: identify the missing migration via `\dx` extension list compare + `\
 
 ## 6. 30-minute observation window
 
-**Only after §1–§5 pass:** start a 30-minute observation timer. During the window:
+**Only after §1–§5 pass:** start a 30-minute observation timer.
+
+Where `goat_admin` replicates, the window passes only once the observability role has run with or after the id-admin-console deploy ([`ops/postgres/admin-stores-merge/RUNBOOK.md` §4](../../ops/postgres/admin-stores-merge/RUNBOOK.md#4-switch-and-roll-back-if-needed)).
+
+During the window:
 
 - No new alerts from `SpockSubscriptionNotReplicating`, `SpockMeshSubscriptionsMissing`, `SpockSlotInactive`, `SpockSlotInvalidated`, `SpockSlotWALNearLimit`, `SpockSlotWALSenderLag`, `SpockConflictLogged`, `SpockACEDriftDetected`.
 - Drift-watch cron emits a fresh successful-run timestamp at least once.
