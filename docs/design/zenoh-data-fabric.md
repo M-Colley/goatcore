@@ -452,9 +452,9 @@ The ACL is read at start only: a change takes effect on router restart, not on S
 
 ### One link per session
 
-**Status:** designed, not built. The router runs one link per session: `transport/unicast/max_links: 1`, which is Zenoh's own default. Today `roles/goat-zenoh/templates/config.json5.j2` sets 50.
+**Status:** built. The router runs one link per session: `transport/unicast/max_links: 1` in `roles/goat-zenoh/templates/config.json5.j2`, which is Zenoh's own default.
 
-The 50 was set for one case. `goat` pins the session ZID of most commands to the slot anchor in the operator's certificate ([ADR 1041](../adr/1041-zenoh-router-zid-pinning-and-source-provenance.md), as `open_session_for` in `crates/goat-cli/src/cmd/pubsub.rs` applies it), and the template's comment holds that at one link a second session under that ZID, or one whose earlier link the router has not reclaimed yet, fails to open with `MAX_LINKS`. The cap does not change that case. A second session with a ZID the router already holds is refused at either value, because a `goat` client opens one link and never negotiates more. `goat-cli` already handles it on its own side: the pinned commands retry a refused open six times, 500 ms apart (`MAX_LINKS_RETRIES` in `crates/goat-cli/src/cmd/pubsub.rs`), and the commands that hold a session open (`goat sub`, `goat top`, `goat blob`, the read-only views) take a random ZID.
+A higher cap does not serve the one case it could seem to. `goat` pins the session ZID of most commands to the slot anchor in the operator's certificate ([ADR 1041](../adr/1041-zenoh-router-zid-pinning-and-source-provenance.md), as `open_session_for` in `crates/goat-cli/src/cmd/pubsub.rs` applies it), so a second session under that ZID, or one whose earlier link the router has not reclaimed yet, is refused with `MAX_LINKS`. A second session with a ZID the router already holds is refused at either value, because a `goat` client opens one link and never negotiates more. `goat-cli` already handles it on its own side: the pinned commands retry a refused open six times, 500 ms apart (`MAX_LINKS_RETRIES` in `crates/goat-cli/src/cmd/pubsub.rs`), and the commands that hold a session open (`goat sub`, `goat top`, `goat blob`, the read-only views) take a random ZID.
 
 Measured on Zenoh 1.10.2 over TCP on one host: a router and its clients in one process, and for the last two rows a client in its own process, killed, the silent link made by a relay that stops forwarding without closing:
 
@@ -467,9 +467,9 @@ Measured on Zenoh 1.10.2 over TCP on one host: a router and its clients in one p
 | A client process killed (`kill -9`), then a session opened with its ZID | opens (2.3 ms): the kernel closes the socket, so the router drops the link at once | opens (2.4 ms) |
 | A client whose link goes silent without closing, then a session opened with its ZID | refused until the router's lease ends (5 s, `transport/link/tx/lease`); opens after 8.1 s | opens after 8.1 s |
 
-The last row is the one case the template's comment describes, and the cap does not shorten it: the lease does. The pinned commands' retry budget (3 s) is shorter than that wait at either value, so after a silent drop a pinned command run at once still reports the refusal, as it does today; this change leaves the budget as it is.
+The last row is the case a lingering link makes, and the cap does not shorten it: the lease does. The pinned commands' retry budget (3 s) is shorter than that wait at either value, so after a silent drop a pinned command run at once reports the refusal.
 
-The build changes the value in the template, rewrites its comment to state the one-link rule and where the pinned-ZID case is handled, and adds an assertion of `max_links: 1` to the role's render check (`roles/goat-zenoh/tests/render-check.py`).
+The template states the one-link rule and where the pinned-ZID case is handled, and the role's render check (`roles/goat-zenoh/tests/render-check.py`) asserts that `max_links` renders once, as 1.
 
 ---
 

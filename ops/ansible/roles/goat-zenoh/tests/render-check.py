@@ -102,6 +102,11 @@ check(q8.count("data_low: 8,") == 1 and "control: 8," in q8,
 empty = re.findall(r"^\s*([a-z_]+):\s*(?:,|\}|$)", pv, re.M)
 check(not empty, f"no config key rendered empty (would be an undefined var): {empty[:5]}")
 
+print("== one link per session ==")
+# docs/design/zenoh-data-fabric.md, "One link per session".
+links = re.findall(r"^\s*max_links:\s*(\d+)\s*,", pv, re.M)
+check(links == ["1"], f"transport/unicast/max_links renders once, as 1 (got {links})")
+
 print("== per-uuid-slot-pool mode (ZAGROS) ==")
 SALT, N = "zagros-test", 4
 sp = render(zenoh_identity_model="per-uuid-slot-pool", zenoh_slot_pool_salt=SALT, zenoh_slot_pool_size=N)

@@ -164,20 +164,21 @@
 {% endif %}
 
   transport: {
-    // Per-peer link cap. zenoh's default is 1 (zenoh-config 1.0.4 defaults.rs,
-    // TransportUnicastConf.max_links). goat pins the ZID to the cert anchor
-    // (ADR 1039/1041), so every command from one identity shares ONE transport —
-    // at max_links:1 a single lingering link (a background subscriber, or a
-    // not-yet-reclaimed close) makes the next OpenSyn fail with MAX_LINKS.
-    // 50 gives ample headroom for an operator running
-    // many commands + concurrent subscribers on one anchor.
+    // One link per session, Zenoh's default (docs/design/zenoh-data-fabric.md,
+    // "One link per session"). A goat client opens one link and never
+    // negotiates more, so a second session with a ZID the router already holds
+    // (goat pins most commands' ZID to the slot anchor, ADR 1041) is refused at
+    // any cap. goat-cli handles that case: the pinned commands retry the open
+    // (MAX_LINKS_RETRIES, cmd/pubsub.rs) and the commands that hold a session
+    // open take a random ZID. A link that went silent holds its ZID until the
+    // lease below ends.
     unicast: {
-      max_links: 50,
+      max_links: 1,
     },
     link: {
       // Shorten dead-link reclaim: a silently-dropped link is declared dead after
-      // `lease` ms (default 10000). Halving it frees the link's max_links slot
-      // sooner. keep_alive:4 → a keepalive every lease/4 (1250ms), well within the
+      // `lease` ms (default 10000). Halving it frees the link's session, and its
+      // ZID, sooner. keep_alive:4 → a keepalive every lease/4 (1250ms), well within the
       // window on the sandbox mesh.
       tx: {
         lease: 5000,
