@@ -54,7 +54,7 @@ If run 1 does not show the saturation at 50 peers, the peer count or offer rate 
 
 goat's signal-server queues each registered peer's incoming messages and drops a message when the queue is full, counted as `outbound_full`. A peer that joins a mesh of N peers receives about N-1 offers at once, and with ML-KEM each offer carries the hybrid key: about 3.1 KB against about 0.8 KB without. The queue is bounded at 128 messages and 256 KiB per peer (`SIGNAL_PEER_QUEUE_MESSAGES`, `SIGNAL_PEER_QUEUE_BYTES`), which holds that burst for about 80 peers and keeps a slow peer's queue under 256 KiB. Built: `signal-server/internal/server/registry.go`. Measured at 50 peers with ML-KEM permissive ([run 6](../measurements/netbird-load-test-2026-12/README.md)): 160 messages dropped for a full queue, against 5,887 with the 16-message queue (run 3) and 6 with ML-KEM off (run 2).
 
-A goatnet that claims post-quantum protection has both set and the probe passing on every peer pair (ADR 1303 decisions 4 and 5). Rollback lowers the management floor before the client setting (ADR 1303 decision 7).
+A goatnet that claims post-quantum protection has both set and the probe passing on every peer pair (ADR 1303 decisions 4 and 5). `goat status` names the mechanism the local client runs (`ML-KEM strict`, `ML-KEM permissive`, `Rosenpass` or off) and counts connected peers whose tunnel has the post-quantum key, from `netbird status --json` (`crates/goat-cli/src/cmd/status.rs`); built. Rollback lowers the management floor before the client setting (ADR 1303 decision 7).
 
 ## FIPS
 

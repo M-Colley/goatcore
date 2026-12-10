@@ -201,7 +201,8 @@ pub(crate) async fn gather(ctx: &super::Ctx) -> anyhow::Result<Verdicts> {
     })
 }
 
-// --- WireGuard PQC (Rosenpass) state — read from the local netbird daemon ---
+// --- WireGuard PQC state (NetBird ML-KEM, ADR 1303, or Rosenpass) — read from
+// the local netbird daemon ---
 
 /// Budget for `netbird status --json` (local IPC round-trip).
 const PQC_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
@@ -237,6 +238,7 @@ async fn probe_pqc() -> Verdict {
             true,
             tr2!(
                 "status-pqc-on",
+                mechanism = p.mechanism.to_string(),
                 qr = p.qr_peers.to_string(),
                 connected = p.connected_peers.to_string()
             ),
@@ -252,16 +254,29 @@ async fn probe_pqc() -> Verdict {
 #[derive(Debug, PartialEq)]
 pub(crate) struct PqcState {
     pub(crate) on: bool,
+    /// `ML-KEM strict`, `ML-KEM permissive`, `Rosenpass` or `none`, NetBird's
+    /// own names for the mechanism (client/status/status.go, v0.85.0).
+    pub(crate) mechanism: &'static str,
     pub(crate) qr_peers: usize,
     pub(crate) connected_peers: usize,
 }
 
-/// Parse the PQC-relevant slice of `netbird status --json`: the global
-/// `quantumResistance` flag plus per-connected-peer counts. Pure for
-/// testability.
+/// Parse the PQC-relevant slice of `netbird status --json`: the local
+/// mechanism (`mlkemEnabled` / `mlkemStrict` from NetBird v0.85.0, else the
+/// Rosenpass flag `quantumResistance`) plus per-connected-peer counts. A
+/// peer's `quantumResistance` is true once its tunnel's post-quantum key is in
+/// place, by either mechanism. Pure for testability.
 pub(crate) fn parse_pqc(raw: &[u8]) -> Option<PqcState> {
     let v: serde_json::Value = serde_json::from_slice(raw).ok()?;
-    let on = v.get("quantumResistance")?.as_bool()?;
+    let rosenpass = v.get("quantumResistance")?.as_bool()?;
+    let flag = |k: &str| v.get(k).and_then(|x| x.as_bool()).unwrap_or(false);
+    let mechanism = match (flag("mlkemEnabled"), flag("mlkemStrict"), rosenpass) {
+        (true, true, _) => "ML-KEM strict",
+        (true, false, _) => "ML-KEM permissive",
+        (false, _, true) => "Rosenpass",
+        (false, _, false) => "none",
+    };
+    let on = mechanism != "none";
     let details = v
         .get("peers")
         .and_then(|p| p.get("details"))
@@ -289,6 +304,7 @@ pub(crate) fn parse_pqc(raw: &[u8]) -> Option<PqcState> {
     }
     Some(PqcState {
         on,
+        mechanism,
         qr_peers: qr,
         connected_peers: connected,
     })
@@ -1075,6 +1091,7 @@ mod tests {
         .to_string();
         let p = parse_pqc(raw.as_bytes()).unwrap();
         assert!(p.on);
+        assert_eq!(p.mechanism, "Rosenpass");
         assert_eq!((p.qr_peers, p.connected_peers), (1, 2));
 
         // Global off + no details still parses (state line says OFF).
@@ -1083,6 +1100,30 @@ mod tests {
         // Garbage → None (verdict renders unknown, never a false state).
         assert!(parse_pqc(b"not json").is_none());
         assert!(parse_pqc(b"{}").is_none());
+    }
+
+    #[test]
+    fn pqc_parse_names_the_ml_kem_mode() {
+        // NetBird v0.85.0 reports ML-KEM beside the Rosenpass flag; the
+        // status line names ML-KEM, strict before permissive.
+        let doc = |en: bool, st: bool| {
+            serde_json::json!({
+                "quantumResistance": false, "mlkemEnabled": en, "mlkemStrict": st,
+                "peers": {"details": [{"status": "Connected", "quantumResistance": true}]}
+            })
+            .to_string()
+        };
+        let p = parse_pqc(doc(true, true).as_bytes()).unwrap();
+        assert!(p.on);
+        assert_eq!(p.mechanism, "ML-KEM strict");
+        assert_eq!((p.qr_peers, p.connected_peers), (1, 1));
+        assert_eq!(
+            parse_pqc(doc(true, false).as_bytes()).unwrap().mechanism,
+            "ML-KEM permissive"
+        );
+        let off = parse_pqc(doc(false, false).as_bytes()).unwrap();
+        assert!(!off.on);
+        assert_eq!(off.mechanism, "none");
     }
 
     #[test]
