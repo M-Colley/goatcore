@@ -25,6 +25,10 @@ tls:
     - certFile: "{{ tls_root }}/mgmt-identity/cert.pem"
       keyFile: "{{ tls_root }}/mgmt-identity/key.pem"
 
+{# Kratos and Hydra over mutual TLS: both switches, as traefik-acme's
+   kratos and hydra rows of _backend_mtls_rows. #}
+{% set _lan_ory_mtls = (traefik_backend_mtls | default(false) | bool)
+                       and (ory_backend_mtls | default(false) | bool) %}
 http:
   middlewares:
     # LAN + own-mesh + on-host containers. Defense-in-depth for the identity
@@ -257,7 +261,18 @@ http:
     lan-kratos-api:
       loadBalancer:
         servers:
+{% if _lan_ory_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): Kratos's public listener
+          # presents its SVID and admits Traefik's (ory_backend_mtls).
+          - url: "https://kratos:4433"
+{% else %}
           - url: "http://kratos:4433"
+{% endif %}
+{# Its own block after the server list: every if/else branch of this file
+   must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
+{% if _lan_ory_mtls %}
+        serversTransport: spiffe-kratos
+{% endif %}
 
     lan-selfservice:
       loadBalancer:
@@ -267,7 +282,18 @@ http:
     lan-hydra:
       loadBalancer:
         servers:
+{% if _lan_ory_mtls %}
+          # Mutual TLS (ADR 1302 decision 2): Hydra's public listener
+          # presents its SVID and admits Traefik's (ory_backend_mtls).
+          - url: "https://hydra:4444"
+{% else %}
           - url: "http://hydra:4444"
+{% endif %}
+{# Its own block after the server list: every if/else branch of this file
+   must parse as YAML on its own (tests/test_mesh_allowlist_ingress.py). #}
+{% if _lan_ory_mtls %}
+        serversTransport: spiffe-hydra
+{% endif %}
 
     lan-dashboard:
       loadBalancer:
@@ -288,4 +314,19 @@ http:
           # L7 admin fence (ADR 0860): oauth2-proxy-id-console gates on the
           # ADMINS group claim before forwarding to goat-id-console:8080.
           - url: "http://oauth2-proxy-id-console:4180"
+{% endif %}
+{% if _lan_ory_mtls %}
+
+  # Traefik verifies each listener's SVID against the SPIRE bundle and accepts
+  # only the one ID. The names and IDs are those traefik-acme/mgmt-dynamic.yml.j2
+  # renders: Traefik's file provider merges a directory skipping a name already
+  # defined, so a host that carries both files keeps one of two identical
+  # transports.
+  serversTransports:
+{% for service in ['kratos', 'hydra'] %}
+    spiffe-{{ service }}:
+      spiffe:
+        ids:
+          - "spiffe://{{ spire_trust_domain | default(site_id ~ '.' ~ site_dns_zone) }}/{{ service }}"
+{% endfor %}
 {% endif %}

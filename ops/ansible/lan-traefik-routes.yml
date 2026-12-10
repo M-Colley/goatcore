@@ -35,7 +35,25 @@
     # the check off; only a caller's -e does (join-node's front door, when the
     # same run also plans the console's own Traefik run, which passes true).
     lan_routes_check_console_dns: true
+    # The base compose file's Traefik command. With traefik_backend_mtls on and
+    # no ACME overlay, docker-compose.lan-tls.yml repeats it with
+    # --spiffe.workloadAPIAddr, since compose replaces a command list.
+    lan_traefik_base_command: "{{ (lookup('ansible.builtin.file', '../compose/mgmt-host/docker-compose.yml') | from_yaml).services.traefik.command }}"
   tasks:
+    # Kratos's and Hydra's public listeners require a client certificate when
+    # ory_backend_mtls is on; this Traefik dials them over mutual TLS only with
+    # traefik_backend_mtls (lan-kratos-api and lan-hydra in lan-mgmt-dynamic.yml.j2).
+    - name: lan-routes | ory_backend_mtls needs traefik_backend_mtls
+      ansible.builtin.assert:
+        that:
+          - traefik_backend_mtls | default(false) | bool
+        fail_msg: >-
+          REFUSING ory_backend_mtls without traefik_backend_mtls: Kratos and
+          Hydra would require a client certificate that this Traefik does not
+          present, and sign-in would fail. Set traefik_backend_mtls: true.
+        quiet: true
+      when: ory_backend_mtls | default(false) | bool
+
     # A site file that sets the switch is refused rather than ignored: it would
     # read as if it turned the check off. ansible-inventory --host prints the
     # inventory's own values (group_vars and host_vars, beside the inventory and
@@ -172,21 +190,52 @@
         mode: "0644"
       register: lan_dynamic_rendered
 
+    # traefik depends on management-a (ops/compose/mgmt-host/docker-compose.yml),
+    # so any `up -d traefik` recreates management-a from the files it names. A bare
+    # `docker compose` in /opt/mgmt-host reads COMPOSE_FILE from .env, and
+    # mgmt-host.yml merges .env and keeps this key, so the overlay stays named.
+    # The override below reads it too: with the ACME overlay on the host it sets
+    # no Traefik command, so the ACME command stays.
+    - name: lan-routes | stat the ACME overlay for the COMPOSE_FILE pin
+      ansible.builtin.stat:
+        path: /opt/mgmt-host/docker-compose.acme.yml
+      register: lan_acme_overlay
+
+    # With the ACME overlay on the host, the override below sets no Traefik
+    # command and relies on the overlay's. That command carries
+    # --spiffe.workloadAPIAddr only when traefik-acme.yml rendered it with
+    # traefik_backend_mtls on, so read it rather than assume it.
+    - name: lan-routes | read the ACME overlay's command
+      ansible.builtin.slurp:
+        src: /opt/mgmt-host/docker-compose.acme.yml
+      register: lan_acme_overlay_text
+      when:
+        - traefik_backend_mtls | default(false) | bool
+        - lan_acme_overlay.stat.exists
+
+    - name: lan-routes | the ACME overlay gives Traefik its Workload API
+      ansible.builtin.assert:
+        that:
+          - "'--spiffe.workloadAPIAddr' in (lan_acme_overlay_text.content | b64decode)"
+        fail_msg: >-
+          REFUSING traefik_backend_mtls: /opt/mgmt-host/docker-compose.acme.yml
+          sets Traefik's command without --spiffe.workloadAPIAddr (traefik-acme.yml
+          last rendered it with traefik_backend_mtls off). This override then
+          sets no command, so Traefik would have no SVID for the spiffe-*
+          transports in lan-mgmt-dynamic.yml. Run traefik-acme.yml with
+          traefik_backend_mtls on first, then this play. Nothing on the host
+          was changed by this task.
+        quiet: true
+      when:
+        - traefik_backend_mtls | default(false) | bool
+        - lan_acme_overlay.stat.exists
+
     - name: lan-routes | render docker-compose.lan-tls.yml override
       ansible.builtin.template:
         src: templates/lan-traefik/docker-compose.lan-tls.yml.j2
         dest: /opt/mgmt-host/docker-compose.lan-tls.yml
         mode: "0644"
       register: lan_override_rendered
-
-    # traefik depends on management-a (ops/compose/mgmt-host/docker-compose.yml),
-    # so any `up -d traefik` recreates management-a from the files it names. A bare
-    # `docker compose` in /opt/mgmt-host reads COMPOSE_FILE from .env, and
-    # mgmt-host.yml merges .env and keeps this key, so the overlay stays named.
-    - name: lan-routes | stat the ACME overlay for the COMPOSE_FILE pin
-      ansible.builtin.stat:
-        path: /opt/mgmt-host/docker-compose.acme.yml
-      register: lan_acme_overlay
 
     - name: lan-routes | pin COMPOSE_FILE in .env so a bare compose call keeps the overlay
       diff: false   # .env holds secrets; a lineinfile diff prints the whole file
@@ -210,7 +259,10 @@
 
     - name: lan-routes | re-up traefik + management-a with the lan-tls override
       ansible.builtin.command:
-        cmd: docker compose -f docker-compose.yml -f docker-compose.lan-tls.yml up -d traefik management-a
+        cmd: >-
+          docker compose -f docker-compose.yml
+          {{ '-f docker-compose.acme.yml' if lan_acme_overlay.stat.exists else '' }}
+          -f docker-compose.lan-tls.yml up -d traefik management-a
         chdir: /opt/mgmt-host
       when: lan_cert_copied is changed or lan_key_copied is changed or
             lan_override_rendered is changed or lan_trust_bundle is changed or

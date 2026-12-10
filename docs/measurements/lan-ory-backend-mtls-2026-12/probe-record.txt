@@ -1,0 +1,192 @@
+# LAN front door to Kratos's and Hydra's public listeners over mutual TLS with SPIFFE certificates: probe record
+
+Probe: ops/ansible/roles/traefik/tests/ory-backend-mtls-probe.sh (ORY_PROBE_TEMPLATE=lan and both)
+goatcore commit: 3c97acda4e96fe81bc35a57995a3102ee21c2461 (the files the probe runs are the same at the pull request's head)
+Target: design row 7, Traefik -> kratos:4433 and hydra:4444, the lan-kratos-api and lan-hydra services and their serversTransports as lan-traefik/lan-mgmt-dynamic.yml.j2 renders them with traefik_backend_mtls and ory_backend_mtls on; and that file beside traefik-acme/mgmt-dynamic.yml.j2's in one Traefik dynamic directory; lab host cloud-horse (amd64, Docker), job hop-traefik-web-lan-ory-probe-1
+Kratos image: ghcr.io/usareur-af/goat-ory-kratos-fips@sha256:fc113040d09c1d535f3d1287939c5b45a42e7143d4abda61e6afba4b4fc10409 (sha-5e257e9, built by ory-fips-image.yml on main 5e257e9785, with the client-certificate check)
+Hydra image: ghcr.io/usareur-af/goat-ory-hydra-fips@sha256:d4b34fd57b083cf87c6f46348069e158e6bace27ead961445d7699f1a9b149c9 (sha-5e257e9, same build)
+Traefik, upstream: traefik:v3.7.16@sha256:1336e85aaed293bd63d005086e0dd013b04078b26aaeb1c18b26a2f928af7e65
+Traefik, validated build (row 8): ghcr.io/usareur-af/goat-traefik-fips:sha-543cec7@sha256:b1591c4c7b6e729ebf9f47edca77029503b4a7f6ca5f7c96b5c97d374b58f4f5
+SPIRE: ghcr.io/usareur-af/goat-spire-server-fips@sha256:ff25e524ca699d108edd14b06610defbc7110a93730425142ce916f89c334331, ghcr.io/usareur-af/goat-spire-agent-fips@sha256:f237322ec0106df3c34a4e1102de10b091a215f7f321a02d74adaea0f36e3148
+Database: postgres:16.4@sha256:e62fbf9d3e2b49816a32c400ed2dba83e3b361e6833e624024309c35d334b412
+Module: Kratos and Hydra are built with GOFIPS140 (Go Cryptographic Module v1.0.0-c2097c7c, CMVP certificate 5247); Kratos runs with GODEBUG=fips140=only, Hydra with fips140=on
+Relay and group client: hoptap and tlsgroup built with GOFIPS140 in golang:1.26.11-bookworm@sha256:dc40a13b61304647ed7e5d581d246b86413dfc29d63c6d018310feb93cd98fc0
+Clients: OpenSSL 3.0.13 on the lab host (handshake parts); the FIPS Go client (the X25519MLKEM768 refusal and the group parts)
+Date: 2026-12-09 (UTC)
+
+Kratos's public listener admits spiffe://<td>/selfservice-ui and spiffe://<td>/traefik; Hydra's admits spiffe://<td>/management-a and spiffe://<td>/traefik (GOAT_TLS_CLIENT_SPIFFE_IDS).
+Traefik's SPIFFE transport takes no group list and offers X25519MLKEM768 first; each listener refuses X25519MLKEM768 and X25519 and accepts SecP256r1MLKEM768, so each of Traefik's handshakes takes one HelloRetryRequest and ends on SecP256r1MLKEM768.
+The LAN file names the same two serversTransports as the acme file (spiffe-kratos, spiffe-hydra, same SPIFFE IDs). Traefik's file provider merges a directory with ResourceStrategySkipDuplicates (v3.7.16 pkg/provider/file/file.go, pkg/provider/merge.go): the second file's copies are skipped with a warning, and both files' routers use the one transport of each name.
+Steps D and E (both) serve acme.yml and lan.yml together; the LAN file's routers answer lan-<host>, and checks 15 and 16 and om-d1/om-d2 run only there.
+The control runs the same images without GOAT_TLS_CLIENT_CA_FILE and GOAT_TLS_CLIENT_SPIFFE_IDS; only the two client-certificate refusals on each listener fail.
+
+## A: LAN file, upstream Traefik (exit 0)
+PASS  module: om-k1 the kratos binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-k2 kratos runs with GODEBUG=fips140=only
+PASS  approved: om-k3 a request through Traefik reaches kratos's public listener (/health/ready, HTTP 200)
+PASS  approved: om-k4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-k5 kratos's 4433: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, kratos's SVID (spiffe://zagros-b.zagros.example.org/kratos) verified against the SPIRE bundle
+PASS  refused: om-k6 kratos's 4433: no client certificate (alert certificate required alert number 116)
+PASS  refused: om-k7 kratos's 4433: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) (alert bad certificate alert number 42)
+PASS  refused: om-k8 kratos's 4433: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k9 kratos's 4433: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k10 kratos's 4433: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-k11 kratos's 4433: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-k13 Traefik's handshake with kratos ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,X25519,CurveP256,CurveP384,CurveP521)
+PASS  group: om-k14 a FIPS client offering SecP256r1MLKEM768 first ends on it at kratos's 4433
+PASS  module: om-h1 the hydra binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-h2 hydra runs with GODEBUG=fips140=on
+PASS  approved: om-h3 a request through Traefik reaches hydra's public listener (/.well-known/openid-configuration, HTTP 200)
+PASS  approved: om-h4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-h5 hydra's 4444: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, hydra's SVID (spiffe://zagros-b.zagros.example.org/hydra) verified against the SPIRE bundle
+PASS  refused: om-h6 hydra's 4444: no client certificate (alert certificate required alert number 116)
+PASS  refused: om-h7 hydra's 4444: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) (alert bad certificate alert number 42)
+PASS  refused: om-h8 hydra's 4444: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h9 hydra's 4444: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h10 hydra's 4444: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-h11 hydra's 4444: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-h13 Traefik's handshake with hydra ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,X25519,CurveP256,CurveP384,CurveP521)
+PASS  group: om-h14 a FIPS client offering SecP256r1MLKEM768 first ends on it at hydra's 4444
+PASS  refused: om-k12 Traefik refuses kratos presenting spiffe://zagros-b.zagros.example.org/ory-other on Host auth.zagros-b.zagros.example.org (HTTP 500)
+PASS  refused: om-h12 Traefik refuses hydra presenting spiffe://zagros-b.zagros.example.org/ory-other on Host oauth2.zagros-b.zagros.example.org (HTTP 500)
+ory-backend-mtls-probe: every part passed
+
+## B: LAN file, goat-traefik-fips (exit 0)
+PASS  module: om-k1 the kratos binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-k2 kratos runs with GODEBUG=fips140=only
+PASS  approved: om-k3 a request through Traefik reaches kratos's public listener (/health/ready, HTTP 200)
+PASS  approved: om-k4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-k5 kratos's 4433: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, kratos's SVID (spiffe://zagros-b.zagros.example.org/kratos) verified against the SPIRE bundle
+PASS  refused: om-k6 kratos's 4433: no client certificate (alert certificate required alert number 116)
+PASS  refused: om-k7 kratos's 4433: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) (alert bad certificate alert number 42)
+PASS  refused: om-k8 kratos's 4433: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k9 kratos's 4433: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k10 kratos's 4433: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-k11 kratos's 4433: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-k13 Traefik's handshake with kratos ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,CurveP256,CurveP384,CurveP521)
+PASS  group: om-k14 a FIPS client offering SecP256r1MLKEM768 first ends on it at kratos's 4433
+PASS  module: om-h1 the hydra binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-h2 hydra runs with GODEBUG=fips140=on
+PASS  approved: om-h3 a request through Traefik reaches hydra's public listener (/.well-known/openid-configuration, HTTP 200)
+PASS  approved: om-h4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-h5 hydra's 4444: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, hydra's SVID (spiffe://zagros-b.zagros.example.org/hydra) verified against the SPIRE bundle
+PASS  refused: om-h6 hydra's 4444: no client certificate (alert certificate required alert number 116)
+PASS  refused: om-h7 hydra's 4444: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) (alert bad certificate alert number 42)
+PASS  refused: om-h8 hydra's 4444: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h9 hydra's 4444: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h10 hydra's 4444: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-h11 hydra's 4444: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-h13 Traefik's handshake with hydra ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,CurveP256,CurveP384,CurveP521)
+PASS  group: om-h14 a FIPS client offering SecP256r1MLKEM768 first ends on it at hydra's 4444
+PASS  refused: om-k12 Traefik refuses kratos presenting spiffe://zagros-b.zagros.example.org/ory-other on Host auth.zagros-b.zagros.example.org (HTTP 500)
+PASS  refused: om-h12 Traefik refuses hydra presenting spiffe://zagros-b.zagros.example.org/ory-other on Host oauth2.zagros-b.zagros.example.org (HTTP 500)
+ory-backend-mtls-probe: every part passed
+
+## D: acme and LAN files, upstream Traefik (exit 0)
+PASS  module: om-k1 the kratos binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-k2 kratos runs with GODEBUG=fips140=only
+PASS  approved: om-k3 a request through Traefik reaches kratos's public listener (/health/ready, HTTP 200)
+PASS  approved: om-k4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-k5 kratos's 4433: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, kratos's SVID (spiffe://zagros-b.zagros.example.org/kratos) verified against the SPIRE bundle
+PASS  refused: om-k6 kratos's 4433: no client certificate (alert certificate required alert number 116)
+PASS  refused: om-k7 kratos's 4433: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) (alert bad certificate alert number 42)
+PASS  refused: om-k8 kratos's 4433: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k9 kratos's 4433: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k10 kratos's 4433: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-k11 kratos's 4433: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-k13 Traefik's handshake with kratos ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,X25519,CurveP256,CurveP384,CurveP521)
+PASS  group: om-k14 a FIPS client offering SecP256r1MLKEM768 first ends on it at kratos's 4433
+PASS  module: om-h1 the hydra binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-h2 hydra runs with GODEBUG=fips140=on
+PASS  approved: om-h3 a request through Traefik reaches hydra's public listener (/.well-known/openid-configuration, HTTP 200)
+PASS  approved: om-h4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-h5 hydra's 4444: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, hydra's SVID (spiffe://zagros-b.zagros.example.org/hydra) verified against the SPIRE bundle
+PASS  refused: om-h6 hydra's 4444: no client certificate (alert certificate required alert number 116)
+PASS  refused: om-h7 hydra's 4444: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) (alert bad certificate alert number 42)
+PASS  refused: om-h8 hydra's 4444: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h9 hydra's 4444: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h10 hydra's 4444: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-h11 hydra's 4444: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-h13 Traefik's handshake with hydra ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,X25519,CurveP256,CurveP384,CurveP521)
+PASS  group: om-h14 a FIPS client offering SecP256r1MLKEM768 first ends on it at hydra's 4444
+PASS  both: om-k15 a request through the LAN file's router (lan-auth.zagros-b.zagros.example.org) reaches kratos's public listener (/health/ready, HTTP 200)
+PASS  both: om-h15 a request through the LAN file's router (lan-oauth2.zagros-b.zagros.example.org) reaches hydra's public listener (/.well-known/openid-configuration, HTTP 200)
+PASS  both: om-d1 Traefik skips the second file's spiffe-kratos and spiffe-hydra as already configured
+traefik-log: 2026-12-09T05:58:47Z WRN HTTP servers transport already configured, skipping origin=lan.yml providerName=file serversTransport=spiffe-hydra
+traefik-log: 2026-12-09T05:58:47Z WRN HTTP servers transport already configured, skipping origin=lan.yml providerName=file serversTransport=spiffe-kratos
+PASS  both: om-d2 Traefik logs no resource defined twice with different configurations
+PASS  refused: om-k12 Traefik refuses kratos presenting spiffe://zagros-b.zagros.example.org/ory-other on Host auth.zagros-b.zagros.example.org (HTTP 500)
+PASS  refused: om-h12 Traefik refuses hydra presenting spiffe://zagros-b.zagros.example.org/ory-other on Host oauth2.zagros-b.zagros.example.org (HTTP 500)
+PASS  refused: om-k16 Traefik refuses kratos presenting spiffe://zagros-b.zagros.example.org/ory-other on Host lan-auth.zagros-b.zagros.example.org (HTTP 500)
+PASS  refused: om-h16 Traefik refuses hydra presenting spiffe://zagros-b.zagros.example.org/ory-other on Host lan-oauth2.zagros-b.zagros.example.org (HTTP 500)
+ory-backend-mtls-probe: every part passed
+
+## E: acme and LAN files, goat-traefik-fips (exit 0)
+PASS  module: om-k1 the kratos binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-k2 kratos runs with GODEBUG=fips140=only
+PASS  approved: om-k3 a request through Traefik reaches kratos's public listener (/health/ready, HTTP 200)
+PASS  approved: om-k4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-k5 kratos's 4433: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, kratos's SVID (spiffe://zagros-b.zagros.example.org/kratos) verified against the SPIRE bundle
+PASS  refused: om-k6 kratos's 4433: no client certificate (alert certificate required alert number 116)
+PASS  refused: om-k7 kratos's 4433: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) (alert bad certificate alert number 42)
+PASS  refused: om-k8 kratos's 4433: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k9 kratos's 4433: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k10 kratos's 4433: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-k11 kratos's 4433: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-k13 Traefik's handshake with kratos ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,CurveP256,CurveP384,CurveP521)
+PASS  group: om-k14 a FIPS client offering SecP256r1MLKEM768 first ends on it at kratos's 4433
+PASS  module: om-h1 the hydra binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-h2 hydra runs with GODEBUG=fips140=on
+PASS  approved: om-h3 a request through Traefik reaches hydra's public listener (/.well-known/openid-configuration, HTTP 200)
+PASS  approved: om-h4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-h5 hydra's 4444: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, hydra's SVID (spiffe://zagros-b.zagros.example.org/hydra) verified against the SPIRE bundle
+PASS  refused: om-h6 hydra's 4444: no client certificate (alert certificate required alert number 116)
+PASS  refused: om-h7 hydra's 4444: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) (alert bad certificate alert number 42)
+PASS  refused: om-h8 hydra's 4444: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h9 hydra's 4444: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h10 hydra's 4444: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-h11 hydra's 4444: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-h13 Traefik's handshake with hydra ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,CurveP256,CurveP384,CurveP521)
+PASS  group: om-h14 a FIPS client offering SecP256r1MLKEM768 first ends on it at hydra's 4444
+PASS  both: om-k15 a request through the LAN file's router (lan-auth.zagros-b.zagros.example.org) reaches kratos's public listener (/health/ready, HTTP 200)
+PASS  both: om-h15 a request through the LAN file's router (lan-oauth2.zagros-b.zagros.example.org) reaches hydra's public listener (/.well-known/openid-configuration, HTTP 200)
+PASS  both: om-d1 Traefik skips the second file's spiffe-kratos and spiffe-hydra as already configured
+traefik-log: 2026-12-09T05:59:15Z WRN HTTP servers transport already configured, skipping origin=lan.yml providerName=file serversTransport=spiffe-hydra
+traefik-log: 2026-12-09T05:59:15Z WRN HTTP servers transport already configured, skipping origin=lan.yml providerName=file serversTransport=spiffe-kratos
+PASS  both: om-d2 Traefik logs no resource defined twice with different configurations
+PASS  refused: om-k12 Traefik refuses kratos presenting spiffe://zagros-b.zagros.example.org/ory-other on Host auth.zagros-b.zagros.example.org (HTTP 500)
+PASS  refused: om-h12 Traefik refuses hydra presenting spiffe://zagros-b.zagros.example.org/ory-other on Host oauth2.zagros-b.zagros.example.org (HTTP 500)
+PASS  refused: om-k16 Traefik refuses kratos presenting spiffe://zagros-b.zagros.example.org/ory-other on Host lan-auth.zagros-b.zagros.example.org (HTTP 500)
+PASS  refused: om-h16 Traefik refuses hydra presenting spiffe://zagros-b.zagros.example.org/ory-other on Host lan-oauth2.zagros-b.zagros.example.org (HTTP 500)
+ory-backend-mtls-probe: every part passed
+
+## C: LAN file, control: no client-certificate settings (exit 1)
+PASS  module: om-k1 the kratos binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-k2 kratos runs with GODEBUG=fips140=only
+PASS  approved: om-k3 a request through Traefik reaches kratos's public listener (/health/ready, HTTP 200)
+PASS  approved: om-k4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-k5 kratos's 4433: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, kratos's SVID (spiffe://zagros-b.zagros.example.org/kratos) verified against the SPIRE bundle
+FAIL  refused: om-k6 kratos's 4433: no client certificate was not refused with an alert (ok TLS_AES_256_GCM_SHA384)
+FAIL  refused: om-k7 kratos's 4433: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) was not refused with an alert (ok TLS_AES_256_GCM_SHA384)
+PASS  refused: om-k8 kratos's 4433: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k9 kratos's 4433: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-k10 kratos's 4433: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-k11 kratos's 4433: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-k13 Traefik's handshake with kratos ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,X25519,CurveP256,CurveP384,CurveP521)
+PASS  group: om-k14 a FIPS client offering SecP256r1MLKEM768 first ends on it at kratos's 4433
+PASS  module: om-h1 the hydra binary is built with GOFIPS140=v1.0.0-c2097c7c
+PASS  module: om-h2 hydra runs with GODEBUG=fips140=on
+PASS  approved: om-h3 a request through Traefik reaches hydra's public listener (/.well-known/openid-configuration, HTTP 200)
+PASS  approved: om-h4 the hop carried TLS 1.3 TLS_AES_128_GCM_SHA256
+PASS  approved: om-h5 hydra's 4444: TLS 1.3 TLS_AES_256_GCM_SHA384 over P-256 with Traefik's SVID, hydra's SVID (spiffe://zagros-b.zagros.example.org/hydra) verified against the SPIRE bundle
+FAIL  refused: om-h6 hydra's 4444: no client certificate was not refused with an alert (ok TLS_AES_256_GCM_SHA384)
+FAIL  refused: om-h7 hydra's 4444: a valid SVID that is not listed (spiffe://zagros-b.zagros.example.org/ory-other) was not refused with an alert (ok TLS_AES_256_GCM_SHA384)
+PASS  refused: om-h8 hydra's 4444: TLS 1.3 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h9 hydra's 4444: TLS 1.2 ChaCha20-Poly1305 only (alert handshake failure alert number 40)
+PASS  refused: om-h10 hydra's 4444: X25519 only (alert handshake failure alert number 40)
+PASS  refused: om-h11 hydra's 4444: a FIPS client offering only X25519MLKEM768 is refused (remote error: tls: handshake failure)
+PASS  group: om-h13 Traefik's handshake with hydra ended on SecP256r1MLKEM768 after one HelloRetryRequest (offered X25519MLKEM768,SecP256r1MLKEM768,SecP384r1MLKEM1024,X25519,CurveP256,CurveP384,CurveP521)
+PASS  group: om-h14 a FIPS client offering SecP256r1MLKEM768 first ends on it at hydra's 4444
+PASS  refused: om-k12 Traefik refuses kratos presenting spiffe://zagros-b.zagros.example.org/ory-other on Host auth.zagros-b.zagros.example.org (HTTP 500)
+PASS  refused: om-h12 Traefik refuses hydra presenting spiffe://zagros-b.zagros.example.org/ory-other on Host oauth2.zagros-b.zagros.example.org (HTTP 500)
+ory-backend-mtls-probe: 4 part(s) failed

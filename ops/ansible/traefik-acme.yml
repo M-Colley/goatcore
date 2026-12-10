@@ -425,6 +425,25 @@
         mode: "0640"
       register: _overlay_rendered
 
+    # On a LAN-only host with traefik_backend_mtls on, lan-traefik-routes.yml
+    # renders docker-compose.lan-tls.yml with Traefik's whole command (the base
+    # command plus --spiffe.workloadAPIAddr). Compose takes `command:` from the
+    # last file it names, and mgmt-host.yml and COMPOSE_FILE name lan-tls.yml
+    # after this overlay, so that command would drop every ACME flag. With
+    # this overlay on the host the LAN override sets no command (its template
+    # reads the overlay), so remove the command block it rendered before.
+    - name: Is a LAN override on this host (lan-traefik-routes.yml)
+      ansible.builtin.stat:
+        path: "{{ compose_dir }}/docker-compose.lan-tls.yml"
+      register: _lan_override
+
+    - name: Remove the Traefik command a LAN override rendered before this overlay
+      ansible.builtin.replace:
+        path: "{{ compose_dir }}/docker-compose.lan-tls.yml"
+        regexp: '^    command:\n(?:      - .*\n)+'
+        replace: ''
+      when: _lan_override.stat.exists
+
     # =====================================================================
     # 2.5. zenoh-door lane client-CA (env-doors Tier 2, ADR 1117; gated).
     #

@@ -7,9 +7,15 @@
 # It starts a SPIRE server and agent and takes real SVIDs from them for
 # spiffe://<td>/kratos, spiffe://<td>/hydra and a third identity; Traefik takes
 # its own, spiffe://<td>/traefik, from the agent's Workload API (selector
-# unix:uid:0). Traefik runs the kratos-api and hydra services and their
-# serversTransports as traefik-acme/mgmt-dynamic.yml.j2 renders them with
-# traefik_backend_mtls and ory_backend_mtls on (ory-backend-mtls/render.py).
+# unix:uid:0). Traefik runs the services to Kratos and Hydra and their
+# serversTransports as a front door's template renders them with
+# traefik_backend_mtls and ory_backend_mtls on (ory-backend-mtls/render.py),
+# chosen by ORY_PROBE_TEMPLATE:
+#   acme (default) traefik-acme/mgmt-dynamic.yml.j2: kratos-api, hydra
+#   lan            lan-traefik/lan-mgmt-dynamic.yml.j2: lan-kratos-api, lan-hydra
+#   both           the two files side by side in Traefik's dynamic directory,
+#                  as on a management host with both front doors; the LAN
+#                  file's routers answer lan-<host>
 # Kratos and Hydra run the FIPS images with TLS on their public listeners only
 # (serve.public.tls with the SVID files), GOAT_TLS_CLIENT_CA_FILE set to the
 # SPIRE bundle and GOAT_TLS_CLIENT_SPIFFE_IDS set to the IDs the ory role
@@ -34,6 +40,11 @@
 #   group     13 Traefik's handshake ends on SecP256r1MLKEM768 after one
 #             HelloRetryRequest (its SPIFFE transport takes no group list);
 #             14 a FIPS Go client offering SecP256r1MLKEM768 first ends on it
+#   both      15 a request through the LAN file's router reaches the listener;
+#             16 that router refuses the listener with another SVID (HTTP 5xx);
+#             om-d1 Traefik skips the LAN file's spiffe-kratos and
+#             spiffe-hydra as already configured; om-d2 it logs no resource
+#             defined twice with different configurations
 #
 # Negative control: ORY_PROBE_CONTROL=no-client-auth runs the same images
 # without GOAT_TLS_CLIENT_CA_FILE and GOAT_TLS_CLIENT_SPIFFE_IDS; checks 6 and
@@ -53,6 +64,8 @@ usage() {
 KRATOS_IMAGE="$1"; HYDRA_IMAGE="$2"; TRAEFIK_IMAGE="$3"; SERVER_IMAGE="$4"; AGENT_IMAGE="$5"
 CONTROL="${ORY_PROBE_CONTROL:-}"
 case "$CONTROL" in ""|no-client-auth) ;; *) usage ;; esac
+TEMPLATE="${ORY_PROBE_TEMPLATE:-acme}"
+case "$TEMPLATE" in acme|lan|both) ;; *) usage ;; esac
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 REPO="$(cd "$HERE/../../../../.." && pwd)"
@@ -120,10 +133,13 @@ rand() { openssl rand -hex 16; }
 mkdir -p "$WORK/etc" "$WORK/bin" "$WORK/server" "$WORK/agent" "$WORK/sock" "$WORK/traefik" "$WORK/ory" \
     "$WORK/svid-kratos" "$WORK/svid-hydra" "$WORK/svid-traefik" "$WORK/svid-other" \
     "$WORK/kratos" "$WORK/hydra" "$WORK/other"
-python3 "$HERE/ory-backend-mtls/render.py" "$WORK/traefik" "$KRATOS_HOST" "$HYDRA_HOST" \
-    || die "could not render Traefik's kratos-api and hydra services"
-grep -q 'url: https://kratos:4433' "$WORK/traefik/dynamic.yml" || die "the rendered kratos-api service does not dial https://kratos:4433"
-grep -q 'url: https://hydra:4444' "$WORK/traefik/dynamic.yml" || die "the rendered hydra service does not dial https://hydra:4444"
+python3 "$HERE/ory-backend-mtls/render.py" "$WORK/traefik" "$KRATOS_HOST" "$HYDRA_HOST" "$TEMPLATE" \
+    || die "could not render Traefik's services to Kratos and Hydra ($TEMPLATE)"
+for f in "$WORK"/traefik/*.yml; do
+    grep -q 'url: https://kratos:4433' "$f" || die "$(basename "$f"): the rendered service to Kratos does not dial https://kratos:4433"
+    grep -q 'url: https://hydra:4444' "$f" || die "$(basename "$f"): the rendered service to Hydra does not dial https://hydra:4444"
+done
+echo "template: $TEMPLATE ($(cd "$WORK/traefik" && ls ./*.yml | sed 's|^\./||' | tr '\n' ' ' | sed 's/ $//'))"
 
 # --- hoptap and tlsgroup, built with GOFIPS140 in the Ory images' Go image ------
 docker run --rm --user "$(id -u):$(id -g)" \
@@ -471,15 +487,45 @@ listener k kratos "$TAG-kratos" 4433 "$KP" "$KRATOS_ID" "$KRATOS_HOST" /health/r
 listener h hydra "$TAG-hydra" 4444 "$HP" "$HYDRA_ID" "$HYDRA_HOST" /.well-known/openid-configuration \
     "\"issuer\":\"https://$HYDRA_HOST/\"" fips140=on
 
+# --- both front doors' files in one directory ----------------------------------
+if [ "$TEMPLATE" = both ]; then
+    lan_route() { # <k|h> <name> <host> <path> <expected body fragment>
+        got="$(request "$3" "$4")"
+        case "$got" in
+            "200 "*"$5"*) pass "both: om-${1}15 a request through the LAN file's router ($3) reaches $2's public listener ($4, HTTP 200)" ;;
+            *) fail "both: om-${1}15 a request through the LAN file's router ($3) did not reach $2 ($got)" ;;
+        esac
+    }
+    lan_route k kratos "lan-$KRATOS_HOST" /health/ready '"status":"ok"'
+    lan_route h hydra "lan-$HYDRA_HOST" /.well-known/openid-configuration "\"issuer\":\"https://$HYDRA_HOST/\""
+    tlog="$(docker logs "$TAG-traefik" 2>&1)"
+    skipped=""
+    for t in spiffe-kratos spiffe-hydra; do
+        printf '%s\n' "$tlog" | grep 'already configured, skipping' | grep -q "$t" && skipped="$skipped $t"
+    done
+    if [ "$skipped" = " spiffe-kratos spiffe-hydra" ]; then
+        pass "both: om-d1 Traefik skips the second file's spiffe-kratos and spiffe-hydra as already configured"
+    else
+        fail "both: om-d1 Traefik did not log both transports as already configured (skipped:${skipped:- none})"
+    fi
+    printf '%s\n' "$tlog" | grep -E 'already configured|defined multiple times' | sed 's/^/traefik-log: /' | head -6 || true
+    twice="$(printf '%s\n' "$tlog" | grep 'defined multiple times' | head -3 || true)"
+    [ -z "$twice" ] \
+        && pass "both: om-d2 Traefik logs no resource defined twice with different configurations" \
+        || fail "both: om-d2 Traefik logged a resource defined twice with different configurations: $twice"
+fi
+
 # --- refused at Traefik: both listeners with another SPIFFE ID -----------------
 docker rm -f "$TAG-kratos" "$TAG-hydra" >/dev/null
 start_ory other other || die "Kratos or Hydra with the other SVID did not start"
-for pair in "k $KRATOS_HOST /health/ready kratos" "h $HYDRA_HOST /.well-known/openid-configuration hydra"; do
-    set -- $pair
-    got="$(request "$2" "$3")"
+routes="k:12:$KRATOS_HOST:/health/ready:kratos h:12:$HYDRA_HOST:/.well-known/openid-configuration:hydra"
+[ "$TEMPLATE" = both ] && routes="$routes k:16:lan-$KRATOS_HOST:/health/ready:kratos h:16:lan-$HYDRA_HOST:/.well-known/openid-configuration:hydra"
+for route in $routes; do
+    oldifs="$IFS"; IFS=:; set -- $route; IFS="$oldifs"
+    got="$(request "$3" "$4")"
     case "$got" in
-        50[0-9]*) pass "refused: om-${1}12 Traefik refuses $4 presenting $OTHER_ID (HTTP ${got%% *})" ;;
-        *) fail "refused: om-${1}12 Traefik accepted $4 presenting $OTHER_ID ($got)" ;;
+        50[0-9]*) pass "refused: om-${1}$2 Traefik refuses $5 presenting $OTHER_ID on Host $3 (HTTP ${got%% *})" ;;
+        *) fail "refused: om-${1}$2 Traefik accepted $5 presenting $OTHER_ID on Host $3 ($got)" ;;
     esac
 done
 
