@@ -241,6 +241,9 @@ spock_mesh_netbird_mgmt_tables:
   # below. Each site writes only its own rows, so they never conflict.
   - goat_network_serial_served
   - goat_setup_key_used
+  # Not a NetBird table: each site's latest saved login per user (inventory
+  # row N6), one row per site and user written at that site only.
+  - goat_user_login_seen
   # Not a NetBird table: the site each mesh peer enrolled at (ADR 1237,
   # phoenix-provenance.md §3), one row per peer written at that site only.
   - goat_peer_provenance

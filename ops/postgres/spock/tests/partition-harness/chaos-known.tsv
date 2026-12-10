@@ -34,6 +34,7 @@ skew	netbird-c5-declared-state-hub-only	spock.exception_log / spock.resolutions 
 skew	netbird-c5-warrant-membership-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	netbird-x15-enrol-both-sides-serial	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	netbird-x6-group-remove-at-a-edit-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
+skew	netbird-x6-role-demote-at-a-login-at-b	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	portal-c1-ledger-line-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	portal-c1-same-topic-both-sides-loss-reported	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time
 skew	portal-c1-topic-create-both-sides	spock.exception_log / spock.resolutions rows outside the expected set	last update wins reads the skewed commit time

@@ -196,6 +196,11 @@ it curates `netbird_mgmt` (switch `spock_mesh_network_serial`). `accounts.networ
 never goes down at a site, each site records the highest serial it wrote in its own row of
 `goat_network_serial_served`, and when another site's row arrives the site raises its serial
 to the highest any site served, so every site ends on the same value with no step at the hub.
+A user's `last_login` is kept the same way: it never goes down at a site, each site records
+the latest login its management saved in its own row of `goat_user_login_seen`, and an
+arriving row raises the site's `last_login` to it. A login saved while another site rewrote
+the same `users` row (a role demotion, a block) therefore survives whichever of the two
+commits Spock keeps, at any clock difference (inventory N6). Built.
 Each site counts its own enrolments per setup key in `goat_setup_key_used`, and the NetBird
 store's `value_collisions` view lists a key whose enrolments at every site together exceed
 its `usage_limit`. `netbird-x15-enrol-both-sides-serial` passes in the partition harness
@@ -1161,7 +1166,7 @@ twice.
 | The same person or org created at two sites while cut off | Class 4 queue; admin resolves with offboard or org merge |
 | `postgres-a` becomes the single dependency for admin | Precondition: F-581 disk and WAL-archive guards, live prod standby (#1953) |
 | Every schema change needs coordinating across sites | Additive migrations only; coordinated-upgrade pattern |
-| Clock drift on a cut-off site | No class orders by timestamp: reinstatements name the revokes they cancel, and `network_serial` converges on the highest value any site served (inventory X15); class 4 goes to a human |
+| Clock drift on a cut-off site | No class orders by timestamp: reinstatements name the revokes they cancel, `network_serial` converges on the highest value any site served (inventory X15), and a user's `last_login` on the latest any site saved (inventory N6); class 4 goes to a human |
 | Spock fails its operational bar | `ha-multi-site.md` §17 fallback (streaming replication, one writer) |
 | A site is cut off longer than its peers' slot cap (`max_slot_wal_keep_size`), so its slots are lost and it cannot catch up | The site rebuild ([`../operations/spock-site-rebuild.md`](../operations/spock-site-rebuild.md)): the rows only that site wrote are exported and accepted before its tables are copied again from the founder, then written back, so they reach the others. Built; measured on three lab containers (`ops/postgres/spock/tests/site-rebuild/run.sh`), not on a live goatnet |
 

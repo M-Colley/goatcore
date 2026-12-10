@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Unit cases for the mesh peer provenance record (ADR 1237,
-# docs/design/phoenix-provenance.md §3) in one postgres-spock container:
-# goat_peer_provenance and its triggers from
+# docs/design/phoenix-provenance.md §3) and the per-site user logins
+# (inventory row N6) in one postgres-spock container:
+# goat_peer_provenance, goat_user_login_seen and their triggers from
 # ops/postgres/spock/network-serial/netbird.sql, and the backfill SQL of
 # ops/ansible/roles/spock-mesh-peering/tasks/peer-provenance-backfill.yml, read
 # from the role file so the shipped text is what runs.
@@ -42,7 +43,8 @@ done
 raw netbird "SET client_min_messages = warning; CREATE EXTENSION IF NOT EXISTS spock;
   CREATE TABLE accounts (id text PRIMARY KEY, network_serial bigint NOT NULL DEFAULT 0);
   CREATE TABLE setup_keys (id text PRIMARY KEY, used_times integer NOT NULL DEFAULT 0, usage_limit integer NOT NULL DEFAULT 0);
-  CREATE TABLE peers (id text PRIMARY KEY, account_id text NOT NULL);"
+  CREATE TABLE peers (id text PRIMARY KEY, account_id text NOT NULL);
+  CREATE TABLE users (id text PRIMARY KEY, last_login timestamptz);"
 install() {
   docker exec -i "$C" psql -U postgres -d netbird -v ON_ERROR_STOP=1 -q \
     -c "SET client_min_messages = warning;" -f - < "$SQL"
@@ -96,6 +98,34 @@ check "an update is refused in Spock's apply" "$([[ "$got" == *"never updated"* 
 check "the row after both refusals" "$(row at-b)" zagros_b
 raw netbird "DELETE FROM peers WHERE id = 'at-b';"
 check "a deleted peer's row stays" "$(row at-b)" zagros_b
+
+echo "the user logins"
+login() { raw netbird "SELECT coalesce(to_char(last_login AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI'), 'none') FROM users WHERE id = '$1';"; }
+seen() { raw netbird "SELECT coalesce((SELECT to_char(last_login AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI') FROM goat_user_login_seen WHERE site = '$1' AND user_id = '$2'), 'none');"; }
+check "the login record trigger after install" "$(q netbird "$(read_sql "user logins: the record trigger's state")")" D
+raw netbird "INSERT INTO users VALUES ('u1', NULL);
+  UPDATE users SET last_login = '2026-05-01T10:00:00Z' WHERE id = 'u1';"
+check "a login saved while the trigger is off" "$(seen zagros_b u1)" none
+q netbird "$(read_sql 'user logins: turn the record trigger on')" >/dev/null
+check "the login record trigger once turned on" "$(q netbird "$(read_sql "user logins: the record trigger's state")")" O
+install
+check "the login record trigger after netbird.sql runs again" "$(q netbird "$(read_sql "user logins: the record trigger's state")")" O
+raw netbird "UPDATE users SET last_login = '2026-05-02T10:00:00Z' WHERE id = 'u1';"
+check "a login saved here" "$(seen zagros_b u1)" "2026-05-02 10:00"
+raw netbird "UPDATE users SET last_login = NULL WHERE id = 'u1';"
+check "a save without a login keeps the login (floor)" "$(login u1)" "2026-05-02 10:00"
+raw netbird "UPDATE users SET last_login = '2026-04-01T00:00:00Z' WHERE id = 'u1';"
+check "a save of an older login keeps the later one (floor)" "$(login u1)" "2026-05-02 10:00"
+raw netbird "SET session_replication_role = replica; UPDATE users SET last_login = NULL WHERE id = 'u1';"
+check "a row Spock applies keeps the login (floor)" "$(login u1)" "2026-05-02 10:00"
+check "Spock's apply records nothing here" "$(seen zagros_b u1)" "2026-05-02 10:00"
+raw netbird "SET session_replication_role = replica;
+  INSERT INTO goat_user_login_seen VALUES ('zagros', 'u1', '2026-05-03T09:00:00Z');"
+check "a later login from another site raises it" "$(login u1)" "2026-05-03 09:00"
+raw netbird "SET session_replication_role = replica;
+  UPDATE goat_user_login_seen SET last_login = '2026-01-01T00:00:00Z' WHERE site = 'zagros' AND user_id = 'u1';"
+check "an earlier login from another site does not lower it" "$(login u1)" "2026-05-03 09:00"
+check "the raise is not recorded as this site's login" "$(seen zagros_b u1)" "2026-05-02 10:00"
 
 echo "the backfill"
 raw netbird "INSERT INTO goat_peer_provenance (peer_id, account_id, created_site) VALUES ('placed-at-a', 'acc', 'zagros');

@@ -43,10 +43,22 @@
 --                 netbird_mgmt set. A row is never updated (a trigger enabled
 --                 ALWAYS refuses it); a deleted peer's row stays.
 --
+--   f. LOGIN    - users.last_login never goes down at a site (a trigger
+--                 enabled ALWAYS), and goat_user_login_seen(site, user_id,
+--                 last_login) holds, per site, the latest login that site's
+--                 management saved, from an origin-only trigger. When another
+--                 site's row lands, a trigger enabled ALWAYS raises this
+--                 site's users.last_login to it. A login saved while another
+--                 site rewrote the same row (a role change, a block) survives
+--                 the heal whichever commit Spock keeps for the row, so it
+--                 does not depend on the sites' clocks (inventory row N6).
+--                 Created disabled, like PROVENANCE, until every peer has
+--                 the table.
+--
 -- A site is its Spock node name. Before this database has a Spock node no
 -- served or usage row is written: nothing replicates yet.
 --
--- Requires the accounts, setup_keys and peers tables (NetBird's AutoMigrate).
+-- Requires the accounts, setup_keys, peers and users tables (NetBird's AutoMigrate).
 -- Idempotent: safe to re-run.
 
 BEGIN;
@@ -56,6 +68,13 @@ CREATE TABLE IF NOT EXISTS public.goat_network_serial_served (
     account_id  text   NOT NULL,
     serial      bigint NOT NULL,
     PRIMARY KEY (site, account_id)
+);
+
+CREATE TABLE IF NOT EXISTS public.goat_user_login_seen (
+    site        text        NOT NULL,
+    user_id     text        NOT NULL,
+    last_login  timestamptz NOT NULL,
+    PRIMARY KEY (site, user_id)
 );
 
 CREATE TABLE IF NOT EXISTS public.goat_setup_key_used (
@@ -189,6 +208,71 @@ DROP TRIGGER IF EXISTS goat_peer_provenance_immutable ON public.goat_peer_proven
 CREATE TRIGGER goat_peer_provenance_immutable BEFORE UPDATE ON public.goat_peer_provenance
   FOR EACH ROW EXECUTE FUNCTION goat_peer_provenance_immutable();
 ALTER TABLE public.goat_peer_provenance ENABLE ALWAYS TRIGGER goat_peer_provenance_immutable;
+
+-- (f) A login is kept whichever commit Spock keeps for the users row.
+-- Floor: a write of the row (a replicated one too) never lowers last_login.
+CREATE OR REPLACE FUNCTION goat_user_last_login_floor() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF OLD.last_login IS NOT NULL
+     AND (NEW.last_login IS NULL OR NEW.last_login < OLD.last_login) THEN
+    NEW.last_login := OLD.last_login;
+  END IF;
+  RETURN NEW;
+END $$;
+DROP TRIGGER IF EXISTS goat_user_last_login_floor ON public.users;
+CREATE TRIGGER goat_user_last_login_floor BEFORE UPDATE ON public.users
+  FOR EACH ROW EXECUTE FUNCTION goat_user_last_login_floor();
+ALTER TABLE public.users ENABLE ALWAYS TRIGGER goat_user_last_login_floor;
+
+-- Record: this site's management saved a later login. Origin-only.
+CREATE OR REPLACE FUNCTION goat_user_login_seen_record() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  me text := goat_local_site();
+BEGIN
+  IF me IS NOT NULL AND NEW.last_login IS NOT NULL
+     AND NEW.last_login IS DISTINCT FROM OLD.last_login THEN
+    INSERT INTO public.goat_user_login_seen (site, user_id, last_login)
+    VALUES (me, NEW.id, NEW.last_login)
+    ON CONFLICT (site, user_id) DO UPDATE
+      SET last_login = EXCLUDED.last_login
+      WHERE goat_user_login_seen.last_login < EXCLUDED.last_login;
+  END IF;
+  RETURN NULL;
+END $$;
+-- Created disabled, once, like goat_peer_provenance_record: its rows
+-- replicate. spock-mesh-peering's peer-provenance-backfill.yml enables it
+-- (origin-only) once every peer's netbird database has the table.
+DO $do$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_catalog.pg_trigger
+                  WHERE tgname = 'goat_user_login_seen_record'
+                    AND tgrelid = 'public.users'::regclass) THEN
+    CREATE TRIGGER goat_user_login_seen_record AFTER UPDATE ON public.users
+      FOR EACH ROW EXECUTE FUNCTION goat_user_login_seen_record();
+    ALTER TABLE public.users DISABLE TRIGGER goat_user_login_seen_record;
+  END IF;
+END $do$;
+
+-- Raise: another site's row landed; this site's users.last_login becomes the
+-- latest any site saved. Spock's apply carries the other site's origin, so
+-- the raise is not sent on.
+CREATE OR REPLACE FUNCTION goat_user_login_seen_raise() RETURNS trigger
+LANGUAGE plpgsql AS $$
+BEGIN
+  IF NEW.site IS DISTINCT FROM goat_local_site() THEN
+    UPDATE public.users u
+       SET last_login = NEW.last_login
+     WHERE u.id = NEW.user_id
+       AND (u.last_login IS NULL OR u.last_login < NEW.last_login);
+  END IF;
+  RETURN NULL;
+END $$;
+DROP TRIGGER IF EXISTS goat_user_login_seen_raise ON public.goat_user_login_seen;
+CREATE TRIGGER goat_user_login_seen_raise AFTER INSERT OR UPDATE ON public.goat_user_login_seen
+  FOR EACH ROW EXECUTE FUNCTION goat_user_login_seen_raise();
+ALTER TABLE public.goat_user_login_seen ENABLE ALWAYS TRIGGER goat_user_login_seen_raise;
 
 -- The resolution queue's input for the NetBird store, in the shape of the
 -- console's and the portal's: a key with a usage limit whose enrolments at

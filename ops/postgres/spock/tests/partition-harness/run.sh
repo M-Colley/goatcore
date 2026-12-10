@@ -254,10 +254,11 @@ goat_table() { [[ "$1" == goat_* ]]; }
 # out, so a later scenario's free pool skips the slots earlier scenarios
 # minted leaves for: a scenario asserts the slot it claimed, never a fixed idx
 # after another scenario has minted.
-# The X15 per-site counters (network-serial/netbird.sql) are goat tables updated
-# in place: they go back to baseline with accounts and setup_keys.
+# The X15 per-site counters and the per-site logins (network-serial/netbird.sql)
+# are goat tables updated in place: they go back to baseline with accounts,
+# setup_keys and users.
 insert_only_table() {
-  case "$1" in goat_network_serial_served|goat_setup_key_used) return 1 ;; esac
+  case "$1" in goat_network_serial_served|goat_setup_key_used|goat_user_login_seen) return 1 ;; esac
   goat_table "$1" || [[ "$1" == operator_key_requesters || "$1" == slot_leaves || "$1" == onboard_action_outcomes || "$1" == admin_invite_uses || "$1" == recovery_code_mints || "$1" == recovery_mint_requests || "$1" == recovery_mint_approvals || "$1" == recovery_mint_request_uses ]]
 }
 while read -r t; do goat_table "$t" || NB_TABLES+=("$t"); done < <("${PY[@]}" tables netbird)
@@ -410,11 +411,12 @@ for s in a b; do
   [[ "$live" == "{hydra.consent}" ]] \
     || { echo "::error::site $s: staged hydra revocation kinds not live: $live"; exit 1; }
 done
-# Both sites now hold goat_peer_provenance, so the record trigger netbird.sql
-# creates disabled goes on, as spock-mesh-peering's peer-provenance-backfill.yml
-# turns it on once every peer has the table.
+# Both sites now hold goat_peer_provenance and goat_user_login_seen, so the
+# record triggers netbird.sql creates disabled go on, as spock-mesh-peering's
+# peer-provenance-backfill.yml turns them on once every peer has the tables.
 for s in a b; do
   q "$s" netbird "ALTER TABLE public.peers ENABLE TRIGGER goat_peer_provenance_record;" >/dev/null
+  q "$s" netbird "ALTER TABLE public.users ENABLE TRIGGER goat_user_login_seen_record;" >/dev/null
 done
 admin_stores_wire
 ts_wait_replicating "${DBS[@]}"

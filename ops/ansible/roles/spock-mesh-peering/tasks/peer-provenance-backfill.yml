@@ -96,6 +96,82 @@
     - (spock_mesh_peer_provenance_trigger.stdout | trim) == 'D'
     - spock_mesh_peer_provenance_at_peers.results | rejectattr('stdout', 'equalto', 't') | list | length == 0
 
+# goat_user_login_seen (each site's latest saved login per user, inventory row
+# N6) replicates the same way, so its record trigger, also created disabled,
+# goes on only once every peer's netbird database has the table.
+- name: "spock-mesh | [netbird] user logins: every peer has goat_user_login_seen"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ hostvars[item.inventory_hostname].spock_mesh_postgres_container | default(spock_mesh_postgres_container) }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - netbird
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - SELECT pg_catalog.to_regclass('public.goat_user_login_seen') IS NOT NULL;
+  register: spock_mesh_login_seen_at_peers
+  changed_when: false
+  delegate_to: "{{ item.inventory_hostname }}"
+  loop: "{{ spock_mesh_target_peers }}"
+  loop_control:
+    label: "[netbird] goat_user_login_seen on {{ item.inventory_hostname }}"
+
+- name: "spock-mesh | [netbird] user logins: the record trigger's state"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - netbird
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - >-
+        SELECT tgenabled FROM pg_catalog.pg_trigger
+         WHERE tgname = 'goat_user_login_seen_record' AND tgrelid = 'public.users'::pg_catalog.regclass;
+  register: spock_mesh_login_seen_trigger
+  changed_when: false
+
+- name: "spock-mesh | [netbird] user logins: turn the record trigger on"
+  ansible.builtin.command:
+    argv:
+      - docker
+      - exec
+      - -e
+      - PGOPTIONS=-c search_path=pg_catalog,pg_temp -c restrict_nonsystem_relation_kind=view,foreign-table -c standard_conforming_strings=on -c role=none
+      - -u
+      - postgres
+      - "{{ spock_mesh_postgres_container }}"
+      - psql
+      - -U
+      - postgres
+      - -d
+      - netbird
+      - -v
+      - "ON_ERROR_STOP=1"
+      - -tAc
+      - ALTER TABLE public.users ENABLE TRIGGER goat_user_login_seen_record;
+  when:
+    - (spock_mesh_login_seen_trigger.stdout | trim) == 'D'
+    - spock_mesh_login_seen_at_peers.results | rejectattr('stdout', 'equalto', 't') | list | length == 0
+
 - name: "spock-mesh | [netbird] peer provenance: this site keeps NetBird's activity in netbird_events"
   ansible.builtin.command:
     argv:
