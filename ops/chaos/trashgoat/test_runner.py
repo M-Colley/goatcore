@@ -62,6 +62,20 @@ def test_scenarios_it_cannot_measure_are_refused(tmp_path, over, why):
         runner.load_scenario(write(tmp_path, "bad", scenario(**over)))
 
 
+@pytest.mark.parametrize("value", [0, -1, 11, "1", True])
+def test_a_slow_subscriber_delay_out_of_range_is_refused(tmp_path, value):
+    with pytest.raises(runner.ScenarioError, match="slow_subscriber_s"):
+        runner.load_scenario(write(tmp_path, "slow", scenario(slow_subscriber_s=value)))
+
+
+def test_the_shipped_rate_spike_runs_at_the_100_hz_cap_for_60_s_and_a_slow_subscriber_exists():
+    spike = runner.load_scenario(os.path.join(HERE, "scenarios", "rate-spike-100hz-60s.json"))
+    cad = spike["cadence_spec"]
+    assert 1000 / cad["spacing_ms"] == 100 and runner.cadence_seconds(cad) >= 60
+    slow = runner.load_scenario(os.path.join(HERE, "scenarios", "slow-subscriber-burst.json"))
+    assert slow["slow_subscriber_s"] == 1.0 and "no_starvation" in slow["checks"]
+
+
 def test_a_name_that_is_not_a_slug_is_refused(tmp_path):
     with pytest.raises(runner.ScenarioError, match="kebab-case"):
         runner.load_scenario(write(tmp_path, "Bad_Name", scenario()))
@@ -114,7 +128,7 @@ def test_no_starvation():
 def test_storage_bounded():
     mib = 1024 * 1024
     assert runner.check_storage_bounded(1000, 1000 + 12 * mib, 12 * mib, 1, set())[0] == []
-    # 6000 keys of 1 KiB: RocksDB's own record per key is allowed for each key.
+    # 6000 small keys: RocksDB's own record per key is allowed for each key.
     assert runner.check_storage_bounded(0, 7349732, 6144000, 6000, set())[0] == []
     fails, m = runner.check_storage_bounded(0, 14 * mib, 12 * mib, 1, {"trashgoat/s/v1/0"})
     assert m["storage_growth_bytes"] == 14 * mib
@@ -129,6 +143,15 @@ def test_the_storage_bound_is_the_one_adr_1322_states():
     assert ("has grown by no more than the bytes the scenario published, plus 4 KiB for each key, plus 1 MiB"
             in text), "ADR 1322 decision 3's storage bound changed: change runner.py's to match"
     assert runner.STORAGE_PER_KEY == 4 * 1024 and runner.STORAGE_SLACK == 1024 * 1024
+
+
+def test_cadence_exhausted_reads_trashgoats_log_for_that_spec_only():
+    log = ("\x1b[32m INFO\x1b[0m goat_trashgoat::runner: cadence exhausted; publisher idle "
+           "\x1b[3mspec_id\x1b[0m\x1b[2m=\x1b[0m9001 slug=\"a\"\n"
+           "INFO goat_trashgoat::runner: cadence exhausted; publisher idle spec_id=90010 slug=\"b\"\n")
+    assert runner.cadence_exhausted(log, 9001)
+    assert not runner.cadence_exhausted(log, 900)
+    assert not runner.cadence_exhausted("publisher started spec_id=9002", 9002)
 
 
 def test_fabric_up():

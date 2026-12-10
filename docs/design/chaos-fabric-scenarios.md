@@ -17,7 +17,7 @@ Built. Not built: the audit subscriber (goatstuff `ops/zenoh-trial-peers/audit-s
 
 `ops/chaos/trashgoat/runner.py` plays the portal's part. For each `scenarios/<name>.json` (a description, trashgoat's `payload_spec` and `cadence_spec`, and the checks to run), it:
 1. publishes the spec on `ops/trashgoat/control/<spec-id>/v1` with `activate`;
-2. waits for the cadence plus a settle time, then sends `pause`;
+2. waits until trashgoat logs that the spec's cadence is exhausted (it publishes below its nominal rate under load), then a settle time, then sends `pause`;
 3. reads every key back with `session.get`, then sends `cleanse` and reads again.
 
 The topic pattern is `trashgoat/<name>/v1/{seq}` and the cadence fixes the count (`oneshot` or `burst`), so the runner knows each key trashgoat publishes and its size. trashgoat logs only the publishes that fail (`publish failed`, with the key). A canary publisher and subscriber at 10 Hz on `chaos/canary/v1` run beside every scenario, each on its own session. Built.
@@ -38,8 +38,8 @@ Outputs, in `--out`: `results.tsv`, `fails.tsv` (every failure as `<check>: <det
 |---|---|---|
 | `oversize-above-64k`, `oversize-above-1m`, `oversize-above-2m`, `oversize-above-16m`, `oversize-12500000` | one sample 1 byte above each threshold of [`pubsub-best-practices.md`](pubsub-best-practices.md) §5's sizing table, and the 12.5 MB that found it | built |
 | malformed shapes | `json_shape` templates that do not render as JSON, bytes under a key that declares JSON, an empty payload, a key at the depth limit | designed, not built |
-| rate spike | a burst at trashgoat's 100 Hz cap for 60 s | designed, not built |
-| slow subscriber | a subscriber on the scenario's keys that takes 1 s per sample, during a 100 Hz burst | designed, not built |
+| `rate-spike-100hz-60s` | a burst at trashgoat's 100 Hz cap for 60 s, 6000 samples of 1 KiB | built |
+| `slow-subscriber-burst` | a subscriber on the scenario's keys, on its own session, that takes 1 s over each sample (`slow_subscriber_s`), during a 100 Hz burst of 1000 samples; the runner reports how many it took (`slow_subscriber_received`) | built |
 
 ## Measured
 

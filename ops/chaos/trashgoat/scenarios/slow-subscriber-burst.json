@@ -1,0 +1,21 @@
+{
+  "description": "Slow subscriber: a subscriber on this scenario's keys takes 1 s over each sample while a 100 Hz burst of 1000 samples of 1 KiB runs; the canary on its own key must not starve and every sample must still be stored.",
+  "payload_spec": {
+    "kind": "bytes",
+    "size_bytes": 1024,
+    "content": "random"
+  },
+  "cadence_spec": {
+    "kind": "burst",
+    "count": 1000,
+    "spacing_ms": 10,
+    "then_idle": true
+  },
+  "checks": [
+    "no_silent_drop",
+    "no_starvation",
+    "storage_bounded",
+    "fabric_up"
+  ],
+  "slow_subscriber_s": 1.0
+}

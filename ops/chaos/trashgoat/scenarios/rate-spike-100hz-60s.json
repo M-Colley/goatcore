@@ -1,0 +1,20 @@
+{
+  "description": "Rate spike: a burst at trashgoat's 100 Hz cap (TRASHGOAT_MAX_HZ) for 60 s, 6000 samples of 1 KiB; the canary on its own key must not starve.",
+  "payload_spec": {
+    "kind": "bytes",
+    "size_bytes": 1024,
+    "content": "random"
+  },
+  "cadence_spec": {
+    "kind": "burst",
+    "count": 6000,
+    "spacing_ms": 10,
+    "then_idle": true
+  },
+  "checks": [
+    "no_silent_drop",
+    "no_starvation",
+    "storage_bounded",
+    "fabric_up"
+  ]
+}

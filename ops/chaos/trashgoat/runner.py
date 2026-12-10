@@ -11,7 +11,11 @@ endpoint and the containers through docker.
 A scenario is scenarios/<name>.json:
   {"description": "...",
    "payload_spec": {...}, "cadence_spec": {...},   (trashgoat's spec shapes)
-   "checks": ["no_silent_drop", "no_starvation", "storage_bounded", "fabric_up"]}
+   "checks": ["no_silent_drop", "no_starvation", "storage_bounded", "fabric_up"],
+   "slow_subscriber_s": 1.0}                         (optional)
+With slow_subscriber_s, a subscriber on the scenario's keys, on its own
+session, takes that many seconds over each sample while the scenario runs:
+the canary shows whether it slows anyone else.
 Its topic pattern is trashgoat/<name>/v1/{seq}; its cadence fixes how many
 keys trashgoat publishes, so the runner knows each key and its size.
 
@@ -37,6 +41,7 @@ CANARY_HZ = 10
 CANARY_BOUND_S = 1.0
 STORAGE_SLACK = 1024 * 1024
 STORAGE_PER_KEY = 4096
+CADENCE_GRACE_S = 120.0
 FIRST_SPEC_ID = 9000
 
 
@@ -56,6 +61,9 @@ def load_scenario(path):
     bad = [c for c in sc["checks"] if c not in CHECKS]
     if bad or not sc["checks"]:
         raise ScenarioError(f"{path}: checks must be a non-empty list of {', '.join(CHECKS)}; not {bad}")
+    slow = sc.get("slow_subscriber_s")
+    if slow is not None and (not isinstance(slow, (int, float)) or isinstance(slow, bool) or not 0 < slow <= 10):
+        raise ScenarioError(f"{path}: slow_subscriber_s must be a number of seconds above 0, at most 10")
     sc["name"] = name
     sc["keys"] = expected_keys(name, sc["payload_spec"], sc["cadence_spec"])
     return sc
@@ -102,6 +110,14 @@ def control_message(spec_id, sc, command):
 
 
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def cadence_exhausted(log_text, spec_id):
+    """True when trashgoat logged that the spec's cadence is done ('cadence exhausted')."""
+    for line in ANSI.sub("", log_text).splitlines():
+        if "cadence exhausted" in line and re.search(rf"\bspec_id={spec_id}\b", line):
+            return True
+    return False
 
 
 def failed_publish_keys(log_text, name):
@@ -158,14 +174,14 @@ def check_no_starvation(sent, received, bound_s=CANARY_BOUND_S):
 def check_storage_bounded(before, after, published_bytes, keys, leftover):
     """Sizes in bytes of the storage directory; keys published; leftover: keys get still returns after the cleanse.
 
-    ADR 1322 decision 3: the bound is the bytes published, plus STORAGE_PER_KEY for each
-    key (RocksDB's own record per key), plus STORAGE_SLACK; RocksDB keeps deleted values
-    until it compacts, so the directory does not shrink at once."""
+    The bound is the bytes published, plus STORAGE_PER_KEY for each key (RocksDB's own
+    record per key), plus STORAGE_SLACK; RocksDB keeps deleted values until it compacts."""
     fails = []
     growth = after - before
+    bound = published_bytes + STORAGE_PER_KEY * keys + STORAGE_SLACK
     if leftover:
         fails.append(f"{len(leftover)} keys still returned after the cleanse, first {sorted(leftover)[0]}")
-    if growth > published_bytes + STORAGE_PER_KEY * keys + STORAGE_SLACK:
+    if growth > bound:
         fails.append(f"storage grew {growth} bytes, more than the {published_bytes} published plus "
                      f"4 KiB for each of {keys} keys plus 1 MiB")
     return fails, {"storage_growth_bytes": growth, "published_bytes": published_bytes, "left_after_cleanse": len(leftover)}
@@ -264,17 +280,52 @@ def get_sizes(session, selector, timeout=30.0):
     return out
 
 
+class SlowSubscriber:
+    """A subscriber on its own session that takes `seconds` over each sample, until closed."""
+
+    def __init__(self, zenoh, endpoint, key, seconds):
+        self.session = open_session(zenoh, endpoint)
+        self.seconds = seconds
+        self.done = threading.Event()
+        self.count = 0
+        self.sub = self.session.declare_subscriber(key, self._on)
+
+    def _on(self, _sample):
+        if self.done.is_set():
+            return
+        self.count += 1
+        self.done.wait(self.seconds)
+
+    def close(self):
+        self.done.set()
+        self.session.close()
+
+
 def run_scenario(zenoh, session, canary, sc, spec_id, args):
     name = sc["name"]
     control = f"ops/trashgoat/control/{spec_id}/v1"
     before = storage_bytes(args.router)
+    slow = None
+    if sc.get("slow_subscriber_s"):
+        slow = SlowSubscriber(zenoh, args.endpoint, f"trashgoat/{name}/**", sc["slow_subscriber_s"])
     start = canary.mark()
     session.put(control, json.dumps(control_message(spec_id, sc, "activate")))
-    time.sleep(cadence_seconds(sc["cadence_spec"]) + args.settle)
+    # trashgoat publishes below its nominal rate under load, so the cadence is
+    # done when trashgoat says so, not when its nominal time has passed.
+    deadline = time.time() + cadence_seconds(sc["cadence_spec"]) + CADENCE_GRACE_S
+    while not cadence_exhausted(docker("logs", args.trashgoat).stdout + docker("logs", args.trashgoat).stderr, spec_id):
+        if time.time() > deadline:
+            raise RuntimeError(f"trashgoat did not finish the cadence within its time plus {CADENCE_GRACE_S:.0f} s")
+        time.sleep(1)
+    time.sleep(args.settle)
     session.put(control, json.dumps(control_message(spec_id, sc, "pause")))
     time.sleep(1)
-    stored = get_sizes(session, f"trashgoat/{name}/**")
     end = canary.mark()
+    slow_count = None
+    if slow is not None:
+        slow_count = slow.count
+        slow.close()
+    stored = get_sizes(session, f"trashgoat/{name}/**")
     session.put(control, json.dumps(control_message(spec_id, sc, "cleanse")))
     time.sleep(args.settle)
     leftover = set(get_sizes(session, f"trashgoat/{name}/**"))
@@ -297,6 +348,8 @@ def run_scenario(zenoh, session, canary, sc, spec_id, args):
                                    bool(recv_after))
         fails += [f"{check}: {d}" for d in f]
         measures.update(m)
+    if slow_count is not None:
+        measures["slow_subscriber_received"] = slow_count
     return fails, measures
 
 
