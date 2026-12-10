@@ -20,10 +20,10 @@ obs_compose_dir: "/opt/obs-host"
 
 # Image pins — production sites override per-host or per-group. Defaults
 # below are tag-only fallbacks; pin to digests in group_vars.
-prometheus_image:    "prom/prometheus:v2.55.0"
-alertmanager_image:  "prom/alertmanager:v0.27.0"
-grafana_image:       "grafana/grafana:11.3.0"
-node_exporter_image: "prom/node-exporter:v1.8.2"
+prometheus_image:    "prom/prometheus:v2.55.0@sha256:378f4e03703557d1c6419e6caccf922f96e6d88a530f7431d66a4c4f4b1000fe"
+alertmanager_image:  "prom/alertmanager:v0.27.0@sha256:e13b6ed5cb929eeaee733479dce55e10eb3bc2e9c4586c705a4e8da41e5eacf5"
+grafana_image:       "grafana/grafana:11.3.0@sha256:a0f881232a6fb71a0554a47d0fe2203b6888fe77f4cefb7ea62bed7eb54e13c3"
+node_exporter_image: "prom/node-exporter:v1.8.2@sha256:4032c6d5bfd752342c3e631c2f1de93ba6b86c41db6b167b9a35372c139e7706"
 
 # --- Storage tier: WHAT DISK IS UNDER THIS OBS HOST ------------------------
 # `nvme`  — dedicated NVMe (the ADR 0826 Orin-C design). Roomy; time-based

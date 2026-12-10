@@ -52,7 +52,7 @@ goat_docs_release_sha256:
 goat_docs_github_token: "{{ lookup('env', 'GOAT_CLI_RELEASE_TOKEN') | default(lookup('env', 'GH_TOKEN'), true) | default(lookup('env', 'GHCR_READ_TOKEN'), true) }}"
 
 # nginx static server. SHA-pin per ADR 0859 (easy rollback).
-goat_docs_image: "nginx:1.27-alpine"
+goat_docs_image: "nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
 goat_docs_container_name: "goat-docs"
 goat_docs_internal_port: 80
 

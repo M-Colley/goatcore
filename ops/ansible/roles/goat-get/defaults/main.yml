@@ -218,7 +218,7 @@ goat_get_ca_roots_www_subdir: "ca-roots"
 goat_get_ca_roots_src_dir: "{{ playbook_dir }}/../enrollment/public-keys"
 
 # nginx static server. SHA-pin per ADR 0859 (easy rollback).
-goat_get_image: "nginx:1.27-alpine"
+goat_get_image: "nginx:1.27-alpine@sha256:65645c7bb6a0661892a8b03b89d0743208a18dd2f3f17a54ef4b76fb8e2f2a10"
 goat_get_container_name: "goat-get"
 goat_get_internal_port: 80
 

@@ -6,7 +6,7 @@
 
 icam_keycloak_cac_enabled: false           # <-- the single flag
 
-icam_keycloak_cac_image: "quay.io/keycloak/keycloak:26.0"
+icam_keycloak_cac_image: "quay.io/keycloak/keycloak:26.0@sha256:09a381c715ab0b111835b70f2905955274843a219c6f27efb348e4d9f4086858"
 icam_keycloak_cac_compose_dir: /opt/mgmt-host/icam-keycloak-cac
 icam_keycloak_cac_realm: goat
 icam_keycloak_cac_https_port: 8843         # mesh-only bind (see tasks); CAC mTLS

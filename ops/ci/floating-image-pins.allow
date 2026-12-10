@@ -15,22 +15,11 @@
 # the RepoDigest), not whatever the tag resolves to today — a fresh resolve is
 # an upgrade. For a Dockerfile base, `crane digest <ref>` pins today's build.
 ops/admit-audit/Dockerfile gcr.io/distroless/static:nonroot   # 2026-09-22 seed
-ops/ansible/roles/docker-registry-mirror/defaults/main.yml docker_registry_mirror_image   # 2026-09-22 seed
-ops/ansible/roles/goat-docs/defaults/main.yml goat_docs_image   # 2026-09-22 seed
-ops/ansible/roles/goat-get/defaults/main.yml goat_get_image   # 2026-09-22 seed
-ops/ansible/roles/icam-keycloak-cac/defaults/main.yml icam_keycloak_cac_image   # 2026-09-22 seed
-ops/ansible/roles/icam-mtls-proxy/defaults/main.yml icam_mtls_proxy_nginx_image   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml netbirdio/dashboard:latest   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml oryd/hydra:v2.3.0   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml oryd/kratos-selfservice-ui-node:v1.3.1   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml oryd/kratos:v1.3.1   # 2026-09-22 seed
 ops/ansible/roles/netbird-dashboard/tests/fixture-e2e/docker-compose.yml postgres:16-alpine   # 2026-09-22 seed
-ops/ansible/roles/obs-host/defaults/main.yml alertmanager_image   # 2026-09-22 seed
-ops/ansible/roles/obs-host/defaults/main.yml grafana_image   # 2026-09-22 seed
-ops/ansible/roles/obs-host/defaults/main.yml node_exporter_image   # 2026-09-22 seed
-ops/ansible/roles/obs-host/defaults/main.yml prometheus_image   # 2026-09-22 seed
-ops/ansible/roles/otel-collector/defaults/main.yml otel_image   # 2026-09-22 seed
-ops/ansible/roles/postgres-streaming-replication/defaults/main.yml postgres_basebackup_client_image   # 2026-09-22 seed
 ops/bootstrap/first-boot/integration-test/Dockerfile ubuntu:24.04   # 2026-09-22 seed
 ops/goat-id-console/test/integration/docker-compose.yml oryd/kratos:v1.3.1   # 2026-09-22 seed
 ops/goat-id-console/test/integration/docker-compose.yml postgres:15   # 2026-09-22 seed
