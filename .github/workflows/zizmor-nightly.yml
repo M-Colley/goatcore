@@ -1,0 +1,61 @@
+# zizmor with its online audits, nightly, on the default branch of every public
+# repository of the organization (pin safety P2). Pull requests run zizmor too
+# (workflow-lint.yml in each repository), but a pin can go bad with no change in
+# the repository: upstream rebuilds a branch and the pinned commit is left on none
+# (impostor-commit), or a tag moves (ref-version-mismatch). Only the online audits
+# see that. ops/ci/zizmor-sweep.py lists the public repositories (one API call),
+# fetches each one's .github and action files over git, and runs zizmor from each
+# repository's root, so its own zizmor config applies. A new repository is covered
+# with no change anywhere.
+#
+# One issue per failing repository, in this repository, titled
+# "zizmor's online audits fail on main: <owner/repo>": a failing night opens it or
+# comments on it while it is open; a clean night closes it. The title never changes,
+# so there is never a new issue per run. The run fails while any repository fails.
+name: zizmor-nightly
+on:
+  schedule:
+    - cron: '17 4 * * *'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: zizmor-nightly
+  cancel-in-progress: false
+jobs:
+  zizmor:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+      issues: write
+    env:
+      ZIZMOR_VERSION: 1.33.1
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: the sweep's own tests (pull requests run them in python-tests too)
+        run: |
+          python3 -m pip install -q pytest
+          python3 -m pytest -q ops/ci/test_zizmor_sweep.py
+      - name: install zizmor
+        run: pipx install "zizmor==${ZIZMOR_VERSION}"
+      - name: zizmor, online audits, every public repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ORG: ${{ github.repository_owner }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          python3 ops/ci/zizmor-sweep.py --org "$ORG" --workdir "$RUNNER_TEMP/sweep" \
+            --zizmor "$(command -v zizmor)" --summary "$GITHUB_STEP_SUMMARY" \
+            --json "$RUNNER_TEMP/zizmor-sweep.json" \
+            --issues --issue-repo "$GITHUB_REPOSITORY" --run-url "$RUN_URL"
+      - name: keep the results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: zizmor-sweep
+          path: ${{ runner.temp }}/zizmor-sweep.json
+          retention-days: 30
+          if-no-files-found: ignore

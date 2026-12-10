@@ -3977,3 +3977,6 @@ export ZENOH_VANTAGE=""
 
 # ops/relay/health/zenoh-health-probe.sh
 export ZH_CERT=""
+
+# ops/ci/zizmor-sweep.py
+export ZIZMOR_SWEEP_URL=""
