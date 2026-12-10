@@ -99,7 +99,7 @@ Check the result before you push:
 scorecard --local=. --checks=Vulnerabilities --show-details
 ```
 
-The gates that already run on a pull request are unchanged: `rust-audit.yml` (`cargo audit`, Rust), the `go-vuln` job in `ci.yml` (`govulncheck`, every tracked Go module, coverage checked by `ops/ci/check_go_vuln_coverage.py`) and `cargo-deny.yml` (licenses and sources).
+The gates that already run on a pull request are unchanged: `rust-audit.yml` (`cargo audit`, Rust), the `go-vuln` job in `ci.yml`, which calls `go-vuln.yml` (`govulncheck`, every tracked Go module, coverage checked by `ops/ci/check_go_vuln_coverage.py`) and `cargo-deny.yml` (licenses and sources).
 
 ## Release signatures and provenance
 

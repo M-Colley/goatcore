@@ -1,0 +1,20 @@
+# The Ansible files every play run reads, whichever role it holds: an input
+# of federation-standup-python, peering-forwarder and peering-host-firewall.
+#
+# On a pull request, ci.yml's changes job runs the job only when the change
+# touches a path these lines match. One bash case pattern per line: an exact
+# path, dir/* for a directory, or a prefix such as ops/ci/test_peering*. Only
+# * is a wildcard, and it matches / too. ops/ci/job-reads.py records every
+# tracked file the job opens while it runs. It fails the job when no line
+# matches a file the job opened, printing the lines to add, or when a line
+# matches no tracked file.
+ops/ansible/ansible.cfg
+ops/ansible/callback_plugins/*
+ops/ansible/filter_plugins/*
+ops/ansible/group_vars/*
+ops/ansible/inventory/*
+ops/ansible/tasks/*
+ops/ansible/templates/*
+ops/ansible/vars/*
+ops/ansible/files/*
+ops/ansible/requirements.txt

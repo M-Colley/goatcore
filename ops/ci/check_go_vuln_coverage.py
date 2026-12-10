@@ -10,10 +10,10 @@ import yaml
 # Tracked Go modules deliberately left out of the go-vuln matrix, each with
 # its reason. An entry naming a module this repository does not track fails,
 # so the list holds only modules that are here.
-EXEMPTIONS: dict[str, str] = {
-    "ops/goat-pod-api": "scanned by the blocking govulncheck step of goat-pod-api.yml;"
-                        " moves to a go-vuln matrix row in ci.yml with the next ci.yml change",
-}
+EXEMPTIONS: dict[str, str] = {}
+# The one govulncheck every scan installs: a floating @latest can turn a run
+# red, or green, on an unchanged tree.
+INSTALL = "go install golang.org/x/vuln/cmd/govulncheck@v1.10.0"
 
 
 def blocking(node):
@@ -33,7 +33,7 @@ def scans(workflow, directory):
             lines = [line.strip() for line in str(step.get("run", "")).splitlines()
                      if line.strip() and not line.lstrip().startswith("#")]
             allowed = {"govulncheck ./...",
-                       "go install golang.org/x/vuln/cmd/govulncheck@latest",
+                       INSTALL,
                        "set -e", "set -euo pipefail"}
             if (lines and lines[-1] == "govulncheck ./..."
                     and lines.count("govulncheck ./...") == 1 and set(lines) <= allowed):
@@ -42,6 +42,7 @@ def scans(workflow, directory):
 
 
 def validate(modules, ci, signal):
+    """ci: go-vuln.yml, whose job go-vuln scans the matrix; signal: signal-server.yml."""
     job = ci["jobs"]["go-vuln"]
     matrix = job["strategy"]["matrix"]["module"]
     counts = Counter(matrix + ["signal-server"] + list(EXEMPTIONS))
@@ -69,10 +70,17 @@ def main():
         if not (root / module / "go.mod").is_file():
             raise ValueError(f"missing tracked input: {module}/go.mod")
     workflows = []
-    for name in ("ci.yml", "signal-server.yml"):
+    for name in ("go-vuln.yml", "signal-server.yml"):
         with (root / ".github/workflows" / name).open() as source:
             workflows.append(yaml.load(source, Loader=yaml.BaseLoader))
     errors = validate(mods, *workflows)
+    # go-vuln.yml runs on main every day, and ci.yml calls it for a change.
+    with (root / ".github/workflows/ci.yml").open() as source:
+        ci = yaml.load(source, Loader=yaml.BaseLoader)
+    if "schedule" not in workflows[0].get("on", {}):
+        errors.append("go-vuln.yml has no schedule: main's daily scan is gone")
+    if ci.get("jobs", {}).get("go-vuln", {}).get("uses") != "./.github/workflows/go-vuln.yml":
+        errors.append("ci.yml's go-vuln job does not call ./.github/workflows/go-vuln.yml")
     for error in errors:
         print(f"FAIL: {error}", file=sys.stderr)
     if errors:

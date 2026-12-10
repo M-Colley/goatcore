@@ -5,6 +5,7 @@
 # modules that this list does not cover, so the list cannot fall behind.
 .github/actions
 .github/workflows/ci.yml
+.github/workflows/go-vuln.yml
 docs/operations/zenoh-trial-onboarding.md
 docs/operators
 ops/ansible/roles/goat-zenoh/tests/slot-fragment/golden.json5

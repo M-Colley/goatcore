@@ -159,28 +159,48 @@ fails when one names a file outside the modules that the list does not cover.
 It runs in `ops-ci-guards`. Replayed over the last 60 merged pull requests,
 the job would have run on 6 and been skipped on 54.
 
-`go-vuln` is not gated: a new advisory can affect code that did not change, so
-it runs on every pull request until it has a schedule of its own.
+Status: built. `go-vuln` runs on the same condition as `go`. It is a reusable
+workflow, `.github/workflows/go-vuln.yml`, that `ci.yml` calls and that also
+runs on `main` every day, so an advisory published against code that did not
+change turns that daily run red instead of the next unrelated pull request. It
+installs govulncheck v1.10.0, not `@latest`; `ops/ci/check_go_vuln_coverage.py`
+refuses another install line, a tracked module with no matrix row, and a
+`go-vuln.yml` with no schedule. Measured on 60 pull-request runs of `ci.yml`
+before the change: 50 skipped `go` and still ran 850 `go-vuln` rows, 250
+runner-minutes; after it, a run that skips `go` runs no `go-vuln` row.
 
 ## Third instance: the federation and peering jobs in `ci.yml`
 
 Status: built. On a pull request, three jobs run only when the change touches
-what they read; the `changes` job lists each set next to its rule. In the merge
+what they read. Each job's set is a file of bash case patterns that the
+`changes` job reads: `ops/ci/federation-job-inputs.txt`,
+`ops/ci/peering-job-inputs.txt` and `ops/ci/firewall-job-inputs.txt`, plus
+`ops/ci/ansible-play-inputs.txt` for all three. In the merge
 queue they run for every entry that changes more than documents, as `go` does.
 
 | Job | Runs on a pull request that changes |
 |---|---|
-| `federation-standup-python` (three shards) | `ops/federation/`, `ops/fabric/`, `ops/goatbuilder/goatbuilder.yaml`, `ops/goatbuilder/endstate/`, `ops/errors/`, the four scripts its tests call (`with-aws`, `sync-slot-anchors.py`, `create-founder-identity.sh`, `join-node-clock-check.py`), the roles `goat-zenoh*`, `goat-peering-*`, `goat-fed-*` and `rollback-ledger`, the `peering-*.yml` and `federation-*.yml` plays, `crates/goatbuilder/src/federate/`, `crates/goat-federation/`, `crates/goat-federation/` |
+| `federation-standup-python` (three shards) | `ops/federation/`, `ops/goatbuilder/endstate/`, `ops/errors/`, the four scripts its tests call (`with-aws`, `sync-slot-anchors.py`, `create-founder-identity.sh`, `join-node-clock-check.py`), the roles `goat-zenoh*`, `goat-peering-*`, `goat-fed-*` and `rollback-ledger`, the `peering-*.yml` plays, `crates/goatbuilder/src/federate/`, `crates/goat-federation/` |
 | `peering-forwarder` | the `goat-peering-*` and `rollback-ledger` roles, the `peering-*.yml` plays, `ops/ci/peering-fixtures*`, the peering and partner-file tests in `ops/ci/`, `ops/ci/fixtures/peering-forwarder*`, `ops/ci/docker-build-mirror-fallback.sh`, `ops/federation/validate-partners.py`, `crates/goatbuilder/src/federate/` |
 | `peering-host-firewall` | `ops/ansible/roles/goat-host-firewall/`, `ops/ci/test-host-firewall-role.sh`, `ops/ci/peering-fixtures*`, `ops/ci/docker-build-mirror-fallback.sh` |
 
 All three also run when the change touches `ci.yml` or the Ansible files every
 play reads (`ansible.cfg`, `callback_plugins/`, `filter_plugins/`,
 `group_vars/`, `inventory/`, `tasks/`, `templates/`, `vars/`, `files/`,
-`requirements.txt` under `ops/ansible/`). The sets come from the paths each
-job's tests and scripts name (strings under `ops/`, `parents[N]` joins, the
-roles' meta dependencies). No guard keeps them complete yet; a path a test
-starts reading that the set misses is caught by the merge queue's run.
+`requirements.txt` under `ops/ansible/`). Each job keeps its own list complete. Its first step after the checkout,
+`ops/ci/job-reads.py start`, watches every directory holding a tracked file
+with the kernel's inotify; its last step, `job-reads.py check`, fails when the
+job opened a tracked file that no line of its lists matches, and prints the
+lines to add. It sees an open by any process: pytest, ansible-playbook, a
+shell script, `docker build` reading its context, and a container reading a
+bind mount. A directory listing and a test for a file's existence are not
+reads. If the kernel drops events (an inotify queue overflow; `start` raises
+the queue to 1048576 events) the check fails rather than pass on a partial
+record. It also fails on a line that matches no tracked file: three lines of
+the federation set did (`ops/fabric/`, `ops/goatbuilder/goatbuilder.yaml`,
+`ops/ansible/federation-*.yml`) and are gone. In the merge queue every one of
+the three jobs runs, so a read a pull request adds without its line turns the
+queue's run red with the line to add.
 Replayed over 40 pull requests merged from 3 to 6 December 2026, the change
 removes 64 runner-minutes per merged pull request on average from its
 pull-request runs: 38 from `federation-standup-python`, 19 from

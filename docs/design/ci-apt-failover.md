@@ -146,7 +146,8 @@ The peering tests run their containers from images CI pulls by digest, so a test
 
 ## Wired jobs
 
-- `ci.yml`: go, python-and-ansible, python-tests, peering-forwarder, peering-host-firewall, bats-bash32 and go-vuln.
+- `ci.yml`: go, python-and-ansible, python-tests, peering-forwarder, peering-host-firewall, bats-bash32.
+- `go-vuln.yml`: go-vuln.
   Its federation-standup-python job installs no apt package, so it has no failover step.
 - One job each:
   - `federation-bundle.yml` bundle;

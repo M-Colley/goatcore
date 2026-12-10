@@ -119,6 +119,21 @@ jobs:
               *) echo no ;;
             esac
           }
+          # Whether one path matches a job's input list: one bash case pattern
+          # per line, `*` matching any characters (`/` too), `#` lines comments.
+          # ops/ci/federation-job-inputs.txt, peering-job-inputs.txt,
+          # firewall-job-inputs.txt and ansible-play-inputs.txt. Each job records
+          # the tracked files it opens and fails on one its lists miss
+          # (ops/ci/job-reads.py), so a list cannot fall behind.
+          in_list() {
+            local p
+            while IFS= read -r p; do
+              case "$p" in ''|'#'*) continue ;; esac
+              # shellcheck disable=SC2254 # the line is a pattern, unquoted on purpose
+              case "$1" in $p) return 0 ;; esac
+            done < "$2"
+            return 1
+          }
           # code=true unless every path is a document; prints each path's answer.
           by_kind() {
             local f d
@@ -148,36 +163,12 @@ jobs:
                   case "$f" in
                     ops/goat-zenoh-portal/*|.github/workflows/goat-zenoh-portal-test.yml) portal=true ;;
                   esac
-                  # The Ansible files every play run reads, whichever role it holds.
-                  case "$f" in
-                    ops/ansible/ansible.cfg|ops/ansible/callback_plugins/*|ops/ansible/filter_plugins/*|ops/ansible/group_vars/*|ops/ansible/inventory/*|ops/ansible/tasks/*|ops/ansible/templates/*|ops/ansible/vars/*|ops/ansible/files/*|ops/ansible/requirements.txt)
-                      federation=true; peering=true; firewall=true ;;
-                  esac
-                  # federation-standup-python: ops/federation/standup's tests read the
-                  # federation tree, the fabric's acceptance files, the peering, Zenoh
-                  # and republisher roles and plays, goatbuilder.yaml, its end-state
-                  # model, the error catalog, four scripts, goatbuilder's peering files and the goat-federation crate.
-                  case "$f" in
-                    ops/federation/*|ops/fabric/*|ops/goatbuilder/goatbuilder.yaml|ops/goatbuilder/endstate/*|ops/errors/*|\
-                    ops/scripts/with-aws|ops/scripts/sync-slot-anchors.py|ops/scripts/create-founder-identity.sh|ops/scripts/join-node-clock-check.py|\
-                    ops/ansible/roles/goat-zenoh*|ops/ansible/roles/goat-peering-*|ops/ansible/roles/goat-fed-*|ops/ansible/roles/rollback-ledger/*|\
-                    ops/ansible/peering-*.yml|ops/ansible/federation-*.yml|crates/goatbuilder/src/federate/*|crates/goat-federation/*|.github/workflows/ci.yml) federation=true ;;
-                  esac
-                  # peering-forwarder: the peering roles and plays (with rollback-ledger,
-                  # a meta dependency), their fixture images and tests, the partner-file
-                  # validator and goatbuilder's forwarder file.
-                  case "$f" in
-                    ops/ansible/roles/goat-peering-*|ops/ansible/roles/rollback-ledger/*|ops/ansible/peering-*.yml|\
-                    ops/ci/peering-fixtures*|ops/ci/test_peering*|ops/ci/test-peering*|ops/ci/test_validate_partners*|\
-                    ops/ci/check-peering-forwarder-holds-nothing.py|ops/ci/fixtures/peering-forwarder*|ops/ci/docker-build-mirror-fallback.sh|\
-                    ops/federation/validate-partners.py|crates/goatbuilder/src/federate/*|.github/workflows/ci.yml) peering=true ;;
-                  esac
-                  # peering-host-firewall: the goat-host-firewall role and its test
-                  # harness on the peering fixture images.
-                  case "$f" in
-                    ops/ansible/roles/goat-host-firewall/*|ops/ci/test-host-firewall-role.sh|ops/ci/peering-fixtures*|\
-                    ops/ci/docker-build-mirror-fallback.sh|.github/workflows/ci.yml) firewall=true ;;
-                  esac
+                  # federation-standup-python, peering-forwarder and peering-host-firewall:
+                  # each job's list, and the Ansible files every play run reads.
+                  if in_list "$f" ops/ci/ansible-play-inputs.txt; then federation=true; peering=true; firewall=true; fi
+                  if in_list "$f" ops/ci/federation-job-inputs.txt; then federation=true; fi
+                  if in_list "$f" ops/ci/peering-job-inputs.txt; then peering=true; fi
+                  if in_list "$f" ops/ci/firewall-job-inputs.txt; then firewall=true; fi
                   for d in $go_inputs; do
                     case "$f" in "$d"|"$d"/*) go=true ;; esac
                   done
@@ -195,11 +186,13 @@ jobs:
               fi
               ;;
             push)
-              queued=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=merge_group&per_page=1" --jq .total_count) || queued=""
+              # Only a merge_group run that succeeded carries a build result; a
+              # failed or cancelled one proves nothing about this commit.
+              queued=$(gh api "repos/$REPO/actions/workflows/ci.yml/runs?head_sha=$SHA&event=merge_group&status=success&per_page=1" --jq .total_count) || queued=""
               if [ -z "$queued" ] || [ "$queued" = 0 ]; then
-                everything "the merge queue did not build $SHA (merge_group runs: ${queued:-unread})"
+                everything "the merge queue did not build $SHA green (successful merge_group runs: ${queued:-unread})"
               else
-                echo "the merge queue built $SHA: its merge_group run carries the build result"
+                echo "the merge queue built $SHA green: its merge_group run carries the build result"
                 if ! files=$(changed_since "$PUSH_BEFORE"); then
                   echo "cannot diff against $PUSH_BEFORE: saving both caches"
                   rust=cache; bats=true
@@ -787,6 +780,10 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Records every tracked file this job opens; the last step fails on one
+      # the job's input lists miss (ops/ci/job-reads.py).
+      - name: record the files this job reads
+        run: python3 ops/ci/job-reads.py start
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
@@ -814,6 +811,8 @@ jobs:
               xargs -d '\n' python3 -m pytest -q < "$RUNNER_TEMP/mine" 2>&1 | tail -40 ;;
             *) echo "unknown shard $SHARD" >&2; exit 2 ;;
           esac
+      - name: every file this job read is in its input lists
+        run: python3 ops/ci/job-reads.py check ops/ci/ansible-play-inputs.txt ops/ci/federation-job-inputs.txt
 
   peering-forwarder:
     needs: changes
@@ -825,6 +824,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Records every tracked file this job opens; the last step fails on one
+      # the job's input lists miss (ops/ci/job-reads.py).
+      - name: record the files this job reads
+        run: python3 ops/ci/job-reads.py start
       - uses: ./.github/actions/apt-failover
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -871,6 +874,8 @@ jobs:
         # about 7.5 minutes: every case runs ansible-playbook against a stand-in swanctl
         timeout-minutes: 12
         run: bash ops/ansible/roles/goat-peering-edge/tests/test-rotation.sh
+      - name: every file this job read is in its input lists
+        run: python3 ops/ci/job-reads.py check ops/ci/ansible-play-inputs.txt ops/ci/peering-job-inputs.txt
 
   peering-host-firewall:
     needs: changes
@@ -882,6 +887,10 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Records every tracked file this job opens; the last step fails on one
+      # the job's input lists miss (ops/ci/job-reads.py).
+      - name: record the files this job reads
+        run: python3 ops/ci/job-reads.py start
       - uses: ./.github/actions/apt-failover
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
@@ -912,6 +921,8 @@ jobs:
         env:
           GHCR_TOKEN: ${{ github.token }}
         run: bash ops/ci/test-host-firewall-role.sh
+      - name: every file this job read is in its input lists
+        run: python3 ops/ci/job-reads.py check ops/ci/ansible-play-inputs.txt ops/ci/firewall-job-inputs.txt
 
   bats-bash32:
     # Keep the Bats harness on host Bash 5 so failed [[ assertions are reliable.
@@ -998,62 +1009,15 @@ jobs:
           bash ops/ci/check-goatbuilder-tests-leave-home.sh --after "$RUNNER_TEMP/leave-home.marker"
 
   go-vuln:
-    # govulncheck on every tracked Go module, one matrix row each; signal-server
-    # runs its own in signal-server.yml. Any reported vulnerability fails the
-    # build, so upstream CVE drift is caught at pull-request time. The coverage
-    # guard (python-and-ansible: Go vulnerability scan coverage) refuses a
-    # tracked module with no row and a row with no module; a module left out on
-    # purpose is named with its reason in ops/ci/check_go_vuln_coverage.py.
-    # Unconditional (no `if:`): the guard accepts only a blocking scan.
-    runs-on: ubuntu-24.04
+    # govulncheck on every tracked Go module (.github/workflows/go-vuln.yml),
+    # when the change touches the go job's inputs; go-vuln.yml also runs on
+    # main every day, so a new advisory against unchanged code is found then.
+    needs: changes
+    if: needs.changes.outputs.go == 'true'
     permissions:
       contents: read
       packages: read
-    timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      matrix:
-        module:
-          - ops/admit-audit
-          - ops/door-admit
-          - ops/enrollment
-          - ops/federation/reference
-          - ops/goat-id-console
-          - ops/goat-zenoh-portal
-          - ops/grant-crypto
-          - ops/grant-crypto/sdk/bindings/go
-          - ops/mgmt-host-bootstrap
-          - ops/onboard-runner
-          - ops/relay-probe
-          - ops/signal-federation-probe
-          - ops/smoketest
-          - ops/snitch
-          - ops/time-hygiene
-          - ops/wg-cp0-mesh-reach
-          - ops/zenoh/loadgen
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/apt-failover
-      - uses: ./.github/actions/setup-go-main-cache
-        with:
-          # A patched Go release for the standard-library scan.
-          go-version: '1.26.11'
-          # go.* not go.sum: a dependency-free module carries no go.sum, and
-          # setup-go trips on a pattern that resolves to nothing.
-          cache-dependency-path: ${{ matrix.module }}/go.*
-      - name: Install CGO deps for go-piv modules (libpcsclite)
-        timeout-minutes: 8
-        if: matrix.module == 'ops/enrollment' || matrix.module == 'ops/wg-cp0-mesh-reach'
-        # Both import go-piv/piv-go/v2, a CGO binding to libpcsclite;
-        # govulncheck compiles the package before scanning.
-        run: |
-          sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20 -o DPkg::Lock::Timeout=120 update
-          sudo apt-get -o DPkg::Lock::Timeout=120 install -y -qq libpcsclite-dev
-      - name: govulncheck
-        working-directory: ${{ matrix.module }}
-        run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
-          govulncheck ./...
+    uses: ./.github/workflows/go-vuln.yml
 
   # Always runs: documentation is where a key or an equipment address is most
   # likely to be pasted. A pull request scans the files it adds or changes;

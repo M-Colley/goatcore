@@ -106,21 +106,3 @@ jobs:
           # Each FAIL line without its evidence, the trailing " (...)".
           sed -n 's/^FAIL  //p' /tmp/negative.out | sed 's/ ([^(]*$//' > /tmp/negative.fails
           diff -u tests/negative-control.txt /tmp/negative.fails
-
-  go-vuln:
-    # govulncheck for this module (the coverage guard names it in its exemptions with this job
-    # as the reason). Any reported vulnerability fails the build.
-    name: govulncheck
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    defaults:
-      run:
-        working-directory: ops/goat-pod-api
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: ./.github/actions/setup-go-main-cache
-        with:
-          go-version: '1.26.11'
-          cache-dependency-path: ops/goat-pod-api/go.*
-      - run: go install golang.org/x/vuln/cmd/govulncheck@latest
-      - run: govulncheck ./...

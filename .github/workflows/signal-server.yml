@@ -84,7 +84,7 @@ jobs:
       - name: govulncheck (S2 — federation-security.md §3 Tier 1)
         working-directory: signal-server
         run: |
-          go install golang.org/x/vuln/cmd/govulncheck@latest
+          go install golang.org/x/vuln/cmd/govulncheck@v1.10.0
           govulncheck ./...
 
       - name: go test
