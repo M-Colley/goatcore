@@ -280,6 +280,105 @@ jobs:
         if: env.MODE != 'cache'
         run: ops/tutorials/check.sh crates/target/debug/goatbuilder
 
+  # The rust job's tests, built once and run in three shards (docs/design/ci-discipline.md,
+  # "The rust job in shards"). Not required: it runs beside `rust`, which ci-result
+  # carries, and stays out of every required context until it has run green on main for
+  # a day; ci-result moves to it in a later change.
+  # rust-build compiles both workspaces and their tests once, runs the doctests (nextest
+  # runs none), the i18n floor check and the tutorials' rehearsals, and archives the test
+  # binaries with cargo-nextest; each rust-test shard runs a third of the tests from the
+  # archive and compiles nothing.
+  rust-build:
+    needs: changes
+    if: needs.changes.outputs.rust == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      # The cache the rust job saves on main: the same key (shared-key: rust), saved by
+      # nothing here.
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          shared-key: rust
+          workspaces: |
+            .
+            crates
+          save-if: false
+      - name: Install cargo-nextest, checked against its published SHA-256
+        env:
+          NEXTEST_VERSION: 0.9.152
+          NEXTEST_SHA256: d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a
+        run: bash ops/ci/install-cargo-nextest.sh
+      - name: relay workspace
+        run: |
+          cargo build --workspace --locked
+          cargo test --workspace --locked --doc
+          cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/relay.tar.zst"
+      - name: tools workspace (goat, goatbuilder, goat-errors, panoscope-core)
+        working-directory: crates
+        run: |
+          cargo build --workspace --locked
+          cargo test --workspace --locked --doc
+          cargo nextest archive --workspace --locked --archive-file "$RUNNER_TEMP/tools.tar.zst"
+      - name: No released binary is built with i18n-embed-fl below 0.10
+        run: bash ops/ci/check-i18n-embed-fl-floor.sh
+      - name: The goatnet tutorials' rehearsals run as written and match the worked example's checkpoints
+        run: ops/tutorials/check.sh crates/target/debug/goatbuilder
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: rust-test-archives
+          path: |
+            ${{ runner.temp }}/relay.tar.zst
+            ${{ runner.temp }}/tools.tar.zst
+          retention-days: 1
+          compression-level: 0
+
+  rust-test:
+    needs: [changes, rust-build]
+    if: needs.changes.outputs.rust == 'full'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
+    name: rust-test (shard ${{ matrix.shard }} of 3)
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: dtolnay/rust-toolchain@fb72c7dba8678c49f2203198a77b99871dcab9f6 # 1.100.0
+      - name: Install cargo-nextest, checked against its published SHA-256
+        env:
+          NEXTEST_VERSION: 0.9.152
+          NEXTEST_SHA256: d039b43c3e0958441b6ad0a39c8884d018b3d2e8fb9928f209074b1100b5e17a
+        run: bash ops/ci/install-cargo-nextest.sh
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: rust-test-archives
+          path: ${{ runner.temp }}/archives
+      # hash partitions: each test goes to the same shard on every run. Each archive is
+      # unpacked into its workspace, so its target/ lands where rust-build compiled it:
+      # tests name a binary by the path compiled into them (target/debug/goatbuilder).
+      - name: relay workspace, shard ${{ matrix.shard }} of 3
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          # the source-IP steering test needs kernel features GitHub-hosted runners lack; goat-relay.yml skips it the same way
+          # CARGO_TARGET_TMPDIR (target/tmp), which cargo makes when it builds; the archive has no
+          # such directory. It makes target/ exist, so the unpack overwrites (--extract-overwrite).
+          mkdir -p target/tmp
+          cargo nextest run --archive-file "$RUNNER_TEMP/archives/relay.tar.zst" --workspace-remap . \
+            --extract-to "$GITHUB_WORKSPACE" --extract-overwrite --partition "hash:$SHARD/3" --no-fail-fast --no-tests=pass \
+            -E 'not test(end_to_end_steering_pins_same_src_to_same_socket)'
+      - name: tools workspace, shard ${{ matrix.shard }} of 3
+        working-directory: crates
+        env:
+          SHARD: ${{ matrix.shard }}
+        run: |
+          mkdir -p target/tmp
+          cargo nextest run --archive-file "$RUNNER_TEMP/archives/tools.tar.zst" --workspace-remap . \
+            --extract-to "$GITHUB_WORKSPACE/crates" --extract-overwrite --partition "hash:$SHARD/3" --no-fail-fast --no-tests=pass
+
   go:
     needs: changes
     # Runs when the pull request touches Go: a module or a path its code reads.

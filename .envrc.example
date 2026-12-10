@@ -2601,6 +2601,12 @@ export NETHOST_NAME=""
 # ops/backup.sh, ops/relay/deploy-relay.sh …
 export NETHOST_USER=""
 
+# ops/ci/install-cargo-nextest.sh
+export NEXTEST_SHA256=""
+
+# ops/ci/install-cargo-nextest.sh
+export NEXTEST_VERSION=""
+
 # ops/ansible/roles/icam-mtls-proxy/test_render.py, ops/identity/test_sovereign_pkis.py
 export NGINX_JS_MODULE=""
 
