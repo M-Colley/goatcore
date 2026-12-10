@@ -1126,10 +1126,15 @@ twice.
   sites instead of `revoked`; in `netbird-x6-role-demote-at-a-login-at-b` B's login is not
   kept; `portal-c1-schema-same-version-both-sides` keeps A's bytes; and
   `kratos-c3-deactivate-at-a-edit-at-b` leaves `kratos.identities` different between the
-  sites. No class issued anything to two subjects. Designed, not
-  built: asymmetric partition and long severance, the partition-revoke suite under the
-  same faults, a planted defect the run must catch, and per-release results in
-  `docs/measurements/chaos-<release>/` (ADR 1322 decision 5).
+  sites. No class issued anything to two subjects. Built: the partition-revoke suite
+  under the same faults (ADR 1322 decision 5, step 2). `partition-revoke/run.sh` takes
+  `REVOKE_FAULT` (`none`, `loss`, `skew`, `kill`, from `lib/faults.sh`): `loss` from the
+  seed until after the heal, `skew` on site B's database from the start, `kill` of site B's
+  database after every write and before the heal. The nightly job `revoke` runs it with the
+  revocation guard installed under each class; the verdict is the suite's own, every
+  revocation surviving on both sites, and a failure fails the job (no known-failure list). Measured, first run (Actions run 48552528542, on its pull request): all four classes pass with the guard on; site B's clock read 119 s behind under `skew`, and B's database came back after SIGKILL under `kill`; each job took about two minutes.
+  Designed, not built: asymmetric partition and long severance, a planted defect the run
+  must catch, and per-release results in `docs/measurements/chaos-<release>/`.
 
 ---
 

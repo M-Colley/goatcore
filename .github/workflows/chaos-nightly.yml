@@ -16,6 +16,11 @@ name: chaos-nightly
 # scenario file per scenario under ops/chaos/trashgoat/scenarios/, each checked
 # against its invariants by runner.py; the job fails on a failure that
 # scenarios/known.tsv does not list.
+# Job revoke (ADR 1322 section 5, step 2): the partition-revoke suite
+# (ops/postgres/spock/tests/partition-revoke, the revocation guard) under each
+# fault class, with the guard installed: every revocation made at one site
+# while the sites are cut survives on both after the heal. A failure fails the
+# job; there is no known-failure list for it.
 # CI only: it starts its own containers and never reaches a goatnet.
 
 on:
@@ -31,6 +36,7 @@ on:
       - 'ops/postgres/spock/tests/partition-harness/chaos-known.tsv'
       - 'ops/postgres/spock/tests/partition-harness/test-chaos-summary.sh'
       - 'ops/chaos/trashgoat/**'
+      - 'ops/postgres/spock/tests/partition-revoke/run.sh'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -140,5 +146,43 @@ jobs:
         with:
           name: chaos-fabric
           path: ${{ runner.temp }}/fabric/
+          if-no-files-found: warn
+          retention-days: 30
+
+  revoke:
+    name: chaos (partition-revoke, ${{ matrix.fault }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        fault: [none, loss, skew, kill]
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: The postgres-spock image
+        run: ops/postgres/spock/ci-image.sh ensure postgres-spock:harness
+      # The suite's exit status is the verdict; the summary line records it.
+      - name: Partition revoke under the fault, guard installed
+        env:
+          IMAGE: postgres-spock:harness
+          GUARD: '1'
+          REVOKE_FAULT: ${{ matrix.fault }}
+          FAULT: ${{ matrix.fault }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/revoke"
+          rc=0
+          ops/postgres/spock/tests/partition-revoke/run.sh > "$RUNNER_TEMP/revoke/run.log" 2>&1 || rc=$?
+          cat "$RUNNER_TEMP/revoke/run.log"
+          if [ "$rc" -eq 0 ]; then verdict=pass; else verdict="FAIL (exit $rc)"; fi
+          echo "partition-revoke, guard on, fault $FAULT: $verdict" >> "$GITHUB_STEP_SUMMARY"
+          exit "$rc"
+      - name: Upload the log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: chaos-revoke-${{ matrix.fault }}
+          path: ${{ runner.temp }}/revoke/
           if-no-files-found: warn
           retention-days: 30
