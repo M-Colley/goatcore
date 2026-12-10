@@ -1,13 +1,20 @@
 //! The statement a GitHub artifact attestation carries (docs/design/
-//! goatbuilder-build-targets.md section 3.9, "Attestations"). signature.rs has
-//! verified the envelope it is in: its signature, the log's entry, the
-//! certificate and the signer's identity at the pin's tag. Held here: that it
-//! is SLSA provenance v1 in an in-toto v1 statement, that one of its subjects
-//! is this file under its name and the SHA-256 computed from its bytes, and
-//! that the provenance names the pin's repository and tag and the workflow the
-//! certificate says was run (its Build Config URI, Fulcio's 1.3.6.1.4.1.57264.1.18:
-//! the top-level workflow, which is the SAN's own unless the signer is a
-//! reusable workflow it calls). Every other predicate is refused.
+//! goatbuilder-build-targets.md section 3.9, "Attestations"; docs/design/
+//! sbom-and-provenance.md). signature.rs has verified the envelope it is in:
+//! its signature, the log's entry, the certificate and the signer's identity
+//! at the pin's tag. Held here: that it is an in-toto v1 statement of the
+//! [`Kind`] the caller asks for, and that one of its subjects is this file
+//! under its name and the SHA-256 computed from its bytes.
+//!
+//! - Provenance: SLSA provenance v1, naming the pin's repository and tag and
+//!   the workflow the certificate says was run (its Build Config URI,
+//!   Fulcio's 1.3.6.1.4.1.57264.1.18: the top-level workflow, which is the
+//!   SAN's own unless the signer is a reusable workflow it calls).
+//! - SBOM: an SPDX 2.3 document. It names no workflow; who made it is the
+//!   certificate's identity, which signature.rs holds to the pin.
+//!
+//! A statement of the other kind, or of any other predicate, is refused, so
+//! a provenance never stands in for an SBOM or the reverse.
 //!
 //! Read with serde: a field this reads that is repeated, or of the wrong type,
 //! is refused; a field it does not read is not judged.
@@ -20,20 +27,59 @@ use super::{refuse, Component, Refusal};
 pub const PAYLOAD_TYPE: &str = "application/vnd.in-toto+json";
 /// The one statement type read.
 pub const STATEMENT_TYPE: &str = "https://in-toto.io/Statement/v1";
-/// The one predicate read.
+/// The provenance predicate: SLSA provenance v1.
 pub const PREDICATE_TYPE: &str = "https://slsa.dev/provenance/v1";
+/// The SBOM predicate: an SPDX 2.3 document, as syft writes it and
+/// actions/attest signs it.
+pub const SBOM_PREDICATE_TYPE: &str = "https://spdx.dev/Document/v2.3";
+/// The `spdxVersion` an SBOM's document carries.
+pub const SPDX_VERSION: &str = "SPDX-2.3";
 /// GitHub Actions' build type, the one whose parameters name the workflow.
 pub const BUILD_TYPE: &str = "https://actions.github.io/buildtypes/workflow/v1";
 
+/// Which attestation of a file is asked for. Each has its own predicate, and
+/// a caller names the one it reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Kind {
+    Provenance,
+    Sbom,
+}
+
+impl Kind {
+    pub fn predicate_type(self) -> &'static str {
+        match self {
+            Kind::Provenance => PREDICATE_TYPE,
+            Kind::Sbom => SBOM_PREDICATE_TYPE,
+        }
+    }
+}
+
+impl std::fmt::Display for Kind {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Kind::Provenance => "provenance",
+            Kind::Sbom => "SBOM",
+        })
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Statement {
+struct Statement<P> {
     #[serde(rename = "_type")]
     kind: String,
     subject: Vec<Subject>,
     #[serde(rename = "predicateType")]
     predicate_type: String,
-    predicate: Predicate,
+    predicate: P,
+}
+
+/// The one field of an SPDX document read: the rest is the SBOM itself,
+/// which this does not judge.
+#[derive(Deserialize)]
+struct Spdx {
+    #[serde(rename = "spdxVersion")]
+    spdx_version: String,
 }
 
 #[derive(Deserialize)]
@@ -79,12 +125,14 @@ fn shown(s: &str) -> String {
     format!("{:?}", s.chars().take(60).collect::<String>())
 }
 
-/// `payload` (of `payload_type`) is SLSA provenance of the file `name`, whose
-/// SHA-256 is `sha256`, built at `expect`'s tag of its repository by the
-/// workflow `build_config` names (`https://github.com/<repo>/<path>@<ref>`).
+/// `payload` (of `payload_type`) is the `kind` attestation of the file
+/// `name`, whose SHA-256 is `sha256`. Provenance must name `expect`'s
+/// repository and tag and the workflow `build_config` names
+/// (`https://github.com/<repo>/<path>@<ref>`).
 pub fn check_statement(
     payload_type: &str,
     payload: &[u8],
+    kind: Kind,
     name: &str,
     sha256: &str,
     expect: &Component,
@@ -99,18 +147,20 @@ pub fn check_statement(
     }
     let text =
         std::str::from_utf8(payload).map_err(|_| bad("the statement is not UTF-8 text".into()))?;
-    let st: Statement = serde_json::from_str(text).map_err(|e| {
+    let unread = |e: serde_json::Error| {
         bad(format!("it is not an in-toto statement this reads: a field is missing, repeated or of the wrong type, at line {} column {}", e.line(), e.column()))
-    })?;
+    };
+    let st: Statement<serde::de::IgnoredAny> = serde_json::from_str(text).map_err(unread)?;
     if st.kind != STATEMENT_TYPE {
         return Err(bad(format!(
             "the statement is {}, not {STATEMENT_TYPE}",
             shown(&st.kind)
         )));
     }
-    if st.predicate_type != PREDICATE_TYPE {
+    let want_predicate = kind.predicate_type();
+    if st.predicate_type != want_predicate {
         return Err(bad(format!(
-            "its predicate is {}, not {PREDICATE_TYPE}: no other is read",
+            "its predicate is {}, not {want_predicate}: the {kind} reads no other",
             shown(&st.predicate_type)
         )));
     }
@@ -135,6 +185,17 @@ pub fn check_statement(
             "its subject {name} is not the file's sha256 {want}"
         )));
     }
+    if kind == Kind::Sbom {
+        let st: Statement<Spdx> = serde_json::from_str(text).map_err(unread)?;
+        if st.predicate.spdx_version != SPDX_VERSION {
+            return Err(bad(format!(
+                "its document is {}, not {SPDX_VERSION}",
+                shown(&st.predicate.spdx_version)
+            )));
+        }
+        return Ok(());
+    }
+    let st: Statement<Predicate> = serde_json::from_str(text).map_err(unread)?;
     let b = &st.predicate.build_definition;
     if b.build_type != BUILD_TYPE {
         return Err(bad(format!(
@@ -199,6 +260,7 @@ mod tests {
         check_statement(
             PAYLOAD_TYPE,
             v.to_string().as_bytes(),
+            Kind::Provenance,
             "tool.tar.gz",
             SHA,
             &C,
@@ -230,6 +292,10 @@ mod tests {
             (
                 "predicate",
                 Box::new(|v| v["predicateType"] = json!("https://spdx.dev/Document")),
+            ),
+            (
+                "the SBOM's predicate",
+                Box::new(|v| v["predicateType"] = json!(SBOM_PREDICATE_TYPE)),
             ),
             (
                 "predicate v0.2",
@@ -309,14 +375,23 @@ mod tests {
             1,
         );
         assert_eq!(
-            check_statement(PAYLOAD_TYPE, dup.as_bytes(), "tool.tar.gz", SHA, &C, RAN)
-                .unwrap_err()
-                .check,
+            check_statement(
+                PAYLOAD_TYPE,
+                dup.as_bytes(),
+                Kind::Provenance,
+                "tool.tar.gz",
+                SHA,
+                &C,
+                RAN
+            )
+            .unwrap_err()
+            .check,
             "statement"
         );
         assert!(check_statement(
             "application/json",
             statement().to_string().as_bytes(),
+            Kind::Provenance,
             "tool.tar.gz",
             SHA,
             &C,
@@ -326,9 +401,17 @@ mod tests {
         .detail
         .contains("not application/vnd.in-toto+json"));
         assert_eq!(
-            check_statement(PAYLOAD_TYPE, b"\xff\xfe", "tool.tar.gz", SHA, &C, RAN)
-                .unwrap_err()
-                .check,
+            check_statement(
+                PAYLOAD_TYPE,
+                b"\xff\xfe",
+                Kind::Provenance,
+                "tool.tar.gz",
+                SHA,
+                &C,
+                RAN
+            )
+            .unwrap_err()
+            .check,
             "statement"
         );
         // The workflow that ran, as the certificate names it, is the one the
@@ -341,7 +424,7 @@ mod tests {
             "https://github.com/example-org/example-tool/release.yml@refs/tags/tool/v1.2.0",
             "",
         ] {
-            let e = check_statement(PAYLOAD_TYPE, statement().to_string().as_bytes(), "tool.tar.gz", SHA, &C, ran).unwrap_err();
+            let e = check_statement(PAYLOAD_TYPE, statement().to_string().as_bytes(), Kind::Provenance, "tool.tar.gz", SHA, &C, ran).unwrap_err();
             assert_eq!(e.check, "statement", "{ran}: {e}");
         }
         let reusable = Component {
@@ -352,6 +435,7 @@ mod tests {
         check_statement(
             PAYLOAD_TYPE,
             statement().to_string().as_bytes(),
+            Kind::Provenance,
             "tool.tar.gz",
             SHA,
             &reusable,
@@ -362,5 +446,115 @@ mod tests {
         let mut v = statement();
         v["predicateType"] = json!("\u{1b}[31mred");
         assert!(!check(&v).unwrap_err().detail.contains('\u{1b}'));
+    }
+
+    fn sbom() -> serde_json::Value {
+        json!({
+            "_type": STATEMENT_TYPE,
+            "subject": [{"name": "tool.tar.gz", "digest": {"sha256": SHA}}],
+            "predicateType": SBOM_PREDICATE_TYPE,
+            "predicate": {"spdxVersion": "SPDX-2.3", "dataLicense": "CC0-1.0", "SPDXID": "SPDXRef-DOCUMENT", "name": "tool.tar.gz",
+                "packages": [{"name": "serde", "SPDXID": "SPDXRef-Package-serde", "versionInfo": "1.0.0"}]}
+        })
+    }
+
+    fn check_sbom(v: &serde_json::Value) -> Result<(), Refusal> {
+        check_statement(
+            PAYLOAD_TYPE,
+            v.to_string().as_bytes(),
+            Kind::Sbom,
+            "tool.tar.gz",
+            SHA,
+            &C,
+            RAN,
+        )
+    }
+
+    #[test]
+    fn an_spdx_sbom_of_this_file_is_accepted_and_reads_no_workflow() {
+        check_sbom(&sbom()).unwrap();
+        // The SBOM names no workflow: who made it is the certificate's, held by signature.rs.
+        check_statement(
+            PAYLOAD_TYPE,
+            sbom().to_string().as_bytes(),
+            Kind::Sbom,
+            "tool.tar.gz",
+            SHA,
+            &C,
+            "",
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn each_kind_reads_only_its_own_predicate() {
+        // A provenance is never read as the SBOM, nor an SBOM as the provenance.
+        let e = check_sbom(&statement()).unwrap_err();
+        assert!(
+            e.check == "statement" && e.detail.contains("the SBOM reads no other"),
+            "{e}"
+        );
+        let e = check(&sbom()).unwrap_err();
+        assert!(
+            e.check == "statement" && e.detail.contains("the provenance reads no other"),
+            "{e}"
+        );
+        for (what, change) in [
+            (
+                "another SPDX version",
+                Box::new(|v: &mut serde_json::Value| {
+                    v["predicate"]["spdxVersion"] = json!("SPDX-2.2")
+                }) as Box<dyn Fn(&mut serde_json::Value)>,
+            ),
+            (
+                "no SPDX version",
+                Box::new(|v| {
+                    v["predicate"]
+                        .as_object_mut()
+                        .unwrap()
+                        .remove("spdxVersion");
+                }),
+            ),
+            (
+                "a CycloneDX predicate",
+                Box::new(|v| v["predicateType"] = json!("https://cyclonedx.org/bom")),
+            ),
+            (
+                "another file",
+                Box::new(|v| v["subject"][0]["name"] = json!("other.tar.gz")),
+            ),
+            (
+                "another digest",
+                Box::new(|v| v["subject"][0]["digest"]["sha256"] = json!("1".repeat(64))),
+            ),
+            (
+                "an unknown key at the top",
+                Box::new(|v| v["extra"] = json!(1)),
+            ),
+        ] {
+            let mut v = sbom();
+            change(&mut v);
+            let e = check_sbom(&v).unwrap_err();
+            assert_eq!(e.check, "statement", "{what}: {e}");
+        }
+        let dup = sbom().to_string().replacen(
+            "\"spdxVersion\":",
+            "\"spdxVersion\":\"SPDX-2.2\",\"spdxVersion\":",
+            1,
+        );
+        assert_eq!(
+            check_statement(
+                PAYLOAD_TYPE,
+                dup.as_bytes(),
+                Kind::Sbom,
+                "tool.tar.gz",
+                SHA,
+                &C,
+                RAN
+            )
+            .unwrap_err()
+            .check,
+            "statement"
+        );
     }
 }

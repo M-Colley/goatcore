@@ -583,7 +583,14 @@ mod tests {
         c: &Component,
     ) -> Result<super::super::Attested, Refusal> {
         let root = TrustRoot::parse(super::super::EMBEDDED_ROOT, "embedded").unwrap();
-        super::super::verify_attestation(name, sha, bundle, c, &root)
+        super::super::verify_attestation(
+            super::super::attestation::Kind::Provenance,
+            name,
+            sha,
+            bundle,
+            c,
+            &root,
+        )
     }
 
     #[test]
@@ -790,7 +797,16 @@ mod tests {
             tag: TAG,
             signer: SIGNER,
         };
-        let run = |b: &str| super::super::verify_attestation("tool.tar.gz", &sha, b, &c, &root);
+        let run = |b: &str| {
+            super::super::verify_attestation(
+                super::super::attestation::Kind::Provenance,
+                "tool.tar.gz",
+                &sha,
+                b,
+                &c,
+                &root,
+            )
+        };
         let a = run(&s.attestation_v03(files, &w)).unwrap();
         assert!(a.verified.identity.ends_with("@refs/tags/tool/v1.2.0"));
         for (body, words) in [
@@ -817,6 +833,46 @@ mod tests {
             .unwrap_err()
             .check,
             "bundle"
+        );
+    }
+
+    /// A signed SBOM attestation verifies as the file's SBOM through the same
+    /// path the offline bundle's SBOM row takes, and each kind is read only as
+    /// itself: a provenance is not the SBOM, nor an SBOM the provenance.
+    #[test]
+    fn a_signed_sbom_verifies_as_the_sbom_and_each_kind_only_as_itself() {
+        use super::super::attestation::Kind;
+        let s = stand_in::Sigstore::new();
+        let w = stand_in::Workflow {
+            repo: REPO.into(),
+            workflow: "release.yml".into(),
+            tag: TAG.into(),
+        };
+        let files: &[(&str, &[u8])] = &[("tool.tar.gz", b"a build\n")];
+        let sha = hex(&Sha256::digest(b"a build\n"));
+        let root = TrustRoot::parse(&s.trusted_root(), "stand-in").unwrap();
+        let c = Component {
+            repo: REPO,
+            tag: TAG,
+            signer: SIGNER,
+        };
+        let run = |kind: Kind, b: &str| {
+            super::super::verify_attestation(kind, "tool.tar.gz", &sha, b, &c, &root)
+        };
+        let sbom = s.sbom_v03(files, &w);
+        let provenance = s.attestation_v03(files, &w);
+        let a = run(Kind::Sbom, &sbom).unwrap();
+        assert!(a.verified.identity.ends_with("@refs/tags/tool/v1.2.0"));
+        run(Kind::Provenance, &provenance).unwrap();
+        let e = run(Kind::Provenance, &sbom).unwrap_err();
+        assert!(
+            e.check == "statement" && e.detail.contains("the provenance reads no other"),
+            "{e}"
+        );
+        let e = run(Kind::Sbom, &provenance).unwrap_err();
+        assert!(
+            e.check == "statement" && e.detail.contains("the SBOM reads no other"),
+            "{e}"
         );
     }
 

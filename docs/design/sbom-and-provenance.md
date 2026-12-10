@@ -171,8 +171,11 @@ scan needs.
 
 The verifier is the attestation reader goatbuilder already uses for `release` components
 (`crates/goatbuilder/src/update/attestation.rs`, `update/signature.rs`; `goatbuilder-build-targets.md`
-§3.9). It accepts SLSA provenance only today; PR-D adds the predicate type
-`https://spdx.dev/Document/v2.3` and requires both kinds where this section says so. Attestations are
+§3.9). The caller names the kind it reads (`attestation::Kind`): provenance is SLSA provenance v1,
+the SBOM is an SPDX 2.3 document (`https://spdx.dev/Document/v2.3`, `spdxVersion` `SPDX-2.3`), and a
+statement of the other kind is refused, so a provenance never stands in for an SBOM or the reverse
+(built; the offline bundle's provenance and SBOM rows read this way). PR-D requires both kinds where
+this section says so (designed). Attestations are
 read from GitHub's attestation API by digest, or from the release's `<component>.intoto.jsonl` and
 `<component>.spdx.intoto.jsonl` files. Each refusal has its own error code in
 `ops/errors/catalog.d/`, naming the artifact, its digest and which attestation failed.

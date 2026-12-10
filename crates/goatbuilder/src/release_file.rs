@@ -338,7 +338,14 @@ fn attested(
             break;
         }
         checked += 1;
-        match signature::verify_attestation(name, sha256, b.get(), expect, root) {
+        match signature::verify_attestation(
+            signature::attestation::Kind::Provenance,
+            name,
+            sha256,
+            b.get(),
+            expect,
+            root,
+        ) {
             Ok(got) => return Ok(got),
             Err(r) => {
                 *refused.entry(r.check).or_default() += 1;

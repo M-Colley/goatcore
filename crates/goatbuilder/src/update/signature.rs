@@ -641,16 +641,17 @@ pub struct Attested {
 /// A GitHub artifact attestation of a release's file (a Sigstore bundle v0.3
 /// holding a DSSE envelope): checks 1 to 7 over the envelope, the signer's
 /// identity at the pin's tag as [`verify_component`]'s, and the statement
-/// held to the file (update/attestation.rs). `sha256` is the file's, computed
-/// by the caller from its bytes.
+/// held to the file as the `kind` asked for (update/attestation.rs).
+/// `sha256` is the file's, computed by the caller from its bytes.
 pub fn verify_attestation(
+    kind: attestation::Kind,
     name: &str,
     sha256: &str,
     bundle: &str,
     expect: &Component,
     root: &TrustRoot,
 ) -> Result<Attested, Refusal> {
-    attested(name, sha256, bundle, expect, None, root)
+    attested(kind, name, sha256, bundle, expect, None, root)
 }
 
 /// [`verify_attestation`], and the certificate also names `release` as the
@@ -659,6 +660,7 @@ pub fn verify_attestation(
 /// it. The offline bundle holds each asset's attestations to this (ADR 1317
 /// decision 3: the same signer, workflow and tag as the asset's signature).
 pub fn verify_attestation_for_release(
+    kind: attestation::Kind,
     name: &str,
     sha256: &str,
     bundle: &str,
@@ -666,10 +668,11 @@ pub fn verify_attestation_for_release(
     release: ReleaseWorkflow,
     root: &TrustRoot,
 ) -> Result<Attested, Refusal> {
-    attested(name, sha256, bundle, expect, Some(release), root)
+    attested(kind, name, sha256, bundle, expect, Some(release), root)
 }
 
 fn attested(
+    kind: attestation::Kind,
     name: &str,
     sha256: &str,
     bundle: &str,
@@ -687,6 +690,7 @@ fn attested(
     attestation::check_statement(
         &dsse.payload_type,
         &dsse.payload,
+        kind,
         name,
         sha256,
         expect,

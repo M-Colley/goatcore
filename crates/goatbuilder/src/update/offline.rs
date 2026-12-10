@@ -34,6 +34,7 @@ use std::path::Path;
 
 use anyhow::Result;
 
+use super::signature::attestation::Kind;
 use super::signature::{self, Attested, Format, Refusal, TrustRoot};
 use super::{
     first_verified, listed, ok, signers_for, Release, Signer, RELEASES, SIGNATURE_REFUSED,
@@ -497,11 +498,19 @@ fn asset_checks(
         file: &signer.workflow,
         name: &signer.workflow_name,
     };
-    let mut wanted = vec![("provenance", format!("{}.intoto.jsonl", release.component))];
+    let mut wanted = vec![(
+        "provenance",
+        Kind::Provenance,
+        format!("{}.intoto.jsonl", release.component),
+    )];
     if !is_docs(asset, release) {
-        wanted.push(("sbom", format!("{}.spdx.intoto.jsonl", release.component)));
+        wanted.push((
+            "sbom",
+            Kind::Sbom,
+            format!("{}.spdx.intoto.jsonl", release.component),
+        ));
     }
-    for (check, file) in wanted {
+    for (check, kind, file) in wanted {
         let lines = members.get(&file).ok_or_else(|| {
             refused(
                 check,
@@ -511,6 +520,7 @@ fn asset_checks(
         let whose = format!("for {asset} (sha256 {sha}) by {} at {tag}", signer.repo);
         let a = attestation(check, &file, lines, asset, &whose, commit, |line| {
             signature::verify_attestation_for_release(
+                kind,
                 asset,
                 &sha,
                 line,

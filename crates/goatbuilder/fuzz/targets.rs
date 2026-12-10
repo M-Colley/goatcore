@@ -912,7 +912,15 @@ pub fn attestation_statement(data: &[u8]) {
     let [name, sha, ran, path] =
         [p[1], p[2], p[3], p[4]].map(|b| String::from_utf8_lossy(b).into_owned());
     let check = |ptype: &str, payload: &[u8], ran: &str| {
-        attestation::check_statement(ptype, payload, &name, &sha, &ATTEST_C, ran)
+        attestation::check_statement(
+            ptype,
+            payload,
+            attestation::Kind::Provenance,
+            &name,
+            &sha,
+            &ATTEST_C,
+            ran,
+        )
     };
 
     match check(attestation::PAYLOAD_TYPE, payload, &ran) {
