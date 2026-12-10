@@ -173,6 +173,11 @@ jobs:
       - name: Admin-write guard, single-homed and island mode (localhost only)
         run: python3 ops/ansible/tests/admin-write-guard/test_admin_write_guard.py
 
+      - name: NetBird ML-KEM floor play against a stand-in management API (loopback only)
+        env:
+          GOAT_TEST_REQUIRE_ANSIBLE: "1"
+        run: python3 ops/ansible/tests/netbird-pq-mlkem-floor/test_netbird_pq_mlkem_floor.py
+
       - name: hub-authority's pin is the sha256 of hub-authority/kratos.sql
         shell: bash
         run: |

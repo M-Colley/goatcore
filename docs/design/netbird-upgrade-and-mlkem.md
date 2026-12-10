@@ -25,7 +25,7 @@ One pull request per step. Each step's record (pull request, measurement file) i
 | 1 | Tracking: watch row 5, #2699 owning the whole effort, ADR 1303, this document | Merged on green main | designed (this pull request) |
 | 2 | Load-test environment of about 50 peers; first run reproduces the Rosenpass Signal saturation at the pinned version | A recorded run under `docs/measurements/` that shows the saturation | measured: run 1 reproduces the saturation (0 of 50 peers reach the full mesh, every uplink at its cap; [`netbird-load-test-2026-12`](../measurements/netbird-load-test-2026-12/README.md)) |
 | 3 | Upgrade without post-quantum: fork sync to the latest stable release, management, signal, relay, host agents and goat-client together | Load test, goat's NetBird tests and acceptance pass on the upgrade | built in part, measured in part: the `netbird-mgmt` build at v0.85.0 with three patches is built, and run 2 measures it with 50 v0.85.0 clients, ML-KEM off, forming the full mesh as v0.71.4 did; fork sync, host agents and goat-client not built; goat's NetBird tests and acceptance on the upgrade not measured |
-| 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test on v0.85.0 (the first stable release with #7098), permissive and strict, mixed client versions, measured against the Rosenpass run | measured in part: runs 3 and 4 (permissive, strict), run 5 (mixed v0.71.4 and v0.85.0 clients), the 12-hour permissive soak and run 6 (the 128-message signal-server queue) form the full mesh at 50 peers, every connected v0.85.0 pair quantum-resistant, no rekey failed; built: the `pq_mlkem_enabled` and `pq_mlkem_strict` settings on every enrollment surface (see Settings); not built: the management floor, `goat admin pqc`, `goat client pqc` and the probe |
+| 4 | ML-KEM: `pq_mlkem_enabled` and `pq_mlkem_strict` plumbed like `rosenpass_enabled`; `goat admin pqc` and `goat client pqc` drive ML-KEM; per-peer runtime probe | Load test on v0.85.0 (the first stable release with #7098), permissive and strict, mixed client versions, measured against the Rosenpass run | measured in part: runs 3 and 4 (permissive, strict), run 5 (mixed v0.71.4 and v0.85.0 clients), the 12-hour permissive soak and run 6 (the 128-message signal-server queue) form the full mesh at 50 peers, every connected v0.85.0 pair quantum-resistant, no rekey failed; built: the `pq_mlkem_enabled` and `pq_mlkem_strict` settings on every enrollment surface (see Settings); built: the management floor (`ops/ansible/netbird-pq-mlkem-floor.yml`); not built: `goat admin pqc`, `goat client pqc` and the probe |
 | 5 | Rollout up the ladder, the first development goatnet first; it does not wait for goatbuilder 1.0 | The probe passes on each goatnet before the next | not built |
 
 ## Load-test environment (step 2)
@@ -62,6 +62,19 @@ Both default to `false` in `ops/ansible/group_vars/all.yml`; `ops/ansible/group_
 | `ops/preflight-enrollment.sh` | `PQ_MLKEM` = `off`, `permissive` or `strict` | built |
 | Onboarding console and its emails (`ops/goat-id-console`) | `NOTIFY_PQ_MLKEM` = `off`, `permissive` or `strict`, from `id_admin_console_notify_pq_mlkem`; refused with `NOTIFY_ROSENPASS` | built |
 | Parity report (`ops/pins/parity-capabilities.yaml`) | both settings as capability rows | built |
+
+### Management floor
+
+The floor is NetBird's account setting `pq_mlkem_mode` (`off`, `permissive` or `strict`, management v0.85.0 and later). Each client runs the stricter of the floor and its own flags; management gives a peer whose client lacks ML-KEM no requirement, and an embedded proxy peer at most permissive. Built: `ops/ansible/netbird-pq-mlkem-floor.yml`, run from the operator's machine with the site's NetBird access token:
+
+| Step | What the play does |
+|---|---|
+| Mode | `strict` when `pq_mlkem_strict`, `permissive` when `pq_mlkem_enabled`, `off` otherwise; Rosenpass on with either is refused |
+| Management | reads the account through the management API; settings without `pq_mlkem_mode` stop the play with GB-669 |
+| Peers, strict only | reads every peer; a client older than v0.85.0, or one reporting no version, stops the play with GB-670 and names the peers, because a strict peer passes no traffic to them |
+| Write | `PUT /api/accounts/{id}` with the account's other settings unchanged, only when the mode differs; through the API, so management pushes the new floor to connected peers |
+
+Rollback runs the same play with the settings lowered, before peers are re-enrolled with fewer flags (ADR 1303 decision 7). The play is tested against a stand-in management API (`ops/ansible/tests/netbird-pq-mlkem-floor/`).
 
 ### Signal-server outbound queue
 
