@@ -1708,6 +1708,9 @@ export GOAT_ADMIN_STORES_SHARED=""
 export GOAT_AGE_IDENTITY=""
 
 # ops/scripts/ansible-preflight.sh, ops/scripts/fresh-source.sh
+export GOAT_ANSIBLE_TRUNK_BRANCH=""
+
+# ops/scripts/ansible-preflight.sh, ops/scripts/fresh-source.sh
 export GOAT_ANSIBLE_TRUNK_REMOTE=""
 
 # ops/scripts/netbird-service-identities.py

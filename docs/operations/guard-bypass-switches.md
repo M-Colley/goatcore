@@ -13,6 +13,7 @@ Every environment sentinel that disarms a guard or preflight in this repository,
 | `GOAT_SKIP_ARG_GUARDS=1` | the preflight's zero-task `--tags` and mesh-inventory-collision guards | one run | environment |
 | `GOAT_SKIP_GHCR_PARITY=1` | the preflight's registry-namespace parity call | one run | environment |
 | `GOAT_ANSIBLE_TRUNK_REMOTE=<name>` | not a bypass: which remote the preflight treats as trunk (default `usareur-af`) | one run | environment |
+| `GOAT_ANSIBLE_TRUNK_BRANCH=<name>` | not a bypass: which branch of the trunk remote the preflight and fresh-source judge a plain checkout against (default `main`); an assembled tree ignores it | one run | environment |
 | `GOAT_CLOSEOUT_PROTOCOL=off` | the default-on close-out skill | session | environment |
 | `--no-verify` | both halves of `ops/git-hooks/pre-commit`, including `ops/ci/check-no-live-secret.sh`, the only guard for shapeless live secrets | one commit | CONTRIBUTING forbids it |
 | `work release --allow-unmerged "<reason>"` | the merge-check in `ops/work/work release`; the reason is recorded | one release | command line |

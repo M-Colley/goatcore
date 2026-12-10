@@ -163,8 +163,18 @@ fn rule_line(detail: &str, at_tag: bool) -> Option<String> {
         .split_once("is behind ")
         .and_then(|(_, r)| r.split_whitespace().next())
         .map(str::to_string)
-        .or_else(|| detail.split_once("could not fetch ").and_then(|(_, r)| r.split_whitespace().next()).map(|r| format!("{r}/main")))
-        .or_else(|| detail.split_once("fetched ").and_then(|(_, r)| r.split([',', ' ']).next()).map(|r| format!("{r}/main")))?;
+        .or_else(|| {
+            // "could not fetch <remote> <branch>, so ..."
+            let mut w = detail.split_once("could not fetch ")?.1.split_whitespace();
+            let (r, b) = (w.next()?, w.next().unwrap_or("main").trim_end_matches(','));
+            Some(format!("{r}/{b}"))
+        })
+        .or_else(|| {
+            // "fetched <remote>, but it has no <branch> branch to judge against."
+            let r = detail.split_once("fetched ")?.1.split([',', ' ']).next()?;
+            let b = detail.split_once("has no ").and_then(|(_, t)| t.split_whitespace().next()).unwrap_or("main");
+            Some(format!("{r}/{b}"))
+        })?;
     let tag = release_tag();
     Some(if at_tag {
         format!("  HEAD is at or on top of {tag}, the release of this goatbuilder, but this checkout's ops/scripts/fresh-source.sh predates the release-tag option, so it was judged against {trunk}.")
@@ -969,6 +979,22 @@ mod tests {
         assert!(f.check.detail.contains(&tag) && f.check.detail.contains("could not be checked"), "{}", f.check.detail);
         assert!(!f.check.detail.contains("is neither"), "{}", f.check.detail);
         drop(root);
+    }
+
+    /// The rule line names the trunk branch the script judged against, main or
+    /// the one GOAT_ANSIBLE_TRUNK_BRANCH named, in both GB-065 wordings.
+    #[test]
+    fn the_rule_line_names_the_trunk_branch() {
+        let cases = [
+            ("fresh-source: GB-065 REFUSE — could not fetch origin main, so this checkout", "origin/main"),
+            ("fresh-source: GB-065 REFUSE — could not fetch mirror deploy, so this checkout", "mirror/deploy"),
+            ("fresh-source: GB-065 REFUSE — fetched origin, but it has no main branch to judge against.", "origin/main"),
+            ("fresh-source: GB-065 REFUSE — fetched mirror, but it has no deploy branch to judge against.", "mirror/deploy"),
+        ];
+        for (detail, trunk) in cases {
+            let line = rule_line(detail, false).unwrap();
+            assert!(line.contains(&format!("current with {trunk};")), "{detail} -> {line}");
+        }
     }
 
     /// Any other tag is judged as before, and the refusal names the rule: the
